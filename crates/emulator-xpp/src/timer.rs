@@ -24,6 +24,7 @@
 //! [`PulseOutputs`]; which pad is declared.
 use fujimod_emulator_xp4_io::interval_timers::Counter;
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::sync::{Arc, Mutex};
 
 /// Register window size in bytes.
@@ -189,6 +190,10 @@ pub struct TickTimers {
     irqs: Vec<Option<usize>>,
     configuration: Vec<u32>,
     retained: Vec<[u32; 2]>,
+    // Repeated scheduler queries see the same minimum until a counter
+    // starts, stops, reloads from a count write or expires.
+    #[serde(skip)]
+    next_event: OnceCell<Option<u64>>,
     /// External input channels shared with their physical sources.
     #[serde(default, skip_serializing_if = "CounterInputs::is_unused")]
     inputs: CounterInputs,
@@ -216,6 +221,7 @@ impl TickTimers {
             irqs,
             configuration: vec![0; CHANNELS],
             retained: vec![[0; 2]; CHANNELS],
+            next_event: OnceCell::new(),
             inputs: CounterInputs::default(),
             outputs: PulseOutputs::default(),
         })
@@ -350,7 +356,9 @@ impl TickTimers {
         Ok(())
     }
     pub fn next_event_tick(&self, _now: u64) -> Option<u64> {
-        self.counters.iter().filter_map(|c| c.next).min()
+        *self
+            .next_event
+            .get_or_init(|| self.counters.iter().filter_map(|c| c.next).min())
     }
     pub fn count_at(&self, channel: usize, now: u64) -> Option<u32> {
         if channel < CHANNELS && self.input_mode(channel) {
@@ -366,6 +374,13 @@ impl TickTimers {
             .min()
     }
     pub fn tick(&mut self, now: u64) -> Vec<usize> {
+        if self
+            .next_event_tick(now)
+            .is_none_or(|deadline| now < deadline)
+        {
+            return Vec::new();
+        }
+        self.next_event.take();
         let mut fired = Vec::new();
         let mut outputs = self.outputs.0.lock().unwrap();
         for (channel, c) in self.counters.iter_mut().enumerate() {
@@ -417,6 +432,7 @@ impl TickTimers {
         match offset {
             0 => {
                 if write {
+                    self.next_event.take();
                     let select = !(value >> 16) & 0xffff;
                     for channel in 0..CHANNELS {
                         if select & (1 << channel) == 0 {
@@ -465,6 +481,7 @@ impl TickTimers {
                 match offset & 0xc {
                     0 => {
                         if write {
+                            self.next_event.take();
                             c.load(now, value);
                         }
                         Ok(c.value(now))
@@ -618,12 +635,34 @@ mod tests {
     }
 
     #[test]
+    fn cached_deadlines_follow_pulse_output_writes_and_expiry() {
+        let mut t = TickTimers::new(&[]).unwrap().with_outputs(&[0]).unwrap();
+        let pad = t.pulse_outputs();
+        t.access(0, 0x10, 4, true, INTERNAL_CLOCK | 0x1000).unwrap();
+        t.access(0, 0x100, 4, true, 9).unwrap();
+        t.access(0, 0x104, 4, true, 9).unwrap();
+        t.access(0, 0, 4, true, 0xfffe_0001).unwrap();
+        assert_eq!(t.next_event_tick(0), Some(10));
+        assert!(t.tick(2).is_empty());
+        t.access(2, 0x100, 4, true, 4).unwrap();
+        assert_eq!(t.next_event_tick(2), Some(7));
+        assert_eq!(pad.pulses(0).unwrap().next, 7);
+        assert!(t.tick(7).is_empty());
+        assert_eq!(t.next_event_tick(7), Some(17));
+        assert_eq!(pad.pulses(0).unwrap().previous, Some(7));
+        t.access(8, 0, 4, true, 0xfffe_0000).unwrap();
+        assert_eq!(t.next_event_tick(8), None);
+        assert_eq!(pad.pulses(0), None);
+    }
+
+    #[test]
     fn one_shot_channel_fires_once_and_stops() {
         let mut t = TickTimers::new(&[(12, 60)]).unwrap();
         // Kernel 0x5a1b4 for mode 1: one-shot bit, count, reload 0, start.
         t.access(0, 0x40, 4, true, 0x10010).unwrap();
         t.access(0, 0x1c0, 4, true, 9).unwrap();
         t.access(0, 0x1c4, 4, true, 0).unwrap();
+        assert_eq!(t.next_event_tick(0), None);
         t.access(0, 0, 4, true, 0xefff1000).unwrap();
         assert_eq!(t.next_event_tick(0), Some(10));
         assert_eq!(t.tick(12), vec![60]);
@@ -640,5 +679,10 @@ mod tests {
         t.access(20, 0, 4, true, 0xefff1000).unwrap();
         assert_eq!(t.tick(25), vec![60]);
         assert_eq!(t.next_event_tick(25), Some(30));
+        assert!(t.tick(26).is_empty());
+        assert_eq!(t.access(26, 0x1c0, 4, true, 9).unwrap(), 9);
+        assert_eq!(t.next_event_tick(26), Some(36));
+        t.restore(&resumed.save()).unwrap();
+        assert_eq!(t.next_event_tick(26), None);
     }
 }
