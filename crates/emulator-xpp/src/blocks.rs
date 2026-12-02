@@ -84,6 +84,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    num::NonZeroU16,
     sync::{Arc, Mutex},
 };
 
@@ -99,6 +100,7 @@ pub struct SourceWindow {
     size: u64,
     words: Published,
     writable: bool,
+    ticks_per_byte: Option<NonZeroU16>,
 }
 impl SourceWindow {
     pub fn new(base: u64, size: u64, words: Published) -> Result<Self, String> {
@@ -106,6 +108,10 @@ impl SourceWindow {
     }
     pub fn new_writable(base: u64, size: u64, words: Published) -> Result<Self, String> {
         Self::with_writable(base, size, words, true)
+    }
+    pub fn with_pacing(mut self, ticks_per_byte: Option<NonZeroU16>) -> Self {
+        self.ticks_per_byte = ticks_per_byte;
+        self
     }
     fn with_writable(
         base: u64,
@@ -121,6 +127,7 @@ impl SourceWindow {
             size,
             words,
             writable,
+            ticks_per_byte: None,
         })
     }
 }
@@ -146,6 +153,10 @@ impl fujimod_emulator_ip_arm::pl330::Source for SourceWindow {
     }
     fn writable(&self) -> bool {
         self.writable
+    }
+    fn transfer_ticks(&self, bytes: u64) -> Option<u64> {
+        self.ticks_per_byte
+            .map(|rate| u64::from(rate.get()).saturating_mul(bytes))
     }
     fn write(&self, address: u64, bytes: &[u8]) -> Result<(), String> {
         if !self.writable {
