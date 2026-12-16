@@ -2310,8 +2310,8 @@ mod tests {
             unit.scaled_film_light([1000, 2000, 16383]),
             [1000, 2000, 16383]
         );
-        // Twice the reference doubles it, clamped to the 14-bit range.
-        value.store(2 * 1566, Ordering::Relaxed);
+        // Halving the distance to 4096 doubles it, clamped to the 14-bit range.
+        value.store(2831, Ordering::Relaxed);
         assert_eq!(
             unit.scaled_film_light([1000, 2000, 16383]),
             [2000, 4000, 16383]
@@ -2340,7 +2340,7 @@ mod tests {
         };
         light.store(LIGHT_UNIT, Ordering::Relaxed);
         let declared = frame(&mut unit, &mut h, 10);
-        value.store(2 * 1566, Ordering::Relaxed);
+        value.store(2831, Ordering::Relaxed);
         let brighter = frame(&mut unit, &mut h, 20);
         assert!(brighter > declared, "{brighter} vs {declared}");
         value.store(crate::statistics::UNPUBLISHED, Ordering::Relaxed);
