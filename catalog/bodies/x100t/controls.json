@@ -714,6 +714,7 @@
       "assignable": true,
       "pushable": true,
       "default_function": "Start movie recording.",
+      "role": "movie_record",
       "mechanical": false,
       "behavior": {
         "kind": "button",
