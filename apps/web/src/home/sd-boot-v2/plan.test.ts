@@ -163,7 +163,7 @@ test('an X-Processor Pro plan writes its boot files, manifests, store files and 
 test('the install steps name each processor’s automatic boot file and the files to delete', () => {
   expect(sdBootV2For('EXR Processor II')).toMatchObject({
     automatic: 'FM_EXR2.BIN',
-    remove: ['FFBOOT.BIN', 'FM_EXR2.BIN'],
+    remove: ['FFBOOT.BIN', 'FFSYS.BIN', 'FM_EXR2.BIN'],
   });
   expect(sdBootV2For('X-Processor Pro')).toMatchObject({
     automatic: 'FFAUTO.BIN',

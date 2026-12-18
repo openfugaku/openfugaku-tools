@@ -42,7 +42,7 @@ const sdBootV2Processors: Record<string, SdBootV2Processor> = {
     name: 'EXR II',
     stage2: 'FM_EXR2.BIN',
     automatic: 'FM_EXR2.BIN',
-    remove: ['FFBOOT.BIN', 'FM_EXR2.BIN'],
+    remove: ['FFBOOT.BIN', 'FFSYS.BIN', 'FM_EXR2.BIN'],
   },
   'X-Processor Pro': {
     name: 'X-Processor Pro',
