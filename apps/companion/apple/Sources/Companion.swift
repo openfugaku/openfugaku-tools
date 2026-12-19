@@ -79,8 +79,8 @@ struct Root: View {
       } message: { prompt in
         switch prompt.kind {
         case .setup: Text("Add Fujimod iPhone once for Wi-Fi, hotspot and recovery. Then return to Fujimod and run it.")
-        case .failed: Text("The shortcut couldn’t run. If you deleted or renamed it, add it again.")
-        case .unavailable: Text("Open Settings → \(prompt.pane.settingsPane) manually.")
+        case .failed: Text(verbatim: prompt.message)
+        case .unavailable: Text(verbatim: prompt.message + "\nOpen Settings → \(prompt.pane.settingsPane) manually.")
         }
       }
       .onOpenURL { url in

@@ -33,11 +33,13 @@ import XCTest
     let id = UUID().uuidString
     let name = "Fujimod iPhone"
     app.launchArguments = ["-receive", "NO", "-camera", "X70", "-" + name + ".run", id, "-" + name + ".command", "wifi"]
-    app.open(URL(string: "fujimod://shortcut-error/\(id)?errorDomain=NSCocoaErrorDomain&errorCode=4")!)
+    app.open(URL(string: "fujimod://shortcut-error/\(id)?errorMessage=Shortcut%20not%20found.&errorDomain=NSCocoaErrorDomain&errorCode=4")!)
     let recovery = app.alerts[name]
     XCTAssertTrue(recovery.waitForExistence(timeout: 10))
     XCTAssertTrue(recovery.buttons["Try Again"].exists)
     XCTAssertTrue(recovery.buttons["Add Shortcut"].exists)
+    let message = recovery.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Shortcut not found.", "NSCocoaErrorDomain · 4"))
+    XCTAssertTrue(message.firstMatch.exists)
     capture("WiFiRecovery")
     recovery.buttons["Cancel"].tap()
   }

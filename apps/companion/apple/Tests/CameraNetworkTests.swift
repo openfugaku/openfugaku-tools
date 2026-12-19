@@ -56,18 +56,19 @@ import XCTest
 
       let relaunched = SettingsShortcuts(defaults: defaults) { _ in false }
       relaunched.handleError(latest)
-      XCTAssertEqual(relaunched.prompt, .init(pane: pane, kind: .failed))
+      XCTAssertEqual(relaunched.prompt?.kind, .failed)
+      XCTAssertTrue(relaunched.prompt?.message.contains("without a message") == true)
       relaunched.prompt = nil
       relaunched.handleError(latest)
       XCTAssertNil(relaunched.prompt)
       await relaunched.request(pane)
       XCTAssertEqual(relaunched.prompt, .init(pane: pane, kind: .setup))
       await relaunched.run(pane)
-      XCTAssertEqual(relaunched.prompt, .init(pane: pane, kind: .unavailable))
+      XCTAssertEqual(relaunched.prompt?.kind, .unavailable)
       await nextLaunch.request(pane)
       XCTAssertEqual(nextLaunch.prompt, .init(pane: pane, kind: .setup))
       await relaunched.add(pane)
-      XCTAssertEqual(relaunched.prompt, .init(pane: pane, kind: .unavailable))
+      XCTAssertEqual(relaunched.prompt?.kind, .unavailable)
     }
   }
 
@@ -90,11 +91,51 @@ import XCTest
     shortcuts.handleError(URL(string: "fujimod://shortcut-error/not-a-uuid")!)
     XCTAssertNil(shortcuts.prompt)
     shortcuts.handleError(latest)
-    XCTAssertEqual(shortcuts.prompt, .init(pane: NetworkSettings.allCases.last!, kind: .failed))
+    XCTAssertEqual(shortcuts.prompt?.pane, NetworkSettings.allCases.last)
+    XCTAssertEqual(shortcuts.prompt?.kind, .failed)
     for pane in NetworkSettings.allCases {
       await shortcuts.request(pane)
       XCTAssertEqual(shortcuts.prompt, .init(pane: pane, kind: .setup))
     }
+  }
+
+  func testShortcutFailureReporting() async throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var events: [[String: Int]] = []
+    var opened: URL?
+    var accept = true
+    let record: (String, [String: Int]) -> Void = { event, fields in
+      XCTAssertEqual(event, "Connect.failure")
+      events.append(fields)
+    }
+    let shortcuts = SettingsShortcuts(defaults: defaults, record: record) { opened = $0; return accept }
+    await shortcuts.run(.hotspot)
+    let url = try callback(XCTUnwrap(opened), pane: .hotspot).appending(queryItems: [
+      URLQueryItem(name: "errorMessage", value: "Private input & more + 10%"),
+      URLQueryItem(name: "errorDomain", value: "WFActionErrorDomain"),
+      URLQueryItem(name: "errorCode", value: "-42"),
+    ])
+    shortcuts.handleError(url)
+    let message = try XCTUnwrap(shortcuts.prompt?.message)
+    XCTAssertTrue(message.contains("Private input & more + 10%"))
+    XCTAssertTrue(message.contains("WFActionErrorDomain · -42"))
+    XCTAssertEqual(events, [["stage": 1001, "phase": 4, "value": 2, "result": 3, "code": -42]])
+    shortcuts.handleError(url)
+    XCTAssertEqual(events.count, 1)
+    accept = false
+    await shortcuts.run(.wifi)
+    XCTAssertTrue(shortcuts.prompt?.message.contains("couldn’t open Shortcuts") == true)
+    await shortcuts.add(.enable)
+    XCTAssertTrue(shortcuts.prompt?.message.contains("for import") == true)
+    let failed = SettingsShortcuts(defaults: defaults, importFile: {
+      throw NSError(domain: NSCocoaErrorDomain, code: 4, userInfo: [NSLocalizedDescriptionKey: "File missing"])
+    }, record: record)
+    await failed.add(.restart)
+    XCTAssertTrue(failed.prompt?.message.contains("File missing") == true)
+    XCTAssertEqual(events.compactMap { $0["phase"] }, [4, 3, 2, 1])
+    XCTAssertEqual(events.last?["code"], 4)
   }
 
   func testOldShortcutInstallationDoesNotSkipUnifiedSetup() async throws {

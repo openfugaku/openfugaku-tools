@@ -8,6 +8,17 @@ enum NetworkSettings: String, CaseIterable {
 
   var name: String { ShortcutFile.name }
 
+  // Stable action IDs shared with core/src/timeline.rs.
+  var actionID: Int {
+    switch self {
+    case .wifi: 1
+    case .hotspot: 2
+    case .enable: 3
+    case .restart: 4
+    case .recovery: 5
+    }
+  }
+
   var buttonTitle: String {
     switch self {
     case .hotspot: "Open Personal Hotspot Settings"
@@ -49,16 +60,52 @@ enum ShortcutFile {
     enum Kind { case setup, failed, unavailable }
     let pane: NetworkSettings
     let kind: Kind
+    var message: String = ""
     var title: String { kind == .unavailable ? "Can’t Open Shortcuts" : ShortcutFile.name }
   }
 
   var prompt: Prompt?
   private let defaults: UserDefaults
   private let open: (URL) async -> Bool
+  private let importFile: () throws -> URL
+  private let record: (String, [String: Int]) -> Void
+
+  private enum Phase: Int { case prepare = 1, add, launch, callback }
+
+  private func fail(_ pane: NetworkSettings, _ phase: Phase, _ description: String,
+                    domain: String? = nil, code: String? = nil) {
+    let reason = [domain, code].compactMap { $0 }.joined(separator: " · ")
+    let message = [description, reason].filter { !$0.isEmpty }.joined(separator: "\n")
+    // Raw callback text can include private input. Only fixed IDs and a
+    // numeric error code belong in the connection journal and upload.
+    var fields = ["stage": 1001, "phase": phase.rawValue, "value": pane.actionID,
+                  "result": Self.domainID(domain)]
+    if let code, let number = Int(code) { fields["code"] = number }
+    record("Connect.failure", fields)
+    prompt = Prompt(pane: pane, kind: phase == .callback ? .failed : .unavailable,
+                    message: pane.buttonTitle + "\n" + message)
+  }
+
+  private static func domainID(_ domain: String?) -> Int {
+    switch domain {
+    case nil: 0
+    case NSCocoaErrorDomain: 1
+    case "WFWorkflowErrorDomain": 2
+    case "WFActionErrorDomain": 3
+    case "ShortcutsErrorDomain": 4
+    case NSURLErrorDomain: 5
+    default: 6
+    }
+  }
   private static let runKey = ShortcutFile.name + ".run"
   private static let commandKey = ShortcutFile.name + ".command"
 
-  init(defaults: UserDefaults = .standard, open: @escaping (URL) async -> Bool = { await UIApplication.shared.open($0) }) {
+  init(defaults: UserDefaults = .standard,
+       importFile: @escaping () throws -> URL = ShortcutFile.importURL,
+       record: @escaping (String, [String: Int]) -> Void = { Diagnostics.shared.record($0, $1) },
+       open: @escaping (URL) async -> Bool = { await UIApplication.shared.open($0) }) {
+    self.importFile = importFile
+    self.record = record
     self.defaults = defaults
     self.open = open
   }
@@ -84,9 +131,14 @@ enum ShortcutFile {
     // An import sheet can be canceled. Only a run attempts to establish installation.
     clearRun()
     prompt = nil
-    guard let file = try? ShortcutFile.importURL(), await open(file) else {
-      prompt = Prompt(pane: pane, kind: .unavailable)
-      return
+    do {
+      let file = try importFile()
+      if await !open(file) {
+        fail(pane, .add, "iOS couldn’t open the shortcut file for import.")
+      }
+    } catch {
+      let failure = error as NSError
+      fail(pane, .prepare, failure.localizedDescription, domain: failure.domain, code: String(failure.code))
     }
   }
 
@@ -98,7 +150,7 @@ enum ShortcutFile {
     defaults.set(pane.rawValue, forKey: Self.commandKey)
     if await !open(pane.runURL(id: id)), lastRun == id {
       clearRun()
-      prompt = Prompt(pane: pane, kind: .unavailable)
+      fail(pane, .launch, "iOS couldn’t open Shortcuts.")
     }
   }
 
@@ -108,7 +160,12 @@ enum ShortcutFile {
           let command = defaults.string(forKey: Self.commandKey),
           let pane = NetworkSettings(rawValue: command) else { return }
     clearRun()
-    prompt = Prompt(pane: pane, kind: .failed)
+    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    func parameter(_ name: String) -> String? {
+      items.first { $0.name == name && !($0.value ?? "").isEmpty }?.value
+    }
+    fail(pane, .callback, parameter("errorMessage") ?? "Shortcuts returned an error without a message.",
+         domain: parameter("errorDomain"), code: parameter("errorCode"))
   }
 }
 
