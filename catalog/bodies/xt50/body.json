@@ -11,7 +11,8 @@
         "Basis: spi4, spi5 and spi8 are declared polled like the X-T5/X-S20/X-H2S bodies; the X-T50 loader writes some PL022 registers on spi4 (e.g. 0xff914014=0xf at PC 0x9ed60).",
         "Basis: the gpio reset outputs port 12 levels 1280 (bits 8 and 10 high) keep the two active-low SPI5 selects at GPIO 12.8 and 12.10 inactive at reset, as the X-T5 4.31 body declares; the X-T50 descriptor table 0x1a284f8 gives the same select pins but the reset latch word is not captured from an X-T50 camera.",
         "Basis: bus_byte_times i2c1/i2c2 = 25000 ns (25 us), as the X-E5 1.12 and X-M5 1.30 bodies declare. The X-T50 body had the X-T5's 1 ms value; with 1 ms the X-T50 camera-app I2C init 0x147b044 writes BCR 0x40 while a byte is still in flight and the controller refuses. The same 1 ms driver wait failure on X-E5 is recorded in research/x-e5-112/emulator-boot-stops.md (I2C 1 times out and the driver re-initializes 0x14a63dc; byte latency 25 us instead of 1 ms). Byte timing is not measured on X-T50.",
-        "Basis: sensor-power-enable/sensor-power-sense are GPIO 4.4 (both active high) with gpio_feedback output->input, as the X-T5 4.31, X-S20 3.30, X-M5 1.30, X-H2 5.30, X-H2S 7.30 and X100VI 1.31 bodies declare. X-T50 0x1597974 reads GPIO 4.4 (0x40004) like X-T5 0x14a82f8 (research/xt50-132/README.md section 3.4); research/x100vi-131/boot-log.md and research/xt5-431/emulator/README.md record GPIO 4.4 as sensor-power enable/feedback. Without the feedback the X-T50 reaches REC state but live view never starts and the display stays at one black frame; with it the imaging pipeline runs and the drawn REC scanout appears at about 0.9e9 instructions. GPIO 4.4's sensor-power role is inherited from those siblings and not separately measured on an X-T50."
+        "Basis: sensor-power-enable/sensor-power-sense are GPIO 4.4 (both active high) with gpio_feedback output->input, as the X-T5 4.31, X-S20 3.30, X-M5 1.30, X-H2 5.30, X-H2S 7.30 and X100VI 1.31 bodies declare. X-T50 0x1597974 reads GPIO 4.4 (0x40004) like X-T5 0x14a82f8 (research/xt50-132/README.md section 3.4); research/x100vi-131/boot-log.md and research/xt5-431/emulator/README.md record GPIO 4.4 as sensor-power enable/feedback. Without the feedback the X-T50 reaches REC state but live view never starts and the display stays at one black frame; with it the imaging pipeline runs and the drawn REC scanout appears at about 0.9e9 instructions. GPIO 4.4's sensor-power role is inherited from those siblings and not separately measured on an X-T50.",
+        "Basis: GPIO port 11 register 2 (PIER, 0xff9072c8) initial bits 11 and 12 (0x1800) follow the X-M5 1.30 stock reset-stage write (research/xm5-130/sd-autostart.md) so the X-T50 card-detect input GPIO 11.12 (0xb000c, read by 0x0149a8f0 through 0x01474e50) samples the pad instead of the output latch; with the reset value 0 the storage monitor sees a card present (slot status 3) and record media init never completes. Pin 11.12 is high (no card) to match the update run configuration."
       ],
       "block_overrides": [
         {
@@ -113,6 +114,20 @@
             {
               "port": 12,
               "levels": 1280
+            }
+          ],
+          "pins": [
+            {
+              "port": 11,
+              "pin": 12,
+              "high": true
+            }
+          ],
+          "registers": [
+            {
+              "port": 11,
+              "register": 2,
+              "value": 6144
             }
           ]
         }
