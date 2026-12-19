@@ -306,7 +306,7 @@
           "id": "stock/record-movie",
           "label": "Record movie",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -342,7 +342,7 @@
           "id": "stock/focus",
           "label": "Focus",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -351,7 +351,7 @@
           "id": "stock/lens",
           "label": "Lens",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -360,7 +360,7 @@
           "id": "stock/film-simulations",
           "label": "Film simulations",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -378,7 +378,7 @@
           "id": "stock/playback-movie",
           "label": "Playback movie",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -387,7 +387,7 @@
           "id": "stock/develop-raw",
           "label": "Develop RAW",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -2105,7 +2105,7 @@
       "total": 1
     },
     "record-movie": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 2
     },
@@ -2115,17 +2115,17 @@
       "total": 1
     },
     "focus": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 1
     },
     "lens": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 3
     },
     "film-simulations": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 15
     },
@@ -2135,12 +2135,12 @@
       "total": 4
     },
     "playback-movie": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 4
     },
     "develop-raw": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 3
     },
