@@ -7,15 +7,37 @@
 //! stage's section 4 load to a stub that patches the loaded section.
 //! `marble_init.bin` carries no firmware bytes, and nothing writes internal flash.
 use super::{
-    BoardLayout, ExtensionAlignment, Setup, bind_transfer_clock, branch, check_flash_lamp,
-    extension_window,
+    BoardLayout, CardLoader, Setup, bind_transfer_clock, branch, check_flash_lamp, extension_window,
 };
 use crate::image::{self, File, Result, put, require};
 use fujimod_catalog_sd_boot_v2::FirmwareSdBootV2;
 use serde::Deserialize;
 
-const IMAGE: &[u8] = include_bytes!("../../assets/sd-boot-v2-xp5-loader.generated.bin");
-const LAYOUT: &str = include_str!("../../assets/sd-boot-v2-xp5-loader.generated.json");
+/// A compiled loader and the offsets the packager binds in it.
+struct Asset {
+    image: &'static [u8],
+    layout: &'static str,
+}
+const STANDARD: Asset = Asset {
+    image: include_bytes!("../../assets/sd-boot-v2-xp5-loader.generated.bin"),
+    layout: include_str!("../../assets/sd-boot-v2-xp5-loader.generated.json"),
+};
+/// The same sources built for size with a smaller read buffer, for the X-E5's
+/// SRAM window. It keeps the SD host as the boot ROM left it and reads FAT32 only.
+const XE5: Asset = Asset {
+    image: include_bytes!("../../assets/sd-boot-v2-xp5-xe5-loader.generated.bin"),
+    layout: include_str!("../../assets/sd-boot-v2-xp5-xe5-loader.generated.json"),
+};
+
+fn asset(loader: CardLoader) -> Result<&'static Asset> {
+    match loader {
+        CardLoader::Standard => Ok(&STANDARD),
+        CardLoader::Xe5 => Ok(&XE5),
+        CardLoader::Xm5 => Err(image::Error::Invalid(
+            "No XP5 SD boot v2 loader is built for this body's card loader".into(),
+        )),
+    }
+}
 
 /// The binding layout this packager fills (`abi` is its first field).
 const BINDING_ABI: u64 = 1;
@@ -47,10 +69,13 @@ struct Symbols {
 /// Build `marble_init.bin` from a body's XP5 setup facts and its SD boot v2 facts.
 pub(crate) fn package(setup: &Setup, facts: &FirmwareSdBootV2) -> Result<Vec<File>> {
     facts.validate().map_err(image::Error::Invalid)?;
+    let asset = asset(setup.card_loader)?;
     let layout: Layout =
-        serde_json::from_str(LAYOUT).map_err(|e| image::Error::Invalid(e.to_string()))?;
+        serde_json::from_str(asset.layout).map_err(|e| image::Error::Invalid(e.to_string()))?;
     require(
-        layout.schema == 1 && layout.image_bytes == IMAGE.len() && layout.symbols.sdb2_entry == 0,
+        layout.schema == 1
+            && layout.image_bytes == asset.image.len()
+            && layout.symbols.sdb2_entry == 0,
         "XP5 SD boot v2 loader layout differs",
     )?;
     check_flash_lamp(&setup.flash, &setup.lamp)?;
@@ -68,14 +93,15 @@ pub(crate) fn package(setup: &Setup, facts: &FirmwareSdBootV2) -> Result<Vec<Fil
         setup.base,
         setup.base + facts.setup.size,
         setup.stack,
-        ExtensionAlignment::Page16KiB,
+        setup.extension_alignment,
     );
     require(
-        window.end == setup.base + WORKSPACE && window.start + IMAGE.len() as u64 <= window.end,
+        window.end == setup.base + WORKSPACE
+            && window.start + asset.image.len() as u64 <= window.end,
         "XP5 SD boot v2 loader exceeds the SRAM workspace",
     )?;
 
-    let mut program = IMAGE.to_vec();
+    let mut program = asset.image.to_vec();
     let staging = facts.staging();
     let flash = &setup.flash;
     let lamp = &setup.lamp;
