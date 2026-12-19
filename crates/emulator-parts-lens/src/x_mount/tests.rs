@@ -628,6 +628,30 @@ fn aperture_ring_changes_raise_status_until_the_ring_is_read() {
 }
 
 #[test]
+fn a_lens_without_a_ring_reads_a_and_refuses_every_stop() {
+    let mut spec = Spec::preset("xf18-55").unwrap();
+    spec.optics.aperture_ring = false;
+    assert!(spec.ring_stops().is_empty());
+    let mut port =
+        Port::with_timing(spec, timing(), ApertureStateLayout::DriveField, TPS).unwrap();
+    let mut time = 0;
+    powered(&port, &mut time);
+    port.set_aperture_ring(0).unwrap();
+    assert_eq!(
+        port.set_aperture_ring(56).unwrap_err(),
+        "lens XF18-55mmF2.8-4 R LM OIS has no aperture ring"
+    );
+    assert_eq!(
+        request(&mut port, family::APERTURE_RING, 0, &mut time).unwrap(),
+        0
+    );
+    assert_eq!(
+        request(&mut port, family::STATUS, 0, &mut time).unwrap() & 0x10,
+        0
+    );
+}
+
+#[test]
 fn configured_part_data_and_message_order_determine_replies() {
     let mut spec = Spec::preset("xf18-55").unwrap();
     spec.link.parameters = 0x1234;
