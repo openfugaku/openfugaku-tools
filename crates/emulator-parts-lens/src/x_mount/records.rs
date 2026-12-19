@@ -161,7 +161,11 @@ fn record(identity: &GeneratedIdentity<'_>) -> Vec<u8> {
     r[0x48] = u8::from(identity.ois) | (u8::from(identity.aperture_ring) << 1);
     r[0x62] = 1; // protocol version 1.00 (table 0x1971540 row 0)
     r[0x63] = 0;
-    r[0x64] = 0;
+    // Bit 1: the body sets the aperture, as for a lens without an aperture
+    // ring. The X-E2 4.11 reads it at lens attach (0x009673c8) and, set,
+    // gives the rear command dial the aperture; the captured XF23mmF1.4 R,
+    // which has a ring, clears it.
+    r[0x64] = if identity.aperture_ring { 0 } else { 0x02 };
     r[0x65] = 0x02; // extended record present
     let name = identity.model.as_bytes();
     let n = name.len().min(32);
