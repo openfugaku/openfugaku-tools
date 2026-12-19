@@ -73,9 +73,6 @@
       "location": "rear",
       "manual_page": 103,
       "face": "AE-L",
-      "connection_ids": [
-        "controls-adc-2"
-      ],
       "assignable": true,
       "pushable": true,
       "default_function": "AE LOCK ONLY.",
@@ -102,9 +99,6 @@
       "location": "top",
       "manual_page": 8,
       "short_name": "AUTO",
-      "connection_ids": [
-        "controls-gpio-15-7"
-      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -179,9 +173,6 @@
       "location": "rear",
       "manual_page": 21,
       "face": "DISP/BACK",
-      "connection_ids": [
-        "controls-adc-2"
-      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Control indicator displays and return to the previous screen; press in shooting mode to open the Bluetooth connection menu, or hold during playback to go to Bluetooth connection setup.",
@@ -195,9 +186,6 @@
       "location": "top",
       "manual_page": 7,
       "face": "DRIVE",
-      "connection_ids": [
-        "controls-adc-1"
-      ],
       "assignable": false,
       "pushable": true,
       "positions": [
@@ -441,33 +429,12 @@
       "location": "front",
       "manual_page": 121,
       "icon": "flash",
-      "connection_ids": [
-        "flash-pop-up-detect"
-      ],
       "assignable": false,
       "pushable": false,
-      "positions": [
-        {
-          "id": "closed",
-          "label": "Closed"
-        },
-        {
-          "id": "raised",
-          "label": "Raised"
-        }
-      ],
       "default_function": "Pop up the flash.",
       "mechanical": false,
       "behavior": {
-        "kind": "lever",
-        "positions": [
-          {
-            "id": "closed"
-          },
-          {
-            "id": "raised"
-          }
-        ]
+        "kind": "lever"
       }
     },
     "fn1_button": {
@@ -501,23 +468,19 @@
       "location": "front",
       "manual_page": 84,
       "short_name": "FOCUS",
-      "connection_ids": [
-        "controls-adc-8",
-        "controls-adc-9"
-      ],
       "assignable": false,
       "pushable": false,
       "positions": [
         {
-          "id": "S",
+          "id": "S (AF-S)",
           "label": "S (AF-S)"
         },
         {
-          "id": "C",
+          "id": "C (AF-C)",
           "label": "C (AF-C)"
         },
         {
-          "id": "M",
+          "id": "M (manual)",
           "label": "M (manual)"
         }
       ],
@@ -527,13 +490,13 @@
         "kind": "switch",
         "positions": [
           {
-            "id": "S"
+            "id": "S (AF-S)"
           },
           {
-            "id": "C"
+            "id": "C (AF-C)"
           },
           {
-            "id": "M"
+            "id": "M (manual)"
           }
         ]
       }
@@ -543,10 +506,6 @@
       "location": "rear",
       "manual_page": 4,
       "short_name": "FOCUS",
-      "connection_ids": [
-        "controls-adc-2",
-        "controls-adc-14"
-      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Tilt or press to select the focus area and navigate menus.",
@@ -607,9 +566,6 @@
       "location": "rear",
       "manual_page": 26,
       "face": "MENU/OK",
-      "connection_ids": [
-        "controls-adc-2"
-      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Open menus and confirm selections.",
@@ -623,9 +579,6 @@
       "location": "rear",
       "manual_page": 54,
       "icon": "playback",
-      "connection_ids": [
-        "controls-adc-1"
-      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Start playback.",
@@ -639,9 +592,6 @@
       "location": "top",
       "manual_page": 45,
       "face": "ON/OFF",
-      "connection_ids": [
-        "controls-power-controller-00"
-      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -673,9 +623,6 @@
       "location": "rear",
       "manual_page": 339,
       "face": "Q",
-      "connection_ids": [
-        "controls-adc-1"
-      ],
       "assignable": true,
       "pushable": true,
       "default_function": "QUICK MENU.",
@@ -705,10 +652,6 @@
       "location": "top",
       "manual_page": 53,
       "short_name": "SHUTTER",
-      "connection_ids": [
-        "controls-gpio-0-0",
-        "controls-gpio-0-1"
-      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Half-press to focus and lock focus and exposure; press fully to release the shutter.",
@@ -861,28 +804,28 @@
         "channel": 1
       },
       "levels": 4096,
-      "basis": "X-T50 1.32 scanner and factory configuration identify this 12-bit ADC ladder. The released sample comes from the body ADC input defaults. Only independently identified single-contact bands are declared.",
+      "basis": "The X-T50 1.32 scanner rows 76, 77 and 78 (physical keys 87, 88 and 89; DRIVE, K_PLAY, K_Q) are kind 5 with callback 0x14f7870. It compares the cached 12-bit sample at 0x21744e2, channel 1 of the ADC array at 0x21744e0 that the stock scanner reads, against halfword pairs of the installed configuration page through cfg_u16_read 0x158435c, tags 0x3841 to 0x3857. Six bands tile 1701..3750: 2102..2325 holds Q alone, 2618..3066 DRIVE alone and 3067..3750 PLAY alone; the other three hold combined presses, which the board extension declares. Values are halfwords of the update's installed configuration window (flash offset 6684672, 2370592 bytes, SHA-256 b456832c3e55a3c47137bacca7813db327d94d910bcf6d8132a67fb0cfda4f97, fujimod/catalog/firmware/xt50/1.32/settings.generated.json configuration), read from the inverted update image at DAT bias 0x2bc. Samples are band midpoints. No released value is declared: the run's ADC channel 1 sample is 4095, outside every band.",
       "rungs": [
         {
-          "control_id": "playback_button",
-          "band_low": 3067,
-          "band_high": 3750,
-          "sample": 3408,
-          "basis": "X-T50 1.32 scanner physical key 0x58, identified by the firmware key-name decoder. Factory configuration band 3067..3750; the midpoint activates only this contact."
+          "control_id": "quick_menu_button",
+          "band_low": 2102,
+          "band_high": 2325,
+          "sample": 2213,
+          "basis": "Scanner row 78 (physical 89, K_Q, event 44) callback 0x14f7870 reads tag 0x384b (2102) as the low bound and 0x3849 (2325) as the high bound (0x14f7994). 2102..2325 is the band only K_Q accepts; 1880..2101 (PLAY+Q) and 1701..1879 (DRIVE+Q) are shared with a neighboring key and the board extension declares them. The sample is the band midpoint."
         },
         {
           "control_id": "drive_delete_button",
           "band_low": 2618,
           "band_high": 3066,
           "sample": 2842,
-          "basis": "X-T50 1.32 scanner physical key 0x57, identified by the firmware key-name decoder. Factory configuration band 2618..3066; the midpoint activates only this contact."
+          "basis": "Scanner row 76 (physical 87, DRIVE, event 18) callback 0x14f7870 reads tag 0x3853 (2618) as the low bound and 0x3851 (3066) as the high bound (0x14f7924). 2618..3066 is the band only DRIVE accepts; 2326..2617 (DRIVE+PLAY) and 1701..1879 (DRIVE+Q) are declared by the board extension. The sample is the band midpoint."
         },
         {
-          "control_id": "quick_menu_button",
-          "band_low": 2102,
-          "band_high": 2325,
-          "sample": 2213,
-          "basis": "X-T50 1.32 scanner physical key 0x59, identified by the firmware key-name decoder. Factory configuration band 2102..2325; the midpoint activates only this contact."
+          "control_id": "playback_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "Scanner row 77 (physical 88, K_PLAY, event 10) callback 0x14f7870 reads tag 0x3857 (3067) as the low bound and 0x3855 (3750) as the high bound (0x14f78b4). 3067..3750 is the band only K_PLAY accepts; 2326..2617 (DRIVE+PLAY) and 1880..2101 (PLAY+Q) are declared by the board extension. The sample is the band midpoint."
         }
       ]
     },
@@ -892,35 +835,45 @@
         "channel": 2
       },
       "levels": 4096,
-      "basis": "X-T50 1.32 scanner and factory configuration identify this 12-bit ADC ladder. The released sample comes from the body ADC input defaults. Only independently identified single-contact bands are declared.",
+      "basis": "The X-T50 1.32 scanner rows 80, 81 and 82 (physical keys 91, 92 and 93; EXE_M, DISP_B, 8DIR_PUSH) are kind 5 with callback 0x14f76a4, which compares the cached 12-bit sample at 0x21744e4 (channel 2 of the ADC array at 0x21744e0) against configuration tags 0x38a9 to 0x38c3 through cfg_u16_read 0x158435c. Row 79 (physical 90, event 8229) shares the wire in its own band 0..788 (tags 0x38ab 0, 0x38a9 788) and has no catalog control identity, so it is not a rung. Values are halfwords of the update's installed configuration window (flash offset 6684672, 2370592 bytes, SHA-256 b456832c3e55a3c47137bacca7813db327d94d910bcf6d8132a67fb0cfda4f97, fujimod/catalog/firmware/xt50/1.32/settings.generated.json configuration), read from the inverted update image at DAT bias 0x2bc. Samples are band midpoints; the run's ADC channel 2 sample is 4095, outside every band.",
       "rungs": [
         {
           "control_id": "menu_ok_button",
           "band_low": 2102,
           "band_high": 2325,
           "sample": 2213,
-          "basis": "X-T50 1.32 scanner physical key 0x5b, identified by the firmware key-name decoder. Factory configuration band 2102..2325; the midpoint activates only this contact."
+          "basis": "Scanner row 80 (physical 91, EXE_M, event 1) callback 0x14f76a4 reads tag 0x38b7 (2102) as the low bound and 0x38b5 (2325) as the high bound (0x14f76dc). 2102..2325 is the band only MENU accepts; 1880..2101 (MENU+BACK) and 1701..1879 (MENU+8DIR_PUSH) are declared by the board extension. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "Scanner row 82 (physical 93, 8DIR_PUSH, event 68) callback 0x14f76a4 reads tag 0x38bf (2618) as the low bound and 0x38bd (3066) as the high bound (0x14f777c). 2618..3066 is the band only the stick press accepts; 2326..2617 (BACK+STICK_PUSH) and 1701..1879 (MENU+STICK_PUSH) are declared by the board extension. The sample is the band midpoint."
         },
         {
           "control_id": "disp_back_bluetooth_button",
           "band_low": 3067,
           "band_high": 3750,
           "sample": 3408,
-          "basis": "X-T50 1.32 scanner physical key 0x5c, identified by the firmware key-name decoder. Factory configuration band 3067..3750; the midpoint activates only this contact."
-        },
+          "basis": "Scanner row 81 (physical 92, DISP_B, event 9) callback 0x14f76a4 reads tag 0x38c3 (3067) as the low bound and 0x38c1 (3750) as the high bound (0x14f77ec). 3067..3750 is the band only DISP/BACK accepts; 1880..2101 (MENU+BACK) and 2326..2617 (BACK+STICK_PUSH) are declared by the board extension. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 11
+      },
+      "levels": 4096,
+      "basis": "The X-T50 1.32 scanner row 66 (physical key 76, FUNCTION, event 34) is kind 5 with callback 0x14f7c34, which compares the cached 12-bit sample at 0x21744f6 (channel 11 of the ADC array at 0x21744e0) against configuration tags 0x3891 to 0x389f through cfg_u16_read 0x158435c. Values are halfwords of the update's installed configuration window (flash offset 6684672, 2370592 bytes, SHA-256 b456832c3e55a3c47137bacca7813db327d94d910bcf6d8132a67fb0cfda4f97, fujimod/catalog/firmware/xt50/1.32/settings.generated.json configuration), read from the inverted update image at DAT bias 0x2bc. The run's ADC channel 11 sample is 4095, outside every band; the sample is the band midpoint.",
+      "rungs": [
         {
-          "control_id": "ae_lock_button",
-          "band_low": 2618,
-          "band_high": 3066,
-          "sample": 2842,
-          "basis": "X-T50 1.32 scanner physical key 0x5a, identified by the firmware key-name decoder. Factory configuration band 2618..3066; the midpoint activates only this contact."
-        },
-        {
-          "control_id": "focus_stick",
-          "band_low": 0,
-          "band_high": 788,
-          "sample": 394,
-          "basis": "X-T50 1.32 scanner physical key 0x5d, identified by the firmware key-name decoder. Factory configuration band 0..788; the midpoint activates only this contact."
+          "control_id": "fn1_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "Scanner row 66 callback 0x14f7c34 reads tag 0x389f (3067) as the low bound and 0x389d (3750) as the high bound (0x14f7c6c). The callback also accepts 2102..2325 (tags 0x3893 2102, 0x3891 2325) for Fn1 and 2618..3066 and 2326..2617 (tags 0x389b, 0x3899 and 0x3897, 0x3895) for physical key 86 (event 8232), which the catalog has no control for; only the exclusive Fn1 band is a rung here. The sample is the band midpoint."
         }
       ]
     },
@@ -930,35 +883,35 @@
         "channel": 14
       },
       "levels": 4096,
-      "basis": "X-T50 1.32 scanner and factory configuration identify this 12-bit ADC ladder. The released sample comes from the body ADC input defaults. Only independently identified single-contact bands are declared.",
+      "basis": "The X-T50 1.32 focus-stick scanner rows 83 to 90 (physical keys 94..101, events 60..67) are kind 1: the stock row sampler 0x14f7f80 reads the 12-bit sample from the ADC array at 0x21744e0 (source 14) and compares it, inclusive, with the halfwords cfg_u16_read 0x158435c returns at the row's own configuration tags, low bound at the row's lower tag (+0x18) and high bound at its upper tag (+0x1c). Offsets and values of the eight rows: 8DIR_D 14463 (3067)..14461 (3750); 8DIR_L 14459 (2618)..14457 (3066); 8DIR_L_D 14455 (2326)..14453 (2617); 8DIR_R 14451 (2102)..14449 (2325); 8DIR_R_D 14447 (1767)..14445 (2101); 8DIR_U 14443 (1443)..14441 (1766); 8DIR_L_U 14439 (1253)..14437 (1442); 8DIR_R_U 14435 (1109)..14433 (1252). Values are halfwords of the update's installed configuration window (flash offset 6684672, 2370592 bytes, SHA-256 b456832c3e55a3c47137bacca7813db327d94d910bcf6d8132a67fb0cfda4f97, fujimod/catalog/firmware/xt50/1.32/settings.generated.json configuration), read from the inverted update image at DAT bias 0x2bc. The run's ADC channel 14 sample is 4095, outside every band: the stick's centred pose. Samples are band midpoints; the board extension declares the four diagonal bands.",
       "rungs": [
         {
           "control_id": "focus_stick.up",
           "band_low": 1443,
           "band_high": 1766,
           "sample": 1604,
-          "basis": "X-T50 1.32 scanner physical key 0x63, identified by the firmware key-name decoder. Factory configuration band 1443..1766; the midpoint activates only this contact."
-        },
-        {
-          "control_id": "focus_stick.down",
-          "band_low": 3067,
-          "band_high": 3750,
-          "sample": 3408,
-          "basis": "X-T50 1.32 scanner physical key 0x5e, identified by the firmware key-name decoder. Factory configuration band 3067..3750; the midpoint activates only this contact."
-        },
-        {
-          "control_id": "focus_stick.left",
-          "band_low": 2618,
-          "band_high": 3066,
-          "sample": 2842,
-          "basis": "X-T50 1.32 scanner physical key 0x5f, identified by the firmware key-name decoder. Factory configuration band 2618..3066; the midpoint activates only this contact."
+          "basis": "Scanner row 88 (physical 99, 8DIR_U, event 60) names configuration offsets 14443 (0x386b, halfword 1443) and 14441 (0x3869, halfword 1766) against scanner source 14. The sample is the band midpoint."
         },
         {
           "control_id": "focus_stick.right",
           "band_low": 2102,
           "band_high": 2325,
           "sample": 2213,
-          "basis": "X-T50 1.32 scanner physical key 0x61, identified by the firmware key-name decoder. Factory configuration band 2102..2325; the midpoint activates only this contact."
+          "basis": "Scanner row 86 (physical 97, 8DIR_R, event 62) names configuration offsets 14451 (0x3873, halfword 2102) and 14449 (0x3871, halfword 2325) against scanner source 14. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.left",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "Scanner row 84 (physical 95, 8DIR_L, event 66) names configuration offsets 14459 (0x387b, halfword 2618) and 14457 (0x3879, halfword 3066) against scanner source 14. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.down",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "Scanner row 83 (physical 94, 8DIR_D, event 64) names configuration offsets 14463 (0x387f, halfword 3067) and 14461 (0x387d, halfword 3750) against scanner source 14. The sample is the band midpoint."
         }
       ]
     }
