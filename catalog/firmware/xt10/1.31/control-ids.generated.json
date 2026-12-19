@@ -11,7 +11,7 @@
     "sha256": "178d15f8153a8bf1fa6491fc8401e6501fddee3cf8d184b1713eefdda23ae63b"
   },
   "input_readers": {
-    "calibration": null,
+    "calibration": 9717904,
     "scanner": {
       "stable_offset": 21,
       "stable_width": 1,
