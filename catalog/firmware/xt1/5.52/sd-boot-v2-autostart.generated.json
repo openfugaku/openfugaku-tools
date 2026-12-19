@@ -64,5 +64,20 @@
     "source_bytes": 32768,
     "skip": 19284,
     "mask": 0
+  },
+  "card_bridge_link": {
+    "start_host": 9450976,
+    "byte_reader": 8868624,
+    "word_reader": 8870200,
+    "configuration_pointer": 12748220,
+    "default_loader": 8866852,
+    "slice_reader": 8914796,
+    "image_nand_offset": 917504,
+    "image_bytes": 270336,
+    "sha256": "724f408c1e5a833d224bbe4b523b366abfd73d9aec13c5f4a847f9e7d2baa202",
+    "block_bytes": 131072,
+    "block": 7,
+    "block_offset": 17217,
+    "bytes": 54
   }
 }

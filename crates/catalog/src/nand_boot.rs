@@ -5,8 +5,9 @@
 //! relocated state come from the registered boot ROM, and the stage-2 range is
 //! the first part of the stock network heap. A body whose SD card slot sits
 //! behind a card bridge also records where the bridge program lies in NAND,
-//! located from the update's upload call and its method 4 container. The
-//! document holds addresses, sizes and hashes, never firmware bytes.
+//! located from the update's upload call and its method 4 container, and where
+//! the default configuration holds the bridge's link values. The document holds
+//! addresses, sizes and hashes, never firmware bytes.
 use serde::{Deserialize, Serialize};
 
 pub const NAND_BOOT_SCHEMA_URI: &str =
@@ -45,6 +46,9 @@ pub struct FirmwareNandBoot {
     /// whose SD card slot sits behind a card bridge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_bridge_program: Option<NandBootCardBridgeProgram>,
+    /// The link values the bootloader starts that bridge with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_bridge_link: Option<NandBootCardBridgeLink>,
 }
 
 /// Where the card bridge program lies in NAND, and how to decode it alone.
@@ -93,6 +97,52 @@ pub struct NandBootCardBridgeProgram {
     /// Mask applied to each stored byte; NAND holds the container as decoded
     /// from the update, so it is 0.
     pub mask: u8,
+}
+
+/// Where the default configuration holds the card bridge's link values.
+///
+/// Stock sets SATA host and card bridge registers from `bytes` successive
+/// configuration bytes. The update installs a default configuration image in
+/// NAND; the values start `block_offset` bytes into its first block, `block`.
+/// A camera can also keep a configuration of its own, which stock prefers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(missing_as_null)
+)]
+#[serde(deny_unknown_fields)]
+pub struct NandBootCardBridgeLink {
+    /// Address of the SATA host start-up, which reads the first values.
+    pub start_host: u64,
+    /// Address of the function that returns one configuration byte.
+    pub byte_reader: u64,
+    /// Address of the function that returns four configuration bytes as a
+    /// little-endian word.
+    pub word_reader: u64,
+    /// RAM address of the pointer to the configuration.
+    pub configuration_pointer: u64,
+    /// Address of the function that loads the default image when the camera's
+    /// own configuration has no marker.
+    pub default_loader: u64,
+    /// Address of the function it reads fixed NAND blocks with.
+    pub slice_reader: u64,
+    /// NAND offset of the default configuration image.
+    pub image_nand_offset: u64,
+    /// Bytes in that image.
+    pub image_bytes: u64,
+    /// SHA-256 of the link values.
+    pub sha256: String,
+    /// Bytes in each NAND block the bootloader reads.
+    pub block_bytes: u64,
+    /// NAND block that holds the link values.
+    pub block: u32,
+    /// Offset of the first link value in that block, which is also its
+    /// configuration offset.
+    pub block_offset: u64,
+    /// Bytes in the link values.
+    pub bytes: u64,
 }
 
 /// Stage-1 image loaded from NAND and its reset vector.
@@ -245,6 +295,35 @@ impl FirmwareNandBoot {
         }
         if let Some(program) = &self.card_bridge_program {
             program.validate()?;
+        }
+        if let Some(link) = &self.card_bridge_link {
+            link.validate()?;
+        }
+        if self.card_bridge_program.is_some() != self.card_bridge_link.is_some() {
+            return Err("a card bridge needs both its program and its link values".into());
+        }
+        Ok(())
+    }
+}
+
+impl NandBootCardBridgeLink {
+    fn validate(&self) -> Result<(), String> {
+        if self.bytes == 0
+            || self.sha256.len() != 64
+            || !self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("invalid card bridge link value size or hash".into());
+        }
+        let Some(end) = self.block_offset.checked_add(self.bytes) else {
+            return Err("invalid card bridge link value range".into());
+        };
+        if end > self.block_bytes || end > self.image_bytes {
+            return Err(
+                "card bridge link values do not lie in one NAND block of their image".into(),
+            );
+        }
+        if self.block as u64 * self.block_bytes != self.image_nand_offset {
+            return Err("card bridge link values are not in their image's first block".into());
         }
         Ok(())
     }

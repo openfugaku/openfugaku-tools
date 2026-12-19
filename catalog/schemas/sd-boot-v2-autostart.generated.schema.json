@@ -35,6 +35,104 @@
       ],
       "type": "object"
     },
+    "NandBootCardBridgeLink": {
+      "additionalProperties": false,
+      "description": "Where the default configuration holds the card bridge's link values.\n\nStock sets SATA host and card bridge registers from `bytes` successive\nconfiguration bytes. The update installs a default configuration image in\nNAND; the values start `block_offset` bytes into its first block, `block`.\nA camera can also keep a configuration of its own, which stock prefers.",
+      "properties": {
+        "block": {
+          "description": "NAND block that holds the link values.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "block_bytes": {
+          "description": "Bytes in each NAND block the bootloader reads.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "block_offset": {
+          "description": "Offset of the first link value in that block, which is also its\nconfiguration offset.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "byte_reader": {
+          "description": "Address of the function that returns one configuration byte.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "bytes": {
+          "description": "Bytes in the link values.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "configuration_pointer": {
+          "description": "RAM address of the pointer to the configuration.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "default_loader": {
+          "description": "Address of the function that loads the default image when the camera's\nown configuration has no marker.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "image_bytes": {
+          "description": "Bytes in that image.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "image_nand_offset": {
+          "description": "NAND offset of the default configuration image.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "description": "SHA-256 of the link values.",
+          "type": "string"
+        },
+        "slice_reader": {
+          "description": "Address of the function it reads fixed NAND blocks with.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start_host": {
+          "description": "Address of the SATA host start-up, which reads the first values.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "word_reader": {
+          "description": "Address of the function that returns four configuration bytes as a\nlittle-endian word.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start_host",
+        "byte_reader",
+        "word_reader",
+        "configuration_pointer",
+        "default_loader",
+        "slice_reader",
+        "image_nand_offset",
+        "image_bytes",
+        "sha256",
+        "block_bytes",
+        "block",
+        "block_offset",
+        "bytes"
+      ],
+      "type": "object"
+    },
     "NandBootCardBridgeProgram": {
       "additionalProperties": false,
       "description": "Where the card bridge program lies in NAND, and how to decode it alone.\n\nThe update uploads the program with ATA command `0xF7` from a buffer a\ngetter returns. The program sits in a method 4 section; decoding the\ncontainer from `block_offset` of NAND block `block` with a zero-filled\nhistory yields `skip` bytes, then the program.",
@@ -354,6 +452,17 @@
     "boot_rom": {
       "description": "SHA-256 of the boot ROM whose card facts this document uses.",
       "type": "string"
+    },
+    "card_bridge_link": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NandBootCardBridgeLink"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The link values the bootloader starts that bridge with."
     },
     "card_bridge_program": {
       "anyOf": [
