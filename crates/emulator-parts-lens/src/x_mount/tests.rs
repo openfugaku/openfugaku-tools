@@ -628,6 +628,50 @@ fn aperture_ring_changes_raise_status_until_the_ring_is_read() {
 }
 
 #[test]
+fn a_lens_without_a_ring_reads_a_and_refuses_every_stop() {
+    let mut spec = Spec::preset("xf18-55").unwrap();
+    spec.optics.aperture_ring = false;
+    assert!(spec.ring_stops().is_empty());
+    let mut port = Port::with_timing(spec, timing(), ApertureStateLayout::DriveField, TPS).unwrap();
+    let mut time = 0;
+    powered(&port, &mut time);
+    port.set_aperture_ring(0).unwrap();
+    assert_eq!(
+        port.set_aperture_ring(56).unwrap_err(),
+        "lens XF18-55mmF2.8-4 R LM OIS has no aperture ring"
+    );
+    assert_eq!(
+        request(&mut port, family::APERTURE_RING, 0, &mut time).unwrap(),
+        0
+    );
+    assert_eq!(
+        request(&mut port, family::STATUS, 0, &mut time).unwrap() & 0x10,
+        0
+    );
+}
+
+#[test]
+fn the_identification_record_says_whether_the_body_sets_the_aperture() {
+    for name in ["xf18-55", "prime", "xf23", "xf16-80"] {
+        assert_eq!(Spec::preset(name).unwrap().identification[0x64] & 0x02, 0);
+    }
+    let mut description = Description::preset("xf18-55").unwrap();
+    description.optics.aperture_ring = false;
+    let ringless = Spec::invented(&description).unwrap();
+    assert_eq!(ringless.identification[0x64] & 0x02, 0x02);
+    let captured = Spec::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/parts/xf23mmf1.4-r-lens"),
+    )
+    .unwrap();
+    assert_eq!(captured.identification[0x64] & 0x02, 0);
+    let xc =
+        Spec::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/parts/xc16-50-lens"))
+            .unwrap();
+    assert!(xc.ring_stops().is_empty());
+    assert_eq!(xc.identification[0x64] & 0x02, 0x02);
+}
+
+#[test]
 fn configured_part_data_and_message_order_determine_replies() {
     let mut spec = Spec::preset("xf18-55").unwrap();
     spec.link.parameters = 0x1234;
@@ -1469,6 +1513,7 @@ fn catalog_lenses_load_and_invented_records_match_the_generator() {
             && description.id != "xf23mmf2.8-r-wr-lens"
             && description.id != "xf23mmf1.4-r-lens"
             && description.id != "xf50mmf1.0-r-wr-lens"
+            && description.id != "xc16-50-lens"
         {
             continue;
         }
@@ -1511,7 +1556,7 @@ fn catalog_lenses_load_and_invented_records_match_the_generator() {
             }
         }
     }
-    assert_eq!(seen, 6);
+    assert_eq!(seen, 7);
 }
 
 fn synthetic_page(seed: u8) -> Vec<u8> {
