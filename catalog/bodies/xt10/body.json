@@ -1739,6 +1739,36 @@
                 }
               ]
             }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [
+              "serial_gpio"
+            ],
+            "name": "encoder_command_dial",
+            "windows": [],
+            "model": {
+              "kind": "encoder",
+              "gpio": "serial_gpio"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [
+              "serial_gpio"
+            ],
+            "name": "encoder_front_command_dial",
+            "windows": [],
+            "model": {
+              "kind": "encoder",
+              "gpio": "serial_gpio"
+            }
           }
         ],
         "schema": 1,
@@ -1879,6 +1909,21 @@
             {
               "port": 3,
               "pin": 9
+            }
+          ],
+          "phase_ticks": 120000,
+          "rest_phase": 3
+        },
+        "encoder_front_command_dial": {
+          "kind": "encoder",
+          "pins": [
+            {
+              "port": 3,
+              "pin": 13
+            },
+            {
+              "port": 3,
+              "pin": 14
             }
           ],
           "phase_ticks": 120000,
@@ -3210,6 +3255,42 @@
         {
           "kind": "adc",
           "channel": 9
+        }
+      ]
+    },
+    {
+      "id": "controls-encoder-3-8-3-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 3,
+          "pin": 8,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 3,
+          "pin": 9,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "controls-encoder-3-13-3-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 3,
+          "pin": 13,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 3,
+          "pin": 14,
+          "active_level": true
         }
       ]
     },
