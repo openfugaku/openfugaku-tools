@@ -5,7 +5,7 @@
   "body_id": "xt50",
   "manual": {
     "url": "https://app.fujifilm-dsc.com/en/manual/x-t50/x-t50_manual_en_s_f.pdf",
-    "title": "FUJIFILM X-T50 Owner’s Manual (English)",
+    "title": "FUJIFILM X-T50 Owner\u2019s Manual (English)",
     "pages": [
       2,
       3,
@@ -188,48 +188,6 @@
       "face": "DRIVE",
       "assignable": false,
       "pushable": true,
-      "positions": [
-        {
-          "id": "B Single frame",
-          "label": "B Single frame"
-        },
-        {
-          "id": "J High-speed burst",
-          "label": "J High-speed burst"
-        },
-        {
-          "id": "O Low-speed burst",
-          "label": "O Low-speed burst"
-        },
-        {
-          "id": "W ISO BKT",
-          "label": "W ISO BKT"
-        },
-        {
-          "id": "V WHITE BALANCE BKT",
-          "label": "V WHITE BALANCE BKT"
-        },
-        {
-          "id": "BKT Bracketing",
-          "label": "BKT Bracketing"
-        },
-        {
-          "id": "h HDR",
-          "label": "h HDR"
-        },
-        {
-          "id": "j Multiple exposure",
-          "label": "j Multiple exposure"
-        },
-        {
-          "id": "Adv. Adv. MODE",
-          "label": "Adv. Adv. MODE"
-        },
-        {
-          "id": "F Movie",
-          "label": "F Movie"
-        }
-      ],
       "default_function": "Display the drive-mode menu; delete pictures during playback.",
       "mechanical": false,
       "behavior": {
@@ -245,16 +203,16 @@
       "pushable": false,
       "positions": [
         {
-          "id": "−3",
-          "label": "−3"
+          "id": "\u22123",
+          "label": "\u22123"
         },
         {
-          "id": "−2",
-          "label": "−2"
+          "id": "\u22122",
+          "label": "\u22122"
         },
         {
-          "id": "−1",
-          "label": "−1"
+          "id": "\u22121",
+          "label": "\u22121"
         },
         {
           "id": "0",
@@ -285,13 +243,13 @@
           "kind": "positions",
           "positions": [
             {
-              "id": "−3"
+              "id": "\u22123"
             },
             {
-              "id": "−2"
+              "id": "\u22122"
             },
             {
-              "id": "−1"
+              "id": "\u22121"
             },
             {
               "id": "0"
@@ -472,16 +430,16 @@
       "pushable": false,
       "positions": [
         {
-          "id": "S (AF-S)",
-          "label": "S (AF-S)"
+          "id": "S",
+          "label": "S"
         },
         {
-          "id": "C (AF-C)",
-          "label": "C (AF-C)"
+          "id": "C",
+          "label": "C"
         },
         {
-          "id": "M (manual)",
-          "label": "M (manual)"
+          "id": "M",
+          "label": "M"
         }
       ],
       "default_function": "Choose single AF, continuous AF, or manual focus.",
@@ -490,13 +448,13 @@
         "kind": "switch",
         "positions": [
           {
-            "id": "S (AF-S)"
+            "id": "S"
           },
           {
-            "id": "C (AF-C)"
+            "id": "C"
           },
           {
-            "id": "M (manual)"
+            "id": "M"
           }
         ]
       }
@@ -846,10 +804,17 @@
         },
         {
           "control_id": "focus_stick",
+          "band_low": 0,
+          "band_high": 788,
+          "sample": 394,
+          "basis": "X-T50 1.32 scanner row 82 (physical key 93, 8DIR_PUSH, event 68) is kind 5 with callback 0x14f76a4; its physical-key branch 0x5d reads configuration tags 0x38ab (0) and 0x38a9 (788) through cfg_u16_read 0x158435c and accepts 0..788 only. Values are halfwords of the installed configuration page (flash offset 6684672, 2370592 bytes, SHA-256 b456832c3e55a3c47137bacca7813db327d94d910bcf6d8132a67fb0cfda4f97, fujimod/catalog/firmware/xt50/1.32/settings.generated.json configuration). The sample is the band midpoint; the run ADC channel 2 sample is 4095, outside the band."
+        },
+        {
+          "control_id": "ae_lock_button",
           "band_low": 2618,
           "band_high": 3066,
           "sample": 2842,
-          "basis": "Scanner row 82 (physical 93, 8DIR_PUSH, event 68) callback 0x14f76a4 reads tag 0x38bf (2618) as the low bound and 0x38bd (3066) as the high bound (0x14f777c). 2618..3066 is the band only the stick press accepts; 2326..2617 (BACK+STICK_PUSH) and 1701..1879 (MENU+STICK_PUSH) are declared by the board extension. The sample is the band midpoint."
+          "basis": "X-T50 1.32 scanner row 79 (physical key 90, event 8229) is kind 5 with callback 0x14f76a4; its physical-key branch 0x5a reads configuration tags 0x38bf (2618) and 0x38bd (3066) through cfg_u16_read 0x158435c for the key alone, and tags 0x38bb/0x38b9 (2326..2617) and 0x38af/0x38ad (1701..1879) for its combined presses with BACK and MENU/OK. The X-T50 walkthrough acceptance key AEL is physical key 90. Values are halfwords of the installed configuration page (flash offset 6684672, 2370592 bytes, SHA-256 b456832c3e55a3c47137bacca7813db327d94d910bcf6d8132a67fb0cfda4f97, fujimod/catalog/firmware/xt50/1.32/settings.generated.json configuration). The sample is the band midpoint."
         },
         {
           "control_id": "disp_back_bluetooth_button",

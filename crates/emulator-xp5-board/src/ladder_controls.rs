@@ -25,8 +25,9 @@ use fujimod_emulator_devices::parts::pins::Pin;
 
 /// Catalog control identities, including pad directions, and the emulator key
 /// that presses each. A ladder rung on any other identity is refused.
-const CONTROL_KEYS: [(&str, Key); 32] = [
+const CONTROL_KEYS: [(&str, Key); 33] = [
     ("afon_button", Key::AfOn),
+    ("ae_lock_button", Key::AeLock),
     ("fn_button", Key::Fn1),
     ("iso_button", Key::Iso),
     ("movie_recording_button", Key::MovieRecord),
@@ -611,28 +612,27 @@ same pair (0x14f78d8, 0x14f7948), so 1880..2101 is PLAY+Q; control-ids.generated
 the same pair (0x14f78d8, 0x14f7948), so 2326..2617 is DRIVE+PLAY; control-ids.generated.json".into(),
         ),
     ]);
-    // ADC 2: MENU, DISP/BACK and the focus-stick press share tags 0x38ad..0x38bb.
+    // ADC 2: MENU/OK, DISP/BACK and the AE-L button share tags 0x38ad..0x38bb.
+    // The focus-stick press (physical key 0x5d) accepts only the low band
+    // 0..788; the high bands belong to physical key 0x5a (AE-L).
     ladder(options, 2)?.sets.extend([
         set(
-            &[Key::Menu, Key::StickPush],
+            &[Key::Menu, Key::AeLock],
             1701,
             1879,
-            "Callback 0x14f76a4: EXE_M reads tags 0x38af (1701) low and 0x38ad (1879) high, and 8DIR_PUSH accepts \
-the same pair (0x14f7724, 0x14f7738), so 1701..1879 is MENU+8DIR_PUSH; control-ids.generated.json".into(),
+            "Callback 0x14f76a4: EXE_M (physical key 0x5b) reads tags 0x38af (1701) low and 0x38ad (1879) high, and the AE-L key (physical key 0x5a) accepts the same pair (0x14f7834, 0x14f7848), so 1701..1879 is MENU+AE-L; control-ids.generated.json".into(),
         ),
         set(
             &[Key::Menu, Key::Back],
             1880,
             2101,
-            "Callback 0x14f76a4: EXE_M reads tags 0x38b3 (1880) low and 0x38b1 (2101) high, and DISP_B accepts \
-the same pair (0x14f7700, 0x14f77c4), so 1880..2101 is MENU+BACK; control-ids.generated.json".into(),
+            "Callback 0x14f76a4: EXE_M reads tags 0x38b3 (1880) low and 0x38b1 (2101) high, and DISP_B accepts the same pair (0x14f7700, 0x14f77c4), so 1880..2101 is MENU+BACK; control-ids.generated.json".into(),
         ),
         set(
-            &[Key::Back, Key::StickPush],
+            &[Key::Back, Key::AeLock],
             2326,
             2617,
-            "Callback 0x14f76a4: DISP_B reads tags 0x38bb (2326) low and 0x38b9 (2617) high, and 8DIR_PUSH \
-accepts the same pair (0x14f77a0, 0x14f7810), so 2326..2617 is BACK+8DIR_PUSH; control-ids.generated.json"
+            "Callback 0x14f76a4: DISP_B reads tags 0x38bb (2326) low and 0x38b9 (2617) high, and the AE-L key accepts the same pair (0x14f7810, 0x14f7820), so 2326..2617 is BACK+AE-L; control-ids.generated.json"
                 .into(),
         ),
     ]);
@@ -2588,14 +2588,14 @@ mod tests {
             wires,
             [1, 2, 11, 14].map(|channel| ladders::Wire::Adc { channel })
         );
-        // 11 catalog rungs plus the four focus-stick diagonals of the board table.
+        // 12 catalog rungs plus the four focus-stick diagonals of the board table.
         assert_eq!(
             options
                 .ladders
                 .iter()
                 .map(|ladder| ladder.rungs.len())
                 .sum::<usize>(),
-            15
+            16
         );
         let rung = |key: Key| {
             options
@@ -2610,7 +2610,8 @@ mod tests {
         assert_eq!(rung(Key::Delete), (2618, 3066, 2842));
         assert_eq!(rung(Key::Play), (3067, 3750, 3408));
         assert_eq!(rung(Key::Menu), (2102, 2325, 2213));
-        assert_eq!(rung(Key::StickPush), (2618, 3066, 2842));
+        assert_eq!(rung(Key::StickPush), (0, 788, 394));
+        assert_eq!(rung(Key::AeLock), (2618, 3066, 2842));
         assert_eq!(rung(Key::Back), (3067, 3750, 3408));
         assert_eq!(rung(Key::Fn1), (3067, 3750, 3408));
         assert_eq!(rung(Key::StickUp), (1443, 1766, 1604));
@@ -2685,6 +2686,7 @@ mod tests {
         assert_eq!(names.keys[&Key::Quick].0, "quick_menu_button");
         assert_eq!(names.keys[&Key::Fn1].0, "fn1_button");
         assert_eq!(names.keys[&Key::Fn2].0, "fn2_button");
+        assert_eq!(names.keys[&Key::AeLock].0, "ae_lock_button");
         assert_eq!(names.keys[&Key::RearPush].0, "rear_command_dial.press");
         assert_eq!(names.keys[&Key::FrontPush].0, "front_command_dial.press");
         assert!(
