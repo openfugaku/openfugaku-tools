@@ -1769,6 +1769,18 @@ fn xe2s_still_raw_transfer_lasts_its_readout() {
 }
 
 #[test]
+fn xe2_still_raw_transfer_lasts_the_xe2s_readout() {
+    // The X-E2 shares the X-E2S sensor and 151.5 ms still frame. A shorter
+    // RAW transfer lands before stock enables its interrupt and the still
+    // never completes.
+    let prepared = prepared(ResolvedConfiguration::bundled("xe2-411").unwrap()).unwrap();
+    assert_eq!(
+        model(&prepared, "peripheral_13_image_input")["options"]["raw_dma_ticks"],
+        153_600
+    );
+}
+
+#[test]
 fn exr2_construction_takes_declared_movie_readout_timings() {
     let mut resolved = ResolvedConfiguration::bundled("xe2s-111").unwrap();
     let options = &mut resolved
