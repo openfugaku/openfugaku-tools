@@ -842,6 +842,7 @@
       "assignable": true,
       "pushable": true,
       "default_function": "Rotation adjusts aperture, selects quick-menu options, changes focus-frame size, zooms in or out in playback, or selects a scene in auto mode; pressing the center zooms the selected focus area or active playback focus point, and holding it in manual focus selects a focus display.",
+      "role": "command_control",
       "mechanical": false,
       "behavior": {
         "kind": "dial",
