@@ -38,37 +38,37 @@
         {
           "id": "bulk-source",
           "title": "Bulk read source located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "flash-reader",
           "title": "Flash reader located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "state-regions",
           "title": "State-dump regions located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "restart-facts",
           "title": "USB restart request located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "card-files",
           "title": "Optional card file access located",
-          "result": "stale"
+          "result": "not-run"
         },
         {
           "id": "controls",
           "title": "Physical controls mapped to firmware inputs",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "settings-layout",
           "title": "Settings layout located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "sd-facts",
@@ -132,7 +132,7 @@
           "id": "bulk-source",
           "label": "Bulk read source located",
           "stage": "bulk-source",
-          "result": "stale",
+          "result": "pass",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -141,7 +141,7 @@
           "id": "flash-reader",
           "label": "Flash reader located",
           "stage": "flash-reader",
-          "result": "stale",
+          "result": "pass",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -150,15 +150,15 @@
           "id": "state-regions",
           "label": "State-dump regions located",
           "stage": "state-regions",
-          "result": "stale",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "restart-facts",
           "label": "USB restart request located",
           "stage": "restart-facts",
-          "result": "stale",
+          "result": "pass",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -167,7 +167,7 @@
           "id": "card-files",
           "label": "Optional card file access located",
           "stage": "card-files",
-          "result": "stale",
+          "result": "not-run",
           "passed": 0,
           "total": 0
         },
@@ -175,7 +175,7 @@
           "id": "controls",
           "label": "Physical controls mapped to firmware inputs",
           "stage": "controls",
-          "result": "stale",
+          "result": "pass",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -184,7 +184,7 @@
           "id": "settings-layout",
           "label": "Settings layout located",
           "stage": "settings-layout",
-          "result": "stale",
+          "result": "pass",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -397,7 +397,7 @@
           "id": "stock/sd",
           "label": "SD",
           "stage": "stock",
-          "result": "stale",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -625,7 +625,7 @@
         {
           "id": "language-font-bank",
           "title": "Language font bank located and kept out of mod memory",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "mod-memory",
@@ -678,9 +678,9 @@
           "id": "language-font-bank",
           "label": "Language font bank located and kept out of mod memory",
           "stage": "language-font-bank",
-          "result": "stale",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "mod-memory",
@@ -2146,7 +2146,7 @@
       "total": 3
     },
     "sd": {
-      "result": "stale",
+      "result": "fail",
       "passed": 0,
       "total": 2
     },
