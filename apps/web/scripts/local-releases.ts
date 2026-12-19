@@ -26,9 +26,9 @@ export function localReleaseMiddleware(options: LocalReleaseOptions): Connect.Ne
       return;
     }
     const route = releaseRoute(path);
-    // Local pages are built from the local notes, so the release list is the
-    // Worker's only.
-    if (!options.artifacts || !route || route.kind === 'list') {
+    // Local pages are built from the local notes, so the release list and body
+    // release map are the Worker's only.
+    if (!options.artifacts || !route || route.kind === 'list' || route.kind === 'bodies') {
       response.statusCode = 404;
       response.end();
       return;

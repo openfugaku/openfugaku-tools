@@ -13,13 +13,21 @@ same-origin Worker routes.
   newest published release that has a `patches.json` (pre-releases included),
   selected by publication time across all release-list pages.
 - `/releases/list` returns release history for the home and Releases pages.
+- `/releases/bodies` returns `{bodies, assets}`: each camera body's newest
+  published release with a `patches.json` that includes its
+  `<firmware>-latest.json` (keyed by firmware), and the tag of the newest
+  body-bearing release that carries each uploaded asset.
 - `/releases/<tag>/<file>` fetches that release file from GitHub server-side.
   These routes accept GET and HEAD. No GitHub token or browser credentials are
   forwarded. Tags use up to 96 ASCII letters, digits, periods, underscores or
   hyphens, starting with a letter or digit; filenames use the same characters.
-- The `RELEASES` KV namespace keeps the current release and each release file.
-  `/releases/current` answers from it and refreshes it from GitHub in the
+- The `RELEASES` KV namespace keeps the current release, release list, body
+  release map and each release file. `/releases/current`, `/releases/list` and
+  `/releases/bodies` answer from it and refresh it from GitHub in the
   background; release files fall back to it when GitHub fails.
+- Camera update routes read each body's newest release: `/ota/<firmware>/latest.json`
+  comes from that body's newest release containing `<firmware>-latest.json`, and
+  `/ota/store/<file>` comes from the newest body-bearing release carrying that asset.
 - Cloudflare's edge cache keeps current metadata for five minutes and release
   files for one year. Development routes read `FUJIMOD_PATCHES` with no cache.
   The browser verifies patches and SD card assets against their declared identities.
