@@ -195,6 +195,7 @@ private struct CameraHome: View {
   @State private var pickingBody = false
   @State private var editingName = false
   @State private var nickname = ""
+  @AppStorage("DiagnosticsIssue") private var diagnosticsIssue = ""
   @AppStorage("RemoteDiagnostics") private var remote = Diagnostics.configured
   @AppStorage("PCImportAutomatically") private var automaticImport = false
   @AppStorage("TraceDelivery") private var tracing = false
@@ -389,6 +390,9 @@ private struct CameraHome: View {
           Diagnostics.shared.configure(on)
           if on { session.reportScreen() }
         }
+      if remote && !diagnosticsIssue.isEmpty {
+        Text("Diagnostics upload failed · \(diagnosticsIssue)").foregroundStyle(.orange)
+      }
       Toggle("Save Raw Trace", isOn: $tracing)
         .disabled(!v.canSetup)
         .onChange(of: tracing) { _, enabled in

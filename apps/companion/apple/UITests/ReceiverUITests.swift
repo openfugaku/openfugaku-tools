@@ -44,6 +44,19 @@ import XCTest
     recovery.buttons["Cancel"].tap()
   }
 
+  func testUploadFailure() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-receive", "NO", "-camera", "X70", "-RemoteDiagnostics", "YES",
+                           "-DiagnosticsIssue", "idle.Probe · HTTP 400 · Invalid event"]
+    app.launch()
+    let diagnostics = app.switches["Remote Diagnostics"].firstMatch
+    for _ in 0..<5 where !diagnostics.isHittable { app.swipeUp() }
+    XCTAssertTrue(diagnostics.isHittable)
+    let issue = app.staticTexts["Diagnostics upload failed · idle.Probe · HTTP 400 · Invalid event"]
+    capture("DiagnosticsFailure")
+    XCTAssertTrue(issue.isHittable)
+  }
+
   func testGeolocation() {
     let app = XCUIApplication()
     app.launchArguments = ["-receive", "NO", "-RemoteDiagnostics", "NO", "-camera", "X70"]

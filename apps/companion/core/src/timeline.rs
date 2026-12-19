@@ -214,6 +214,7 @@ impl Signal {
                     | "receiveError"
                     | "pairingError"
                     | "Connect.failure"
+                    | "diagnostics.failure"
                     | "Connect.expired"
             )
     }
@@ -264,6 +265,7 @@ impl Signal {
         let event = self.event.as_str();
         let value = self.get("value");
         match event {
+            "diagnostics.failure" => "Diagnostics upload failed",
             "Connect.failure" if stage == SHORTCUT_STAGE => "Shortcut failed",
             "pc.listen" => "Waiting for playback import",
             "pc.progress" if self.fields.get("bytes") == Some(&0) => "Receiving photo",
@@ -301,6 +303,9 @@ impl Signal {
             } else {
                 "PC AUTO SAVE".into()
             };
+        }
+        if event == "diagnostics.failure" {
+            return format!("Code {}", self.get("code"));
         }
         if event == "Connect.failure" && stage == SHORTCUT_STAGE {
             let action = match value {

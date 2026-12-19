@@ -106,7 +106,9 @@ import XCTest
     var events: [[String: Int]] = []
     var opened: URL?
     var accept = true
-    let record: (String, [String: Int]) -> Void = { event, fields in
+    var messages = [String]()
+    let record: (String, [String: Int], String) -> Void = { event, fields, message in
+      messages.append(message)
       XCTAssertEqual(event, "Connect.failure")
       events.append(fields)
     }
@@ -121,6 +123,7 @@ import XCTest
     let message = try XCTUnwrap(shortcuts.prompt?.message)
     XCTAssertTrue(message.contains("Private input & more + 10%"))
     XCTAssertTrue(message.contains("WFActionErrorDomain · -42"))
+    XCTAssertEqual(messages, ["Private input & more + 10%\nWFActionErrorDomain · -42"])
     XCTAssertEqual(events, [["stage": 1001, "phase": 4, "value": 2, "result": 3, "code": -42]])
     shortcuts.handleError(url)
     XCTAssertEqual(events.count, 1)

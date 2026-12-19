@@ -68,7 +68,7 @@ enum ShortcutFile {
   private let defaults: UserDefaults
   private let open: (URL) async -> Bool
   private let importFile: () throws -> URL
-  private let record: (String, [String: Int]) -> Void
+  private let record: (String, [String: Int], String) -> Void
 
   private enum Phase: Int { case prepare = 1, add, launch, callback }
 
@@ -76,12 +76,10 @@ enum ShortcutFile {
                     domain: String? = nil, code: String? = nil) {
     let reason = [domain, code].compactMap { $0 }.joined(separator: " · ")
     let message = [description, reason].filter { !$0.isEmpty }.joined(separator: "\n")
-    // Raw callback text can include private input. Only fixed IDs and a
-    // numeric error code belong in the connection journal and upload.
     var fields = ["stage": 1001, "phase": phase.rawValue, "value": pane.actionID,
                   "result": Self.domainID(domain)]
     if let code, let number = Int(code) { fields["code"] = number }
-    record("Connect.failure", fields)
+    record("Connect.failure", fields, message)
     prompt = Prompt(pane: pane, kind: phase == .callback ? .failed : .unavailable,
                     message: pane.buttonTitle + "\n" + message)
   }
@@ -102,7 +100,7 @@ enum ShortcutFile {
 
   init(defaults: UserDefaults = .standard,
        importFile: @escaping () throws -> URL = ShortcutFile.importURL,
-       record: @escaping (String, [String: Int]) -> Void = { Diagnostics.shared.record($0, $1) },
+       record: @escaping (String, [String: Int], String) -> Void = { Diagnostics.shared.record($0, $1, message: $2) },
        open: @escaping (URL) async -> Bool = { await UIApplication.shared.open($0) }) {
     self.importFile = importFile
     self.record = record
