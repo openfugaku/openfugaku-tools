@@ -1,8 +1,15 @@
+import Combine
 import CompanionTypes
 import SwiftUI
 
 @main struct Companion: App {
   @StateObject private var session = Session()
+  init() {
+    #if os(iOS)
+      ContactAlerts.shared.install()
+    #endif
+  }
+
   var body: some Scene {
     WindowGroup {
       Root().environmentObject(session)
@@ -29,6 +36,13 @@ struct Root: View {
       }
     }.reviewAccessory(session)
       .environment(shortcuts)
+      #if os(iOS)
+        .onReceive(ContactAlerts.shared.$cameraRequested.receive(on: DispatchQueue.main)) { requested in
+          guard requested else { return }
+          session.send(.navigate(.camera))
+          ContactAlerts.shared.consumedCameraRequest()
+        }
+      #endif
       .cameraRegistration(session)
       .modifier(ImportConfirmation())
       .onChange(of: scenePhase, initial: true) {
@@ -64,9 +78,9 @@ struct Root: View {
         }
       } message: { prompt in
         switch prompt.kind {
-        case .setup: Text("Add this shortcut once, then return to Fujimod to run it.")
-        case .failed: Text("The shortcut couldn’t run. If you deleted or renamed it, add it again.")
-        case .unavailable: Text("Open Settings → \(prompt.pane.rawValue) manually.")
+        case .setup: Text("Add Fujimod iPhone once for Wi-Fi, hotspot and recovery. Then return to Fujimod and run it.")
+        case .failed: Text(verbatim: prompt.message)
+        case .unavailable: Text(verbatim: prompt.message + "\nOpen Settings → \(prompt.pane.settingsPane) manually.")
         }
       }
       .onOpenURL { url in
@@ -170,6 +184,8 @@ struct ConnectionHeader: View {
 
 private struct CameraHome: View {
   @ObservedObject private var log = ConnectionLog.shared
+  @ObservedObject private var alerts = ContactAlerts.shared
+  @State private var contactDate = Date.now
   #if DEBUG && targetEnvironment(simulator)
   @State private var reviewHistory = UserDefaults.standard.bool(forKey: "ShowHistory")
   #endif
@@ -179,6 +195,7 @@ private struct CameraHome: View {
   @State private var pickingBody = false
   @State private var editingName = false
   @State private var nickname = ""
+  @AppStorage("DiagnosticsIssue") private var diagnosticsIssue = ""
   @AppStorage("RemoteDiagnostics") private var remote = Diagnostics.configured
   @AppStorage("PCImportAutomatically") private var automaticImport = false
   @AppStorage("TraceDelivery") private var tracing = false
@@ -187,6 +204,21 @@ private struct CameraHome: View {
   var body: some View {
     let v = session.view.connection
     List { controls(v) }
+      .task(id: alerts.expectations) {
+        contactDate = .now
+        let dates = Set(alerts.expectations.values.map(\.alertDate))
+        for deadline in dates.sorted() {
+          let delay = deadline.timeIntervalSinceNow
+          if delay > 0 {
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+          }
+          guard !Task.isCancelled else { return }
+          contactDate = .now
+        }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+        contactDate = .now
+      }
       .listSectionSpacing(16)
       .sheet(isPresented: $pickingBody, onDismiss: { session.connect(.searchBodies(nil)) }) {
         CameraBodyPicker()
@@ -273,6 +305,12 @@ private struct CameraHome: View {
       .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 4)
       .listRowBackground(Color.clear)
     }
+    ForEach(alerts.expectations.keys.sorted(), id: \.self) { id in
+      if let item = alerts.expectations[id],
+         let overdue = alerts.prompt(endpoint: item.endpoint, at: contactDate) {
+        Section { MissedContactPrompt(expectation: overdue) }
+      }
+    }
     if let offer = v.pendingOffer {
       Section {
         Button { session.send(.navigate(.review)) } label: {
@@ -352,6 +390,9 @@ private struct CameraHome: View {
           Diagnostics.shared.configure(on)
           if on { session.reportScreen() }
         }
+      if remote && !diagnosticsIssue.isEmpty {
+        Text("Diagnostics upload failed · \(diagnosticsIssue)").foregroundStyle(.orange)
+      }
       Toggle("Save Raw Trace", isOn: $tracing)
         .disabled(!v.canSetup)
         .onChange(of: tracing) { _, enabled in

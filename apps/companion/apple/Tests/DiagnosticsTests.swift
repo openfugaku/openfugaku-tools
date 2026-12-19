@@ -3,6 +3,31 @@ import XCTest
 @testable import FujiMod
 
 @MainActor final class DiagnosticsTests: XCTestCase {
+  func testRejectedUploadIsPreservedAndRetriedIndependently() throws {
+    let rejected = Diagnostics.Record(id: "a", t: 1, build: 27, source: "sim", event: "Connect.failure",
+                                      fields: ["code": -42], message: "Shortcut failed")
+    let next = Diagnostics.Record(id: "b", t: 2, build: 27, source: "sim", event: "idle.Probe",
+                                  fields: ["report_adc_start": 601])
+    var pending = [rejected, next]
+    Diagnostics.finish(&pending, batch: [rejected, next], status: 400, now: 10)
+    XCTAssertEqual(pending.count, 2)
+    Diagnostics.finish(&pending, batch: [rejected], status: 400, now: 20)
+    let disk = try JSONEncoder().encode(pending)
+    pending = try JSONDecoder().decode([Diagnostics.Record].self, from: disk)
+    XCTAssertEqual(pending.filter { ($0.retryAfter ?? 0) <= 30 }.map(\.id), ["b"])
+    Diagnostics.finish(&pending, batch: [next], status: 204, now: 40)
+    XCTAssertEqual(pending.first?.retryAfter, 60_020)
+    let fields = try XCTUnwrap(pending.first?.wire["fields"] as? [String: Any])
+    XCTAssertEqual(fields["message"] as? String, "Shortcut failed")
+    XCTAssertEqual(fields["code"] as? Int, -42)
+    Diagnostics.finish(&pending, batch: [rejected], status: 503, now: 60_021)
+    XCTAssertEqual(pending.count, 1)
+    Diagnostics.finish(&pending, batch: [rejected], status: 204, now: 65_000)
+    XCTAssertTrue(pending.isEmpty)
+    XCTAssertEqual(Diagnostics.failureMessage(status: 400, data: Data("Invalid event".utf8), error: nil),
+                   "HTTP 400 · Invalid event")
+  }
+
   func testIdleProbeIsSavedLocallyWithPhoneBatteryFields() async throws {
     let recordedAt = Int64(Date().timeIntervalSince1970 * 1000)
     Diagnostics.shared.record("idle.Probe", ["record": 17], at: recordedAt)
