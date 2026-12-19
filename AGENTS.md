@@ -25,6 +25,16 @@ files that generators only read.
 Never put binary data larger than 128 bytes in JSON, whether as base64, hex or
 number arrays. Write it to a separate binary file and reference that file by path from the JSON.
 
+## Error reporting
+
+Never hide errors. Show every failure to the user and record it in telemetry.
+Identify the action that failed, preserve the underlying message and error
+code when available, and give a concrete recovery step when one is known.
+Do not silently discard errors or replace them with a generic message.
+Keep credentials, personal data and private input out of telemetry. Use
+structured fields and respect the user's telemetry settings. Verify both
+the visible error and the telemetry event when testing failure paths.
+
 ## Emulation
 
 Emulator devices, scheduling and CPU backends follow
