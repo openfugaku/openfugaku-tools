@@ -916,10 +916,10 @@ function sports(m: string, w: number, h: number, cx: number) {
       seam + 6.2,
       first ? 87 : 81.9,
       h - seam - 7.5,
-      first ? 'lcd_touch_screen' : 'lcd_touchscreen',
+      'lcd_touchscreen',
       !first,
     ) +
-    pad(col + 6, h - 26, first ? 'selector_buttons' : 'separate', menu, 1.12) +
+    pad(col + 6, h - 26, 'separate', menu, 1.12) +
     key(back, col, h - 9, 'DISP/BACK') +
     (first
       ? ''
