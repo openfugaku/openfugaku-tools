@@ -14,7 +14,7 @@ import XCTest
     XCTAssertEqual(items[1].value, "text")
     XCTAssertEqual(items[2].value, pane.rawValue)
     let error = try XCTUnwrap(items.last?.value)
-    return try XCTUnwrap(URL(string: error + "?errorDomain=NSCocoaErrorDomain&errorCode=4"))
+    return try XCTUnwrap(URL(string: error))
   }
 
   func testSignedIPhoneShortcut() throws {
@@ -29,7 +29,7 @@ import XCTest
       let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
       defer { defaults.removePersistentDomain(forName: suite) }
       var opened = [URL]()
-      let shortcuts = SettingsShortcuts(defaults: defaults) { opened.append($0); return true }
+      let shortcuts = SettingsShortcuts(defaults: defaults, open: { opened.append($0); return true })
       await shortcuts.request(pane)
       XCTAssertEqual(shortcuts.prompt, .init(pane: pane, kind: .setup))
       XCTAssertTrue(opened.isEmpty)
@@ -46,7 +46,7 @@ import XCTest
       await shortcuts.run(pane)
       XCTAssertNil(shortcuts.prompt)
       let first = try callback(XCTUnwrap(opened.last), pane: pane)
-      let nextLaunch = SettingsShortcuts(defaults: defaults) { opened.append($0); return true }
+      let nextLaunch = SettingsShortcuts(defaults: defaults, open: { opened.append($0); return true })
       await nextLaunch.request(pane)
       XCTAssertNil(nextLaunch.prompt)
       XCTAssertEqual(opened.count, 3)
@@ -54,7 +54,7 @@ import XCTest
       nextLaunch.handleError(first)
       XCTAssertNil(nextLaunch.prompt)
 
-      let relaunched = SettingsShortcuts(defaults: defaults) { _ in false }
+      let relaunched = SettingsShortcuts(defaults: defaults, open: { _ in false })
       relaunched.handleError(latest)
       XCTAssertEqual(relaunched.prompt?.kind, .failed)
       XCTAssertTrue(relaunched.prompt?.message.contains("without a message") == true)
@@ -77,7 +77,7 @@ import XCTest
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     var opened = [URL]()
-    let shortcuts = SettingsShortcuts(defaults: defaults) { opened.append($0); return true }
+    let shortcuts = SettingsShortcuts(defaults: defaults, open: { opened.append($0); return true })
     await shortcuts.run(.recovery)
     let stale = try callback(XCTUnwrap(opened.last), pane: .recovery)
     for pane in NetworkSettings.allCases {
@@ -144,7 +144,7 @@ import XCTest
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(UUID().uuidString, forKey: "FugakuLink Personal Hotspot Settings")
     defaults.set(UUID().uuidString, forKey: "Fujimod Hotspot Recovery")
-    let shortcuts = SettingsShortcuts(defaults: defaults) { _ in XCTFail("Must offer the new shortcut"); return false }
+    let shortcuts = SettingsShortcuts(defaults: defaults, open: { _ in XCTFail("Must offer the new shortcut"); return false })
     await shortcuts.request(.hotspot)
     XCTAssertEqual(shortcuts.prompt, .init(pane: .hotspot, kind: .setup))
   }
