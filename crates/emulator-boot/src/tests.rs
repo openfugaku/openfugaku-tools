@@ -1513,10 +1513,12 @@ fn exr2_x_trans_bodies_declare_the_avc_codec() {
 }
 
 #[test]
-fn xe2_declares_the_xe2s_x_mount_lens() {
-    let xe2 = prepare("xe2-411", &[]).unwrap();
+fn exr2_interchangeable_lens_bodies_declare_the_xe2s_x_mount_lens() {
     let xe2s = prepare("xe2s-111", &[]).unwrap();
-    assert_eq!(model(&xe2, "lens"), model(&xe2s, "lens"));
+    for firmware in ["xe2-411", "xt10-131"] {
+        let body = prepare(firmware, &[]).unwrap();
+        assert_eq!(model(&body, "lens"), model(&xe2s, "lens"), "{firmware}");
+    }
 }
 
 #[test]
