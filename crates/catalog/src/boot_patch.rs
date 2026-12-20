@@ -118,6 +118,17 @@ pub struct BootPatchTrigger {
     /// Mask applied to the base register before reporting a range.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address_mask: Option<u32>,
+    /// Byte offset from `base_register` of the word holding the base, when the
+    /// register points at it instead of holding it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_offset: Option<u32>,
+    /// Byte offset from `length_register` of the word holding the length.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_offset: Option<u32>,
+    /// Bits added to a reported address to reach its bytes, when stock copied
+    /// the range through this alias of the address it reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_alias: Option<u32>,
     /// Resident units and units streamed by this or earlier triggers.
     pub units: Vec<String>,
 }
@@ -224,24 +235,37 @@ impl FirmwareBootPatch {
                     trigger.name
                 ));
             }
+            let offset = |value: Option<u32>| value.is_none_or(|v| v <= 0xffc && v % 4 == 0);
+            let operands = offset(trigger.base_offset) && offset(trigger.length_offset);
             match (
                 trigger.kind,
                 &trigger.base_register,
                 &trigger.length_register,
                 trigger.address_mask,
             ) {
-                (BootPatchTriggerKind::Once, None, None, None) => {}
+                (BootPatchTriggerKind::Once, None, None, None)
+                    if trigger.base_offset.is_none()
+                        && trigger.length_offset.is_none()
+                        && trigger.access_alias.is_none() => {}
                 (BootPatchTriggerKind::Range, Some(base), Some(length), Some(mask))
-                    if register(base) && register(length) && mask != 0 => {}
+                    if register(base)
+                        && register(length)
+                        && mask != 0
+                        && operands
+                        && trigger
+                            .access_alias
+                            .is_none_or(|alias| alias != 0 && mask == u32::MAX) => {}
                 (BootPatchTriggerKind::Range, _, _, _) => {
                     return Err(format!(
-                        "boot-patch: range trigger {} needs base and length registers and a nonzero address mask",
+                        "boot-patch: range trigger {} needs base and length registers, word-aligned \
+                         offsets below 0x1000, a nonzero address mask, and an access alias only \
+                         with a full mask",
                         trigger.name
                     ));
                 }
                 _ => {
                     return Err(format!(
-                        "boot-patch: once trigger {} names registers",
+                        "boot-patch: once trigger {} names range operands",
                         trigger.name
                     ));
                 }

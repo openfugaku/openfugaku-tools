@@ -85,8 +85,26 @@
       "additionalProperties": false,
       "description": "One site whose completion means its group can be applied.",
       "properties": {
+        "access_alias": {
+          "description": "Bits added to a reported address to reach its bytes, when stock copied\nthe range through this alias of the address it reports.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "address_mask": {
           "description": "Mask applied to the base register before reporting a range.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "base_offset": {
+          "description": "Byte offset from `base_register` of the word holding the base, when the\nregister points at it instead of holding it.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -110,6 +128,15 @@
         "kind": {
           "$ref": "#/$defs/BootPatchTriggerKind",
           "description": "Whether the site is once or reports a range."
+        },
+        "length_offset": {
+          "description": "Byte offset from `length_register` of the word holding the length.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "length_register": {
           "description": "ARM register holding the copied length for a range trigger.",

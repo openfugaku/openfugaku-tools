@@ -43,6 +43,30 @@ fn located_boot_patch_facts_resolve() {
     invalid.triggers[2].address_mask = Some(0);
     assert!(invalid.validate().is_err());
 
+    // A range read through pointers and copied through an alias.
+    let mut section = facts.clone();
+    let trigger = &mut section.triggers[2];
+    trigger.address_mask = Some(u32::MAX);
+    trigger.base_offset = Some(4);
+    trigger.length_offset = Some(0x18);
+    trigger.access_alias = Some(0x4000_0000);
+    assert!(section.validate().is_ok());
+    for (base, length, alias, mask) in [
+        (Some(2), Some(0x18), Some(0x4000_0000), u32::MAX),
+        (Some(4), Some(0x1000), Some(0x4000_0000), u32::MAX),
+        (Some(4), Some(0x18), Some(0), u32::MAX),
+        (Some(4), Some(0x18), Some(0x4000_0000), 0xbfff_ffff),
+    ] {
+        let mut invalid = section.clone();
+        let trigger = &mut invalid.triggers[2];
+        (trigger.base_offset, trigger.length_offset) = (base, length);
+        (trigger.access_alias, trigger.address_mask) = (alias, Some(mask));
+        assert!(invalid.validate().is_err());
+    }
+    let mut once = facts.clone();
+    once.triggers[0].access_alias = Some(0x4000_0000);
+    assert!(once.validate().is_err());
+
     assert_eq!(facts.clears.len(), 6);
     let section5 = facts
         .clears
