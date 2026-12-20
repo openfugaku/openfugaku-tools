@@ -92,7 +92,7 @@ test('the card ZIP holds every checked file and a clean Git repository of FUJIMO
   }
 });
 
-test('cardFiles uses absolute release assets and the OTA store path', async () => {
+test('cardFiles resolves release assets through their owning release and uses the OTA store path', async () => {
   const releaseData = new TextEncoder().encode('release asset');
   const storeData = new TextEncoder().encode('store asset');
   const storeSha = await sha256(storeData);
@@ -110,7 +110,7 @@ test('cardFiles uses absolute release assets and the OTA store path', async () =
       {
         path: 'FFBOOT.BIN',
         from: 'release',
-        asset: 'https://fujimod.test/releases/v1/STAGE2.BIN',
+        asset: 'STAGE2.BIN',
         sha256: await sha256(releaseData),
         bytes: releaseData.length,
       },
@@ -122,7 +122,11 @@ test('cardFiles uses absolute release assets and the OTA store path', async () =
         bytes: storeData.length,
       },
     ],
-    { assetBase: 'https://fujimod.test/releases/v2/', fetcher },
+    {
+      assetBase: 'https://fujimod.test/releases/v2/',
+      assetBases: { 'STAGE2.BIN': 'https://fujimod.test/releases/v1/' },
+      fetcher,
+    },
   );
   expect(urls.sort()).toEqual(
     [

@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test';
-import { assetUrl, loadRelease, loadReleaseFiles } from './release.ts';
+import { loadRelease, loadReleaseFiles, releaseAssetUrl } from './release.ts';
 import { validateIndex, verifyPatch } from './catalog.ts';
 import { sha256 } from './patcher.ts';
 const source = 'a'.repeat(64);
@@ -73,13 +73,19 @@ async function fixture(sd_boot_v1_installable = false, fpupdate = false) {
   return { notes, index, patch, fetcher, files };
 }
 
-test('asset URLs preserve absolute URLs and encode release asset names', () => {
-  expect(assetUrl('https://cdn.example/a/b?x=1', 'https://fujimod.com/releases/v2/').href).toBe(
-    'https://cdn.example/a/b?x=1',
-  );
-  expect(assetUrl('A B/fmpatch', 'https://fujimod.com/releases/v2/').href).toBe(
-    'https://fujimod.com/releases/v2/A%20B%2Ffmpatch',
-  );
+test('release asset URLs resolve names through their owning release and encode them', () => {
+  expect(
+    releaseAssetUrl({ assetBase: 'https://fujimod.com/releases/v2/' }, 'A B/fmpatch').href,
+  ).toBe('https://fujimod.com/releases/v2/A%20B%2Ffmpatch');
+  expect(
+    releaseAssetUrl(
+      {
+        assetBase: 'https://fujimod.com/releases/v2/',
+        assetBases: { 'old.fmpatch': 'https://fujimod.com/releases/v1/' },
+      },
+      'old.fmpatch',
+    ).href,
+  ).toBe('https://fujimod.com/releases/v1/old.fmpatch');
 });
 
 test('runtime release fetches metadata and Markdown at same-origin URLs', async () => {
@@ -93,6 +99,10 @@ test('runtime release fetches metadata and Markdown at same-origin URLs', async 
     notesText: '# Release\n\nRelease notes.',
     firmwares: [{ downloads: { sd_boot_v1: true, sd_boot_v1_installable: false } }],
     firmwareTags: { 'test-100': 'v2' },
+    assetBases: {
+      'notes.md': 'https://fujimod.com/releases/v2/',
+      'test.fmpatch': 'https://fujimod.com/releases/v2/',
+    },
   });
   expect(
     f.fetcher.mock.calls.map(([url]) => (url instanceof Request ? url.url : url.toString())),
@@ -113,6 +123,10 @@ test('a missing bodies map keeps the single newest release', async () => {
     firmwares: [{ id: 'test-100' }],
     patches: f.index.patches,
     firmwareTags: { 'test-100': 'v2' },
+    assetBases: {
+      'notes.md': 'https://fujimod.com/releases/v2/',
+      'test.fmpatch': 'https://fujimod.com/releases/v2/',
+    },
   });
 });
 
@@ -191,22 +205,42 @@ test('each firmware uses the release named for its body', async () => {
           prerelease: false,
         },
       },
-      assets: {},
+      assets: {
+        'notes.md': 'v2',
+        'x70.fmpatch': 'v2',
+        'STAGE2.BIN': 'v2',
+        'X70.BIN': 'v2',
+        'xe2s-111.fmpatch': 'v1',
+        'XE2S.BIN': 'v1',
+      },
     }),
   );
   const release = await loadRelease('https://fujimod.com/recovery/', f.fetcher);
+  expect(() => validateIndex(release)).not.toThrow();
   expect(release?.firmwares.map(({ id, version }) => ({ id, version }))).toEqual([
     { id: 'x70-110', version: '1.10' },
     { id: 'xe2s-111', version: '1.11' },
   ]);
   expect(release?.firmwareTags).toEqual({ 'x70-110': 'v2', 'xe2s-111': 'v1' });
   expect(release?.patches[x70Sha]).toBe('x70.fmpatch');
-  expect(release?.patches[xe2sSha]).toBe('https://fujimod.com/releases/v1/xe2s-111.fmpatch');
-  expect(release?.sd_card_files).toEqual([
-    commonCard,
-    { ...x70Card, asset: 'https://fujimod.com/releases/v2/X70.BIN' },
-    { ...xe2sCard, asset: 'https://fujimod.com/releases/v1/XE2S.BIN' },
-  ]);
+  expect(release?.patches[xe2sSha]).toBe('xe2s-111.fmpatch');
+  expect(release?.sd_card_files).toEqual([commonCard, x70Card, xe2sCard]);
+  expect(release?.assetBases).toMatchObject({
+    'notes.md': 'https://fujimod.com/releases/v2/',
+    'x70.fmpatch': 'https://fujimod.com/releases/v2/',
+    'STAGE2.BIN': 'https://fujimod.com/releases/v2/',
+    'X70.BIN': 'https://fujimod.com/releases/v2/',
+    'xe2s-111.fmpatch': 'https://fujimod.com/releases/v1/',
+    'XE2S.BIN': 'https://fujimod.com/releases/v1/',
+  });
+  expect(releaseAssetUrl(release!, release!.patches[xe2sSha]).href).toBe(
+    'https://fujimod.com/releases/v1/xe2s-111.fmpatch',
+  );
+  expect(
+    release!.sd_card_files
+      ?.filter((file) => file.firmware === 'xe2s-111')
+      .map((file) => releaseAssetUrl(release!, file.asset).href),
+  ).toEqual(['https://fujimod.com/releases/v1/XE2S.BIN']);
 });
 test('missing notes produces no text, and omitted download switches default to false without mutation', async () => {
   const f = await fixture();

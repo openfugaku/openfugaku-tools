@@ -1,10 +1,15 @@
 import { patch, sha256 } from './patcher.ts';
 import { validateIndex, verifyPatch, type PatchIndex } from './catalog.ts';
-import { assetUrl } from './release.ts';
+import { releaseAssetUrl } from './release.ts';
 const worker = self as unknown as DedicatedWorkerGlobalScope;
 worker.onmessage = async ({
-  data: { file, index, artifactBase },
-}: MessageEvent<{ file: Blob; index: PatchIndex; artifactBase: string }>) => {
+  data: { file, index, artifactBase, assetBases },
+}: MessageEvent<{
+  file: Blob;
+  index: PatchIndex;
+  artifactBase: string;
+  assetBases: Record<string, string>;
+}>) => {
   try {
     validateIndex(index);
     worker.postMessage({ stage: 'Checking firmware…' });
@@ -18,9 +23,10 @@ worker.onmessage = async ({
     if (base.length !== firmware.bytes)
       throw new Error('Firmware size does not match its release entry.');
     worker.postMessage({ stage: `Building ${firmware.model} ${firmware.version} SD boot files…` });
-    const response = await fetch(assetUrl(index.patches[digest], artifactBase), {
-      cache: 'no-cache',
-    });
+    const response = await fetch(
+      releaseAssetUrl({ assetBase: artifactBase, assetBases }, index.patches[digest]),
+      { cache: 'no-cache' },
+    );
     if (!response.ok)
       throw new Error('The release patch could not be downloaded. Please try again.');
     const compiled = new Uint8Array(await response.arrayBuffer());

@@ -11,17 +11,29 @@ export interface ReleaseFiles extends PatchIndex {
 export type LoadedRelease = ReleaseFiles &
   ReleaseInfo & {
     firmwareTags: Record<string, string>;
+    assetBases: Record<string, string>;
   };
 
-export function assetUrl(nameOrUrl: string, base: string | URL): URL {
-  return /^[a-z][a-z0-9+.-]*:/i.test(nameOrUrl)
-    ? new URL(nameOrUrl)
-    : new URL(encodeURIComponent(nameOrUrl), base);
+export function releaseAssetUrl(
+  release: { assetBase: string; assetBases?: Record<string, string> },
+  name: string,
+): URL {
+  return new URL(encodeURIComponent(name), release.assetBases?.[name] ?? release.assetBase);
 }
 
 interface ReleaseBodies {
   bodies: Record<string, { tag: string }>;
   assets: Record<string, string>;
+}
+
+function newestAssetBases(files: ReleaseFiles): Record<string, string> {
+  return Object.fromEntries(
+    [
+      ...(files.notes ? [files.notes.name] : []),
+      ...Object.values(files.patches),
+      ...(files.sd_card_files ?? []).map((file) => file.asset),
+    ].map((name): [string, string] => [name, files.assetBase]),
+  );
 }
 
 /** Fetch just the files for the requested version. Never fall back to a newer build. */
@@ -52,7 +64,7 @@ export async function loadRelease(
   const files = await loadReleaseFiles(base, info.tag, fetcher);
   let notesText: string | undefined;
   if (files.notes) {
-    const notes = await fetcher(assetUrl(files.notes.name, files.assetBase));
+    const notes = await fetcher(releaseAssetUrl(files, files.notes.name));
     if (!notes.ok) throw Error('Release asset unavailable: ' + files.notes.name);
     notesText = await notes.text();
   }
@@ -63,15 +75,26 @@ export async function loadRelease(
       ...info,
       ...(notesText !== undefined && { notesText }),
       firmwareTags: Object.fromEntries(files.firmwares.map((firmware) => [firmware.id, info.tag])),
+      assetBases: newestAssetBases(files),
     };
   }
   if (!bodiesResponse.ok) throw Error('Release bodies unavailable.');
-  const { bodies } = (await bodiesResponse.json()) as ReleaseBodies;
+  const { bodies, assets } = (await bodiesResponse.json()) as ReleaseBodies;
   const tagFor = (id: string) => bodies[sdBootV2Firmware(id)]?.tag ?? info.tag;
   const tags = new Set<string>();
   for (const body of Object.values(bodies)) if (body.tag !== info.tag) tags.add(body.tag);
   const tagFiles = new Map<string, ReleaseFiles>();
   for (const tag of tags) tagFiles.set(tag, await loadReleaseFiles(base, tag, fetcher));
+  const baseForTag = (tag: string) =>
+    tag === info.tag
+      ? files.assetBase
+      : (tagFiles.get(tag)?.assetBase ?? new URL(releasePath(tag), base).href);
+  const assetBases: Record<string, string> = {
+    ...Object.fromEntries(
+      Object.entries(assets).map(([name, tag]): [string, string] => [name, baseForTag(tag)]),
+    ),
+    ...newestAssetBases(files),
+  };
   const retained = files.firmwares.filter((firmware) => tagFor(firmware.id) === info.tag);
   const added: PatchIndex['firmwares'] = [];
   for (const [tag, filesForTag] of tagFiles) {
@@ -87,10 +110,9 @@ export async function loadRelease(
   for (const [tag, filesForTag] of tagFiles) {
     for (const firmware of filesForTag.firmwares) {
       if (bodies[sdBootV2Firmware(firmware.id)]?.tag !== tag) continue;
-      patches[firmware.sha256] = new URL(
-        encodeURIComponent(filesForTag.patches[firmware.sha256]),
-        filesForTag.assetBase,
-      ).href;
+      const name = filesForTag.patches[firmware.sha256];
+      patches[firmware.sha256] = name;
+      assetBases[name] ??= filesForTag.assetBase;
     }
   }
   const commonCards = (files.sd_card_files ?? []).filter(
@@ -104,10 +126,8 @@ export async function loadRelease(
     for (const file of filesForTag.sd_card_files) {
       if (file.processor !== undefined || file.firmware === undefined) continue;
       if (sdBootV2Firmware(file.firmware) !== sdBootV2Firmware(firmware.id)) continue;
-      firmwareCards.push({
-        ...file,
-        asset: new URL(encodeURIComponent(file.asset), filesForTag.assetBase).href,
-      });
+      firmwareCards.push(file);
+      assetBases[file.asset] ??= filesForTag.assetBase;
     }
   }
   return {
@@ -120,5 +140,6 @@ export async function loadRelease(
       ? { sd_card_files: [...commonCards, ...firmwareCards] }
       : {}),
     firmwareTags,
+    assetBases,
   };
 }
