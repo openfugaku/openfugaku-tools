@@ -623,6 +623,14 @@ and ROW 73 (M) accepts channel 8 not above 2560 with channel 9 above 2560. With 
 S = high/low, C = low/low and M = low/high each scan pass reports exactly its own key, and the rails high/high \
 report none, so the model's low 0 and high 4095 select those three positions.";
 
+const XT50_DIALS: &str = "X-T50 1.32 scanner rows 29..48 and 49..65 (kind 1, ADC channels 7 and 13, table \
+0x1d4cbc0): each row names two configuration offsets, read through cfg_u16_read 0x158435c as inclusive band \
+low/high, and the row's debug key in control-ids.generated.json names the exposure compensation or shutter speed \
+stop it carries (E-D=0, E-D-0.3 .. E-D-3.0, E-D=C, E-D+3.0 .. E-D+0.3; S-A, S-1/4000 .. S-1/1, S-T, S-B). \
+The samples are the band midpoints; the body's idle samples (4095 on both channels) read the neutral 0 stop \
+and A. Row 55 (physical key 65, event 12328, band 2423..2663 between 1/125 and 1/250) has no debug key and no \
+X-T50 catalog shutter position: it is declared as 180 so the dial's bands cover the channel.";
+
 /// The X-T50's ADC 1, 2 and 11 push-button wires, the focus-stick diagonals and
 /// the focus-mode selector's two-channel code. The catalog carries one rung per
 /// control held alone; the combined presses and the diagonal stick directions
@@ -775,6 +783,70 @@ halfword 1109) and 14433 (0x3861, halfword 1252) against scanner source 14.",
         ],
         basis: XT50_FOCUS.into(),
     });
+    // Two more latched position dials: exposure compensation on ADC 7 and shutter
+    // speed on ADC 13 (scanner rows 29..48 and 49..65).
+    let dial = |name: &str, aliases: &[&str], channel, entries: &[(&str, &[&str], u16, u16, bool)]| {
+        ladders::PositionDial {
+            name: name.into(),
+            aliases: aliases.iter().map(|alias| (*alias).to_owned()).collect(),
+            channel,
+            positions: positions(entries),
+            basis: XT50_DIALS.into(),
+        }
+    };
+    options.dials.extend([
+        dial(
+            "ev",
+            &["exposure", "exposure_compensation_dial"],
+            7,
+            &[
+                ("0", &["=0", "−0"], 3992, 4095, false),
+                ("-0.3", &["−0.3", "-1/3"], 3783, 3991, false),
+                ("-0.7", &["−0.7", "-2/3"], 3576, 3782, false),
+                ("-1", &["−1"], 3369, 3575, false),
+                ("-1.3", &["−1.3", "-1 1/3"], 3163, 3368, false),
+                ("-1.7", &["−1.7", "-1 2/3"], 2957, 3162, false),
+                ("-2", &["−2"], 2751, 2956, false),
+                ("-2.3", &["−2.3", "-2 1/3"], 2547, 2750, false),
+                ("-2.7", &["−2.7", "-2 2/3"], 2342, 2546, false),
+                ("-3", &["−3"], 2138, 2341, false),
+                ("C", &[], 1934, 2137, false),
+                ("+3", &[], 1730, 1933, false),
+                ("+2.7", &["+2 2/3"], 1526, 1729, false),
+                ("+2.3", &["+2 1/3"], 1323, 1525, false),
+                ("+2", &[], 1119, 1322, false),
+                ("+1.7", &["+1 2/3"], 915, 1118, false),
+                ("+1.3", &["+1 1/3"], 712, 914, false),
+                ("+1", &[], 507, 711, false),
+                ("+0.7", &["+2/3"], 303, 506, false),
+                ("+0.3", &["+1/3"], 100, 302, false),
+            ],
+        ),
+        dial(
+            "ss",
+            &["shutter", "shutter_speed_dial"],
+            13,
+            &[
+                ("A", &["AUTO"], 3957, 4095, false),
+                ("4000", &["1/4000"], 3683, 3956, false),
+                ("2000", &["1/2000"], 3418, 3682, false),
+                ("1000", &["1/1000"], 3160, 3417, false),
+                ("500", &["1/500"], 2909, 3159, false),
+                ("250", &["1/250"], 2664, 2908, false),
+                ("180", &["1/180"], 2423, 2663, false),
+                ("125", &["1/125"], 2187, 2422, false),
+                ("60", &["1/60"], 1953, 2186, false),
+                ("30", &["1/30"], 1721, 1952, false),
+                ("15", &["1/15"], 1492, 1720, false),
+                ("8", &["1/8"], 1262, 1491, false),
+                ("4", &["1/4"], 1033, 1261, false),
+                ("2", &["1/2"], 803, 1032, false),
+                ("1", &["1S", "1 sec"], 571, 802, false),
+                ("T", &[], 336, 570, false),
+                ("B", &[], 100, 335, false),
+            ],
+        ),
+    ]);
     Ok(())
 }
 
@@ -1966,7 +2038,11 @@ fn extension_ids(
                     "Front command dial press",
                 ),
             ],
-            &[("focus", "focus_mode_selector")],
+            &[
+                ("ev", "exposure_compensation_dial"),
+                ("focus", "focus_mode_selector"),
+                ("ss", "shutter_speed_dial"),
+            ],
         ),
         _ => (&[], &[]),
     }
@@ -2962,10 +3038,37 @@ mod tests {
             .map(|channel| adc_sample(inputs(&mut run), channel).unwrap())
             .collect();
         assert_eq!(focus.position_at(&adc).unwrap().label, "S");
-        // No latched position dials, switches or command dials: the X-T50
-        // catalog declares only the focus selector, and no turn keys were
-        // located for the command dials.
-        assert!(options.dials.is_empty());
+        // Two latched position dials: exposure compensation on ADC 7 and shutter
+        // speed on ADC 13. No switches and no command-dial encoder were located.
+        let dials: Vec<(&str, u8, usize)> = options
+            .dials
+            .iter()
+            .map(|dial| (dial.name.as_str(), dial.channel, dial.positions.len()))
+            .collect();
+        assert_eq!(dials, [("ev", 7, 20), ("ss", 13, 17)]);
+        let band = |dial: &str, label: &str| {
+            let found = options
+                .dials
+                .iter()
+                .find(|item| item.name == dial)
+                .unwrap()
+                .positions
+                .iter()
+                .find(|position| position.label == label)
+                .unwrap();
+            (found.band_low, found.band_high, found.sample)
+        };
+        assert_eq!(band("ev", "0"), (3992, 4095, 4043));
+        assert_eq!(band("ev", "-3"), (2138, 2341, 2239));
+        assert_eq!(band("ev", "+3"), (1730, 1933, 1831));
+        assert_eq!(band("ev", "C"), (1934, 2137, 2035));
+        assert_eq!(band("ss", "A"), (3957, 4095, 4026));
+        assert_eq!(band("ss", "4000"), (3683, 3956, 3819));
+        assert_eq!(band("ss", "250"), (2664, 2908, 2786));
+        assert_eq!(band("ss", "1"), (571, 802, 686));
+        assert_eq!(band("ss", "T"), (336, 570, 453));
+        assert_eq!(band("ss", "B"), (100, 335, 217));
+        // The body's idle samples read 0 on ADC 7 and A on ADC 13.
         assert!(options.switches.is_empty());
         assert!(options.rear_dial.is_none() && options.front_dial.is_none());
         let names = panel_names(&ResolvedConfiguration::bundled("xt50-132").unwrap()).unwrap();
@@ -2974,6 +3077,8 @@ mod tests {
             [Pin { port: 0, pin: 0 }, Pin { port: 0, pin: 1 }]
         );
         assert_eq!(names.positions["focus"].0, "focus_mode_selector");
+        assert_eq!(names.positions["ev"].0, "exposure_compensation_dial");
+        assert_eq!(names.positions["ss"].0, "shutter_speed_dial");
         assert_eq!(names.keys[&Key::Quick].0, "quick_menu_button");
         assert_eq!(names.keys[&Key::Fn1].0, "fn1_button");
         assert_eq!(names.keys[&Key::Fn2].0, "fn2_button");
@@ -2984,6 +3089,16 @@ mod tests {
             extension_ids("xt50")
                 .1
                 .contains(&("focus", "focus_mode_selector"))
+        );
+        assert!(
+            extension_ids("xt50")
+                .1
+                .contains(&("ev", "exposure_compensation_dial"))
+        );
+        assert!(
+            extension_ids("xt50")
+                .1
+                .contains(&("ss", "shutter_speed_dial"))
         );
     }
 

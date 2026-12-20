@@ -241,7 +241,7 @@
         {
           "id": "stock",
           "title": "Stock features reproduced",
-          "result": "partial"
+          "result": "not-run"
         },
         {
           "id": "sd-boot-v1-stock-boots-in-emulator",
@@ -297,7 +297,7 @@
           "id": "stock/record-picture",
           "label": "Record picture",
           "stage": "stock",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -306,7 +306,7 @@
           "id": "stock/record-movie",
           "label": "Record movie",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -315,11 +315,11 @@
           "id": "stock/control-input",
           "label": "Control input",
           "stage": "stock",
-          "result": "partial",
-          "passed": 22,
+          "result": "stale",
+          "passed": 46,
           "total": 66,
-          "detail": "22 of 66",
-          "milestone": true
+          "milestone": true,
+          "detail": "46 of 66"
         },
         {
           "id": "stock/control-layout",
@@ -343,18 +343,17 @@
           "id": "stock/focus",
           "label": "Focus",
           "stage": "stock",
-          "result": "partial",
-          "passed": 3,
-          "total": 4,
-          "detail": "3 of 4",
+          "result": "stale",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
           "id": "stock/lens",
           "label": "Lens",
           "stage": "stock",
-          "result": "fail",
-          "passed": 0,
+          "result": "stale",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -362,7 +361,7 @@
           "id": "stock/film-simulations",
           "label": "Film simulations",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -371,17 +370,16 @@
           "id": "stock/playback-picture",
           "label": "Playback picture",
           "stage": "stock",
-          "result": "partial",
-          "passed": 2,
-          "total": 4,
-          "detail": "2 of 4",
+          "result": "stale",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
           "id": "stock/playback-movie",
           "label": "Playback movie",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -390,7 +388,7 @@
           "id": "stock/develop-raw",
           "label": "Develop RAW",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -399,7 +397,7 @@
           "id": "stock/sd",
           "label": "SD",
           "stage": "stock",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -2103,52 +2101,52 @@
   ],
   "stock": {
     "record-picture": {
-      "result": "pass",
+      "result": "stale",
       "passed": 1,
       "total": 1
     },
     "record-movie": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 2
     },
     "control-input": {
-      "result": "partial",
-      "passed": 22,
+      "result": "stale",
+      "passed": 46,
       "total": 66
     },
     "focus": {
-      "result": "partial",
-      "passed": 3,
+      "result": "stale",
+      "passed": 4,
       "total": 4
     },
     "lens": {
-      "result": "fail",
-      "passed": 0,
+      "result": "stale",
+      "passed": 3,
       "total": 3
     },
     "film-simulations": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 15
     },
     "playback-picture": {
-      "result": "partial",
-      "passed": 2,
+      "result": "stale",
+      "passed": 4,
       "total": 4
     },
     "playback-movie": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 4
     },
     "develop-raw": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 3
     },
     "sd": {
-      "result": "pass",
+      "result": "stale",
       "passed": 2,
       "total": 2
     },
