@@ -330,6 +330,11 @@ fn identity(request: &Request, plan: &Plan, sources: &str) -> Result<String, Ope
             .as_bytes(),
     );
     part(resolved.configuration.id.as_bytes());
+    // The resolved catalog records, which not every session definition holds.
+    let selection = serde_json::to_vec(&resolved.reference).map_err(|failure| {
+        OpenError::at(Stage::BootRom, format!("resolved selection: {failure}"))
+    })?;
+    part(&selection);
     for overlay in &request.overlays {
         part(b"overlay");
         part(overlay.as_bytes());
@@ -605,6 +610,19 @@ mod tests {
         assert_eq!(key(SOURCES), key(SOURCES), "the same build keeps its key");
         assert_ne!(key("0000000000000000"), key("0000000000000001"));
         assert_eq!(SOURCES.len(), 16);
+    }
+
+    #[test]
+    fn the_key_names_the_resolved_selection() {
+        let library = Library::without_directory().unwrap();
+        let request = Request::new("x70", crate::FirmwareChoice::Named("x70-110".into()));
+        let plan = crate::plan(&library, &request).unwrap();
+        let mut changed = plan.clone();
+        changed.resolved.reference.body.id.push_str("-changed");
+        assert_ne!(
+            identity(&request, &plan, SOURCES).unwrap(),
+            identity(&request, &changed, SOURCES).unwrap()
+        );
     }
 
     #[test]
