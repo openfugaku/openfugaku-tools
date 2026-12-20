@@ -2,18 +2,26 @@
 
 ## Physical X-Pro2 qualification remains open
 
-The next physical milestone is identification, not flashing. No body was
-connected during the work represented by this handoff. Do not mistake the
+The physical body (an X-Pro2 in the service route) was connected on
+2026-12-19: steps 1 through 3 below are measured on it. Do not mistake the
 reference X-T2 ROM, a modified SD image or the original DAT for a proven
-X-Pro2 recovery path.
+X-Pro2 recovery path — the byte-equality of step 2 grounds the emulator's
+stand-in ROM, not any flashing route.
 
 1. Identify the model and firmware using the maintained service tools.
+   **Measured 2026-12-19**: FUJIFILM X-Pro2, internal version 2.45, device
+   type CAMERA, framework 1.00 (the serial is not recorded in the repo).
 2. Obtain two bounded reads of the candidate 32 KiB ROM window, with reviewed
    debug prerequisites and explicit user authorization for any configuration
    change. The ordinary fffw RAM command enables a RAM debug flag first; it is
    not equivalent to an acquisition that never changes that flag.
+   **Measured 2026-12-20**: two identical reads, SHA-256 63244525…92fd59f,
+   recorded in `catalog/firmware/xpro2/5.11/firmware.json`.
 3. Compare both reads and repeat after a separate cold cycle. An identical
    prefix does not by itself establish the complete X-Pro2 ROM size.
+   **Measured 2026-12-20**: after a full power cycle the fresh boot's reads
+   match the pre-cycle acquisition byte-for-byte (and the flag byte read 00
+   on the cold boot, confirming the RAM-only revert on this body).
 4. Establish physical NOR/SD selection and button release behavior. The model's
    laboratory contact is not a discovered button map.
 5. Verify original boot with absent SD, missing/truncated/corrupt boot files,
@@ -24,13 +32,19 @@ X-Pro2 recovery path.
    A NOR patch requires separate layout, integrity, preservation and recovery
    evidence before producing an installation candidate.
 
+The card layout and the step-5 adverse-condition matrix are drafted in
+[SD-QUALIFICATION.md](SD-QUALIFICATION.md); its predicted values come from
+this laboratory's records and its measured cells stay open.
+
 In the reference model, original NOR A still booted without FFSYS/FFBOOT.
 Selecting SD B with those files missing powered off before handoff. That is
 **not** proof of an automatic fallback to A or physical recovery.
 
-The per-body X-Pro2 catalog fields for ROM and installation must remain
-unqualified until evidence from that body exists. Do not reuse the historical
-64 KiB family hash: issue #355 explains the peripheral/SRAM over-read.
+The per-body X-Pro2 catalog field for ROM is qualified as of 2026-12-20
+(two identical physical reads; see the step-2 record); the installation
+fields must remain unqualified until evidence from that body exists. Do
+not reuse the historical 64 KiB family hash: issue #355 explains the
+peripheral/SRAM over-read.
 
 ## Feature backlog
 

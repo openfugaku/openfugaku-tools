@@ -1248,6 +1248,17 @@ fn nodes(
     let mut node = |name: String, model: Value| out.push(json!({ "name": name, "model": model }));
 
     for (n, (base, channels)) in maps.input_capture_banks.iter().enumerate() {
+        // A declared flash capture endpoint owns its bank page: the Channel-2
+        // device answers the driver's polls and acknowledgments across the
+        // page and presents the transmit port to the PL330, so the idle bank
+        // model would overlap it.
+        if reset
+            .capture
+            .as_ref()
+            .is_some_and(|capture| capture.base == *base)
+        {
+            continue;
+        }
         node(
             format!("capture{n}"),
             json!({ "kind": "input-capture", "base": base, "channels": channels }),
@@ -2067,6 +2078,38 @@ mod tests {
         built.contacts["sd1"].set(false, false);
         assert!(built.contacts["sd"].present());
         assert!(!built.contacts["sd1"].present());
+    }
+
+    #[test]
+    fn xpro2_capture_endpoint_supersedes_the_idle_bank() {
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let assembly = assemble(
+            &resolved,
+            &Inputs {
+                starts: &starts(),
+                sub_cpu_registers: &[],
+                assets: &BTreeMap::new(),
+                sensor_image: None,
+            },
+        )
+        .unwrap();
+        let names = assembly
+            .devices
+            .get("nodes")
+            .and_then(Value::as_array)
+            .expect("device nodes")
+            .iter()
+            .map(|node| node["name"].as_str().expect("node name"))
+            .collect::<Vec<_>>();
+        assert!(
+            names.iter().all(|name| *name != "capture0"),
+            "the declared flash capture endpoint owns its bank page: {:?}",
+            names
+        );
+        let flash = node(&assembly.devices, "flash");
+        assert_eq!(flash["capture"]["base"], 4294111232_u64);
+        assert_eq!(flash["capture"]["channel"], 2_u64);
+        assert_eq!(flash["capture"]["irq"], 90_u64);
     }
 
     #[test]

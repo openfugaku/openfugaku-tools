@@ -17,9 +17,15 @@
   },
   "boot_rom": {
     "content": {
-      "size": 65536,
-      "sha256": "781bd91b2fd60f659016f9070bc03dec5e0325064d649d00f8016f38ead9c1e6"
+      "size": 32768,
+      "sha256": "632445259ac679bf36281ea3f707b127759e0802bd507ba2b8d5b926492fd59f"
     },
     "address": 4293918720
+  },
+  "generated_facts": {
+    "cfgdata_location": {
+      "address": 15367864,
+      "kind": "pointer"
+    }
   }
 }

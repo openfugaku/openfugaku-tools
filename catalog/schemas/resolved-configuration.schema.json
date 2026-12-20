@@ -13651,7 +13651,69 @@
       ],
       "description": "A register a core enters the kernel with."
     },
-    "EventTranslation": {
+    "EventJumpTable": {
+      "additionalProperties": false,
+      "description": "The jump table a compiled switch dispatches through.",
+      "properties": {
+        "address": {
+          "description": "Jump table base address.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "count": {
+          "description": "Number of entries, one per dispatchable key.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "description": "SHA-256 of the entries.",
+          "type": "string"
+        },
+        "stride": {
+          "description": "Entry size in bytes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "address",
+        "stride",
+        "count",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "EventSwitch": {
+      "additionalProperties": false,
+      "description": "A located compiled switch translating scanner physical keys to UI events.",
+      "properties": {
+        "jump_table": {
+          "$ref": "#/$defs/EventJumpTable",
+          "description": "Jump table dispatching one case per key."
+        },
+        "rows": {
+          "description": "Translated rows in switch case order.",
+          "items": {
+            "$ref": "#/$defs/TranslatedKey"
+          },
+          "type": "array"
+        },
+        "translator": {
+          "$ref": "#/$defs/AddressIdentity",
+          "description": "Translator routine taking a physical key to its UI event."
+        }
+      },
+      "required": [
+        "translator",
+        "jump_table",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "EventTable": {
       "additionalProperties": false,
       "description": "A located table translating scanner physical keys to UI events.",
       "properties": {
@@ -13686,6 +13748,19 @@
         "rows"
       ],
       "type": "object"
+    },
+    "EventTranslation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EventTable",
+          "description": "A data table of translated rows."
+        },
+        {
+          "$ref": "#/$defs/EventSwitch",
+          "description": "A compiled switch whose cases carry the translated rows."
+        }
+      ],
+      "description": "A located translation of scanner physical keys to UI events: a data table,\nor the compiled switch some firmwares generate in a table's place."
     },
     "Evidence": {
       "additionalProperties": false,

@@ -9,8 +9,8 @@ pub mod ladders;
 pub use crate::ladders::{ControlLadder, LadderRung, LadderWire};
 
 use crate::facts::{
-    ControlInterface, DecodedTouch, GpioScanner, ManualReference, NativeKeyNames, ScannerInputKind,
-    ScannerReader, ScannerRecordWitness, ScannerTable,
+    AddressIdentity, ControlInterface, DecodedTouch, GpioScanner, ManualReference, NativeKeyNames,
+    ScannerInputKind, ScannerReader, ScannerRecordWitness, ScannerTable,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -650,6 +650,33 @@ pub struct InputLink {
     pub basis: String,
 }
 
+/// A located translation of scanner physical keys to UI events: a data table,
+/// or the compiled switch some firmwares generate in a table's place.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum EventTranslation {
+    /// A data table of translated rows.
+    Table(EventTable),
+    /// A compiled switch whose cases carry the translated rows.
+    Switch(EventSwitch),
+}
+
+impl EventTranslation {
+    /// Translated rows, in table or switch case order.
+    pub fn rows(&self) -> &[TranslatedKey] {
+        match self {
+            Self::Table(table) => &table.rows,
+            Self::Switch(switch) => &switch.rows,
+        }
+    }
+}
+
 /// A located table translating scanner physical keys to UI events.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -659,7 +686,7 @@ pub struct InputLink {
     derive(tsify::Tsify),
     tsify(hashmap_as_object, missing_as_null)
 )]
-pub struct EventTranslation {
+pub struct EventTable {
     /// Table base address.
     pub address: u64,
     /// Table row size in bytes.
@@ -668,6 +695,44 @@ pub struct EventTranslation {
     pub sha256: String,
     /// Translated rows in table order.
     pub rows: Vec<TranslatedKey>,
+}
+
+/// A located compiled switch translating scanner physical keys to UI events.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct EventSwitch {
+    /// Translator routine taking a physical key to its UI event.
+    pub translator: AddressIdentity,
+    /// Jump table dispatching one case per key.
+    pub jump_table: EventJumpTable,
+    /// Translated rows in switch case order.
+    pub rows: Vec<TranslatedKey>,
+}
+
+/// The jump table a compiled switch dispatches through.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct EventJumpTable {
+    /// Jump table base address.
+    pub address: u64,
+    /// Entry size in bytes.
+    pub stride: u32,
+    /// Number of entries, one per dispatchable key.
+    pub count: u32,
+    /// SHA-256 of the entries.
+    pub sha256: String,
 }
 
 /// One physical key and the UI event the firmware delivers for it.
@@ -1755,10 +1820,22 @@ impl FirmwareControlIds {
             }
         }
         fujimod_catalog_identity::validate_sha256(&self.scanner.sha256)?;
-        if let Some(table) = &self.event_translation {
-            fujimod_catalog_identity::validate_sha256(&table.sha256)?;
-            let keys: BTreeSet<_> = table.rows.iter().map(|row| row.physical_key).collect();
-            if table.rows.is_empty() || keys.len() != table.rows.len() || keys.contains(&0) {
+        if let Some(translation) = &self.event_translation {
+            let rows = translation.rows();
+            let hashes: Vec<&String> = match translation {
+                EventTranslation::Table(table) => vec![&table.sha256],
+                EventTranslation::Switch(switch) => {
+                    if switch.translator.size == 0 || switch.jump_table.count == 0 {
+                        return Err("firmware event switch has no extent".into());
+                    }
+                    vec![&switch.translator.sha256, &switch.jump_table.sha256]
+                }
+            };
+            for hash in hashes {
+                fujimod_catalog_identity::validate_sha256(hash)?;
+            }
+            let keys: BTreeSet<_> = rows.iter().map(|row| row.physical_key).collect();
+            if rows.is_empty() || keys.len() != rows.len() || keys.contains(&0) {
                 return Err("firmware event translation rows are empty or duplicated".into());
             }
         }
@@ -2054,8 +2131,8 @@ impl FirmwareControlIds {
     pub fn ui_event(&self, physical_key: u32) -> Option<u32> {
         match &self.event_translation {
             None => Some(physical_key),
-            Some(table) => table
-                .rows
+            Some(translation) => translation
+                .rows()
                 .iter()
                 .find(|row| row.physical_key == physical_key)
                 .map(|row| row.event),
@@ -2821,7 +2898,7 @@ mod tests {
     fn untranslated_scanner_rows_are_recorded_as_undelivered() {
         let (physical, mut firmware) = fixture();
         firmware.scanner.count = 2;
-        firmware.event_translation = Some(EventTranslation {
+        firmware.event_translation = Some(EventTranslation::Table(EventTable {
             address: 0x3000,
             stride: 6,
             sha256: "0".repeat(64),
@@ -2829,7 +2906,7 @@ mod tests {
                 physical_key: 61,
                 event: 61,
             }],
-        });
+        }));
         let witness = |physical_key| ScannerRecordWitness {
             physical_key,
             ..firmware
@@ -2863,6 +2940,48 @@ mod tests {
                 .unwrap_err()
                 .contains("not an undelivered row")
         );
+    }
+
+    #[test]
+    fn event_translation_accepts_a_compiled_switch_and_keeps_tables_loading() {
+        let (physical, mut firmware) = fixture();
+        firmware.event_translation = Some(EventTranslation::Switch(EventSwitch {
+            translator: AddressIdentity {
+                address: 40960,
+                size: 2296,
+                sha256: "0".repeat(64),
+            },
+            jump_table: EventJumpTable {
+                address: 40968,
+                stride: 4,
+                count: 127,
+                sha256: "0".repeat(64),
+            },
+            rows: vec![TranslatedKey {
+                physical_key: 61,
+                event: 61,
+            }],
+        }));
+        firmware
+            .validate(&physical, &BTreeSet::from(["contact"]))
+            .unwrap();
+        assert_eq!(firmware.ui_event(61), Some(61));
+        assert_eq!(firmware.ui_event(62), None);
+        let table: EventTranslation = serde_json::from_value(json!({
+            "address": 4096, "stride": 6, "sha256": "0".repeat(64),
+            "rows": [{"physical_key": 2, "event": 7}]
+        }))
+        .unwrap();
+        assert!(matches!(table, EventTranslation::Table(_)));
+        assert_eq!(table.rows(), &[TranslatedKey { physical_key: 2, event: 7 }]);
+        let switch: EventTranslation = serde_json::from_value(json!({
+            "translator": {"address": 40960, "size": 2296, "sha256": "0".repeat(64)},
+            "jump_table": {"address": 40968, "stride": 4, "count": 127, "sha256": "0".repeat(64)},
+            "rows": [{"physical_key": 2, "event": 7}]
+        }))
+        .unwrap();
+        assert!(matches!(switch, EventTranslation::Switch(_)));
+        assert_eq!(switch.rows(), &[TranslatedKey { physical_key: 2, event: 7 }]);
     }
 
     #[test]

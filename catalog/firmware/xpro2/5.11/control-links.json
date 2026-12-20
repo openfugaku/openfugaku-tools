@@ -1,0 +1,382 @@
+{
+  "$schema": "https://fujimod.com/schemas/control-links.schema.json",
+  "schema": 1,
+  "id": "xpro2-511-control-links",
+  "firmware_id": "xpro2-511",
+  "inputs": [
+    {
+      "id": "row-6",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-15",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 scanner row with source (bank << 16) | pin reads GPIO bank 0 pin 15 directly, as on the X-T2; the press inputs read high at rest, so they are active low, matching the family convention (pending the X-Pro2's own power-on measurement)."
+    },
+    {
+      "id": "row-8",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-1-7",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 scanner row with source (bank << 16) | pin reads GPIO bank 1 pin 7 directly, as on the X-T2; the press inputs read high at rest, so they are active low, matching the family convention (pending the X-Pro2's own power-on measurement)."
+    },
+    {
+      "id": "row-9",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-13",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 scanner row with source (bank << 16) | pin reads GPIO bank 0 pin 13 directly, as on the X-T2; the press inputs read high at rest, so they are active low, matching the family convention (pending the X-Pro2's own power-on measurement)."
+    },
+    {
+      "id": "row-22",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14366,
+            "upper": 14364
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-23",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14362,
+            "upper": 14360
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-24",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14358,
+            "upper": 14356
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-25",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14354,
+            "upper": 14352
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-26",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14326,
+            "upper": 14324
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-27",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14330,
+            "upper": 14328
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-28",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14338,
+            "upper": 14336
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-29",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14342,
+            "upper": 14340
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-30",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14346,
+            "upper": 14344
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-31",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14350,
+            "upper": 14348
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 3 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 3 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-33",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-14",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 scanner row with source (bank << 16) | pin reads GPIO bank 0 pin 14 directly, as on the X-T2; the press inputs read high at rest, so they are active low, matching the family convention (pending the X-Pro2's own power-on measurement)."
+    },
+    {
+      "id": "row-34",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14106,
+            "upper": 14104
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-37",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14118,
+            "upper": 14116
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-40",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14130,
+            "upper": 14128
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-43",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14142,
+            "upper": 14140
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-46",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14154,
+            "upper": 14152
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-49",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14166,
+            "upper": 14164
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-52",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14178,
+            "upper": 14176
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-53",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14182,
+            "upper": 14180
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on source 7 is one configuration_u16 band, bounded by the row's offsets, on the body's ADC channel 7 connection, as the generator links kind_1 rows for other firmwares."
+    },
+    {
+      "id": "row-93",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-2-4",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 scanner row with source (bank << 16) | pin reads GPIO bank 2 pin 4 directly, as on the X-T2; the press inputs read high at rest, so they are active low, matching the family convention (pending the X-Pro2's own power-on measurement)."
+    },
+    {
+      "id": "row-94",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-2-2",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 scanner row with source (bank << 16) | pin reads GPIO bank 2 pin 2 directly, as on the X-T2; the press inputs read high at rest, so they are active low, matching the family convention (pending the X-Pro2's own power-on measurement)."
+    },
+    {
+      "id": "row-4",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-0",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_4 scanner row reads GPIO bank 0 pin 0 directly (source 0 in the (bank << 16) | pin encoding) and asserts it against the row's resting level 1: the raw byte is set while the pin reads low, so the contact is active low, and the S1 and S2 stages own the half- and full-press rows, as on the X-T20."
+    },
+    {
+      "id": "row-5",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-1",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_4 scanner row reads GPIO bank 0 pin 1 directly (source 1 in the (bank << 16) | pin encoding) and asserts it against the row's resting level 1: the raw byte is set while the pin reads low, so the contact is active low, and the S1 and S2 stages own the half- and full-press rows, as on the X-T20."
+    }
+  ]
+}

@@ -478,3 +478,76 @@ fn controls_only_directories_validate_without_hardware_records() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn xpro2_control_ids_translate_through_a_compiled_switch_and_validate() {
+    use fujimod_catalog_controls::{EventTranslation, FirmwareControlIds, PhysicalControls};
+    use std::collections::BTreeSet;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog");
+    let read = |path: &str| -> Value {
+        serde_json::from_slice(&fs::read(root.join(path)).unwrap()).unwrap()
+    };
+    let physical = PhysicalControls::decode_document(
+        &read("bodies/xpro2/controls.json"),
+        "xpro2 physical controls",
+    )
+    .unwrap();
+    let ids = FirmwareControlIds::decode_document(
+        &read("firmware/xpro2/5.11/control-ids.generated.json"),
+        "xpro2 control IDs",
+    )
+    .unwrap();
+    ids.validate(&physical, &BTreeSet::new()).unwrap();
+
+    // The X-Pro2 compiles its translation as a switch, not a data table: the
+    // translator routine dispatches through a 127-entry jump table, and the
+    // semantic rows name the same events the case blocks load.
+    let EventTranslation::Switch(switch) = ids.event_translation.as_ref().expect("translation")
+    else {
+        panic!("the X-Pro2 event translation is a compiled switch");
+    };
+    assert_eq!(switch.jump_table.stride, 4);
+    assert_eq!(switch.jump_table.count, 127);
+    assert_eq!(switch.translator.address + switch.translator.size, 0xAE11B8);
+    assert_eq!(switch.jump_table.address, 0xAE08D8);
+    let event = |physical_key: u32| {
+        switch
+            .rows
+            .iter()
+            .find(|row| row.physical_key == physical_key)
+            .map(|row| row.event)
+    };
+    // The family vocabulary, on the X-Pro2's own numbering: the shutter
+    // contacts, the mode keys, and the dial bands.
+    assert_eq!(event(2), Some(7));
+    assert_eq!(event(3), Some(8));
+    assert_eq!(event(8), Some(6));
+    assert_eq!(event(9), Some(10));
+    assert_eq!(event(68), Some(12333));
+    assert_eq!(event(128), Some(20525));
+    // 124 rows carry events; the sentinel keys deliver none.
+    assert_eq!(switch.rows.len(), 124);
+    for key in [17u32, 18, 19] {
+        assert_eq!(event(key), None);
+    }
+    // Every scanner row keeps one input carrying its translated event, and
+    // the transport-only events join as debug inputs: the shutter stages and
+    // the command-dial steps have no claimed scanner rows of their own.
+    assert_eq!(ids.inputs.len(), 109);
+    assert_eq!(
+        ids.inputs.iter().filter(|input| input.scanner.is_none()).count(),
+        6
+    );
+    assert!(ids.undelivered_rows.is_empty());
+    for input in &ids.inputs {
+        if let Some(scanner) = &input.scanner {
+            assert_eq!(ids.ui_event(scanner.witness.physical_key), Some(input.event));
+        }
+    }
+    // The debug vocabulary locates the transport commands: the shared
+    // family names keep their meanings.
+    let debug = ids.debug_keys.iter().find(|key| key.name == "EXE_M").unwrap();
+    assert_eq!(debug.event, 1);
+    let power = ids.debug_keys.iter().find(|key| key.name == "POWER").unwrap();
+    assert_eq!(power.event, 6);
+}

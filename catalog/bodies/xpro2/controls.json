@@ -54,7 +54,11 @@
       "default_function": "Lock exposure; its role can be reversed with the AF-L button.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "AE-LOCK"
+        }
       }
     },
     "af_lock_button": {
@@ -67,7 +71,11 @@
       "default_function": "Lock focus; its role can be reversed with the AE-L button.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "AF-LOCK"
+        }
       }
     },
     "battery_chamber_cover_latch": {
@@ -106,7 +114,11 @@
       "default_function": "Display bright frame simulation; default Fn2 function-button assignment.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "FUNCTION2"
+        }
       }
     },
     "delete_button": {
@@ -119,7 +131,11 @@
       "default_function": "Delete pictures in playback.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DELETE"
+        }
       }
     },
     "dial_lock_release": {
@@ -161,7 +177,11 @@
       "default_function": "Change display indicators or go back; press and hold in shooting mode to assign function-button roles.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DISP_B"
+        }
       }
     },
     "exposure_compensation_dial": {
@@ -213,28 +233,68 @@
           "kind": "positions",
           "positions": [
             {
-              "id": "-3"
+              "id": "-3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-3.0"
+              },
+              "asserted": true
             },
             {
-              "id": "-2"
+              "id": "-2",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-2.0"
+              },
+              "asserted": true
             },
             {
-              "id": "-1"
+              "id": "-1",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-1.0"
+              },
+              "asserted": true
             },
             {
-              "id": "0"
+              "id": "0",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D=0"
+              },
+              "asserted": true
             },
             {
-              "id": "+1"
+              "id": "+1",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+1.0"
+              },
+              "asserted": true
             },
             {
-              "id": "+2"
+              "id": "+2",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+2.0"
+              },
+              "asserted": true
             },
             {
-              "id": "+3"
+              "id": "+3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+3.0"
+              },
+              "asserted": true
             },
             {
-              "id": "C"
+              "id": "C",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D=C"
+              },
+              "asserted": true
             }
           ]
         }
@@ -267,13 +327,28 @@
         "kind": "switch",
         "positions": [
           {
-            "id": "S"
+            "id": "S",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_A"
+            },
+            "asserted": true
           },
           {
-            "id": "C"
+            "id": "C",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_C"
+            },
+            "asserted": true
           },
           {
-            "id": "M"
+            "id": "M",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_M"
+            },
+            "asserted": true
           }
         ]
       }
@@ -290,10 +365,26 @@
       "behavior": {
         "kind": "pad",
         "directions": {
-          "up": null,
-          "down": null,
-          "left": null,
-          "right": null
+          "up": {
+            "kind": "debug_key",
+            "name": "8DIR_U"
+          },
+          "down": {
+            "kind": "debug_key",
+            "name": "8DIR_D"
+          },
+          "left": {
+            "kind": "debug_key",
+            "name": "8DIR_L"
+          },
+          "right": {
+            "kind": "debug_key",
+            "name": "8DIR_R"
+          }
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "8DIR_PUSH"
         }
       }
     },
@@ -309,7 +400,19 @@
       "behavior": {
         "kind": "dial",
         "motion": {
-          "kind": "steps"
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "CMD_LEFT"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "CMD_RIGHT"
+          }
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "CMD_PUSH"
         }
       }
     },
@@ -336,7 +439,11 @@
       "default_function": "Open menus and confirm selections; press and hold to toggle control lock.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "EXE_M"
+        }
       }
     },
     "metering_button": {
@@ -362,7 +469,11 @@
       "default_function": "Record movies; default Fn1 function-button assignment.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "FUNCTION"
+        }
       }
     },
     "playback_button": {
@@ -375,7 +486,11 @@
       "default_function": "Start playback.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_PLAY"
+        }
       }
     },
     "power_switch": {
@@ -419,7 +534,11 @@
       "default_function": "Open the quick menu; press and hold to edit quick-menu settings; in playback, perform RAW conversion.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_Q"
+        }
       }
     },
     "rear_command_dial": {
@@ -434,7 +553,19 @@
       "behavior": {
         "kind": "dial",
         "motion": {
-          "kind": "steps"
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "CMD2_L"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "CMD2_R"
+          }
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "CMD2_PUSH"
         }
       }
     },
@@ -448,7 +579,25 @@
       "default_function": "Navigate menus; up is DRIVE, left is film simulation (Fn4), right is white balance (Fn5), and down is AF mode (Fn6).",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "pad",
+        "directions": {
+          "up": {
+            "kind": "debug_key",
+            "name": "UP"
+          },
+          "down": {
+            "kind": "debug_key",
+            "name": "DOWN"
+          },
+          "left": {
+            "kind": "debug_key",
+            "name": "LEFT"
+          },
+          "right": {
+            "kind": "debug_key",
+            "name": "RIGHT"
+          }
+        }
       }
     },
     "sensitivity_dial": {
@@ -556,70 +705,180 @@
           "kind": "positions",
           "positions": [
             {
-              "id": "A"
+              "id": "A",
+              "key": {
+                "kind": "debug_key",
+                "name": "ISO_A"
+              },
+              "asserted": true
             },
             {
-              "id": "200"
+              "id": "200",
+              "key": {
+                "kind": "debug_key",
+                "name": "I200"
+              },
+              "asserted": true
             },
             {
-              "id": "250"
+              "id": "250",
+              "key": {
+                "kind": "debug_key",
+                "name": "I200_1_3"
+              },
+              "asserted": true
             },
             {
-              "id": "320"
+              "id": "320",
+              "key": {
+                "kind": "debug_key",
+                "name": "I200_2_3"
+              },
+              "asserted": true
             },
             {
-              "id": "400"
+              "id": "400",
+              "key": {
+                "kind": "debug_key",
+                "name": "I400"
+              },
+              "asserted": true
             },
             {
-              "id": "500"
+              "id": "500",
+              "key": {
+                "kind": "debug_key",
+                "name": "I400_1_3"
+              },
+              "asserted": true
             },
             {
-              "id": "640"
+              "id": "640",
+              "key": {
+                "kind": "debug_key",
+                "name": "I400_2_3"
+              },
+              "asserted": true
             },
             {
-              "id": "800"
+              "id": "800",
+              "key": {
+                "kind": "debug_key",
+                "name": "I800"
+              },
+              "asserted": true
             },
             {
-              "id": "1000"
+              "id": "1000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I800_1_3"
+              },
+              "asserted": true
             },
             {
-              "id": "1250"
+              "id": "1250",
+              "key": {
+                "kind": "debug_key",
+                "name": "I800_2_3"
+              },
+              "asserted": true
             },
             {
-              "id": "1600"
+              "id": "1600",
+              "key": {
+                "kind": "debug_key",
+                "name": "I1600"
+              },
+              "asserted": true
             },
             {
-              "id": "2000"
+              "id": "2000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I1600_1_3"
+              },
+              "asserted": true
             },
             {
-              "id": "2500"
+              "id": "2500",
+              "key": {
+                "kind": "debug_key",
+                "name": "I1600_2_3"
+              },
+              "asserted": true
             },
             {
-              "id": "3200"
+              "id": "3200",
+              "key": {
+                "kind": "debug_key",
+                "name": "I3200"
+              },
+              "asserted": true
             },
             {
-              "id": "4000"
+              "id": "4000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I3200_1_3"
+              },
+              "asserted": true
             },
             {
-              "id": "5000"
+              "id": "5000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I3200_2_3"
+              },
+              "asserted": true
             },
             {
-              "id": "6400"
+              "id": "6400",
+              "key": {
+                "kind": "debug_key",
+                "name": "I6400"
+              },
+              "asserted": true
             },
             {
-              "id": "8000"
+              "id": "8000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I6400_1_3"
+              },
+              "asserted": true
             },
             {
-              "id": "10000"
+              "id": "10000",
+              "key": {
+                "kind": "debug_key",
+                "name": "I6400_2_3"
+              },
+              "asserted": true
             },
             {
-              "id": "12800"
+              "id": "12800",
+              "key": {
+                "kind": "debug_key",
+                "name": "I12800"
+              },
+              "asserted": true
             },
             {
-              "id": "H"
+              "id": "H",
+              "key": {
+                "kind": "debug_key",
+                "name": "ISO_H1"
+              },
+              "asserted": true
             },
             {
-              "id": "L"
+              "id": "L",
+              "key": {
+                "kind": "debug_key",
+                "name": "ISO_L"
+              },
+              "asserted": true
             }
           ]
         }
@@ -637,8 +896,22 @@
       "behavior": {
         "kind": "shutter",
         "stages": {
-          "full_press": null,
-          "half_press": null
+          "full_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            },
+            {
+              "kind": "debug_key",
+              "name": "S2"
+            }
+          ],
+          "half_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            }
+          ]
         }
       }
     },
@@ -727,55 +1000,140 @@
           "kind": "positions",
           "positions": [
             {
-              "id": "B"
+              "id": "B",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-B"
+              },
+              "asserted": true
             },
             {
-              "id": "T"
+              "id": "T",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-T"
+              },
+              "asserted": true
             },
             {
-              "id": "A"
+              "id": "A",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-A"
+              },
+              "asserted": true
             },
             {
-              "id": "1"
+              "id": "1",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/1"
+              },
+              "asserted": true
             },
             {
-              "id": "2"
+              "id": "2",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/2"
+              },
+              "asserted": true
             },
             {
-              "id": "4"
+              "id": "4",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/4"
+              },
+              "asserted": true
             },
             {
-              "id": "8"
+              "id": "8",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/8"
+              },
+              "asserted": true
             },
             {
-              "id": "15"
+              "id": "15",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/15"
+              },
+              "asserted": true
             },
             {
-              "id": "30"
+              "id": "30",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/30"
+              },
+              "asserted": true
             },
             {
-              "id": "60"
+              "id": "60",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/60"
+              },
+              "asserted": true
             },
             {
-              "id": "125"
+              "id": "125",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/125"
+              },
+              "asserted": true
             },
             {
-              "id": "250"
+              "id": "250",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/250"
+              },
+              "asserted": true
             },
             {
-              "id": "500"
+              "id": "500",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/500"
+              },
+              "asserted": true
             },
             {
-              "id": "1000"
+              "id": "1000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/1000"
+              },
+              "asserted": true
             },
             {
-              "id": "2000"
+              "id": "2000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/2000"
+              },
+              "asserted": true
             },
             {
-              "id": "4000"
+              "id": "4000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/4000"
+              },
+              "asserted": true
             },
             {
-              "id": "8000"
+              "id": "8000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/8000"
+              },
+              "asserted": true
             }
           ]
         }
@@ -791,7 +1149,11 @@
       "default_function": "Cycle through viewfinder and LCD display modes.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "VIEW"
+        }
       }
     },
     "viewfinder_selector": {

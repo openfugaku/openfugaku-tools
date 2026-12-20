@@ -43,7 +43,8 @@ on a physical camera. Touch-only Menu Tap is out of scope for the X-Pro2.
 2. [Understand the findings and integration work](PORTING.md).
 3. [Review validation and its limits](VALIDATION.md).
 4. [Continue physical qualification and feature work](NEXT-STEPS.md).
-5. [Publish only the reviewed branch](PUBLISHING.md).
+5. [Review the drafted SD image layout and step-5 matrix](SD-QUALIFICATION.md).
+6. [Publish only the reviewed branch](PUBLISHING.md).
 
 ## Relationship to current upstream
 

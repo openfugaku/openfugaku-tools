@@ -3014,11 +3014,27 @@ class EncoderOutputsVariant1(TypedDict, total=False):
 type EntryRegister = NamedRegister | Arm32Register
 
 
-class EventTranslation(TypedDict, total=False):
+class EventJumpTable(TypedDict, total=False):
+    address: Required[int]
+    count: Required[int]
+    sha256: Required[str]
+    stride: Required[int]
+
+
+class EventSwitch(TypedDict, total=False):
+    jump_table: Required[EventJumpTable]
+    rows: Required[list[TranslatedKey]]
+    translator: Required[AddressIdentity]
+
+
+class EventTable(TypedDict, total=False):
     address: Required[int]
     rows: Required[list[TranslatedKey]]
     sha256: Required[str]
     stride: Required[int]
+
+
+type EventTranslation = EventTable | EventSwitch
 
 
 class Evidence(TypedDict, total=False):

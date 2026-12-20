@@ -35,6 +35,14 @@
           600
         ]
       },
+      "capture": {
+        "base": 4294111232,
+        "channel": 2,
+        "irq": 90,
+        "completion_ticks": 145,
+        "timing": "Declared bracketed test value, not measured hardware timing.",
+        "basis": "X-Pro2 5.11 startup worker stores two words to the channel-2 transmit register through the flash PL330 DMA program, polls the channel status word and waits for the bank's status line (capture0 at 0xfff2f000, IRQ 90, from the X-Pro2 research profiles in FujiMod PR #429). completion_ticks is a declared bracketed test value. Active transfers, input timing and capture samples remain unqualified."
+      },
       "flash_aperture": {
         "basis": "The stock X-Pro2 update supplies the inverted NOR contents at DAT offset 0x25c. The application profile starts with the update contents and no captured settings or calibration.",
         "contents": "registered-update",
@@ -212,6 +220,124 @@
       "id": "sd_card_2",
       "label": "2",
       "basis": "X-Pro2 specifications: two SD card slots, slot 1 UHS-II and slot 2 UHS-I."
+    }
+  ],
+  "connections": [
+    {
+      "id": "controls-gpio-0-15",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 15,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-1-7",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 7,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-13",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 13,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 14,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-7",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 7
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-2-4",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 2,
+          "pin": 4,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-2-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 2,
+          "pin": 2,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ]
     }
   ]
 }
