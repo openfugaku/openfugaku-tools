@@ -297,8 +297,8 @@
           "id": "stock/record-picture",
           "label": "Record picture",
           "stage": "stock",
-          "result": "fail",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -371,8 +371,8 @@
           "id": "stock/playback-picture",
           "label": "Playback picture",
           "stage": "stock",
-          "result": "fail",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -398,8 +398,8 @@
           "id": "stock/sd",
           "label": "SD",
           "stage": "stock",
-          "result": "fail",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -2102,8 +2102,8 @@
   ],
   "stock": {
     "record-picture": {
-      "result": "fail",
-      "passed": 0,
+      "result": "pass",
+      "passed": 1,
       "total": 1
     },
     "record-movie": {
@@ -2132,8 +2132,8 @@
       "total": 15
     },
     "playback-picture": {
-      "result": "fail",
-      "passed": 0,
+      "result": "pass",
+      "passed": 4,
       "total": 4
     },
     "playback-movie": {
@@ -2147,8 +2147,8 @@
       "total": 3
     },
     "sd": {
-      "result": "fail",
-      "passed": 0,
+      "result": "pass",
+      "passed": 2,
       "total": 2
     },
     "control-layout": {
