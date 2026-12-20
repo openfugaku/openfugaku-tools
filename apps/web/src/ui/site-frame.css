@@ -56,13 +56,13 @@
       100%;
     background-clip: text;
     -webkit-text-fill-color: transparent;
-    animation: filament-shimmer 2.5s linear infinite;
+    animation: filament-shimmer 10s linear infinite;
   }
 }
 
 @keyframes filament-shimmer {
   0%,
-  80% {
+  95% {
     background-position-x: 100%;
   }
   100% {
