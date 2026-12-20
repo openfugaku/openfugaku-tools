@@ -103,15 +103,6 @@
             "null"
           ]
         },
-        "base_offset": {
-          "description": "Byte offset from `base_register` of the word holding the base, when the\nregister points at it instead of holding it.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "base_register": {
           "description": "ARM register holding the copied base for a range trigger.",
           "type": [
@@ -128,15 +119,6 @@
         "kind": {
           "$ref": "#/$defs/BootPatchTriggerKind",
           "description": "Whether the site is once or reports a range."
-        },
-        "length_offset": {
-          "description": "Byte offset from `length_register` of the word holding the length.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
         },
         "length_register": {
           "description": "ARM register holding the copied length for a range trigger.",
