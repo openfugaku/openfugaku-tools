@@ -241,7 +241,7 @@
         {
           "id": "stock",
           "title": "Stock features reproduced",
-          "result": "not-run"
+          "result": "partial"
         },
         {
           "id": "sd-boot-v1-stock-boots-in-emulator",
@@ -397,8 +397,8 @@
           "id": "stock/sd",
           "label": "SD",
           "stage": "stock",
-          "result": "fail",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -2146,8 +2146,8 @@
       "total": 3
     },
     "sd": {
-      "result": "fail",
-      "passed": 0,
+      "result": "pass",
+      "passed": 2,
       "total": 2
     },
     "control-layout": {
