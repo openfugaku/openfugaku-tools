@@ -568,6 +568,30 @@ test('each body reads its manifest and store files from the newest release conta
   expect(h.cached.has(bodiesUrl)).toBe(true);
 });
 
+test('a manifest falls back to the newest patch release when no body manifest is advertised', async () => {
+  const h = harness(
+    combine(
+      api(() =>
+        Response.json([
+          {
+            tag_name: release.tag,
+            name: release.name,
+            published_at: release.published_at,
+            draft: false,
+            prerelease: false,
+            assets: [{ name: 'patches.json', state: 'uploaded' }],
+          },
+        ]),
+      ),
+      download(manifestAsset, () => Response.json(manifest)),
+    ),
+  );
+  const response = await h.request(`/ota/${firmware}/latest.json`);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual(manifest);
+  expect(callUrl(h.assetCalls(manifestAsset)[0][0])).toContain(`/v2/${manifestAsset}`);
+});
+
 test('timezone reports the Cloudflare request zone as JSON', async () => {
   const h = harness(() => undefined);
   const response = await h.request('/ota/timezone', { cf: { timezone: 'America/New_York' } });

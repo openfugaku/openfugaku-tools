@@ -80,6 +80,9 @@ interface BodyReleases {
   bodies: Record<string, ReleaseInfo>;
   assets: Record<string, string>;
 }
+interface BodyReleaseLookup extends BodyReleases {
+  fallback?: ReleaseInfo;
+}
 interface ReleaseCandidate {
   info: ReleaseInfo;
   publishedAt: number;
@@ -375,7 +378,7 @@ async function bodyReleases(
   context: Context,
   fetcher: typeof fetch,
   token?: string,
-): Promise<BodyReleases | undefined> {
+): Promise<BodyReleaseLookup | undefined> {
   const cached = await readCached(cache, bodiesCacheUrl);
   let staleBytes = cached?.bytes;
   let stale = staleBytes ? parseBodyReleases(staleBytes) : undefined;
@@ -390,7 +393,8 @@ async function bodyReleases(
   try {
     const releases = await fetchReleases(fetcher, token);
     const bytes = encodeReleases(releases);
-    if (!bytes.bodies) return undefined;
+    if (!bytes.bodies)
+      return releases.current ? { bodies: {}, assets: {}, fallback: releases.current } : undefined;
     context.waitUntil(
       cache.put(new Request(bodiesCacheUrl), edgeEntry(bytes.bodies, 'application/json')),
     );
@@ -499,7 +503,7 @@ async function serveManifest(
     const tag =
       index && Object.prototype.hasOwnProperty.call(index.bodies, firmware)
         ? index.bodies[firmware].tag
-        : undefined;
+        : index?.fallback?.tag;
     if (!tag)
       return (
         fallback() ??

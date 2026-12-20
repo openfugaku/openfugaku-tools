@@ -4,6 +4,7 @@ import {
   sdBootV2FirstInstallManifest,
   sdBootV2FirstInstallState,
   sdBootV2Firmware,
+  sdBootV2ReleaseTag,
   sdBootV2SystemFolder,
   storeName,
   type SdBootV2Release,
@@ -116,7 +117,7 @@ export function offered(file: SdCardFile, cameras: readonly CardCamera[]) {
 /** One file of the download and where its bytes come from. */
 export type PlannedFile = { path: string } & (
   | { from: 'release'; asset: string; releaseTag?: string; sha256: string; bytes: number }
-  | { from: 'store'; name: string; sha256: string; bytes: number }
+  | { from: 'store'; name: string; releaseTag?: string; sha256: string; bytes: number }
   | { from: 'data'; data: Uint8Array }
 );
 
@@ -173,12 +174,14 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
       { path: `${system}/A.JSN`, from: 'data', data: json(sdBootV2FirstInstallManifest(release)) },
       { path: `${system}/STATE.JSN`, from: 'data', data: json(sdBootV2FirstInstallState()) },
     );
+    const releaseTag = sdBootV2ReleaseTag(input.firmwareTags, camera.id);
     for (const file of Object.values(release.fs)) {
       const name = storeName(file.sha256);
       store.set(name, {
         path: `FUJIMOD/SYSTEM/STORE/${name}`,
         from: 'store',
         name,
+        ...(releaseTag === undefined ? {} : { releaseTag }),
         sha256: file.sha256,
         bytes: file.size,
       });

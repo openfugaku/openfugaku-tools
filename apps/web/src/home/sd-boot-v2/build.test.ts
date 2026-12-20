@@ -19,7 +19,7 @@ test('the card ZIP holds every checked file and a clean Git repository of FUJIMO
   const served = new Map<string, Uint8Array>([
     ['/releases/1.0/STAGE2.BIN', boot],
     ['/releases/1.0/RECIPE.JSN', recipe],
-    [`/ota/store/${storeName(patchSha)}`, patch],
+    [`/releases/1.0/${storeName(patchSha)}`, patch],
   ]);
   const requested: string[] = [];
   const fetcher = (async (input: URL | RequestInfo) => {
@@ -72,7 +72,7 @@ test('the card ZIP holds every checked file and a clean Git repository of FUJIMO
     assetBase: 'https://fujimod.test/releases/1.0/',
     fetcher,
   });
-  expect(requested).toContain(`https://fujimod.test/ota/store/${storeName(patchSha)}`);
+  expect(requested).toContain(`https://fujimod.test/releases/1.0/${storeName(patchSha)}`);
   const directory = await mkdtemp(join(tmpdir(), 'sd-card-zip-'));
   try {
     await writeFile(join(directory, 'card.zip'), new Uint8Array(await zip.arrayBuffer()));
@@ -92,7 +92,7 @@ test('the card ZIP holds every checked file and a clean Git repository of FUJIMO
   }
 });
 
-test('cardFiles resolves release assets through their owning release and uses the OTA store path', async () => {
+test('cardFiles resolves release and store assets through their owning release', async () => {
   const releaseV1 = new TextEncoder().encode('release v1 asset');
   const releaseV2 = new TextEncoder().encode('release v2 asset');
   const storeData = new TextEncoder().encode('store asset');
@@ -103,7 +103,7 @@ test('cardFiles resolves release assets through their owning release and uses th
     urls.push(url.href);
     if (url.pathname === '/releases/v1/STAGE2.BIN') return new Response(releaseV1.slice());
     if (url.pathname === '/releases/v2/STAGE2.BIN') return new Response(releaseV2.slice());
-    if (url.pathname === `/ota/store/${storeName(storeSha)}`)
+    if (url.pathname === `/releases/v1/${storeName(storeSha)}`)
       return new Response(storeData.slice());
     return new Response(null, { status: 404 });
   }) as typeof fetch;
@@ -129,6 +129,7 @@ test('cardFiles resolves release assets through their owning release and uses th
         path: `FUJIMOD/SYSTEM/STORE/${storeName(storeSha)}`,
         from: 'store',
         name: storeName(storeSha),
+        releaseTag: 'v1',
         sha256: storeSha,
         bytes: storeData.length,
       },
@@ -146,7 +147,7 @@ test('cardFiles resolves release assets through their owning release and uses th
     [
       'https://fujimod.test/releases/v1/STAGE2.BIN',
       'https://fujimod.test/releases/v2/STAGE2.BIN',
-      `https://fujimod.test/ota/store/${storeName(storeSha)}`,
+      `https://fujimod.test/releases/v1/${storeName(storeSha)}`,
     ].sort(),
   );
   expect(files.map((file) => [file.path, new TextDecoder().decode(file.bytes)])).toEqual([

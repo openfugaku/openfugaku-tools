@@ -14,7 +14,7 @@ import '../home/site.css';
 import type { PatchResult } from '../patch/patcher';
 import { validateCatalog, type Catalog, type Firmware } from '../catalog';
 import { verifyPatch, type PatchFirmware } from '../patch/catalog';
-import { loadOtaRelease, sdBootV2Firmware } from '../ota/release';
+import { loadOtaRelease, sdBootV2AssetBase, sdBootV2Firmware } from '../ota/release';
 import { releaseCameras, sdBootV2Plan, type CardCamera } from './sd-boot-v2/plan';
 import { cardFiles } from './sd-boot-v2/build';
 import { loadRelease, releaseAssetUrl, type LoadedRelease } from '../patch/release';
@@ -174,7 +174,7 @@ export function startHome(
   }
   /** The release's SD boot v2 SD card for one camera, as the downloaded SD card holds it. */
   function sdBootV2Media(index: LoadedRelease, camera: CardCamera): BootMedia {
-    const plan = loadOtaRelease(index.assetBase, camera.id).then((ota) => {
+    const plan = loadOtaRelease(sdBootV2AssetBase(index, camera.id), camera.id).then((ota) => {
       const { files, problems } = sdBootV2Plan({
         cameras: [camera],
         card: index.sd_card_files ?? [],

@@ -64,9 +64,11 @@ export async function cardFiles(files: readonly PlannedFile[], options: CardBuil
         file.from === 'data'
           ? file.data
           : await fetchChecked(
-              file.from === 'release'
-                ? releaseAssetUrl(options, file.asset, file.releaseTag)
-                : new URL('/ota/store/' + encodeURIComponent(file.name), options.assetBase),
+              releaseAssetUrl(
+                options,
+                file.from === 'release' ? file.asset : file.name,
+                file.releaseTag,
+              ),
               file.sha256,
               file.bytes,
               fetcher,

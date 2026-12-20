@@ -85,6 +85,13 @@ processor, common and optional card files and release notes resolve through the
 current release. Pass `firmwareTags` and `releaseBases` to the patch worker so
 it resolves and verifies each firmware's patch against the same owner tag.
 
+`loadOtaRelease(assetBase, firmware)` fetches `<firmware>-latest.json` under the
+`assetBase` it is given. The web app passes each camera's own release base
+(`releaseBases[firmwareTags[<firmware id>]]`, otherwise `assetBase`), and each
+store file planned from a camera's manifest carries that camera's release tag
+and resolves under the same base. The browser therefore loads manifests and
+store files from `/releases/<tag>/`, never from the Worker's `/ota/` routes.
+
 The home controller exposes this value as `state.release`. To find download
 availability, find the entry in `state.release.firmwares` by the chosen DAT's
 SHA-256 and read `entry.downloads.sd_boot_v1` or `entry.downloads.sd_boot_v1_installable`.
@@ -154,11 +161,13 @@ section is drawn as an SD card holding the card's file tree, with notes above
 the files they describe. Optional card files and `FUJIMOD/.git` (Track
 changes with Git) have include boxes; excluded files are dimmed.
 
-Choosing a camera loads `/ota/<FIRMWARE>/latest.json`, the camera update
-release whose store files fill `FUJIMOD/SYSTEM/STORE/`. The download writes
-the processor's boot files, the chosen card files, each camera's first-install
-`A.JSN` (generation 1) and `STATE.JSN`, and every store file once, checks each
-fetched file's size and SHA-256, and zips the card's root as
+Choosing a camera loads `<FIRMWARE>-latest.json` and its store files from that
+camera's own release under `/releases/<tag>/`, so a card still builds from the
+loaded release after a newer release publishes. The store files fill
+`FUJIMOD/SYSTEM/STORE/`. The download writes the processor's boot files, the
+chosen card files, each camera's first-install `A.JSN` (generation 1) and
+`STATE.JSN`, and every store file once, checks each fetched file's size and
+SHA-256, and zips the card's root as
 `fujimod-sd-card-<release>.zip`. With Git tracking, `FUJIMOD/.git` holds one
 commit of every file under `FUJIMOD/` and an index, so `git status` starts
 clean.

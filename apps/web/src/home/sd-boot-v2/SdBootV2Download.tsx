@@ -6,7 +6,7 @@ import { reportDownload } from '../../downloads/report.ts';
 import { shownError } from '@fujimod/emulator-ui/ui/shown-error';
 import type { Firmware } from '../../catalog';
 import type { ReleaseFiles } from '../../patch/release';
-import { loadOtaRelease, type SdBootV2Release } from '../../ota/release';
+import { loadOtaRelease, sdBootV2AssetBase, type SdBootV2Release } from '../../ota/release';
 import {
   sdBootV2For,
   sdBootV2Plan,
@@ -106,7 +106,7 @@ export function SdBootV2Download(props: {
     for (const { id } of selection) {
       if (requested.has(id)) continue;
       requested.add(id);
-      void loadOtaRelease(props.release.assetBase, id)
+      void loadOtaRelease(sdBootV2AssetBase(props.release, id), id)
         .catch((reason: unknown) => Error(shownError(reason)))
         .then((value) => setReleases((map) => new Map(map).set(id, value)));
     }
