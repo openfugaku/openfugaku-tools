@@ -181,6 +181,17 @@ fn extended_record() -> Vec<u8> {
     r
 }
 
+/// The 35 mm-equivalent focal lengths of an APS-C body, in 0.1 mm, for
+/// optical focal lengths in 0.1 mm: 1.5 times the focal length, to the
+/// nearest whole millimeter, halves up. A captured XF23mm F1.4 R record holds
+/// 230 in its optical table (0x722134) and 350 in this one (0x7221fd).
+fn equivalent_35mm(focal: &[u16]) -> Vec<u16> {
+    focal
+        .iter()
+        .map(|&f| ((u32::from(f) * 3 + 10) / 20 * 10).min(u32::from(u16::MAX)) as u16)
+        .collect()
+}
+
 impl GeneratedIdentity<'_> {
     /// Zoom step `z`: focal length in 0.1 mm (geometric interpolation) and
     /// the widest aperture as a 1/3-stop index from F1.
@@ -234,7 +245,7 @@ impl GeneratedIdentity<'_> {
         let zoom: Vec<(u16, u8)> = (0..steps).map(|z| self.zoom_step(z)).collect();
         let focal: Vec<u16> = zoom.iter().map(|(f, _)| *f).collect();
         put(0x722134, &le(&focal));
-        put(0x7221fd, &le(&focal));
+        put(0x7221fd, &le(&equivalent_35mm(&focal)));
         put(
             0x7222c8,
             &zoom

@@ -637,6 +637,22 @@ impl Spec {
             })
     }
 
+    /// The zoom steps of the lens data: catalog 6 holds the count at
+    /// configuration 0x720f80, in the last four of its blocks. A lens without
+    /// that catalog, or one that declares none, has one step.
+    pub fn zoom_steps(&self) -> u8 {
+        self.catalogs
+            .iter()
+            .find(|catalog| catalog.selector == 6)
+            .and_then(|catalog| {
+                let blocks = catalog.data.len() / CATALOG_BLOCK_BYTES;
+                let at = blocks.checked_sub(4)? * CATALOG_BLOCK_BYTES + 0xf80;
+                catalog.data.get(at).copied()
+            })
+            .unwrap_or(1)
+            .max(1)
+    }
+
     /// The blur circle of a defocus of the whole focus travel, in micrometres,
     /// wide open at the short end, when the description does not state one.
     pub fn defocus_circle_um(&self) -> Option<u32> {

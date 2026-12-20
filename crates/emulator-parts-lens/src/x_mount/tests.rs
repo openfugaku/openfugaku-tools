@@ -1236,7 +1236,8 @@ fn the_lens_data_gives_the_x_t5_focal_length_and_f_number_tables() {
     let read = configuration(&spec);
     assert_eq!((read(0x720f80), read(0x720f82)), (1, 16));
     assert_eq!(u16_at(&read, 0x722134), 230);
-    assert_eq!(u16_at(&read, 0x7221fd), 230);
+    // The 35 mm-equivalent table, as a captured XF23mm F1.4 R record gives it.
+    assert_eq!(u16_at(&read, 0x7221fd), 350);
     assert_eq!((read(0x7222c8), read(0x72232d)), (0, 15));
     let f = |z: u32, c: u32| u16_at(&read, 0x722530 + 2 * read(0x734600 + 31 * z + c) as u32);
     assert_eq!(f(0, 0), 280);
@@ -1250,10 +1251,113 @@ fn the_lens_data_gives_the_x_t5_focal_length_and_f_number_tables() {
     assert_eq!((read(0x720f80), read(0x720f82)), (8, 19));
     assert_eq!(u16_at(&read, 0x722134), 180);
     assert_eq!(u16_at(&read, 0x722134 + 2 * 7), 550);
+    assert_eq!(u16_at(&read, 0x7221fd), 270);
+    assert_eq!(u16_at(&read, 0x7221fd + 2 * 7), 830);
     let f = |z: u32, c: u32| u16_at(&read, 0x722530 + 2 * read(0x734600 + 31 * z + c) as u32);
     assert_eq!(f(0, read(0x7222c8) as u32), 280);
     assert_eq!(f(7, read(0x7222c8 + 7) as u32), 400);
     assert_eq!(f(7, read(0x72232d + 7) as u32), 2200);
+}
+
+#[test]
+fn a_generated_lens_gives_its_35mm_equivalent_focal_length_beside_the_optical_one() {
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/parts/xf50mmf1.0-r-wr-lens");
+    let document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(directory.join("part.json")).unwrap()).unwrap();
+    let spec = Spec::invented(&description_from_document(document).unwrap()).unwrap();
+    let read = configuration(&spec);
+    assert_eq!(u16_at(&read, 0x722134), 500);
+    assert_eq!(u16_at(&read, 0x7221fd), 750);
+}
+
+#[test]
+fn a_captured_lens_holds_the_35mm_equivalent_table_the_generator_writes() {
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/parts/xf23mmf1.4-r-lens");
+    let spec = Spec::load(&directory).unwrap();
+    let read = configuration(&spec);
+    assert_eq!(u16_at(&read, 0x722134), 230);
+    assert_eq!(u16_at(&read, 0x7221fd), 350);
+}
+
+#[test]
+fn zoom_state_answers_the_zoom_ring_step_in_the_low_byte() {
+    // XP5 and XP4 bodies load the reply payload as a little-endian halfword:
+    // X-M5 1.30 0x01685c48 takes the aperture stop from its high byte (reply
+    // +5) and the fraction from its low byte (+4). The zoom getter takes the
+    // integer step from +4 and the signed fraction from +5, so the step is the
+    // low byte and the fraction, zero on a resting ring, the high byte.
+    let mut time = 0;
+    let mut port = started(&mut time);
+    time = 22 * MS;
+    assert_eq!(port.zoom_steps(), 8);
+    assert_eq!(
+        request(&mut port, family::ZOOM_STATE, 0, &mut time).unwrap(),
+        0
+    );
+    port.set_zoom_step(5).unwrap();
+    assert_eq!(
+        request(&mut port, family::ZOOM_STATE, 0, &mut time).unwrap(),
+        5
+    );
+    port.set_zoom_step(7).unwrap();
+    assert!(port.set_zoom_step(8).is_err());
+    assert_eq!(port.zoom_step(), 7);
+    assert_eq!(
+        request(&mut port, family::ZOOM_STATE, 0, &mut time).unwrap(),
+        7
+    );
+}
+
+#[test]
+fn the_zoom_ring_survives_power_loss_and_checkpoints() {
+    let mut time = 0;
+    let port = started(&mut time);
+    port.set_zoom_step(3).unwrap();
+    time += MS;
+    port.tick(time, off());
+    assert_eq!(port.zoom_step(), 3);
+    powered(&port, &mut time);
+    assert_eq!(port.zoom_step(), 3);
+    let saved = port.checkpoint().unwrap();
+    let mut restored = lens();
+    restored.restore_checkpoint(&saved).unwrap();
+    assert_eq!(restored.zoom_step(), 3);
+    let mut json = port.save();
+    let mut from_json = lens();
+    from_json.restore(&json).unwrap();
+    assert_eq!(from_json.zoom_step(), 3);
+    // A state saved before the zoom ring was modeled rests at the short end.
+    json["state"].as_object_mut().unwrap().remove("zoom_step");
+    from_json.restore(&json).unwrap();
+    assert_eq!(from_json.zoom_step(), 0);
+    // A step the lens does not have is refused.
+    json["state"]["zoom_step"] = 8.into();
+    assert!(from_json.restore(&json).is_err());
+}
+
+#[test]
+fn a_prime_has_only_zoom_step_zero() {
+    let mut time = 0;
+    let mut port = started_with(
+        Port::with_timing(
+            Spec::preset("xf23").unwrap(),
+            timing(),
+            ApertureStateLayout::StopByte,
+            TPS,
+        )
+        .unwrap(),
+        &mut time,
+    );
+    time = 22 * MS;
+    assert_eq!(port.zoom_steps(), 1);
+    port.set_zoom_step(0).unwrap();
+    assert!(port.set_zoom_step(1).is_err());
+    assert_eq!(
+        request(&mut port, family::ZOOM_STATE, 0, &mut time).unwrap(),
+        0
+    );
 }
 
 #[test]
