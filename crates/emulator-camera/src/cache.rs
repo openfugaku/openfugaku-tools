@@ -3,8 +3,11 @@
 //!
 //! The key is everything that decides what a boot reaches: the firmware
 //! update, the resolved run configuration, the start, the SD card's files and
-//! options, the execution policy, the engine, the CPU backend and this builder's
-//! version. Saving a boot replaces older keys in its own execution slot.
+//! options, the execution policy, the engine, the CPU backend, this builder's
+//! version and the digest of the workspace sources it was built from, so a
+//! build of other device models never restores a boot another build saved.
+//! Saving a boot replaces older keys in its own execution slot, including a
+//! save of the same slot from a build of other sources.
 //!
 //! The cache holds at most `FUJIMOD_BOOT_CACHE_MAX` bytes (1 GiB by default).
 //! Saving past the limit deletes the least recently used saves first. Opening
@@ -31,6 +34,9 @@ use std::{
 
 /// Bumped when a builder change makes saved boots unusable.
 const FORMAT: u32 = 3;
+
+/// The digest of the workspace sources this build compiled from (`build.rs`).
+const SOURCES: &str = env!("FUJIMOD_CAMERA_SOURCES");
 
 /// Compression level for saved boots.
 const COMPRESSION: i32 = 3;
@@ -102,7 +108,7 @@ impl Key {
             };
             slot.push_str(if uses_rom { "-rom" } else { "-handoff" });
         }
-        let key = identity(request, plan)?;
+        let key = identity(request, plan, SOURCES)?;
         let file = format!("{}{slot}-{key}.snapshot.zst", prefix());
         Ok(Self {
             directory: state.boot_cache().join(&plan.firmware),
@@ -293,8 +299,8 @@ fn name(engine: RunEngine) -> String {
         .unwrap_or_else(|| format!("{engine:?}"))
 }
 
-/// Hash the inputs that decide what the boot reaches.
-fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
+/// Hash the inputs that decide what the boot reaches, for a build of `sources`.
+fn identity(request: &Request, plan: &Plan, sources: &str) -> Result<String, OpenError> {
     let resolved = &plan.resolved;
     let mut hash = Sha256::new();
     let mut part = |bytes: &[u8]| {
@@ -304,6 +310,7 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
     part(b"fujimod-emulator-camera boot cache");
     part(env!("CARGO_PKG_VERSION").as_bytes());
     part(&FORMAT.to_le_bytes());
+    part(sources.as_bytes());
     part(plan.firmware.as_bytes());
     let firmware = &resolved.reference.firmware;
     part(
@@ -587,6 +594,17 @@ mod tests {
             .set_modified(modified)
             .unwrap();
         path
+    }
+
+    #[test]
+    fn the_key_names_the_sources_of_the_build() {
+        let library = Library::without_directory().unwrap();
+        let request = Request::new("x70", crate::FirmwareChoice::Named("x70-110".into()));
+        let plan = crate::plan(&library, &request).unwrap();
+        let key = |sources| identity(&request, &plan, sources).unwrap();
+        assert_eq!(key(SOURCES), key(SOURCES), "the same build keeps its key");
+        assert_ne!(key("0000000000000000"), key("0000000000000001"));
+        assert_eq!(SOURCES.len(), 16);
     }
 
     #[test]
