@@ -1050,6 +1050,8 @@ try {
       await page.goto(base + '/dev-tools/');
       const connect = page.getByRole('button', { name: 'Connect camera', exact: true });
       await connect.waitFor();
+      // Connect stays disabled while the Dev Tools Wasm loads and checks WebUSB support.
+      await page.locator('.wb-loading, .td-download').waitFor({ state: 'detached' });
       assert.equal(await connect.isEnabled(), await page.evaluate(() => 'usb' in navigator));
       await page.getByRole('button', { name: 'Show instructions', exact: true }).click();
       await page.waitForURL(base + '/dev-tools/service/');
