@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sha256 } from '../../patch/patcher';
 import { storeName } from '../../ota/release';
-import { buildCard } from './build';
+import { buildCard, cardFiles } from './build';
 import { sdBootV2Plan } from './plan';
 
 test('the card ZIP holds every checked file and a clean Git repository of FUJIMOD', async () => {
@@ -19,10 +19,13 @@ test('the card ZIP holds every checked file and a clean Git repository of FUJIMO
   const served = new Map<string, Uint8Array>([
     ['/releases/1.0/STAGE2.BIN', boot],
     ['/releases/1.0/RECIPE.JSN', recipe],
-    [`/releases/1.0/${storeName(patchSha)}`, patch],
+    [`/ota/store/${storeName(patchSha)}`, patch],
   ]);
+  const requested: string[] = [];
   const fetcher = (async (input: URL | RequestInfo) => {
-    const data = served.get(new URL(input instanceof Request ? input.url : input).pathname);
+    const url = new URL(input instanceof Request ? input.url : input);
+    requested.push(url.href);
+    const data = served.get(url.pathname);
     return data ? new Response(data.slice()) : new Response(null, { status: 404 });
   }) as typeof fetch;
   const processor = 'EXR Processor II';
@@ -69,6 +72,7 @@ test('the card ZIP holds every checked file and a clean Git repository of FUJIMO
     assetBase: 'https://fujimod.test/releases/1.0/',
     fetcher,
   });
+  expect(requested).toContain(`https://fujimod.test/ota/store/${storeName(patchSha)}`);
   const directory = await mkdtemp(join(tmpdir(), 'sd-card-zip-'));
   try {
     await writeFile(join(directory, 'card.zip'), new Uint8Array(await zip.arrayBuffer()));
@@ -86,6 +90,50 @@ test('the card ZIP holds every checked file and a clean Git repository of FUJIMO
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('cardFiles uses absolute release assets and the OTA store path', async () => {
+  const releaseData = new TextEncoder().encode('release asset');
+  const storeData = new TextEncoder().encode('store asset');
+  const storeSha = await sha256(storeData);
+  const urls: string[] = [];
+  const fetcher = (async (input: URL | RequestInfo) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    urls.push(url.href);
+    if (url.pathname === '/releases/v1/STAGE2.BIN') return new Response(releaseData.slice());
+    if (url.pathname === `/ota/store/${storeName(storeSha)}`)
+      return new Response(storeData.slice());
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+  const files = await cardFiles(
+    [
+      {
+        path: 'FFBOOT.BIN',
+        from: 'release',
+        asset: 'https://fujimod.test/releases/v1/STAGE2.BIN',
+        sha256: await sha256(releaseData),
+        bytes: releaseData.length,
+      },
+      {
+        path: `FUJIMOD/SYSTEM/STORE/${storeName(storeSha)}`,
+        from: 'store',
+        name: storeName(storeSha),
+        sha256: storeSha,
+        bytes: storeData.length,
+      },
+    ],
+    { assetBase: 'https://fujimod.test/releases/v2/', fetcher },
+  );
+  expect(urls.sort()).toEqual(
+    [
+      'https://fujimod.test/releases/v1/STAGE2.BIN',
+      `https://fujimod.test/ota/store/${storeName(storeSha)}`,
+    ].sort(),
+  );
+  expect(files.map((file) => file.path)).toEqual([
+    'FFBOOT.BIN',
+    `FUJIMOD/SYSTEM/STORE/${storeName(storeSha)}`,
+  ]);
 });
 
 test('a file whose bytes differ from the release is refused', async () => {

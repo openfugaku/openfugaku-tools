@@ -19,10 +19,10 @@ function fetcher(body: unknown, init: ResponseInit = { status: 200 }) {
   return { urls, fetch: fetch as typeof globalThis.fetch };
 }
 
-test('the pinned release manifest is loaded from the release asset folder', async () => {
+test('the release manifest is loaded from the OTA firmware endpoint', async () => {
   const { urls, fetch } = fetcher(manifest);
   const release = await loadOtaRelease('https://fujimod.com/releases/0.1.0/', 'X70-110', fetch);
-  expect(urls).toEqual(['https://fujimod.com/releases/0.1.0/X70-110-latest.json']);
+  expect(urls).toEqual(['https://fujimod.com/ota/X70-110/latest.json']);
   expect(release.firmware).toBe('X70-110');
   expect(release.fs['/firmware.patch']).toEqual({ sha256: 'a'.repeat(64), size: 12 });
 });

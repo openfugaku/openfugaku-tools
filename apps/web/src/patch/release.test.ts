@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test';
-import { loadRelease, loadReleaseFiles } from './release.ts';
+import { assetUrl, loadRelease, loadReleaseFiles } from './release.ts';
 import { validateIndex, verifyPatch } from './catalog.ts';
 import { sha256 } from './patcher.ts';
 const source = 'a'.repeat(64);
@@ -72,6 +72,16 @@ async function fixture(sd_boot_v1_installable = false, fpupdate = false) {
   );
   return { notes, index, patch, fetcher, files };
 }
+
+test('asset URLs preserve absolute URLs and encode release asset names', () => {
+  expect(assetUrl('https://cdn.example/a/b?x=1', 'https://fujimod.com/releases/v2/').href).toBe(
+    'https://cdn.example/a/b?x=1',
+  );
+  expect(assetUrl('A B/fmpatch', 'https://fujimod.com/releases/v2/').href).toBe(
+    'https://fujimod.com/releases/v2/A%20B%2Ffmpatch',
+  );
+});
+
 test('runtime release fetches metadata and Markdown at same-origin URLs', async () => {
   const f = await fixture();
   const release = await loadRelease('https://fujimod.com/recovery/', f.fetcher);
@@ -82,6 +92,7 @@ test('runtime release fetches metadata and Markdown at same-origin URLs', async 
     assetBase: 'https://fujimod.com/releases/v2/',
     notesText: '# Release\n\nRelease notes.',
     firmwares: [{ downloads: { sd_boot_v1: true, sd_boot_v1_installable: false } }],
+    firmwareTags: { 'test-100': 'v2' },
   });
   expect(
     f.fetcher.mock.calls.map(([url]) => (url instanceof Request ? url.url : url.toString())),
@@ -89,6 +100,112 @@ test('runtime release fetches metadata and Markdown at same-origin URLs', async 
     'https://fujimod.com/releases/current',
     'https://fujimod.com/releases/v2/patches.json',
     'https://fujimod.com/releases/v2/notes.md',
+    'https://fujimod.com/releases/bodies',
+  ]);
+});
+
+test('a missing bodies map keeps the single newest release', async () => {
+  const f = await fixture();
+  f.files.set('/releases/bodies', new Response(null, { status: 404 }));
+  const release = await loadRelease('https://fujimod.com/', f.fetcher);
+  expect(release).toMatchObject({
+    assetBase: 'https://fujimod.com/releases/v2/',
+    firmwares: [{ id: 'test-100' }],
+    patches: f.index.patches,
+    firmwareTags: { 'test-100': 'v2' },
+  });
+});
+
+test('each firmware uses the release named for its body', async () => {
+  const f = await fixture();
+  const x70Sha = f.index.firmwares[0].sha256;
+  const xe2sSha = 'b'.repeat(64);
+  const x70Patch = f.patch;
+  const xe2sPatch = new Uint8Array([...f.patch, 0]);
+  const firmware = async (id: string, version: string, digest: string, patch: Uint8Array) => ({
+    ...f.index.firmwares[0],
+    id,
+    version,
+    sha256: digest,
+    patch_sha256: await sha256(patch),
+    patch_bytes: patch.length,
+  });
+  const commonCard = {
+    path: 'FFBOOT.BIN',
+    asset: 'STAGE2.BIN',
+    sha256: 'c'.repeat(64),
+    bytes: 12,
+    processor: 'EXR Processor II',
+  };
+  const x70Card = {
+    path: 'FUJIMOD/SYSTEM/X70-110/FILE.BIN',
+    asset: 'X70.BIN',
+    sha256: 'd'.repeat(64),
+    bytes: 12,
+    firmware: 'x70-110',
+  };
+  const xe2sCard = {
+    path: 'FUJIMOD/SYSTEM/XE2S-111/FILE.BIN',
+    asset: 'XE2S.BIN',
+    sha256: 'e'.repeat(64),
+    bytes: 12,
+    firmware: 'xe2s-111',
+  };
+  const v2 = {
+    ...f.index,
+    release: 'v2',
+    patches: { [x70Sha]: 'x70.fmpatch' },
+    firmwares: [await firmware('x70-110', '1.10', x70Sha, x70Patch)],
+    sd_card_files: [commonCard, x70Card],
+  };
+  const v1 = {
+    ...f.index,
+    release: 'v1',
+    patches: { [x70Sha]: 'x70-v1.fmpatch', [xe2sSha]: 'xe2s-111.fmpatch' },
+    firmwares: [
+      await firmware('x70-110', '1.00', x70Sha, x70Patch),
+      await firmware('xe2s-111', '1.11', xe2sSha, xe2sPatch),
+    ],
+    sd_card_files: [
+      { ...commonCard, asset: 'OLD-COMMON.BIN' },
+      { ...x70Card, asset: 'X70-OLD.BIN' },
+      xe2sCard,
+    ],
+  };
+  f.files.set('/releases/v2/patches.json', Response.json(v2));
+  f.files.set('/releases/v1/patches.json', Response.json(v1));
+  f.files.set(
+    '/releases/bodies',
+    Response.json({
+      bodies: {
+        'X70-110': {
+          tag: 'v2',
+          name: 'Release 2',
+          published_at: '2026-10-26T00:00:00Z',
+          prerelease: true,
+        },
+        'XE2S-111': {
+          tag: 'v1',
+          name: 'Release 1',
+          published_at: '2026-09-26T00:00:00Z',
+          prerelease: false,
+        },
+      },
+      assets: {},
+    }),
+  );
+  const release = await loadRelease('https://fujimod.com/recovery/', f.fetcher);
+  expect(release?.firmwares.map(({ id, version }) => ({ id, version }))).toEqual([
+    { id: 'x70-110', version: '1.10' },
+    { id: 'xe2s-111', version: '1.11' },
+  ]);
+  expect(release?.firmwareTags).toEqual({ 'x70-110': 'v2', 'xe2s-111': 'v1' });
+  expect(release?.patches[x70Sha]).toBe('x70.fmpatch');
+  expect(release?.patches[xe2sSha]).toBe('https://fujimod.com/releases/v1/xe2s-111.fmpatch');
+  expect(release?.sd_card_files).toEqual([
+    commonCard,
+    { ...x70Card, asset: 'https://fujimod.com/releases/v2/X70.BIN' },
+    { ...xe2sCard, asset: 'https://fujimod.com/releases/v1/XE2S.BIN' },
   ]);
 });
 test('missing notes produces no text, and omitted download switches default to false without mutation', async () => {
@@ -135,7 +252,7 @@ test('displaying a release never downloads firmware patches; patch use verifies 
     (await loadRelease('https://fujimod.com/', bad.fetcher))?.firmwares[0].downloads
       .sd_boot_v1_installable,
   ).toBe(true);
-  expect(bad.fetcher.mock.calls).toHaveLength(3);
+  expect(bad.fetcher.mock.calls).toHaveLength(4);
   expect(
     bad.fetcher.mock.calls.some(([url]) =>
       (url instanceof Request ? url.url : url.toString()).endsWith('.fmpatch'),

@@ -1,5 +1,6 @@
 import { patch, sha256 } from './patcher.ts';
 import { validateIndex, verifyPatch, type PatchIndex } from './catalog.ts';
+import { assetUrl } from './release.ts';
 const worker = self as unknown as DedicatedWorkerGlobalScope;
 worker.onmessage = async ({
   data: { file, index, artifactBase },
@@ -17,7 +18,7 @@ worker.onmessage = async ({
     if (base.length !== firmware.bytes)
       throw new Error('Firmware size does not match its release entry.');
     worker.postMessage({ stage: `Building ${firmware.model} ${firmware.version} SD boot files…` });
-    const response = await fetch(new URL(index.patches[digest], artifactBase), {
+    const response = await fetch(assetUrl(index.patches[digest], artifactBase), {
       cache: 'no-cache',
     });
     if (!response.ok)

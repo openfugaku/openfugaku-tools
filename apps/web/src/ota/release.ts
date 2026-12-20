@@ -105,7 +105,7 @@ export async function loadOtaRelease(
   firmware: string,
   fetcher: typeof fetch = fetch,
 ): Promise<SdBootV2Release> {
-  const asset = new URL(encodeURIComponent(`${firmware}-latest.json`), assetBase);
+  const asset = new URL('/ota/' + encodeURIComponent(firmware) + '/latest.json', assetBase);
   const response = await fetcher(asset);
   const unavailable = Error(`The ${firmware} release files are unavailable.`);
   if (!response.ok || !response.headers.get('content-type')?.includes('json')) throw unavailable;

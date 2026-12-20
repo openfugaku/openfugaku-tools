@@ -17,7 +17,7 @@ import { verifyPatch, type PatchFirmware } from '../patch/catalog';
 import { loadOtaRelease, sdBootV2Firmware } from '../ota/release';
 import { releaseCameras, sdBootV2Plan, type CardCamera } from './sd-boot-v2/plan';
 import { cardFiles } from './sd-boot-v2/build';
-import { loadRelease, type LoadedRelease } from '../patch/release';
+import { assetUrl, loadRelease, type LoadedRelease } from '../patch/release';
 import { sha256 } from '../patch/patcher';
 import { EngineError, faultFrom } from '@fujimod/emulator-ui/engine/fault';
 import { cachedFetch } from '../asset-cache';
@@ -217,7 +217,7 @@ export function startHome(
   /** A release patch's SD boot v1 files, built from the selected firmware. */
   function patchMedia(index: LoadedRelease, firmware: PatchFirmware, file: File): BootMedia {
     const metadata = (async () => {
-      const response = await fetch(new URL(index.patches[firmware.sha256], index.assetBase));
+      const response = await fetch(assetUrl(index.patches[firmware.sha256], index.assetBase));
       if (!response.ok) throw Error('The release patch could not be downloaded.');
       return verifyPatch(index, firmware, new Uint8Array(await response.arrayBuffer()));
     })();
