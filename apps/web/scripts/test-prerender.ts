@@ -415,6 +415,7 @@ try {
           'SDK',
           'Dev Tools',
           'GitHub',
+          'Filament',
           'Discord',
         ]);
         assert.equal(
@@ -424,6 +425,10 @@ try {
         assert.equal(
           await header.getByRole('link', { name: 'Releases', exact: true }).getAttribute('href'),
           '/releases',
+        );
+        assert.equal(
+          await header.getByRole('link', { name: 'Filament' }).getAttribute('href'),
+          'https://app.filament.dm/space/%21gsGpmQAKguspvjaEiH%3Aapi.filament.dm',
         );
         assert.equal(
           await header.getByRole('link', { name: 'Discord' }).getAttribute('href'),
@@ -775,6 +780,20 @@ try {
       });
       const touchPage = await touch.newPage();
       await touchPage.goto(base + '/');
+      const community = touchPage.getByRole('navigation', { name: 'Community' });
+      const links = community.getByRole('link');
+      for (const width of [320, 390]) {
+        await touchPage.setViewportSize({ width, height: 844 });
+        const brand = await touchPage.locator('.site-brand').boundingBox();
+        assert.ok(brand);
+        assert.equal(await links.count(), 3);
+        for (const link of await links.all()) {
+          const box = await link.boundingBox();
+          assert.ok(box && box.width >= 44 && box.height >= 44);
+          assert.ok(box.x >= brand.x + brand.width && box.x + box.width <= width);
+          assert.ok(box.y <= brand.y && box.y + box.height >= brand.y + brand.height);
+        }
+      }
       await touchPage.waitForFunction(
         () => performance.getEntriesByName('camera-catalog-ready').length > 0,
       );

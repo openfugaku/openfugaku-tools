@@ -56,7 +56,7 @@
   }
 }
 
-@media (width <= 900px) {
+@media (width <= 960px) {
   .site-header {
     flex-wrap: wrap;
     gap: 8px 18px;
@@ -76,6 +76,31 @@
 }
 #site-secondary {
   display: contents;
+}
+
+@media (width <= 580px) {
+  .site-header {
+    padding-top: 4px;
+    column-gap: 12px;
+  }
+  .site-external {
+    gap: 14px;
+  }
+  .site-external a {
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (width < 360px) {
+  .site-header {
+    font-size: 12px;
+  }
+  .site-external {
+    gap: 10px;
+  }
 }
 
 @media (width <= 580px) and (scripting: enabled) {
