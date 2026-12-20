@@ -3435,6 +3435,12 @@
           "port": 4,
           "pin": 4,
           "active_level": false
+        },
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
         }
       ]
     },
@@ -3445,6 +3451,12 @@
         {
           "kind": "gpio",
           "port": 3,
+          "pin": 10,
+          "active_level": false
+        },
+        {
+          "kind": "gpio",
+          "port": 0,
           "pin": 10,
           "active_level": false
         }
