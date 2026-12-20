@@ -50,6 +50,26 @@
   color: #f2f2f7;
 }
 
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .site-filament {
+    background: linear-gradient(110deg, currentColor 38%, white 50%, currentColor 62%) 100% 0 / 300%
+      100%;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: filament-shimmer 2.5s linear infinite;
+  }
+}
+
+@keyframes filament-shimmer {
+  0%,
+  80% {
+    background-position-x: 100%;
+  }
+  100% {
+    background-position-x: 0%;
+  }
+}
+
 @media (width <= 820px) {
   .shell {
     padding: 0 14px 36px;

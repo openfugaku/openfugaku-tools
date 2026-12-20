@@ -67,11 +67,11 @@ export function SiteFrame(props: {
           </div>
         </nav>
         <nav class="site-external" aria-label="Community">
-          <a href="https://github.com/openfugaku/openfugaku-tools">GitHub</a>
-          <a href="https://app.filament.dm/space/%21gsGpmQAKguspvjaEiH%3Aapi.filament.dm">
+          <a class="site-filament" href="https://join.filament.dm/#57UEFDJY">
             Filament
           </a>
           <a href="https://discord.gg/jWvFPakw7X">Discord</a>
+          <a href="https://github.com/openfugaku/openfugaku-tools">GitHub</a>
         </nav>
       </header>
       {props.children}

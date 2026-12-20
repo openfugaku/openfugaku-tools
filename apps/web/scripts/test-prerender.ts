@@ -414,9 +414,9 @@ try {
           'Recovery',
           'SDK',
           'Dev Tools',
-          'GitHub',
           'Filament',
           'Discord',
+          'GitHub',
         ]);
         assert.equal(
           await header.getByRole('link', { name: 'Cameras', exact: true }).getAttribute('href'),
@@ -428,7 +428,7 @@ try {
         );
         assert.equal(
           await header.getByRole('link', { name: 'Filament' }).getAttribute('href'),
-          'https://app.filament.dm/space/%21gsGpmQAKguspvjaEiH%3Aapi.filament.dm',
+          'https://join.filament.dm/#57UEFDJY',
         );
         assert.equal(
           await header.getByRole('link', { name: 'Discord' }).getAttribute('href'),
