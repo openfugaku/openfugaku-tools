@@ -72,14 +72,24 @@ fetches release metadata and Markdown text; firmware patches are downloaded
 and verified when used.
 
 `LoadedRelease` includes all validated `PatchIndex` fields plus `tag`, `name`,
-`published_at`, `prerelease`, the absolute `assetBase` URL and optional
-`notesText` (Markdown text). `notes` retains the index's filename.
+`published_at`, `prerelease`, the absolute `assetBase` URL, `firmwareTags`
+(each included firmware's owning release tag), `releaseBases` (absolute
+`/releases/<tag>/` URLs keyed by release tag) and optional `notesText`
+(Markdown text). `notes` retains the index's filename.
+
+Filenames in `patches`, `notes` and `sd_card_files` stay plain catalog asset
+names. `releaseAssetUrl(release, name, releaseTag?)` resolves a name through
+`releaseBases[releaseTag]`, falling back to `assetBase`. Firmware patches and
+firmware-scoped card files resolve through `firmwareTags[firmware.id]`;
+processor, common and optional card files and release notes resolve through the
+current release. Pass `firmwareTags` and `releaseBases` to the patch worker so
+it resolves and verifies each firmware's patch against the same owner tag.
+
 The home controller exposes this value as `state.release`. To find download
 availability, find the entry in `state.release.firmwares` by the chosen DAT's
 SHA-256 and read `entry.downloads.sd_boot_v1` or `entry.downloads.sd_boot_v1_installable`.
 The validator fills missing switches with `false`; malformed values fail.
-Use `notesText` with the restricted renderer described above. Resolve patch
-filenames against `assetBase`, including when passing it to the patch worker.
+Use `notesText` with the restricted renderer described above.
 
 ## Emulator section
 

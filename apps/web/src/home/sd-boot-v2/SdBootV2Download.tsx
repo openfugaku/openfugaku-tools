@@ -24,7 +24,10 @@ import './sd-card.css';
 
 export function SdBootV2Download(props: {
   selection?: { params: URLSearchParams; onChange: (models: readonly string[]) => void };
-  release?: ReleaseFiles & { assetBases?: Record<string, string> };
+  release?: ReleaseFiles & {
+    firmwareTags?: Record<string, string>;
+    releaseBases?: Record<string, string>;
+  };
   catalog: readonly Firmware[];
 }) {
   const card = () => props.release?.sd_card_files ?? [];
@@ -76,7 +79,13 @@ export function SdBootV2Download(props: {
     return map;
   });
   const plan = createMemo(() =>
-    sdBootV2Plan({ cameras: chosen(), card: card(), releases: loaded(), excluded: excluded() }),
+    sdBootV2Plan({
+      cameras: chosen(),
+      card: card(),
+      releases: loaded(),
+      excluded: excluded(),
+      firmwareTags: props.release?.firmwareTags,
+    }),
   );
   const pending = () => chosen().some((camera) => !releases().has(camera.id));
   function choose(camera: CardCamera, checked: boolean) {
@@ -120,7 +129,7 @@ export function SdBootV2Download(props: {
     try {
       const zip = await buildCard(plan().files, {
         assetBase: release.assetBase,
-        assetBases: release.assetBases,
+        releaseBases: release.releaseBases,
         progress: (done, total) => setProgress(`${formatBytes(done)} of ${formatBytes(total)}`),
       });
       downloadBlob(zip, `fujimod-sd-card-${release.release}.zip`);

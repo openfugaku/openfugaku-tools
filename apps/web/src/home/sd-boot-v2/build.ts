@@ -4,9 +4,10 @@ import { releaseAssetUrl } from '../../patch/release';
 import type { PlannedFile } from './plan';
 
 export interface CardBuildOptions {
-  /** Absolute `/releases/<tag>/` URL. */
+  /** Absolute `/releases/<tag>/` URL for files without a release tag. */
   assetBase: string;
-  assetBases?: Record<string, string>;
+  /** Absolute `/releases/<tag>/` URLs keyed by release tag. */
+  releaseBases?: Record<string, string>;
   fetcher?: typeof fetch;
   /** Bytes received so far, of the planned total. */
   progress?: (received: number, total: number) => void;
@@ -64,7 +65,7 @@ export async function cardFiles(files: readonly PlannedFile[], options: CardBuil
           ? file.data
           : await fetchChecked(
               file.from === 'release'
-                ? releaseAssetUrl(options, file.asset)
+                ? releaseAssetUrl(options, file.asset, file.releaseTag)
                 : new URL('/ota/store/' + encodeURIComponent(file.name), options.assetBase),
               file.sha256,
               file.bytes,

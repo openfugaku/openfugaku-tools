@@ -186,10 +186,7 @@ export function validateIndex(value: unknown): PatchIndex {
     seen.add(entry.sha256);
     seenIds.add(entry.id);
   }
-  if (
-    Object.keys(index.patches).length !== seen.size ||
-    new Set(Object.values(index.patches)).size !== seen.size
-  )
+  if (Object.keys(index.patches).length !== seen.size)
     throw new Error('The release patch map is inconsistent.');
   return {
     ...index,
@@ -206,6 +203,7 @@ export async function verifyPatch<S extends OutputSet = 'boot'>(
   entry: PatchFirmware,
   data: Uint8Array,
   expected: S = 'boot' as S,
+  expectedRelease: string = index.release,
 ): Promise<PatchMetadata<SetOutputs[S]>> {
   if (data.length !== entry.patch_bytes || (await sha256(data)) !== entry.patch_sha256)
     throw new Error('The downloaded patch failed its integrity check.');
@@ -216,7 +214,7 @@ export async function verifyPatch<S extends OutputSet = 'boot'>(
     meta.source.sha256 !== entry.sha256 ||
     meta.source.bytes !== entry.bytes ||
     meta.firmware !== entry.id ||
-    meta.release !== index.release ||
+    meta.release !== expectedRelease ||
     (entry.downloads.sd_boot_v1_installable &&
       (inspected.set !== 'boot' || !inspected.meta.outputs.fpupdate)) ||
     !Array.isArray(meta.mods) ||

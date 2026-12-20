@@ -93,14 +93,16 @@ test('the card ZIP holds every checked file and a clean Git repository of FUJIMO
 });
 
 test('cardFiles resolves release assets through their owning release and uses the OTA store path', async () => {
-  const releaseData = new TextEncoder().encode('release asset');
+  const releaseV1 = new TextEncoder().encode('release v1 asset');
+  const releaseV2 = new TextEncoder().encode('release v2 asset');
   const storeData = new TextEncoder().encode('store asset');
   const storeSha = await sha256(storeData);
   const urls: string[] = [];
   const fetcher = (async (input: URL | RequestInfo) => {
     const url = new URL(input instanceof Request ? input.url : input);
     urls.push(url.href);
-    if (url.pathname === '/releases/v1/STAGE2.BIN') return new Response(releaseData.slice());
+    if (url.pathname === '/releases/v1/STAGE2.BIN') return new Response(releaseV1.slice());
+    if (url.pathname === '/releases/v2/STAGE2.BIN') return new Response(releaseV2.slice());
     if (url.pathname === `/ota/store/${storeName(storeSha)}`)
       return new Response(storeData.slice());
     return new Response(null, { status: 404 });
@@ -111,8 +113,17 @@ test('cardFiles resolves release assets through their owning release and uses th
         path: 'FFBOOT.BIN',
         from: 'release',
         asset: 'STAGE2.BIN',
-        sha256: await sha256(releaseData),
-        bytes: releaseData.length,
+        releaseTag: 'v1',
+        sha256: await sha256(releaseV1),
+        bytes: releaseV1.length,
+      },
+      {
+        path: 'FFSYS.BIN',
+        from: 'release',
+        asset: 'STAGE2.BIN',
+        releaseTag: 'v2',
+        sha256: await sha256(releaseV2),
+        bytes: releaseV2.length,
       },
       {
         path: `FUJIMOD/SYSTEM/STORE/${storeName(storeSha)}`,
@@ -124,19 +135,24 @@ test('cardFiles resolves release assets through their owning release and uses th
     ],
     {
       assetBase: 'https://fujimod.test/releases/v2/',
-      assetBases: { 'STAGE2.BIN': 'https://fujimod.test/releases/v1/' },
+      releaseBases: {
+        v1: 'https://fujimod.test/releases/v1/',
+        v2: 'https://fujimod.test/releases/v2/',
+      },
       fetcher,
     },
   );
   expect(urls.sort()).toEqual(
     [
       'https://fujimod.test/releases/v1/STAGE2.BIN',
+      'https://fujimod.test/releases/v2/STAGE2.BIN',
       `https://fujimod.test/ota/store/${storeName(storeSha)}`,
     ].sort(),
   );
-  expect(files.map((file) => file.path)).toEqual([
-    'FFBOOT.BIN',
-    `FUJIMOD/SYSTEM/STORE/${storeName(storeSha)}`,
+  expect(files.map((file) => [file.path, new TextDecoder().decode(file.bytes)])).toEqual([
+    ['FFBOOT.BIN', 'release v1 asset'],
+    ['FFSYS.BIN', 'release v2 asset'],
+    [`FUJIMOD/SYSTEM/STORE/${storeName(storeSha)}`, 'store asset'],
   ]);
 });
 

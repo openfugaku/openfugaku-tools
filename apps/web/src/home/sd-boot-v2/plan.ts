@@ -115,7 +115,7 @@ export function offered(file: SdCardFile, cameras: readonly CardCamera[]) {
 
 /** One file of the download and where its bytes come from. */
 export type PlannedFile = { path: string } & (
-  | { from: 'release'; asset: string; sha256: string; bytes: number }
+  | { from: 'release'; asset: string; releaseTag?: string; sha256: string; bytes: number }
   | { from: 'store'; name: string; sha256: string; bytes: number }
   | { from: 'data'; data: Uint8Array }
 );
@@ -124,6 +124,7 @@ export interface CardPlanInput {
   cameras: readonly CardCamera[];
   card: readonly SdCardFile[];
   releases: ReadonlyMap<string, SdBootV2Release>;
+  firmwareTags?: Record<string, string>;
   /** Optional card files the user unchecked. */
   excluded: ReadonlySet<string>;
 }
@@ -134,12 +135,17 @@ const json = (value: unknown) => new TextEncoder().encode(`${JSON.stringify(valu
 export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; problems: string[] } {
   const files: PlannedFile[] = [],
     problems: string[] = [];
+  const releaseFile = (file: SdCardFile): PlannedFile => {
+    const releaseTag =
+      file.firmware === undefined ? undefined : input.firmwareTags?.[file.firmware];
+    return { ...file, from: 'release', ...(releaseTag === undefined ? {} : { releaseTag }) };
+  };
   if (!input.cameras.length) return { files, problems: ['Choose a camera.'] };
   for (const processor of new Set(input.cameras.map((camera) => camera.processor))) {
     const boot = sdBootV2Files(input.card, processor);
     if (boot.missing.length)
       problems.push(`This release has no ${boot.missing.join(', ')} for ${processor} cameras.`);
-    for (const file of boot.files) files.push({ ...file, from: 'release' });
+    for (const file of boot.files) files.push(releaseFile(file));
   }
   for (const file of input.card)
     if (
@@ -148,7 +154,7 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
       !input.excluded.has(file.path) &&
       offered(file, input.cameras)
     )
-      files.push({ ...file, from: 'release' });
+      files.push(releaseFile(file));
   const folders = new Set<string>();
   const store = new Map<string, PlannedFile>();
   for (const camera of input.cameras) {

@@ -180,6 +180,7 @@ export function startHome(
         card: index.sd_card_files ?? [],
         releases: new Map([[camera.id, ota]]),
         excluded: new Set(),
+        firmwareTags: index.firmwareTags,
       });
       if (problems.length) throw Error(problems[0]);
       return files;
@@ -193,7 +194,7 @@ export function startHome(
     const files = plan.then((planned) =>
       cardFiles(planned, {
         assetBase: index.assetBase,
-        assetBases: index.assetBases,
+        releaseBases: index.releaseBases,
         progress: (received, total) => progress(state.message, undefined, [step(received, total)]),
       }),
     );
@@ -218,9 +219,18 @@ export function startHome(
   /** A release patch's SD boot v1 files, built from the selected firmware. */
   function patchMedia(index: LoadedRelease, firmware: PatchFirmware, file: File): BootMedia {
     const metadata = (async () => {
-      const response = await fetch(releaseAssetUrl(index, index.patches[firmware.sha256]));
+      const releaseTag = index.firmwareTags[firmware.id];
+      const response = await fetch(
+        releaseAssetUrl(index, index.patches[firmware.sha256], releaseTag),
+      );
       if (!response.ok) throw Error('The release patch could not be downloaded.');
-      return verifyPatch(index, firmware, new Uint8Array(await response.arrayBuffer()));
+      return verifyPatch(
+        index,
+        firmware,
+        new Uint8Array(await response.arrayBuffer()),
+        'boot',
+        releaseTag,
+      );
     })();
     return {
       identities: metadata.then((meta) =>
@@ -270,7 +280,8 @@ export function startHome(
         file,
         index: release,
         artifactBase: release!.assetBase,
-        assetBases: release!.assetBases,
+        firmwareTags: release!.firmwareTags,
+        releaseBases: release!.releaseBases,
       });
     });
   }
