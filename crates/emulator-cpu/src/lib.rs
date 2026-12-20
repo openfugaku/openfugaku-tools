@@ -1052,7 +1052,11 @@ pub struct DataCacheProfile {
     pub fills: u64,
     /// Dirty lines written back to memory, by eviction or a clean.
     pub write_backs: u64,
-    /// Instruction entries the fills and write-backs cost.
+    /// Fills that preload (PLD) instructions started; `fills` includes them.
+    #[serde(default)]
+    pub preloads: u64,
+    /// Instruction entries the fills and write-backs cost: the waits that
+    /// preloads did not hide.
     pub stall_entries: u64,
     /// Bytes of physical address space each granule covers.
     pub granule_bytes: u64,

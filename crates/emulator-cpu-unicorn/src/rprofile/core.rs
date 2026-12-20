@@ -638,6 +638,7 @@ impl Execution {
                 || special(word)
                 || self.data_cache_operation(word).is_some()
                 || self.reads_cache_geometry(word)
+                || self.arm_preload(word)
                 || self.loop_candidate(address, word)
             {
                 InstructionDisposition::ObserveAndEndBlock
@@ -922,6 +923,9 @@ impl Execution {
             self.tighten(self.count.get())?;
         }
         if !thumb && self.clock_poll(address, word, cpsr)? {
+            return Ok(());
+        }
+        if self.preload_instruction(word, address, size)? {
             return Ok(());
         }
         let hint = if thumb && size == 2 {

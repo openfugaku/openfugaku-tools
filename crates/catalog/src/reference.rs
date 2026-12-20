@@ -871,6 +871,15 @@ pub struct DataCacheTiming {
     pub fill_cycles: u32,
     /// Cycles a dirty victim's write-back costs.
     pub write_back_cycles: u32,
+    /// Preload (PLD) linefills the processor keeps in flight at once; a
+    /// preload fills its line without stalling, and every fill takes the one
+    /// memory port in turn. Zero, the default, treats PLD as a no-op.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub preload_fills: u32,
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 /// A-profile application-processor state, tagged by architecture.

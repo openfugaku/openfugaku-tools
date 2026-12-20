@@ -374,6 +374,7 @@ pub fn time_data_cache(
         cache.timing = Some(fujimod_emulator_cpu_unicorn::rprofile::data_cache::Timing {
             fill_cycles: timing.fill_cycles,
             write_back_cycles: timing.write_back_cycles,
+            preload_fills: timing.preload_fills,
         });
         timed += 1;
     }

@@ -2681,6 +2681,7 @@ class DataCacheGeometry(TypedDict, total=False):
 
 class DataCacheTiming(TypedDict, total=False):
     fill_cycles: Required[int]
+    preload_fills: NotRequired[int]
     write_back_cycles: Required[int]
 
 

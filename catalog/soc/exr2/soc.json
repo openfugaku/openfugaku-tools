@@ -34,7 +34,8 @@
           "ways": 4,
           "timing": {
             "fill_cycles": 56,
-            "write_back_cycles": 0
+            "write_back_cycles": 0,
+            "preload_fills": 2
           }
         }
       },
@@ -92,7 +93,8 @@
           "ways": 4,
           "timing": {
             "fill_cycles": 56,
-            "write_back_cycles": 0
+            "write_back_cycles": 0,
+            "preload_fills": 2
           }
         }
       },

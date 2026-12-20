@@ -243,6 +243,7 @@ const LDR_POST_32: u32 = 0xe491_0020; // ldr r0, [r1], #32
 const TIMING: data_cache::Timing = data_cache::Timing {
     fill_cycles: 50,
     write_back_cycles: 20,
+    preload_fills: 0,
 };
 
 /// Sixteen loads of consecutive lines from `address`, then WFI, run in
@@ -316,4 +317,110 @@ fn an_untimed_cache_leaves_virtual_time_alone() {
         untimed
     );
     assert_eq!(checked.data_cache_profile().unwrap(), None);
+}
+
+#[test]
+fn preload_encodings_decode_to_their_addresses() {
+    use super::cache::{Offset, PreloadOperand, Shift, preload};
+    let operand = |base, add, offset| Some(PreloadOperand { base, add, offset });
+    // pld [r2, #64]; pld [r3, #-4]; pld [r1, r2, lsl #2]
+    assert_eq!(
+        preload(0xf5d2_f040, false),
+        operand(2, true, Offset::Immediate(64))
+    );
+    assert_eq!(
+        preload(0xf553_f004, false),
+        operand(3, false, Offset::Immediate(4))
+    );
+    assert_eq!(
+        preload(0xf7d1_f102, false),
+        operand(
+            1,
+            true,
+            Offset::Register {
+                index: 2,
+                shift: Shift::Left(2)
+            }
+        )
+    );
+    // pldw [r2, #64] and pli [r2, #64] are not data preloads; nor is a load.
+    assert_eq!(preload(0xf592_f040, false), None);
+    assert_eq!(preload(0xf4d2_f040, false), None);
+    assert_eq!(preload(0xe592_0040, false), None);
+    // Thumb: pld [r2, #64]; pld [r2, #-8]; pld [r1, r2, lsl #3]; pld [pc, #-16]
+    assert_eq!(
+        preload(0xf040_f892, true),
+        operand(2, true, Offset::Immediate(64))
+    );
+    assert_eq!(
+        preload(0xfc08_f812, true),
+        operand(2, false, Offset::Immediate(8))
+    );
+    assert_eq!(
+        preload(0xf032_f811, true),
+        operand(
+            1,
+            true,
+            Offset::Register {
+                index: 2,
+                shift: Shift::Left(3)
+            }
+        )
+    );
+    assert_eq!(
+        preload(0xf010_f81f, true),
+        operand(15, false, Offset::Immediate(16))
+    );
+    // ldr.w r0, [r2, #64] is not.
+    assert_eq!(preload(0x0040_f8d2, true), None);
+}
+
+const PLD_128: u32 = 0xf5d1_f080; // pld [r1, #128]
+const MOV_R0_R0: u32 = 0xe1a0_0000;
+
+/// Sixteen line loads from 0x4000, each after a preload four lines ahead and
+/// followed by sixty instructions of work; the entries the walk took.
+fn preloaded_walk(cpu: &Core, preload: bool) -> u64 {
+    let mut program = Vec::new();
+    for _ in 0..16 {
+        program.push(if preload { PLD_128 } else { MOV_R0_R0 });
+        program.push(LDR_POST_32);
+        program.extend([MOV_R0_R0; 60]);
+    }
+    program.push(WFI);
+    words(cpu, 0x1000, &program);
+    set(cpu, arm::CORE[1], 0x4000);
+    let mut entries = 0;
+    let mut exit = run(cpu, 0x1000, 10_000);
+    loop {
+        entries += cpu.instruction_progress().unwrap();
+        match exit {
+            Ok(Exit::Hint(Hint::WaitForInterrupt)) => return entries,
+            Ok(_) => exit = super::tests::resume(cpu, 10_000),
+            Err(error) => panic!("{error:?}"),
+        }
+    }
+}
+
+#[test]
+fn preloads_hide_fills_behind_the_work_between_them() {
+    let preloading = data_cache::Timing {
+        preload_fills: 2,
+        ..TIMING
+    };
+    let (plain, _, _backing) = cluster_with(Vec::new(), None);
+    let untimed = preloaded_walk(&plain, true);
+    let (cpu, _, _backing) = cluster_with(Vec::new(), Some(preloading));
+    let hidden = preloaded_walk(&cpu, true) - untimed;
+    let profile = cpu.data_cache_profile().unwrap().unwrap();
+    // Lines 4..20 were preloaded; the first four missed, each queued behind
+    // the preload issued just before it. Every later fill was hidden.
+    assert_eq!((profile.fills, profile.preloads), (20, 16));
+    assert!(hidden > 3 * 100 && hidden <= 4 * 100, "{hidden}");
+    // Without preload instructions each load stalls for its whole fill.
+    let (cpu, _, _backing) = cluster_with(Vec::new(), Some(preloading));
+    assert_eq!(preloaded_walk(&cpu, false) - untimed, 16 * 50);
+    // A processor that ignores PLD charges the same walk in full.
+    let (cpu, _, _backing) = cluster_with(Vec::new(), Some(TIMING));
+    assert_eq!(preloaded_walk(&cpu, true) - untimed, 16 * 50);
 }

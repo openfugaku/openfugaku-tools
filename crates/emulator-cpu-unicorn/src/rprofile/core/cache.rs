@@ -248,6 +248,7 @@ impl Execution {
             return Ok(());
         }
         let write = access == Access::Write;
+        self.report_data_cache_time(false)?;
         let hazard = self.data_cache.borrow_mut().as_mut().unwrap().access(
             write,
             policy,
@@ -259,6 +260,114 @@ impl Execution {
         let Some(hazard) = hazard else {
             return Ok(());
         };
+        self.data_cache_hazard(hazard, write, address, bytes, policy)
+    }
+
+    /// Give the cache the processor's current time when it needs it: always
+    /// before a preload, and before an access only while a fill may be in
+    /// flight.
+    fn report_data_cache_time(&self, always: bool) -> Result<(), String> {
+        let mut cache = self.data_cache.borrow_mut();
+        let Some(cache) = cache.as_mut().filter(|c| always || c.needs_time()) else {
+            return Ok(());
+        };
+        cache.observe_time(self.progress().unwrap_or(self.count.get()));
+        Ok(())
+    }
+
+    /// Whether this processor's ARM `word` is a preload its timed data cache
+    /// performs. Thumb instructions are all observed.
+    pub(super) fn arm_preload(&self, word: u32) -> bool {
+        self.data_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cache| cache.preloads())
+            && preload(word, false).is_some()
+    }
+
+    /// Perform a preload instruction (PLD), which the translated code treats
+    /// as a no-op. Returns whether `word` was one.
+    pub(super) fn preload_instruction(
+        &self,
+        word: u32,
+        address: u64,
+        size: u32,
+    ) -> Result<bool, String> {
+        if !self
+            .data_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cache| cache.preloads())
+        {
+            return Ok(false);
+        }
+        let thumb = self.thumb.get();
+        if thumb && size != 4 {
+            return Ok(false);
+        }
+        let Some(operand) = preload(word, thumb) else {
+            return Ok(false);
+        };
+        let register = |r: u32| -> Result<u32, String> {
+            if r == 15 {
+                // The literal base is the aligned PC of the instruction.
+                Ok((address as u32).wrapping_add(if thumb { 4 } else { 8 }) & !3)
+            } else {
+                self.scalar(arm::CORE[r as usize])
+            }
+        };
+        let base = register(operand.base)?;
+        let offset = match operand.offset {
+            Offset::Immediate(offset) => offset,
+            Offset::Register { index, shift } => {
+                let carry = self.scalar(arm::CPSR)? >> 29 & 1;
+                shift.apply(register(index)?, carry)
+            }
+        };
+        let target = if operand.add {
+            base.wrapping_add(offset)
+        } else {
+            base.wrapping_sub(offset)
+        };
+        // A preload never faults: memory outside cached RAM, in a TCM or
+        // through an uncached alias reaches no line.
+        if self.overlaps_tcm(target as u64, 1) {
+            return Ok(true);
+        }
+        let Some((physical, policy)) = self.cache_policy(target as u64)? else {
+            return Ok(true);
+        };
+        self.report_data_cache_time(true)?;
+        let hazard = self
+            .data_cache
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .preload(policy, physical)?;
+        self.charge_data_cache();
+        match hazard {
+            None => Ok(true),
+            Some(hazard) => self
+                .data_cache_hazard(hazard, false, target as u64, 1, policy)
+                .map(|()| true),
+        }
+    }
+
+    /// The processor's run ended after `elapsed` entries.
+    pub(super) fn end_data_cache_run(&self, elapsed: u64) {
+        if let Some(cache) = self.data_cache.borrow_mut().as_mut() {
+            cache.end_run(elapsed);
+        }
+    }
+
+    fn data_cache_hazard(
+        &self,
+        hazard: data_cache::Hazard,
+        write: bool,
+        address: u64,
+        bytes: usize,
+        policy: Policy,
+    ) -> Result<(), String> {
         let cache = self.data_cache.borrow();
         let cache = cache.as_ref().unwrap();
         let access = format!(
@@ -293,5 +402,109 @@ impl Execution {
                 },
             ),
         })
+    }
+}
+
+/// The address operand of a preload (PLD) instruction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PreloadOperand {
+    pub base: u32,
+    pub add: bool,
+    pub offset: Offset,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Offset {
+    Immediate(u32),
+    Register { index: u32, shift: Shift },
+}
+/// An immediate shift of an index register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shift {
+    Left(u32),
+    Right(u32),
+    Arithmetic(u32),
+    Rotate(u32),
+    Extend,
+}
+impl Shift {
+    fn decode(kind: u32, amount: u32) -> Self {
+        match (kind, amount) {
+            (0, n) => Shift::Left(n),
+            (1, 0) => Shift::Right(32),
+            (1, n) => Shift::Right(n),
+            (2, 0) => Shift::Arithmetic(32),
+            (2, n) => Shift::Arithmetic(n),
+            (_, 0) => Shift::Extend,
+            (_, n) => Shift::Rotate(n),
+        }
+    }
+    pub fn apply(self, value: u32, carry: u32) -> u32 {
+        match self {
+            Shift::Left(n) => value.checked_shl(n).unwrap_or(0),
+            Shift::Right(n) => value.checked_shr(n).unwrap_or(0),
+            Shift::Arithmetic(n) => ((value as i32) >> n.min(31)) as u32,
+            Shift::Rotate(n) => value.rotate_right(n),
+            Shift::Extend => carry << 31 | value >> 1,
+        }
+    }
+}
+
+/// Decode a PLD. An ARM `word` is the instruction; a Thumb `word` holds the
+/// first halfword in its low half. PLDW and PLI are not data preloads.
+pub(super) fn preload(word: u32, thumb: bool) -> Option<PreloadOperand> {
+    if !thumb {
+        let (base, add) = ((word >> 16) & 15, word & (1 << 23) != 0);
+        if word & 0xff70_f000 == 0xf550_f000 {
+            return Some(PreloadOperand {
+                base,
+                add,
+                offset: Offset::Immediate(word & 0xfff),
+            });
+        }
+        if word & 0xff70_f010 == 0xf750_f000 && word & 15 != 15 {
+            return Some(PreloadOperand {
+                base,
+                add,
+                offset: Offset::Register {
+                    index: word & 15,
+                    shift: Shift::decode((word >> 5) & 3, (word >> 7) & 31),
+                },
+            });
+        }
+        return None;
+    }
+    let (first, second) = (word & 0xffff, word >> 16);
+    let base = first & 15;
+    if second & 0xf000 != 0xf000 {
+        return None;
+    }
+    // Literal: PLD [PC, #+/-imm12].
+    if first & 0xff7f == 0xf81f {
+        return Some(PreloadOperand {
+            base: 15,
+            add: first & (1 << 7) != 0,
+            offset: Offset::Immediate(second & 0xfff),
+        });
+    }
+    match first & 0xfff0 {
+        0xf890 => Some(PreloadOperand {
+            base,
+            add: true,
+            offset: Offset::Immediate(second & 0xfff),
+        }),
+        0xf810 if second & 0xff00 == 0xfc00 => Some(PreloadOperand {
+            base,
+            add: false,
+            offset: Offset::Immediate(second & 0xff),
+        }),
+        0xf810 if second & 0xffc0 == 0xf000 && second & 15 < 13 => Some(PreloadOperand {
+            base,
+            add: true,
+            offset: Offset::Register {
+                index: second & 15,
+                shift: Shift::Left((second >> 4) & 3),
+            },
+        }),
+        _ => None,
     }
 }
