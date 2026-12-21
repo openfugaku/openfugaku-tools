@@ -725,7 +725,7 @@
         "poll_ticks": 48000
       },
       "stepper_driver": {
-        "basis": "X100F 2.12 focus drive: 0xd22d78 -> 0xd26364 sets driver fields 0x0b/0x0c/0x0d (register 9: start bit 11, direction bit 10, steps bits 9..0; field table 0xf42b04) and 0xd24a84 sends the queued 16-bit words through serial device 1. The device table 0xf3efc4 places device 1 on serial channel 2 (0xfff2a000), which the sub-CPU also uses: before each driver word the firmware writes +0x00 = 0x10f, +0x10 = 2 and +0x14 = 0x10, before each sub-CPU word +0x00 = 0xf, +0x10 = 1 and +0x14 = 0xa or 0xc, so the driver is the peer of chip-select bit 1 of +0x10 (an emulated X100F boot sends the driver's register headers of table 0xf42a7c only under select 2). Serial channel 5 (0xfff2d000) carries another chip's 196-register table and no driver word. Motor A commands carry top nibble 0x2 (words 0x2000, 0x2402, 0x2c00, 0x2800, 0x280e at the lens initialization, then 0x2806 chunks of the first focus move), motor B 0xa (0xa000, 0xa800, 0xa400). The focus drive advances one chunk per tick message 0x16ae, which 0xd21540 registers on interrupt entry 0x11 of table 0xf42d48: interrupt 0x64, an edge of external line 7, the busy pad. On the camera (a read-only capture in REC, 2026-11-26) bank 0 pin 7, external line 7 (focus_register_channel17), reads high during each focus drive; the lens initialization arms external line 3 (bank 0 pin 3, 0xd2d688) and waits for its edges. On the camera in REC (two read-only captures, 2026-11-26, 480 samples at 4 Hz over repeated half presses): while a drive runs, the commands sent (+0x16c of 0x1072dc0) lead the ticks received (+0x16e) by 3 and the two agree at rest; each chunk is 3 units of 2 driver steps; tick timer channel 9 (0xfff1a190) ends every drive at the drive's unit count, unsigned, and channel 0 (0xfff1a100) at half of it, signed, both counting from 0 at the drive's start, and bank 1 pins 0 and 1 step through four phases between drives: a two-phase encoder with one edge per unit, which channel 9 counts at every edge and channel 0 at phase A's edges with direction. Which of the two pins is phase A is declared. One sample pair inside a long drive gave 34 ticks in 0.25 s, 7.35 ms per 3-unit chunk, about 66000 ticks of 54 MHz per driver step; acceleration is not measured. Bank 0 pin 3 stayed high through every focus drive, so the declared sensor edges belong to the lens initialization only. The sensor spacing and the read-back of the driver's words are declared inputs, not measurements; motor B's outputs are not established.",
+        "basis": "X100F 2.12 focus drive: 0xd22d78 -> 0xd26364 sets driver fields 0x0b/0x0c/0x0d (register 9: start bit 11, direction bit 10, steps bits 9..0; field table 0xf42b04) and 0xd24a84 sends the queued 16-bit words through serial device 1. The device table 0xf3efc4 places device 1 on serial channel 2 (0xfff2a000), which the sub-CPU also uses: before each driver word the firmware writes +0x00 = 0x10f, +0x10 = 2 and +0x14 = 0x10, before each sub-CPU word +0x00 = 0xf, +0x10 = 1 and +0x14 = 0xa or 0xc, so the driver is the peer of chip-select bit 1 of +0x10 (an emulated X100F boot sends the driver's register headers of table 0xf42a7c only under select 2). Serial channel 5 (0xfff2d000) carries another chip's 196-register table and no driver word. Motor A commands carry top nibble 0x2 (words 0x2000, 0x2402, 0x2c00, 0x2800, 0x280e at the lens initialization, then 0x2806 chunks of the first focus move), motor B 0xa (0xa000, 0xa800, 0xa400). The focus drive advances one chunk per tick message 0x16ae, which 0xd21540 registers on interrupt entry 0x11 of table 0xf42d48: interrupt 0x64, an edge of external line 7, the busy pad. On the camera (a read-only capture in REC, 2026-11-26) bank 0 pin 7, external line 7 (focus_register_channel17), reads high during each focus drive; the lens initialization arms external line 3 (bank 0 pin 3, 0xd2d688) and waits for its edges. On the camera in REC (two read-only captures, 2026-11-26, 480 samples at 4 Hz over repeated half presses): while a drive runs, the commands sent (+0x16c of 0x1072dc0) lead the ticks received (+0x16e) by 3 and the two agree at rest; each chunk is 3 units of 2 driver steps; tick timer channel 9 (0xfff1a190) ends every drive at the drive's unit count, unsigned, and channel 0 (0xfff1a100) at half of it, signed, both counting from 0 at the drive's start, and bank 1 pins 0 and 1 step through four phases between drives: a two-phase encoder with one edge per unit, which channel 9 counts at every edge and channel 0 at phase A's edges with direction. Which of the two pins is phase A is declared. One sample pair inside a long drive gave 34 ticks in 0.25 s, 7.35 ms per 3-unit chunk, about 66000 ticks of 54 MHz per driver step; acceleration is not measured. Bank 0 pin 3 stayed high through every focus drive, so motor A has no sensor output: line 3 follows a tick timer pulse output (pulse_pads). The read-back of the driver's words is a declared input, not a measurement; motor B's outputs are not established. Home sensor: the power-on search (0xd23e7c on message 6) sets a 450-unit forward target from configuration bytes 0x14/0x15 of 0xf414b8 and arms lens interrupt entry 0xf (0xf42d48: line 11, mode 2, a rising edge since 0xcf0978 sets the line's polarity bit for mode 1 only); the line-11 handler 0xd216dc posts the drive message with payload 1, which the state-5 handler 0xd23f78 takes as the end of the search. Without that edge the search runs its whole distance and sets the drive's +0x64, so 0xd21360 reports the drive busy, the lens information callback reads -1, and the body raises FOCUS ERROR and ZOOMING ERROR (error bits 0x18 and 0x17). Lens pin 0x30 of 0xf42de0 is GPIO 0xb, bank 0 pin 11, the pad of line 11; 0xd218c4 reads it low before a later stage. The home position, 400 forward steps from reset (the search starts near step 17 and spans 900), is declared, not measured; no camera capture covers the power-on search.",
         "port": 4294090752,
         "step_ticks": 66000,
         "motors": [
@@ -736,11 +736,11 @@
               7,
               7
             ],
-            "sensor": [
+            "home": [
               0,
-              3,
-              3,
-              4
+              11,
+              11,
+              400
             ],
             "encoder": {
               "phases": [
@@ -771,6 +771,17 @@
           }
         ],
         "select": 2
+      },
+      "pulse_pads": {
+        "basis": "X100F 2.12 lens sequence: 0xd2d688 registers the line-3 handler 0xd2d80c (interrupt entry 0x16 of 0xf42d48), which posts 0x16c3; its handler 0xd2e23c counts the line-3 edges (+0x1d4 of 0x112ffa8), changes the period of logical pulse channel 0xe as the count passes its ramp points (0xcf2bd8), and at the target count less one stops the channel and posts 0x16c2. So line 3 carries one edge per pulse of that channel. In an emulated boot the logical channel table at 0x107c238 binds logical channel 0xe to tick channel 13 while the sequence runs (2.4 to 3.7 s, target -102). That channel 13's pulses reach bank 0 pin 3 and line 3 is declared, not measured: on the camera in REC, pin 3 read high in all 480 samples of the focus captures, which never sampled this sequence.",
+        "outputs": [
+          [
+            13,
+            0,
+            3,
+            3
+          ]
+        ]
       },
       "imaging_frames": {
         "basis": "Borrowed from the X-T20 2.11 discovery inputs, not measured on an X100F. X-T20 basis: Measured: the imaging frame period of X-T20 2.11 in REC live view is 880000 ticks (18.333 ms). The count at 0x1c51068 advances once per frame sync frame (on the XP4 board it follows the frame sync period alone), and the statistics engine paces the live-view markers: one 0x02010400 per four statistics completions. In the camera's marker logs (evf-2026-10-22, lens-2026-10-29 and the REC and menu captures of 2026-10-29) the base 0x02010400 spacing is 73.33 ms (medians 73.325 to 73.345 ms over 300 to 1100 gaps), and between RAM captures of one boot the count at 0x1c51068 advances 4.01 and 4.02 per marker, so the frames themselves last 18.333 ms (4 x 880000 ticks = 73.33 ms). The camera also runs phases of 3 and 6 times the base period (220.0 ms and 440.0 ms between markers, the count still advancing 4 per marker); what selects them is not modeled. The display frame interrupts keep their own period.",

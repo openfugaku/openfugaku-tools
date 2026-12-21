@@ -4162,6 +4162,7 @@ class HardwareReset(TypedDict, total=False):
     loader_handoff: NotRequired[ResetLoaderHandoff | None]
     pll_input: NotRequired[ResetPllInput | None]
     processed_frame_input: NotRequired[ResetProcessedFrameInput | None]
+    pulse_pads: NotRequired[ResetPulsePads | None]
     sd_cards: NotRequired[list[ResetSdSlotCard]]
     sensor_frame: NotRequired[ResetSensorFrame | None]
     sensor_input: NotRequired[ResetSensorInput | None]
@@ -6180,6 +6181,11 @@ class ResetProcessedFrameInput(TypedDict, total=False):
     luma: Required[int]
 
 
+class ResetPulsePads(TypedDict, total=False):
+    basis: Required[str]
+    outputs: Required[list[tuple[int, int, int, int]]]
+
+
 class ResetRegisterChipInput(TypedDict, total=False):
     address: Required[int]
     basis: Required[str]
@@ -6350,6 +6356,7 @@ class ResetStepperMotor(TypedDict, total=False):
     busy: NotRequired[tuple[int, int, int] | None]
     command: Required[int]
     encoder: NotRequired[ResetStepperEncoder | None]
+    home: NotRequired[tuple[int, int, int, int] | None]
     sensor: NotRequired[tuple[int, int, int, int] | None]
 
 

@@ -1302,6 +1302,9 @@ fn nodes(
         if !inputs.is_empty() {
             model["inputs"] = json!(inputs);
         }
+        if let Some(pads) = &reset.pulse_pads {
+            model["outputs"] = json!(pads.outputs.iter().map(|o| o.0).collect::<Vec<_>>());
+        }
         node("timers".into(), model);
     }
     if let (Some(gpio), Some(levels)) = (&maps.gpio, &reset.gpio_input) {
@@ -1833,7 +1836,7 @@ fn nodes(
         let mut model = json!({
             "kind": "stepper", "port": stepper.port, "step_ticks": stepper.step_ticks,
             "motors": stepper.motors.iter().map(|m| json!({
-                "command": m.command, "busy": m.busy, "sensor": m.sensor,
+                "command": m.command, "busy": m.busy, "sensor": m.sensor, "home": m.home,
             })).collect::<Vec<_>>(),
         });
         let mut encoders = stepper
@@ -1857,6 +1860,15 @@ fn nodes(
             model["peer"] = serial_peer(reset, inputs.sub_cpu_registers, stepper.port);
         }
         node("stepper-driver".into(), model);
+    }
+    if let Some(pads) = &reset.pulse_pads {
+        if maps.interval_timer.is_none() {
+            return Err("timer pulse pads need the interval timer".into());
+        }
+        node(
+            "pulse-pads".into(),
+            json!({ "kind": "pulse-pads", "outputs": pads.outputs }),
+        );
     }
     if let Some(keys) = &reset.key_lines {
         node(

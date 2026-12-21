@@ -30,11 +30,12 @@
 //!
 //! A moving motor takes one step per declared step period. Its busy output,
 //! a GPIO input pad of the body, reads high while it moves; its position
-//! sensor, another input pad, changes level every declared number of steps.
-//! Both pads reach external interrupt lines through [`ExternalLines`]. The
-//! step period, the sensor spacing and the busy and sensor wiring are
-//! declared inputs, not measurements; the command layout is the body's field
-//! table of the driver.
+//! sensor, another input pad, changes level every declared number of steps;
+//! its home sensor, a third, reads high at and beyond a declared position
+//! (forward steps from reset) and low before it. The pads reach external
+//! interrupt lines through [`ExternalLines`]. The step period, the sensor
+//! spacing, the home position and the pads' wiring are declared inputs, not
+//! measurements; the command layout is the body's field table of the driver.
 use crate::resets::{ExternalLines, LINES};
 use crate::serial::DiscoveryPort;
 use crate::timer::{CounterInputs, gray};
@@ -70,6 +71,8 @@ pub struct Motor {
     pub busy: Option<Pad>,
     /// Position sensor pad and the steps between its level changes.
     pub sensor: Option<(Pad, u64)>,
+    /// Home sensor pad and the position from which it reads high.
+    pub home: Option<(Pad, i64)>,
 }
 
 /// A two-phase position encoder a motor turns.
@@ -146,7 +149,12 @@ impl StepperPort {
         let pads: Vec<Pad> = wiring
             .motors
             .iter()
-            .flat_map(|m| m.busy.into_iter().chain(m.sensor.map(|(p, _)| p)))
+            .flat_map(|m| {
+                m.busy
+                    .into_iter()
+                    .chain(m.sensor.map(|(p, _)| p))
+                    .chain(m.home.map(|(p, _)| p))
+            })
             .collect();
         let mut commands: Vec<u16> = wiring.motors.iter().map(|m| m.command).collect();
         commands.sort_unstable();
@@ -163,8 +171,18 @@ impl StepperPort {
         {
             return Err("Invalid stepper driver wiring or timing".into());
         }
+        let mut sorted: Vec<(usize, usize)> = pads.iter().map(|p| (p.bank, p.pin)).collect();
+        sorted.sort_unstable();
+        sorted.dedup();
+        if sorted.len() != pads.len() {
+            return Err("Invalid stepper driver wiring or timing".into());
+        }
         for p in &pads {
             lines.connect(pins.clone(), p.line, p.bank, p.pin)?;
+        }
+        // A home sensor starts at the level of position 0.
+        for (pad, edge) in wiring.motors.iter().filter_map(|m| m.home) {
+            pins.lock().unwrap().set_input(pad.bank, pad.pin, 0 >= edge);
         }
         Ok(Self {
             port: DiscoveryPort::new(wiring.base)?,
@@ -301,6 +319,11 @@ impl StepperPort {
             None
         };
         let steps = motor.steps;
+        if let Some((pad, edge)) = wiring.home
+            && (before >= edge) != (after >= edge)
+        {
+            self.set_pad(pad, after >= edge);
+        }
         if let Some((pad, spacing)) = wiring.sensor
             && steps.is_multiple_of(spacing)
         {
@@ -452,11 +475,13 @@ mod tests {
                         command: 0x2000,
                         busy: Some(BUSY),
                         sensor: Some((SENSOR, 2)),
+                        home: None,
                     },
                     Motor {
                         command: 0xa000,
                         busy: None,
                         sensor: None,
+                        home: None,
                     },
                 ],
             },
@@ -487,6 +512,75 @@ mod tests {
         assert!(!level(&pins, BUSY));
         assert_eq!(d.state.motors[0].position, 14);
         assert_eq!(d.next_deadline(140), None);
+    }
+
+    #[test]
+    fn a_home_sensor_rises_at_its_position_and_falls_back_before_it() {
+        const HOME: Pad = Pad {
+            bank: 0,
+            pin: 11,
+            line: 11,
+        };
+        let pins = Pins::new([0; 16]);
+        let lines = ExternalLines::default();
+        let mut d = StepperPort::new(
+            Wiring {
+                base: BASE,
+                motors: vec![Motor {
+                    command: 0x2000,
+                    busy: Some(BUSY),
+                    sensor: None,
+                    home: Some((HOME, 3)),
+                }],
+            },
+            Timing { step: 10 },
+            pins.clone(),
+            lines.clone(),
+        )
+        .unwrap();
+        let mut h = TestHost::new();
+        assert!(
+            !level(&pins, HOME),
+            "position 0 is before the home position"
+        );
+        // Forward 4 steps: the sensor rises on the third.
+        write(&mut d, &mut h, BASE + SEND, 0x2804);
+        advance(&mut d, &mut h, 20);
+        assert!(!level(&pins, HOME));
+        advance(&mut d, &mut h, 30);
+        assert!(level(&pins, HOME));
+        assert_ne!(lines.levels() & 1 << HOME.line, 0);
+        advance(&mut d, &mut h, 40);
+        assert_eq!(d.state.motors[0].position, 4);
+        // Back 2 steps: position 2 is before it again.
+        write(&mut d, &mut h, BASE + SEND, 0x2c02);
+        advance(&mut d, &mut h, 50);
+        assert!(level(&pins, HOME), "position 3 still reads high");
+        advance(&mut d, &mut h, 60);
+        assert!(!level(&pins, HOME));
+        assert_eq!(d.state.motors[0].position, 2);
+    }
+
+    #[test]
+    fn a_home_sensor_needs_its_own_pad() {
+        let motor = Motor {
+            command: 0x2000,
+            busy: Some(BUSY),
+            sensor: None,
+            home: Some((BUSY, 3)),
+        };
+        assert!(
+            StepperPort::new(
+                Wiring {
+                    base: BASE,
+                    motors: vec![motor],
+                },
+                Timing { step: 10 },
+                Pins::new([0; 16]),
+                ExternalLines::default(),
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -530,6 +624,7 @@ mod tests {
                     command: 0x2000,
                     busy: Some(BUSY),
                     sensor: None,
+                    home: None,
                 }],
             },
             Timing { step: 10 },
@@ -583,6 +678,7 @@ mod tests {
                     command: 0x2000,
                     busy: Some(BUSY),
                     sensor: None,
+                    home: None,
                 }],
             },
             Timing { step: 10 },
@@ -688,6 +784,7 @@ mod tests {
             command,
             busy: None,
             sensor: None,
+            home: None,
         };
         for motors in [
             vec![],

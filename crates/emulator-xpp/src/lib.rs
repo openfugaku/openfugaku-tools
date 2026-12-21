@@ -22,6 +22,7 @@ pub mod keys;
 pub mod lens;
 pub mod picture;
 pub mod power;
+pub mod pulse_pads;
 pub mod resets;
 pub mod sd;
 pub mod serial;

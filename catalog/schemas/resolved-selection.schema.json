@@ -19592,6 +19592,17 @@
           ],
           "description": "Declared processed frame input."
         },
+        "pulse_pads": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetPulsePads"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared GPIO pads that follow tick timer pulse outputs."
+        },
         "sd_cards": {
           "description": "Declared SD cards in the slots of the SD hosts at power-on.",
           "items": {
@@ -29668,6 +29679,52 @@
       ],
       "type": "object"
     },
+    "ResetPulsePads": {
+      "additionalProperties": false,
+      "description": "GPIO input pads that follow tick timer pulse outputs: high from each\npulse start for the pulse's duty.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "outputs": {
+          "description": "Each output: tick timer channel, then the GPIO bank, pin and external\ninterrupt line its pulses reach.",
+          "items": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis",
+        "outputs"
+      ],
+      "type": "object"
+    },
     "ResetRegisterChipInput": {
       "additionalProperties": false,
       "description": "A chip with one-byte register addresses: the first byte of a write selects a register,\nlater bytes write and reads return from it, and the register advances after each byte.\nOnly declared registers exist; an access to any other fails the run. At most 128\nregisters.",
@@ -30685,6 +30742,36 @@
             }
           ],
           "description": "Two-phase position encoder the motor turns."
+        },
+        "home": {
+          "description": "Home sensor: bank, pin, external line and the position, in forward\nsteps from reset, at and beyond which it reads high.",
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "int64",
+              "type": "integer"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "sensor": {
           "description": "Position sensor: bank, pin, external line and steps between level changes.",

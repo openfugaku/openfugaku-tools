@@ -2,7 +2,7 @@
 //! The caller supplies checked wiring, assets, and physical contact inputs.
 use crate::{
     adc, blocks, boot, clocks, display, dram, encoder, face, flash, h264, i2c, imaging, keys, lens,
-    power, resets, sd, serial, shutter, statistics, stepper, sync, timer, touch_xt20,
+    power, pulse_pads, resets, sd, serial, shutter, statistics, stepper, sync, timer, touch_xt20,
 };
 use fujimod_catalog_configuration::RunEngine;
 use fujimod_emulator::board::{
@@ -289,6 +289,14 @@ pub enum Model {
         /// Channels counting a stepper motor's encoder, with their edge rule.
         #[serde(default)]
         inputs: Vec<(usize, timer::InputRule)>,
+        /// Channels whose pulse output reaches a pad.
+        #[serde(default)]
+        outputs: Vec<usize>,
+    },
+    /// GPIO pads following timer pulse outputs: channel, bank, pin, line.
+    /// Follows the timer, GPIO and reset-gate nodes.
+    PulsePads {
+        outputs: Vec<(usize, usize, usize, usize)>,
     },
     /// A disabled capture bank with no active transmit or capture engine.
     InputCapture {
@@ -632,6 +640,8 @@ pub struct StepperMotor {
     busy: Option<(usize, usize, usize)>,
     #[serde(default)]
     sensor: Option<(usize, usize, usize, u64)>,
+    #[serde(default)]
+    home: Option<(usize, usize, usize, i64)>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -825,6 +835,8 @@ pub fn build_at_epoch(
     let mut gates: Option<(Vec<resets::ResetPulses>, resets::ExternalLines)> = None;
     // The tick timer's encoder-input connection, for a stepper's encoder.
     let mut counter_inputs = None;
+    // The tick timer's pulse outputs, for pads that follow them.
+    let mut pulse_outputs = None;
     let lens_link = spec
         .nodes
         .iter()
@@ -1102,12 +1114,16 @@ pub fn build_at_epoch(
                 base,
                 routes,
                 inputs,
+                outputs,
             } => {
-                let model = timer::TickTimers::new(&routes)?.with_inputs(&inputs)?;
+                let model = timer::TickTimers::new(&routes)?
+                    .with_inputs(&inputs)?
+                    .with_outputs(&outputs)?;
                 if !inputs.is_empty() {
                     counter_inputs = Some(model.counter_inputs());
                 }
-                devices.register(
+                let published = (!outputs.is_empty()).then(|| model.pulse_outputs());
+                let id = devices.register(
                     base,
                     timer::WINDOW.into(),
                     Box::new(Timers {
@@ -1115,7 +1131,11 @@ pub fn build_at_epoch(
                         model,
                         scheduled: None,
                     }),
-                )?
+                )?;
+                if let Some(published) = published {
+                    pulse_outputs = Some((published, id));
+                }
+                id
             }
             Model::InputCapture { base, channels } => {
                 use fujimod_emulator_ip::socionext::input_capture::{Bank, WINDOW};
@@ -1704,6 +1724,7 @@ pub fn build_at_epoch(
                                 command: m.command,
                                 busy: m.busy.map(pad),
                                 sensor: m.sensor.map(|(b, p, l, n)| (pad((b, p, l)), n)),
+                                home: m.home.map(|(b, p, l, n)| (pad((b, p, l)), n)),
                             })
                             .collect(),
                     },
@@ -1737,6 +1758,31 @@ pub fn build_at_epoch(
                     }
                 };
                 devices.register(port, serial::REGISTERS, Box::new(model))?
+            }
+            Model::PulsePads { outputs } => {
+                let (timer_outputs, timer) = pulse_outputs
+                    .clone()
+                    .ok_or("Timer pulse pads follow the timer's pulse outputs")?;
+                let (_, lines) = gates
+                    .as_ref()
+                    .ok_or("Timer pulse pads follow the reset gates")?;
+                let model = pulse_pads::PulsePads::new(
+                    outputs
+                        .into_iter()
+                        .map(|(channel, bank, pin, line)| {
+                            (channel, stepper::Pad { bank, pin, line })
+                        })
+                        .collect(),
+                    timer_outputs.clone(),
+                    pins.clone()
+                        .ok_or("Timer pulse pads follow the GPIO bank")?,
+                    lines.clone(),
+                )?;
+                // The pads read the timer's schedule, so a timer access
+                // refreshes their deadline.
+                let id = devices.attach(Box::new(model));
+                devices.depend_on(id, vec![timer])?;
+                id
             }
             Model::Decompressor { base, irq } => devices.register(
                 base,

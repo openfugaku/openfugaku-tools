@@ -555,6 +555,10 @@ pub struct StepperMotorInput {
     /// Position sensor: bank, pin, external line and steps between level changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensor: Option<(u64, u64, u64, u64)>,
+    /// Home sensor: bank, pin, external line and the position, in forward
+    /// steps from reset, at and beyond which it reads high.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<(u64, u64, u64, i64)>,
     /// Two-phase position encoder the motor turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoder: Option<StepperEncoderInput>,
@@ -595,6 +599,20 @@ pub struct StepperEncoderCounter {
 pub enum StepperEncoderRule {
     EveryEdge,
     PhaseA,
+}
+
+/// GPIO input pads that follow tick timer pulse outputs: high from each
+/// pulse start for the pulse's duty.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetPulsePads"))]
+pub struct PulsePadsInput {
+    /// Declared basis.
+    pub basis: String,
+    /// Each output: tick timer channel, then the GPIO bank, pin and external
+    /// interrupt line its pulses reach.
+    pub outputs: Vec<(u64, u64, u64, u64)>,
 }
 
 /// Keys whose GPIO inputs also reach external interrupt lines.
@@ -2144,6 +2162,9 @@ pub struct HardwareReset {
     /// Declared stepper-motor driver on a serial port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stepper_driver: Option<StepperDriverInput>,
+    /// Declared GPIO pads that follow tick timer pulse outputs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pulse_pads: Option<PulsePadsInput>,
     /// Declared GPIO pads wired to level-sensitive interrupt inputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpio_interrupts: Option<GpioInterruptsInput>,
