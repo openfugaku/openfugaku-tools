@@ -43,7 +43,9 @@
 //! stream headers. Each frame (3001, 0x48 bytes) whose handle matches an
 //! output buffer is encoded as one IDR picture: a flat grey picture, every
 //! macroblock I_16x16 with DC prediction and no residual. The frame's pixels
-//! are not read. At the first frame the header buffers come back first (SPS
+//! are not read; its size is: word 6 of the frame message holds the width
+//! (high half) and rows (low half), and the SPS and pictures follow it, or the
+//! declared `h264` size when that word holds none. At the first frame the header buffers come back first (SPS
 //! then PPS, flags 0x80, tag = the frame's handle), then the frame's buffer
 //! (flags 0x11) with 2006 OUTPUT, then the frame itself with 2005 INPUT. Each
 //! NAL starts with 00 00 00 01 and fills one buffer at offset 0.
@@ -116,6 +118,7 @@ pub struct Options {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct H264 {
+    /// Picture size used when a frame message gives none (see `frame_size`).
     pub width: u32,
     pub height: u32,
     /// level_idc of the SPS (51 = level 5.1).
@@ -276,6 +279,27 @@ pub struct MaliV61 {
 struct Nals {
     headers: Vec<Vec<u8>>,
     pictures: [Vec<u8>; 2],
+    /// The H.264 picture size the units describe; `None` for the fixed H.265 units.
+    size: Option<(u32, u32)>,
+}
+
+impl Nals {
+    fn h264(width: u32, height: u32, level: u8) -> Self {
+        Self {
+            headers: vec![sps(width, height, level), pps()],
+            pictures: [idr(width, height, 0), idr(width, height, 1)],
+            size: Some((width, height)),
+        }
+    }
+}
+
+/// The picture size of an encode frame message: word 6 holds the width in its high half and
+/// the rows in its low half (the X100V 3.01 FHD record sends 0x07800438, 1920 x 1080).
+/// `None` when either is zero or beyond the stand-in's 8192.
+fn frame_size(frame: &[u32]) -> Option<(u32, u32)> {
+    let word = *frame.get(6)?;
+    let (width, height) = (word >> 16, word & 0xffff);
+    (width != 0 && height != 0 && width <= 8192 && height <= 8192).then_some((width, height))
 }
 
 /// Which NAL `output` writes.
@@ -312,12 +336,12 @@ impl MaliV61 {
                     h265_nal(19, &[0xaf, 0x00, 0x80, 0x00]),
                     h265_nal(19, &[0xaf, 0x01, 0x80, 0x00]),
                 ],
+                size: None,
             })
         } else {
-            o.h264.as_ref().map(|h| Nals {
-                headers: vec![sps(h.width, h.height, h.level), pps()],
-                pictures: [idr(h.width, h.height, 0), idr(h.width, h.height, 1)],
-            })
+            o.h264
+                .as_ref()
+                .map(|h| Nals::h264(h.width, h.height, h.level))
         };
         Ok(Self {
             options,
@@ -790,6 +814,7 @@ impl MaliV61 {
             };
             let stream = self.state.streams.remove(j);
             self.state.frames.remove(i);
+            self.size_pictures(&frame);
             let tag = (frame[1], frame[2]);
             if !self.state.headers_sent {
                 self.state.headers_sent = true;
@@ -812,6 +837,17 @@ impl MaliV61 {
             self.send(cx, lsid, 3, FRAME, frame[1..].to_vec())?;
         }
         Ok(())
+    }
+    /// H.264: encode at the frame's own picture size (see [`frame_size`]), else at the
+    /// declared one, so the stream matches the recording the firmware sets up.
+    fn size_pictures(&mut self, frame: &[u32]) {
+        let Some(h) = self.options.h264.as_ref() else {
+            return;
+        };
+        let size = frame_size(frame).unwrap_or((h.width, h.height));
+        if self.nals.as_ref().and_then(|n| n.size) != Some(size) {
+            self.nals = Some(Nals::h264(size.0, size.1, h.level));
+        }
     }
     /// One pass for a session whose doorbell rang.
     fn serve(&mut self, cx: &mut Cx<'_>, lsid: u32) -> Result<(), String> {
@@ -1512,6 +1548,43 @@ mod tests {
         let back: Vec<u32> = std::iter::once(FRAME | (0x48 << 16)).chain(frame).collect();
         assert_eq!(drain(&mut h, 3), [back]);
         assert_eq!(v.state.encoded, 1);
+    }
+
+    #[test]
+    fn the_stream_takes_the_frame_size_and_otherwise_the_declared_one() {
+        let mut h = host();
+        let mut v = MaliV61::new(h264()).unwrap();
+        open(&mut v, &mut h);
+        let va = HEADER_VA as u32;
+        post(
+            &mut h,
+            4,
+            STREAM,
+            &[0x4b0d_a000, 0, 0, 0, 0, 0x1000, 0, 0, va, 0],
+        );
+        ring(&mut v, &mut h);
+        // Payload word 5 is message word 6: 1920 x 1080, as the X100V FHD record sends.
+        let mut frame = vec![0u32; 0x48 / 4];
+        (frame[0], frame[2], frame[5]) = (7, 7, 0x0780_0438);
+        post(&mut h, 2, FRAME, &frame);
+        let stream = |handle| [handle, 0, 0, 0, 0, 0x3000, 0, 0, STREAM_VA as u32, 0];
+        post(&mut h, 4, STREAM, &stream(7));
+        ring(&mut v, &mut h);
+        let out = drain(&mut h, 5);
+        let sps_bytes = h.bytes(BUFFER_PAGES, out[0][8] as usize).unwrap();
+        assert_eq!(sps_bytes, sps(1920, 1080, 51));
+        let picture = h.bytes(BUFFER_PAGES + 0x1000, out[1][8] as usize).unwrap();
+        assert_eq!(picture, idr(1920, 1080, 0));
+        // A frame whose word gives no size is encoded at the declared size.
+        let declared = h264().h264.unwrap();
+        (frame[0], frame[2], frame[5]) = (8, 8, 0);
+        post(&mut h, 2, FRAME, &frame);
+        post(&mut h, 4, STREAM, &stream(8));
+        ring(&mut v, &mut h);
+        let out = drain(&mut h, 5);
+        let picture = h.bytes(BUFFER_PAGES + 0x1000, out[0][8] as usize).unwrap();
+        assert_eq!(picture, idr(declared.width, declared.height, 1));
+        assert_eq!(frame_size(&[0, 0, 0, 0, 0, 0, 0x2001_0438]), None);
     }
 
     #[test]
