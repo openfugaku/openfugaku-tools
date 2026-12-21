@@ -27096,54 +27096,6 @@
             "mask": 2,
             "value": 2,
             "kind": 4
-          },
-          {
-            "address": 4288356500,
-            "mask": 65393,
-            "value": 16464,
-            "kind": 1
-          },
-          {
-            "address": 4288356500,
-            "mask": 1,
-            "value": 1,
-            "kind": 1
-          },
-          {
-            "address": 4288356448,
-            "mask": 2,
-            "value": 0,
-            "kind": 10
-          },
-          {
-            "address": 4288356472,
-            "mask": 1,
-            "value": 0,
-            "kind": 1
-          },
-          {
-            "address": 0,
-            "mask": 0,
-            "value": 10,
-            "kind": 6
-          },
-          {
-            "address": 4288356908,
-            "mask": 5,
-            "value": 0,
-            "kind": 3
-          },
-          {
-            "address": 4288356476,
-            "mask": 1,
-            "value": 1,
-            "kind": 10
-          },
-          {
-            "address": 4288356926,
-            "mask": 256,
-            "value": 0,
-            "kind": 3
           }
         ]
       },
@@ -27468,18 +27420,6 @@
             "decoded_size": 2093104,
             "sha256": "3dc4518218eff9314c63d7f4747b181bbd8957b02df6e6c32ab50a7c5954e96a"
           },
-          "offset": 721364,
-          "size": 332,
-          "sha256": "770f5b24fb63726b230d98fd4ed9c11f1873d58d87d1f0c5f4cfd75650e9fdf1"
-        },
-        {
-          "source": {
-            "dat_offset": 1311420,
-            "size": 1146426,
-            "compression": "method4",
-            "decoded_size": 2093104,
-            "sha256": "3dc4518218eff9314c63d7f4747b181bbd8957b02df6e6c32ab50a7c5954e96a"
-          },
           "offset": 1567728,
           "size": 24,
           "sha256": "8e527fe8ebacaa9484bdab83625d0c6980d2845d908faab58eb86bd6f4521d7e"
@@ -27579,18 +27519,6 @@
           "offset": 2989160,
           "size": 172,
           "sha256": "553d1fef99844afe1f394e57085510a0a81ca5c437920b73e2a3c48e1b1b187d"
-        },
-        {
-          "source": {
-            "dat_offset": 10224316,
-            "size": 7571664,
-            "compression": "method4",
-            "decoded_size": 27751872,
-            "sha256": "5a32fc0cbf753ca0a246d4d195823541bef72872ec57bd46b295a19839feeb4b"
-          },
-          "offset": 2992096,
-          "size": 332,
-          "sha256": "584b59df84c0f62e45875dc65fbd859847bd1777c82d50ad57118ef2baf45fdf"
         },
         {
           "source": {
@@ -27795,66 +27723,6 @@
           "offset": 72316,
           "size": 28,
           "sha256": "54136f3d7bf06b31aa2e2f3ccab5ecb049974d1d5c6eee2f370d51a5e8fd8c12"
-        },
-        {
-          "source": {
-            "dat_offset": 262844,
-            "size": 131072,
-            "compression": "raw",
-            "decoded_size": 131072,
-            "sha256": "e22816a24a0bb9634cd504330fb14205860d8f286ec1639a32f8d449bb64d04d"
-          },
-          "offset": 8636,
-          "size": 128,
-          "sha256": "bb139deb4c9fc7fea325612d2f829a4d5cdf7108be289a3a730a3fdc925dcc27"
-        },
-        {
-          "source": {
-            "dat_offset": 262844,
-            "size": 131072,
-            "compression": "raw",
-            "decoded_size": 131072,
-            "sha256": "e22816a24a0bb9634cd504330fb14205860d8f286ec1639a32f8d449bb64d04d"
-          },
-          "offset": 9296,
-          "size": 8,
-          "sha256": "58e51b7e143963d78fc38f90b725760b275d22cb130121db87be0507e1791d62"
-        },
-        {
-          "source": {
-            "dat_offset": 262844,
-            "size": 131072,
-            "compression": "raw",
-            "decoded_size": 131072,
-            "sha256": "e22816a24a0bb9634cd504330fb14205860d8f286ec1639a32f8d449bb64d04d"
-          },
-          "offset": 9304,
-          "size": 8,
-          "sha256": "01f096052f959359ca5da28cf798504a91feeb0875de3e0766e891d8ba6a0e30"
-        },
-        {
-          "source": {
-            "dat_offset": 262844,
-            "size": 131072,
-            "compression": "raw",
-            "decoded_size": 131072,
-            "sha256": "e22816a24a0bb9634cd504330fb14205860d8f286ec1639a32f8d449bb64d04d"
-          },
-          "offset": 9856,
-          "size": 32,
-          "sha256": "3d68ca5def1127dcdd2dde5861786b51ca59df6427ad7863d4312faf7599c7b1"
-        },
-        {
-          "source": {
-            "dat_offset": 262844,
-            "size": 131072,
-            "compression": "raw",
-            "decoded_size": 131072,
-            "sha256": "e22816a24a0bb9634cd504330fb14205860d8f286ec1639a32f8d449bb64d04d"
-          },
-          "offset": 21492,
-          "size": 52,
-          "sha256": "2f7dacc08151dbf276c5c798d759e0ffc36677efa3fc542393e203818c8864c1"
         }
       ],
       "banks": {
@@ -27965,10 +27833,15 @@
           }
         ]
       },
-      "secondary_release": [
-        1,
-        2,
-        3
+      "extension_alignment": "4_kib",
+      "card_loader": "xe5",
+      "preloaded_ram_edits": [
+        {
+          "address": 8660,
+          "old": 4043310111,
+          "new": 4043309087,
+          "what": "Match the preloaded selector at the secondary-core park comparison"
+        }
       ]
     },
     "cold_start": null,
@@ -27991,9 +27864,49 @@
         }
       ]
     },
-    "updater": null,
-    "missing": [
-      "version-independent stock updater acceptance"
-    ]
+    "updater": {
+      "public_version": [
+        1,
+        50
+      ],
+      "version_getter": {
+        "address": 22563332,
+        "size": 88,
+        "sha256": "2fc209fc5cb585734ccd3fe3a5ebd61d568062750b24daf48ceea668bb98c0e8"
+      },
+      "configuration": {
+        "kind": "reader",
+        "address": 22560936
+      },
+      "getter_arguments": 1,
+      "comparison": {
+        "address": 48530184,
+        "size": 568,
+        "sha256": "dba852d41fd4a371e01a39921cb415acb2b100f735546acebe239444ef04ce4d"
+      },
+      "target_major": 41071000,
+      "target_minor": 41071004,
+      "current_major": 41071008,
+      "current_minor": 41071012,
+      "version_producer": {
+        "address": 51673940,
+        "size": 160,
+        "sha256": "9499d18db66142b4dfe35f0c99cdeb1e43825d4b9a392ed0da3919f3029a6b97"
+      },
+      "producer_stop": 51673976,
+      "version_context_pointer": 73986576,
+      "version_context": 41070472,
+      "current_major_setter": {
+        "address": 51680096,
+        "size": 56,
+        "sha256": "2b04c7aa0954d8cd93262916d90742586bb50ebb956cb546aabfb6b0229b5aef"
+      },
+      "current_minor_setter": {
+        "address": 51680152,
+        "size": 56,
+        "sha256": "38763b5d91277d503cc9fda8c68a980c1f2a3ab202280f16db3931eacabedcff"
+      }
+    },
+    "missing": []
   }
 ]
