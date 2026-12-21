@@ -4781,6 +4781,7 @@ class NativeImageInputInputsClock(TypedDict, total=False):
     companion_secondary: Required[bool]
     gate_start_edges: NotRequired[bool]
     mode: Required[NativeImageInputInputsClockMode]
+    raw_delay_lines: NotRequired[int | None]
     secondary: Required[bool]
     source: Required[NativeImageInputInputsClockSource]
 

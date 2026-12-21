@@ -1759,14 +1759,14 @@ fn exr2_construction_keeps_a_declared_duplex_microphone_input() {
 }
 
 #[test]
-fn xe2s_still_raw_transfer_lasts_its_readout() {
-    // X-E2S kit 65: a single still's RAW, latched at its phase-0 edge,
-    // completed 13 ms after it. Stock enables the RAW interrupt about 10.8 ms
-    // after that edge, so a shorter transfer completes unseen.
+fn xe2s_raw_readout_is_timed_by_sensor_lines() {
+    // X-E2S kit 65 and cards 62/63: the RAW interrupt follows the input
+    // window's last line by three lines, at both the burst's and the single
+    // still's line period.
     let prepared = prepared(ResolvedConfiguration::bundled("xe2s-111").unwrap()).unwrap();
     assert_eq!(
-        model(&prepared, "peripheral_13_image_input")["options"]["raw_dma_ticks"],
-        153_600
+        model(&prepared, "peripheral_13_image_input")["options"]["clock"]["raw_delay_lines"],
+        3
     );
 }
 

@@ -258,6 +258,21 @@ impl OutputChannel {
         let Ok(route) = self.wiring.routes.latch(self.wiring.irq) else {
             return Ok(());
         };
+        // A one-shot readout carries the frame whose exposure stock is waiting
+        // for, so it cannot complete before the sensor has read that frame's
+        // input window. On the X-E2S the 151.5 ms still frame outlasts the
+        // bank's own latency, and stock tells a single still from a burst by
+        // whether the RAW completes before the image this readout feeds
+        // (cards 62 and 63: RAW completion 0x3f09 at 292.3 ms, the readout's
+        // consumer 0x3f53 at 300.9 and 301.9 ms).
+        let window_end = match &self.wiring.memory_outputs {
+            Some(wire) if self.single_frame => {
+                wire.lock()
+                    .map_err(|_| "RAW readback outputs poisoned")?
+                    .sensor_window_end
+            }
+            _ => None,
+        };
         let bounds = dma::span(self.registers[0xc0 / 4] as u64, layout.bytes()?)?;
         let (lo, hi) = (bounds.start, bounds.end);
         let mut channels = self.wiring.channels.0.lock().unwrap();
@@ -294,7 +309,9 @@ impl OutputChannel {
         };
         transfer.prepare_deferred(
             edge.tick,
-            clock.delay(layout.bytes()?)?,
+            clock
+                .delay(layout.bytes()?)?
+                .max(window_end.map_or(0, |end| end.saturating_sub(edge.tick))),
             raster,
             layout.stride,
         )?;

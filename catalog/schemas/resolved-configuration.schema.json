@@ -22827,6 +22827,15 @@
         "mode": {
           "$ref": "#/$defs/NativeImageInputInputsClockMode"
         },
+        "raw_delay_lines": {
+          "description": "A RAW transfer ends this many sensor lines after the last line of its\ninput window, instead of after `raw_dma_ticks`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "secondary": {
           "type": "boolean"
         },

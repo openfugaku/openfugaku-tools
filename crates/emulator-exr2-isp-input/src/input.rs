@@ -81,6 +81,10 @@ struct State {
     /// sensor frame. Firing clears its started bit (16) and drives its output.
     #[serde(default)]
     comparator_due: [Option<u64>; 6],
+    /// Started comparators that phase 0's gate has selected. Deselecting the
+    /// sources does not withdraw them: they still fire at their point.
+    #[serde(default)]
+    comparator_selected: [bool; 6],
 }
 pub struct ImageInput {
     state: State,
@@ -169,6 +173,7 @@ impl ImageInput {
                 raw_origins: Default::default(),
                 readout_edge: None,
                 comparator_due: [None; 6],
+                comparator_selected: [false; 6],
             },
             options,
             wiring,
@@ -713,6 +718,7 @@ impl ImageInput {
         if matches!(o, 0x28 | 0x2c) {
             self.publish_grid()?;
         }
+        self.select_comparators();
         self.sync_clocks(cx.now())
     }
     /// A phase gate turning on starts a sensor frame when the clock declares
@@ -741,10 +747,10 @@ impl ImageInput {
         // line 400 (9.85 ms), fired 10.12 ms after a frame's start and 8.80 ms
         // after the selection that joined it.
         if before.contains(&true) {
-            return self.arm_comparators(self.state.frame_tick, now);
+            return self.arm_comparators(self.state.frame_tick, now, false);
         }
         if self.wiring.sensor.as_ref().is_none_or(|s| s.syncing()) {
-            return self.arm_comparators(now, now);
+            return self.arm_comparators(now, now, false);
         }
         let index = {
             let edges = self
@@ -766,7 +772,7 @@ impl ImageInput {
             self.state.gated_frame = true;
         }
         self.state.frame_tick = now;
-        self.arm_comparators(now, now)
+        self.arm_comparators(now, now, false)
     }
     fn gate_start_edges(&self) -> bool {
         self.options
@@ -788,14 +794,22 @@ impl ImageInput {
     /// receiver's horizontal period plus clock (bits 16..29), in sensor pixel
     /// clocks. Without a sensor frame clock no point has a guest time. A point
     /// the frame has passed by `now` waits for the next frame that arms it.
-    fn arm_comparators(&mut self, frame_start: u64, now: u64) -> Result<(), String> {
+    fn arm_comparators(
+        &mut self,
+        frame_start: u64,
+        now: u64,
+        selected_only: bool,
+    ) -> Result<(), String> {
         let Some(sensor) = &self.wiring.sensor else {
             return Ok(());
         };
         let horizontal = u64::from((self.state.r[0x54 / 4] & 0x3fff) + 1);
         for i in 0..6 {
             let o = 0xc4 + i * 0x14;
-            if self.state.r[o / 4] & 0x10000 == 0 || self.state.comparator_due[i].is_some() {
+            if self.state.r[o / 4] & 0x10000 == 0
+                || self.state.comparator_due[i].is_some()
+                || selected_only && !self.state.comparator_selected[i]
+            {
                 continue;
             }
             let point = self.state.r[(o + 4) / 4];
@@ -809,12 +823,23 @@ impl ImageInput {
         }
         Ok(())
     }
+    /// A started comparator stays selected once phase 0's gate has been open
+    /// beside it, until it fires or its start bit is cleared.
+    fn select_comparators(&mut self) {
+        let gate = self.clock_gates()[0];
+        for i in 0..6 {
+            let started = self.state.r[(0xc4 + i * 0x14) / 4] & 0x10000 != 0;
+            let selected = &mut self.state.comparator_selected[i];
+            *selected = started && (*selected || gate);
+        }
+    }
     fn fire_comparators(&mut self, now: u64) -> Result<(), String> {
         for i in 0..6 {
             let Some(tick) = self.state.comparator_due[i].filter(|&t| now >= t) else {
                 continue;
             };
             self.state.comparator_due[i] = None;
+            self.state.comparator_selected[i] = false;
             let word = &mut self.state.r[(0xc4 + i * 0x14) / 4];
             *word = (*word ^ COMPARATOR_OUTPUT) & !0x10000;
             if let Some(output) = &self.wiring.comparator_outputs[i] {
@@ -847,6 +872,70 @@ impl ImageInput {
         )?;
         Ok(())
     }
+    /// Ticks from a frame's edge until the sensor has delivered `lines` lines.
+    fn line_ticks(&self, lines: u64) -> Option<u64> {
+        let horizontal = u64::from((self.state.r[0x54 / 4] & 0x3fff) + 1);
+        self.wiring
+            .sensor
+            .as_ref()?
+            .pixel_clock_ticks(lines.checked_mul(horizontal)?)
+    }
+    /// The first line after the programmed input window (0x18).
+    fn window_end_line(&self) -> u64 {
+        let window = self.state.r[0x18 / 4];
+        u64::from(window >> 16 & 0x3fff) + u64::from(window & 0x3fff) + 1
+    }
+    fn raw_delay_lines(&self) -> Option<u64> {
+        let clock = self.options.clock.as_ref()?;
+        clock.raw_delay_lines.map(u64::from)
+    }
+    /// Duration of a RAW transfer latched at this edge. The X-E2S sends each
+    /// line as the sensor reads it. Its RAW interrupt followed the edge that
+    /// starts the frame by 3365.1 lines of 24.5 us in a burst (kit 65, 1/15
+    /// CL: 141.84 to 224.44 ms and three more frames) and by 3365.0 lines of
+    /// 44.9 us in a single still (card 63: 141.19 to 292.32 ms; card 62
+    /// likewise). Both windows end at line 3362, so the delay is a count of
+    /// lines, not a time.
+    fn raw_transfer_ticks(&self) -> Result<u64, String> {
+        let Some(delay) = self.raw_delay_lines() else {
+            return Ok(self.options.raw_dma_ticks);
+        };
+        let lines = self.window_end_line() + delay;
+        if lines > u64::from(self.state.r[0x58 / 4] & 0x3fff) + 1 {
+            return Err("RAW input window ends after its sensor frame".into());
+        }
+        self.line_ticks(lines)
+            .filter(|&ticks| ticks != 0)
+            .ok_or_else(|| "RAW line timing has no sensor pixel clock".into())
+    }
+    /// Tell the output banks when this frame's input window has been read.
+    fn publish_window_end(&self, now: u64) -> Result<(), String> {
+        let Some(outputs) = &self.wiring.memory_outputs else {
+            return Ok(());
+        };
+        let end = match self.raw_delay_lines() {
+            Some(_) if self.window_programmed() => {
+                // The window can still be the last still's while live view
+                // clocks shorter frames, which end first.
+                let frame = u64::from(self.state.r[0x58 / 4] & 0x3fff) + 1;
+                self.line_ticks(self.window_end_line().min(frame))
+                    .map(|ticks| due(now, ticks))
+                    .transpose()?
+            }
+            _ => None,
+        };
+        outputs
+            .lock()
+            .map_err(|_| "RAW readback outputs poisoned")?
+            .sensor_window_end = end;
+        Ok(())
+    }
+    /// A cleared input window has no sample pairs to transfer. The channel
+    /// can already be enabled while the sensor continues clocking frames
+    /// and the receiver is being programmed for its next readout.
+    fn window_programmed(&self) -> bool {
+        self.state.r[0x14 / 4] != 0 || self.state.r[0x18 / 4] != 0
+    }
     /// Latch one sensor frame and start its RAW transfer. Returns whether the
     /// sensor delivered a valid frame; an invalid readout has no edge or DMA.
     fn frame(&mut self, cx: &Cx<'_>) -> Result<bool, String> {
@@ -861,29 +950,34 @@ impl ImageInput {
         if sensor.latch(cx.now())?.is_none() {
             return Ok(false);
         }
+        self.publish_window_end(cx.now())?;
+        let r = &self.state.r;
+        let armed = self.window_programmed() && r[1] & 1 != 0;
+        let raw2 = armed
+            && r[0x35c / 4] & 1 != 0
+            && !self.state.capture_ack
+            && self.state.dma.deadline().is_none();
+        let raw3 = armed
+            && r[0x378 / 4] & 1 != 0
+            && !self.state.raw3_ack
+            && self.state.raw3_dma.deadline().is_none();
+        if !raw2 && !raw3 {
+            return Ok(true);
+        }
+        let ticks = self.raw_transfer_ticks()?;
+        let sensor = self.wiring.sensor.as_mut().unwrap();
         let State {
             r,
             dma,
             raw3_dma,
             raw_exposure,
             raw_origins,
-            capture_ack,
-            raw3_ack,
             ..
         } = &mut self.state;
-        // A cleared input window has no sample pairs to transfer. The channel
-        // can already be enabled while the sensor continues clocking frames
-        // and the receiver is being programmed for its next readout.
-        let window_programmed = r[0x14 / 4] != 0 || r[0x18 / 4] != 0;
-        if window_programmed
-            && r[1] & 1 != 0
-            && r[0x35c / 4] & 1 != 0
-            && !*capture_ack
-            && dma.deadline().is_none()
-        {
+        if raw2 {
             *dma = Self::prepare_raw_channel(
                 cx.now(),
-                self.options.raw_dma_ticks,
+                ticks,
                 r,
                 sensor,
                 0x354,
@@ -900,15 +994,10 @@ impl ImageInput {
                 ],
             );
         }
-        if window_programmed
-            && r[1] & 1 != 0
-            && r[0x378 / 4] & 1 != 0
-            && !*raw3_ack
-            && raw3_dma.deadline().is_none()
-        {
+        if raw3 {
             *raw3_dma = Self::prepare_raw_channel(
                 cx.now(),
-                self.options.raw_dma_ticks,
+                ticks,
                 r,
                 sensor,
                 0x370,
@@ -1077,18 +1166,14 @@ impl ImageInput {
             // frames between. Card 64: with it reading 0x10201 (bit 0, phase
             // 0's gate), comparators started during the still's exposure
             // frame fired at their point in the next frame (1.58 ms after its
-            // irq 41, at line 49).
-            if !self.gate_start_edges() || self.clock_gates()[0] {
-                self.arm_comparators(old, old)?;
-            }
+            // irq 41, at line 49). In that card's next three stills stock had
+            // deselected both sources 0.3-0.7 ms after the irq 41, and they
+            // still fired (at 465.75, 793.35 and 1120.77 ms, with 0xfff1038c
+            // reading 0). A deselection withdraws no started comparator.
+            self.arm_comparators(old, old, self.gate_start_edges())?;
             if latched && self.uses_sensor_clock() {
                 let sensor = self.wiring.sensor.as_ref().unwrap();
-                // X-E2S kit 65 (1/15, CL): each burst RAW, latched at the end
-                // of its exposure frame, completed 0.21-0.22 ms before that
-                // frame's irq 41 (224.44 / 224.66 ms and three more). The
-                // single still's RAW, latched at a phase-0 edge, completed
-                // 13 ms after its edge.
-                let at_readout_end = sensor.edge_at_raw_readout_end() || exposure_frame;
+                let at_readout_end = sensor.edge_at_raw_readout_end();
                 let edge = sensor
                     .frames
                     .lock()
@@ -1243,12 +1328,13 @@ impl Device for ImageInput {
             raw_origins,
             readout_edge,
             comparator_due,
+            comparator_selected,
         } = &self.state;
         let state = serde_json::json!({"r":r,"reset":reset,"command_due":command_due,"command_armed":command_armed,
             "raw_exposure":raw_exposure,"command_done":command_done,"command_bytes":fujimod_emulator_devices::state::bytes(command_bytes),"phases":phases,
             "phase_due":phase_due,"phase_pending":phase_pending,"phase_period":phase_period,"sensor_due":sensor_due,"gated_frame":gated_frame,"frame_start":frame_start,"frame_tick":frame_tick,"capture_ack":capture_ack,
             "capture_irq_sent":capture_irq_sent,"raw3_ack":raw3_ack,"raw3_irq_sent":raw3_irq_sent,
-            "readback_due":readback_due,"stop_due":stop_due,"dma":dma.fingerprint(),"raw3_dma":raw3_dma.fingerprint(),"raw_origins":raw_origins,"readout_edge":readout_edge,"comparator_due":comparator_due});
+            "readback_due":readback_due,"stop_due":stop_due,"dma":dma.fingerprint(),"raw3_dma":raw3_dma.fingerprint(),"raw_origins":raw_origins,"readout_edge":readout_edge,"comparator_due":comparator_due,"comparator_selected":comparator_selected});
         let sensor = self.wiring.sensor.as_ref().map(|s| s.fingerprint());
         let outputs = self
             .wiring
