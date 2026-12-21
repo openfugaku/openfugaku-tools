@@ -22,6 +22,12 @@
 //! queue is a declared law, inferred from a body that sends its first moves
 //! back to back and then one move per busy edge.
 //!
+//! A motor may turn a two-phase position encoder: one Gray-code step of its
+//! phases per declared number of motor steps, in the direction of travel. The
+//! phases drive two GPIO input pads and reach the tick timer's encoder-input
+//! channels through [`CounterInputs`]. The rest phase is the pads' reset
+//! levels.
+//!
 //! A moving motor takes one step per declared step period. Its busy output,
 //! a GPIO input pad of the body, reads high while it moves; its position
 //! sensor, another input pad, changes level every declared number of steps.
@@ -31,6 +37,7 @@
 //! table of the driver.
 use crate::resets::{ExternalLines, LINES};
 use crate::serial::DiscoveryPort;
+use crate::timer::{CounterInputs, gray};
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_ip::socionext::gpio::SharedPins;
 use serde::{Deserialize, Serialize};
@@ -63,6 +70,15 @@ pub struct Motor {
     pub busy: Option<Pad>,
     /// Position sensor pad and the steps between its level changes.
     pub sensor: Option<(Pad, u64)>,
+}
+
+/// A two-phase position encoder a motor turns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Encoder {
+    /// GPIO bank and pin of phase A and of phase B.
+    pub phases: [(usize, usize); 2],
+    /// Motor steps per encoder edge.
+    pub steps_per_edge: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -114,6 +130,8 @@ pub struct StepperPort {
     lines: ExternalLines,
     /// Select bits of the driver on a shared port.
     select: Option<u32>,
+    /// A motor's encoder: motor, wiring, rest phase and the timer connection.
+    encoder: Option<(usize, Encoder, u8, CounterInputs)>,
     state: State,
 }
 
@@ -159,7 +177,39 @@ impl StepperPort {
             pins,
             lines,
             select: None,
+            encoder: None,
         })
+    }
+
+    /// Let motor `motor` turn `encoder`, reporting its phases to `counter`.
+    pub fn with_encoder(
+        mut self,
+        motor: usize,
+        encoder: Encoder,
+        counter: CounterInputs,
+    ) -> Result<Self, String> {
+        let [a, b] = encoder.phases;
+        if motor >= self.wiring.motors.len()
+            || encoder.steps_per_edge == 0
+            || a == b
+            || [a, b].iter().any(|&(bank, pin)| bank >= 16 || pin >= 16)
+        {
+            return Err("Invalid stepper driver encoder".into());
+        }
+        let levels = {
+            let pins = self.pins.lock().unwrap();
+            (pins.input(a.0, a.1), pins.input(b.0, b.1))
+        };
+        let rest = (0..4).find(|&p| gray(p) == levels).unwrap_or(0);
+        counter.encoder_phase(rest)?;
+        self.encoder = Some((motor, encoder, rest, counter));
+        Ok(self)
+    }
+
+    /// Gray ordinal of the encoder at motor position `position`.
+    fn encoder_phase(encoder: &Encoder, rest: u8, position: i64) -> u8 {
+        let edges = position.div_euclid(encoder.steps_per_edge as i64);
+        (i64::from(rest) + edges).rem_euclid(4) as u8
     }
 
     /// Share `port`, which carries another peer, behind the chip-select
@@ -228,7 +278,9 @@ impl StepperPort {
             return;
         }
         motor.steps += 1;
+        let before = motor.position;
         motor.position += if motor.reverse { -1 } else { 1 };
+        let after = motor.position;
         let done = match &mut motor.remaining {
             Some(left) => {
                 *left -= 1;
@@ -259,6 +311,23 @@ impl StepperPort {
             && done
         {
             self.set_pad(pad, false);
+        }
+        if let Some((owner, encoder, rest, counter)) = &self.encoder
+            && *owner == index
+        {
+            let phase = Self::encoder_phase(encoder, *rest, after);
+            if phase != Self::encoder_phase(encoder, *rest, before) {
+                let (high_a, high_b) = gray(phase);
+                {
+                    let mut pins = self.pins.lock().unwrap();
+                    let [a, b] = encoder.phases;
+                    pins.set_input(a.0, a.1, high_a);
+                    pins.set_input(b.0, b.1, high_b);
+                }
+                if let Err(e) = counter.encoder_phase(phase) {
+                    cx.fail(e);
+                }
+            }
         }
         self.lines.update(cx);
     }
@@ -560,6 +629,44 @@ mod tests {
             let mut h = TestHost::new();
             advance(d, &mut h, 120);
         });
+    }
+
+    #[test]
+    fn an_encoder_follows_the_motor_into_its_pads_and_counter() {
+        use crate::timer::{InputRule, TickTimers};
+        let (d, pins) = driver();
+        // Rest phase from the pads' levels: A high, B high is ordinal 2.
+        pins.lock().unwrap().set_input(1, 0, true);
+        pins.lock().unwrap().set_input(1, 1, true);
+        let mut t = TickTimers::new(&[])
+            .unwrap()
+            .with_inputs(&[(0, InputRule::PhaseA), (9, InputRule::EveryEdge)])
+            .unwrap();
+        let encoder = Encoder {
+            phases: [(1, 0), (1, 1)],
+            steps_per_edge: 2,
+        };
+        let mut d = d.with_encoder(0, encoder, t.counter_inputs()).unwrap();
+        t.access(0, 0, 4, true, 0xfdfe_0201).unwrap();
+        let mut h = TestHost::new();
+        // 12 steps forward: 6 edges.
+        write(&mut d, &mut h, BASE + SEND, 0x280c);
+        advance(&mut d, &mut h, 120);
+        assert_eq!(t.count_at(9, 0), Some(6));
+        assert_eq!(t.count_at(0, 0), Some(3));
+        // Ordinal 2 + 6 = 0: both phases low.
+        assert!(!pins.lock().unwrap().input(1, 0));
+        assert!(!pins.lock().unwrap().input(1, 1));
+        // 8 steps back: 4 more edges, phase A counts down twice.
+        write(&mut d, &mut h, BASE + SEND, 0x2c08);
+        advance(&mut d, &mut h, 220);
+        assert_eq!(t.count_at(9, 0), Some(10));
+        assert_eq!(t.count_at(0, 0), Some(1));
+        let (d, _) = driver();
+        assert!(
+            d.with_encoder(2, encoder, TickTimers::new(&[]).unwrap().counter_inputs())
+                .is_err()
+        );
     }
 
     #[test]

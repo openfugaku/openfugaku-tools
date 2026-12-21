@@ -6335,9 +6335,21 @@ class ResetStepperDriver(TypedDict, total=False):
     step_ticks: Required[int]
 
 
+class ResetStepperEncoder(TypedDict, total=False):
+    counters: Required[list[ResetStepperEncoderCounter]]
+    phases: Required[list[tuple[int, int]]]
+    steps_per_edge: Required[int]
+
+
+class ResetStepperEncoderCounter(TypedDict, total=False):
+    channel: Required[int]
+    rule: Required[StepperEncoderRule]
+
+
 class ResetStepperMotor(TypedDict, total=False):
     busy: NotRequired[tuple[int, int, int] | None]
     command: Required[int]
+    encoder: NotRequired[ResetStepperEncoder | None]
     sensor: NotRequired[tuple[int, int, int, int] | None]
 
 
@@ -8037,6 +8049,9 @@ class StateWord(TypedDict, total=False):
 class StatusRegister(TypedDict, total=False):
     address: Required[int]
     value: Required[int]
+
+
+type StepperEncoderRule = Literal["every-edge", "phase-a"]
 
 
 type StillEngineKind = Literal["iifp", "recc", "resz", "reszl", "retch", "mix"]

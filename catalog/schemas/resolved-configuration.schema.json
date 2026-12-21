@@ -30717,6 +30717,75 @@
       ],
       "type": "object"
     },
+    "ResetStepperEncoder": {
+      "additionalProperties": false,
+      "description": "A two-phase position encoder turned by a stepper motor, counted by tick\ntimer channels.",
+      "properties": {
+        "counters": {
+          "description": "Tick timer channels that count the encoder, each with its rule.",
+          "items": {
+            "$ref": "#/$defs/ResetStepperEncoderCounter"
+          },
+          "type": "array"
+        },
+        "phases": {
+          "description": "GPIO bank and pin of phase A, then of phase B.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "steps_per_edge": {
+          "description": "Motor steps per encoder edge.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "phases",
+        "steps_per_edge",
+        "counters"
+      ],
+      "type": "object"
+    },
+    "ResetStepperEncoderCounter": {
+      "additionalProperties": false,
+      "description": "A tick timer channel counting a stepper encoder.",
+      "properties": {
+        "channel": {
+          "description": "Tick timer channel.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rule": {
+          "$ref": "#/$defs/StepperEncoderRule",
+          "description": "`every-edge`: one count up per edge of either phase; `phase-a`: one\ncount per phase A edge, up forward and down in reverse."
+        }
+      },
+      "required": [
+        "channel",
+        "rule"
+      ],
+      "type": "object"
+    },
     "ResetStepperMotor": {
       "additionalProperties": false,
       "description": "One motor of a stepper-motor driver.",
@@ -30752,6 +30821,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "encoder": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetStepperEncoder"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Two-phase position encoder the motor turns."
         },
         "sensor": {
           "description": "Position sensor: bank, pin, external line and steps between level changes.",
@@ -38418,6 +38498,14 @@
         "value"
       ],
       "type": "object"
+    },
+    "StepperEncoderRule": {
+      "description": "How a tick timer channel counts encoder edges.",
+      "enum": [
+        "every-edge",
+        "phase-a"
+      ],
+      "type": "string"
     },
     "StillEngineKind": {
       "description": "The still-processing engine a block runs.",

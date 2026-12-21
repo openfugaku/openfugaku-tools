@@ -286,6 +286,9 @@ pub enum Model {
     Timer {
         base: u64,
         routes: Vec<(usize, usize)>,
+        /// Channels counting a stepper motor's encoder, with their edge rule.
+        #[serde(default)]
+        inputs: Vec<(usize, timer::InputRule)>,
     },
     /// A disabled capture bank with no active transmit or capture engine.
     InputCapture {
@@ -490,6 +493,9 @@ pub enum Model {
         /// The port's other peer, behind the chip select.
         #[serde(default)]
         peer: Option<Peer>,
+        /// A motor's two-phase encoder; follows the timer node.
+        #[serde(default)]
+        encoder: Option<StepperEncoder>,
     },
     /// Shutter motor and sensors on the GPIO banks; follows the GPIO node.
     Shutter {
@@ -627,6 +633,13 @@ pub struct StepperMotor {
     #[serde(default)]
     sensor: Option<(usize, usize, usize, u64)>,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepperEncoder {
+    motor: usize,
+    phases: [(usize, usize); 2],
+    steps_per_edge: u64,
+}
 struct Timers {
     base: u64,
     model: timer::TickTimers,
@@ -752,7 +765,9 @@ impl Device for Timers {
         saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
     ) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
-        (self.model, self.scheduled) = saved.decode(self.name())?;
+        let (model, scheduled) = saved.decode(self.name())?;
+        self.model.adopt(model)?;
+        self.scheduled = scheduled;
         Ok(())
     }
     fn fingerprint(&self) -> Result<Value, String> {
@@ -808,6 +823,8 @@ pub fn build_at_epoch(
     // reset/gate lines for SD and the lens, the lens link for the PL330.
     let mut pins = None;
     let mut gates: Option<(Vec<resets::ResetPulses>, resets::ExternalLines)> = None;
+    // The tick timer's encoder-input connection, for a stepper's encoder.
+    let mut counter_inputs = None;
     let lens_link = spec
         .nodes
         .iter()
@@ -1081,15 +1098,25 @@ pub fn build_at_epoch(
                 }
                 devices.register(base, 0x1000, Box::new(model))?
             }
-            Model::Timer { base, routes } => devices.register(
+            Model::Timer {
                 base,
-                timer::WINDOW.into(),
-                Box::new(Timers {
+                routes,
+                inputs,
+            } => {
+                let model = timer::TickTimers::new(&routes)?.with_inputs(&inputs)?;
+                if !inputs.is_empty() {
+                    counter_inputs = Some(model.counter_inputs());
+                }
+                devices.register(
                     base,
-                    model: timer::TickTimers::new(&routes)?,
-                    scheduled: None,
-                }),
-            )?,
+                    timer::WINDOW.into(),
+                    Box::new(Timers {
+                        base,
+                        model,
+                        scheduled: None,
+                    }),
+                )?
+            }
             Model::InputCapture { base, channels } => {
                 use fujimod_emulator_ip::socionext::input_capture::{Bank, WINDOW};
                 devices.register(base, WINDOW, Box::new(Bank::new(base, channels)?))?
@@ -1661,6 +1688,7 @@ pub fn build_at_epoch(
                 motors,
                 select,
                 peer,
+                encoder,
             } => {
                 let (_, lines) = gates
                     .as_ref()
@@ -1684,6 +1712,19 @@ pub fn build_at_epoch(
                         .ok_or("The stepper driver follows the GPIO bank")?,
                     lines.clone(),
                 )?;
+                let model = match encoder {
+                    Some(e) => model.with_encoder(
+                        e.motor,
+                        stepper::Encoder {
+                            phases: e.phases,
+                            steps_per_edge: e.steps_per_edge,
+                        },
+                        counter_inputs
+                            .clone()
+                            .ok_or("The stepper encoder follows the timer's encoder inputs")?,
+                    )?,
+                    None => model,
+                };
                 let model = match (select, peer) {
                     (Some(select), peer) => {
                         model.sharing(serial_port(port, peer.unwrap_or(Peer::None))?, select)?

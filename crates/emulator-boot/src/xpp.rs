@@ -1286,13 +1286,23 @@ fn nodes(
         );
     }
     if let Some(timer) = &maps.interval_timer {
-        node(
-            "timers".into(),
-            json!({
-                "kind": "timer", "base": timer.base,
-                "routes": timer.routes.iter().map(|r| json!([r.channel, r.irq])).collect::<Vec<_>>(),
-            }),
-        );
+        let mut model = json!({
+            "kind": "timer", "base": timer.base,
+            "routes": timer.routes.iter().map(|r| json!([r.channel, r.irq])).collect::<Vec<_>>(),
+        });
+        // Channels counting a stepper motor's encoder.
+        let inputs: Vec<Value> = reset
+            .stepper_driver
+            .iter()
+            .flat_map(|stepper| &stepper.motors)
+            .filter_map(|m| m.encoder.as_ref())
+            .flat_map(|e| &e.counters)
+            .map(|c| json!([c.channel, c.rule]))
+            .collect();
+        if !inputs.is_empty() {
+            model["inputs"] = json!(inputs);
+        }
+        node("timers".into(), model);
     }
     if let (Some(gpio), Some(levels)) = (&maps.gpio, &reset.gpio_input) {
         node(
@@ -1826,6 +1836,22 @@ fn nodes(
                 "command": m.command, "busy": m.busy, "sensor": m.sensor,
             })).collect::<Vec<_>>(),
         });
+        let mut encoders = stepper
+            .motors
+            .iter()
+            .enumerate()
+            .filter_map(|(n, m)| m.encoder.as_ref().map(|e| (n, e)));
+        if let Some((motor, encoder)) = encoders.next() {
+            if encoders.next().is_some() {
+                return Err("a stepper driver turns at most one encoder".into());
+            }
+            if maps.interval_timer.is_none() {
+                return Err("a stepper encoder needs the interval timer".into());
+            }
+            model["encoder"] = json!({
+                "motor": motor, "phases": encoder.phases, "steps_per_edge": encoder.steps_per_edge,
+            });
+        }
         if let Some(select) = stepper.select {
             model["select"] = json!(select);
             model["peer"] = serial_peer(reset, inputs.sub_cpu_registers, stepper.port);
