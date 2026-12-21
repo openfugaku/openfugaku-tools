@@ -5,8 +5,8 @@
   "model": "X-T50",
   "version": "1.32",
   "facts": {
-    "located": 19,
-    "total": 20
+    "located": 20,
+    "total": 21
   },
   "boot_rom": null,
   "tracks": [
@@ -106,9 +106,9 @@
           "label": "Function index built and facts located",
           "stage": "analysis",
           "result": "not-run",
-          "passed": 19,
-          "total": 20,
-          "detail": "19 of 20 facts",
+          "passed": 20,
+          "total": 21,
+          "detail": "20 of 21 facts",
           "milestone": true
         },
         {
@@ -488,7 +488,7 @@
         {
           "id": "camera-menu",
           "title": "Menus driven over FF80",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-mods",
@@ -600,9 +600,9 @@
           "id": "camera-menu",
           "label": "Menus driven over FF80",
           "stage": "camera-menu",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
@@ -629,7 +629,7 @@
         {
           "id": "mod-memory",
           "title": "Memory for mods located",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "mod-target",
@@ -685,9 +685,9 @@
           "id": "mod-memory",
           "label": "Memory for mods located",
           "stage": "mod-memory",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {

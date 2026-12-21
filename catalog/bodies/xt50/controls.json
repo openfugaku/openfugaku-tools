@@ -178,7 +178,11 @@
       "default_function": "Control indicator displays and return to the previous screen; press in shooting mode to open the Bluetooth connection menu, or hold during playback to go to Bluetooth connection setup.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DISP_B"
+        }
       }
     },
     "drive_delete_button": {
