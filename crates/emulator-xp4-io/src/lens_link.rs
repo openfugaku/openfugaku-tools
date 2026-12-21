@@ -8,7 +8,7 @@ use fujimod_emulator_devices::{checkpoint::Checkpoint, parts::gpio::InputIrq};
 use fujimod_emulator_ip::socionext::gpio::{OutputWatcher, Pins, SharedPins, SharedWatcher};
 use fujimod_emulator_parts_io::serial::{Frame, Wire};
 use fujimod_emulator_parts_lens::x_mount::{
-    ApertureStateLayout, Pins as LensPins, Port, Spec, UNDRIVEN_BYTE as UNDRIVEN,
+    ApertureStateLayout, Pins as LensPins, Port, Spec, UNDRIVEN_BYTE as UNDRIVEN, ZoomStateLayout,
 };
 pub use fujimod_emulator_parts_lens::x_mount::{Description, DescriptionTiming, Timing};
 use serde::{Deserialize, Serialize};
@@ -161,6 +161,7 @@ impl LensLink {
             spec,
             config.timing,
             ApertureStateLayout::StopByte,
+            ZoomStateLayout::StepLowByte,
             config.ticks_per_second,
         )?;
         let state = State { config, lens };

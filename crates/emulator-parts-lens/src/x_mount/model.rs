@@ -24,8 +24,9 @@ pub mod family {
     pub const APERTURE_STATE: u16 = 0x22;
     /// Focus state; answered with the focus position.
     pub const FOCUS_STATE: u16 = 0x23;
-    /// Zoom state: the zoom ring's step in the low byte, its fraction (sign
-    /// and six bits) in the high byte, zero because the ring rests on a step.
+    /// Zoom state: the zoom ring's step and its fraction, zero because the
+    /// ring rests on a step, in the layout the body decodes
+    /// ([`super::ZoomStateLayout`]). STATUS bit 0x20 says the ring moved.
     pub const ZOOM_STATE: u16 = 0x24;
     pub const DETAIL_STATUS: u16 = 0x26;
     pub const APERTURE_RING: u16 = 0x30;
@@ -354,6 +355,10 @@ struct State {
     /// The zoom ring's step, 0 at the short end; 0 on a prime.
     #[serde(default)]
     zoom_step: u8,
+    /// The zoom ring moved since the body last read ZOOM_STATE (STATUS bit
+    /// 0x20).
+    #[serde(default)]
+    zoom_ring_changed: bool,
     reported_focus: Option<i16>,
     logged: BTreeSet<u32>,
     /// Off the mount: the body's clocks reach no lens and read the idle line.
@@ -368,12 +373,14 @@ struct Rings {
     aperture: u16,
     aperture_changed: bool,
     zoom_step: u8,
+    zoom_changed: bool,
 }
 
 struct Unit {
     spec: Spec,
     timing: Timing,
     aperture_state: ApertureStateLayout,
+    zoom_state: ZoomStateLayout,
     ticks_per_second: u64,
     discovery: bool,
     state: State,
@@ -385,6 +392,7 @@ impl Unit {
         spec: Spec,
         timing: Timing,
         aperture_state: ApertureStateLayout,
+        zoom_state: ZoomStateLayout,
         ticks_per_second: u64,
         discovery: bool,
     ) -> Result<Self, String> {
@@ -403,6 +411,7 @@ impl Unit {
             spec,
             timing,
             aperture_state,
+            zoom_state,
             ticks_per_second,
             discovery,
             state,
@@ -432,6 +441,7 @@ impl Unit {
             aperture_ring: rings.aperture,
             aperture_ring_changed: rings.aperture_changed,
             zoom_step: rings.zoom_step,
+            zoom_ring_changed: rings.zoom_changed,
             reported_focus: None,
             logged,
             detached: false,
@@ -483,6 +493,7 @@ impl Unit {
                 aperture: self.state.aperture_ring,
                 aperture_changed: self.state.aperture_ring_changed,
                 zoom_step: self.state.zoom_step,
+                zoom_changed: self.state.zoom_ring_changed,
             };
             if active != self.state.pins.active() {
                 let epoch = self.state.epoch.wrapping_add(1);
@@ -614,11 +625,23 @@ impl Unit {
                     ApertureStateLayout::StopByte => index << 8,
                 }
             }
-            ZOOM_STATE => u16::from(self.state.zoom_step),
+            ZOOM_STATE => {
+                self.state.zoom_ring_changed = false;
+                let step = u16::from(self.state.zoom_step);
+                match self.zoom_state {
+                    ZoomStateLayout::StepLowByte => step,
+                    ZoomStateLayout::StepHighByte => step << 8,
+                }
+            }
             STATUS => {
                 self.spec.link.status
                     | if self.state.aperture_ring_changed {
                         0x10
+                    } else {
+                        0
+                    }
+                    | if self.state.zoom_ring_changed {
+                        0x20
                     } else {
                         0
                     }
@@ -1021,6 +1044,22 @@ pub enum ApertureStateLayout {
     StopByte,
 }
 
+/// Where a body reads the zoom ring's step in the ZOOM_STATE reply. Like the
+/// aperture layout, it is the host's declaration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ZoomStateLayout {
+    /// The step in the low byte, the signed fraction in the high byte.
+    /// X-Processor 5 and 4 bodies load the reply as a little-endian halfword,
+    /// and their zoom getter takes the step from reply +4 and the fraction
+    /// from +5.
+    StepLowByte,
+    /// The step in the high byte, the fraction in the low byte. The X-E2S 1.11
+    /// keeps zoom step 0 when the step is in the low byte and takes the
+    /// step from the high byte (with an XF16-80mm, step 15 gives its 120 mm
+    /// equivalent focal length).
+    StepHighByte,
+}
+
 /// The serial token of a frame begun with no lens on the mount.
 const DETACHED_TOKEN: u64 = u64::MAX;
 
@@ -1028,12 +1067,13 @@ const DETACHED_TOKEN: u64 = u64::MAX;
 pub struct Port(Arc<Mutex<Unit>>);
 
 impl Port {
-    /// Build a lens with body-side timing, answering APERTURE_STATE in the
-    /// layout the body decodes.
+    /// Build a lens with body-side timing, answering APERTURE_STATE and
+    /// ZOOM_STATE in the layouts the body decodes.
     pub fn with_timing(
         spec: Spec,
         timing: Timing,
         aperture_state: ApertureStateLayout,
+        zoom_state: ZoomStateLayout,
         ticks_per_second: u64,
     ) -> Result<Self, String> {
         spec.validate()?;
@@ -1041,6 +1081,7 @@ impl Port {
             spec,
             timing,
             aperture_state,
+            zoom_state,
             ticks_per_second,
             false,
         )?))))
@@ -1056,6 +1097,7 @@ impl Port {
             spec,
             timing,
             unit.aperture_state,
+            unit.zoom_state,
             unit.ticks_per_second,
             unit.discovery,
         )?;
@@ -1168,7 +1210,10 @@ impl Port {
                 steps - 1
             ));
         }
-        unit.state.zoom_step = step;
+        if unit.state.zoom_step != step {
+            unit.state.zoom_step = step;
+            unit.state.zoom_ring_changed = true;
+        }
         Ok(())
     }
     /// The zoom ring's step, 0 at the short end.

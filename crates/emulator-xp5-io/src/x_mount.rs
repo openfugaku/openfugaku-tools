@@ -20,7 +20,7 @@ use fujimod_emulator_devices::parts::pins::Pin;
 use fujimod_emulator_devices::xp5::pins::{Pins, SharedPins};
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_parts_lens::x_mount::{
-    ApertureStateLayout, FixedReply, PinLevels, Port, Spec, Timing,
+    ApertureStateLayout, FixedReply, PinLevels, Port, Spec, Timing, ZoomStateLayout,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -151,6 +151,7 @@ pub fn build_lens(
         spec,
         timing,
         ApertureStateLayout::StopByte,
+        ZoomStateLayout::StepLowByte,
         ticks_per_second,
     )?))
 }
