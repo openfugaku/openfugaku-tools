@@ -2407,3 +2407,76 @@ fn started_comparators_fire_once_at_their_frame_point_and_release_the_curtains()
     assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x3);
     assert!(!first.high());
 }
+
+#[test]
+fn phase_irqs_do_not_imply_raw_delivery() {
+    use fujimod_emulator_imaging::exr2_isp::options::input::{Clock, ClockMode, ClockSource};
+    use fujimod_emulator_imaging::scene::{Frame, FramePixels, SensorFrames};
+    use fujimod_emulator_parts_sensor::sensor::{Options, Sensor};
+
+    for (connected, clocked) in [(false, false), (true, false), (true, true)] {
+        let mut options = input_options();
+        options.clock = Some(Clock {
+            mode: ClockMode::InputEnable,
+            source: ClockSource::Periodic {
+                period_ticks: 10,
+                first_delay_ticks: None,
+            },
+            secondary: true,
+            companion_secondary: true,
+            gate_start_edges: false,
+        });
+        options.sensor_period_ticks = clocked.then_some(10);
+        let mut wiring = input_wiring();
+        if connected {
+            let frame = Frame::new(2, 1, FramePixels::Raw16(vec![0x123, 0x456])).unwrap();
+            wiring.sensor = Some(
+                Sensor::new(
+                    Options {
+                        width: 2,
+                        height: 1,
+                        image_area: [0, 0, 2, 1],
+                        cfa: cfa(),
+                        black: 0,
+                        full_scale: 4095,
+                        reference_white: [256; 3],
+                    },
+                    std::sync::Arc::new(std::sync::Mutex::new(SensorFrames::new(frame))),
+                )
+                .unwrap(),
+            );
+        }
+        let mut input = ImageInput::new(options, wiring).unwrap();
+        let mut host = TestHost::new();
+        host.ram[0x8000..0x8004].fill(0xa5);
+        for (offset, value) in [
+            (4, 1),
+            (0x14, 1),
+            (0x24, 2),
+            (0x354, 0x10300000),
+            (0x358, 0x8000),
+            (0x35c, 1),
+            (0x48, 1),
+            (0x38c, 0x10203),
+        ] {
+            write(&mut input, &mut host, 0xfff10000 + offset, value);
+        }
+        advance(&mut input, &mut host, 10);
+        assert_eq!(host.irqs, [(0, 39), (1, 41), (0, 40)]);
+        host.irqs.clear();
+        advance(&mut input, &mut host, 14);
+        assert_eq!(&host.ram[0x8000..0x8004], &[0xa5; 4]);
+        assert!(host.irqs.is_empty());
+        advance(&mut input, &mut host, 15);
+        let state = input.save();
+        assert_eq!(state[0]["capture_ack"], clocked);
+        assert_eq!(state[0]["capture_irq_sent"], clocked);
+        if clocked {
+            assert_eq!(&host.ram[0x8000..0x8004], &[0x23, 1, 0x56, 4]);
+            assert_eq!(host.irqs, [(0, 36)]);
+        } else {
+            assert_eq!(&host.ram[0x8000..0x8004], &[0xa5; 4]);
+            assert!(host.irqs.is_empty());
+        }
+    }
+}
