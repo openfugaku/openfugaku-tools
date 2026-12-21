@@ -37,6 +37,8 @@ mod frozen;
 mod frozen_tests;
 mod guest_profile;
 #[cfg(test)]
+mod hook_self_removal_tests;
+#[cfg(test)]
 mod hook_tlb_flush_tests;
 pub mod jit;
 pub mod maintenance;
@@ -2145,19 +2147,25 @@ impl Cpu for Core {
 }
 
 unsafe extern "C" fn instruction(_: ffi::Engine, address: u64, size: u32, data: *mut c_void) {
-    let data = unsafe { &*data.cast::<HookData>() };
-    if let Hook::Instruction {
-        callback,
-        data: argument,
-        ..
-    } = data.hook
-    {
-        data.instruction_active.set(true);
-        unsafe {
-            callback(address, size, argument);
-        }
-        data.instruction_active.set(false);
+    // Take what the call needs before making it: a callback that removes its
+    // own hook frees this `HookData`, so it is not read afterwards.
+    let (callback, argument, active) = {
+        let data = unsafe { &*data.cast::<HookData>() };
+        let Hook::Instruction {
+            callback,
+            data: argument,
+            ..
+        } = data.hook
+        else {
+            return;
+        };
+        (callback, argument, data.instruction_active.clone())
+    };
+    active.set(true);
+    unsafe {
+        callback(address, size, argument);
     }
+    active.set(false);
 }
 unsafe extern "C" fn block(_: ffi::Engine, address: u64, size: u32, data: *mut c_void) {
     let context = unsafe { &*data.cast::<HookData>() };
