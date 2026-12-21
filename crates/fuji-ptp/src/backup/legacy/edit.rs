@@ -1,5 +1,5 @@
 //! Offline editing only. No camera transport or restore permission is involved.
-use super::{Difference, Inspector, Layout, SettingsFile, decode};
+use super::{Difference, GFX50R_SUM, Inspector, Layout, SettingsFile, decode};
 use crate::recipe::{Recipe, Setting, Value};
 use std::collections::BTreeSet;
 
@@ -31,6 +31,7 @@ pub struct EditPlan {
     candidate: SettingsFile,
     changes: Vec<Difference>,
     checksum_change: Option<(u16, u16)>,
+    upload_checksum_change: Option<(u32, u32)>,
     consequences: Vec<Consequence>,
 }
 impl std::fmt::Debug for EditPlan {
@@ -38,6 +39,7 @@ impl std::fmt::Debug for EditPlan {
         f.debug_struct("EditPlan")
             .field("changes", &self.changes)
             .field("checksum_change", &self.checksum_change)
+            .field("upload_checksum_change", &self.upload_checksum_change)
             .field("consequences", &self.consequences)
             .finish_non_exhaustive()
     }
@@ -48,6 +50,11 @@ impl EditPlan {
     }
     pub fn checksum_change(&self) -> Option<(u16, u16)> {
         self.checksum_change
+    }
+    /// GFX 50R: the stored sum before, and the sum the candidate is sealed
+    /// with. They differ on an unedited download the camera made itself.
+    pub fn upload_checksum_change(&self) -> Option<(u32, u32)> {
+        self.upload_checksum_change
     }
     pub fn consequences(&self) -> &[Consequence] {
         &self.consequences
@@ -150,8 +157,10 @@ impl Inspector<'_> {
         let mut named = BTreeSet::new();
         for edit in names {
             let anchor = self.anchor(edit.slot)?;
-            if self.layout != Layout::XT3 {
-                return Err("X100F has no documented slot name field".into());
+            match self.layout {
+                Layout::XT3 => {}
+                Layout::X100F => return Err("X100F has no documented slot name field".into()),
+                Layout::GFX50R => return Err("GFX 50R name length limit is unmeasured".into()),
             }
             if !named.insert(edit.slot) {
                 return Err("duplicate slot name edit".into());
@@ -180,9 +189,20 @@ impl Inspector<'_> {
                 bytes[176..178].copy_from_slice(&value.to_le_bytes());
                 (old.stored, value)
             });
+        // The camera's own downloads need not satisfy the GFX 50R sum, so the
+        // source is not held to it; the candidate is sealed from its own bytes.
+        let unsealed = SettingsFile::parse(bytes.clone())?;
+        let upload_checksum_change = Inspector::new(&unsealed)?.upload_checksum().map(|sum| {
+            bytes[GFX50R_SUM].copy_from_slice(&sum.computed.to_le_bytes());
+            (sum.stored, sum.computed)
+        });
         let candidate = SettingsFile::parse(bytes)?;
         let reader = Inspector::new(&candidate)?;
-        if reader.checksum().is_some_and(|c| !c.matches) {
+        if reader.checksum().is_some_and(|c| !c.matches)
+            || reader
+                .upload_checksum()
+                .is_some_and(|c| c.stored != c.computed)
+        {
             return Err("edited checksum verification failed".into());
         }
         let changes = self.diff(&reader)?;
@@ -191,6 +211,7 @@ impl Inspector<'_> {
             candidate,
             changes,
             checksum_change,
+            upload_checksum_change,
             consequences,
         })
     }

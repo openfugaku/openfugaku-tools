@@ -447,7 +447,8 @@ The read-only X-T5 commands use the [published sample layout](crates/fuji-ptp/SE
 The firmware version of that sample is unknown. The checksum command returns a
 failure status on a mismatch. The X-T5 diff compares mapped settings only.
 Use the [legacy inspector](crates/fuji-ptp/SETTINGS.md#x100f-and-x-t3-native-backup-inspection)
-for X100F and X-T3 files. Only the X-T3 has a known checksum rule in this pair.
+for X100F, X-T3 and GFX 50R files. Only the X-T3 has a checksum rule its
+downloads satisfy; the GFX 50R has one for uploads.
 The recipe importer requires a matching X-T3 checksum and reports unmapped values.
 Use [X-E5 dial positions](crates/fuji-ptp/XE5_DIAL.md) for FS1 to FS3.
 These have a separate layout from the seven C banks.
