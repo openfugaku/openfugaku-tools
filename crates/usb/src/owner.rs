@@ -242,11 +242,17 @@ impl DeviceOwner {
         state.watchers.push(sender);
         receiver
     }
+    /// Whether `info` is this owner's camera returning. Without a serial
+    /// number two cameras of one model look the same and either could be the
+    /// one that left, so a serial-less camera is never identified: it gets an
+    /// owner of its own.
     fn identifies(&self, info: &nusb::DeviceInfo) -> bool {
+        let serial = self.descriptor.serial.as_deref().filter(|s| !s.is_empty());
         self.info.is_some()
+            && serial.is_some()
             && self.descriptor.vendor_id == info.vendor_id()
             && self.descriptor.product_id == info.product_id()
-            && self.descriptor.serial.as_deref() == info.serial_number()
+            && serial == info.serial_number()
     }
     pub fn set_present(&self, present: bool) {
         let mut state = self.state.lock().unwrap();
