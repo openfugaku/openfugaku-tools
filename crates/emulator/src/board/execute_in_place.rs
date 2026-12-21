@@ -50,40 +50,59 @@ impl Board {
                     Ok(())
                 })?;
             }
-            let mut maps = Vec::new();
-            for &(owner, base, bytes, window) in &self.mmio {
-                if physical < window || physical + PAGE > window + bytes as u64 {
-                    continue;
-                }
-                let virtual_page = base + (physical - window);
-                let cpu = &self.cpus[owner];
-                cpu.unmap(virtual_page, PAGE as usize)
-                    .map_err(|e| format!("Unmap execute-in-place page {virtual_page:#x}: {e}"))?;
-                // SAFETY: the copy lives in `xip` until every map of it is
-                // removed (`return_page`) or the board drops its processors.
-                unsafe {
-                    cpu.map_backing(
-                        virtual_page,
-                        PAGE as usize,
-                        5,
-                        std::ptr::NonNull::new(data.as_mut_ptr()).unwrap(),
-                    )
-                }
-                .map_err(|e| format!("Map execute-in-place page {virtual_page:#x}: {e}"))?;
-                maps.push((owner, virtual_page));
-            }
+            let copy = std::ptr::NonNull::new(data.as_mut_ptr()).unwrap();
+            // The copy enters `xip` before any processor maps it, and each map
+            // is recorded as it is made, so a failure part way through can
+            // return the maps already made instead of freeing a mapped copy.
             self.xip.borrow_mut().insert(
                 physical,
                 XipPage {
                     data,
                     device,
                     epoch,
-                    maps,
+                    maps: Vec::new(),
                 },
             );
+            if let Err(error) = self.map_copy(physical, copy) {
+                return Err(match self.return_page(physical) {
+                    Ok(()) => error,
+                    Err(returned) => format!("{error}; {returned}"),
+                });
+            }
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Map the copy at `copy` read-execute on every processor that maps
+    /// `physical` as device MMIO, recording each map in `xip`.
+    fn map_copy(&self, physical: u64, copy: std::ptr::NonNull<u8>) -> Result<(), String> {
+        for &(owner, base, bytes, window) in &self.mmio {
+            if physical < window || physical + PAGE > window + bytes as u64 {
+                continue;
+            }
+            let virtual_page = base + (physical - window);
+            let cpu = &self.cpus[owner];
+            cpu.unmap(virtual_page, PAGE as usize)
+                .map_err(|e| format!("Unmap execute-in-place page {virtual_page:#x}: {e}"))?;
+            // SAFETY: the copy lives in `xip` until every map of it is
+            // removed (`return_page`) or the board drops its processors.
+            if let Err(e) = unsafe { cpu.map_backing(virtual_page, PAGE as usize, 5, copy) } {
+                let error = format!("Map execute-in-place page {virtual_page:#x}: {e}");
+                // The page is unmapped here: give it back to its device.
+                return Err(match self.map_device(owner, virtual_page, physical) {
+                    Ok(()) => error,
+                    Err(returned) => format!("{error}; {returned}"),
+                });
+            }
+            self.xip
+                .borrow_mut()
+                .get_mut(&physical)
+                .expect("the copy is in xip while it is mapped")
+                .maps
+                .push((owner, virtual_page));
+        }
+        Ok(())
     }
 
     /// Return every page whose device moved its epoch to the device.
@@ -117,39 +136,53 @@ impl Board {
         Ok(())
     }
 
+    /// Return the page's maps to its device, then free the copy. A map that
+    /// cannot be returned keeps the page, with that map and the ones after
+    /// it, in `xip`: the copy is freed only once no processor maps it.
     fn return_page(&self, physical: u64) -> Result<(), String> {
-        let Some(page) = self.xip.borrow_mut().remove(&physical) else {
+        let Some(mut page) = self.xip.borrow_mut().remove(&physical) else {
             return Ok(());
         };
-        for &(core, virtual_page) in &page.maps {
-            let cpu = &self.cpus[core];
-            cpu.unmap(virtual_page, PAGE as usize)
-                .map_err(|e| format!("Unmap execute-in-place page {virtual_page:#x}: {e}"))?;
-            let mut bindings = self.xip_bindings.borrow_mut();
-            let binding = bindings.entry((core, virtual_page)).or_insert_with(|| {
-                let state = self.state.borrow();
-                Box::new(Binding {
-                    state: self.state.clone(),
-                    callback_service_time: state.callback_service_time.clone(),
-                    cpus: std::rc::Rc::downgrade(&self.cpus),
-                    mmio_callback_counts: self.mmio_callback_counts.clone(),
-                    core,
-                    base: physical,
-                    published_reads: Vec::new(),
-                    shared_mmio: None,
-                    published_hits: std::cell::Cell::new(0),
-                    stores_clear_reservations_only: std::cell::Cell::new(false),
-                })
-            });
-            let data = (&**binding as *const Binding).cast_mut().cast();
-            // SAFETY: the binding lives in `xip_bindings` as long as the board.
-            unsafe { cpu.map_mmio(virtual_page, PAGE as usize, Mmio { read, write, data }) }
-                .map_err(|e| {
-                    format!("Return execute-in-place page {virtual_page:#x} to its device: {e}")
-                })?;
+        for index in 0..page.maps.len() {
+            let (core, virtual_page) = page.maps[index];
+            let result = self.cpus[core]
+                .unmap(virtual_page, PAGE as usize)
+                .map_err(|e| format!("Unmap execute-in-place page {virtual_page:#x}: {e}"))
+                .and_then(|()| self.map_device(core, virtual_page, physical));
+            if let Err(error) = result {
+                page.maps.drain(..index);
+                self.xip.borrow_mut().insert(physical, page);
+                return Err(error);
+            }
         }
         drop(page.data);
         Ok(())
+    }
+
+    /// Map `core`'s `virtual_page` back to the device behind `physical`.
+    fn map_device(&self, core: usize, virtual_page: u64, physical: u64) -> Result<(), String> {
+        let mut bindings = self.xip_bindings.borrow_mut();
+        let binding = bindings.entry((core, virtual_page)).or_insert_with(|| {
+            let state = self.state.borrow();
+            Box::new(Binding {
+                state: self.state.clone(),
+                callback_service_time: state.callback_service_time.clone(),
+                cpus: std::rc::Rc::downgrade(&self.cpus),
+                mmio_callback_counts: self.mmio_callback_counts.clone(),
+                core,
+                base: physical,
+                published_reads: Vec::new(),
+                shared_mmio: None,
+                published_hits: std::cell::Cell::new(0),
+                stores_clear_reservations_only: std::cell::Cell::new(false),
+            })
+        });
+        let data = (&**binding as *const Binding).cast_mut().cast();
+        // SAFETY: the binding lives in `xip_bindings` as long as the board.
+        unsafe { self.cpus[core].map_mmio(virtual_page, PAGE as usize, Mmio { read, write, data }) }
+            .map_err(|e| {
+                format!("Return execute-in-place page {virtual_page:#x} to its device: {e}")
+            })
     }
 
     /// The physical address `core` maps as device MMIO at `virtual_page`.

@@ -60,19 +60,30 @@ struct Fixture {
     reads: Arc<AtomicU64>,
 }
 
-fn fixture(executable: bool) -> Fixture {
+fn core(memory: &fujimod_emulator_cpu_unicorn::memory::Memory) -> Box<dyn Cpu> {
     let library = Library::linked().unwrap();
     let raw = library.open(Model::CortexR5F, 4 << 20).unwrap();
-    let cpu: Box<dyn Cpu> = Box::new(
+    Box::new(
         fujimod_emulator_cpu_unicorn::rprofile::core::Core::new(
             raw,
             fujimod_emulator_cpu_unicorn::rprofile::core::Options::default(),
             fujimod_emulator_cpu_unicorn::rprofile::core::Wiring {
-                memory: Default::default(),
+                memory: memory.clone(),
             },
         )
         .unwrap(),
-    );
+    )
+}
+
+fn fixture(executable: bool) -> Fixture {
+    fixture_on(executable, 1)
+}
+
+/// `cores` processors that each map the flash window; only the first runs.
+fn fixture_on(executable: bool, cores: usize) -> Fixture {
+    let memory = fujimod_emulator_cpu_unicorn::memory::Memory::default();
+    let cpus: Vec<Box<dyn Cpu>> = (0..cores).map(|_| core(&memory)).collect();
+    let cpu = &cpus[0];
     cpu.map_zeroed(0x10000, 0x1000, 7).unwrap();
     // blx r5; b .
     cpu.write_memory(
@@ -98,16 +109,19 @@ fn fixture(executable: bool) -> Fixture {
         }),
     )
     .unwrap();
+    let released = (0..cores).map(|core| core == 0).collect();
     let mut board = Board::new(
-        vec![cpu],
+        cpus,
         bus,
         Ratio::new(1, 1).unwrap(),
         None,
-        vec![true],
+        released,
         memory::Memory::default(),
     )
     .unwrap();
-    board.map_mmio(0, FLASH, 0x1000, FLASH).unwrap();
+    for core in 0..cores {
+        board.map_mmio(core, FLASH, 0x1000, FLASH).unwrap();
+    }
     board.set_execution_policy(ExecutionPolicy::Exact).unwrap();
     Fixture {
         board,
@@ -177,4 +191,50 @@ fn a_slice_resumed_in_place_keeps_its_instruction_budget() {
     assert_eq!(get(cpu, arm::CORE[7]), 10);
     assert_eq!(get(cpu, arm::CORE[6]), 1);
     assert_eq!(get(cpu, Register::Pc), 0x10030);
+}
+
+#[test]
+fn a_page_that_fails_to_map_on_a_later_core_returns_to_its_device_everywhere() {
+    let mut f = fixture_on(true, 2);
+    // The second core refuses the page change: its window is already gone.
+    f.board.cpu(1).unwrap().unmap(FLASH, 0x1000).unwrap();
+    let error = call(&mut f.board).unwrap_err();
+    assert!(error.contains("Unmap execute-in-place page"), "{error}");
+    assert!(f.board.xip.borrow().is_empty());
+    // The first core maps the device again, not the freed copy: host
+    // inspection reaches RAM-backed pages only.
+    let mut word = [0; 4];
+    let error = f
+        .board
+        .cpu(0)
+        .unwrap()
+        .read_memory(FLASH, &mut word)
+        .unwrap_err();
+    assert!(error.contains("MMIO"), "{error}");
+}
+
+#[test]
+fn a_page_that_fails_to_return_keeps_its_copy_for_the_cores_still_mapping_it() {
+    let mut f = fixture_on(true, 2);
+    call(&mut f.board).unwrap();
+    // The first core loses its copy behind the board's back, so returning the
+    // page fails there while the second core still maps the copy.
+    f.board.cpu(0).unwrap().unmap(FLASH, 0x1000).unwrap();
+    f.epoch.fetch_add(1, Ordering::SeqCst);
+    let error = call(&mut f.board).unwrap_err();
+    assert!(error.contains("Unmap execute-in-place page"), "{error}");
+    let maps = f
+        .board
+        .xip
+        .borrow()
+        .get(&FLASH)
+        .map(|page| page.maps.clone());
+    assert_eq!(maps, Some(vec![(0, FLASH), (1, FLASH)]));
+    let mut word = [0; 4];
+    f.board
+        .cpu(1)
+        .unwrap()
+        .read_memory(FLASH, &mut word)
+        .unwrap();
+    assert_eq!(u32::from_le_bytes(word), ADD_ONE);
 }
