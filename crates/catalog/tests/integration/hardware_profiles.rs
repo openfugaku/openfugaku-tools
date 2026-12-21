@@ -100,13 +100,13 @@ fn exr2_x_e2_boards_answer_the_phase_detection_extractor() {
 }
 
 #[test]
-fn exr2_x_e2_boards_own_the_wireless_sdio_host() {
+fn exr2_wifi_boards_own_the_wireless_sdio_host() {
     // WIRELESS COMMUNICATION and MOUNT ADAPTOR SETTING start the radio: stock
     // writes 0x2001 to the wireless SD host's clock word 0xfff5102c (X-E2S
-    // 1.11 PC 0x1d95bdc). X-E2S 1.11 and X-E2 4.11 carry the same
-    // 0x215c0-byte MT5931 image as the X70 and X100T (overlay4b 0x1ed041c), so
-    // each board declares their SDIO host and module with the X100T's
-    // capability reply.
+    // 1.11 PC 0x1d95bdc, X-T10 1.31 PC 0x1d75bd8). X-E2S 1.11 and X-E2 4.11
+    // (overlay4b 0x1ed041c) and X-T10 1.31 (overlay4b 0x1ed06b4) carry the same
+    // 0x215c0-byte MT5931 image as the X70 and X100T, so each board declares
+    // their SDIO host and module with the X100T's capability reply.
     let x100t = body_value("x100t");
     let x100t_module = x100t["hardware"]["board"]["construction"]["nodes"]
         .as_array()
@@ -115,7 +115,7 @@ fn exr2_x_e2_boards_own_the_wireless_sdio_host() {
         .find(|n| n["model"]["module"]["protocol"] == "mt5931")
         .unwrap()["model"]["module"]["mt5931"]
         .clone();
-    for id in ["xe2", "xe2s"] {
+    for id in ["xe2", "xe2s", "xt10"] {
         let value = body_value(id);
         let board = &value["hardware"]["board"];
         let nodes = board["construction"]["nodes"].as_array().unwrap();

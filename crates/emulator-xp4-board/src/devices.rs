@@ -1232,11 +1232,17 @@ impl Devices {
                 model = model.accept_packed10();
             }
             // The output processes the frames the imaging receiver delivers, in any readout.
+            // It takes its run bit at each of their starts.
             if let Some(sensor) = &self.sensor {
-                let sensor = sensor.clone();
-                model = model.with_frame_source(std::sync::Arc::new(move |after| {
-                    sensor.next_delivered_frame_end(after)
-                }));
+                let ends = sensor.clone();
+                let starts = sensor.clone();
+                model = model
+                    .with_frame_source(std::sync::Arc::new(move |after| {
+                        ends.next_delivered_frame_end(after)
+                    }))
+                    .with_frame_start(std::sync::Arc::new(move |at| {
+                        starts.delivered_frame_start(at)
+                    }));
             }
             let id = self.models.len();
             self.models.push(Some(Box::new(model)));

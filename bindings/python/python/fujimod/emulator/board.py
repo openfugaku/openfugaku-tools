@@ -1268,6 +1268,15 @@ class Session:
             path = path / "part.json"
         self._native_board().attach_lens(path.read_text())
 
+    def lens_zoom_step(self) -> int:
+        """Return the mounted lens's zoom step, 0 at the short end."""
+        return self._native_board().lens_zoom_step()
+
+    def set_lens_zoom_step(self, step: int) -> None:
+        """Turn the mounted lens's zoom ring to `step` of its zoom table, 0 at the
+        short end, while the body runs. A prime has only step 0."""
+        self._native_board().set_lens_zoom_step(step)
+
     def controls_connected(self) -> bool:
         """Return whether physical-control inputs are configured."""
         return self._native_board().controls_connected()

@@ -74,6 +74,7 @@ const GEOMETRY: Geometry = Geometry {
 const TIMING: Timing = Timing {
     fill_cycles: 50,
     write_back_cycles: 20,
+    preload_fills: 0,
 };
 const CACHE_BYTES: u64 = 16 << 10;
 
@@ -265,4 +266,138 @@ fn snapshots_keep_dirty_ways_and_owed_entries() {
             .unwrap();
     }
     assert_eq!(counts(&restored), (4, 4, 1));
+}
+
+const PRELOADING: Timing = Timing {
+    fill_cycles: 50,
+    write_back_cycles: 0,
+    preload_fills: 2,
+};
+
+fn preloading() -> Cache {
+    let lines = std::sync::Arc::new(Lines::new(GEOMETRY).unwrap());
+    Cache::new(0, lines, Vec::new(), Some(PRELOADING)).unwrap()
+}
+
+/// A row kernel's walk: at each line, preload `ahead` lines on, then read the
+/// line's words with `cycles` entries of work per line. Returns the stall the
+/// walk paid, in entries.
+fn streamed(cache: &mut Cache, lines: u64, ahead: u64, cycles: u64) -> u64 {
+    let mut now = 0;
+    for line in 0..lines {
+        cache.observe_time(now);
+        if ahead != 0 {
+            let target = (line + ahead) * 32;
+            assert_eq!(
+                cache.preload(Policy::WriteBackAllocate, target).unwrap(),
+                None
+            );
+        }
+        for word in 0..8 {
+            if cache.needs_time() {
+                cache.observe_time(now);
+            }
+            let address = line * 32 + word * 4;
+            cache
+                .access(false, Policy::WriteBackAllocate, address, 4, || Ok(0))
+                .unwrap();
+        }
+        // The owed stall is time that passed.
+        now += cycles + cache.take_pending(u64::MAX);
+    }
+    now - lines * cycles
+}
+
+#[test]
+fn preloads_hide_a_stream_the_port_keeps_up_with() {
+    // 64 entries of work a line and 50 a fill: four lines ahead hides every
+    // fill but the first four. Those miss, each queued behind the preload
+    // issued just before it, so each waits for two fills.
+    let mut cache = preloading();
+    let stall = streamed(&mut cache, 256, 4, 64);
+    let profile = cache.profile();
+    assert_eq!(profile.fills, 260);
+    assert_eq!(profile.preloads, 256);
+    assert_eq!(stall, 4 * 100);
+    // Without preloads every line stalls for its fill.
+    let mut cache = preloading();
+    assert_eq!(streamed(&mut cache, 256, 0, 64), 256 * 50);
+}
+
+#[test]
+fn preloads_cannot_beat_memory_bandwidth() {
+    // 10 entries of work a line against 50 a fill: the port, not the
+    // preloads, sets the walk's speed, at one line per fill.
+    let mut cache = preloading();
+    let stall = streamed(&mut cache, 256, 4, 10);
+    let floor = 256 * (50 - 10);
+    assert!(stall >= floor && stall <= floor + 4 * 50, "{stall}");
+}
+
+#[test]
+fn preloads_with_every_linefill_busy_wait_for_the_oldest() {
+    let mut cache = preloading();
+    cache.observe_time(0);
+    for line in 0..3 {
+        cache.preload(Policy::WriteBackAllocate, line * 32).unwrap();
+    }
+    // Two in flight complete at 50 and 100; the third waits until 50.
+    assert_eq!(cache.pending(), 50);
+    assert_eq!(cache.profile().preloads, 3);
+}
+
+#[test]
+fn a_demand_miss_queues_behind_preloads_and_a_hit_waits_for_its_fill() {
+    let mut cache = preloading();
+    cache.observe_time(0);
+    cache.preload(Policy::WriteBackAllocate, 0).unwrap();
+    cache.preload(Policy::WriteBackAllocate, 32).unwrap();
+    // At 10 a miss on a third line waits for both preloads, then its own fill.
+    cache.observe_time(10);
+    cache
+        .access(false, Policy::WriteBackAllocate, 64, 4, || Ok(0))
+        .unwrap();
+    assert_eq!(cache.take_pending(u64::MAX), 150 - 10);
+    // The second preloaded line arrived at 100: no wait at 150.
+    cache.observe_time(150);
+    cache
+        .access(false, Policy::WriteBackAllocate, 32, 4, || Ok(0))
+        .unwrap();
+    assert_eq!(cache.pending(), 0);
+    assert_eq!(cache.profile().fills, 3);
+}
+
+#[test]
+fn preloads_of_held_or_uncached_lines_and_untimed_preloads_do_nothing() {
+    let mut cache = preloading();
+    cache.observe_time(0);
+    cache.preload(Policy::NonCacheable, 0).unwrap();
+    walk(&mut cache, false, 0, 32);
+    cache.observe_time(100);
+    cache.preload(Policy::WriteBackAllocate, 0).unwrap();
+    assert_eq!((cache.profile().fills, cache.profile().preloads), (1, 0));
+    let mut cache = timed(Vec::new());
+    assert!(!cache.preloads());
+    cache.preload(Policy::WriteBackAllocate, 0).unwrap();
+    assert_eq!(cache.profile().fills, 0);
+}
+
+#[test]
+fn fills_in_flight_carry_into_the_next_run_and_snapshots() {
+    let mut cache = preloading();
+    cache.observe_time(1000);
+    cache.preload(Policy::WriteBackAllocate, 0).unwrap();
+    // The run ends 20 entries later; 30 of the fill are left.
+    cache.end_run(1020);
+    assert!(cache.needs_time());
+    let saved = cache.save();
+    let mut restored = preloading();
+    restored.restore(&saved).unwrap();
+    for cache in [&mut cache, &mut restored] {
+        cache.observe_time(0);
+        cache
+            .access(false, Policy::WriteBackAllocate, 0, 4, || Ok(0))
+            .unwrap();
+        assert_eq!(cache.pending(), 30);
+    }
 }

@@ -18,6 +18,7 @@ pub mod output;
 pub mod patch;
 #[cfg(feature = "xp5-loader")]
 mod png_writer;
+pub mod post_mortem;
 use fujimod_emulator_board_graph as graph;
 mod exr2;
 mod exr2_rom_handoff;

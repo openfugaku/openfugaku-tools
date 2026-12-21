@@ -57,10 +57,11 @@ Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction
 --status-every N (guest time), --output DIR, --screenshot PNG, --trace FILE [--trace-limit N],\n\
 --load-snapshot FILE, --save-snapshot FILE, --save-nor FILE (XP4), --save-card FILE, --quantum N,\n\
 --mod MANIFEST...,\n\
---patch FILE, --stub NAME@ADDR=VALUE..., --discovery, --cpu-backend unicorn|dynarmic, and for XP5\n\
+--patch FILE, --stub NAME@ADDR=VALUE..., --discovery, --cpu-backend unicorn|dynarmic,\n\
+--dump ADDR:LEN[;...], --hash ADDR:LEN[;...] (XP5 and application runs; dumps go to --output DIR\n\
+or the current directory), and for XP5\n\
 --manifest FILE, --watch-pcs ADDR[,ADDR...], --watch-writes ADDR:LEN[,...] (physical),\n\
---watch-reads ADDR:LEN[,...] (processor; one processor runs at a time),\n\
---dump ADDR:LEN[;...], --hash ADDR:LEN[;...].\n\
+--watch-reads ADDR:LEN[,...] (processor; one processor runs at a time).\n\
 --gui opens the desktop window connected to the session; it applies --patch, timed from the\n\
 window's start. A --gui run logs everything it prints to a session log (~/Library/Logs/FujiMod on\n\
 macOS), and the window's Restart button runs the same command again in its place.\n\
@@ -1283,8 +1284,6 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             ("watch_pcs", run.watch_pcs.is_some()),
             ("watch_writes", run.watch_writes.is_some()),
             ("watch_reads", run.watch_reads.is_some()),
-            ("dump", run.dump.is_some()),
-            ("hash", run.hash.is_some()),
         ],
     )?;
     options
@@ -1308,6 +1307,10 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     let instructions = run.instruction_limit;
     let duration = Boot::duration(run.seconds, "seconds")?;
     let output = options.path(&run.output);
+    // Validate both observation specs before a long run rather than at its end.
+    let dumps = boot::post_mortem::parse_dumps(run.dump.as_deref().unwrap_or_default())?;
+    let hashes =
+        boot::post_mortem::parse_ranges("--hash", run.hash.as_deref().unwrap_or_default())?;
     let screenshot = options.path(&run.screenshot);
     let status = Boot::duration(run.status_every, "status_every")?;
     let save_snapshot = options.path(&run.save_snapshot);
@@ -1499,6 +1502,12 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
         && let Some(trace) = trace
     {
         output.write(trace)?;
+    }
+    if !dumps.is_empty() || !hashes.is_empty() {
+        let directory = output.clone().unwrap_or_else(|| PathBuf::from("."));
+        std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        let boot::application::Board::Shared(session) = &started.board;
+        boot::post_mortem::report(&session.board, &directory, &dumps, &hashes, "application");
     }
     let boot::application::Board::Shared(session) = &started.board;
     session.board.check_discovery_callee_stubs()?;
@@ -1845,10 +1854,16 @@ mod tests {
                 "--mod",
                 "b",
                 "--discovery",
+                "--dump",
+                "0x1000:16;0x2000:32",
+                "--hash",
+                "0x1000:16",
             ]))
             .unwrap(),
         );
         assert_eq!(boot.run.output.as_deref(), Some("out"));
+        assert_eq!(boot.run.dump.as_deref(), Some("0x1000:16;0x2000:32"));
+        assert_eq!(boot.run.hash.as_deref(), Some("0x1000:16"));
         assert_eq!(boot.run.seconds, Some(2.5));
         assert_eq!(boot.run.wall_seconds, Some(12.5));
         assert_eq!(

@@ -1513,10 +1513,12 @@ fn exr2_x_trans_bodies_declare_the_avc_codec() {
 }
 
 #[test]
-fn xe2_declares_the_xe2s_x_mount_lens() {
-    let xe2 = prepare("xe2-411", &[]).unwrap();
+fn exr2_interchangeable_lens_bodies_declare_the_xe2s_x_mount_lens() {
     let xe2s = prepare("xe2s-111", &[]).unwrap();
-    assert_eq!(model(&xe2, "lens"), model(&xe2s, "lens"));
+    for firmware in ["xe2-411", "xt10-131"] {
+        let body = prepare(firmware, &[]).unwrap();
+        assert_eq!(model(&body, "lens"), model(&xe2s, "lens"), "{firmware}");
+    }
 }
 
 #[test]
@@ -1762,6 +1764,18 @@ fn xe2s_still_raw_transfer_lasts_its_readout() {
     // completed 13 ms after it. Stock enables the RAW interrupt about 10.8 ms
     // after that edge, so a shorter transfer completes unseen.
     let prepared = prepared(ResolvedConfiguration::bundled("xe2s-111").unwrap()).unwrap();
+    assert_eq!(
+        model(&prepared, "peripheral_13_image_input")["options"]["raw_dma_ticks"],
+        153_600
+    );
+}
+
+#[test]
+fn xe2_still_raw_transfer_lasts_the_xe2s_readout() {
+    // The X-E2 shares the X-E2S sensor and 151.5 ms still frame. A shorter
+    // RAW transfer lands before stock enables its interrupt and the still
+    // never completes.
+    let prepared = prepared(ResolvedConfiguration::bundled("xe2-411").unwrap()).unwrap();
     assert_eq!(
         model(&prepared, "peripheral_13_image_input")["options"]["raw_dma_ticks"],
         153_600

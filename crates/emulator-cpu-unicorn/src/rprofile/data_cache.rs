@@ -27,8 +27,15 @@
 //! per instruction and nothing for memory, so code whose data misses the cache
 //! otherwise looks as fast as code whose data fits it. Only the addresses of
 //! accesses decide the cost, never the code that makes them.
+//!
+//! A timed cache also models the processor's preload (PLD) linefills and the
+//! one memory port its fills share. A preload starts a fill without stalling;
+//! a later access to the line waits only for what is left of it. Fills leave
+//! through the port one at a time, so preloads cannot hide more misses than
+//! memory bandwidth allows, and a demand miss queues behind the preloads ahead
+//! of it. Time is the processor's virtual time in instruction entries.
 use fujimod_emulator_cpu::armv7r::{Region, matching_region};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -94,6 +101,11 @@ pub struct Options {
 pub struct Timing {
     pub fill_cycles: u32,
     pub write_back_cycles: u32,
+    /// Preload linefills the processor keeps in flight at once. A preload
+    /// that finds them all busy waits for the oldest. Zero: preloads do
+    /// nothing, as when the processor treats PLD as a no-op.
+    #[serde(default)]
+    pub preload_fills: u32,
 }
 impl Options {
     pub fn geometry(&self) -> Geometry {
@@ -293,6 +305,7 @@ struct Profile {
     accesses: u64,
     fills: u64,
     write_backs: u64,
+    preloads: u64,
     stall: u64,
     /// Fills and write-backs by granule.
     granules: BTreeMap<u32, (u64, u64)>,
@@ -310,6 +323,16 @@ pub(crate) struct Cache {
     timing: Option<Timing>,
     /// Entries of fills and write-backs not yet charged to execution.
     pending: u64,
+    /// When the line in each way is usable: a preload may still be filling
+    /// it. Times count from the start of the current run.
+    ready: Vec<u64>,
+    /// When the memory port finishes the fills already sent to it.
+    port: u64,
+    /// The latest processor time execution reported; no fill is in flight
+    /// once it reaches `port`.
+    seen: u64,
+    /// Completion times of the preloads in flight, oldest first.
+    preloading: VecDeque<u64>,
     profile: Profile,
 }
 impl Cache {
@@ -338,11 +361,19 @@ impl Cache {
             next: vec![0; geometry.sets as usize],
             timing,
             pending: 0,
+            ready: vec![0; (geometry.sets * geometry.ways) as usize],
+            port: 0,
+            seen: 0,
+            preloading: VecDeque::new(),
             profile: Profile::default(),
         })
     }
     pub fn timed(&self) -> bool {
         self.timing.is_some()
+    }
+    /// Whether preload instructions fill lines.
+    pub fn preloads(&self) -> bool {
+        self.timing.is_some_and(|t| t.preload_fills != 0)
     }
     /// Whether the model follows accesses to `physical`.
     pub fn follows(&self, physical: u64) -> bool {
@@ -372,19 +403,17 @@ impl Cache {
         self.pending -= taken;
         taken
     }
-    fn charge(&mut self, line: u32, write_back: bool) {
-        let Some(timing) = self.timing else {
+    /// Count a fill or write-back of `line` and charge `stall` entries for it.
+    fn charge(&mut self, line: u32, write_back: bool, stall: u64) {
+        if self.timing.is_none() {
             return;
-        };
-        let cycles = if write_back {
+        }
+        if write_back {
             self.profile.write_backs += 1;
-            timing.write_back_cycles
         } else {
             self.profile.fills += 1;
-            timing.fill_cycles
-        };
-        self.pending += u64::from(cycles);
-        self.profile.stall += u64::from(cycles);
+        }
+        self.stall(stall);
         let granule = (self.line_address(line as u64) >> GRANULE_SHIFT) as u32;
         let counts = self.profile.granules.entry(granule).or_default();
         if write_back {
@@ -393,12 +422,50 @@ impl Cache {
             counts.0 += 1;
         }
     }
+    fn stall(&mut self, entries: u64) {
+        self.pending += entries;
+        self.profile.stall += entries;
+    }
+    fn write_back_cycles(&self) -> u64 {
+        self.timing.map_or(0, |t| u64::from(t.write_back_cycles))
+    }
+    /// Whether a fill may still be in flight, so the next access needs the
+    /// processor's current time from [`Cache::observe_time`].
+    pub fn needs_time(&self) -> bool {
+        self.port > self.seen
+    }
+    /// The processor's current virtual time in this run, before the entries
+    /// it still owes this cache.
+    pub fn observe_time(&mut self, now: u64) {
+        self.seen = self.seen.max(now + self.pending);
+    }
+    /// A run ended after `elapsed` entries: later runs count time from zero,
+    /// so fills still in flight keep only what is left of them.
+    pub fn end_run(&mut self, elapsed: u64) {
+        let left = |time: u64| time.saturating_sub(elapsed);
+        self.port = left(self.port);
+        for ready in &mut self.ready {
+            *ready = left(*ready);
+        }
+        self.preloading.retain_mut(|time| {
+            *time = left(*time);
+            *time != 0
+        });
+        self.seen = 0;
+    }
+    /// Send a fill to the memory port at `now`; returns when it completes.
+    fn send_fill(&mut self, now: u64) -> u64 {
+        let fill = self.timing.map_or(0, |t| u64::from(t.fill_cycles));
+        self.port = self.port.max(now) + fill;
+        self.port
+    }
     pub fn profile(&self) -> fujimod_emulator_cpu::DataCacheProfile {
         let p = &self.profile;
         fujimod_emulator_cpu::DataCacheProfile {
             accesses: p.accesses,
             fills: p.fills,
             write_backs: p.write_backs,
+            preloads: p.preloads,
             stall_entries: p.stall,
             granule_bytes: 1 << GRANULE_SHIFT,
             granules: p
@@ -521,7 +588,8 @@ impl Cache {
         });
         written
     }
-    fn fill(&mut self, line: u32) -> Result<usize, Hazard> {
+    /// Allocate `line`, writing back its victim, without charging the fill.
+    fn allocate(&mut self, line: u32) -> Result<usize, Hazard> {
         if let Some(hazard) = self.memory_access(line) {
             return Err(hazard);
         }
@@ -529,16 +597,58 @@ impl Cache {
         let slot = self.slots(set).start + self.next[set] as usize;
         self.next[set] = ((self.next[set] as u32 + 1) % self.geometry().ways) as u8;
         if let Some(victim) = self.evict(slot) {
-            self.charge(victim, true);
+            let cycles = self.write_back_cycles();
+            self.charge(victim, true, cycles);
         }
         self.ways[slot] = line;
-        self.charge(line, false);
         if self.shared(line) {
             let mine = self.mine();
             self.lines
                 .update(line, |l| l.set_held(l.held() | mine, l.stale() & !mine));
         }
         Ok(slot)
+    }
+    /// A demand fill at `now`: the access waits for the port to finish the
+    /// fills ahead of it, then for its own line. Returns the slot and the
+    /// time the access completes.
+    fn fill(&mut self, line: u32, now: u64) -> Result<(usize, u64), Hazard> {
+        let slot = self.allocate(line)?;
+        let done = self.send_fill(now);
+        self.ready[slot] = done;
+        self.charge(line, false, done - now);
+        Ok((slot, done))
+    }
+    /// A preload (PLD) of the line holding `physical` at `now`, the current
+    /// time from [`Cache::observe_time`]. It allocates the line through the
+    /// memory port without waiting for it; it waits only when every preload
+    /// linefill is busy. Preloads of uncached memory or of a held line do
+    /// nothing.
+    pub fn preload(&mut self, policy: Policy, physical: u64) -> Result<Option<Hazard>, String> {
+        let Some(timing) = self.timing.filter(|t| t.preload_fills != 0) else {
+            return Ok(None);
+        };
+        let line = (physical >> self.geometry().shift()) as u32;
+        if policy == Policy::NonCacheable || self.find(line).is_some() {
+            return Ok(None);
+        }
+        let mut now = self.seen;
+        self.preloading.retain(|&done| done > now);
+        if self.preloading.len() >= timing.preload_fills as usize {
+            let oldest = self.preloading.pop_front().unwrap();
+            self.stall(oldest - now);
+            now = oldest;
+        }
+        let slot = match self.allocate(line) {
+            Ok(slot) => slot,
+            Err(hazard) => return Ok(Some(hazard)),
+        };
+        let done = self.send_fill(now);
+        self.ready[slot] = done;
+        self.preloading.push_back(done);
+        self.profile.preloads += 1;
+        self.charge(line, false, 0);
+        self.seen = now;
+        Ok(None)
     }
     /// A processor load or store through `policy`. `pc` is read only when a
     /// store makes a line dirty.
@@ -553,8 +663,18 @@ impl Cache {
         if policy != Policy::NonCacheable {
             self.profile.accesses += 1;
         }
+        // Without a fill in flight, waits need no clock: a demand fill then
+        // starts at once and the access stalls for it alone.
+        let mut now = self.seen;
         for line in self.lines_of(physical, bytes) {
             let hit = self.find(line);
+            if let Some(slot) = hit
+                && self.ready[slot] > now
+            {
+                let wait = self.ready[slot] - now;
+                self.stall(wait);
+                now += wait;
+            }
             let shared = self.shared(line);
             if shared && hit.is_some() && self.lines.get(line).stale() & self.mine() != 0 {
                 return Ok(Some(Hazard::Stale { line: line as u64 }));
@@ -571,16 +691,18 @@ impl Cache {
                 }
                 (Policy::WriteThrough, true, Some(_)) => self.memory_written(line),
                 (_, false, Some(_)) => {}
-                (_, false, None) => {
-                    if let Err(hazard) = self.fill(line) {
-                        return Ok(Some(hazard));
-                    }
-                }
+                (_, false, None) => match self.fill(line, now) {
+                    Ok((_, done)) => now = done,
+                    Err(hazard) => return Ok(Some(hazard)),
+                },
                 (Policy::WriteBackAllocate | Policy::WriteBack, true, hit) => {
                     let slot = match hit {
                         Some(slot) => slot,
-                        None => match self.fill(line) {
-                            Ok(slot) => slot,
+                        None => match self.fill(line, now) {
+                            Ok((slot, done)) => {
+                                now = done;
+                                slot
+                            }
                             Err(hazard) => return Ok(Some(hazard)),
                         },
                     };
@@ -596,6 +718,7 @@ impl Cache {
                 }
             }
         }
+        self.seen = now;
         Ok(None)
     }
     /// Maintenance of the line holding `physical`, if this cache holds it.
@@ -620,14 +743,17 @@ impl Cache {
             None
         };
         if let Some(line) = written {
-            self.charge(line, true);
+            let cycles = self.write_back_cycles();
+            self.charge(line, true, cycles);
         }
     }
     /// Discard every line, dirty ones unwritten.
     pub fn invalidate_all(&mut self) {
         for slot in 0..self.ways.len() {
             self.evict(slot);
+            self.ready[slot] = 0;
         }
+        self.preloading.clear();
     }
     /// The held lines by slot, with the dirty PC (or none) and staleness,
     /// and each set's next victim.
@@ -652,12 +778,20 @@ impl Cache {
             next: self.next.clone(),
             dirty: self.dirty.clone(),
             pending: self.pending,
+            ready: if self.ready.iter().any(|&t| t != 0) {
+                self.ready.clone()
+            } else {
+                Vec::new()
+            },
+            port: self.port,
+            preloading: self.preloading.iter().copied().collect(),
         }
     }
     pub fn restore(&mut self, saved: &Saved) -> Result<(), String> {
         if saved.ways.len() != self.ways.len()
             || saved.next.len() != self.next.len()
             || !saved.dirty.is_empty() && saved.dirty.len() != self.ways.len()
+            || !saved.ready.is_empty() && saved.ready.len() != self.ways.len()
         {
             return Err("data-cache snapshot geometry differs".into());
         }
@@ -690,6 +824,12 @@ impl Cache {
         }
         self.next = saved.next.clone();
         self.pending = saved.pending;
+        if !saved.ready.is_empty() {
+            self.ready.copy_from_slice(&saved.ready);
+        }
+        self.port = saved.port;
+        self.seen = 0;
+        self.preloading = saved.preloading.iter().copied().collect();
         Ok(())
     }
 }
@@ -706,6 +846,17 @@ pub struct Saved {
     /// Timed entries not yet charged to execution.
     #[serde(default)]
     pending: u64,
+    /// Each way's ready time, empty when every line is ready. Snapshots are
+    /// taken between runs, so times count from the next run's start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ready: Vec<u64>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    port: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    preloading: Vec<u64>,
+}
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// Instructions the cache model consumes.

@@ -479,6 +479,7 @@ impl Cpu for Core {
         }
         let result = self.execute(request, begin);
         e.finish_guest_profile_run();
+        e.end_data_cache_run(e.count.get());
         e.clock_overshoot
             .set(if e.policy.get() == ExecutionPolicy::Interactive {
                 e.count.get().saturating_sub(e.cap.get())

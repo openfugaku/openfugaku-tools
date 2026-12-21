@@ -161,7 +161,11 @@ fn record(identity: &GeneratedIdentity<'_>) -> Vec<u8> {
     r[0x48] = u8::from(identity.ois) | (u8::from(identity.aperture_ring) << 1);
     r[0x62] = 1; // protocol version 1.00 (table 0x1971540 row 0)
     r[0x63] = 0;
-    r[0x64] = 0;
+    // Bit 1: the body sets the aperture, as for a lens without an aperture
+    // ring. The X-E2 4.11 reads it at lens attach (0x009673c8) and, set,
+    // gives the rear command dial the aperture; the captured XF23mmF1.4 R,
+    // which has a ring, clears it.
+    r[0x64] = if identity.aperture_ring { 0 } else { 0x02 };
     r[0x65] = 0x02; // extended record present
     let name = identity.model.as_bytes();
     let n = name.len().min(32);
@@ -179,6 +183,17 @@ fn extended_record() -> Vec<u8> {
     r[0] = 1;
     r[IDENTIFICATION_BYTES - 1] = 0xff;
     r
+}
+
+/// The 35 mm-equivalent focal lengths of an APS-C body, in 0.1 mm, for
+/// optical focal lengths in 0.1 mm: 1.5 times the focal length, to the
+/// nearest whole millimeter, halves up. A captured XF23mm F1.4 R record holds
+/// 230 in its optical table (0x722134) and 350 in this one (0x7221fd).
+fn equivalent_35mm(focal: &[u16]) -> Vec<u16> {
+    focal
+        .iter()
+        .map(|&f| ((u32::from(f) * 3 + 10) / 20 * 10).min(u32::from(u16::MAX)) as u16)
+        .collect()
 }
 
 impl GeneratedIdentity<'_> {
@@ -234,7 +249,7 @@ impl GeneratedIdentity<'_> {
         let zoom: Vec<(u16, u8)> = (0..steps).map(|z| self.zoom_step(z)).collect();
         let focal: Vec<u16> = zoom.iter().map(|(f, _)| *f).collect();
         put(0x722134, &le(&focal));
-        put(0x7221fd, &le(&focal));
+        put(0x7221fd, &le(&equivalent_35mm(&focal)));
         put(
             0x7222c8,
             &zoom
@@ -306,7 +321,6 @@ impl GeneratedIdentity<'_> {
         put(0x7215a6, &le(&[fastest, fastest]));
         put(0x721213, &[steps as u8]);
         put(0x722640, &le(&[1000]));
-        put(0x722643, &le(&vec![(span / 20).max(1) as u16; steps]));
         let near_units = f64::from(offsets[2].max(1));
         let closest_mm = f64::from(self.closest_cm) * 10.;
         let curve: Vec<u16> = zoom
@@ -321,6 +335,28 @@ impl GeneratedIdentity<'_> {
             })
             .collect();
         put(0x731b00, &le(&curve));
+        let step = (span / 20).max(1);
+        put(0x722643, &le(&vec![step as u16; steps]));
+        // The focus distance table the X-Processor 4 bodies build their
+        // distance-to-position rows from: per zoom step, 19 subject distances
+        // in millimeters, one for each focus position step * k (k = 1..19),
+        // after the infinity point at position 0. The focus extension of a
+        // thin lens, f^2 / (d - f), is taken as proportional to the position,
+        // reaching the closest focus at the last point, so the distances fall
+        // from the far end to the closest focus at every focal length.
+        let distances: Vec<u16> = zoom
+            .iter()
+            .flat_map(|(focal, _)| {
+                let f = f64::from(*focal) / 10.;
+                let near = closest_mm.max(2. * f);
+                (1..=19u32).map(move |k| {
+                    (f + (near - f) * 19. / f64::from(k))
+                        .round()
+                        .clamp(1., 65_534.) as u16
+                })
+            })
+            .collect();
+        put(0x72b100, &le(&distances));
         let grid: Vec<u16> = (1..=6u32).map(|k| (span * k / 6) as u16).collect();
         put(0x72c000, &le(&grid.repeat(steps)));
         // The X-T5 requires the 0xaa55 marker at +0x47 of the first of the

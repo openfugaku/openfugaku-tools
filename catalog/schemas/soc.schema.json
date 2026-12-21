@@ -3794,6 +3794,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "preload_fills": {
+          "description": "Preload (PLD) linefills the processor keeps in flight at once; a\npreload fills its line without stalling, and every fill takes the one\nmemory port in turn. Zero, the default, treats PLD as a no-op.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "write_back_cycles": {
           "description": "Cycles a dirty victim's write-back costs.",
           "format": "uint32",

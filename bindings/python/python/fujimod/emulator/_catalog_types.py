@@ -2681,6 +2681,7 @@ class DataCacheGeometry(TypedDict, total=False):
 
 class DataCacheTiming(TypedDict, total=False):
     fill_cycles: Required[int]
+    preload_fills: NotRequired[int]
     write_back_cycles: Required[int]
 
 
@@ -5496,6 +5497,7 @@ class PowerOff(TypedDict, total=False):
     power_cut: Required[int]
     request_deadline_offset: NotRequired[int | None]
     rollover_parameter: NotRequired[int | None]
+    wake_configuration: NotRequired[WakeConfiguration | None]
 
 
 class PowerOnFill(TypedDict, total=False):
@@ -8122,6 +8124,14 @@ type VideoEncoderBackend = Literal["videotoolbox", "software"]
 
 
 type VideoLayout = Literal["yycbcr422"]
+
+
+class WakeConfiguration(TypedDict, total=False):
+    alarm_wake: Required[int]
+    boot_cause: Required[int]
+    keys: Required[list[int]]
+    pointer: Required[int]
+    value: Required[int]
 
 
 type WireSignal = Literal[

@@ -615,13 +615,15 @@ impl Spec {
     }
 
     /// The ring stop for an F-number in tenths: 0 for A, then the position
-    /// from 1. A stop the lens does not have is refused.
+    /// from 1. A stop the lens does not have is refused. A lens without a
+    /// ring leaves the aperture to the body, so A is its only position, as
+    /// on an empty mount.
     pub fn ring_stop(&self, f_tenths: u16) -> Result<u16, String> {
-        if !self.optics.aperture_ring {
-            return Err(format!("lens {} has no aperture ring", self.name));
-        }
         if f_tenths == 0 {
             return Ok(0);
+        }
+        if !self.optics.aperture_ring {
+            return Err(format!("lens {} has no aperture ring", self.name));
         }
         let authority = thirds(f_tenths);
         self.ring_stops()
@@ -635,6 +637,22 @@ impl Spec {
                     f_tenths as f64 / 10.0
                 )
             })
+    }
+
+    /// The zoom steps of the lens data: catalog 6 holds the count at
+    /// configuration 0x720f80, in the last four of its blocks. A lens without
+    /// that catalog, or one that declares none, has one step.
+    pub fn zoom_steps(&self) -> u8 {
+        self.catalogs
+            .iter()
+            .find(|catalog| catalog.selector == 6)
+            .and_then(|catalog| {
+                let blocks = catalog.data.len() / CATALOG_BLOCK_BYTES;
+                let at = blocks.checked_sub(4)? * CATALOG_BLOCK_BYTES + 0xf80;
+                catalog.data.get(at).copied()
+            })
+            .unwrap_or(1)
+            .max(1)
     }
 
     /// The blur circle of a defocus of the whole focus travel, in micrometres,
