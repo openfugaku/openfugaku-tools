@@ -2,7 +2,7 @@ import XCTest
 
 /// Screenshots every Record proposal on the Studio sample, in portrait and landscape.
 @MainActor final class RecordProposalsUITests: XCTestCase {
-  private static let proposals = ["monitor", "javity", "janker", "cojex"]
+  private static let proposals = ["monitor", "javity", "janker", "cojex", "fusion"]
 
   override func setUp() {
     continueAfterFailure = true
@@ -54,6 +54,41 @@ import XCTest
     capture("switcher-menu")
     monitor.tap()
     XCTAssertTrue(app.buttons["record.movie"].firstMatch.waitForExistence(timeout: 5))
+  }
+
+  func testFusion() {
+    let app = launchRecord("fusion")
+    let shutter = app.buttons["fusion.shutter"]
+    XCTAssertTrue(shutter.waitForExistence(timeout: 5))
+    let position = shutter.frame
+    let finder = app.descendants(matching: .any)["fusion.finder"].firstMatch
+    XCTAssertTrue(finder.waitForExistence(timeout: 5))
+    let picture = finder.frame
+    app.buttons["fusion.film"].tap()
+    let film = app.buttons["fusion.value.film"]
+    XCTAssertTrue(film.waitForExistence(timeout: 5))
+    for _ in 0..<10 { app.buttons["fusion.plus"].tap() }
+    XCTAssertTrue(film.wait(for: \.label, toEqual: "Film CLASSIC CHROME", timeout: 5))
+    shutter.tap()
+    XCTAssertTrue(film.isSelected)
+    XCTAssertEqual(shutter.frame, position)
+    capture("fusion-quick")
+    app.buttons["fusion.quick"].tap()
+    app.buttons["fusion.video"].tap()
+    XCTAssertEqual(shutter.frame, position)
+    XCTAssertEqual(finder.frame, picture)
+    app.buttons["fusion.target.A"].tap()
+    finder.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+    XCTAssertEqual(app.buttons["fusion.target.A"].value as? String, "4, 4")
+    shutter.tap()
+    XCTAssertTrue(shutter.wait(for: \.label, toEqual: "Stop recording", timeout: 5))
+    XCTAssertFalse(app.buttons["fusion.photo"].isEnabled)
+    capture("fusion-recording")
+    rotate(.landscapeLeft)
+    XCTAssertEqual(finder.frame.width, finder.frame.height * 1.5, accuracy: 1)
+    capture("fusion-recording-landscape")
+    shutter.tap()
+    XCTAssertTrue(shutter.wait(for: \.label, toEqual: "Record video", timeout: 5))
   }
 
   func testJanker() {

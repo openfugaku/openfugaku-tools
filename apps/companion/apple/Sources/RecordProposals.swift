@@ -10,6 +10,7 @@ enum RecordProposal: String, CaseIterable, Identifiable {
   case javity
   case janker
   case cojex
+  case fusion
 
   var id: String { rawValue }
 
@@ -19,6 +20,7 @@ enum RecordProposal: String, CaseIterable, Identifiable {
     case .javity: "javity"
     case .janker: "Janker"
     case .cojex: "Cojex"
+    case .fusion: "Fusion"
     }
   }
 }
@@ -71,6 +73,7 @@ struct RecordProposalSwitcher: View {
     case .javity: JavityRecordView(frameBuffer: frameBuffer)
     case .janker: JankerRecordView(frameBuffer: frameBuffer)
     case .cojex: CojexRecordView(frameBuffer: frameBuffer)
+    case .fusion: FusionRecordView(frameBuffer: frameBuffer)
     }
   }
 
