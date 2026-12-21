@@ -4168,6 +4168,7 @@ class HardwareReset(TypedDict, total=False):
     serial_flash: NotRequired[ResetSerialFlash | None]
     shutter: NotRequired[ResetShutterInput | None]
     spi_inputs: NotRequired[dict[str, ResetSpiInputs] | None]
+    stepper_driver: NotRequired[ResetStepperDriver | None]
     still_development: NotRequired[ResetStillDevelopment | None]
     sub_cpu: NotRequired[ResetSubCpu | None]
     temperature_input: NotRequired[ResetTemperatureInput | None]
@@ -6324,6 +6325,19 @@ class ResetStatisticsScene(TypedDict, total=False):
     name: Required[str]
     samples_per_cell: Required[int]
     signal_shift: Required[int]
+
+
+class ResetStepperDriver(TypedDict, total=False):
+    basis: Required[str]
+    motors: Required[list[ResetStepperMotor]]
+    port: Required[int]
+    step_ticks: Required[int]
+
+
+class ResetStepperMotor(TypedDict, total=False):
+    busy: NotRequired[tuple[int, int, int] | None]
+    command: Required[int]
+    sensor: NotRequired[tuple[int, int, int, int] | None]
 
 
 class ResetStillDevelopment(TypedDict, total=False):
