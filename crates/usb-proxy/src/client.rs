@@ -494,6 +494,8 @@ impl Client {
 
 /// Tell the owner why this controller is leaving: "done", or the error that
 /// fenced the connection. Best effort; a lost goodbye shows as a lost connection.
+/// Dropping never blocks: a client can be dropped on an executor thread or
+/// under a lock, and the peer's I/O thread sends the goodbye on its own.
 #[cfg(not(target_arch = "wasm32"))]
 impl Drop for Client {
     fn drop(&mut self) {
@@ -503,7 +505,7 @@ impl Drop for Client {
                 None => "done".to_owned(),
             };
             if let Ok(bytes) = (Message::Goodbye { reason }).encode() {
-                peer.goodbye(bytes);
+                peer.queue_goodbye(bytes);
             }
         }
     }

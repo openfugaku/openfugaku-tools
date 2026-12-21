@@ -218,10 +218,19 @@ impl PeerSocket {
     pub(crate) fn close_handle(&self) -> Sender<Vec<u8>> {
         self.send.clone()
     }
-    /// Queue a final message, close, and wait up to a second for it to be sent.
+    /// Queue a final message and close, without waiting: the I/O thread sends
+    /// it and waits for its acknowledgement on its own, while the process runs.
+    /// False when the message could not be queued.
+    pub fn queue_goodbye(&mut self, bytes: Vec<u8>) -> bool {
+        let queued = self.send.try_send(bytes).is_ok();
+        self.send.close();
+        queued
+    }
+    /// Queue a final message, close, and block up to a second for it to be
+    /// sent: for a program about to exit, which would otherwise end the I/O
+    /// thread first. Never call it on an async executor's thread.
     pub fn goodbye(&mut self, bytes: Vec<u8>) {
-        if self.send.try_send(bytes).is_ok() {
-            self.send.close();
+        if self.queue_goodbye(bytes) {
             futures_lite::future::block_on(futures_lite::future::or(
                 async {
                     let _ = self.finished.recv().await;
@@ -992,6 +1001,34 @@ mod tests {
         other = ticket.clone();
         other.key = URL_SAFE_NO_PAD.encode([4; 32]);
         assert!(unseal(&other, "7", &text).is_err());
+    }
+}
+
+#[cfg(test)]
+mod goodbye_tests {
+    use super::*;
+
+    #[test]
+    fn queuing_a_goodbye_does_not_wait_for_the_io_thread() {
+        futures_lite::future::block_on(async {
+            let (seen, goodbyes) = async_channel::unbounded();
+            let mut peer = PeerSocket::start("fujimod-webrtc-test", move |channels| async move {
+                let _ = channels.ready.send(Ok(())).await;
+                while let Ok(bytes) = channels.outbound.recv().await {
+                    let _ = seen.send(bytes).await;
+                }
+                // A flush still waiting for the remote acknowledgement.
+                futures_timer::Delay::new(Duration::from_secs(5)).await;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            let started = Instant::now();
+            peer.queue_goodbye(b"done".to_vec());
+            assert!(started.elapsed() < Duration::from_millis(200));
+            // The I/O thread still sends it after the caller has moved on.
+            assert_eq!(goodbyes.recv().await.unwrap(), b"done");
+        });
     }
 }
 
