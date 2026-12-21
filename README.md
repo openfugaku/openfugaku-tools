@@ -40,7 +40,9 @@ media; a maintainer deploys new runtimes by hand
 A Fujifilm X-E5 running firmware 1.12 booted from a Fujimod SD card.
 With experimental patches, the camera also captured 20-shot Pixel Shift
 bursts to SD and transferred four complete bursts over USB-C using the
-camera's shutter button. See the [X-E5 test report](crates/recovery/README.md#x-e5-firmware-112)
+camera's shutter button. A later build kept Movie in the DRIVE menu
+by replacing HDR with Pixel Shift.
+See the [X-E5 test report](crates/recovery/README.md#x-e5-firmware-112)
 for the setup, results and remaining tethering limitations.
 
 ## Planned
