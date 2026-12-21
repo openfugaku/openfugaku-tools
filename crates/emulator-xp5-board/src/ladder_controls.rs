@@ -631,6 +631,24 @@ The samples are the band midpoints; the body's idle samples (4095 on both channe
 and A. Row 55 (physical key 65, event 12328, band 2423..2663 between 1/125 and 1/250) has no debug key and no \
 X-T50 catalog shutter position: it is declared as 180 so the dial's bands cover the channel.";
 
+const XT50_FILM: &str = "X-T50 1.32 scanner rows 17..28 (kind 1, ADC channel 3, table 0x1d4cbc0): \
+twelve inclusive bands from the row configuration tags, 0..503 (row 17), 504..835 (row 18), 836..1164 (row 19), \
+1165..1492 (row 20), 1493..1821 (row 21), 1822..2153 (row 22), 2154..2489 (row 23), 2490..2830 (row 24), \
+2831..3179 (row 25), 3180..3537 (row 26), 3538..3906 (row 27), 3907..4095 (row 28). The scanner translates the \
+rows' physical keys 27, 36, 35, 34, 33, 32, 31, 30, 38, 29, 28 and 37 to UI events 20543, 20542, 20541, 20540, \
+20551, 20550, 20549, 20548, 20547, 20546, 20545 and 20544 (control-ids.generated.json). \
+ui_apply_film_dial_selection 0x140ee20 calls ui_effective_film_dial_key 0x140cb3c (event list at 0x16e11a8) and \
+maps the events to MODE_FSIM values through ui_input_set_fsim 0x13d836c (stores 0x28948dc): event 20540=0 \
+MODE_FSIM_STD (PROVIA), 20541=3 F2 (Velvia), 20542=1 F1b (ASTIA), 20543=13 CLASSIC_CHROME, 20544=22 REALA, \
+20545=19 SUPERIA (CLASSIC Neg.), 20546=21 AMERICAN_NEW_COLOR (NOSTALGIC Neg.), 20547=saved \
+UI_SETP_FSIM_DIAL_ACROS, 20548=saved FS1, 20549=saved FS2, 20550=saved FS3, 20551=saved UI_SETP_FILM_SIM \
+(C). fuji_film_name 0x12045d4 names the MODE_FSIM enum (MODE_FSIM_STD=0, F1b=1, F2=3, CLASSIC_CHROME=13, \
+ACROS_N=14, SUPERIA=19, AMERICAN_NEW_COLOR=21, REALA=22); the firmware name/value table is at 0x350a188. \
+Strict emulator probe of 2026-12-20 with a placeholder film dial: active MODE_FSIM at 0x28948dc read 13 at \
+band 0, 1 at band 1, 3 at band 2, 0 at band 3, 0 at C (saved UI_SETP_FILM_SIM default), 7 at FS3, 12 at FS2, \
+11 at FS1, 14 at ACROS, 21 at band 9, 19 at band 10 and 22 at the idle band 11 (ADC 4001..4095, row 28). \
+The body's idle sample 4095 reads REALA ACE.";
+
 /// The X-T50's ADC 1, 2 and 11 push-button wires, the focus-stick diagonals and
 /// the focus-mode selector's two-channel code. The catalog carries one rung per
 /// control held alone; the combined presses and the diagonal stick directions
@@ -785,13 +803,17 @@ halfword 1109) and 14433 (0x3861, halfword 1252) against scanner source 14.",
     });
     // Two more latched position dials: exposure compensation on ADC 7 and shutter
     // speed on ADC 13 (scanner rows 29..48 and 49..65).
-    let dial = |name: &str, aliases: &[&str], channel, entries: &[(&str, &[&str], u16, u16, bool)]| {
+    let dial = |name: &str,
+                aliases: &[&str],
+                channel,
+                entries: &[(&str, &[&str], u16, u16, bool)],
+                basis: &str| {
         ladders::PositionDial {
             name: name.into(),
             aliases: aliases.iter().map(|alias| (*alias).to_owned()).collect(),
             channel,
             positions: positions(entries),
-            basis: XT50_DIALS.into(),
+            basis: basis.into(),
         }
     };
     options.dials.extend([
@@ -821,6 +843,7 @@ halfword 1109) and 14433 (0x3861, halfword 1252) against scanner source 14.",
                 ("+0.7", &["+2/3"], 303, 506, false),
                 ("+0.3", &["+1/3"], 100, 302, false),
             ],
+            XT50_DIALS,
         ),
         dial(
             "ss",
@@ -845,6 +868,57 @@ halfword 1109) and 14433 (0x3861, halfword 1252) against scanner source 14.",
                 ("T", &[], 336, 570, false),
                 ("B", &[], 100, 335, false),
             ],
+            XT50_DIALS,
+        ),
+        dial(
+            "film",
+            &["fsim", "film_simulation", "film_simulation_dial"],
+            3,
+            &[
+                ("reala_ace", &["REALA ACE", "REALA"], 3907, 4095, false),
+                (
+                    "classic_neg",
+                    &["CLASSIC Neg.", "CLASSIC Neg"],
+                    3538,
+                    3906,
+                    false,
+                ),
+                (
+                    "nostalgic_neg",
+                    &["NOSTALGIC Neg.", "NOSTALGIC Neg"],
+                    3180,
+                    3537,
+                    false,
+                ),
+                ("acros", &["ACROS"], 2831, 3179, false),
+                ("FS1", &[], 2490, 2830, false),
+                ("FS2", &[], 2154, 2489, false),
+                ("FS3", &[], 1822, 2153, false),
+                ("C (Custom)", &["C", "Custom"], 1493, 1821, false),
+                (
+                    "provia",
+                    &["PROVIA/STANDARD", "PROVIA", "STD"],
+                    1165,
+                    1492,
+                    false,
+                ),
+                (
+                    "velvia",
+                    &["Velvia/VIVID", "VELVIA", "VIVID"],
+                    836,
+                    1164,
+                    false,
+                ),
+                ("astia", &["ASTIA/SOFT", "ASTIA", "SOFT"], 504, 835, false),
+                (
+                    "classic_chrome",
+                    &["CLASSIC CHROME", "Classic Chrome", "CHROME"],
+                    0,
+                    503,
+                    false,
+                ),
+            ],
+            XT50_FILM,
         ),
     ]);
     Ok(())
@@ -2040,6 +2114,7 @@ fn extension_ids(
             ],
             &[
                 ("ev", "exposure_compensation_dial"),
+                ("film", "film_simulation_dial"),
                 ("focus", "focus_mode_selector"),
                 ("ss", "shutter_speed_dial"),
             ],
@@ -3038,14 +3113,15 @@ mod tests {
             .map(|channel| adc_sample(inputs(&mut run), channel).unwrap())
             .collect();
         assert_eq!(focus.position_at(&adc).unwrap().label, "S");
-        // Two latched position dials: exposure compensation on ADC 7 and shutter
-        // speed on ADC 13. No switches and no command-dial encoder were located.
+        // Three latched position dials: exposure compensation on ADC 7, shutter
+        // speed on ADC 13 and film simulation on ADC 3. No switches and no
+        // command-dial encoder were located.
         let dials: Vec<(&str, u8, usize)> = options
             .dials
             .iter()
             .map(|dial| (dial.name.as_str(), dial.channel, dial.positions.len()))
             .collect();
-        assert_eq!(dials, [("ev", 7, 20), ("ss", 13, 17)]);
+        assert_eq!(dials, [("ev", 7, 20), ("ss", 13, 17), ("film", 3, 12)]);
         let band = |dial: &str, label: &str| {
             let found = options
                 .dials
@@ -3068,7 +3144,19 @@ mod tests {
         assert_eq!(band("ss", "1"), (571, 802, 686));
         assert_eq!(band("ss", "T"), (336, 570, 453));
         assert_eq!(band("ss", "B"), (100, 335, 217));
-        // The body's idle samples read 0 on ADC 7 and A on ADC 13.
+        assert_eq!(band("film", "reala_ace"), (3907, 4095, 4001));
+        assert_eq!(band("film", "classic_neg"), (3538, 3906, 3722));
+        assert_eq!(band("film", "nostalgic_neg"), (3180, 3537, 3358));
+        assert_eq!(band("film", "acros"), (2831, 3179, 3005));
+        assert_eq!(band("film", "FS1"), (2490, 2830, 2660));
+        assert_eq!(band("film", "FS2"), (2154, 2489, 2321));
+        assert_eq!(band("film", "FS3"), (1822, 2153, 1987));
+        assert_eq!(band("film", "C (Custom)"), (1493, 1821, 1657));
+        assert_eq!(band("film", "provia"), (1165, 1492, 1328));
+        assert_eq!(band("film", "velvia"), (836, 1164, 1000));
+        assert_eq!(band("film", "astia"), (504, 835, 669));
+        assert_eq!(band("film", "classic_chrome"), (0, 503, 251));
+        // The body's idle samples read 0 on ADC 7, A on ADC 13 and REALA ACE on ADC 3.
         assert!(options.switches.is_empty());
         assert!(options.rear_dial.is_none() && options.front_dial.is_none());
         let names = panel_names(&ResolvedConfiguration::bundled("xt50-132").unwrap()).unwrap();
@@ -3079,6 +3167,7 @@ mod tests {
         assert_eq!(names.positions["focus"].0, "focus_mode_selector");
         assert_eq!(names.positions["ev"].0, "exposure_compensation_dial");
         assert_eq!(names.positions["ss"].0, "shutter_speed_dial");
+        assert_eq!(names.positions["film"].0, "film_simulation_dial");
         assert_eq!(names.keys[&Key::Quick].0, "quick_menu_button");
         assert_eq!(names.keys[&Key::Fn1].0, "fn1_button");
         assert_eq!(names.keys[&Key::Fn2].0, "fn2_button");
@@ -3099,6 +3188,11 @@ mod tests {
             extension_ids("xt50")
                 .1
                 .contains(&("ss", "shutter_speed_dial"))
+        );
+        assert!(
+            extension_ids("xt50")
+                .1
+                .contains(&("film", "film_simulation_dial"))
         );
     }
 
