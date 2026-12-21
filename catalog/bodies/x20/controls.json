@@ -267,9 +267,7 @@
       "behavior": {
         "kind": "dial",
         "motion": {
-          "kind": "steps",
-          "decrease": null,
-          "increase": null
+          "kind": "steps"
         },
         "press": {
           "kind": "debug_key",

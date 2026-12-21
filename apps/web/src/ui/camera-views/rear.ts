@@ -712,7 +712,7 @@ function zoom(m: string, w: number, h: number) {
   return (
     base +
     eyepiece(24.8, 10.1, true) +
-    wheel(94.2, 19.2, 'main_command_dial') +
+    wheel(94.2, 19.2, 'main_command_dial.press') +
     thumb(103, 15.4, 12, 19) +
     display(13.5, 17.3, 69, 51.1) +
     column(7.8, 26, 9.5, [
