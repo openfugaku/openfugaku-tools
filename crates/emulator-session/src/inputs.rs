@@ -31,9 +31,15 @@ pub struct ControlState {
 }
 
 impl Session {
+    /// Each board node once. Several names can share a node: EXR II folds
+    /// every DMA channel's node, the X-mount lens's among them, into its
+    /// controller's.
+    fn distinct_nodes(&self) -> std::collections::BTreeSet<usize> {
+        self.nodes.values().copied().collect()
+    }
     /// The one node whose device is a lens mount.
     fn lens_mount_node(&self) -> Result<usize, String> {
-        let mut mounts = self.nodes.values().copied().filter(|&node| {
+        let mut mounts = self.distinct_nodes().into_iter().filter(|&node| {
             self.board
                 .inspect_capability::<dyn LensMount, _>(node, |_| Ok(()))
                 .is_ok()
@@ -46,7 +52,7 @@ impl Session {
     }
     /// The one node whose device turns a mounted lens's zoom ring.
     fn lens_zoom_ring_node(&self) -> Result<usize, String> {
-        let mut rings = self.nodes.values().copied().filter(|&node| {
+        let mut rings = self.distinct_nodes().into_iter().filter(|&node| {
             self.board
                 .inspect_capability::<dyn LensZoomRing, _>(node, |_| Ok(()))
                 .is_ok()
