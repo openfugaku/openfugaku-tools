@@ -485,10 +485,7 @@
       "assignable": false,
       "pushable": false,
       "default_function": "Slide the battery-chamber latch as shown and open the battery-chamber cover.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever"
-      }
+      "mechanical": true
     },
     "battery_latch": {
       "name": "Battery latch",
@@ -498,10 +495,7 @@
       "assignable": false,
       "pushable": true,
       "default_function": "To remove the battery, press the battery latch to the side and slide the battery out of the camera.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever"
-      }
+      "mechanical": true
     },
     "delete_button": {
       "name": "Delete button",
@@ -531,13 +525,7 @@
       "assignable": false,
       "pushable": false,
       "default_function": "Adjust viewfinder focus; lift the control before rotating it, then return it to its original position to lock it.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "steps"
-        }
-      }
+      "mechanical": true
     },
     "disp_back_button": {
       "name": "DISP (display)/BACK button",
@@ -889,10 +877,7 @@
       "assignable": false,
       "pushable": true,
       "default_function": "Release the mounted lens for removal.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "button"
-      }
+      "mechanical": true
     },
     "memory_card_slot_cover_latch": {
       "name": "Memory card slot cover latch",
@@ -902,10 +887,7 @@
       "assignable": false,
       "pushable": false,
       "default_function": "Unlatch the memory card slot cover to open it.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever"
-      }
+      "mechanical": true
     },
     "menu_ok_button": {
       "name": "MENU/OK button",
@@ -1204,10 +1186,7 @@
       "assignable": false,
       "pushable": true,
       "default_function": "Press to release the sensitivity dial before rotating it; press again to lock the dial.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "button"
-      }
+      "mechanical": true
     },
     "shutter_button": {
       "name": "Shutter button",
@@ -1391,10 +1370,7 @@
       "assignable": false,
       "pushable": true,
       "default_function": "Press to release the shutter speed dial before rotating it; press again to lock the dial.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "button"
-      }
+      "mechanical": true
     },
     "still_movie_mode_dial": {
       "name": "STILL/MOVIE mode dial",
