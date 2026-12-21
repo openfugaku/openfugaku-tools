@@ -4512,6 +4512,7 @@ impl Cpu for Core {
             return Err("physical replacement requires a stopped Dynarmic processor".into());
         }
         let end = ram_window_end(address, physical, bytes)?;
+        let owned = self.owned.borrow();
         let mut maps = self.shared.mappings.borrow_mut();
         let mut previous = Vec::new();
         let mut pieces = Vec::new();
@@ -4532,6 +4533,11 @@ impl Cpu for Core {
             let limit = base + bytes as u64;
             if limit <= cursor {
                 return Err("physical replacement has no complete external RAM underlay".into());
+            }
+            // RAM this processor allocated is one allocation, freed whole when
+            // its mapping is unmapped: a piece of it left mapped would dangle.
+            if owned.contains_key(&base) {
+                return Err("Dynarmic cannot replace part of RAM it allocated".into());
             }
             previous.push(base);
             if base < address {
@@ -4573,6 +4579,7 @@ impl Cpu for Core {
             },
         );
         drop(maps);
+        drop(owned);
         self.shared.mapping_changed();
         Ok(())
     }

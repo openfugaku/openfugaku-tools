@@ -794,6 +794,33 @@ mod tests {
     }
 
     #[test]
+    fn physical_replacement_refuses_to_split_ram_dynarmic_allocated() {
+        // Splitting it would leave pieces that point into one allocation,
+        // freed whole when any piece at its base is unmapped.
+        use fujimod_emulator_cpu::memory::Backing;
+        let replacement = Backing::aligned_zeros(4096, 4096).unwrap();
+        let cpu = Core::new_rprofile(Config::default(), Default::default()).unwrap();
+        cpu.map_zeroed(0, 0x4000, 7).unwrap();
+        cpu.write_memory(0x2000, &[2]).unwrap();
+        let error = unsafe {
+            cpu.replace_physical(
+                0x1000,
+                0x1000,
+                replacement.len(),
+                7,
+                NonNull::new(replacement.as_ptr()).unwrap(),
+            )
+        }
+        .unwrap_err();
+        assert!(error.contains("allocated"), "{error}");
+        // The allocated RAM is untouched and still one mapping.
+        let mut byte = [0];
+        cpu.read_memory(0x2000, &mut byte).unwrap();
+        assert_eq!(byte, [2]);
+        cpu.unmap(0, 0x4000).unwrap();
+    }
+
+    #[test]
     fn physical_decoder_replaces_the_underlay_of_private_tcm() {
         use fujimod_emulator_cpu::memory::Backing;
         let original = Backing::aligned_zeros(0x3000, 4096).unwrap();
