@@ -203,24 +203,26 @@ import XCTest
   func testRecordTab() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    app.launchArguments = ["-Studio", "success", "-RecordFullScreen", "NO"]
+    app.launchArguments = ["-Studio", "success", "-RecordProposal", "monitor", "-RecordFullScreen", "NO"]
     app.launch()
     let tab = app.tabBars.buttons["Record"].firstMatch
     XCTAssertTrue(tab.waitForExistence(timeout: 10))
     tab.tap()
 
     // The tabs stay in portrait; full screen hides them.
-    let movie = app.buttons["record.movie"].firstMatch
+    let movie = app.buttons["monitor.system.record"].firstMatch
     XCTAssertTrue(movie.waitForExistence(timeout: 5))
     XCTAssertTrue(app.tabBars.firstMatch.isHittable)
     app.buttons["record.fullScreen"].tap()
     XCTAssertTrue(app.tabBars.firstMatch.wait(for: \.isHittable, toEqual: false, timeout: 5))
-    XCTAssertTrue(app.otherElements["record.scope.waveform"].waitForExistence(timeout: 5))
+    let elements = app.descendants(matching: .any)
+    let histogram = elements["Resize histogram"].firstMatch
+    XCTAssertTrue(histogram.waitForExistence(timeout: 5))
     sleep(1)
     capture("RecordPortrait")
 
     // Camera values open their step drawer and step the value.
-    let shutter = app.buttons["record.control.shutter"].firstMatch
+    let shutter = app.descendants(matching: .any)["record.control.shutter"].firstMatch
     XCTAssertTrue(shutter.waitForExistence(timeout: 5))
     shutter.tap()
     let plus = app.buttons["record.step.plus"].firstMatch
@@ -228,72 +230,104 @@ import XCTest
     plus.tap()
     XCTAssertTrue(app.staticTexts["1/500"].waitForExistence(timeout: 5))
     capture("RecordDrawer")
-    let iso = app.buttons["record.control.iso"].firstMatch
+    let iso = app.descendants(matching: .any)["record.control.iso"].firstMatch
+    let close = app.buttons["monitor.capture.close"]
+    close.tap()
     iso.tap()
     plus.tap()
     XCTAssertTrue(app.staticTexts["800"].waitForExistence(timeout: 5))
-    iso.tap()
+    close.tap()
 
-    let expand = app.buttons["record.assist.expand"].firstMatch
-    let collapse = app.buttons["record.assist.collapse"].firstMatch
+    let expand = app.buttons["monitor.assists.expand"]
+    let collapse = app.buttons["monitor.assists.collapse"]
     func assists(_ ids: [String], screenshot: String? = nil) {
-      XCTAssertTrue(expand.waitForExistence(timeout: 5))
-      expand.tap()
+      if expand.waitForExistence(timeout: 2) { expand.tap() }
+      XCTAssertTrue(collapse.waitForExistence(timeout: 3))
       for id in ids {
-        let button = app.buttons["record.assist.\(id)"].firstMatch
+        let button = app.buttons["monitor.assist.\(id)"].firstMatch
+        let tray = app.scrollViews.containing(.button, identifier: "monitor.assist." + id).firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 5), id)
+        for _ in 0..<4 where !button.isHittable && tray.exists {
+          if button.frame.midY > tray.frame.midY { tray.swipeUp() } else { tray.swipeDown() }
+        }
+        XCTAssertTrue(button.isHittable, id)
+        let wasOn = (button.value as? String)?.hasPrefix("On") == true
         button.tap()
+        let changed = NSPredicate(format: "value BEGINSWITH %@", wasOn ? "Off" : "On")
+        let toggled = XCTNSPredicateExpectation(predicate: changed, object: button)
+        XCTAssertEqual(XCTWaiter.wait(for: [toggled], timeout: 3), .completed, id)
       }
       if let screenshot { capture(screenshot) }
-      if collapse.waitForExistence(timeout: 2) { collapse.tap() }
-      sleep(1)
+      collapse.tap()
     }
 
-    assists(["waveform", "histogram", "traffic", "parade", "vectorscope"], screenshot: "RecordAssistPalette")
-    XCTAssertTrue(app.otherElements["record.scope.parade"].exists)
-    XCTAssertTrue(app.otherElements["record.scope.vectorscope"].exists)
-    XCTAssertFalse(app.otherElements["record.scope.waveform"].exists)
+    assists(["HISTO", "WAVE", "LIGHTS"], screenshot: "RecordAssistPalette")
+    XCTAssertTrue(elements["Resize waveform"].waitForExistence(timeout: 5))
+    XCTAssertFalse(histogram.exists)
+    assists(["WAVE", "LIGHTS", "PARADE", "VECTOR"])
+    XCTAssertTrue(elements["Resize parade"].waitForExistence(timeout: 5))
+    XCTAssertTrue(elements["Resize vectorscope"].exists)
     capture("RecordParadeVectorscope")
 
-    assists(["parade", "vectorscope", "falseColor"])
-    XCTAssertTrue(app.otherElements["record.falseColorLegend"].waitForExistence(timeout: 5))
-    sleep(1)
+    assists(["PARADE", "VECTOR", "FALSE"])
+    XCTAssertTrue(elements["monitor.falseColor.reference"].waitForExistence(timeout: 5))
     capture("RecordFalseColor")
-
-    assists(["falseColor", "peaking", "zebras", "grid", "guides"])
-    sleep(1)
+    assists(["FALSE", "PEAK", "ZEBRA", "GRID", "GUIDES"])
     capture("RecordPeakingZebrasGuides")
-    assists(["peaking", "zebras", "grid", "guides", "waveform", "histogram", "traffic"])
+    assists(["PEAK", "ZEBRA", "GRID", "GUIDES", "HISTO", "PARADE"])
 
+    let tally = elements["monitor.recording.readout"].firstMatch
     movie.tap()
-    XCTAssertTrue(app.staticTexts["REC"].waitForExistence(timeout: 5))
-    sleep(1)
+    XCTAssertTrue(tally.wait(for: \.label, toEqual: "Recording", timeout: 5))
     capture("RecordPortraitRecording")
     movie.tap()
-    XCTAssertTrue(app.staticTexts["STBY"].waitForExistence(timeout: 5))
+    XCTAssertTrue(tally.wait(for: \.label, toEqual: "Standby", timeout: 5))
 
-    let mode = app.buttons["record.mode"].firstMatch
+    let mode = elements["record.mode"].firstMatch
     mode.tap()
-    XCTAssertTrue(app.staticTexts["PHOTO"].waitForExistence(timeout: 5))
+    XCTAssertTrue(movie.wait(for: \.label, toEqual: "Take photo", timeout: 5))
     capture("RecordPhotoMode")
+    movie.tap()
     mode.tap()
 
-    let disp = app.buttons["record.disp"].firstMatch
+    let disp = app.buttons["monitor.system.display"].firstMatch
     disp.tap()
-    XCTAssertFalse(app.buttons["record.control.shutter"].exists)
-    sleep(1)
+    XCTAssertTrue(shutter.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(histogram.exists)
+    XCTAssertTrue(elements["Resize parade"].exists)
+    XCTAssertTrue(tally.exists)
     capture("RecordClean")
     disp.tap()
+    XCTAssertTrue(elements["monitor.command.hero"].waitForExistence(timeout: 5))
+    capture("RecordCommand")
+    disp.tap()
+    XCTAssertTrue(shutter.waitForExistence(timeout: 5))
+    assists(["PARADE"])
 
     XCUIDevice.shared.orientation = .landscapeLeft
     sleep(2)
+    let peak = app.buttons["monitor.assist.PEAK"].firstMatch
+    let next = app.buttons["monitor.assists.next"].firstMatch
+    XCTAssertTrue(peak.waitForExistence(timeout: 5))
+    XCTAssertTrue(next.isHittable)
+    XCTAssertLessThan(movie.frame.maxY, disp.frame.minY)
+    XCTAssertLessThan(peak.frame.maxX, shutter.frame.minX)
+    XCTAssertEqual(peak.frame.midY, shutter.frame.midY, accuracy: 6)
     capture("RecordLandscape")
+    peak.tap()
+    let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH 'On'"), object: peak)
+    XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 3), .completed)
+    peak.tap()
+    next.tap()
+    XCTAssertTrue(peak.waitForNonExistence(timeout: 3))
+    for _ in 0..<4 where !peak.exists { next.tap() }
+    XCTAssertTrue(peak.isHittable)
     shutter.tap()
     XCTAssertTrue(plus.waitForExistence(timeout: 5))
     capture("RecordLandscapeDrawer")
-    shutter.tap()
+    close.tap()
     movie.tap()
-    XCTAssertTrue(app.staticTexts["REC"].waitForExistence(timeout: 5))
+    XCTAssertTrue(tally.wait(for: \.label, toEqual: "Recording", timeout: 5))
     sleep(1)
     capture("RecordLandscapeRecording")
     movie.tap()
@@ -311,7 +345,7 @@ import XCTest
     }
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    app.launchArguments = ["-RecordBridge", bridge]
+    app.launchArguments = ["-RecordBridge", bridge, "-RecordProposal", "monitor"]
     app.launch()
 
     let tab = app.tabBars.buttons["Record"].firstMatch
@@ -323,12 +357,12 @@ import XCTest
     connect.tap()
 
     // Wait for live view from the emulated X70 over Personal Hotspot.
-    let movie = app.buttons["record.movie"].firstMatch
+    let movie = app.buttons["monitor.system.record"].firstMatch
     XCTAssertTrue(movie.waitForExistence(timeout: 30))
     // Wait until a real control from 0x902B (EV, WB, or ISO) appears.
-    let wb = app.buttons["record.control.wb"].firstMatch
-    let ev = app.buttons["record.control.ev"].firstMatch
-    let iso = app.buttons["record.control.iso"].firstMatch
+    let wb = app.descendants(matching: .any)["record.control.wb"].firstMatch
+    let ev = app.descendants(matching: .any)["record.control.ev"].firstMatch
+    let iso = app.descendants(matching: .any)["record.control.iso"].firstMatch
     XCTAssertTrue(
       wb.waitForExistence(timeout: 20)
         || ev.waitForExistence(timeout: 5)
@@ -345,11 +379,13 @@ import XCTest
     plus.tap()
     sleep(2)
     capture("RecordLiveX70Stepped")
-    targetControl.tap()
+    app.buttons["monitor.capture.close"].tap()
 
     // Cleanly stop the live view session.
+    app.buttons["monitor.system.settings"].tap()
     let stop = app.buttons["record.stop"].firstMatch
-    if stop.waitForExistence(timeout: 5) { stop.tap() }
+    XCTAssertTrue(stop.waitForExistence(timeout: 5))
+    stop.tap()
     sleep(1)
   }
 }

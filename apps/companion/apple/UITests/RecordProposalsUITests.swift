@@ -53,7 +53,7 @@ import XCTest
     XCTAssertTrue(monitor.waitForExistence(timeout: 5))
     capture("switcher-menu")
     monitor.tap()
-    XCTAssertTrue(app.buttons["record.movie"].firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["monitor.system.record"].firstMatch.waitForExistence(timeout: 5))
   }
 
   func testFusion() {

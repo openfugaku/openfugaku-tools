@@ -13,6 +13,8 @@ import OpenCineMedia
 
 #if os(iOS)
 private final class OpenCineFramePipeline: @unchecked Sendable {
+  typealias Delivery = @Sendable (CGFloat?, MonitorAssistEngine.Result, CGImage?) -> Void
+
   private let decodeQueue = DispatchQueue(label: "com.fujimod.companion.liveview.decode", qos: .userInteractive)
   private let lock = NSLock()
   private let decoder = JPEGPixelBufferDecoder(logSubsystem: "com.fujimod.companion")
@@ -103,7 +105,7 @@ private final class OpenCineFramePipeline: @unchecked Sendable {
 
   func updatePolicy(
     _ policy: MonitorAssistPolicy,
-    deliver: @escaping @Sendable (CGFloat?, ScopeAssistBundle?, CGImage?) -> Void
+    deliver: @escaping Delivery
   ) {
     lock.lock()
     currentPolicy = policy
@@ -129,7 +131,7 @@ private final class OpenCineFramePipeline: @unchecked Sendable {
 
   func submitJPEG(
     _ jpeg: Data,
-    deliver: @escaping @Sendable (CGFloat?, ScopeAssistBundle?, CGImage?) -> Void
+    deliver: @escaping Delivery
   ) {
     lock.lock()
     pendingJPEG = jpeg
@@ -144,7 +146,7 @@ private final class OpenCineFramePipeline: @unchecked Sendable {
 
   func submitPixelBuffer(
     _ buffer: CVPixelBuffer,
-    deliver: @escaping @Sendable (CGFloat?, ScopeAssistBundle?, CGImage?) -> Void
+    deliver: @escaping Delivery
   ) {
     lock.lock()
     latestBuffer = buffer
@@ -162,7 +164,7 @@ private final class OpenCineFramePipeline: @unchecked Sendable {
     baker?.reset()
   }
 
-  private func drain(deliver: @escaping @Sendable (CGFloat?, ScopeAssistBundle?, CGImage?) -> Void) {
+  private func drain(deliver: @escaping Delivery) {
     while true {
       lock.lock()
       let next = pendingJPEG
@@ -198,7 +200,7 @@ private final class OpenCineFramePipeline: @unchecked Sendable {
     policy: MonitorAssistPolicy,
     remainingWarmRetries: Int,
     forceWaveform: Bool,
-    deliver: @escaping @Sendable (CGFloat?, ScopeAssistBundle?, CGImage?) -> Void
+    deliver: @escaping Delivery
   ) {
     let waveformImage: CGImage?
     if policy.waveform {
@@ -215,7 +217,7 @@ private final class OpenCineFramePipeline: @unchecked Sendable {
     assistEngine.submit(buffer, effects: nil, transfer: nil) { [weak self] result in
       guard let self else { return }
       guard result.shouldPresent else {
-        deliver(nil, result.bundle, waveformImage)
+        deliver(nil, result, waveformImage)
         return
       }
       if policy.image.falseColor && result.overlayOnly && result.output.extent.isEmpty && remainingWarmRetries > 0 {
@@ -261,7 +263,7 @@ private final class OpenCineFramePipeline: @unchecked Sendable {
       if targetSize.width > 0, targetSize.height > 0 {
         self.bakeAndPresent(image: imageToRender, drawableSize: targetSize)
       }
-      deliver(aspect, result.bundle, waveformImage)
+      deliver(aspect, result, waveformImage)
     }
   }
 
@@ -456,15 +458,17 @@ private final class OpenCineFramePipeline: @unchecked Sendable {
   }() {
     didSet {
       guard oldValue != policy else { return }
-      pipeline.updatePolicy(policy) { [weak self] aspect, bundle, waveform in
+      pipeline.updatePolicy(policy) { [weak self] aspect, result, waveform in
         Task { @MainActor [weak self] in
-          self?.apply(aspect: aspect, bundle: bundle, waveform: waveform)
+          self?.apply(aspect: aspect, result: result, waveform: waveform)
         }
       }
     }
   }
 
   private let pipeline = OpenCineFramePipeline()
+  let samples = LiveFrameSampleBus()
+  private var source: LiveFrameSampleBus.Source?
 
   func attachMetalView(_ view: MTKView) {
     pipeline.attach(view)
@@ -473,9 +477,9 @@ private final class OpenCineFramePipeline: @unchecked Sendable {
   nonisolated func submit(_ jpeg: Data) {
     let arrival = CACurrentMediaTime()
     Task { @MainActor [weak self] in self?.measureFrame(at: arrival) }
-    pipeline.submitJPEG(jpeg) { [weak self] aspect, bundle, waveform in
+    pipeline.submitJPEG(jpeg) { [weak self] aspect, result, waveform in
       Task { @MainActor [weak self] in
-        self?.apply(aspect: aspect, bundle: bundle, waveform: waveform)
+        self?.apply(aspect: aspect, result: result, waveform: waveform)
       }
     }
   }
@@ -504,9 +508,9 @@ private final class OpenCineFramePipeline: @unchecked Sendable {
       Task { @MainActor [weak self] in
         guard let self else { return }
         self.measureFrame(at: CACurrentMediaTime())
-        self.pipeline.submitPixelBuffer(buffer) { [weak self] decoded, bundle, waveform in
+        self.pipeline.submitPixelBuffer(buffer) { [weak self] decoded, result, waveform in
           Task { @MainActor [weak self] in
-            self?.apply(aspect: decoded ?? aspect, bundle: bundle, waveform: waveform)
+            self?.apply(aspect: decoded ?? aspect, result: result, waveform: waveform)
           }
         }
       }
@@ -536,6 +540,8 @@ private final class OpenCineFramePipeline: @unchecked Sendable {
     studioFeed = nil
     loadedStudioSample = false
     #endif
+    samples.closeSource(source)
+    source = nil
     pipeline.clear()
     frameRate = nil
     lastFrameTime = nil
@@ -545,7 +551,13 @@ private final class OpenCineFramePipeline: @unchecked Sendable {
     scopeRevision = 0
   }
 
-  private func apply(aspect: CGFloat?, bundle: ScopeAssistBundle?, waveform: CGImage?) {
+  private func apply(aspect: CGFloat?, result: MonitorAssistEngine.Result, waveform: CGImage?) {
+    // A late scope delivery must never roll the inspector back to an older picture.
+    if result.shouldPresent && source == nil { source = samples.openSource(.live) }
+    guard let source else { return }
+    if result.shouldPresent { samples.noteDecodedFrame(source) }
+    samples.publish(source, source: result.shouldPresent ? result.source : nil,
+                    transfer: result.transfer, reportedTransfer: .rec709, bundle: result.bundle)
     if let aspect, aspect.isFinite, aspect > 0 {
       self.sourceAspect = aspect
       self.hasFrame = true
@@ -553,7 +565,7 @@ private final class OpenCineFramePipeline: @unchecked Sendable {
     if let waveform {
       self.waveformImage = waveform
     }
-    if let bundle {
+    if let bundle = result.bundle {
       self.scopeBundle = bundle
       self.scopeRevision &+= 1
     }

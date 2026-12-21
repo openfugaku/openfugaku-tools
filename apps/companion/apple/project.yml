@@ -87,6 +87,12 @@ targets:
     dependencies:
       - target: DeliveryWidget
       - package: OpenCine
+        product: OpenCineCameraControls
+      - package: OpenCine
+        product: OpenCineAppKit
+      - package: OpenCine
+        product: OpenCineAppKitApple
+      - package: OpenCine
         product: MonitorUI
       - package: OpenCine
         product: MonitorPresentation
