@@ -1,4 +1,7 @@
-# Working in FujiMod
+# Working in Fujimod
+
+Always spell the brand **Fujimod**, with a lowercase m. Preserve exact case
+for existing identifiers, protocol constants and recorded evidence.
 
 Use TypeScript for all maintained browser, worker, Node, build and test source
 (`.ts`, `.mts`, `.cts`, `.tsx`). Do not add JavaScript source files or executable
@@ -21,6 +24,17 @@ files that generators only read.
 
 Never put binary data larger than 128 bytes in JSON, whether as base64, hex or
 number arrays. Write it to a separate binary file and reference that file by path from the JSON.
+
+## Error reporting
+
+Never hide errors. Show every failure to the user and record it in telemetry.
+Identify the action that failed, preserve the underlying message and error
+code when available, and give a concrete recovery step when one is known.
+Do not silently discard errors or replace them with a generic message.
+For the owner's single-user diagnostics service, accept new events and
+fields without a server update. Preserve error details and measurements.
+A failed upload must stay available for retry and surface its cause.
+Verify both the visible error and the telemetry when testing failure paths.
 
 ## Emulation
 
