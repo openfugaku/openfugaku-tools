@@ -201,6 +201,9 @@
       "spi5",
       "spi8"
     ],
+    "idle_status_blocks": [
+      "input"
+    ],
     "bus_byte_times": [
       {
         "block_id": "i2c1",

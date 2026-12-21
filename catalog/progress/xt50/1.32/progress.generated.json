@@ -306,8 +306,8 @@
           "id": "stock/record-movie",
           "label": "Record movie",
           "stage": "stock",
-          "result": "fail",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -378,8 +378,8 @@
           "id": "stock/playback-movie",
           "label": "Playback movie",
           "stage": "stock",
-          "result": "fail",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -2105,8 +2105,8 @@
       "total": 1
     },
     "record-movie": {
-      "result": "fail",
-      "passed": 0,
+      "result": "pass",
+      "passed": 2,
       "total": 2
     },
     "control-input": {
@@ -2135,8 +2135,8 @@
       "total": 4
     },
     "playback-movie": {
-      "result": "fail",
-      "passed": 0,
+      "result": "pass",
+      "passed": 4,
       "total": 4
     },
     "develop-raw": {

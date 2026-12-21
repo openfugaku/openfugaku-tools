@@ -746,6 +746,18 @@ mod tests {
         (d, h)
     }
     #[test]
+    fn restore_checkpoint_republishes_the_restored_screen() {
+        let (mut d, mut h) = setup(0);
+        d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).unwrap();
+        assert_eq!(h.frames.len(), 1, "the first programmed scanout publishes");
+        d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).unwrap();
+        assert_eq!(h.frames.len(), 1, "the same image is not published twice");
+        let saved = d.checkpoint().unwrap();
+        d.restore_checkpoint(&saved).unwrap();
+        d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).unwrap();
+        assert_eq!(h.frames.len(), 2, "a restored keyframe republishes its screen once");
+    }
+    #[test]
     fn programmed_panel_timings_and_pll_cadence() {
         let clocks = Clocks::new();
         let mut h = OutputHost::default();
