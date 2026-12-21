@@ -6331,6 +6331,7 @@ class ResetStepperDriver(TypedDict, total=False):
     basis: Required[str]
     motors: Required[list[ResetStepperMotor]]
     port: Required[int]
+    select: NotRequired[int | None]
     step_ticks: Required[int]
 
 

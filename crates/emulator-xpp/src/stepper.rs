@@ -8,6 +8,20 @@
 //! settings the driver keeps but the model does not interpret; they are
 //! counted. Every other port register behaves as the [`DiscoveryPort`].
 //!
+//! The driver may share its port with another peer behind a chip select: it
+//! then takes only the words sent while the port's select register +0x10
+//! holds one of its declared select bits. Such a word completes at once and
+//! reads back from +0x60 unchanged; every other word reaches the port's own
+//! peer. The read-back of the driver's words is a declared law, not a
+//! measurement.
+//!
+//! A counted move that arrives while a counted move runs waits for it: the
+//! driver keeps the moves in order, and between two of them the busy output
+//! reads low for one step period, so each move ends with a falling edge. A
+//! run, or a word without the start bit, replaces the queued moves. The
+//! queue is a declared law, inferred from a body that sends its first moves
+//! back to back and then one move per busy edge.
+//!
 //! A moving motor takes one step per declared step period. Its busy output,
 //! a GPIO input pad of the body, reads high while it moves; its position
 //! sensor, another input pad, changes level every declared number of steps.
@@ -21,8 +35,11 @@ use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_ip::socionext::gpio::SharedPins;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 
 const SEND: u64 = 0x60;
+/// Chip-select register of the port.
+const SELECT: u64 = 0x10;
 const NIBBLE: u32 = 0xf000;
 const START: u32 = 1 << 11;
 const REVERSE: u32 = 1 << 10;
@@ -73,6 +90,12 @@ struct MotorState {
     position: i64,
     steps: u64,
     starts: u64,
+    /// Counted moves waiting for the current one: direction and steps.
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    queued: VecDeque<(bool, u64)>,
+    /// The motor rests between two moves until `next`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    resting: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -89,6 +112,8 @@ pub struct StepperPort {
     timing: Timing,
     pins: SharedPins,
     lines: ExternalLines,
+    /// Select bits of the driver on a shared port.
+    select: Option<u32>,
     state: State,
 }
 
@@ -133,7 +158,19 @@ impl StepperPort {
             timing,
             pins,
             lines,
+            select: None,
         })
+    }
+
+    /// Share `port`, which carries another peer, behind the chip-select
+    /// bits `select` of its register +0x10.
+    pub fn sharing(mut self, port: DiscoveryPort, select: u32) -> Result<Self, String> {
+        if select == 0 || port.base() != self.wiring.base {
+            return Err("Invalid stepper driver chip select".into());
+        }
+        self.port = port;
+        self.select = Some(select);
+        Ok(self)
     }
 
     fn set_pad(&self, pad: Pad, high: bool) {
@@ -152,11 +189,17 @@ impl StepperPort {
         };
         let busy = self.wiring.motors[index].busy;
         let motor = &mut self.state.motors[index];
+        let steps = u64::from(word & STEPS);
+        if word & START != 0 && steps != 0 && motor.remaining.is_some() {
+            motor.queued.push_back((word & REVERSE != 0, steps));
+            return;
+        }
+        motor.queued.clear();
+        motor.resting = false;
         if word & START == 0 {
             motor.next = None;
             motor.remaining = None;
         } else {
-            let steps = u64::from(word & STEPS);
             motor.reverse = word & REVERSE != 0;
             motor.remaining = (steps != 0).then_some(steps);
             motor.next = cx.now().checked_add(self.timing.step);
@@ -171,7 +214,19 @@ impl StepperPort {
 
     fn step(&mut self, cx: &mut Cx<'_>, index: usize) {
         let wiring = self.wiring.motors[index].clone();
+        let period = self.timing.step;
         let motor = &mut self.state.motors[index];
+        if motor.resting {
+            // The rest between two moves ends: the queued move starts.
+            motor.resting = false;
+            motor.next = motor.next.and_then(|at| at.checked_add(period));
+            motor.starts += 1;
+            if let Some(pad) = wiring.busy {
+                self.set_pad(pad, true);
+            }
+            self.lines.update(cx);
+            return;
+        }
         motor.steps += 1;
         motor.position += if motor.reverse { -1 } else { 1 };
         let done = match &mut motor.remaining {
@@ -181,13 +236,19 @@ impl StepperPort {
             }
             None => false,
         };
-        motor.next = if done {
+        let at = motor.next.and_then(|at| at.checked_add(period));
+        motor.next = if !done {
+            at
+        } else if let Some((reverse, steps)) = motor.queued.pop_front() {
+            motor.reverse = reverse;
+            motor.remaining = Some(steps);
+            motor.resting = true;
+            at
+        } else {
             motor.remaining = None;
             None
-        } else {
-            motor.next.and_then(|at| at.checked_add(self.timing.step))
         };
-        let (steps, moving) = (motor.steps, motor.next.is_some());
+        let steps = motor.steps;
         if let Some((pad, spacing)) = wiring.sensor
             && steps.is_multiple_of(spacing)
         {
@@ -195,7 +256,7 @@ impl StepperPort {
             self.set_pad(pad, !high);
         }
         if let Some(pad) = wiring.busy
-            && !moving
+            && done
         {
             self.set_pad(pad, false);
         }
@@ -204,10 +265,10 @@ impl StepperPort {
 
     fn check(&self, state: &State) -> Result<(), String> {
         if state.motors.len() != self.wiring.motors.len()
-            || state
-                .motors
-                .iter()
-                .any(|m| m.next.is_none() && m.remaining.is_some())
+            || state.motors.iter().any(|m| {
+                m.next.is_none() && (m.remaining.is_some() || m.resting)
+                    || m.remaining.is_none() && !m.queued.is_empty()
+            })
         {
             return Err("Invalid stepper driver checkpoint".into());
         }
@@ -223,9 +284,19 @@ impl Device for StepperPort {
         self.port.read(cx, address, size)
     }
     fn write(&mut self, cx: &mut Cx<'_>, address: u64, size: u8, value: u64) {
-        self.port.write(cx, address, size, value);
-        if size == 4 && address.wrapping_sub(self.wiring.base) == SEND {
-            self.command(cx, value as u32 & 0xffff);
+        let send = size == 4 && address.wrapping_sub(self.wiring.base) == SEND;
+        match self.select {
+            Some(select) if send && self.port.register(SELECT) & select != 0 => {
+                self.port.complete(value as u32);
+                self.command(cx, value as u32 & 0xffff);
+            }
+            Some(_) => self.port.write(cx, address, size, value),
+            None => {
+                self.port.write(cx, address, size, value);
+                if send {
+                    self.command(cx, value as u32 & 0xffff);
+                }
+            }
         }
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
@@ -402,6 +473,105 @@ mod tests {
         assert_eq!(lines.levels(), 1 << BUSY.line);
         advance(&mut d, &mut h, 10);
         assert_eq!(lines.levels(), 0);
+    }
+
+    #[test]
+    fn a_shared_port_routes_words_by_chip_select() {
+        use crate::serial::{DiscoveryPort, PEER_REGISTERS, Peer};
+        use fujimod_emulator_devices::test_host::read;
+        let (d, pins) = driver();
+        let mut registers = vec![0; PEER_REGISTERS];
+        registers[0x41] = 0x5a;
+        let port = DiscoveryPort::attached(BASE, Peer::Registers(registers)).unwrap();
+        let mut d = d.sharing(port, 2).unwrap();
+        let mut h = TestHost::new();
+        // Select 1: the register-file peer answers 0x4100 with register 0x41.
+        write(&mut d, &mut h, BASE + SELECT, 1);
+        write(&mut d, &mut h, BASE + SEND, 0x4100);
+        assert_eq!(read(&mut d, &mut h, BASE + SEND), 0x5a);
+        // A motor A word under select 1 is the peer's, not the driver's.
+        write(&mut d, &mut h, BASE + SEND, 0x2805);
+        assert_eq!(d.state.motors[0].starts, 0);
+        // Select 2: the driver takes the word, which reads back unchanged.
+        write(&mut d, &mut h, BASE + SELECT, 2);
+        write(&mut d, &mut h, BASE + SEND, 0x2805);
+        assert_eq!(read(&mut d, &mut h, BASE + SEND), 0x2805);
+        assert_eq!(read(&mut d, &mut h, BASE + 0x28) & 4, 4);
+        assert!(level(&pins, BUSY));
+        advance(&mut d, &mut h, 50);
+        assert!(!level(&pins, BUSY));
+        assert_eq!(d.state.motors[0].position, 5);
+    }
+
+    #[test]
+    fn counted_moves_queue_and_each_ends_with_a_falling_busy_edge() {
+        let pins = Pins::new([0; 16]);
+        let lines = ExternalLines::default();
+        let mut d = StepperPort::new(
+            Wiring {
+                base: BASE,
+                motors: vec![Motor {
+                    command: 0x2000,
+                    busy: Some(BUSY),
+                    sensor: None,
+                }],
+            },
+            Timing { step: 10 },
+            pins.clone(),
+            lines,
+        )
+        .unwrap();
+        let mut h = TestHost::new();
+        // Three moves of 3 steps sent back to back.
+        for _ in 0..3 {
+            write(&mut d, &mut h, BASE + SEND, 0x2803);
+        }
+        assert_eq!(d.state.motors[0].queued.len(), 2);
+        let mut falls = 0;
+        let mut was = level(&pins, BUSY);
+        for now in (5..=200).step_by(5) {
+            advance(&mut d, &mut h, now);
+            let high = level(&pins, BUSY);
+            falls += usize::from(was && !high);
+            was = high;
+        }
+        assert_eq!(falls, 3);
+        assert_eq!(d.state.motors[0].position, 9);
+        assert_eq!(d.state.motors[0].starts, 3);
+        // A word without the start bit drops what is queued.
+        write(&mut d, &mut h, BASE + SEND, 0x2805);
+        write(&mut d, &mut h, BASE + SEND, 0x2805);
+        write(&mut d, &mut h, BASE + SEND, 0x2000);
+        assert!(d.state.motors[0].queued.is_empty());
+        assert!(!level(&pins, BUSY));
+    }
+
+    #[test]
+    fn checkpoint_resumes_queued_moves() {
+        use fujimod_emulator_devices::test_host::assert_exact_restore;
+        let (mut d, _) = driver();
+        let mut h = TestHost::new();
+        for _ in 0..3 {
+            write(&mut d, &mut h, BASE + SEND, 0x2803);
+        }
+        advance(&mut d, &mut h, 35);
+        assert!(d.state.motors[0].resting);
+        assert_exact_restore(&mut d, |d| {
+            let mut h = TestHost::new();
+            advance(d, &mut h, 120);
+        });
+    }
+
+    #[test]
+    fn a_shared_port_needs_select_bits_and_the_same_base() {
+        use crate::serial::DiscoveryPort;
+        let (d, _) = driver();
+        assert!(d.sharing(DiscoveryPort::new(BASE).unwrap(), 0).is_err());
+        let (d, _) = driver();
+        assert!(
+            d.sharing(DiscoveryPort::new(BASE + 0x1000).unwrap(), 2)
+                .is_err()
+        );
     }
 
     #[test]

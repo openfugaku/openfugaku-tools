@@ -3842,6 +3842,15 @@
           "minimum": 0,
           "type": "integer"
         },
+        "select": {
+          "description": "Chip-select bits of the port's register +0x10 that address the driver\nwhen it shares the port with another serial peer, such as the sub-CPU;\nwords sent without them reach that peer.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "step_ticks": {
           "description": "Ticks per motor step.",
           "format": "uint64",

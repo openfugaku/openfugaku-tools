@@ -97,6 +97,41 @@ pub enum Peer {
         registers: Vec<(u8, u16)>,
     },
 }
+/// A serial port with its declared peer.
+fn serial_port(base: u64, peer: Peer) -> Result<serial::DiscoveryPort, String> {
+    let mut clock = None;
+    let peer = match peer {
+        Peer::None => serial::Peer::None,
+        Peer::Idle => serial::Peer::Idle,
+        Peer::Registers {
+            registers,
+            clock: c,
+            frames,
+        } => {
+            clock = c;
+            let mut values = vec![0; serial::PEER_REGISTERS];
+            for (register, value) in registers {
+                *values
+                    .get_mut(usize::from(register))
+                    .ok_or("X-Processor Pro serial peer register out of range")? = value;
+            }
+            match frames {
+                Some(frames) => serial::Peer::RegistersAndFrames {
+                    registers: values,
+                    frames: frames.into_iter().collect(),
+                },
+                None => serial::Peer::Registers(values),
+            }
+        }
+        Peer::Frames { registers } => serial::Peer::Frames(registers.into_iter().collect()),
+    };
+    let mut port = serial::DiscoveryPort::attached(base, peer)?;
+    if let Some(clock) = clock {
+        port = port.with_clock(clock)?;
+    }
+    Ok(port)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BlockFrames {
@@ -449,6 +484,12 @@ pub enum Model {
         port: u64,
         step_ticks: u64,
         motors: Vec<StepperMotor>,
+        /// Chip-select bits of the driver when it shares its port.
+        #[serde(default)]
+        select: Option<u32>,
+        /// The port's other peer, behind the chip select.
+        #[serde(default)]
+        peer: Option<Peer>,
     },
     /// Shutter motor and sensors on the GPIO banks; follows the GPIO node.
     Shutter {
@@ -1059,39 +1100,7 @@ pub fn build_at_epoch(
                 Box::new(serial::ConfigurationPort::new(base)?),
             )?,
             Model::SerialPort { base, peer } => {
-                let mut clock = None;
-                let peer = match peer {
-                    Peer::None => serial::Peer::None,
-                    Peer::Idle => serial::Peer::Idle,
-                    Peer::Registers {
-                        registers,
-                        clock: c,
-                        frames,
-                    } => {
-                        clock = c;
-                        let mut values = vec![0; serial::PEER_REGISTERS];
-                        for (register, value) in registers {
-                            *values
-                                .get_mut(usize::from(register))
-                                .ok_or("X-Processor Pro serial peer register out of range")? =
-                                value;
-                        }
-                        match frames {
-                            Some(frames) => serial::Peer::RegistersAndFrames {
-                                registers: values,
-                                frames: frames.into_iter().collect(),
-                            },
-                            None => serial::Peer::Registers(values),
-                        }
-                    }
-                    Peer::Frames { registers } => {
-                        serial::Peer::Frames(registers.into_iter().collect())
-                    }
-                };
-                let mut port = serial::DiscoveryPort::attached(base, peer)?;
-                if let Some(clock) = clock {
-                    port = port.with_clock(clock)?;
-                }
+                let port = serial_port(base, peer)?;
                 devices.register(base, serial::REGISTERS, Box::new(port))?
             }
             Model::Adc {
@@ -1650,6 +1659,8 @@ pub fn build_at_epoch(
                 port,
                 step_ticks,
                 motors,
+                select,
+                peer,
             } => {
                 let (_, lines) = gates
                     .as_ref()
@@ -1673,6 +1684,17 @@ pub fn build_at_epoch(
                         .ok_or("The stepper driver follows the GPIO bank")?,
                     lines.clone(),
                 )?;
+                let model = match (select, peer) {
+                    (Some(select), peer) => {
+                        model.sharing(serial_port(port, peer.unwrap_or(Peer::None))?, select)?
+                    }
+                    (None, None) => model,
+                    (None, Some(_)) => {
+                        return Err(
+                            "A stepper driver shares its port only behind a chip select".into()
+                        );
+                    }
+                };
                 devices.register(port, serial::REGISTERS, Box::new(model))?
             }
             Model::Decompressor { base, irq } => devices.register(

@@ -1048,7 +1048,9 @@ fn serial_nodes(
             return Err(format!("{label} port {port:#x} is not a serial port"));
         }
         if claimed.contains(&port) {
-            return Err(format!("{label} port {port:#x} is already claimed by another serial peer"));
+            return Err(format!(
+                "{label} port {port:#x} is already claimed by another serial peer"
+            ));
         }
         claimed.push(port);
         Ok(())
@@ -1059,7 +1061,16 @@ fn serial_nodes(
     if let Some(stepper) = &reset.stepper_driver {
         claim(stepper.port, "stepper driver")?;
     }
-    if let Some(sub_cpu) = &reset.sub_cpu {
+    // A stepper driver behind a chip select shares its port with that port's peer.
+    let shared = |port: u64| {
+        reset
+            .stepper_driver
+            .as_ref()
+            .is_some_and(|stepper| stepper.select.is_some() && stepper.port == port)
+    };
+    if let Some(sub_cpu) = &reset.sub_cpu
+        && !shared(sub_cpu.port)
+    {
         claim(sub_cpu.port, "sub-CPU")?;
     }
     if let Some(gauge) = &reset.battery_gauge
@@ -1067,11 +1078,14 @@ fn serial_nodes(
             .sub_cpu
             .as_ref()
             .is_some_and(|sub_cpu| sub_cpu.port == gauge.port)
+        && !shared(gauge.port)
     {
         claim(gauge.port, "battery gauge")?;
     }
     for idle in &reset.idle_serial_ports {
-        claim(idle.port, "idle serial")?;
+        if !shared(idle.port) {
+            claim(idle.port, "idle serial")?;
+        }
     }
     if !extra.is_empty() && reset.sub_cpu.is_none() {
         return Err("sub-CPU registers require a declared sub-CPU".into());
@@ -1088,52 +1102,57 @@ fn serial_nodes(
         {
             continue;
         }
-        let gauge_registers = reset
-            .battery_gauge
-            .as_ref()
-            .filter(|gauge| gauge.port == base)
-            .map(|gauge| {
-                gauge
-                    .registers
-                    .iter()
-                    .map(|r| (r.register, r.value))
-                    .collect::<Vec<_>>()
-            });
-        let peer = if let Some(sub_cpu) = reset.sub_cpu.as_ref().filter(|s| s.port == base) {
-            let mut registers: Vec<Value> = sub_cpu
-                .registers
-                .iter()
-                .map(|r| json!([r.register, r.value]))
-                .collect();
-            registers.extend(extra.iter().map(|&(r, v)| json!([r, v])));
-            let mut peer = json!({
-                "kind": "registers",
-                "registers": registers,
-                "clock": sub_cpu.clock.as_ref().map(|c| json!({
-                    "first": c.first, "hold": c.hold,
-                    "seconds": c.seconds, "ticks_per_second": c.ticks_per_second,
-                })),
-            });
-            if let Some(registers) = gauge_registers {
-                peer["frames"] = json!(registers);
-            }
-            peer
-        } else if let Some(registers) = gauge_registers {
-            json!({
-                "kind": "frames",
-                "registers": registers,
-            })
-        } else if reset.idle_serial_ports.iter().any(|idle| idle.port == base) {
-            json!({ "kind": "idle" })
-        } else {
-            json!({ "kind": "none" })
-        };
+        let peer = serial_peer(reset, extra, base);
         nodes.push(json!({
             "name": format!("serial{n}"),
             "model": { "kind": "serial-port", "base": base, "peer": peer },
         }));
     }
     Ok(nodes)
+}
+
+/// The declared peer of the serial port at `base`.
+fn serial_peer(reset: &HardwareReset, extra: &[(u8, u8)], base: u64) -> Value {
+    let gauge_registers = reset
+        .battery_gauge
+        .as_ref()
+        .filter(|gauge| gauge.port == base)
+        .map(|gauge| {
+            gauge
+                .registers
+                .iter()
+                .map(|r| (r.register, r.value))
+                .collect::<Vec<_>>()
+        });
+    if let Some(sub_cpu) = reset.sub_cpu.as_ref().filter(|s| s.port == base) {
+        let mut registers: Vec<Value> = sub_cpu
+            .registers
+            .iter()
+            .map(|r| json!([r.register, r.value]))
+            .collect();
+        registers.extend(extra.iter().map(|&(r, v)| json!([r, v])));
+        let mut peer = json!({
+            "kind": "registers",
+            "registers": registers,
+            "clock": sub_cpu.clock.as_ref().map(|c| json!({
+                "first": c.first, "hold": c.hold,
+                "seconds": c.seconds, "ticks_per_second": c.ticks_per_second,
+            })),
+        });
+        if let Some(registers) = gauge_registers {
+            peer["frames"] = json!(registers);
+        }
+        peer
+    } else if let Some(registers) = gauge_registers {
+        json!({
+            "kind": "frames",
+            "registers": registers,
+        })
+    } else if reset.idle_serial_ports.iter().any(|idle| idle.port == base) {
+        json!({ "kind": "idle" })
+    } else {
+        json!({ "kind": "none" })
+    }
 }
 
 /// Whether an SD host's update port is one the device accepts: an aligned word
@@ -1801,15 +1820,17 @@ fn nodes(
         );
     }
     if let Some(stepper) = &reset.stepper_driver {
-        node(
-            "stepper-driver".into(),
-            json!({
-                "kind": "stepper", "port": stepper.port, "step_ticks": stepper.step_ticks,
-                "motors": stepper.motors.iter().map(|m| json!({
-                    "command": m.command, "busy": m.busy, "sensor": m.sensor,
-                })).collect::<Vec<_>>(),
-            }),
-        );
+        let mut model = json!({
+            "kind": "stepper", "port": stepper.port, "step_ticks": stepper.step_ticks,
+            "motors": stepper.motors.iter().map(|m| json!({
+                "command": m.command, "busy": m.busy, "sensor": m.sensor,
+            })).collect::<Vec<_>>(),
+        });
+        if let Some(select) = stepper.select {
+            model["select"] = json!(select);
+            model["peer"] = serial_peer(reset, inputs.sub_cpu_registers, stepper.port);
+        }
+        node("stepper-driver".into(), model);
     }
     if let Some(keys) = &reset.key_lines {
         node(

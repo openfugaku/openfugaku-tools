@@ -725,8 +725,8 @@
         "poll_ticks": 48000
       },
       "stepper_driver": {
-        "basis": "X100F 2.12 focus drive: 0xd22d78 -> 0xd26364 sets driver fields 0x0b/0x0c/0x0d (register 9: start bit 11, direction bit 10, steps bits 9..0; field table 0xf42b04) and 0xd24a84 sends the queued 16-bit words through serial device 1, serial port 5 (0xfff2d000; its send word +0x60 held 0x0a01 after an emulated boot). Motor A commands carry top nibble 0x2 (words 0x2c00, 0x2800, 0x280e, 0x2402 at the lens initialization), motor B 0xa (0xa800, 0xa400). On the camera (a read-only capture in REC, 2026-11-26) bank 0 pin 7, external line 7 (focus_register_channel17), reads high during each focus drive; the lens initialization arms external line 3 (bank 0 pin 3, 0xd2d688) and waits for its edges. The step period and the sensor spacing are declared inputs, not measurements; motor B's outputs are not established.",
-        "port": 4294103040,
+        "basis": "X100F 2.12 focus drive: 0xd22d78 -> 0xd26364 sets driver fields 0x0b/0x0c/0x0d (register 9: start bit 11, direction bit 10, steps bits 9..0; field table 0xf42b04) and 0xd24a84 sends the queued 16-bit words through serial device 1. The device table 0xf3efc4 places device 1 on serial channel 2 (0xfff2a000), which the sub-CPU also uses: before each driver word the firmware writes +0x00 = 0x10f, +0x10 = 2 and +0x14 = 0x10, before each sub-CPU word +0x00 = 0xf, +0x10 = 1 and +0x14 = 0xa or 0xc, so the driver is the peer of chip-select bit 1 of +0x10 (an emulated X100F boot sends the driver's register headers of table 0xf42a7c only under select 2). Serial channel 5 (0xfff2d000) carries another chip's 196-register table and no driver word. Motor A commands carry top nibble 0x2 (words 0x2000, 0x2402, 0x2c00, 0x2800, 0x280e at the lens initialization, then 0x2806 chunks of the first focus move), motor B 0xa (0xa000, 0xa800, 0xa400). The focus drive advances one chunk per tick message 0x16ae, which 0xd21540 registers on interrupt entry 0x11 of table 0xf42d48: interrupt 0x64, an edge of external line 7, the busy pad. On the camera (a read-only capture in REC, 2026-11-26) bank 0 pin 7, external line 7 (focus_register_channel17), reads high during each focus drive; the lens initialization arms external line 3 (bank 0 pin 3, 0xd2d688) and waits for its edges. The step period, the sensor spacing and the read-back of the driver's words are declared inputs, not measurements; motor B's outputs are not established.",
+        "port": 4294090752,
         "step_ticks": 24000,
         "motors": [
           {
@@ -746,7 +746,8 @@
           {
             "command": 40960
           }
-        ]
+        ],
+        "select": 2
       },
       "imaging_frames": {
         "basis": "Borrowed from the X-T20 2.11 discovery inputs, not measured on an X100F. X-T20 basis: Measured: the imaging frame period of X-T20 2.11 in REC live view is 880000 ticks (18.333 ms). The count at 0x1c51068 advances once per frame sync frame (on the XP4 board it follows the frame sync period alone), and the statistics engine paces the live-view markers: one 0x02010400 per four statistics completions. In the camera's marker logs (evf-2026-10-22, lens-2026-10-29 and the REC and menu captures of 2026-10-29) the base 0x02010400 spacing is 73.33 ms (medians 73.325 to 73.345 ms over 300 to 1100 gaps), and between RAM captures of one boot the count at 0x1c51068 advances 4.01 and 4.02 per marker, so the frames themselves last 18.333 ms (4 x 880000 ticks = 73.33 ms). The camera also runs phases of 3 and 6 times the base period (220.0 ms and 440.0 ms between markers, the count still advancing 4 per marker); what selects them is not modeled. The display frame interrupts keep their own period.",

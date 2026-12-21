@@ -534,6 +534,11 @@ pub struct StepperDriverInput {
     pub step_ticks: u64,
     /// The driver's motors.
     pub motors: Vec<StepperMotorInput>,
+    /// Chip-select bits of the port's register +0x10 that address the driver
+    /// when it shares the port with another serial peer, such as the sub-CPU;
+    /// words sent without them reach that peer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub select: Option<u64>,
 }
 
 /// One motor of a stepper-motor driver.
