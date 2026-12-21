@@ -1316,6 +1316,39 @@ fn a_generated_lens_gives_its_35mm_equivalent_focal_length_beside_the_optical_on
 }
 
 #[test]
+fn a_lens_declaring_a_current_protocol_reports_it_as_a_captured_lens_does() {
+    // An X-E2S 1.11 (0x00966ed4) compares record +0x62/+0x63 with its own
+    // protocol, 2.50: a 1.00 lens draws THE NEW LENS FIRMWARE IS AVAILABLE,
+    // 2.30 (the captured XF23mmF1.4 R) does not.
+    let part = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../catalog/parts")
+            .join(name)
+    };
+    let document: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(part("xf50mmf1.0-r-wr-lens").join("part.json")).unwrap(),
+    )
+    .unwrap();
+    let invented = Spec::invented(&description_from_document(document).unwrap()).unwrap();
+    let captured = Spec::load(&part("xf23mmf1.4-r-lens")).unwrap();
+    let record = &invented.identification;
+    assert_eq!(record[0x5a..0x68], captured.identification[0x5a..0x68]);
+    assert_eq!((record[0x62], record[0x63]), (2, 0x30));
+    assert_eq!(&record[0x10..0x1f], b"XF50mmF1.0 R WR");
+    assert_eq!(
+        record.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte)),
+        0
+    );
+    let families = |spec: &Spec| {
+        (0..50)
+            .map(|at| configuration(spec)(0x7200bf + at))
+            .collect::<Vec<u8>>()
+    };
+    assert_eq!(families(&invented), families(&captured));
+    assert!(families(&invented).iter().any(|byte| *byte != 0));
+}
+
+#[test]
 fn a_captured_lens_holds_the_35mm_equivalent_table_the_generator_writes() {
     let directory =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/parts/xf23mmf1.4-r-lens");
@@ -1652,7 +1685,6 @@ fn catalog_lenses_load_and_invented_records_match_the_generator() {
                 description.identity.as_ref().unwrap(),
                 &description.optics,
                 &description.motion,
-                &description.id,
                 &description.name,
             )
             .unwrap();

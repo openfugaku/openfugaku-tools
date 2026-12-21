@@ -4,7 +4,7 @@
 //! lens identity and optics. A captured lens carries the real files instead.
 use super::{
     Axis, CATALOG_BLOCK_BYTES, Description, IDENTIFICATION_BYTES, Identity, Motion, NOMINAL_F,
-    Optics, ReadCatalog, Source, thirds,
+    Optics, Protocol, ReadCatalog, Source, thirds,
 };
 use std::path::Path;
 
@@ -45,9 +45,9 @@ pub(super) fn generate(
     identity: &Identity,
     optics: &Optics,
     motion: &Motion,
-    id: &str,
     name: &str,
 ) -> Result<(Vec<u8>, Option<Vec<u8>>, Vec<ReadCatalog>), String> {
+    let protocol = identity.protocol.as_ref().map(protocol_bytes).transpose()?;
     let identity = GeneratedIdentity {
         model: name,
         code: ascii::<8>(&identity.model_code, "model code")?,
@@ -70,35 +70,27 @@ pub(super) fn generate(
         zoom_steps: identity.zoom_steps.clamp(1, 100),
     };
     let mut identification = record(&identity);
-    let command_bitmap: &[u8] = if id == "xf16-80-lens" {
-        // The XP4 lens manager reads the name starting at byte 0x10 and
-        // expects the XF16-80 protocol revision and feature flags.
+    let mut command_families: &[u8] = &[];
+    if let Some((revision, families)) = &protocol {
+        // A current lens names itself at +0x10 (the XP4 lens manager reads
+        // it there) and reports its revisions and protocol version.
         identification[0x10..0x50].fill(0);
         let name = identity.model.as_bytes();
-        identification[0x10..0x10 + name.len()].copy_from_slice(name);
-        identification[0x5a..0x68].copy_from_slice(&[
-            0x01, 0x48, 0x01, 0x21, 0x02, 0x70, 0x02, 0x71, 0x02, 0x71, 0x89, 0x01, 0x22, 0,
-        ]);
+        let n = name.len().min(0x40);
+        identification[0x10..0x10 + n].copy_from_slice(&name[..n]);
+        identification[0x5a..0x68].copy_from_slice(revision);
         identification[IDENTIFICATION_BYTES - 1] = identification[..IDENTIFICATION_BYTES - 1]
             .iter()
             .fold(0u8, |sum, byte| sum.wrapping_sub(*byte));
-        // Supported command families read by the XP4 lens manager.
-        &[
-            0x01, 0x80, 0x7c, 0x83, 0xd7, 0x01, 0x07, 0x80, 0x01, 0x00, 0x71, 0x01, 0x07, 0x00,
-            0x25, 0x01, 0x07, 0x00, 0x00, 0x00, 0x03, 0x03, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0xff, 0x07, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x1f, 0x00, 0x01, 0x00, 0x38, 0x00, 0xff, 0x03,
-        ]
-    } else {
-        &[]
-    };
+        command_families = families;
+    }
     Ok((
         identification,
         Some(extended_record()),
         vec![ReadCatalog {
             selector: 6,
             attributes: 0,
-            data: identity.lens_data(command_bitmap),
+            data: identity.lens_data(command_families),
         }],
     ))
 }
@@ -116,7 +108,6 @@ pub fn write_generated_records(description: &Description, directory: &Path) -> R
         identity,
         &description.optics,
         &description.motion,
-        &description.id,
         &description.name,
     )?;
     std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
@@ -139,6 +130,33 @@ pub fn write_generated_records(description: &Description, directory: &Path) -> R
         write(&file.data, &catalog.data)?;
     }
     Ok(())
+}
+
+/// The command families bitmap at lens data 0x7200bf, as the captured
+/// XF23mmF1.4 R and the XF16-80 records give it.
+const COMMAND_FAMILY_BYTES: usize = 50;
+
+/// A declared protocol's record revision (14 bytes) and command families.
+fn protocol_bytes(protocol: &Protocol) -> Result<([u8; 14], Vec<u8>), String> {
+    let hex = |text: &str, field: &str| -> Result<Vec<u8>, String> {
+        if text.len() % 2 != 0 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(format!("lens protocol {field} must be hex bytes"));
+        }
+        Ok((0..text.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
+            .collect())
+    };
+    let revision: [u8; 14] = hex(&protocol.record_revision, "record revision")?
+        .try_into()
+        .map_err(|_| "lens protocol record revision must be 14 bytes".to_string())?;
+    let families = hex(&protocol.command_families, "command families")?;
+    if families.len() != COMMAND_FAMILY_BYTES {
+        return Err(format!(
+            "lens protocol command families must be {COMMAND_FAMILY_BYTES} bytes"
+        ));
+    }
+    Ok((revision, families))
 }
 
 fn record(identity: &GeneratedIdentity<'_>) -> Vec<u8> {
