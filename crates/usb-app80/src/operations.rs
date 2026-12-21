@@ -4,9 +4,7 @@ use fujimod_usb::{
     error::check_limit,
     ff80::{
         Session,
-        commands::configuration::{
-            ConfigurationLocation, ConfigurationView, ReadConfiguration, WriteConfiguration,
-        },
+        commands::configuration::{RamLocation, ReadConfiguration, WriteConfiguration},
     },
 };
 use fujimod_usb_app80_types::{DecodeError, Reply, Request};
@@ -16,20 +14,20 @@ use std::num::NonZeroU32;
 /// by default. The RAM command byte is followed by 32 argument/result bytes.
 #[derive(Clone, Copy, Debug)]
 pub struct Mailbox {
-    location: ConfigurationLocation,
-    parameters: ConfigurationLocation,
+    location: RamLocation,
+    parameters: RamLocation,
     limit: NonZeroU32,
 }
 impl Mailbox {
     pub fn new(page: u32, offset: u32, configuration_limit: NonZeroU32) -> Result<Self> {
-        let location = ConfigurationLocation {
-            view: ConfigurationView::Ram,
-            page,
-            offset,
-        };
+        let location = RamLocation { page, offset };
         // Validate the complete operation before any camera I/O is possible.
-        ReadConfiguration::new(location, NonZeroU32::new(33).unwrap(), configuration_limit)?;
-        let parameters = ConfigurationLocation {
+        ReadConfiguration::new(
+            location.into(),
+            NonZeroU32::new(33).unwrap(),
+            configuration_limit,
+        )?;
+        let parameters = RamLocation {
             offset: offset + 1,
             ..location
         };
@@ -52,8 +50,11 @@ impl Mailbox {
         let stage =
             WriteConfiguration::new(self.parameters, request.arguments().to_vec(), self.limit)?;
         let publish = WriteConfiguration::new(self.location, request.encode(), self.limit)?;
-        let read =
-            ReadConfiguration::new(self.location, NonZeroU32::new(length).unwrap(), self.limit)?;
+        let read = ReadConfiguration::new(
+            self.location.into(),
+            NonZeroU32::new(length).unwrap(),
+            self.limit,
+        )?;
         let span = session.trace().map(|t| {
             t.protocol(
                 fujimod_usb::trace::Layer::App80,

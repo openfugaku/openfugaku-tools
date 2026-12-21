@@ -175,19 +175,19 @@ fn fixture() -> (FirmwareBulk, FirmwareFlash, Payload, Vec<u8>) {
 fn cfg(offset: u32, value: u8, writing: bool) -> Vec<fujimod_usb::testing::Exchange> {
     use fujimod_usb::ff80::commands::configuration::*;
     use std::num::NonZeroU32;
-    let location = ConfigurationLocation {
-        view: ConfigurationView::Ram,
-        page: 0,
-        offset,
-    };
+    let location = RamLocation { page: 0, offset };
     let request = if writing {
         WriteConfiguration::new(location, vec![value], NonZeroU32::new(64).unwrap())
             .unwrap()
             .encode()
     } else {
-        ReadConfiguration::new(location, NonZeroU32::MIN, NonZeroU32::new(64).unwrap())
-            .unwrap()
-            .encode()
+        ReadConfiguration::new(
+            location.into(),
+            NonZeroU32::MIN,
+            NonZeroU32::new(64).unwrap(),
+        )
+        .unwrap()
+        .encode()
     };
     let mut reply = request[..36].to_vec();
     if !writing {

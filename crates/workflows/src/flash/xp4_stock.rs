@@ -244,14 +244,8 @@ pub(crate) async fn read(
     require(gate <= 1, "Unexpected debug gate value; nothing written")?;
     let capture = async {
         if gate == 0 {
-            configuration::write_byte_verified(
-                session,
-                ConfigurationView::Ram,
-                DEBUG_GATE,
-                1,
-                limits.configuration,
-            )
-            .await?;
+            configuration::write_byte_verified(session, DEBUG_GATE, 1, limits.configuration)
+                .await?;
         }
         let mut access = bulk::Access { session, limits };
         execute(&mut access, bulk, flash, payload, target, callbacks).await
@@ -286,14 +280,8 @@ async fn restore_gate(session: &mut Session, limits: Limits) -> bulk::Result<()>
             "Debug gate ownership changed; restoration withheld",
         )?;
         if current == 1 {
-            configuration::write_byte_verified(
-                session,
-                ConfigurationView::Ram,
-                DEBUG_GATE,
-                0,
-                limits.configuration,
-            )
-            .await?;
+            configuration::write_byte_verified(session, DEBUG_GATE, 0, limits.configuration)
+                .await?;
         }
         Ok(())
     }

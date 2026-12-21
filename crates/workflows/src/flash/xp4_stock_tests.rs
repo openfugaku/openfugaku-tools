@@ -211,10 +211,9 @@ fn saved() -> Vec<u8> {
 /// A RAM configuration read, or a write when `writing`, of the debug gate.
 fn gate(value: u8, writing: bool) -> Vec<E> {
     use fujimod_usb::ff80::commands::configuration::{
-        ConfigurationLocation, ReadConfiguration, WriteConfiguration,
+        RamLocation, ReadConfiguration, WriteConfiguration,
     };
-    let location = ConfigurationLocation {
-        view: ConfigurationView::Ram,
+    let location = RamLocation {
         page: 0,
         offset: DEBUG_GATE,
     };
@@ -223,7 +222,7 @@ fn gate(value: u8, writing: bool) -> Vec<E> {
             .unwrap()
             .encode()
     } else {
-        ReadConfiguration::new(location, NonZeroU32::MIN, limits().configuration)
+        ReadConfiguration::new(location.into(), NonZeroU32::MIN, limits().configuration)
             .unwrap()
             .encode()
     };

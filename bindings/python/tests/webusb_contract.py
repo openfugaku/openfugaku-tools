@@ -193,7 +193,7 @@ async def check_commands() -> bool:
     assert (geometry.capacity, geometry.page_bytes) == (4096, 256) and len(
         geometry.raw
     ) == 36
-    await s.write_configuration(usb.ConfigurationView.Ram, 0x181, b"abc", page=2)
+    await s.write_configuration(0x181, b"abc", page=2)
     assert (
         await s.read_configuration(usb.ConfigurationView.Ram, 0x181, 3, page=2)
         == b"abc"
