@@ -41,10 +41,10 @@ export interface SdCardFile {
   processor?: string;
   /**
    * A file of one release firmware's own SD card (`firmwares[].id`), such as an X-Processor 4
-   * body's install or rescue card; never offered for other cameras.
+   * body's install, rescue or remove card; never offered for other cameras.
    */
   firmware?: string;
-  /** Which of that firmware's cards holds the file: `install` or `rescue`. */
+  /** Which of that firmware's cards holds the file: `install`, `rescue` or `remove`. */
   card?: string;
   title?: string;
   author?: string;
@@ -71,7 +71,7 @@ const httpsUrl = (value: unknown) => {
     return false;
   }
 };
-const cardNames: ReadonlySet<unknown> = new Set(['install', 'rescue']);
+const cardNames: ReadonlySet<unknown> = new Set(['install', 'rescue', 'remove']);
 const optionalText = (value: unknown) =>
   value === undefined || (typeof value === 'string' && value.length > 0 && value.length < 200);
 function validateCard(value: unknown, firmwares: ReadonlySet<string>): SdCardFile[] {

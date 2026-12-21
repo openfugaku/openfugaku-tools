@@ -286,6 +286,20 @@ test('rejects old schemas, unsafe notes filenames and malformed download switche
       validateIndex({ ...index, firmwares: [{ ...index.firmwares[0], downloads }] }),
     ).toThrow();
 });
+test('a firmware card file names its install, rescue or remove card', async () => {
+  const { index } = await fixture();
+  const file = (card: string) => ({
+    path: 'FUJIMOD/SETTINGS.JSN',
+    asset: 'SETTINGS.JSN',
+    sha256: 'f'.repeat(64),
+    bytes: 2,
+    firmware: index.firmwares[0].id,
+    card,
+  });
+  for (const card of ['install', 'rescue', 'remove'])
+    expect(() => validateIndex({ ...index, sd_card_files: [file(card)] })).not.toThrow();
+  expect(() => validateIndex({ ...index, sd_card_files: [file('other')] })).toThrow();
+});
 test('edited Markdown is fetched as text without a checksum or byte count', async () => {
   const { files, fetcher } = await fixture();
   files.set('/releases/v2/notes.md', new Response('Updated notes, with a different length.'));
