@@ -8179,6 +8179,7 @@ class XMountLensElectrical(TypedDict, total=False):
 class XMountLensIdentity(TypedDict, total=False):
     class_code: Required[str]
     model_code: Required[str]
+    protocol: NotRequired[XMountLensProtocol | None]
     serial: Required[str]
     zoom_steps: NotRequired[int]
 
@@ -8205,6 +8206,11 @@ class XMountLensOptics(TypedDict, total=False):
     smallest_f: Required[int]
     stabilizer: Required[bool]
     widest_f: Required[list[int]]
+
+
+class XMountLensProtocol(TypedDict, total=False):
+    command_families: Required[str]
+    record_revision: Required[str]
 
 
 class XMountLensRecords(TypedDict, total=False):

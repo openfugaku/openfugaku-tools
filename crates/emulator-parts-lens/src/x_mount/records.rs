@@ -139,7 +139,7 @@ const COMMAND_FAMILY_BYTES: usize = 50;
 /// A declared protocol's record revision (14 bytes) and command families.
 fn protocol_bytes(protocol: &Protocol) -> Result<([u8; 14], Vec<u8>), String> {
     let hex = |text: &str, field: &str| -> Result<Vec<u8>, String> {
-        if text.len() % 2 != 0 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if !text.len().is_multiple_of(2) || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(format!("lens protocol {field} must be hex bytes"));
         }
         Ok((0..text.len())
