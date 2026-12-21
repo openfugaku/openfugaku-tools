@@ -256,9 +256,18 @@ impl Connection {
                     .map(|e| e.address)
                     .collect::<Vec<_>>(),
             )?;
-            let (lease, interface) = owner.local(selection).await?;
-            let input = interface.endpoint::<Bulk, In>(input_address)?;
-            let output = interface.endpoint::<Bulk, Out>(output_address)?;
+            let (mut lease, interface) = owner.local(selection).await?;
+            let endpoints = interface
+                .endpoint::<Bulk, In>(input_address)
+                .and_then(|input| Ok((input, interface.endpoint::<Bulk, Out>(output_address)?)));
+            let (input, output) = match endpoints {
+                Ok(endpoints) => endpoints,
+                Err(failure) => {
+                    // No transfer was attempted: release without fencing.
+                    lease.release();
+                    return Err(failure.into());
+                }
+            };
             return Ok(Self {
                 io: Backend::Usb(UsbIo {
                     interface,

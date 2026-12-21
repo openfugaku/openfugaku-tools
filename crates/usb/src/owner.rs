@@ -83,6 +83,8 @@ impl std::fmt::Debug for DeviceOwner {
 }
 /// A direct local session's exclusive logical claim. Dropping an unfinished
 /// session fences the owner; a successful ff80 close releases it explicitly.
+/// A lease that never reached the camera (its interface could not be claimed,
+/// or its caller gave up before any transfer) releases without fencing.
 pub struct LocalLease {
     owner: Arc<DeviceOwner>,
     id: u64,
@@ -412,13 +414,15 @@ impl DeviceOwner {
             .claim_interface(selection.interface)
             .await
             .map_err(error)?;
-        self.state.lock().unwrap().interface = Some((selection, iface.clone()));
         if iface.get_alt_setting() != selection.alternate {
             iface
                 .set_alt_setting(selection.alternate)
                 .await
                 .map_err(error)?;
         }
+        // Cache the interface only once it has the selected alternate, so a
+        // failed open is retried from the start rather than reused.
+        self.state.lock().unwrap().interface = Some((selection, iface.clone()));
         Ok(iface)
     }
     pub async fn local(
@@ -437,14 +441,18 @@ impl DeviceOwner {
             id
         };
         self.publish();
-        let lease = LocalLease {
+        // Nothing reaches the camera until the interface is claimed, so a
+        // failure or cancellation before then releases the claim unfenced.
+        let mut lease = LocalLease {
             owner: self.clone(),
             id,
-            released: false,
+            released: true,
             _guard: guard,
         };
         let _operation = self.operation.lock().await;
-        Ok((lease, self.interface(selection).await?))
+        let interface = self.interface(selection).await?;
+        lease.released = false;
+        Ok((lease, interface))
     }
     pub fn owns(&self, controller: &str) -> bool {
         self.state.lock().unwrap().claim == Some(Claim::Remote(controller.into()))
@@ -529,7 +537,14 @@ impl DeviceOwner {
                 })
                 .await;
             if result.is_err() {
-                self.state.lock().unwrap().fenced = true;
+                // Claiming the interface sends no FF80 exchange: free the
+                // camera for the next session instead of fencing it.
+                let mut state = self.state.lock().unwrap();
+                if state.claim == Some(Claim::Remote(controller.into())) {
+                    state.claim = None;
+                    state.remote_guard = None;
+                }
+                drop(state);
                 self.publish();
             }
             result?;
