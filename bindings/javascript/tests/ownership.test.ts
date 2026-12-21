@@ -238,6 +238,37 @@ try {
     options.free();
     limits.free();
   });
+  await test('a camera replugged while a session held it opens for the next session', async () => {
+    const [device] = await usb.discover(usb.DeviceFilter.Diagnostic);
+    await device.open();
+    const selection = new usb.InterfaceSelection(1, 2, 3),
+      limits = new usb.FirmwareLimits(256, 256, 256, 256),
+      options = new usb.TransferOptions(1000, 4096);
+    const held = await device.acquireSession(selection, limits, options);
+    const states = device.watch();
+    fixture.presence(false);
+    let state = await states.next();
+    while (state?.present) state = await states.next();
+    fixture.presence(true);
+    while (!state?.present) state = await states.next();
+    // The held session keeps the owner from reopening as the camera returns.
+    await assert.rejects(device.open(), /still holds/);
+    held.free();
+    // Reconnecting reset the camera: nothing from before it stays fenced.
+    assert.equal(device.status.fenced, false);
+    const session = await device.acquireSession(selection, limits, options);
+    assert.equal((await session.deviceInfo(usb.InfoSelector.Product)).text, 'SYNTHETIC');
+    assert.deepEqual(await session.close(), Uint8Array.of(0xaa, 0xbb));
+    assert.equal(device.status.open, true);
+    session.free();
+    states.close();
+    states.free();
+    await device.close();
+    device.free();
+    selection.free();
+    options.free();
+    limits.free();
+  });
 } finally {
   fixture.restore();
 }

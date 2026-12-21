@@ -57,6 +57,8 @@ struct State {
     present: bool,
     sharing: bool,
     needs_reopen: bool,
+    /// Shut down by its host. Only an explicit reopen opens it again.
+    closed: bool,
     generation: u64,
     watchers: Vec<async_channel::Sender<OwnerEvent>>,
     log: crate::owner_log::Recorder,
@@ -73,6 +75,17 @@ pub struct DeviceOwner {
     operation: async_lock::Mutex<()>,
     claim_lock: Arc<async_lock::Mutex<()>>,
     shutdown_lock: async_lock::Mutex<()>,
+}
+impl State {
+    /// Present again after a disconnect, not yet reopened, and not shut down.
+    fn reopens_on_use(&self) -> bool {
+        self.present && self.needs_reopen && !self.closed
+    }
+    /// A disconnect resets the camera, and reopening after it lifts the fence,
+    /// so only a fence since the last connection is reported.
+    fn fence_stands(&self) -> bool {
+        self.fenced && !self.needs_reopen
+    }
 }
 impl std::fmt::Debug for DeviceOwner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -185,7 +198,7 @@ impl DeviceOwner {
             present: state.present,
             open: !state.stopped,
             sharing: state.sharing,
-            fenced: state.fenced,
+            fenced: state.fence_stands(),
             session_owner: state.claim.as_ref().map(|claim| match claim {
                 Claim::Local(_) => SessionOwner::Local {
                     tool: state.local_tool.clone(),
@@ -307,6 +320,7 @@ impl DeviceOwner {
             return Err(error("USB device disconnected while reopening"));
         }
         state.stopped = false;
+        state.closed = false;
         if needs_reopen {
             state.needs_reopen = false;
             state.fenced = false;
@@ -363,6 +377,15 @@ impl DeviceOwner {
         }
         drop(state);
         self.publish();
+    }
+    /// A camera that came back while a session still held it cannot reopen at
+    /// once (`reopen` refuses while the claim is held). Its next session or
+    /// remote Open reopens it instead, unless its host shut it down.
+    async fn reopen_returned(&self) -> Result<()> {
+        if self.state.lock().unwrap().reopens_on_use() {
+            self.reopen().await?;
+        }
+        Ok(())
     }
     fn available(state: &State) -> Result<()> {
         if !state.present {
@@ -426,6 +449,7 @@ impl DeviceOwner {
         selection: Selection,
     ) -> Result<(LocalLease, UsbInterface)> {
         self.validate_selection(selection)?;
+        self.reopen_returned().await?;
         let guard = self.claim_lock.try_lock_arc().ok_or_else(|| error("Camera is in use by another session. Wait for its controller to release the device."))?;
         let id = {
             let mut state = self.state.lock().unwrap();
@@ -473,6 +497,7 @@ impl DeviceOwner {
         {
             let mut state = self.state.lock().unwrap();
             state.stopped = true;
+            state.closed = true;
             state.sharing = false;
             if matches!(state.claim, Some(Claim::Remote(_))) {
                 state
@@ -509,6 +534,7 @@ impl DeviceOwner {
                 interface,
                 alternate,
             })?;
+            self.reopen_returned().await?;
             {
                 let guard = self.claim_lock.try_lock_arc().ok_or_else(|| error("Camera is in use by another session. Wait for its controller to release the device."))?;
                 let mut state = self.state.lock().unwrap();
