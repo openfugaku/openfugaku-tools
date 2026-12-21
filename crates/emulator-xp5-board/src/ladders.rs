@@ -298,6 +298,23 @@ pub struct GpioKey {
     pub basis: String,
 }
 
+/// A two-position switch on one GPIO pad: the pad reads high at one position
+/// and low at the other, so the firmware's scanner reports a row for each
+/// position of the lever. The positions are the catalog control's own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GpioSwitch {
+    pub name: String,
+    pub pin: Pin,
+    /// The position the pad reads high at.
+    pub high: String,
+    /// The position the pad reads low at.
+    pub low: String,
+    /// The position the body powers on at: the pad's declared reset level.
+    pub initial: String,
+    pub basis: String,
+}
+
 /// Body-declared ladders and the body's other declared controls.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -322,6 +339,9 @@ pub struct Options {
     pub fn_dial: Option<QuadratureDial>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gpio_keys: Vec<GpioKey>,
+    /// Latched two-position switches read on one GPIO pad.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gpio_switches: Vec<GpioSwitch>,
     /// Holding the first key also closes the second key's contact on another wire: a rung on
     /// another ladder, or a GPIO key's pad.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -806,6 +826,29 @@ impl Options {
             }
             if gpio.basis.trim().is_empty() {
                 return Err(format!("{:?} GPIO key has no basis", gpio.key));
+            }
+        }
+        for switch in &self.gpio_switches {
+            switch.pin.validate()?;
+            if switch.name.trim().is_empty() || !names.insert(switch.name.to_ascii_lowercase()) {
+                return Err(format!(
+                    "GPIO switch name {:?} is empty or repeats",
+                    switch.name
+                ));
+            }
+            if !pads.insert((switch.pin.port, switch.pin.pin)) {
+                return Err(format!("{} reuses a GPIO pad", switch.name));
+            }
+            let power_on = switch.initial.eq_ignore_ascii_case(&switch.high)
+                || switch.initial.eq_ignore_ascii_case(&switch.low);
+            if switch.high.eq_ignore_ascii_case(&switch.low)
+                || !power_on
+                || switch.basis.trim().is_empty()
+            {
+                return Err(format!(
+                    "{} needs two positions, its power-on position and a basis",
+                    switch.name
+                ));
             }
         }
         Ok(())

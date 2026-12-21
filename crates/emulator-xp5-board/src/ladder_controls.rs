@@ -110,6 +110,7 @@ pub fn ladders(resolved: &ResolvedConfiguration) -> Result<Option<ladders::Optio
         front_dial: None,
         fn_dial: None,
         gpio_keys: Vec::new(),
+        gpio_switches: Vec::new(),
         coupled_contacts: Vec::new(),
     };
     extension(body, &mut options, inputs)?;
@@ -649,10 +650,45 @@ band 0, 1 at band 1, 3 at band 2, 0 at band 3, 0 at C (saved UI_SETP_FILM_SIM de
 11 at FS1, 14 at ACROS, 21 at band 9, 19 at band 10 and 22 at the idle band 11 (ADC 4001..4095, row 28). \
 The body's idle sample 4095 reads REALA ACE.";
 
+const XT50_AUTO_LEVER: &str = "X-T50 1.32 auto mode selector lever: scanner rows 67 and 68 (physical keys 299 and 300,\n\
+events 8226 (0x2022 AUTO) and 8227 (0x2023 manual)) are kind 2 with source 983047 = 0xf0007 (port 15 pin 7)\n\
+and upper fields 1 and 0, so the scanner posts row 67 while GPIO 15.7 reads high and row 68 while it reads low:\n\
+the lever is one pad, not two contacts (control-ids.generated.json). Probe 222 of 2026-12-20: GPIO 15.7 low\n\
+gives record mode 0x21 (PROGRAM, the manual P/S/A/M position) and high gives record mode 1 (SR AUTO).\n\
+fujimod/catalog/bodies/xt50/body.json declares the pad's reset level low, so the body powers on in manual.";
+
+const XT50_FLASH_LEVER: &str = "X-T50 1.32 flash pop-up lever: scanner row 69 (physical key 78, POP, event 22) is kind 2 with\n\
+source 851973 = 0xd0005 (port 13 pin 5) and upper field 1, so the scanner posts the row while GPIO 13.5 reads\n\
+high. Probe A17 of 2026-12-20: the pad low reads flash_pop_status 1 (POPDOWN), flash kind 0, single pattern 5\n\
+(OFF) and TTL 0; the pad high restores the raised, TTL pose. body.json declares the pad's reset level low, so\n\
+the body powers on with the flash lowered.";
+
+const XT50_REAR_COUNT: &str = "X-T50 1.32 rear command dial: 0x14f8b98, called from the scanner pass 0x14f8d2c, reads\n\
+power-controller register 0x36 through serial_register_read_cached 0x14c86f8 and takes the low nibble as a\n\
+signed step count (bits 2..0 magnitude, bit 3 sign; 0x14f8c2c). For each step it posts physical key 0x66\n\
+(102, CMD_LEFT) or 0x67 (103, CMD_RIGHT) pressed through the key-event entry 0x14f83ac, then reloads the busy\n\
+word 0x217489c that the rear-press callback 0x14f7670 tests. Configuration byte 0x3809 bit 3 inverts the\n\
+direction (0x14f8c3c); it is 0 in the default page, so a positive count posts 0x66. The X-E5 1.12 wires the\n\
+same register and layout (0x1525ae0).";
+
+const XT50_FRONT_GRAY: &str = "X-T50 1.32 front command dial: dial_poll 0x14fa818 walks the two scanner records at\n\
+0x1d4dc00 and 0x1d4dc28 (stride 0x28), whose physical keys are 0x4f (79) and 0x50 (80); both name the sample\n\
+descriptor 0x1d4db48 (mode 0 at +0x38) whose 0x1d4dbb0 pair word reads pins 9 and 10 (port 0 pins 9 and 10)\n\
+through gpio_pin_read 0x1474f18 inside key_dial_sample_phases 0x14fb3e4: phase = level(0.9) << 1 |\n\
+level(0.10) (0x14fb440..0x14fb44c). The record callback 0x14fba8c runs the phase state machine at 0x1d4dbd8\n\
+(0x14fbad0, 0x14fbbbc, 0x14fbbf8, 0x14fbd08, 0x14fbdc4) which reports physical 0x4f or 0x50 through 0x14fbc80;\n\
+the generated event translation sends them to event 71 (CMD2_R) and 70 (CMD2_L). The pads read high at rest\n\
+(phase 3), the X-E5 1.12 and X-M5 1.30 front-dial layout on the same two pins. Strict probe probeF-dials of\n\
+2026-12-21: the cycle 3, 1, 0, 2, 3 posted physical 79 and the cycle 3, 2, 0, 1, 3 posted 80, so a positive\n\
+detent (FRONT+, the CMD2_R key 79 that the X-S20 3.30 and X-M5 1.30 name increase) steps the phase backwards:\n\
+edges_per_step -4. At 2 ms per edge both detents reached the key handler once each.";
+
 /// The X-T50's ADC 1, 2 and 11 push-button wires, the focus-stick diagonals and
 /// the focus-mode selector's two-channel code. The catalog carries one rung per
 /// control held alone; the combined presses and the diagonal stick directions
-/// are added here.
+/// are added here. The auto mode selector lever and the flash pop-up lever are
+/// the body's two single-pad switches, and the command dials are the counted
+/// power-controller register and the Gray pair on GPIO 0.9 and 0.10.
 fn xt50_extension(options: &mut ladders::Options) -> Result<(), String> {
     fn ladder(options: &mut ladders::Options, channel: u8) -> Result<&mut ladders::Ladder, String> {
         options
@@ -921,6 +957,42 @@ halfword 1109) and 14433 (0x3861, halfword 1252) against scanner source 14.",
             XT50_FILM,
         ),
     ]);
+    // The auto mode selector lever (GPIO 15.7) and the flash pop-up lever
+    // (GPIO 13.5) are each one pad whose level the scanner reads as two rows.
+    options.gpio_switches = vec![
+        ladders::GpioSwitch {
+            name: "auto".into(),
+            pin: Pin { port: 15, pin: 7 },
+            high: "AUTO".into(),
+            low: "manual".into(),
+            initial: "manual".into(),
+            basis: XT50_AUTO_LEVER.into(),
+        },
+        ladders::GpioSwitch {
+            name: "flash".into(),
+            pin: Pin { port: 13, pin: 5 },
+            high: "raised".into(),
+            low: "lowered".into(),
+            initial: "lowered".into(),
+            basis: XT50_FLASH_LEVER.into(),
+        },
+    ];
+    // The rear dial is the power controller's counted register 0x36 and the
+    // front dial the Gray pair on GPIO 0.9 and 0.10.
+    options.rear_dial = Some(ladders::CommandDial::Counting(ladders::CountingDial {
+        register: 0x36,
+        front_high_nibble: false,
+        basis: XT50_REAR_COUNT.into(),
+    }));
+    options.front_dial = Some(ladders::QuadratureDial {
+        outputs: ladders::QuadratureOutputs::Gpio {
+            pins: [Pin { port: 0, pin: 9 }, Pin { port: 0, pin: 10 }],
+        },
+        rest_phase: 3,
+        edge_period_ms: 2,
+        edges_per_step: -4,
+        basis: XT50_FRONT_GRAY.into(),
+    });
     Ok(())
 }
 
@@ -2101,6 +2173,7 @@ fn extension_ids(
                     "Focus stick down-right",
                 ),
                 (Key::Fn2, "fn2_button", "Fn2 button"),
+                (Key::AfOn, "af_on_button", "AFON button"),
                 (
                     Key::RearPush,
                     "rear_command_dial.press",
@@ -2113,8 +2186,10 @@ fn extension_ids(
                 ),
             ],
             &[
+                ("auto", "auto_mode_selector_lever"),
                 ("ev", "exposure_compensation_dial"),
                 ("film", "film_simulation_dial"),
+                ("flash", "flash_pop_up_lever"),
                 ("focus", "focus_mode_selector"),
                 ("ss", "shutter_speed_dial"),
             ],
@@ -3030,14 +3105,14 @@ mod tests {
             wires,
             [1, 2, 11, 14].map(|channel| ladders::Wire::Adc { channel })
         );
-        // 12 catalog rungs plus the four focus-stick diagonals of the board table.
+        // 13 catalog rungs plus the four focus-stick diagonals of the board table.
         assert_eq!(
             options
                 .ladders
                 .iter()
                 .map(|ladder| ladder.rungs.len())
                 .sum::<usize>(),
-            16
+            17
         );
         let rung = |key: Key| {
             options
@@ -3056,6 +3131,7 @@ mod tests {
         assert_eq!(rung(Key::AeLock), (2618, 3066, 2842));
         assert_eq!(rung(Key::Back), (3067, 3750, 3408));
         assert_eq!(rung(Key::Fn1), (3067, 3750, 3408));
+        assert_eq!(rung(Key::AfOn), (2326, 3066, 2696));
         assert_eq!(rung(Key::StickUp), (1443, 1766, 1604));
         assert_eq!(rung(Key::StickRight), (2102, 2325, 2213));
         assert_eq!(rung(Key::StickLeft), (2618, 3066, 2842));
@@ -3158,7 +3234,45 @@ mod tests {
         assert_eq!(band("film", "classic_chrome"), (0, 503, 251));
         // The body's idle samples read 0 on ADC 7, A on ADC 13 and REALA ACE on ADC 3.
         assert!(options.switches.is_empty());
-        assert!(options.rear_dial.is_none() && options.front_dial.is_none());
+        let switches: Vec<_> = options
+            .gpio_switches
+            .iter()
+            .map(|switch| {
+                (
+                    switch.name.as_str(),
+                    switch.pin.port,
+                    switch.pin.pin,
+                    switch.high.as_str(),
+                    switch.low.as_str(),
+                    switch.initial.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            switches,
+            [
+                ("auto", 15, 7, "AUTO", "manual", "manual"),
+                ("flash", 13, 5, "raised", "lowered", "lowered"),
+            ]
+        );
+        // The rear dial is the power controller's counted register 0x36 and the
+        // front dial the Gray pair on GPIO 0.9 and 0.10, as on the X-E5.
+        match options.rear_dial.as_ref().unwrap() {
+            ladders::CommandDial::Counting(dial) => {
+                assert_eq!((dial.register, dial.front_high_nibble), (0x36, false));
+            }
+            other => panic!("the X-T50 rear dial is not counted: {other:?}"),
+        }
+        let front = options.front_dial.as_ref().unwrap();
+        assert_eq!(
+            front.outputs,
+            ladders::QuadratureOutputs::Gpio {
+                pins: [Pin { port: 0, pin: 9 }, Pin { port: 0, pin: 10 }]
+            }
+        );
+        // A positive detent is the cycle 3, 1, 0, 2, 3, the one probeF-dials saw post
+        // physical 79 (CMD2_R): the X-M5's FRONT+ key.
+        assert_eq!((front.rest_phase, front.edges_per_step), (3, -4));
         let names = panel_names(&ResolvedConfiguration::bundled("xt50-132").unwrap()).unwrap();
         assert_eq!(
             names.shutter.unwrap().1,
@@ -3168,6 +3282,9 @@ mod tests {
         assert_eq!(names.positions["ev"].0, "exposure_compensation_dial");
         assert_eq!(names.positions["ss"].0, "shutter_speed_dial");
         assert_eq!(names.positions["film"].0, "film_simulation_dial");
+        assert_eq!(names.positions["auto"].0, "auto_mode_selector_lever");
+        assert_eq!(names.positions["flash"].0, "flash_pop_up_lever");
+        assert_eq!(names.keys[&Key::AfOn].0, "af_on_button");
         assert_eq!(names.keys[&Key::Quick].0, "quick_menu_button");
         assert_eq!(names.keys[&Key::Fn1].0, "fn1_button");
         assert_eq!(names.keys[&Key::Fn2].0, "fn2_button");

@@ -533,6 +533,30 @@ pub fn compile(
             cases,
         });
     }
+    for switch in &options.gpio_switches {
+        let (id, label) = names
+            .positions
+            .get(&switch.name)
+            .ok_or_else(|| format!("switch {} has no catalog control", switch.name))?;
+        controls.push(Control {
+            id: id.clone(),
+            label: label.clone(),
+            kind: "dial".into(),
+            positions: vec![switch.low.clone(), switch.high.clone()],
+            initial: switch.initial.clone(),
+            unavailable: None,
+        });
+        circuits.push(Circuit {
+            controls: vec![id.clone()],
+            cases: [(false, &switch.low), (true, &switch.high)]
+                .into_iter()
+                .map(|(level, position)| Case {
+                    positions: vec![position.clone()],
+                    signals: vec![gpio(switch.pin, level)],
+                })
+                .collect(),
+        });
+    }
     if let Some(((id, label), [half, full])) = &names.shutter {
         controls.push(Control {
             id: id.clone(),

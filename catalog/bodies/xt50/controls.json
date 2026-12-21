@@ -389,10 +389,40 @@
       "icon": "flash",
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "raised",
+          "label": "Raised",
+          "description": "Pop the built-in flash up."
+        },
+        {
+          "id": "lowered",
+          "label": "Lowered",
+          "description": "Flash retracted and off."
+        }
+      ],
       "default_function": "Pop up the flash.",
       "mechanical": false,
       "behavior": {
-        "kind": "lever"
+        "kind": "lever",
+        "positions": [
+          {
+            "id": "raised",
+            "key": {
+              "kind": "debug_key",
+              "name": "POP"
+            },
+            "asserted": true
+          },
+          {
+            "id": "lowered",
+            "key": {
+              "kind": "debug_key",
+              "name": "POP"
+            },
+            "asserted": false
+          }
+        ]
       }
     },
     "fn1_button": {
@@ -831,14 +861,21 @@
         "channel": 11
       },
       "levels": 4096,
-      "basis": "The X-T50 1.32 scanner row 66 (physical key 76, FUNCTION, event 34) is kind 5 with callback 0x14f7c34, which compares the cached 12-bit sample at 0x21744f6 (channel 11 of the ADC array at 0x21744e0) against configuration tags 0x3891 to 0x389f through cfg_u16_read 0x158435c. Values are halfwords of the update's installed configuration window (flash offset 6684672, 2370592 bytes, SHA-256 b456832c3e55a3c47137bacca7813db327d94d910bcf6d8132a67fb0cfda4f97, fujimod/catalog/firmware/xt50/1.32/settings.generated.json configuration), read from the inverted update image at DAT bias 0x2bc. The run's ADC channel 11 sample is 4095, outside every band; the sample is the band midpoint.",
+      "basis": "The X-T50 1.32 scanner rows 66 and 75 (physical keys 76 and 86; FUNCTION and event 8232) are kind 5 with callback 0x14f7c34, which compares the cached 12-bit sample at 0x21744f6 (channel 11 of the ADC array at 0x21744e0) against configuration tags 0x3891 to 0x389f through cfg_u16_read 0x158435c. Values are halfwords of the update's installed configuration window (flash offset 6684672, 2370592 bytes, SHA-256 b456832c3e55a3c47137bacca7813db327d94d910bcf6d8132a67fb0cfda4f97, fujimod/catalog/firmware/xt50/1.32/settings.generated.json configuration), read from the inverted update image at DAT bias 0x2bc. The run's ADC channel 11 sample is 4095, outside every band; the sample is the band midpoint.",
       "rungs": [
         {
           "control_id": "fn1_button",
           "band_low": 3067,
           "band_high": 3750,
           "sample": 3408,
-          "basis": "Scanner row 66 callback 0x14f7c34 reads tag 0x389f (3067) as the low bound and 0x389d (3750) as the high bound (0x14f7c6c). The callback also accepts 2102..2325 (tags 0x3893 2102, 0x3891 2325) for Fn1 and 2618..3066 and 2326..2617 (tags 0x389b, 0x3899 and 0x3897, 0x3895) for physical key 86 (event 8232), which the catalog has no control for; only the exclusive Fn1 band is a rung here. The sample is the band midpoint."
+          "basis": "Scanner row 66 callback 0x14f7c34 reads tag 0x389f (3067) as the low bound and 0x389d (3750) as the high bound (0x14f7c6c). The callback also accepts an Fn1 press at 2102..2325 (tags 0x3893 2102, 0x3891 2325) according to research/xt50-132/controls.md section 2; that band is left undeclared because the model holds one band per key and the 2326..3066 band between them belongs to row 75's contact, so no single Fn1 band spans both. The sample is the band midpoint."
+        },
+        {
+          "control_id": "af_on_button",
+          "band_low": 2326,
+          "band_high": 3066,
+          "sample": 2696,
+          "basis": "Scanner row 75 (physical key 86, event 8232) has no debug key name; callback 0x14f7c34 accepts physical key 0x56 (86) at two adjoining configuration tag pairs, 0x3897 (2326) with 0x3895 (2617) and 0x389b (2618) with 0x3899 (3066), so 2326..3066 is the whole band row 75 reports. It carries the X-T50's AF-ON contact: every other catalog button has its own located row (Fn1 row 66, Fn2 row 74 GPIO 15.8, AE-L row 79 at physical 90, MENU/BACK/stick-push on ADC 2, DRIVE/PLAY/Q on ADC 1), af_on_button is the only button left, and the manual lists AFON on the same rear page 339 as Fn2. The walkthrough's acceptance key AFON is physical key 86. Values are halfwords of the installed configuration page (flash offset 6684672, 2370592 bytes, SHA-256 b456832c3e55a3c47137bacca7813db327d94d910bcf6d8132a67fb0cfda4f97, fujimod/catalog/firmware/xt50/1.32/settings.generated.json configuration). The sample is the band midpoint."
         }
       ]
     },
