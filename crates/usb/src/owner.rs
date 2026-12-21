@@ -860,6 +860,7 @@ impl DeviceOwners {
     /// owner with the same identity takes it, so its sessions and share resume.
     pub async fn connected(&self, info: nusb::DeviceInfo) {
         let mut devices = self.devices.lock().await;
+        Self::evict_unused(&mut devices.1);
         let owner = match devices.1.get(&info.id()) {
             Some(owner) => owner.clone(),
             None => match Self::returning(&mut devices.1, info) {
@@ -868,6 +869,12 @@ impl DeviceOwners {
             },
         };
         owner.set_present(true);
+    }
+    /// Forget absent owners that only this registry holds: no session, share or
+    /// device handle can resume through them, so a returning camera starts a
+    /// new owner instead.
+    fn evict_unused(devices: &mut HashMap<nusb::DeviceId, Arc<DeviceOwner>>) {
+        devices.retain(|_, owner| Arc::strong_count(owner) > 1 || owner.status().present);
     }
     /// Move the absent owner that identifies `info` to its new host id.
     fn returning(
@@ -884,12 +891,15 @@ impl DeviceOwners {
         Some(owner)
     }
     pub async fn disconnected(&self, id: nusb::DeviceId) {
-        if let Some(owner) = self.devices.lock().await.1.get(&id) {
+        let mut devices = self.devices.lock().await;
+        if let Some(owner) = devices.1.get(&id) {
             owner.set_present(false);
         }
+        Self::evict_unused(&mut devices.1);
     }
     pub async fn get(&self, info: nusb::DeviceInfo) -> Result<Arc<DeviceOwner>> {
         let mut devices = self.devices.lock().await;
+        Self::evict_unused(&mut devices.1);
         if let Some(owner) = devices.1.get(&info.id()).cloned() {
             if !owner.status().open {
                 owner.reopen().await?;

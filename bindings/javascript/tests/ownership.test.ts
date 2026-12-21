@@ -32,6 +32,33 @@ try {
     await changing;
     fixture.log.length = 0;
   });
+  await test('an absent camera nobody holds leaves the owner registry', async () => {
+    const [device] = await usb.discover(usb.DeviceFilter.Diagnostic);
+    const id = device.id;
+    const states = device.watch();
+    fixture.presence(false);
+    let state = await states.next();
+    while (state?.present) state = await states.next();
+    // Release every handle: only the registry still holds the absent owner.
+    states.close();
+    states.free();
+    device.free();
+    fixture.presence(true);
+    const [returned] = await usb.discover(usb.DeviceFilter.Diagnostic);
+    // A held owner resumes with its id (the test above); an unheld one is
+    // gone, so the returning camera gets a fresh owner.
+    assert.notEqual(returned.id, id);
+    // Leave no owner for the tests below: unplugged and unheld, it is forgotten.
+    const leaving = returned.watch();
+    fixture.presence(false);
+    state = await leaving.next();
+    while (state?.present) state = await leaving.next();
+    leaving.close();
+    leaving.free();
+    returned.free();
+    fixture.presence(true);
+    fixture.log.length = 0;
+  });
   await test('one Rust owner serves local and remote sessions through share start and stop', async () => {
     const [device] = await usb.discover(usb.DeviceFilter.Diagnostic);
     const events = device.watch();
