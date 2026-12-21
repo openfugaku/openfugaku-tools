@@ -296,6 +296,8 @@ pub struct Request {
     pub picture_focus: Option<fujimod_emulator_session::SceneFocus>,
     /// A virtual access point attached to the run's MT5931 endpoint.
     pub access_point: Option<serde_json::Map<String, serde_json::Value>>,
+    /// A virtual phone that joins the network the run's MT5931 endpoint serves.
+    pub phone: Option<serde_json::Map<String, serde_json::Value>>,
     /// The lens part folder (its `part.json` and records) or a standalone lens
     /// description file beside its records, for an EXR II body's X-mount
     /// connector. `None`: an empty mount.
@@ -336,6 +338,7 @@ impl Request {
             picture_ev: None,
             picture_focus: None,
             access_point: None,
+            phone: None,
             lens: None,
             kept: KeptMedia::default(),
         }
@@ -757,6 +760,11 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
     if request.access_point.is_some() && path != StartupPath::Exr2 {
         return Err(refuse(format!(
             "a virtual MT5931 access point is unavailable for {processor}"
+        )));
+    }
+    if request.phone.is_some() && path != StartupPath::Exr2 {
+        return Err(refuse(format!(
+            "a virtual phone on an MT5931 network is unavailable for {processor}"
         )));
     }
     if request.lens.is_some() && path != StartupPath::Exr2 {
@@ -1187,6 +1195,7 @@ pub(crate) fn construct(
             clock_seconds_2000: request.clock_seconds_2000,
             scene: request.scene.clone(),
             access_point: request.access_point.clone().map(serde_json::Value::Object),
+            phone: request.phone.clone().map(serde_json::Value::Object),
             lens: request.lens.clone(),
         },
     )

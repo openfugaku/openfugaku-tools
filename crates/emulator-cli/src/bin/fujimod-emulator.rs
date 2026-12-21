@@ -1583,6 +1583,7 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
             .access_point
             .clone()
             .map(serde_json::Value::Object),
+        phone: options.camera.phone.clone().map(serde_json::Value::Object),
         lens: None,
     };
     let selection = options.resolved.reference.clone();

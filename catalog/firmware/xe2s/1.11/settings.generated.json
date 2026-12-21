@@ -105,6 +105,51 @@
       "basis": "Explicit synthetic proximity-controller configuration using the fallback byte column of the checked 27-row stock table 0xb1e104. Getter 0x96aa2c normally reads these configuration offsets. Includes the supported E5 command; zeros are not valid command bytes. These are declared external inputs, not an executed defaults routine."
     },
     {
+      "offset": 38722,
+      "bytes": [
+        70,
+        85,
+        74,
+        73,
+        70,
+        73,
+        76,
+        77,
+        45,
+        88,
+        45,
+        69,
+        50,
+        83,
+        45,
+        48,
+        48,
+        48,
+        49,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "basis": "Declared synthetic wireless network name; stock power_profiles_initialize 0x9475a8 copies these 32 bytes to 0x40d2897a, and a camera leaves the factory with its own. Without a name the camera serves no network to a phone."
+    },
+    {
+      "offset": 38755,
+      "bytes": [
+        19
+      ],
+      "basis": "Bytes in the declared wireless network name: the low five bits, which stock 0x9475a8 copies to 0x40d288fd."
+    },
+    {
       "offset": 38929,
       "bytes": [
         1

@@ -460,6 +460,7 @@ class Board:
         picture_ev: float | None = None,
         picture_focus: str | None = None,
         access_point: Mapping[str, object] | None = None,
+        phone: Mapping[str, object] | None = None,
         lens: str | PathLike[str] | None = None,
         engine: Literal["unicorn", "hypervisor"] | None = None,
         execution_policy: ExecutionPolicy | None = None,
@@ -500,7 +501,8 @@ class Board:
         focus (`N` lens units or `N%` of the travel); `set_scene_ev` and
         `set_scene_focus` change them later.
         `access_point` configures the virtual network of a modeled MT5931
-        Wi-Fi endpoint, using the same mapping as `from_inputs`.
+        Wi-Fi endpoint, and `phone` a virtual phone that joins the network that
+        endpoint serves, using the same mappings as `from_inputs`.
         `lens` is the path of a lens description for an EXR II body's
         X-mount, whose mount is empty when it is omitted, or of a catalog
         X-mount lens part for an XP5 body, which replaces the body's own lens.
@@ -540,6 +542,10 @@ class Board:
             if not isinstance(access_point, Mapping):
                 raise TypeError("access_point must be a mapping")
             request["access_point"] = dict(access_point)
+        if phone is not None:
+            if not isinstance(phone, Mapping):
+                raise TypeError("phone must be a mapping")
+            request["phone"] = dict(phone)
         for slot, card in (
             ("sd_card", sd_card),
             ("sd_card_2", sd_card_2),

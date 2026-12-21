@@ -1123,6 +1123,8 @@ pub struct Request {
     pub scene: Option<std::path::PathBuf>,
     /// A virtual access point attached to the run's MT5931 endpoint.
     pub access_point: Option<Value>,
+    /// A virtual phone that joins the network the run's MT5931 endpoint serves.
+    pub phone: Option<Value>,
     /// The lens part folder or description file on an EXR II body's X-mount connector.
     pub lens: Option<std::path::PathBuf>,
 }
@@ -1145,6 +1147,9 @@ pub fn open_request(
     }
     if request.access_point.is_some() && path != StartupPath::Exr2 {
         return Err("virtual MT5931 access points require an EXR II run".into());
+    }
+    if request.phone.is_some() && path != StartupPath::Exr2 {
+        return Err("a virtual phone on an MT5931 network requires an EXR II run".into());
     }
     if request.lens.is_some() && !matches!(path, StartupPath::Exr2 | StartupPath::Xp5) {
         return Err("an attached X-mount lens input requires an EXR II or XP5 run".into());
@@ -1196,7 +1201,7 @@ pub fn open_request(
                     access_point: request.access_point,
                     lens: request.lens,
                     capability_reply: None,
-                    phone: None,
+                    phone: request.phone,
                     sd_card_transfer_ticks: request.sd_card_transfer_ticks,
                     card_layout: request.card_layout.clone(),
                     card_initialization_fault: request.card_initialization_fault.clone(),
