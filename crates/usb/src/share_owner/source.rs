@@ -125,24 +125,28 @@ impl Source {
                     };
                     let opening = matches!(op, Operation::Open { .. });
                     let closing = matches!(op, Operation::Close);
-                    {
-                        let holder = claim.lock().unwrap();
+                    // An Open reserves the claim before it awaits the device,
+                    // so a second controller's Open meanwhile finds it held.
+                    let reserved = {
+                        let mut holder = claim.lock().unwrap();
                         match (holder.as_deref(), opening) {
                             (Some(holder), _) if holder != id => {
                                 return Err(error("Shared camera is in use"));
                             }
                             (None, false) => return Err(error("Shared camera is not claimed")),
-                            _ => (),
+                            (None, true) => {
+                                *holder = Some(id.into());
+                                true
+                            }
+                            _ => false,
                         }
-                    }
+                    };
                     let reply = device.execute(op).await;
-                    if reply.error.is_none() {
-                        if opening {
-                            *claim.lock().unwrap() = Some(id.into());
-                        }
-                        if closing {
-                            *claim.lock().unwrap() = None;
-                        }
+                    let mut holder = claim.lock().unwrap();
+                    if holder.as_deref() == Some(id)
+                        && (closing && reply.error.is_none() || reserved && reply.error.is_some())
+                    {
+                        *holder = None;
                     }
                     Ok(reply)
                 }
@@ -346,6 +350,96 @@ mod tests {
             ));
             std::fs::remove_file(&ready).unwrap();
             assert!(!source.present());
+        });
+    }
+
+    /// A shared device whose Open completes only when the test releases it.
+    struct Gated {
+        descriptor: fujimod_usb_proxy::Device,
+        opens: std::sync::atomic::AtomicUsize,
+        release: async_channel::Receiver<Option<String>>,
+    }
+    impl super::super::SharedDevice for Gated {
+        fn descriptor(&self) -> &fujimod_usb_proxy::Device {
+            &self.descriptor
+        }
+        fn execute(
+            &self,
+            op: Operation,
+        ) -> std::pin::Pin<Box<dyn Future<Output = Completion> + Send + '_>> {
+            Box::pin(async move {
+                if matches!(op, Operation::Open { .. }) {
+                    self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if let Some(error) = self.release.recv().await.unwrap() {
+                        return failed(error);
+                    }
+                }
+                Completion::default()
+            })
+        }
+    }
+    fn gated() -> (Source, Arc<Gated>, async_channel::Sender<Option<String>>) {
+        let (release, wait) = async_channel::unbounded();
+        let device = Arc::new(Gated {
+            descriptor: fujimod_usb_proxy::Device {
+                id: "camera".into(),
+                vendor_id: 0x04cb,
+                product_id: 0,
+                manufacturer: None,
+                product: None,
+                serial: None,
+                interfaces: vec![],
+                status: None,
+            },
+            opens: Default::default(),
+            release: wait,
+        });
+        (Source::device(device.clone()), device, release)
+    }
+    const OPEN: Operation = Operation::Open {
+        configuration: 1,
+        interface: 0,
+        alternate: 0,
+    };
+
+    #[test]
+    fn a_second_controller_cannot_open_a_shared_device_while_an_open_is_pending() {
+        futures_lite::future::block_on(async {
+            let (source, device, release) = gated();
+            // Both opens are polled before either completes; then enough
+            // releases follow for both, so only the claim can stop the second.
+            let ((one, two), ()) = futures_lite::future::zip(
+                futures_lite::future::zip(
+                    source.execute("one", message(OPEN)),
+                    source.execute("two", message(OPEN)),
+                ),
+                async {
+                    futures_lite::future::yield_now().await;
+                    release.send(None).await.unwrap();
+                    release.send(None).await.unwrap();
+                },
+            )
+            .await;
+            assert_eq!(one.error, None);
+            let error = two.error.unwrap_or_default();
+            assert!(error.contains("Shared camera is in use"), "{error}");
+            assert_eq!(device.opens.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert!(source.owns("one", "camera"));
+            assert!(!source.owns("two", "camera"));
+        });
+    }
+
+    #[test]
+    fn a_failed_open_releases_the_shared_device() {
+        futures_lite::future::block_on(async {
+            let (source, _, release) = gated();
+            release.send(Some("refused".into())).await.unwrap();
+            let failed = source.execute("one", message(OPEN)).await;
+            assert!(failed.error.unwrap_or_default().contains("refused"));
+            assert!(!source.owns("one", "camera"));
+            release.send(None).await.unwrap();
+            assert_eq!(source.execute("two", message(OPEN)).await.error, None);
+            assert!(source.owns("two", "camera"));
         });
     }
 }
