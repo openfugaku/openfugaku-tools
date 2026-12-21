@@ -23,24 +23,33 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 /// Each live native engine, so another thread can raise a pause on it. The
 /// engine stays owned by its creating thread for every other operation; only
 /// `uc_emu_request_pause` is documented safe across threads.
+///
+/// A pause request holds this lock while it calls the engine, and an engine
+/// leaves the list (`unregister_engine`) before it is closed, so a request
+/// never reaches a closed engine.
 static ENGINES: Mutex<Vec<(Identity, usize)>> = Mutex::new(Vec::new());
 pub(super) fn register_engine(core: Identity, raw: usize) {
     ENGINES.lock().unwrap().push((core, raw));
 }
+/// Call before closing the engine: waits for a pause request in progress.
+pub(super) fn unregister_engine(core: Identity) {
+    ENGINES.lock().unwrap().retain(|(owner, _)| *owner != core);
+}
 pub(super) fn request_pause(core: Identity) -> Result<(), String> {
-    let raw = ENGINES
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|(owner, _)| *owner == core)
-        .map(|&(_, raw)| raw)
-        .ok_or("processor has no live native engine")?;
     let api = super::ffi::Api::linked()?;
     let request = api
         .extensions
         .request_pause
         .ok_or("CPU backend has no cross-thread pause request")?;
-    super::check(&api, unsafe { request(raw as *mut std::ffi::c_void) })
+    let engines = ENGINES.lock().unwrap();
+    let raw = engines
+        .iter()
+        .find(|(owner, _)| *owner == core)
+        .map(|&(_, raw)| raw)
+        .ok_or("processor has no live native engine")?;
+    let result = unsafe { request(raw as *mut std::ffi::c_void) };
+    drop(engines);
+    super::check(&api, result)
 }
 fn overlaps(a: u64, n: usize, b: u64, m: usize) -> bool {
     a < b.saturating_add(m as u64) && b < a.saturating_add(n as u64)
@@ -256,5 +265,4 @@ pub(super) fn remove_except(core: Identity, address: u64, bytes: usize, keep: Op
 pub(super) fn drop_core(core: Identity) {
     MAPPINGS.lock().unwrap().retain(|m| m.core != core);
     POISON.lock().unwrap().retain(|(owner, _)| *owner != core);
-    ENGINES.lock().unwrap().retain(|(owner, _)| *owner != core);
 }

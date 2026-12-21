@@ -43,6 +43,8 @@ pub mod maintenance;
 #[cfg(test)]
 mod maintenance_tests;
 #[cfg(test)]
+mod pause_close_tests;
+#[cfg(test)]
 mod register_batch_tests;
 #[cfg(test)]
 mod store_hook_parking_tests;
@@ -583,6 +585,8 @@ unsafe extern "C" fn mmio_write(
 }
 impl Drop for Core {
     fn drop(&mut self) {
+        // No pause request can reach the engine once it is unregistered.
+        frozen::unregister_engine(self.identity);
         unsafe {
             (self.api.uc_close)(self.raw);
         }
