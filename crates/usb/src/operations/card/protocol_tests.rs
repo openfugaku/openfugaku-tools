@@ -26,6 +26,9 @@ struct Camera {
     reply: Vec<u8>,
     opened: Option<(String, usize)>,
     allocated: bool,
+    /// Where the next allocation lands; `None` is the located pool's `BASE`.
+    stray: Option<u32>,
+    allocated_base: u32,
     scan: Vec<(String, Vec<u8>, u8)>,
     allocations: usize,
     failure: Option<&'static str>,
@@ -173,10 +176,11 @@ impl Camera {
                 assert_eq!(a[2], OUTPUT);
                 self.allocated = true;
                 self.allocations += 1;
-                self.put(OUTPUT, BASE);
+                self.allocated_base = self.stray.unwrap_or(BASE);
+                self.put(OUTPUT, self.allocated_base);
             }
             2 => {
-                assert_eq!(&a[..2], &[9, BASE]);
+                assert_eq!(&a[..2], &[9, self.allocated_base]);
                 assert!(self.opened.is_none());
                 self.allocated = false;
             }
@@ -964,6 +968,38 @@ fn mounted_sdk_amortizes_reservation_and_random_io_preserves_file_tail() {
         volume.close().await.unwrap();
         restored(&camera.lock().unwrap());
     });
+}
+
+#[test]
+fn an_allocation_outside_the_located_pool_is_refused_and_given_back() {
+    block_on(async {
+        let camera = camera();
+        camera.lock().unwrap().stray = Some(0x30004);
+        let mut session = peer_session(Endpoint(camera.clone()), 8192, None)
+            .await
+            .unwrap();
+        let Err(error) = execute(
+            &mut session,
+            limits(),
+            &profile(),
+            Request::Read {
+                path: "A:\\OLD.BIN".into(),
+                max_bytes: 2,
+            },
+        )
+        .await
+        else {
+            panic!("an allocation outside the located pool was accepted");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("Allocation outside the located RAM pool")
+        );
+        let c = camera.lock().unwrap();
+        assert_eq!(c.allocations, 1);
+        restored(&c);
+    })
 }
 
 #[test]
