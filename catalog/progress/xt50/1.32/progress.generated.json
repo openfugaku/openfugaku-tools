@@ -316,9 +316,9 @@
           "label": "Control input",
           "stage": "stock",
           "result": "partial",
-          "passed": 46,
+          "passed": 58,
           "total": 66,
-          "detail": "46 of 66",
+          "detail": "58 of 66",
           "milestone": true
         },
         {
@@ -343,10 +343,9 @@
           "id": "stock/focus",
           "label": "Focus",
           "stage": "stock",
-          "result": "partial",
-          "passed": 3,
-          "total": 4,
-          "detail": "3 of 4",
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
@@ -389,8 +388,8 @@
           "id": "stock/develop-raw",
           "label": "Develop RAW",
           "stage": "stock",
-          "result": "fail",
-          "passed": 0,
+          "result": "pass",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -2113,12 +2112,12 @@
     },
     "control-input": {
       "result": "partial",
-      "passed": 46,
+      "passed": 58,
       "total": 66
     },
     "focus": {
-      "result": "partial",
-      "passed": 3,
+      "result": "pass",
+      "passed": 4,
       "total": 4
     },
     "lens": {
@@ -2142,8 +2141,8 @@
       "total": 4
     },
     "develop-raw": {
-      "result": "fail",
-      "passed": 0,
+      "result": "pass",
+      "passed": 3,
       "total": 3
     },
     "sd": {
