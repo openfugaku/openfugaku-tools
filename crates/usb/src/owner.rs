@@ -736,6 +736,20 @@ impl DeviceOwner {
         Ok(reply)
     }
 }
+/// Await every step in order, whatever each returns, then report the first
+/// failure.
+async fn every<E>(
+    steps: impl IntoIterator<Item = impl Future<Output = std::result::Result<(), E>>>,
+) -> std::result::Result<(), E> {
+    let mut first = None;
+    for step in steps {
+        if let Err(failure) = step.await {
+            first.get_or_insert(failure);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
 fn transfer_error(value: nusb::transfer::TransferError) -> String {
     match value {
         nusb::transfer::TransferError::Stall => "stall".into(),
@@ -799,11 +813,11 @@ impl Exporter {
             d.stop_sharing();
         }
     }
+    /// Shut every device down, even after one fails: a disconnected camera
+    /// can refuse to release its interface, and that must not leave the other
+    /// cameras claimed. Returns the first failure.
     pub async fn shutdown(&self) -> Result<()> {
-        for d in self.devices.values() {
-            d.shutdown().await?;
-        }
-        Ok(())
+        every(self.devices.values().map(|d| d.shutdown())).await
     }
     pub async fn handle(&self, controller: &str, bytes: &[u8]) -> Result<Vec<u8>> {
         let Message::Execute {
@@ -909,5 +923,31 @@ impl DeviceOwners {
         let owner = DeviceOwner::open(info, id).await?;
         devices.1.insert(key, owner.clone());
         Ok(owner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::every;
+    use std::cell::RefCell;
+
+    #[test]
+    fn every_step_runs_after_a_failure_and_the_first_failure_is_reported() {
+        let ran = RefCell::new(Vec::new());
+        let step = |id: u8, result: Result<(), &'static str>| {
+            let ran = &ran;
+            async move {
+                ran.borrow_mut().push(id);
+                result
+            }
+        };
+        let result = futures_lite::future::block_on(every([
+            step(1, Ok(())),
+            step(2, Err("first")),
+            step(3, Ok(())),
+            step(4, Err("second")),
+        ]));
+        assert_eq!(result, Err("first"));
+        assert_eq!(*ran.borrow(), [1, 2, 3, 4]);
     }
 }
