@@ -401,3 +401,126 @@ fn fills_in_flight_carry_into_the_next_run_and_snapshots() {
         assert_eq!(cache.pending(), 30);
     }
 }
+
+/// One processor's cache that checks `0..0x1000`, without timing.
+fn checked() -> (Cache, std::sync::Arc<Lines>) {
+    let lines = std::sync::Arc::new(Lines::new(GEOMETRY).unwrap());
+    let cache = Cache::new(0, lines.clone(), vec![(0, 0x1000)], None).unwrap();
+    (cache, lines)
+}
+
+/// A store at 0x100 from pc 0x40 makes line 8 (0x100..0x120) dirty.
+fn dirty_line(cache: &mut Cache) {
+    let hazard = cache
+        .access(true, Policy::WriteBackAllocate, 0x100, 4, || Ok(0x40))
+        .unwrap();
+    assert_eq!(hazard, None);
+}
+
+const OVERWRITTEN: Hazard = Hazard::Overwritten { line: 8, pc: 0x40 };
+
+#[test]
+fn a_bus_write_under_a_dirty_line_refuses_its_clean() {
+    for invalidate in [false, true] {
+        let (mut cache, lines) = checked();
+        dirty_line(&mut cache);
+        lines.bus_written(0x118, 2);
+        assert_eq!(
+            cache.maintain_line(0x100, true, invalidate),
+            Some(OVERWRITTEN)
+        );
+        // Set 8, way 0.
+        assert_eq!(
+            cache.maintain_way(8, 0, true, invalidate),
+            Some(OVERWRITTEN)
+        );
+    }
+}
+
+#[test]
+fn a_bus_write_under_a_dirty_line_refuses_its_eviction() {
+    let (mut cache, lines) = checked();
+    dirty_line(&mut cache);
+    lines.bus_written(0xf0, 0x20);
+    // Three more lines of set 8 fill the other ways; the fourth evicts line 8.
+    for way in 1..4 {
+        let hazard = cache
+            .access(
+                false,
+                Policy::WriteBackAllocate,
+                0x100 + way * 0x1000,
+                4,
+                || Ok(0),
+            )
+            .unwrap();
+        assert_eq!(hazard, None);
+    }
+    let hazard = cache
+        .access(false, Policy::WriteBackAllocate, 0x4100, 4, || Ok(0))
+        .unwrap();
+    assert_eq!(hazard, Some(OVERWRITTEN));
+}
+
+#[test]
+fn invalidating_an_overwritten_dirty_line_keeps_the_bus_masters_bytes() {
+    let (mut cache, lines) = checked();
+    dirty_line(&mut cache);
+    lines.bus_written(0x100, 4);
+    assert_eq!(cache.maintain_line(0x100, false, true), None);
+    // The line refills from memory and is dirtied anew.
+    dirty_line(&mut cache);
+    assert_eq!(cache.maintain_line(0x100, true, true), None);
+}
+
+#[test]
+fn a_bus_write_after_a_clean_or_to_a_clean_line_is_never_written_over() {
+    let (mut cache, lines) = checked();
+    dirty_line(&mut cache);
+    assert_eq!(cache.maintain_line(0x100, true, false), None);
+    lines.bus_written(0x100, 4);
+    assert_eq!(cache.maintain_line(0x100, true, false), None);
+    // The clean copy is now older than memory: a hit is refused until the
+    // line is invalidated.
+    assert_eq!(
+        cache
+            .access(false, Policy::WriteBackAllocate, 0x100, 4, || Ok(0))
+            .unwrap(),
+        Some(Hazard::Stale { line: 8 })
+    );
+    assert_eq!(cache.maintain_line(0x100, false, true), None);
+    dirty_line(&mut cache);
+    assert_eq!(cache.maintain_line(0x100, true, true), None);
+}
+
+#[test]
+fn bus_writes_outside_checked_lines_are_not_followed() {
+    let (mut cache, lines) = checked();
+    let hazard = cache
+        .access(true, Policy::WriteBackAllocate, 0x2100, 4, || Ok(0x40))
+        .unwrap();
+    assert_eq!(hazard, None);
+    lines.bus_written(0x2100, 4);
+    lines.bus_written(u64::from(u32::MAX), 0x100);
+    assert_eq!(cache.maintain_line(0x2100, true, false), None);
+}
+
+#[test]
+fn snapshots_keep_a_bus_write_under_a_dirty_line() {
+    let (mut cache, lines) = checked();
+    dirty_line(&mut cache);
+    lines.bus_written(0x100, 4);
+    let saved = cache.save();
+    let (mut restored, _) = checked();
+    restored.restore(&saved).unwrap();
+    assert_eq!(
+        restored.maintain_line(0x100, true, false),
+        Some(OVERWRITTEN)
+    );
+    // A snapshot taken before the bus write restores a line it may write back.
+    let (mut cache, _) = checked();
+    dirty_line(&mut cache);
+    let saved = cache.save();
+    let (mut restored, _) = checked();
+    restored.restore(&saved).unwrap();
+    assert_eq!(restored.maintain_line(0x100, true, false), None);
+}

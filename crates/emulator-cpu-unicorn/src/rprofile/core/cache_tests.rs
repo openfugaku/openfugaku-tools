@@ -198,6 +198,89 @@ fn eviction_writes_a_dirty_line_back() {
     execute(&core0, 0x1200, STATIC, &[STRB]).unwrap();
 }
 
+const DCIMVAC: u32 = 0xee07_1f36; // mcr p15, 0, r1, c7, c6, 1
+
+/// A bus master such as DMA writes `bytes` bytes of the shared RAM at
+/// `physical` and notifies `cpu`, as a board does.
+fn bus_write(cpu: &Core, backing: &Backing, physical: u32, bytes: usize) {
+    unsafe {
+        let pointer = backing.as_ptr().add(physical as usize);
+        pointer.write_bytes(0xaa, bytes);
+        cpu.backing_written(physical as u64, NonNull::new(pointer).unwrap(), bytes)
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_bus_write_under_a_dirty_line_refuses_its_write_back() {
+    // Core 1 stores into the table line, then a bus master writes the other
+    // half of it before core 1 cleans the line.
+    let (_core0, core1, backing) = cluster();
+    execute(&core1, 0x1000, TABLE, &[STRB]).unwrap();
+    bus_write(&core1, &backing, TABLE + 0x10, 0x10);
+    let error = execute(&core1, 0x1100, TABLE, &[DCCMVAC]).unwrap_err();
+    assert!(
+        error.contains("processor 1 cleans by address 0x2000 (pc 0x1100)"),
+        "{error}"
+    );
+    assert!(
+        error.contains("writes back physical line 0x2000..0x2020"),
+        "{error}"
+    );
+    assert!(error.contains("store at pc 0x1000"), "{error}");
+    assert!(error.contains("a bus master"), "{error}");
+    // Eviction writes the line back too: the fourth line of its set refills
+    // the table line's way.
+    let (_core0, core1, backing) = cluster();
+    execute(&core1, 0x1000, TABLE, &[STRB]).unwrap();
+    bus_write(&core1, &backing, TABLE, 4);
+    for way in 1..4 {
+        execute(&core1, 0x1100, TABLE + way * 0x1000, &[LDRB]).unwrap();
+    }
+    let error = execute(&core1, 0x1200, TABLE + 0x4000, &[LDRB]).unwrap_err();
+    assert!(
+        error.contains("processor 1 reads 1 byte(s) at 0x6000"),
+        "{error}"
+    );
+    assert!(
+        error.contains("its line fill evicts physical line 0x2000..0x2020"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_bus_write_to_a_clean_or_cleaned_line_runs() {
+    // Cleaned before the bus master writes: nothing is written over it, and
+    // an invalidate lets the processor read the bus master's bytes.
+    let (_core0, core1, backing) = cluster();
+    execute(&core1, 0x1000, TABLE, &[STRB, DCCMVAC]).unwrap();
+    bus_write(&core1, &backing, TABLE, 4);
+    execute(&core1, 0x1100, TABLE, &[DCCMVAC, DCIMVAC, LDRB]).unwrap();
+    // A line only read stays clean.
+    let (_core0, core1, backing) = cluster();
+    execute(&core1, 0x1000, TABLE, &[LDRB]).unwrap();
+    bus_write(&core1, &backing, TABLE, 4);
+    execute(&core1, 0x1100, TABLE, &[DCCISW]).unwrap();
+    // Invalidating a dirty line without cleaning it keeps the bus master's
+    // bytes.
+    let (_core0, core1, backing) = cluster();
+    execute(&core1, 0x1000, TABLE, &[STRB]).unwrap();
+    bus_write(&core1, &backing, TABLE, 4);
+    execute(&core1, 0x1100, TABLE, &[DCIMVAC, LDRB, STRB, DCCMVAC]).unwrap();
+}
+
+#[test]
+fn a_bus_write_leaves_a_clean_copy_stale() {
+    let (_core0, core1, backing) = cluster();
+    execute(&core1, 0x1000, TABLE, &[LDRB]).unwrap();
+    bus_write(&core1, &backing, TABLE, 4);
+    let error = execute(&core1, 0x1100, TABLE, &[LDRB]).unwrap_err();
+    assert!(
+        error.contains("hits physical line 0x2000..0x2020"),
+        "{error}"
+    );
+}
+
 #[test]
 fn maintenance_through_the_uncached_alias_cleans_nothing() {
     let (core0, core1, _backing) = cluster();

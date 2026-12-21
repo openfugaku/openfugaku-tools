@@ -151,6 +151,52 @@ fn a_cleaned_line_is_not_refused() {
     run(&[MOD_REGION], INSIDE, &[DCCMVAC_R1]).unwrap();
 }
 
+/// Core 0 stores to `INSIDE`, runs `before` and halts; then a host write (a
+/// bus master to the processors) changes four bytes of that line, and core 0
+/// runs `after`.
+fn bus_write_between(before: &[u32], after: &[u32]) -> Result<(), String> {
+    const AFTER: u64 = CODE + 0x1000;
+    let mut graph = graph();
+    check_data_cache(&mut graph, &[MOD_REGION]).unwrap();
+    let mut board = board(graph);
+    let mut store = program(INSIDE, before);
+    // Halt after the store, before the uncached load.
+    store.truncate(store.len() - 3 * 4);
+    store.extend(HALT.to_le_bytes());
+    board.write_memory(0, CODE, &store).unwrap();
+    board.run_for_instructions(80, 80).unwrap();
+    board
+        .write_physical(u64::from(INSIDE) + 8, &[0xaa; 4])
+        .unwrap();
+    let code: Vec<u8> = [after, &[HALT]]
+        .concat()
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+    board.write_memory(0, AFTER, &code).unwrap();
+    board.write_register(0, Register::Pc, AFTER).unwrap();
+    board.run_for_instructions(20, 80)
+}
+
+#[test]
+fn a_clean_over_a_bus_write_to_a_dirty_line_is_refused() {
+    let error = bus_write_between(&[], &[DCCMVAC_R1]).unwrap_err();
+    assert!(error.contains("cleans by address"), "{error}");
+    assert!(
+        error.contains(&format!(
+            "writes back physical line {INSIDE:#x}..{:#x}",
+            INSIDE + 32
+        )),
+        "{error}"
+    );
+    assert!(error.contains("a bus master"), "{error}");
+}
+
+#[test]
+fn a_bus_write_to_a_cleaned_line_runs() {
+    bus_write_between(&[DCCMVAC_R1], &[DCCMVAC_R1]).unwrap();
+}
+
 #[test]
 fn checked_ranges_survive_the_graph_value_a_board_is_rebuilt_from() {
     let selection = ReferenceCatalog::bundled()

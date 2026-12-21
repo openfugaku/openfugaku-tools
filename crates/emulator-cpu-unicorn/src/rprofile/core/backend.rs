@@ -243,6 +243,9 @@ impl Cpu for Core {
         self.execution
             .mark_backing_write(backing.as_ptr() as usize, bytes)?;
         let memory = &self.execution.memory;
+        // A committed write from outside this processor, such as DMA: the
+        // data caches of this memory space must not write older lines over it.
+        memory.bus_written(physical, bytes);
         if memory.backing_written(physical, backing.as_ptr() as usize, bytes)? {
             memory.prepare_external_write()?;
         }

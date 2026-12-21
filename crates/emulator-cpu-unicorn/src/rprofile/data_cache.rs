@@ -11,10 +11,16 @@
 //!
 //! - a cache hit on a line whose memory another agent changed since the
 //!   line was filled (a load returns old bytes; a store makes old bytes
-//!   dirty, and their eviction later overwrites the other agent's), and
+//!   dirty, and their eviction later overwrites the other agent's),
 //! - any other access to memory while a cache holds the line dirty: a cache
 //!   fill or a load through an uncached alias reads bytes the dirty line will
-//!   replace, and a memory write is lost when the dirty line is evicted.
+//!   replace, and a memory write is lost when the dirty line is evicted, and
+//! - the write-back of a dirty line (a clean, a clean and invalidate or an
+//!   eviction) after a bus master such as DMA, or a host write, changed its
+//!   memory: the whole line replaces the bus master's bytes. A bus master's
+//!   write also leaves every clean copy of the line older than memory.
+//!   Invalidating the dirty line without cleaning it discards it and keeps
+//!   the bus master's bytes.
 //!
 //! Each set replaces its ways round-robin, the Cortex-R4/R5 deterministic
 //! replacement policy, so a line written long ago leaves the cache the way it
@@ -214,10 +220,12 @@ const CHUNK_LINES: usize = 4096;
 const MAX_PROCESSORS: usize = 8;
 
 /// Per physical line: the PC of the store that made it dirty (low word), the
-/// dirty holder's index plus one, the caches holding it, and the caches whose
-/// copy is older than memory or another cache's dirty copy.
+/// dirty holder's index plus one, the caches holding it, the caches whose
+/// copy is older than memory or another cache's dirty copy, and whether a
+/// bus master wrote its memory after it became dirty.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Line(u64);
+const OVERWRITTEN: u64 = 1 << 56;
 impl Line {
     fn pc(self) -> u32 {
         self.0 as u32
@@ -234,15 +242,24 @@ impl Line {
     fn stale(self) -> u8 {
         (self.0 >> 48) as u8
     }
+    /// Whether a bus master wrote the memory of this dirty line after the
+    /// store that made it dirty.
+    fn overwritten(self) -> bool {
+        self.0 & OVERWRITTEN != 0
+    }
     fn with(owner: Option<usize>, pc: u32, held: u8, stale: u8) -> Self {
         let owner = owner.map_or(0, |core| core as u64 + 1);
         Self(pc as u64 | owner << 32 | (held as u64) << 40 | (stale as u64) << 48)
     }
+    /// A new dirty holder, or none; memory has not changed under it yet.
     fn set_owner(self, owner: Option<usize>, pc: u32) -> Self {
         Self::with(owner, pc, self.held(), self.stale())
     }
     fn set_held(self, held: u8, stale: u8) -> Self {
-        Self::with(self.owner(), self.pc(), held, stale)
+        Self(Self::with(self.owner(), self.pc(), held, stale).0 | self.0 & OVERWRITTEN)
+    }
+    fn set_overwritten(self) -> Self {
+        Self(self.0 | OVERWRITTEN)
     }
 }
 
@@ -283,6 +300,40 @@ impl Lines {
             |entry| Some(f(Line(entry)).0),
         );
     }
+    /// A bus master (DMA or a host write) wrote `bytes` bytes of physical
+    /// memory at `physical`. Every clean copy of a touched line is now older
+    /// than memory, and a dirty line's write-back would overwrite the new
+    /// bytes. Only lines a cache checks hold state, so writes elsewhere cost
+    /// one lookup per chunk of lines.
+    pub fn bus_written(&self, physical: u64, bytes: usize) {
+        let shift = self.geometry.shift();
+        let lines = (1u64 << 32) >> shift;
+        if bytes == 0 || physical >> shift >= lines {
+            return;
+        }
+        let first = physical >> shift;
+        let last = ((physical + bytes as u64 - 1) >> shift).min(lines - 1);
+        let mut line = first;
+        while line <= last {
+            let index = line as usize / CHUNK_LINES;
+            let end = ((index + 1) * CHUNK_LINES) as u64;
+            if let Some(chunk) = self.chunks[index].get() {
+                for line in line..=last.min(end - 1) {
+                    let entry = &chunk[line as usize % CHUNK_LINES];
+                    if entry.load(Ordering::Relaxed) == 0 {
+                        continue;
+                    }
+                    let _ = entry.try_update(Ordering::Relaxed, Ordering::Relaxed, |entry| {
+                        let l = Line(entry);
+                        let dirty = l.owner().map_or(0, |owner| 1u8 << owner);
+                        let l = l.set_held(l.held(), l.stale() | (l.held() & !dirty));
+                        Some(if dirty != 0 { l.set_overwritten() } else { l }.0)
+                    });
+                }
+            }
+            line = end;
+        }
+    }
 }
 
 /// An access the model refuses.
@@ -292,6 +343,9 @@ pub(crate) enum Hazard {
     Stale { line: u64 },
     /// Memory or a fill met a line another cache, or this one, holds dirty.
     Dirty { line: u64, holder: usize, pc: u32 },
+    /// This cache would write back a line it made dirty at `pc` over memory
+    /// a bus master wrote since.
+    Overwritten { line: u64, pc: u32 },
 }
 
 const EMPTY: u32 = u32::MAX;
@@ -544,6 +598,19 @@ impl Cache {
             pc: state.pc(),
         })
     }
+    /// The hazard of writing back the line in `slot`: it is dirty and a bus
+    /// master wrote its memory after the store that made it dirty.
+    fn write_back_hazard(&self, slot: usize) -> Option<Hazard> {
+        let line = self.ways[slot];
+        if line == EMPTY || !self.dirty[slot] || !self.shared(line) {
+            return None;
+        }
+        let state = self.lines.get(line);
+        (state.owner() == Some(self.core) && state.overwritten()).then(|| Hazard::Overwritten {
+            line: line as u64,
+            pc: state.pc(),
+        })
+    }
     /// Drop a line, writing it back if dirty. The model holds no bytes, so a
     /// writeback and a discard differ only in memory contents and in the
     /// write-back the caller charges. Returns the dropped line if it was dirty.
@@ -595,6 +662,9 @@ impl Cache {
         }
         let set = self.set(line);
         let slot = self.slots(set).start + self.next[set] as usize;
+        if let Some(hazard) = self.write_back_hazard(slot) {
+            return Err(hazard);
+        }
         self.next[set] = ((self.next[set] as u32 + 1) % self.geometry().ways) as u8;
         if let Some(victim) = self.evict(slot) {
             let cycles = self.write_back_cycles();
@@ -722,18 +792,31 @@ impl Cache {
         Ok(None)
     }
     /// Maintenance of the line holding `physical`, if this cache holds it.
-    pub fn maintain_line(&mut self, physical: u64, clean: bool, invalidate: bool) {
+    pub fn maintain_line(
+        &mut self,
+        physical: u64,
+        clean: bool,
+        invalidate: bool,
+    ) -> Option<Hazard> {
         let line = (physical >> self.geometry().shift()) as u32;
-        if let Some(slot) = self.find(line) {
-            self.maintain(slot, clean, invalidate);
-        }
+        let slot = self.find(line)?;
+        self.maintain(slot, clean, invalidate)
     }
     /// Maintenance by set and way.
-    pub fn maintain_way(&mut self, set: usize, way: usize, clean: bool, invalidate: bool) {
+    pub fn maintain_way(
+        &mut self,
+        set: usize,
+        way: usize,
+        clean: bool,
+        invalidate: bool,
+    ) -> Option<Hazard> {
         let slot = self.slots(set).start + way;
-        self.maintain(slot, clean, invalidate);
+        self.maintain(slot, clean, invalidate)
     }
-    fn maintain(&mut self, slot: usize, clean: bool, invalidate: bool) {
+    fn maintain(&mut self, slot: usize, clean: bool, invalidate: bool) -> Option<Hazard> {
+        if clean && let Some(hazard) = self.write_back_hazard(slot) {
+            return Some(hazard);
+        }
         // An invalidate without a clean discards a dirty line unwritten.
         let written = if invalidate {
             self.evict(slot).filter(|_| clean)
@@ -746,6 +829,7 @@ impl Cache {
             let cycles = self.write_back_cycles();
             self.charge(line, true, cycles);
         }
+        None
     }
     /// Discard every line, dirty ones unwritten.
     pub fn invalidate_all(&mut self) {
@@ -777,6 +861,16 @@ impl Cache {
                 .collect(),
             next: self.next.clone(),
             dirty: self.dirty.clone(),
+            overwritten: {
+                let overwritten: Vec<bool> = (0..self.ways.len())
+                    .map(|slot| self.write_back_hazard(slot).is_some())
+                    .collect();
+                if overwritten.contains(&true) {
+                    overwritten
+                } else {
+                    Vec::new()
+                }
+            },
             pending: self.pending,
             ready: if self.ready.iter().any(|&t| t != 0) {
                 self.ready.clone()
@@ -792,6 +886,7 @@ impl Cache {
             || saved.next.len() != self.next.len()
             || !saved.dirty.is_empty() && saved.dirty.len() != self.ways.len()
             || !saved.ready.is_empty() && saved.ready.len() != self.ways.len()
+            || !saved.overwritten.is_empty() && saved.overwritten.len() != self.ways.len()
         {
             return Err("data-cache snapshot geometry differs".into());
         }
@@ -809,8 +904,10 @@ impl Cache {
             if !self.shared(line) {
                 continue;
             }
+            let overwritten = saved.overwritten.get(slot).copied().unwrap_or(false);
             self.lines.update(line, |l| {
                 let l = match dirty {
+                    Some(pc) if overwritten => l.set_owner(Some(core), pc).set_overwritten(),
                     Some(pc) => l.set_owner(Some(core), pc),
                     None => l,
                 };
@@ -843,6 +940,10 @@ pub struct Saved {
     /// checked coherence, whose dirty lines are the ones with a PC.
     #[serde(default)]
     dirty: Vec<bool>,
+    /// Each way's dirty line whose memory a bus master wrote after it became
+    /// dirty; empty when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    overwritten: Vec<bool>,
     /// Timed entries not yet charged to execution.
     #[serde(default)]
     pending: u64,

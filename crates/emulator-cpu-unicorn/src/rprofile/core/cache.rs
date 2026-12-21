@@ -83,15 +83,20 @@ impl Execution {
         };
         let cache =
             || std::cell::RefMut::map(self.data_cache.borrow_mut(), |c| c.as_mut().unwrap());
-        match operation {
-            Operation::Attributes => self.cache_spans_stale.set(true),
+        let hazard = match operation {
+            Operation::Attributes => {
+                self.cache_spans_stale.set(true);
+                None
+            }
             Operation::Line { clean, invalidate } => {
                 // Lines exist only at cacheable addresses; maintenance
                 // through an uncached alias reaches no line.
-                if let Some((physical, policy)) = self.cache_policy(value()? as u64)?
-                    && policy != Policy::NonCacheable
-                {
-                    cache().maintain_line(physical, clean, invalidate);
+                let address = value()?;
+                match self.cache_policy(address as u64)? {
+                    Some((physical, policy)) if policy != Policy::NonCacheable => cache()
+                        .maintain_line(physical, clean, invalidate)
+                        .map(|hazard| (hazard, invalidate, format!("by address {address:#x}"))),
+                    _ => None,
                 }
             }
             Operation::Way { clean, invalidate } => {
@@ -100,12 +105,30 @@ impl Execution {
                 let way = value
                     .checked_shr(32 - geometry.ways.trailing_zeros())
                     .unwrap_or(0);
-                cache().maintain_way(set as usize, way as usize, clean, invalidate);
+                cache()
+                    .maintain_way(set as usize, way as usize, clean, invalidate)
+                    .map(|hazard| (hazard, invalidate, format!("by set {set} way {way}")))
             }
-            Operation::InvalidateAll => cache().invalidate_all(),
-        }
+            Operation::InvalidateAll => {
+                cache().invalidate_all();
+                None
+            }
+        };
         self.charge_data_cache();
-        Ok(())
+        let Some((hazard, invalidate, target)) = hazard else {
+            return Ok(());
+        };
+        let maintenance = format!(
+            "data-cache coherence hazard: processor {} {} {target} (pc {:#x})",
+            self.id.get(),
+            if invalidate {
+                "cleans and invalidates"
+            } else {
+                "cleans"
+            },
+            self.scalar(arm::PC)?,
+        );
+        Err(self.hazard_message(hazard, &maintenance, "and writes back"))
     }
 
     /// Charge owed entries to the instruction count, as far as this run's
@@ -368,8 +391,6 @@ impl Execution {
         bytes: usize,
         policy: Policy,
     ) -> Result<(), String> {
-        let cache = self.data_cache.borrow();
-        let cache = cache.as_ref().unwrap();
         let access = format!(
             "data-cache coherence hazard: processor {} {} {bytes} byte(s) at {address:#x} \
              ({policy:?}, pc {:#x})",
@@ -377,6 +398,20 @@ impl Execution {
             if write { "writes" } else { "reads" },
             self.scalar(arm::PC)?,
         );
+        // An access writes a line back only when its fill evicts it.
+        Err(self.hazard_message(hazard, &access, "and its line fill evicts"))
+    }
+
+    /// The refusal for `hazard`, met by what `access` describes; `writes_back`
+    /// names how it sends a dirty line to memory.
+    fn hazard_message(
+        &self,
+        hazard: data_cache::Hazard,
+        access: &str,
+        writes_back: &str,
+    ) -> String {
+        let cache = self.data_cache.borrow();
+        let cache = cache.as_ref().unwrap();
         let range = |line: u64| {
             let begin = cache.line_address(line);
             format!(
@@ -384,7 +419,7 @@ impl Execution {
                 begin + cache.geometry().line_bytes as u64
             )
         };
-        Err(match hazard {
+        match hazard {
             data_cache::Hazard::Stale { line } => format!(
                 "{access} hits physical line {} in its data cache after another agent changed \
                  that memory; invalidate the line before using it, or use an uncached alias",
@@ -401,7 +436,15 @@ impl Execution {
                     format!("processor {holder}'s data cache")
                 },
             ),
-        })
+            data_cache::Hazard::Overwritten { line, pc } => format!(
+                "{access} {writes_back} physical line {}, which its own data cache holds dirty \
+                 since its store at pc {pc:#x}; a bus master (DMA or a host write) wrote that \
+                 memory after the store, and the whole-line write-back would overwrite the bus \
+                 master's bytes; clean or invalidate the line before the bus master writes it, \
+                 or invalidate it without cleaning to keep the bus master's bytes",
+                range(line),
+            ),
+        }
     }
 }
 
