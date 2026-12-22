@@ -5862,7 +5862,7 @@ impl State {
             },
             value,
             instructions,
-            registers: None,
+            registers: false,
             proven: last.and_then(|p| p.proven),
         };
         let max_round = match cpu.model() {
@@ -5911,8 +5911,10 @@ impl State {
                 }
                 _ => unreachable!(),
             };
-            poll.registers = Some(registers);
-            if last.registers == Some(registers) {
+            poll.registers = true;
+            let same = last.registers && self.polls.registers[core] == registers;
+            self.polls.registers[core] = registers;
+            if same {
                 let pure = match poll.proven {
                     Some((length, at, pure)) if length == steps && at == link => pure,
                     _ => {

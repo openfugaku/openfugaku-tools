@@ -44,8 +44,9 @@ pub(super) struct Poll {
     /// The value the read returned and the processor's entry count then.
     pub value: u64,
     pub instructions: u64,
-    /// Architectural general registers, SP and PSTATE/CPSR at the last read.
-    pub registers: Option<PollRegisters>,
+    /// `Polls::registers` holds the architectural general registers, SP and
+    /// PSTATE/CPSR at the last read.
+    pub registers: bool,
     /// The result of `round_is_pure` for a round length and a link register.
     /// This belongs only to the current CPU run: `sync_poll_loops` drops the
     /// candidate before every run, whose budget ends at device/DMA deadlines
@@ -58,6 +59,7 @@ pub(super) struct Polls {
     pub last: Vec<Option<Poll>>,
     /// The same for an M-profile processor in a native batch.
     pub thumb: Vec<Option<super::mprofile_blocks::Poll>>,
+    pub registers: Vec<PollRegisters>,
     /// The processor's current run may fast-forward poll loops.
     pub active: Vec<bool>,
     /// The entry count at which the processor's current run must end.
@@ -77,6 +79,7 @@ impl Polls {
         Self {
             last: vec![None; processors],
             thumb: vec![None; processors],
+            registers: vec![PollRegisters::A32([0; 16]); processors],
             active: vec![false; processors],
             run_end: vec![0; processors],
             skipped_reads: 0,
