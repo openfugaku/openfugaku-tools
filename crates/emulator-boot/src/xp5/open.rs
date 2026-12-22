@@ -689,18 +689,12 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
         .iter()
         .map(|(name, _)| (name.clone(), name.clone()))
         .collect();
-    // The card model keeps only nonzero sectors and bounds them (the manifest's default holds a
-    // stage file). A startup card also carries the RAM image (about 105 MiB), so the bound grows
-    // with the files plus room for the FAT and directory sectors, up to the model's 1 GiB limit.
-    let file_sectors: usize = rom
-        .card_files
-        .iter()
-        .map(|(_, bytes)| bytes.len().div_ceil(512))
-        .sum();
+    // The manifest's bound holds a stage file. A startup card also carries the RAM image (about
+    // 105 MiB) and takes what the camera then writes, such as a whole backup of its flash.
     slot.format.max_dirty_sectors = slot
         .format
         .max_dirty_sectors
-        .max((file_sectors + 8192).min(1 << 21));
+        .max(super::loader_card::FILE_CARD_DIRTY_SECTORS);
     Ok(state)
 }
 
@@ -2011,6 +2005,11 @@ label = "NO NAME"
             .unwrap();
         let rom = RomStart::from_card_handoff(handoff, vec![]).unwrap();
         let card_state = rom_boot_state(&state, &rom).unwrap();
+        // Room for a whole flash backup beside the RAM image, not only for the startup files.
+        assert_eq!(
+            card_state.sd[0].format.max_dirty_sectors,
+            super::super::loader_card::FILE_CARD_DIRTY_SECTORS
+        );
 
         let sdhci = card_state
             .device
