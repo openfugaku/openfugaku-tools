@@ -42,7 +42,9 @@ fn program() -> Vec<u8> {
     ])
 }
 
-fn exchange() -> Vec<(u64, u64)> {
+const SPI: u64 = 0xfff8_4000;
+
+fn serial(rate: u32) -> DeviceGraph {
     let select = PinLevel {
         pin: Pin { port: 11, pin: 2 },
         high: false,
@@ -59,7 +61,7 @@ fn exchange() -> Vec<(u64, u64)> {
         gpio::Wiring { irqs: vec![] },
     )
     .unwrap();
-    let peer = Accessory::new(&program(), 0, 1.try_into().unwrap()).unwrap();
+    let peer = Accessory::new(&program(), 0, rate.try_into().unwrap()).unwrap();
     let blocks = BootSerialBlocks::with_spi0(
         Options {
             transfer_ticks: 4,
@@ -82,8 +84,12 @@ fn exchange() -> Vec<(u64, u64)> {
             graph.attach(device);
         }
     }
+    graph
+}
+
+fn exchange() -> Vec<(u64, u64)> {
+    let mut graph = serial(1);
     let mut host = Ram::new(4096);
-    const SPI: u64 = 0xfff8_4000;
     let index = graph.at(SPI).unwrap();
     let spi = &mut graph.nodes[index].device;
     assert!(spi.checkpoint().is_err());
@@ -157,4 +163,103 @@ fn unsupported_register_stops_the_guest() {
     let fault = peer.advance(&mut host.cx(), 8).unwrap_err();
     assert!(fault.contains("SPI2 read +0x4"), "{fault}");
     assert_eq!(peer.advance(&mut host.cx(), 9).unwrap_err(), fault);
+}
+
+#[test]
+fn arm_polls_spi0_while_the_rv32_guest_accumulates_bytes() {
+    use fujimod_emulator_cpu::{Cpu, Mmio, Model, Run, arm};
+    use fujimod_emulator_cpu_unicorn::Library;
+    use std::ffi::c_void;
+
+    struct Bus {
+        graph: DeviceGraph,
+        spi: usize,
+        host: Ram,
+        fault: Option<String>,
+    }
+    impl Bus {
+        fn access(&mut self, offset: u64, size: u32, write: Option<u64>) -> u64 {
+            let device = &mut self.graph.nodes[self.spi].device;
+            let mut cx = self.host.cx();
+            let result = if let Some(word) = write {
+                device.write(&mut cx, SPI + offset, size as u8, word);
+                0
+            } else {
+                device.read(&mut cx, SPI + offset, size as u8)
+            };
+            self.fault = cx.take_refusal();
+            result
+        }
+    }
+    // The ARM guest configures the shifter, sends three bytes and clocks out
+    // the sum. The only wait in each exchange is the SPI0 busy-bit loop.
+    let mut code = vec![
+        0xe3040000, 0xe34f0ff8, // movw/movt r0, SPI
+        0xe3a010c0, 0xe5801000, // mov r1,#0xc0; str r1,[r0]
+        0xe3a01030, 0xe5801004, // mov r1,#0x30; str r1,[r0,#4]
+    ];
+    for byte in [0x12, 0x34, 0xff, 0] {
+        code.extend([
+            0xe3a01000 | byte, // mov r1,#byte
+            0xe580101c,        // str r1,[r0,#28]
+            0xe5902000,        // poll: ldr r2,[r0]
+            0xe3120001,        // tst r2,#1
+            0x1afffffc,        // bne poll
+            0xe5903018,        // ldr r3,[r0,#24]
+        ]);
+    }
+    let graph = serial(8);
+    let mut bus = Bus {
+        spi: graph.at(SPI).unwrap(),
+        graph,
+        host: Ram::new(4096),
+        fault: None,
+    };
+    let cpu = Library::linked()
+        .unwrap()
+        .open(Model::CortexR5F, 1 << 20)
+        .unwrap();
+    cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+    cpu.write_memory(0x1000, &image(&code)).unwrap();
+    // SAFETY: bus outlives cpu and is accessed exclusively by synchronous
+    // callbacks during each single-instruction slice. No host borrow spans run.
+    unsafe {
+        cpu.map_mmio(
+            SPI,
+            4096,
+            Mmio {
+                data: std::ptr::from_mut(&mut bus).cast::<c_void>(),
+                read: |offset, size, data| (&mut *data.cast::<Bus>()).access(offset, size, None),
+                write: |offset, size, value, data| {
+                    (&mut *data.cast::<Bus>()).access(offset, size, Some(value));
+                },
+            },
+        )
+        .unwrap();
+    }
+    let mut pc = 0x1000;
+    // Six setup instructions, then four transfers with two polling iterations.
+    for tick in 0..42 {
+        bus.host.now = tick;
+        for node in &mut bus.graph.nodes {
+            let mut cx = bus.host.cx();
+            node.device.advance(&mut cx);
+            assert_eq!(cx.take_refusal(), None);
+        }
+        cpu.run(Run {
+            begin: pc,
+            until: None,
+            instructions: Some(1),
+            watchdog_us: 0,
+        })
+        .unwrap();
+        assert_eq!(bus.fault, None);
+        let mut bytes = [0; 4];
+        cpu.read_register(arm::PC, &mut bytes).unwrap();
+        pc = u32::from_le_bytes(bytes).into();
+    }
+    assert_eq!(pc, 0x1000 + code.len() as u64 * 4);
+    let mut reply = [0; 4];
+    cpu.read_register(arm::CORE[3], &mut reply).unwrap();
+    assert_eq!(u32::from_le_bytes(reply), 0x45);
 }

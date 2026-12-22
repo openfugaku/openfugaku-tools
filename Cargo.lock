@@ -2742,6 +2742,7 @@ dependencies = [
 name = "fujimod-emulator-esp32c5"
 version = "0.1.0"
 dependencies = [
+ "fujimod-emulator-cpu",
  "fujimod-emulator-cpu-unicorn",
  "fujimod-emulator-devices",
  "fujimod-emulator-exr2-boot-serial",
