@@ -81,6 +81,7 @@ impl Boot for CatalogBoot {
             }
             let startup = boot::application::Startup {
                 update: inputs.update.into(),
+                boot_rom: None,
                 plan: inputs.application_plan,
                 discovery: inputs.discovery,
                 quantum: inputs.quantum,

@@ -26,6 +26,8 @@ mod exr2_rom_handoff;
 #[cfg(feature = "application-startup")]
 mod rec_observation;
 mod x70;
+#[cfg(feature = "application-startup")]
+mod xp4_rom_start;
 #[cfg(feature = "xp5-loader")]
 pub mod xp5;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
@@ -1056,6 +1058,11 @@ pub enum BootRomUse {
 pub fn boot_rom_use(resolved: &ResolvedConfiguration) -> Result<BootRomUse, String> {
     Ok(match startup_path(resolved)? {
         StartupPath::Exr2 => exr2_rom_use(resolved)?,
+        StartupPath::Application
+            if xp4_rom_start::facts(&resolved.configuration.firmware_id)?.is_some() =>
+        {
+            BootRomUse::Optional
+        }
         StartupPath::Application => BootRomUse::Unused,
         StartupPath::Xp5
             if resolved.start == RunStart::Loader
@@ -1247,6 +1254,7 @@ pub fn open_request(
             }
             StartupInputs::Application(application::Startup {
                 update: request.update,
+                boot_rom: request.boot_rom,
                 plan: request.application_plan,
                 discovery: request.discovery,
                 quantum: None,

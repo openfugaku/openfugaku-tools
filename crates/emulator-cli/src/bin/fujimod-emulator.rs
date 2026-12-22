@@ -1319,6 +1319,7 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     }
     let request = boot::application::Startup {
         update: options.files.update.clone(),
+        boot_rom: options.files.boot_rom.clone(),
         plan: options.application_plan.clone(),
         card_image: card.image,
         card_files: card.files,

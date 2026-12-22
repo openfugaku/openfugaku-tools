@@ -202,6 +202,9 @@ impl CatalogStartup {
 #[derive(Default)]
 pub struct Startup {
     pub update: crate::FirmwareFile,
+    /// An XP4 boot ROM. With `ffinit.bin` on the card and a ROM start record,
+    /// the start runs the card from the ROM instead of the firmware's images.
+    pub boot_rom: Option<crate::FirmwareFile>,
     /// A caller's startup plan in place of the firmware's catalog application
     /// startup.
     pub plan: Option<PathBuf>,
@@ -908,6 +911,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         None => catalog_start(resolved, update)?,
     };
     let mut profile_registers = Vec::new();
+    let mut profile_header = Vec::new();
     let camera_settings = if startup.camera_settings.is_empty() {
         Value::Null
     } else {
@@ -922,6 +926,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
             )?;
             profile_registers =
                 install_profile_header(resolved, &mut document.board, &mut images, &header)?;
+            profile_header = header;
             placed
         } else if matches!(document.board, Plan::Xp4 { .. }) {
             crate::journal_settings::place(resolved, nor, &startup.camera_settings)?
@@ -929,14 +934,28 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
             return Err("X-Processor Pro settings need catalog application startup".into());
         }
     };
-    // The first boot and any cold restart use the same immutable images.
-    let images: BootImages = images.into();
     let mut files = document.card_files;
     for (name, bytes) in crate::media::read_files(&startup.card_files)? {
         if files.insert(name.clone(), bytes).is_some() {
             return Err(format!("SD card file {name} supplied twice"));
         }
     }
+    let rom_start = match startup.boot_rom {
+        Some(rom) if startup.plan.is_none() && crate::xp4_rom_start::on_card(files.keys()) => {
+            let rom = rom.read(crate::firmware_file::MAX_BYTES)?;
+            let start = crate::xp4_rom_start::RomStart::new(&resolved.reference, &rom)?;
+            let Plan::Xp4 { registers, labels } = &mut document.board else {
+                return Err("only XP4 bodies start from a card's ffinit.bin".into());
+            };
+            registers.fill(vec![(fujimod_emulator_cpu::arm::PC, start.entry)]);
+            labels.clear();
+            images = vec![(start.entry, rom)];
+            Some(start)
+        }
+        _ => None,
+    };
+    // The first boot and any cold restart use the same immutable images.
+    let images: BootImages = images.into();
     let card_image = startup
         .card_image
         .map(|path| {
@@ -985,6 +1004,8 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                 None => (files, Vec::new()),
             };
             let inputs = Xp4Inputs {
+                rom_start,
+                profile_header,
                 profile_registers,
                 registers,
                 labels,
@@ -1309,7 +1330,12 @@ impl ColdBoot for Xp4Restart {
             &self.inputs,
             Some((tick, counts, &retained)),
         )?;
-        let images = loader_retained_words(&session, &self.resolved, &self.images)?;
+        // After a ROM start the card's own loader reads the retained registers.
+        let images = if self.inputs.rom_start.is_some() {
+            self.images.to_vec()
+        } else {
+            loader_retained_words(&session, &self.resolved, &self.images)?
+        };
         initialize_application(&mut session, &self.resolved, &images, self.inputs.mode)?;
         let name = &self
             .resolved
@@ -1327,6 +1353,10 @@ impl ColdBoot for Xp4Restart {
 /// The caller-owned inputs of an XP4 board: firmware-side reset state,
 /// entry labels, flash contents and SD card media.
 struct Xp4Inputs {
+    /// The card starts the camera through its boot ROM.
+    rom_start: Option<crate::xp4_rom_start::RomStart>,
+    /// The settings header, which a ROM start's first stage reads itself.
+    profile_header: Vec<u8>,
     profile_registers: Vec<(u8, u16)>,
     registers: Vec<Vec<(Register, u64)>>,
     labels: Vec<u64>,
@@ -1393,7 +1423,11 @@ fn xp4_session(
     inputs: &Xp4Inputs,
     epoch: Option<(u64, Vec<u64>, &[u8])>,
 ) -> Result<Session, String> {
-    let processors = &resolved.reference.soc.processors;
+    let mut reference = std::borrow::Cow::Borrowed(&resolved.reference);
+    if let Some(start) = &inputs.rom_start {
+        start.map_memory(reference.to_mut());
+    }
+    let processors = &reference.soc.processors;
     if inputs.registers.len() != processors.len() {
         return Err("XP4 startup plan core count differs from the selected SoC".into());
     }
@@ -1412,6 +1446,12 @@ fn xp4_session(
     if !inputs.profile_registers.is_empty() {
         place_profile_registers(resolved, &mut definition, &inputs.profile_registers)?;
     }
+    if let Some(start) = &inputs.rom_start {
+        start.apply(&reference, &mut definition)?;
+        if inputs.profile_registers.is_empty() {
+            start.place_header(&mut definition, &inputs.profile_header)?;
+        }
+    }
     if let Some(card) = &inputs.second_card {
         second_slot(&mut definition, &resolved.reference.body.id, card)?;
     }
@@ -1422,7 +1462,7 @@ fn xp4_session(
         denominator: rate.1,
     };
     let execution = crate::graph::assemble_with_starts(
-        &resolved.reference,
+        &reference,
         resolved.dram_address_space_limit_bytes()?,
         rate,
         None,
@@ -1482,7 +1522,7 @@ fn xp4_session(
             retained,
         )?;
     }
-    if inputs.flash.is_some() {
+    if inputs.rom_start.is_none() && inputs.flash.is_some() {
         xp4::shared::configure_flash_geometry(&mut session)?;
     }
     Ok(session)
@@ -2015,6 +2055,8 @@ mod shared_board_tests {
         let session = xp4_session(
             &resolved,
             &Xp4Inputs {
+                rom_start: None,
+                profile_header: Vec::new(),
                 profile_registers: Vec::new(),
                 registers,
                 labels,
