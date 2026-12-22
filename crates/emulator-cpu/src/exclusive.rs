@@ -126,7 +126,7 @@ pub struct Monitors {
     /// Whether any owner holds a reservation, kept with `reservations` so
     /// every store can ask without walking the slots.
     live: bool,
-    cores: BTreeMap<Owner, Slot>,
+    cores: Slots,
     /// Raised whenever a reservation becomes live. An engine that runs its
     /// stores natively while none is live reads one; it lowers its own guard,
     /// under this monitor's lock, only while no reservation is live.
@@ -140,6 +140,38 @@ pub struct Monitors {
     /// Set by the window owner (see [exclusive_cas]): windows arm no write
     /// watches and store-conditionals compare values instead.
     value_checked: bool,
+}
+
+/// The registered owners in construction order. There is one per processor, so
+/// a scan is cheaper than a tree, and an owner's place is its mirror entry.
+#[derive(Clone, Default)]
+struct Slots(Vec<(Owner, Slot)>);
+impl Slots {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn place(&self, owner: Owner) -> Option<usize> {
+        self.0.iter().position(|(other, _)| *other == owner)
+    }
+    fn get(&self, owner: Owner) -> Option<&Slot> {
+        self.place(owner).map(|place| &self.0[place].1)
+    }
+    /// Owners are allocated in ascending order.
+    fn insert(&mut self, owner: Owner, slot: Slot) {
+        self.0.push((owner, slot));
+    }
+    fn remove(&mut self, owner: Owner) -> Option<Slot> {
+        self.place(owner).map(|place| self.0.remove(place).1)
+    }
+    fn iter(&self) -> impl Iterator<Item = (&Owner, &Slot)> {
+        self.0.iter().map(|(owner, slot)| (owner, slot))
+    }
+    fn values(&self) -> impl Iterator<Item = &Slot> {
+        self.0.iter().map(|(_, slot)| slot)
+    }
+    fn values_mut(&mut self) -> impl Iterator<Item = &mut Slot> {
+        self.0.iter_mut().map(|(_, slot)| slot)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -171,6 +203,24 @@ struct Slot {
     // Older board checkpoints stored these processors' exclusives in the CPU.
     legacy_optional: bool,
     invalidates_on_write: bool,
+}
+impl Slot {
+    /// This owner's `ReservationMirror` entry.
+    fn mirrored(&self) -> u64 {
+        if !self.invalidates_on_write {
+            return 0;
+        }
+        self.reservation.map_or(0, |r| {
+            let mask = self.granule - 1;
+            let first = r.address & !mask;
+            let last = r.address.saturating_add(r.size.saturating_sub(1) as u64) | mask;
+            if last > u64::from(u32::MAX) {
+                u64::MAX
+            } else {
+                first << 32 | last
+            }
+        })
+    }
 }
 impl Monitors {
     pub fn validate_checkpoint(&self, saved: &Self) -> Result<(), String> {
@@ -246,16 +296,13 @@ impl Monitors {
         Ok(owner)
     }
     pub fn unregister(&mut self, core: Owner) {
-        if self
-            .cores
-            .remove(&core)
-            .is_some_and(|slot| slot.reservation.is_some())
-        {
+        // The mirror is indexed by place, and later owners move down one.
+        if self.cores.remove(core).is_some() {
             self.bump_reservations();
         }
     }
     pub fn reservation(&self, core: Owner) -> Option<Reservation> {
-        self.cores.get(&core).and_then(|slot| slot.reservation)
+        self.cores.get(core).and_then(|slot| slot.reservation)
     }
     pub fn active(&self) -> bool {
         self.live
@@ -299,11 +346,36 @@ impl Monitors {
             self.clear(core);
             return;
         }
-        self.cores
-            .get_mut(&core)
-            .expect("exclusive owner was not registered")
-            .reservation = Some(Reservation { address, size });
-        self.bump_reservations();
+        let place = self
+            .cores
+            .place(core)
+            .expect("exclusive owner was not registered");
+        self.cores.0[place].1.reservation = Some(Reservation { address, size });
+        self.changed(place);
+    }
+    /// Only the reservation at `place` changed.
+    fn changed(&mut self, place: usize) {
+        if self.cores.len() > self.mirror.ranges.len() {
+            self.bump_reservations();
+            return;
+        }
+        self.mirror.ranges[place].store(self.cores.0[place].1.mirrored(), Ordering::SeqCst);
+        self.reservations = self.reservations.wrapping_add(1);
+        let was_live = self.live;
+        self.recount();
+        // An engine lowers its guard only while no reservation is live.
+        if !was_live {
+            self.raise_store_guards();
+        }
+    }
+    /// Update what the reservations as a whole say.
+    fn recount(&mut self) {
+        (self.live, self.observing_writes) = (false, false);
+        for slot in self.cores.values() {
+            let live = slot.reservation.is_some();
+            self.live |= live;
+            self.observing_writes |= live && slot.invalidates_on_write;
+        }
     }
 
     /// Begin a window with all processors stopped. Every writer must install
@@ -372,20 +444,7 @@ impl Monitors {
     fn publish_mirror(&self) {
         let mut slots = self.cores.values();
         for range in &self.mirror.ranges {
-            let packed = match slots.next() {
-                Some(slot) if slot.invalidates_on_write => slot.reservation.map_or(0, |r| {
-                    let mask = slot.granule - 1;
-                    let first = r.address & !mask;
-                    let last = r.address.saturating_add(r.size.saturating_sub(1) as u64) | mask;
-                    if last > u64::from(u32::MAX) {
-                        u64::MAX
-                    } else {
-                        first << 32 | last
-                    }
-                }),
-                _ => 0,
-            };
-            range.store(packed, Ordering::SeqCst);
+            range.store(slots.next().map_or(0, Slot::mirrored), Ordering::SeqCst);
         }
         if slots.next().is_some() {
             // More owners than mirror entries: make every writer take the lock.
@@ -395,11 +454,7 @@ impl Monitors {
     fn bump_reservations(&mut self) {
         self.publish_mirror();
         self.reservations = self.reservations.wrapping_add(1);
-        self.observing_writes = self
-            .cores
-            .values()
-            .any(|slot| slot.invalidates_on_write && slot.reservation.is_some());
-        self.live = self.cores.values().any(|slot| slot.reservation.is_some());
+        self.recount();
         self.raise_store_guards();
     }
     fn raise_store_guards(&mut self) {
@@ -431,21 +486,16 @@ impl Monitors {
         self.reservations
     }
     pub fn store(&mut self, core: Owner, address: u64, size: usize) -> bool {
-        let previous = self
-            .cores
-            .get_mut(&core)
-            .and_then(|slot| slot.reservation.take());
-        if previous.is_some() {
-            self.bump_reservations();
-        }
-        previous == Some(Reservation { address, size })
+        self.take(core) == Some(Reservation { address, size })
     }
     pub fn clear(&mut self, core: Owner) {
-        if let Some(slot) = self.cores.get_mut(&core)
-            && slot.reservation.take().is_some()
-        {
-            self.bump_reservations();
-        }
+        self.take(core);
+    }
+    fn take(&mut self, core: Owner) -> Option<Reservation> {
+        let place = self.cores.place(core)?;
+        let previous = self.cores.0[place].1.reservation.take()?;
+        self.changed(place);
+        Some(previous)
     }
     /// Each owner declares its reservation granule. Writes need not change bytes:
     /// ABA stores invalidate just as other conflicting stores do.
@@ -642,6 +692,56 @@ mod mirror_tests {
             m.reservation(a).is_none(),
             "unwatched page still fails without CAS"
         );
+    }
+    #[test]
+    fn one_changed_reservation_leaves_what_a_full_update_does() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |limit: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 20) % limit
+        };
+        // One owner more than the mirror has entries sends every writer to the lock.
+        for owners in [4, 8, 9] {
+            let mut m = Monitors::default();
+            let guard = Arc::new(AtomicU8::new(0));
+            m.add_store_guard(guard.clone());
+            let mut cores: Vec<_> = (0..owners)
+                .map(|n| match n % 4 {
+                    3 => m.register_native(2048, false).unwrap(),
+                    _ => m.register(64).unwrap(),
+                })
+                .collect();
+            for step in 0..4_000 {
+                let core = cores[next(cores.len() as u64) as usize];
+                let address = [0x1000, 0xffff_fff8][next(2) as usize] + next(8) * 0x20;
+                let before = m.reservations();
+                match next(8) {
+                    0..=3 => m.load(core, address, 4),
+                    4 | 5 => {
+                        let held = m.reservation(core);
+                        let expected = held == Some(Reservation { address, size: 4 });
+                        assert_eq!(m.store(core, address, 4), expected);
+                        assert_eq!(m.reservations() != before, held.is_some());
+                    }
+                    6 => m.clear(core),
+                    _ => m.written(Some((address, 4))).unwrap(),
+                }
+                if step == 3_000 && owners == 4 {
+                    // The owners after it take the mirror entries before theirs.
+                    m.unregister(cores.remove(1));
+                }
+                let ranges = |m: &Monitors| {
+                    let ranges = m.mirror.ranges.iter();
+                    ranges.map(|r| r.load(Ordering::SeqCst)).collect::<Vec<_>>()
+                };
+                let seen = (ranges(&m), m.live, m.observing_writes);
+                assert_eq!(m.settle_store_guard(&guard), m.live);
+                m.bump_reservations();
+                assert_eq!(seen, (ranges(&m), m.live, m.observing_writes));
+            }
+        }
     }
     #[test]
     fn the_mirror_follows_reservations_and_restores() {

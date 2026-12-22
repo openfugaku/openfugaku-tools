@@ -116,22 +116,16 @@ impl Monitors {
             }
             slot.reservation = (size != 0).then_some(Reservation { address, size });
         }
-        Ok(Self {
+        let mut monitors = Self {
             epoch: u128::from_le_bytes(bytes[8..24].try_into().unwrap()),
             // A restored archive is a new reservation state, so the generation
             // starts over: no cached answer can outlive the restore.
             reservations: 0,
-            observing_writes: cores
-                .values()
-                .any(|slot| slot.invalidates_on_write && slot.reservation.is_some()),
-            live: cores.values().any(|slot| slot.reservation.is_some()),
             cores,
-            store_guards: Vec::new(),
-            mirror: Default::default(),
-            window_writes: Default::default(),
-            cas_values: Default::default(),
-            value_checked: false,
-        })
+            ..Default::default()
+        };
+        monitors.recount();
+        Ok(monitors)
     }
 }
 
