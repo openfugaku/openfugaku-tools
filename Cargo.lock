@@ -2739,6 +2739,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fujimod-emulator-esp32c5"
+version = "0.1.0"
+dependencies = [
+ "fujimod-emulator-cpu-unicorn",
+ "fujimod-emulator-devices",
+ "fujimod-emulator-exr2-boot-serial",
+ "fujimod-emulator-exr2-plan",
+ "fujimod-emulator-parts-io",
+ "fujimod-workspace-hack",
+]
+
+[[package]]
 name = "fujimod-emulator-exr2-audio"
 version = "0.1.0"
 dependencies = [
