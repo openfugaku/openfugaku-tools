@@ -1,0 +1,11 @@
+{
+  "$schema": "https://fujimod.com/schemas/firmware.schema.json",
+  "schema": 1,
+  "id": "xt30ii-204",
+  "body_id": "xt30ii",
+  "version": "2.04",
+  "update": {
+    "size": 50087164,
+    "sha256": "723220a2c3781fa10585b1ed173a4df89aefe6208880f96fca97527bf398862c"
+  }
+}
