@@ -24,6 +24,38 @@ enum Publication {
     Generation(u64),
     State(Value),
 }
+/// A set of nodes, one bit each.
+#[derive(Clone, Default)]
+struct Nodes(Vec<u64>);
+impl Nodes {
+    fn grow(&mut self, nodes: usize) {
+        self.0.resize(nodes.div_ceil(64), 0);
+    }
+    fn set(&mut self, id: usize, member: bool) {
+        let (word, bit) = (id / 64, 1 << (id % 64));
+        if member {
+            self.0[word] |= bit;
+        } else {
+            self.0[word] &= !bit;
+        }
+    }
+    fn contains(&self, id: usize) -> bool {
+        self.0
+            .get(id / 64)
+            .is_some_and(|word| word >> (id % 64) & 1 != 0)
+    }
+}
+/// The members of the set whose words `word` gives, in ascending order.
+fn members(words: usize, word: impl Fn(usize) -> u64) -> impl Iterator<Item = usize> {
+    (0..words).flat_map(move |index| {
+        let mut left = word(index);
+        std::iter::from_fn(move || {
+            let bit = (left != 0).then(|| left.trailing_zeros() as usize)?;
+            left &= left - 1;
+            Some(index * 64 + bit)
+        })
+    })
+}
 /// A declared node's deadline as last asked, with the change stamp and the
 /// tick it was asked at.
 #[derive(Clone, Copy)]
@@ -50,6 +82,14 @@ struct KnownDeadlines {
     asked: Vec<Option<Asked>>,
     owner_keeps: bool,
     steady: Vec<bool>,
+    /// `steady` as a set, and those of them whose owner was seen to have
+    /// their answer since `keep` last made them steady.
+    steady_nodes: Nodes,
+    owned: Nodes,
+    /// The steady nodes' deadlines (`u64::MAX`: none), and the earliest of
+    /// them unless it has to be looked for again.
+    kept: Vec<u64>,
+    earliest: Option<u64>,
     /// Counts the calls that may have ended a node's steadiness.
     ended: u64,
     /// No steady answer is at or before this tick.
@@ -67,6 +107,10 @@ impl Default for KnownDeadlines {
             asked: vec![],
             owner_keeps: false,
             steady: vec![],
+            steady_nodes: Nodes::default(),
+            owned: Nodes::default(),
+            kept: vec![],
+            earliest: None,
             ended: 0,
             steady_until: u64::MAX,
             steady_since: 0,
@@ -80,20 +124,35 @@ impl KnownDeadlines {
         self.changes.push(0);
         self.asked.push(None);
         self.steady.push(false);
+        self.steady_nodes.grow(self.steady.len());
+        self.owned.grow(self.steady.len());
+        self.kept.push(u64::MAX);
+    }
+    fn unsettle(&mut self, id: usize) {
+        if self.earliest == Some(self.kept[id]) {
+            self.earliest = None;
+        }
+        self.steady[id] = false;
+        self.steady_nodes.set(id, false);
+    }
+    fn unsettle_all(&mut self) {
+        self.steady.fill(false);
+        self.steady_nodes.0.fill(0);
+        self.earliest = None;
     }
     #[inline]
     fn changed(&mut self, id: usize) {
         self.clock += 1;
         self.changes[id] = self.clock;
         self.ended += 1;
-        for &observer in &self.observers[id] {
-            self.steady[observer] = false;
+        for index in 0..self.observers[id].len() {
+            self.unsettle(self.observers[id][index]);
         }
     }
     fn forget(&mut self) {
         self.asked.fill(None);
         self.ended += 1;
-        self.steady.fill(false);
+        self.unsettle_all();
         self.steady_until = u64::MAX;
         self.steady_since = 0;
     }
@@ -111,7 +170,7 @@ impl KnownDeadlines {
                     continue;
                 }
                 match self.asked[id].and_then(|asked| asked.deadline) {
-                    Some(at) if at <= now => self.steady[id] = false,
+                    Some(at) if at <= now => self.unsettle(id),
                     Some(at) => self.steady_until = self.steady_until.min(at),
                     None => (),
                 }
@@ -125,6 +184,20 @@ impl KnownDeadlines {
     #[inline]
     fn steady_at(&self, now: u64) -> bool {
         self.owner_keeps && self.steady_since <= now && now < self.steady_until
+    }
+    /// The earliest deadline of a steady node. `steady_until` can be earlier:
+    /// it stays when the node it came from is steady no longer.
+    fn earliest(&mut self) -> u64 {
+        if let Some(earliest) = self.earliest {
+            return earliest;
+        }
+        let nodes = &self.steady_nodes.0;
+        let earliest = members(nodes.len(), |word| nodes[word])
+            .map(|id| self.kept[id])
+            .min()
+            .unwrap_or(u64::MAX);
+        self.earliest = Some(earliest);
+        earliest
     }
     /// What `next` returns for `id` at a tick `steady_at` accepted, when the
     /// node is steady: `Some` of its last answer, which `next` would return
@@ -149,16 +222,25 @@ impl KnownDeadlines {
         let (Some(inputs), Some(asked)) = (&self.inputs[id], self.asked[id]) else {
             return;
         };
-        self.steady[id] = asked.deadline == deadline
+        let steady = asked.deadline == deadline
             && asked.at <= now
             && deadline.is_none_or(|at| at > now)
             && inputs
                 .iter()
                 .all(|&input| self.changes[input] <= asked.stamp);
-        if !self.steady[id] {
+        if !steady {
+            self.unsettle(id);
             return;
         }
-        self.steady_until = self.steady_until.min(deadline.unwrap_or(u64::MAX));
+        self.steady[id] = true;
+        self.steady_nodes.set(id, true);
+        self.owned.set(id, false);
+        let deadline = deadline.unwrap_or(u64::MAX);
+        self.earliest = (self.earliest)
+            .filter(|&earliest| earliest != self.kept[id])
+            .map(|earliest| earliest.min(deadline));
+        self.kept[id] = deadline;
+        self.steady_until = self.steady_until.min(deadline);
         self.steady_since = self.steady_since.max(asked.at);
     }
     #[inline]
@@ -183,7 +265,7 @@ impl KnownDeadlines {
         let deadline = device.next_deadline(now);
         // A new answer is steady only once the owner keeps it (`keep`).
         self.ended += 1;
-        self.steady[id] = false;
+        self.unsettle(id);
         self.asked[id] = Some(Asked {
             stamp: self.clock,
             at: now,
@@ -323,6 +405,8 @@ pub struct Bus {
     // can occupy one page; only that page's candidates participate in dispatch.
     pages: BTreeMap<u64, Box<[Vec<usize>; 256]>>,
     dependents: Vec<Vec<usize>>,
+    /// Each node's `dependents` as a set.
+    dependent_nodes: Vec<Nodes>,
     mode: Mode,
     // CPU discovery is a construction policy. A later MMIO-only transition
     // must never relax architectural register handling or allow callee stubs.
@@ -339,6 +423,9 @@ pub struct Bus {
     wake_queue: Vec<usize>,
     visited: Vec<u64>,
     wake_generation: u64,
+    // Host-only: the latest wake pass (its source and generation), whose
+    // marks on the source and its dependents are not in `visited` yet.
+    unmarked_pass: Option<(usize, u64)>,
     // Host-only: the deadline each dependent had when the latest wake pass
     // checked it, stamped with that pass's generation, and the pass and tick
     // whose checks still hold. A pass holds while it advanced no device and
@@ -459,7 +546,7 @@ impl Bus {
             touched,
             dirty,
             wake_queue: self.wake_queue.clone(),
-            visited: self.visited.clone(),
+            visited: self.visited_marks(),
             wake_generation: self.wake_generation,
         })
     }
@@ -510,6 +597,7 @@ impl Bus {
         self.dirty.clone_from(&saved.dirty);
         self.wake_queue.clone_from(&saved.wake_queue);
         self.visited.clone_from(&saved.visited);
+        self.unmarked_pass = None;
         self.wake_generation = saved.wake_generation;
         Ok(())
     }
@@ -849,6 +937,7 @@ impl Bus {
             perf_offset: 0,
             pages: BTreeMap::new(),
             dependents: vec![],
+            dependent_nodes: vec![],
             mode,
             cpu_discovery: mode == Mode::Discovery,
             continue_refusals: false,
@@ -861,6 +950,7 @@ impl Bus {
             wake_queue: vec![],
             visited: vec![],
             wake_generation: 0,
+            unmarked_pass: None,
             pass_deadlines: vec![],
             pass: None,
             known: KnownDeadlines::default(),
@@ -1251,6 +1341,10 @@ impl Bus {
             bus_view: None,
         });
         self.dependents.push(vec![]);
+        self.dependent_nodes.push(Nodes::default());
+        for nodes in &mut self.dependent_nodes {
+            nodes.grow(self.windows.len());
+        }
         self.dirty.push(false);
         self.visited.push(0);
         self.pass_deadlines.push((0, None));
@@ -1303,6 +1397,43 @@ impl Bus {
             }
         }
     }
+    /// The marks of a pass over `source` and its dependents take effect at
+    /// `visited_marks` and `mark_unmarked`; it replaces the marks of the
+    /// last such pass on the nodes both visit.
+    fn visit_all(&mut self, source: usize, generation: u64) {
+        if let Some((last, stamp)) = self.unmarked_pass.replace((source, generation))
+            && last != source
+        {
+            let (before, after) = (
+                &self.dependent_nodes[last].0,
+                &self.dependent_nodes[source].0,
+            );
+            for id in members(before.len(), |word| before[word] & !after[word]) {
+                self.visited[id] = stamp;
+            }
+            if !self.dependent_nodes[source].contains(last) {
+                self.visited[last] = stamp;
+            }
+            self.visited[source] = generation;
+        }
+    }
+    fn mark_unmarked(&mut self) {
+        if self.unmarked_pass.is_some() {
+            self.visited = self.visited_marks();
+            self.unmarked_pass = None;
+        }
+    }
+    /// `visited` with the marks of the latest pass.
+    fn visited_marks(&self) -> Vec<u64> {
+        let mut visited = self.visited.clone();
+        if let Some((source, generation)) = self.unmarked_pass {
+            visited[source] = generation;
+            for &id in &self.dependents[source] {
+                visited[id] = generation;
+            }
+        }
+        visited
+    }
     /// `touched` and `dirty` with the marks of a deferred wake pass.
     fn marks(&self) -> (Vec<usize>, Vec<bool>) {
         let (mut touched, mut dirty) = (self.touched.clone(), self.dirty.clone());
@@ -1331,10 +1462,12 @@ impl Bus {
         }
         for &source in &self.windows[device].native_dependencies {
             self.dependents[source].retain(|&id| id != device);
+            self.dependent_nodes[source].set(device, false);
         }
         for &source in &sources {
             self.dependents[source].push(device);
             self.dependents[source].sort_unstable();
+            self.dependent_nodes[source].set(device, true);
         }
         self.windows[device].native_dependencies = sources;
         Ok(())
@@ -1355,7 +1488,7 @@ impl Bus {
         self.known.inputs[device] = Some(std::iter::once(device).chain(sources).collect());
         self.known.asked[device] = None;
         self.known.ended += 1;
-        self.known.steady[device] = false;
+        self.known.unsettle(device);
         Ok(())
     }
     /// The owner of this bus keeps the deadlines `changed_deadlines` reports
@@ -1368,7 +1501,7 @@ impl Bus {
     /// The owner dropped the deadlines it kept.
     pub(super) fn owner_cleared_deadlines(&mut self) {
         self.known.ended += 1;
-        self.known.steady.fill(false);
+        self.known.unsettle_all();
     }
     fn outcome(cx: &mut Cx<'_>) -> Result<bool, String> {
         if cx.is_unmodeled() {
@@ -1520,37 +1653,55 @@ impl Bus {
                 .min(validity.countdown_expiry.unwrap_or(u64::MAX))
         });
         // Host-only: a steady dependent would answer with the deadline it
-        // was last asked for (`KnownDeadlines::steady_answer`), so the many
-        // dependents of an XP4 model are not each asked again on every read.
+        // was last asked for (`KnownDeadlines::steady_answer`). That answer
+        // is stable by its declaration (`deadline_inputs`) and no earlier
+        // than the earliest of all steady nodes, so the many dependents of an
+        // XP4 model are visited only once to see that the owner has it, not
+        // on every read.
         let steady = self.known.steady_at(at);
-        for index in 0..self.dependents[device].len() {
-            let dependent = self.dependents[device][index];
-            let (deadline, kept) = match self.known.steady_answer(steady, dependent) {
-                Some(kept) => {
-                    debug_assert_eq!(kept, self.deadline(dependent, at));
-                    (kept, true)
+        // `steady_until` is never later than the earliest of them.
+        if steady && self.known.steady_until < valid_before {
+            valid_before = valid_before.min(self.known.earliest());
+        }
+        for word in 0..self.dependent_nodes[device].0.len() {
+            let mut left = self.dependent_nodes[device].0[word];
+            if steady {
+                left &= !(self.known.steady_nodes.0[word] & self.known.owned.0[word]);
+            }
+            while left != 0 {
+                let dependent = word * 64 + left.trailing_zeros() as usize;
+                left &= left - 1;
+                let kept = self.known.steady_answer(steady, dependent);
+                let deadline = kept.unwrap_or_else(|| self.deadline(dependent, at));
+                if deadline != deadlines[dependent] || deadline.is_some_and(|due| due <= at) {
+                    return None;
                 }
-                None => (self.deadline(dependent, at), false),
-            };
-            if deadline != deadlines[dependent] || deadline.is_some_and(|due| due <= at) {
-                return None;
-            }
-            // Every deadline that reaches here is after `at`, so a validity
-            // that ends at `at` stays there whatever the dependent answers:
-            // an unstable one sets it to `at`, a stable one keeps the smaller.
-            if valid_before == at {
-                continue;
-            }
-            // A steady dependent's deadline is stable by its declaration
-            // (`deadline_inputs`): until one of its inputs changes, a read
-            // at any later tick before that deadline is given the same
-            // kept answer. Only the others are asked.
-            if !kept && !self.windows[dependent].device.future_deadline_is_stable() {
-                valid_before = at;
-            } else if let Some(deadline) = deadline {
-                valid_before = valid_before.min(deadline);
+                if kept.is_some() {
+                    self.known.owned.set(dependent, true);
+                    continue;
+                }
+                // Every deadline that reaches here is after `at`, so a
+                // validity that ends at `at` stays there whatever the
+                // dependent answers: an unstable one sets it to `at`, a
+                // stable one keeps the smaller.
+                if valid_before == at {
+                    continue;
+                }
+                if !self.windows[dependent].device.future_deadline_is_stable() {
+                    valid_before = at;
+                } else if let Some(deadline) = deadline {
+                    valid_before = valid_before.min(deadline);
+                }
             }
         }
+        debug_assert!(
+            !steady
+                || self.dependents[device].iter().all(|&id| {
+                    !self.known.steady[id]
+                        || deadlines[id] == self.windows[id].device.next_deadline(at)
+                }),
+            "stale steady deadline in a projected read of node {device} at {at}"
+        );
         self.remember_quiet_reads(device, 1);
         let mask = u64::MAX >> (64 - u32::from(size) * 8);
         Some(ProjectedRead {
@@ -1657,15 +1808,12 @@ impl Bus {
         self.wake_generation = generation;
         if wrapped || generation == 0 {
             // The pass that wraps clears every mark and starts again at one.
+            self.unmarked_pass = None;
             self.visited.fill(0);
             self.pass_deadlines.fill((0, None));
             self.wake_generation = generation.wrapping_add(1);
         }
-        self.visited[source] = self.wake_generation;
-        for index in 0..self.dependents[source].len() {
-            let id = self.dependents[source][index];
-            self.visited[id] = self.wake_generation;
-        }
+        self.visit_all(source, self.wake_generation);
     }
     fn dispatch(
         &mut self,
@@ -2090,6 +2238,36 @@ impl Bus {
         }
         Ok(true)
     }
+    /// A wake pass that finds none of `source`'s dependents due, when the
+    /// steady answers hold at `now`: only the others are asked. Returns false
+    /// when one is due; the pass then has to run from its start.
+    fn steady_wake(&mut self, source: usize, generation: u64, now: u64) -> bool {
+        for word in 0..self.dependent_nodes[source].0.len() {
+            let mut left = self.dependent_nodes[source].0[word] & !self.known.steady_nodes.0[word];
+            while left != 0 {
+                let id = word * 64 + left.trailing_zeros() as usize;
+                left &= left - 1;
+                self.deferred_asked.push(id);
+                let deadline = self.deadline(id, now);
+                if deadline.is_some_and(|at| at <= now) {
+                    return false;
+                }
+                self.pass_deadlines[id] = (generation, deadline);
+            }
+        }
+        debug_assert!(
+            self.dependents[source].iter().all(|&id| {
+                !self.known.steady[id]
+                    || self.known.asked[id].unwrap().deadline
+                        == self.windows[id].device.next_deadline(now)
+            }),
+            "stale steady deadline in a wake pass of node {source} at {now}"
+        );
+        self.visit_all(source, generation);
+        self.deferred = Some((source, self.known.ended));
+        self.pass = Some((generation, now));
+        true
+    }
     pub(super) fn wake_dependents(
         &mut self,
         host: &mut dyn Host,
@@ -2103,14 +2281,22 @@ impl Bus {
         self.wake_queue.clear();
         self.wake_generation = self.wake_generation.wrapping_add(1);
         if self.wake_generation == 0 {
+            self.unmarked_pass = None;
             self.visited.fill(0);
             self.pass_deadlines.fill((0, None));
             self.wake_generation = 1;
         }
         let generation = self.wake_generation;
+        let start = host.now();
+        if self.known.steady_holds(start) {
+            if self.steady_wake(source, generation, start) {
+                return Ok(());
+            }
+            self.deferred_asked.clear();
+        }
+        self.mark_unmarked();
         self.wake_queue.push(source);
         self.visited[source] = generation;
-        let start = host.now();
         // Only advancing a dependent can move the host clock: ask it again
         // after each advance instead of for every dependent.
         let mut now = start;
@@ -2679,7 +2865,7 @@ mod tests {
             let mut seen = vec![];
             for (bus, kept) in sides.iter_mut() {
                 f(bus, kept, now);
-                let marks = (bus.marks(), bus.visited.clone(), bus.wake_generation);
+                let marks = (bus.marks(), bus.visited_marks(), bus.wake_generation);
                 let mut changed = vec![];
                 for (id, at) in bus.changed_deadlines(now) {
                     if kept[id] != at {
@@ -2745,6 +2931,134 @@ mod tests {
             step(&mut sides, 30, &access(0x4000, None)),
             [(0, Some(100)), (1, Some(35)), (3, Some(45))]
         );
+    }
+    #[test]
+    fn steady_nodes_match_asking_every_model_on_random_graphs() {
+        // Each model's deadline follows its own register and the registers of
+        // the models it lists; reaching it moves its register on.
+        struct Model {
+            registers: Arc<[AtomicU64]>,
+            own: usize,
+            listed: Vec<usize>,
+        }
+        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        impl Device for Model {
+            fn name(&self) -> &'static str {
+                "model"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, value: u64) {
+                self.registers[self.own].store(value, Relaxed);
+            }
+            fn read_without_advance(&self, _: u64, _: u8, _: u64) -> Option<u64> {
+                Some(0)
+            }
+            fn projected_value_until(
+                &self,
+                _: u64,
+                _: u8,
+            ) -> Option<fujimod_emulator_devices::bus::ReadValidity> {
+                Some(fujimod_emulator_devices::bus::ReadValidity {
+                    before: u64::MAX,
+                    countdown_expiry: None,
+                })
+            }
+            fn future_deadline_is_stable(&self) -> bool {
+                true
+            }
+            fn next_deadline(&self, _: u64) -> Option<u64> {
+                let own = self.registers[self.own].load(Relaxed);
+                let listed = self.listed.iter();
+                let offset = listed.map(|&id| self.registers[id].load(Relaxed) & 7);
+                (own != 0).then(|| own + offset.sum::<u64>())
+            }
+            fn advance(&mut self, cx: &mut Cx<'_>) {
+                if self
+                    .next_deadline(cx.now())
+                    .is_some_and(|at| at <= cx.now())
+                {
+                    self.registers[self.own].store(cx.now() + 9, Relaxed);
+                }
+            }
+        }
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |limit: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as usize % limit
+        };
+        for models in [3, 64, 70, 130] {
+            let sources: Vec<Vec<usize>> = (0..models)
+                .map(|id| (0..models).filter(|&s| s != id && next(4) != 0).collect())
+                .collect();
+            // Which of its sources a model lists, or none of this at all.
+            let listed: Vec<Option<Vec<usize>>> = sources
+                .iter()
+                .map(|sources| {
+                    let declares = next(8) != 0;
+                    let few = sources.iter().copied().filter(|_| next(24) == 0);
+                    declares.then(|| few.collect())
+                })
+                .collect();
+            let mut sides = [true, false].map(|keeps| {
+                let registers: Arc<[AtomicU64]> = (0..models as u64)
+                    .map(|id| (id % 3 * (50 + id)).into())
+                    .collect();
+                let mut bus = Bus::new(Mode::Strict);
+                for (id, listed) in listed.iter().enumerate() {
+                    let model = Model {
+                        registers: registers.clone(),
+                        own: id,
+                        listed: listed.clone().unwrap_or_default(),
+                    };
+                    bus.register(0x1000 * id as u64, 4, Box::new(model))
+                        .unwrap();
+                }
+                for (id, listed) in listed.iter().enumerate() {
+                    bus.native_dependencies(id, sources[id].clone()).unwrap();
+                    if let Some(listed) = listed {
+                        bus.deadline_inputs(id, listed.clone()).unwrap();
+                    }
+                }
+                if keeps {
+                    bus.owner_keeps_deadlines();
+                }
+                (bus, vec![None; models])
+            });
+            let (mut now, mut projected) = (1, 0);
+            for _ in 0..3_000 {
+                now += next(3) as u64 / 2;
+                let address = 0x1000 * next(models) as u64;
+                let value =
+                    (next(4) == 0).then(|| (now + next(90) as u64) * (next(5) as u64).min(1));
+                let refreshed = next(3) != 0;
+                let seen = sides.each_mut().map(|(bus, kept)| {
+                    bus.access(&mut At(now), 0, 0, address, 4, value).unwrap();
+                    let marks = (bus.marks(), bus.visited_marks(), bus.wake_generation);
+                    if refreshed {
+                        for (id, at) in bus.changed_deadlines(now) {
+                            kept[id] = at;
+                        }
+                    }
+                    (marks, kept.clone())
+                });
+                assert!(seen[0] == seen[1], "{models} models at {now}");
+                let [kept, asked] = sides.each_mut().map(|(bus, kept)| {
+                    bus.project_read(address, 4, now, kept)
+                        .map(|read| (read.device, read.valid_before))
+                });
+                assert_eq!(kept.map(|read| read.0), asked.map(|read| read.0));
+                // The limit may be that of a steady model the read does not wake.
+                if let (Some(kept), Some(asked)) = (kept, asked) {
+                    assert!((now + 1..=asked.1).contains(&kept.1), "{kept:?} {asked:?}");
+                    projected += 1;
+                }
+            }
+            assert!(sides[0].0.known.steady.contains(&true) && projected > 0);
+        }
     }
     #[test]
     fn projected_read_reuses_steady_deadlines_as_asking_every_model_does() {
@@ -2841,7 +3155,7 @@ mod tests {
                 let read = bus
                     .project_read(address, 4, at, kept)
                     .map(|read| (read.value, read.device, read.valid_before));
-                seen.push((read, bus.marks(), bus.visited.clone(), bus.wake_generation));
+                seen.push((read, bus.marks(), bus.visited_marks(), bus.wake_generation));
             }
             assert_eq!(seen[0], seen[1], "at {at}");
             seen.remove(0).0
@@ -3036,7 +3350,7 @@ mod tests {
                     "limit {limit:?}, stable {stable:?}"
                 );
                 assert_eq!(bus.wake_generation, before + 1);
-                assert_eq!(bus.visited, [before + 1; 4]);
+                assert_eq!(bus.visited_marks(), [before + 1; 4]);
                 assert!(bus.touched.is_empty());
                 // No dependent is asked once the validity ends at the read.
                 let first_at = if limit.unwrap_or(at) == at {
@@ -3211,7 +3525,7 @@ mod tests {
         let read = bus.project_read(0x1000, 4, 0, &[None, Some(100)]).unwrap();
         assert_eq!((read.value, read.valid_before), (7, 0));
         assert_eq!(bus.wake_generation, before + 1);
-        assert_eq!(bus.visited, [before + 1; 2]);
+        assert_eq!(bus.visited_marks(), [before + 1; 2]);
         assert!(bus.touched.is_empty());
         assert!(bus.project_read(0x1000, 4, 1, &[None, Some(100)]).is_none());
         assert_eq!(bus.wake_generation, before + 1);
