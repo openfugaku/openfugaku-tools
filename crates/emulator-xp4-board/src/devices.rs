@@ -2407,7 +2407,13 @@ impl Devices {
                         command: m.command,
                         busy: m.busy.map(pad),
                         sensor: m.sensor.map(|(b, p, l, n)| (pad((b, p, l)), n)),
-                        home: m.home.map(|(b, p, l, n)| (pad((b, p, l)), n)),
+                        home: m.home.map(|(b, p, l, rise, fall)| {
+                            fujimod_emulator_xpp::stepper::Home {
+                                pad: pad((b, p, l)),
+                                rise,
+                                fall,
+                            }
+                        }),
                     })
                     .collect(),
             },

@@ -555,10 +555,11 @@ pub struct StepperMotorInput {
     /// Position sensor: bank, pin, external line and steps between level changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensor: Option<(u64, u64, u64, u64)>,
-    /// Home sensor: bank, pin, external line and the position, in forward
-    /// steps from reset, at and beyond which it reads high.
+    /// Home sensor: bank, pin, external line, the position (forward steps
+    /// from reset) at which it rises, and the lower or equal position below
+    /// which it falls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home: Option<(u64, u64, u64, i64)>,
+    pub home: Option<(u64, u64, u64, i64, i64)>,
     /// Two-phase position encoder the motor turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoder: Option<StepperEncoderInput>,

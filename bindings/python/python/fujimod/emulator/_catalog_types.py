@@ -6356,7 +6356,7 @@ class ResetStepperMotor(TypedDict, total=False):
     busy: NotRequired[tuple[int, int, int] | None]
     command: Required[int]
     encoder: NotRequired[ResetStepperEncoder | None]
-    home: NotRequired[tuple[int, int, int, int] | None]
+    home: NotRequired[tuple[int, int, int, int, int] | None]
     sensor: NotRequired[tuple[int, int, int, int] | None]
 
 

@@ -641,7 +641,7 @@ pub struct StepperMotor {
     #[serde(default)]
     sensor: Option<(usize, usize, usize, u64)>,
     #[serde(default)]
-    home: Option<(usize, usize, usize, i64)>,
+    home: Option<(usize, usize, usize, i64, i64)>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1724,7 +1724,11 @@ pub fn build_at_epoch(
                                 command: m.command,
                                 busy: m.busy.map(pad),
                                 sensor: m.sensor.map(|(b, p, l, n)| (pad((b, p, l)), n)),
-                                home: m.home.map(|(b, p, l, n)| (pad((b, p, l)), n)),
+                                home: m.home.map(|(b, p, l, rise, fall)| crate::stepper::Home {
+                                    pad: pad((b, p, l)),
+                                    rise,
+                                    fall,
+                                }),
                             })
                             .collect(),
                     },

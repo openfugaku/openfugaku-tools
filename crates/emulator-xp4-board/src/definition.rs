@@ -743,9 +743,10 @@ pub struct XppStepperMotor {
     pub busy: Option<(usize, usize, usize)>,
     #[serde(default)]
     pub sensor: Option<(usize, usize, usize, u64)>,
-    /// Home sensor pad (bank, pin, line) and the position from which it reads high.
+    /// Home sensor pad (bank, pin, line), the position at which it rises and
+    /// the lower position below which it falls.
     #[serde(default)]
-    pub home: Option<(usize, usize, usize, i64)>,
+    pub home: Option<(usize, usize, usize, i64, i64)>,
 }
 
 /// Keys whose GPIO inputs also reach external interrupt lines.

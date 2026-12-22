@@ -31,8 +31,9 @@
 //! A moving motor takes one step per declared step period. Its busy output,
 //! a GPIO input pad of the body, reads high while it moves; its position
 //! sensor, another input pad, changes level every declared number of steps;
-//! its home sensor, a third, reads high at and beyond a declared position
-//! (forward steps from reset) and low before it. The pads reach external
+//! its home sensor, a third, rises when the motor reaches a declared position
+//! (forward steps from reset) and falls when it moves back before a second,
+//! lower one, so the sensor has hysteresis. The pads reach external
 //! interrupt lines through [`ExternalLines`]. The step period, the sensor
 //! spacing, the home position and the pads' wiring are declared inputs, not
 //! measurements; the command layout is the body's field table of the driver.
@@ -71,8 +72,17 @@ pub struct Motor {
     pub busy: Option<Pad>,
     /// Position sensor pad and the steps between its level changes.
     pub sensor: Option<(Pad, u64)>,
-    /// Home sensor pad and the position from which it reads high.
-    pub home: Option<(Pad, i64)>,
+    /// Home sensor.
+    pub home: Option<Home>,
+}
+
+/// A home sensor with hysteresis: its pad rises when the position reaches
+/// `rise` and falls when the position drops below `fall`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Home {
+    pub pad: Pad,
+    pub rise: i64,
+    pub fall: i64,
 }
 
 /// A two-phase position encoder a motor turns.
@@ -153,7 +163,7 @@ impl StepperPort {
                 m.busy
                     .into_iter()
                     .chain(m.sensor.map(|(p, _)| p))
-                    .chain(m.home.map(|(p, _)| p))
+                    .chain(m.home.map(|h| h.pad))
             })
             .collect();
         let mut commands: Vec<u16> = wiring.motors.iter().map(|m| m.command).collect();
@@ -166,6 +176,10 @@ impl StepperPort {
                 .motors
                 .iter()
                 .any(|m| m.sensor.is_some_and(|(_, n)| n == 0))
+            || wiring
+                .motors
+                .iter()
+                .any(|m| m.home.is_some_and(|h| h.fall > h.rise))
             || !pads.iter().all(pad)
             || timing.step == 0
         {
@@ -180,9 +194,11 @@ impl StepperPort {
         for p in &pads {
             lines.connect(pins.clone(), p.line, p.bank, p.pin)?;
         }
-        // A home sensor starts at the level of position 0.
-        for (pad, edge) in wiring.motors.iter().filter_map(|m| m.home) {
-            pins.lock().unwrap().set_input(pad.bank, pad.pin, 0 >= edge);
+        // A home sensor starts low unless position 0 has reached its rise.
+        for h in wiring.motors.iter().filter_map(|m| m.home) {
+            pins.lock()
+                .unwrap()
+                .set_input(h.pad.bank, h.pad.pin, 0 >= h.rise);
         }
         Ok(Self {
             port: DiscoveryPort::new(wiring.base)?,
@@ -319,10 +335,13 @@ impl StepperPort {
             None
         };
         let steps = motor.steps;
-        if let Some((pad, edge)) = wiring.home
-            && (before >= edge) != (after >= edge)
-        {
-            self.set_pad(pad, after >= edge);
+        if let Some(h) = wiring.home {
+            let high = self.pins.lock().unwrap().input(h.pad.bank, h.pad.pin);
+            if !high && after >= h.rise {
+                self.set_pad(h.pad, true);
+            } else if high && after < h.fall {
+                self.set_pad(h.pad, false);
+            }
         }
         if let Some((pad, spacing)) = wiring.sensor
             && steps.is_multiple_of(spacing)
@@ -530,7 +549,11 @@ mod tests {
                     command: 0x2000,
                     busy: Some(BUSY),
                     sensor: None,
-                    home: Some((HOME, 3)),
+                    home: Some(Home {
+                        pad: HOME,
+                        rise: 3,
+                        fall: 3,
+                    }),
                 }],
             },
             Timing { step: 10 },
@@ -562,12 +585,100 @@ mod tests {
     }
 
     #[test]
+    fn a_home_sensor_falls_only_below_its_lower_position() {
+        const HOME: Pad = Pad {
+            bank: 0,
+            pin: 11,
+            line: 11,
+        };
+        let pins = Pins::new([0; 16]);
+        let lines = ExternalLines::default();
+        let mut d = StepperPort::new(
+            Wiring {
+                base: BASE,
+                motors: vec![Motor {
+                    command: 0x2000,
+                    busy: Some(BUSY),
+                    sensor: None,
+                    home: Some(Home {
+                        pad: HOME,
+                        rise: 3,
+                        fall: 2,
+                    }),
+                }],
+            },
+            Timing { step: 10 },
+            pins.clone(),
+            lines.clone(),
+        )
+        .unwrap();
+        let mut h = TestHost::new();
+        // Forward 4 steps: the sensor rises at position 3.
+        write(&mut d, &mut h, BASE + SEND, 0x2804);
+        advance(&mut d, &mut h, 30);
+        assert!(level(&pins, HOME));
+        advance(&mut d, &mut h, 40);
+        // Back 4 steps: positions 3 and 2 still read high, 1 is below the fall.
+        write(&mut d, &mut h, BASE + SEND, 0x2c04);
+        advance(&mut d, &mut h, 60);
+        assert_eq!(d.state.motors[0].position, 2);
+        assert!(
+            level(&pins, HOME),
+            "position 2 has not dropped below the fall"
+        );
+        advance(&mut d, &mut h, 70);
+        assert!(!level(&pins, HOME));
+        assert_eq!(lines.levels() & 1 << HOME.line, 0);
+        advance(&mut d, &mut h, 80);
+        assert_eq!(d.state.motors[0].position, 0);
+        // Forward to position 2: between the two positions it stays low.
+        write(&mut d, &mut h, BASE + SEND, 0x2802);
+        advance(&mut d, &mut h, 100);
+        assert_eq!(d.state.motors[0].position, 2);
+        assert!(!level(&pins, HOME), "position 2 has not reached the rise");
+    }
+
+    #[test]
+    fn a_home_sensor_falls_at_or_before_it_rises() {
+        let motor = Motor {
+            command: 0x2000,
+            busy: Some(BUSY),
+            sensor: None,
+            home: Some(Home {
+                pad: Pad {
+                    bank: 0,
+                    pin: 11,
+                    line: 11,
+                },
+                rise: 3,
+                fall: 4,
+            }),
+        };
+        assert!(
+            StepperPort::new(
+                Wiring {
+                    base: BASE,
+                    motors: vec![motor],
+                },
+                Timing { step: 10 },
+                Pins::new([0; 16]),
+                ExternalLines::default(),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn a_home_sensor_needs_its_own_pad() {
         let motor = Motor {
             command: 0x2000,
             busy: Some(BUSY),
             sensor: None,
-            home: Some((BUSY, 3)),
+            home: Some(Home {
+                pad: BUSY,
+                rise: 3,
+                fall: 3,
+            }),
         };
         assert!(
             StepperPort::new(

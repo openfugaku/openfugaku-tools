@@ -30744,9 +30744,9 @@
           "description": "Two-phase position encoder the motor turns."
         },
         "home": {
-          "description": "Home sensor: bank, pin, external line and the position, in forward\nsteps from reset, at and beyond which it reads high.",
-          "maxItems": 4,
-          "minItems": 4,
+          "description": "Home sensor: bank, pin, external line, the position (forward steps\nfrom reset) at which it rises, and the lower or equal position below\nwhich it falls.",
+          "maxItems": 5,
+          "minItems": 5,
           "prefixItems": [
             {
               "format": "uint64",
@@ -30761,6 +30761,10 @@
             {
               "format": "uint64",
               "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "int64",
               "type": "integer"
             },
             {
