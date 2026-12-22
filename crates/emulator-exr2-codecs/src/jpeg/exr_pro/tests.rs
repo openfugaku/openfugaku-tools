@@ -236,6 +236,54 @@ fn a_measuring_pass_reports_the_stream_size_and_writes_nothing() {
     assert!(h.ram[OUTPUT as usize..][..encoded].iter().all(|&b| b == 0));
 }
 
+#[test]
+fn a_measuring_pass_may_sample_every_other_block_and_block_row() {
+    let measure = |sampled: bool| {
+        let (mut d, mut h) = (device(), TestHost::new());
+        // A 160x112 picture; its even blocks and block rows form an 80x56 one.
+        let mut picture = vec![128; 160 * 112 * 2];
+        let mut quarter = Vec::new();
+        for y in 0..112u32 {
+            for x in 0..320u32 {
+                let kept = x / 32 % 2 == 0 && y / 8 % 2 == 0;
+                let value = if kept { (x * 7 + y * 13) as u8 } else { 0x55 };
+                picture[(y * 320 + x) as usize] = value;
+                if kept {
+                    quarter.push(value);
+                }
+            }
+        }
+        let source = if sampled { &picture } else { &quarter };
+        h.ram[SOURCE as usize..][..source.len()].copy_from_slice(source);
+        start(&mut d, &mut h, 0x10000);
+        write(&mut d, &mut h, CODEC + 0x6c, 4);
+        let (gap, step, row_step) = if sampled {
+            // Two blocks on, then from the row's last block to two rows down.
+            (288, 64 - (7 * 320i32 + 32), 9 * 320 - 288)
+        } else {
+            (128, -(7 * 160i32), 0)
+        };
+        for (o, v) in [
+            (0x20, 0x8030_2000),
+            (0x28, 80 * 56 * 2),
+            (0x30, 4),
+            (0x34, gap),
+            (0x38, step as u32 & 0x0fff_ffff),
+            (0x3c, row_step),
+        ] {
+            write(&mut d, &mut h, DMA + o, v);
+        }
+        for (o, v) in [(0x20, 56), (0x28, 80), (0x6c, 0x81)] {
+            write(&mut d, &mut h, CODEC + o, v);
+        }
+        advance(&mut d, &mut h, 20);
+        assert_eq!(h.irqs, [(0, 53), (0, 52)]);
+        size(&mut d, &mut h)
+    };
+    assert!(measure(true) > 1000);
+    assert_eq!(measure(true), measure(false));
+}
+
 /// A decode as the original X100 2.11 firmware programs it, into a buffer
 /// with 16 bytes of margin on each side of a line.
 fn start_decode(d: &mut ExrProJpeg, h: &mut TestHost, stream: u32, count: u32, width: u32) {
