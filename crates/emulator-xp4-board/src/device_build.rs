@@ -489,7 +489,10 @@ pub(crate) fn build(
         if xpp_lens.as_ref().is_some_and(|lens| lens.port == base) {
             continue;
         }
-        if xpp_stepper.as_ref().is_some_and(|stepper| stepper.port == base) {
+        if xpp_stepper
+            .as_ref()
+            .is_some_and(|stepper| stepper.port == base)
+        {
             continue;
         }
         use fujimod_emulator_xpp::serial::Peer;

@@ -1,10 +1,11 @@
 //! GPIO input pads that follow tick timer pulse outputs.
 //!
 //! Each declared output is a timer channel whose pulses reach a pad of the
-//! body: the pad reads high from each pulse start for the pulse's duty and
-//! low otherwise, and reaches its external interrupt line through
+//! body: the pad leaves its rest level at each pulse start for the pulse's duty
+//! and returns to it, and reaches its external interrupt line through
 //! [`ExternalLines`]. The pulses come from the timer through
-//! [`PulseOutputs`]; which pad a channel reaches is declared, not decoded.
+//! [`PulseOutputs`]; which pad a channel reaches is declared, not decoded. The
+//! rest level is the pad's declared reset level.
 use crate::resets::{ExternalLines, LINES};
 use crate::stepper::Pad;
 use crate::timer::PulseOutputs;
@@ -18,8 +19,8 @@ use serde_json::Value;
 struct PadState {
     /// Start of the last pulse the pad followed.
     last: Option<u64>,
-    /// Tick the pad falls while a pulse is high.
-    high_until: Option<u64>,
+    /// Tick the pad returns to its rest level while a pulse is active.
+    active_until: Option<u64>,
     pulses: u64,
 }
 
@@ -28,6 +29,8 @@ pub struct PulsePads {
     timer: PulseOutputs,
     pins: SharedPins,
     lines: ExternalLines,
+    /// Each output's pad level between pulses.
+    rest: Vec<bool>,
     state: Vec<PadState>,
 }
 
@@ -48,7 +51,15 @@ impl PulsePads {
         for (_, p) in &outputs {
             lines.connect(pins.clone(), p.line, p.bank, p.pin)?;
         }
+        let rest = {
+            let pins = pins.lock().unwrap();
+            outputs
+                .iter()
+                .map(|(_, p)| pins.input(p.bank, p.pin))
+                .collect()
+        };
         Ok(Self {
+            rest,
             state: vec![PadState::default(); outputs.len()],
             outputs,
             timer,
@@ -70,9 +81,12 @@ impl PulsePads {
         }
     }
 
-    fn set(&self, n: usize, high: bool) {
+    fn set(&self, n: usize, active: bool) {
         let pad = self.outputs[n].1;
-        self.pins.lock().unwrap().set_input(pad.bank, pad.pin, high);
+        self.pins
+            .lock()
+            .unwrap()
+            .set_input(pad.bank, pad.pin, self.rest[n] != active);
     }
 }
 
@@ -91,11 +105,11 @@ impl Device for PulsePads {
         let now = cx.now();
         for n in 0..self.outputs.len() {
             loop {
-                let fall = self.state[n].high_until.filter(|&t| t <= now);
+                let fall = self.state[n].active_until.filter(|&t| t <= now);
                 let start = self.due(n).filter(|&t| t <= now);
                 match (fall, start) {
                     (Some(f), s) if s.is_none_or(|s| f <= s) => {
-                        self.state[n].high_until = None;
+                        self.state[n].active_until = None;
                         self.set(n, false);
                     }
                     (_, Some(s)) => {
@@ -105,7 +119,7 @@ impl Device for PulsePads {
                             .map_or(1, |p| p.duty.max(1));
                         self.state[n].last = Some(s);
                         self.state[n].pulses += 1;
-                        self.state[n].high_until = Some(s.saturating_add(duty));
+                        self.state[n].active_until = Some(s.saturating_add(duty));
                         self.set(n, true);
                     }
                     _ => break,
@@ -116,7 +130,7 @@ impl Device for PulsePads {
     }
     fn next_deadline(&self, _now: u64) -> Option<u64> {
         (0..self.outputs.len())
-            .flat_map(|n| [self.state[n].high_until, self.due(n)])
+            .flat_map(|n| [self.state[n].active_until, self.due(n)])
             .flatten()
             .min()
     }
@@ -218,6 +232,36 @@ mod tests {
         advance(&mut d, &mut h, first + 300);
         assert_eq!(d.state[0].pulses, 2);
         assert!(!pins.lock().unwrap().input(0, 3));
+    }
+
+    #[test]
+    fn a_pad_resting_high_reads_low_during_each_pulse() {
+        let mut t = TickTimers::new(&[]).unwrap().with_outputs(&[8]).unwrap();
+        let mut levels = [0; 16];
+        levels[PAD.bank] = 1 << PAD.pin;
+        let pins = Pins::new(levels);
+        let mut d = PulsePads::new(
+            vec![(8, PAD)],
+            t.pulse_outputs(),
+            pins.clone(),
+            ExternalLines::default(),
+        )
+        .unwrap();
+        let mut h = TestHost::new();
+        let high = || pins.lock().unwrap().input(PAD.bank, PAD.pin);
+        assert!(high());
+        start(&mut t, 0);
+        let first = d.next_deadline(0).unwrap();
+        t.tick(first);
+        advance(&mut d, &mut h, first);
+        assert!(!high());
+        // Stopped during a pulse, the pad still returns to its rest level.
+        t.access(first + 5, 0, 4, true, 0xfeff_0000).unwrap();
+        advance(&mut d, &mut h, first + 10);
+        assert!(high());
+        advance(&mut d, &mut h, first + 300);
+        assert!(high());
+        assert_eq!(d.state[0].pulses, 1);
     }
 
     #[test]
