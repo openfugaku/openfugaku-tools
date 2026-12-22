@@ -427,6 +427,23 @@ impl Spi {
             | (u32::from(self.rx.len() == 8) << 3)
             | (u32::from(self.pending.is_some() || self.exchange.is_some()) << 4)
     }
+    /// A register whose read has no effect and that only a write, a shifted
+    /// programmed-I/O word or the end of an exchange changes.
+    fn quiet_register(&self, address: u64, size: u8) -> Option<u32> {
+        if size != 4 {
+            return None;
+        }
+        match address.wrapping_sub(self.base) {
+            0 => Some(self.control),
+            4 => Some(self.enable),
+            0xc => Some(self.status()),
+            0x10 => Some(self.divider),
+            // Each word of a timed exchange sets its cause bit before the end.
+            0x14 if self.exchange.is_none() => Some(self.causes),
+            0x24 => Some(self.requests),
+            _ => None,
+        }
+    }
     fn access(
         &mut self,
         cx: &mut Cx<'_>,
@@ -718,9 +735,7 @@ impl Device for Spi {
         address: u64,
         size: u8,
     ) -> Option<fujimod_emulator_devices::bus::ReadValidity> {
-        if size != 4 || address.wrapping_sub(self.base) != 0xc {
-            return None;
-        }
+        self.quiet_register(address, size)?;
         Some(fujimod_emulator_devices::bus::ReadValidity {
             before: self
                 .exchange
@@ -731,12 +746,11 @@ impl Device for Spi {
         })
     }
     fn read_without_advance(&self, address: u64, size: u8, now: u64) -> Option<u64> {
-        (size == 4
-            && address.wrapping_sub(self.base) == 0xc
-            && self.exchange.is_none_or(|(_, end)| end > now)
+        let value = self.quiet_register(address, size)?;
+        (self.exchange.is_none_or(|(_, end)| end > now)
             && self.pending.is_none_or(|pending| pending.0 > now)
             && self.input.next_deadline().is_none_or(|at| at > now))
-        .then(|| u64::from(self.status()))
+        .then(|| u64::from(value))
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         match self.access(cx, address, size, false, 0) {
@@ -1030,10 +1044,14 @@ mod tests {
         let before = device.save();
         for now in [0, deadline - 1] {
             host.now = now;
-            assert_eq!(
-                device.read_without_advance(0x100c, 4, now),
-                Some(device.read(&mut Cx::new(&mut host, 0, 0, 0), 0x100c, 4))
-            );
+            for register in [0, 4, 0xc, 0x10, 0x14, 0x24] {
+                let mut cx = Cx::new(&mut host, 0, 0, 0);
+                assert_eq!(
+                    device.read_without_advance(0x1000 + register, 4, now),
+                    Some(device.read(&mut cx, 0x1000 + register, 4)),
+                    "{register:#x} at {now}"
+                );
+            }
         }
         assert_eq!(device.save(), before);
         assert_eq!(device.read_without_advance(0x1008, 4, 0), None);
@@ -1047,6 +1065,8 @@ mod tests {
             Some(transfer.end)
         );
         let before = dma.save();
+        // A word sets its cause bit before the exchange ends.
+        assert_eq!(dma.read_without_advance(0x1014, 4, 100), None);
         assert_eq!(dma.read_without_advance(0x100c, 4, 100), Some(0x13));
         assert_eq!(dma.read_without_advance(0x100c, 4, transfer.end), None);
         assert_eq!(dma.save(), before);

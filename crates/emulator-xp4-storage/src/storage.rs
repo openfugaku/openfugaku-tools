@@ -2350,9 +2350,66 @@ impl DmaController {
         Ok(())
     }
 }
+impl DmaController {
+    /// A channel or request register whose read has no effect and that only a
+    /// write or a completion changes.
+    fn quiet_register(&self, address: u64) -> Option<u32> {
+        if address & 3 != 0 || self.port.is_none() {
+            return None;
+        }
+        if (0xfff4a500..0xfff4a520).contains(&address) {
+            return Some(*self.mux.get(&address).unwrap_or(&0));
+        }
+        if (0xfff4a800..0xfff4a880).contains(&address) {
+            return Some(*self.request.get(&address).unwrap_or(&0));
+        }
+        let offset = address.checked_sub(DMA)?;
+        let channel = (offset / 0x1000) as usize;
+        let c = self.channels.get(channel)?;
+        let register = (offset % 0x1000) as usize;
+        match register {
+            // A paced block's address registers follow the clock.
+            0x14 | 0x18 if c.submitted && self.paced(channel) => None,
+            0 | 0x10 | 0x14 | 0x18 | 0x1c | 0x20 | 0x24 | 0x28 | 0x2c | 0x30 | 0x34 => {
+                Some(c.regs[register / 4])
+            }
+            _ => None,
+        }
+    }
+}
 impl Device for DmaController {
     fn name(&self) -> &'static str {
         "xp4-dma"
+    }
+    fn projected_value_until(
+        &self,
+        address: u64,
+        size: u8,
+    ) -> Option<fujimod_emulator_devices::bus::ReadValidity> {
+        if size != 4 {
+            return None;
+        }
+        self.quiet_register(address)?;
+        Some(fujimod_emulator_devices::bus::ReadValidity {
+            before: self
+                .channels
+                .iter()
+                .filter_map(|c| c.due)
+                .min()
+                .unwrap_or(u64::MAX),
+            countdown_expiry: None,
+        })
+    }
+    fn read_without_advance(&self, address: u64, size: u8, now: u64) -> Option<u64> {
+        if size != 4 {
+            return None;
+        }
+        let value = self.quiet_register(address)?;
+        // Advancing would only give a ready channel its completion tick.
+        let settled = self.channels.iter().enumerate().all(|(n, c)| {
+            c.due.is_none_or(|due| due > now) && (!c.submitted || self.ready_time(n).is_none())
+        });
+        settled.then(|| u64::from(value))
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         match self.access(cx, address, size, false, 0) {
@@ -2644,6 +2701,75 @@ mod tests {
         assert!(serde_json::from_value::<AudioPacing>(unknown).is_err());
     }
 
+    /// Every register the controller answers.
+    fn dma_registers() -> impl Iterator<Item = u64> {
+        let channels = (0..16).flat_map(|n| {
+            [
+                0, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x34,
+            ]
+            .map(|register| DMA + n * 0x1000 + register)
+        });
+        (0xfff4a500..0xfff4a520)
+            .chain(0xfff4a800..0xfff4a880)
+            .step_by(4)
+            .chain(channels)
+    }
+    #[test]
+    fn quiet_reads_return_what_advancing_and_reading_does_until_their_limit() {
+        let mut dma = audio_dma(Some(movie_audio(vec![4], false))).unwrap();
+        let mut h = TestHost {
+            now: 100,
+            ram: vec![0xaa; 0x400],
+            irqs: vec![],
+            events: vec![],
+            records: vec![],
+        };
+        descriptor(&mut h, 0x200, [15, 0xfff4f000, 0x110, 0x20f04, 0x20f00, 0]);
+        write(&mut dma, &mut h, 0, 0xfff4a508, 0x10015, 0);
+        let memory = DMA + 0x1000;
+        for (register, value) in [(0x10, 63), (0x14, 0x100), (0x18, 0x180)] {
+            write(&mut dma, &mut h, 0, memory + register, value, 0);
+        }
+        let mut quiet = 0;
+        let check = |dma: &mut DmaController, h: &mut TestHost| {
+            let (state, events) = (dma.save(), h.events.clone());
+            let mut quiet = 0;
+            for address in dma_registers() {
+                let Some(value) = dma.read_without_advance(address, 4, h.now) else {
+                    continue;
+                };
+                quiet += 1;
+                advance(dma, h);
+                assert_eq!(load(dma, h, address), value, "{address:#x} at {}", h.now);
+                assert_eq!((dma.save(), &h.events), (state.clone(), &events));
+                // The value holds until the controller's next completion.
+                let limit = dma.projected_value_until(address, 4).unwrap().before;
+                let due = dma.channels.iter().filter_map(|c| c.due).min();
+                assert_eq!(limit, due.unwrap_or(u64::MAX));
+                let now = h.now;
+                h.now = limit.min(now + 10_000) - 1;
+                assert_eq!(load(dma, h, address), value, "{address:#x} before {limit}");
+                h.now = now;
+            }
+            quiet
+        };
+        let idle = check(&mut dma, &mut h);
+        assert_eq!(idle, dma_registers().count());
+        // Submitted channels wait for the advance that sets their deadlines.
+        assert_eq!(start_movie_audio(&mut dma, &mut h, 0x201), None);
+        write(&mut dma, &mut h, 0, memory + 0x28, 0x10000001, 0);
+        quiet += check(&mut dma, &mut h);
+        assert_eq!(quiet, 0);
+        advance(&mut dma, &mut h);
+        // The paced channel's addresses follow the clock.
+        assert_eq!(check(&mut dma, &mut h), idle - 2);
+        h.now = 100 + 16 + 4;
+        assert_eq!(check(&mut dma, &mut h), 0);
+        event(&mut dma, &mut h, 0, 1);
+        assert_eq!(check(&mut dma, &mut h), idle - 2);
+        assert_eq!(dma.read_without_advance(memory + 0x30, 4, h.now), Some(1));
+        assert_eq!(dma.read_without_advance(memory + 0x30, 2, h.now), None);
+    }
     #[test]
     fn a_linked_audio_channel_records_paced_silence_block_after_block() {
         let mut dma = audio_dma(Some(movie_audio(vec![4], false))).unwrap();
