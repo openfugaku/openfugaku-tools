@@ -3,6 +3,7 @@ import type { PhysicalControls } from 'fujimod';
 import x70 from '../../../catalog/bodies/x70/controls.json';
 import xe5 from '../../../catalog/bodies/xe5/controls.json';
 import xm5 from '../../../catalog/bodies/xm5/controls.json';
+import xt10 from '../../../catalog/bodies/xt10/controls.json';
 import { bootCombination, panelBootCombos } from '../src/cameras/boot-options';
 import { serviceModeEntry } from '../src/dev-tools/service-mode-entry';
 
@@ -31,5 +32,12 @@ test('X-E5 enters service mode with the focus stick up and the shutter fully pre
   expect(bootCombination(xe5 as PhysicalControls, 'service')).toEqual({
     usb: true,
     hold: [{ id: 'focus_stick.up' }, { id: 'shutter_button', stage: 'full' }],
+  });
+});
+
+test('X-T10 enters service mode with the selector up and the shutter fully pressed, USB connected', () => {
+  expect(bootCombination(xt10 as PhysicalControls, 'service')).toEqual({
+    usb: true,
+    hold: [{ id: 'selector.up' }, { id: 'shutter_button', stage: 'full' }],
   });
 });

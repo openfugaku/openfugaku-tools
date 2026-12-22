@@ -101,6 +101,23 @@ fn confirmed_combinations_load_from_controls() {
                 .collect::<Vec<_>>(),
             [("focus_stick.up", None), ("shutter_button", Some("full"))]
         );
+        let xt10 = catalog
+            .resolve_firmware("xt10-131")
+            .unwrap()
+            .physical_controls
+            .unwrap();
+        let xt10 =
+            fujimod_catalog_controls::PhysicalControls::decode_document(&xt10, "xt10").unwrap();
+        let xt10_service = &xt10.boot[&BootMode::Service];
+        assert_eq!(xt10_service.usb, Some(true));
+        assert_eq!(
+            xt10_service
+                .hold
+                .iter()
+                .map(|input| (input.id.as_str(), input.stage.as_deref()))
+                .collect::<Vec<_>>(),
+            [("selector.up", None), ("shutter_button", Some("full"))]
+        );
         let xe3 = catalog.resolve_firmware("xe3-132").unwrap();
         let xe3 = fujimod_catalog_controls::PhysicalControls::decode_document(
             xe3.physical_controls.as_ref().unwrap(),
