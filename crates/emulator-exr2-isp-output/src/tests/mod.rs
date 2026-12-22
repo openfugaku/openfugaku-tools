@@ -3,6 +3,7 @@ mod avc;
 mod avc_decode;
 mod checkpoint;
 mod dma;
+mod exr_resizer;
 mod fingerprints;
 mod jpeg_stream;
 mod output;
