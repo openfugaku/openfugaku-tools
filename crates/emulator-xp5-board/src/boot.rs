@@ -3464,6 +3464,7 @@ mod dram_tests {
     fn catalog_selects_premultiplied_osd_for_the_shared_panel_bank() {
         for (id, panel_format) in [
             ("xh2s-730", Some("abgr8888_premultiplied")),
+            ("xs20-330", Some("abgr8888_premultiplied")),
             ("xt5-431", None),
         ] {
             let resolved = ResolvedConfiguration::bundled(id).unwrap();
