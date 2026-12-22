@@ -8,14 +8,17 @@
 //! +0x1c/+0x20 and the width in +0x24/+0x28 (high byte, low byte). Setting
 //! +0x6c bit 7 starts the codec, +0x6c bit 2 resets, +0x6c bit 8 reads busy.
 //! +0x00 bit 3 selects a decode; in an encode, +0x6c bit 0 selects a measuring
-//! pass, which reports the stream size and writes no stream.
+//! pass, which reports the stream size and writes no stream. The X100 measures
+//! a quarter of a large picture: its source program skips every other block
+//! and block row, and the codec's size is that of the blocks read.
 //! The stream size reads as +0x2c << 16 | +0x30 << 8 | +0x34 and +0x40 bits
 //! 0..3 as the error code (0, none).
 //!
 //! DMA page, channel n at +0x80 n: +0x04 bit 0 arms the channel (reads clear),
 //! +0x08 bit 0 is its completion (write 1 to +0x0c acknowledges), +0x10 bits
 //! 0..1 read idle and bit 2 reports a stop at the transfer limit, +0x20 bits
-//! 12..13 are the mode (1 linear, 2 blocks), +0x24 the address and +0x28 the
+//! 12..13 are the mode (1 linear, 2 blocks) and bits 20..22 the size n of a
+//! block's line, 4 << n bytes, +0x24 the address and +0x28 the
 //! byte count, which reads back as the bytes still to move once the channel
 //! has run. Channel 0 reads the packed 4:2:2 source (Y0 Y1 Cb Cr) in blocks:
 //! +0x2c + 1 lines of a block, +0x30 + 1 blocks a row, +0x34 the gap after a
@@ -262,17 +265,12 @@ impl ExrProJpeg {
         let lines = i64::from(self.dma(channel, 0x2c) & 0x1fff) + 1;
         let blocks = (self.dma(channel, 0x30) & 0xfff) as usize + 1;
         let gap = signed28(self.dma(channel, 0x34));
-        let step = signed28(self.dma(channel, 0x38));
-        // A block's last line plus the block step lands one block width on.
-        let span = -(step + (lines - 1) * gap);
-        if self.dma(channel, 0x2c) >> 16 & 0xfff != 0
-            || lines < 2
-            || span <= 0
-            || span % (lines - 1) != 0
-        {
+        // The two sizes seen: 3 (32 bytes, X100) and 4 (64 bytes, X-Pro1).
+        let size = self.dma(channel, 0x20) >> 20 & 7;
+        let width = 4 << size;
+        if !matches!(size, 3 | 4) || self.dma(channel, 0x2c) >> 16 & 0xfff != 0 || lines < 2 {
             return Err("EXR Pro JPEG block program is outside the modeled law".into());
         }
-        let width = (span / (lines - 1)) as usize;
         if total == 0 || !total.is_multiple_of(width * blocks * lines as usize) {
             return Err("EXR Pro JPEG block count is not whole block rows".into());
         }
@@ -283,7 +281,7 @@ impl ExrProJpeg {
             blocks,
             width,
             gap,
-            step,
+            step: signed28(self.dma(channel, 0x38)),
             row_step: signed28(self.dma(channel, 0x3c)),
         })
     }
