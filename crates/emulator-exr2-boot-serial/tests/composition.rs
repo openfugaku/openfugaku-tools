@@ -5,7 +5,7 @@ use fujimod_emulator_devices::{
     test_host::ram::Ram,
 };
 use fujimod_emulator_exr2_boot_serial::{BootSerialBlocks, Wiring};
-use fujimod_emulator_exr2_plan::serial::{FixedLowByteInput, Options, PinLevel};
+use fujimod_emulator_exr2_plan::serial::{Options, PinLevel, Spi0Connection};
 
 #[test]
 fn composed_serial_devices_complete_a_byte_through_the_shared_coordinator() {
@@ -29,7 +29,7 @@ fn composed_serial_devices_complete_a_byte_through_the_shared_coordinator() {
         Options {
             transfer_ticks: 4,
             max_program_bytes: 1024,
-            spi0: Some(FixedLowByteInput {
+            spi0: Some(Spi0Connection {
                 required: [0xc0, 0x30, 0],
                 selection: select,
                 presence: select,
