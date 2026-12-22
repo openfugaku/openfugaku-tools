@@ -302,10 +302,8 @@ impl Device for ExrSensorControl {
     }
 
     fn next_deadline(&self, now: u64) -> Option<u64> {
-        let frame = self
-            .state
-            .next_frame
-            .unwrap_or(now + self.options.idle_frame_ticks);
+        // Due at once until the first frame is scheduled, so its deadline is fixed.
+        let frame = self.state.next_frame.unwrap_or(now);
         self.state
             .interrupts
             .iter()

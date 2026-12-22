@@ -99,6 +99,23 @@ fn commands_and_frame_timing_set_the_next_frames_exposure() {
 }
 
 #[test]
+fn frames_start_from_the_deadlines_the_device_announces() {
+    let (mut d, _, edges) = device();
+    let mut h = TestHost::new();
+    let mut now = 5;
+    while now < 1_700_000 {
+        // The machine asks again after other events, before the deadline.
+        now = d.next_deadline(now).unwrap().min(now + 100_000);
+        advance(&mut d, &mut h, now);
+    }
+    assert_eq!(
+        edges.lock().unwrap()[0].map(|e| (e.index, e.tick)),
+        Some((2, 1_600_005))
+    );
+    assert_eq!(h.irqs, [(0, 35), (0, 33), (0, 35)]);
+}
+
+#[test]
 fn a_shutter_past_the_frame_exposes_nothing() {
     let (mut d, exposure, _) = device();
     let mut h = TestHost::new();
