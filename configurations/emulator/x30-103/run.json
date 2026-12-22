@@ -20,12 +20,7 @@
     "generated_assets": [
       {
         "id": "live_pixels",
-        "pattern": [
-          64,
-          64,
-          128,
-          128
-        ],
+        "pattern": [64, 64, 128, 128],
         "size": 5386368
       }
     ],
