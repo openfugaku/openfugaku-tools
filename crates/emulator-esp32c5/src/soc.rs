@@ -405,14 +405,15 @@ impl Soc {
             self.regs.bits(USB + 0x08, 1 << 1, true);
             self.next_sof = now - now % SOF_NS + SOF_NS;
         }
-        self.modem.advance(now, &mut self.regs, &self.sram)?;
+        let space = Space { sram: &self.sram, flash: self.flash.as_ref(), mmu: &self.mmu };
+        self.modem.advance(now, &mut self.regs, &space)?;
         self.schedule(now);
         self.present(lines)
     }
 
     /// Recompute the next event after registers changed.
     fn schedule(&mut self, now: u64) {
-        let mut next = self.modem.deadline(now).unwrap_or(u64::MAX);
+        let mut next = self.modem.deadline().unwrap_or(u64::MAX);
         for target in 0..3 {
             next = next.min(self.systimer_deadline(target, now).unwrap_or(u64::MAX));
         }
@@ -446,7 +447,7 @@ impl Soc {
         for (source, level) in self.crypto.sources(&self.regs) {
             self.interrupts.drive(source, level);
         }
-        for (source, level) in self.modem.sources() {
+        for (source, level) in self.modem.sources(&self.regs) {
             self.interrupts.drive(source, level);
         }
         self.interrupts.present(lines)
@@ -629,7 +630,8 @@ impl Bus for Soc {
         let word = address & !3;
         let value = merge(self.regs.get(word), address, size, value as u32)?;
         if Modem::claims(address) {
-            self.modem.write(word, value, now, &mut self.regs, &self.sram)?;
+            let space = Space { sram: &self.sram, flash: self.flash.as_ref(), mmu: &self.mmu };
+            self.modem.write(word, value, now, &mut self.regs, &space)?;
         } else {
             self.register_write(word, value, now, lines)?;
         }

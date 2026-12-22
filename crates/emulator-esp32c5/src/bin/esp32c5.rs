@@ -1,7 +1,7 @@
 //! Boot an ESP32-C5 flash image and print its consoles.
 //!
 //!     esp32c5 --rom ROM.bin --flash FLASH.bin [--psram MIB] [--ms N] [--wall SECONDS]
-//!             [--discover] [--trace]
+//!             [--discover] [--trace] [--read HEX_ADDRESS:WORDS]...
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 
@@ -14,6 +14,7 @@ fn main() -> Result<(), String> {
     let (mut rom, mut flash, mut psram, mut ms) = (None, None, 8, 1000);
     let mut wall = u64::MAX;
     let (mut trace, mut discover) = (false, false);
+    let mut peeks = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -24,6 +25,12 @@ fn main() -> Result<(), String> {
             "--psram" => psram = number(value()?)?,
             "--ms" => ms = number(value()?)?,
             "--wall" => wall = number(value()?)?,
+            "--read" => {
+                let text = value()?;
+                let (address, words) = text.split_once(':').ok_or("--read HEX_ADDRESS:WORDS")?;
+                let address = u32::from_str_radix(address, 16).map_err(|error| error.to_string())?;
+                peeks.push((address, number(words.into())? as u32));
+            }
             "--trace" => trace = true,
             "--discover" => discover = true,
             _ => return Err(format!("unknown option {flag}")),
@@ -58,6 +65,16 @@ fn main() -> Result<(), String> {
                 println!("{step:6} ms {tag} | {}", String::from_utf8_lossy(line).trim_end());
             }
         }
+        for frame in machine.soc().modem.wifi.sent.drain(..) {
+            let hex: String = frame.bytes.iter().take(48).map(|byte| format!("{byte:02x}")).collect();
+            println!(
+                "{:6} ms air  | {} MHz {:?} {} bytes {hex}",
+                frame.end / 1_000_000,
+                frame.mhz,
+                frame.rate,
+                frame.bytes.len()
+            );
+        }
         if outcome.is_err() || started.elapsed().as_secs() >= wall {
             break;
         }
@@ -72,6 +89,19 @@ fn main() -> Result<(), String> {
         cpu.pc(),
         started.elapsed().as_secs_f64()
     );
+    for (address, words) in peeks {
+        for address in (address..address + 4 * words).step_by(4) {
+            let value = if (0x6000_0000..0x600d_0000).contains(&address) {
+                machine.soc().regs.get(address)
+            } else {
+                let mut bytes = [0; 4];
+                machine.cpu().read(address, &mut bytes)?;
+                u32::from_le_bytes(bytes)
+            };
+            println!("read {address:#010x} {value:#010x}");
+        }
+    }
+    let cpu = machine.cpu();
     if trace {
         for (name, index) in [("ra", 1), ("sp", 2), ("a0", 10), ("a1", 11), ("a2", 12), ("a5", 15)] {
             println!("{name} {:#010x}", cpu.x(index)?);

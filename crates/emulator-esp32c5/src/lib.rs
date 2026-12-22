@@ -12,6 +12,7 @@ mod modem;
 mod registers;
 mod soc;
 mod spi2;
+pub mod wifi;
 
 use fujimod_emulator_devices::Cx;
 use fujimod_emulator_parts_io::spi::{Endpoint, Shift};
