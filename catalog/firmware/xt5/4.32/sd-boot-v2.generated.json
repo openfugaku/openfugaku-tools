@@ -1,0 +1,105 @@
+{
+  "$schema": "https://fujimod.com/schemas/sd-boot-v2.generated.schema.json",
+  "schema": 1,
+  "id": "xt5-432-sd-boot-v2",
+  "firmware_id": "xt5-432",
+  "update_sha256": "99b8b71607b5cc94435447b704427c780669b94758e8cc8ffbc136f0ced885f9",
+  "update_offset": 628,
+  "header": {
+    "flash_offset": 0,
+    "size": 2048,
+    "crc32": 2250137477
+  },
+  "setup": {
+    "flash_offset": 2048,
+    "size": 73728,
+    "load_address": 4286578688,
+    "crc32": 4091555994
+  },
+  "initializer_call": {
+    "address": 4286578804,
+    "word": 2483027973
+  },
+  "reset_stage": {
+    "flash_offset": 163840,
+    "size": 81920,
+    "load_address": 0,
+    "crc32": 1820184012
+  },
+  "section4_load": {
+    "decode": 11924,
+    "call_site": 9948,
+    "call_word": 2483028462,
+    "padding": {
+      "address": 452,
+      "size": 1596
+    }
+  },
+  "section4": {
+    "load_address": 17829888,
+    "size": 11747328,
+    "flash_offset": 3145728,
+    "flash_size": 5373952
+  },
+  "sections": [
+    {
+      "id": "0",
+      "address": 262144,
+      "size": 123520
+    },
+    {
+      "id": "0 bss",
+      "address": 385664,
+      "size": 4586880
+    },
+    {
+      "id": "1",
+      "address": 5767168,
+      "size": 7336440
+    },
+    {
+      "id": "2",
+      "address": 15335424,
+      "size": 688086
+    },
+    {
+      "id": "4",
+      "address": 17829888,
+      "size": 11747328
+    },
+    {
+      "id": "4 bss",
+      "address": 29577216,
+      "size": 13328384
+    },
+    {
+      "id": "5",
+      "address": 42905600,
+      "size": 15446016
+    },
+    {
+      "id": "5 bss",
+      "address": 58351616,
+      "size": 23896064
+    },
+    {
+      "id": "6 bss",
+      "address": 58351616,
+      "size": 23896064
+    },
+    {
+      "id": "3 bss",
+      "address": 206720,
+      "size": 103360
+    },
+    {
+      "id": "overlays",
+      "address": 82247680,
+      "size": 14499840
+    }
+  ],
+  "resident_region": {
+    "address": 13172736,
+    "size": 16
+  }
+}
