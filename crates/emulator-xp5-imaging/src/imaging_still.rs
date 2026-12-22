@@ -1305,8 +1305,10 @@ fn rifp_lines(
                         phase: xtrans::XT5_RAF_SITE,
                         cfa: default_cfa,
                         // The exposure of the session's last still picture, if any (a RAF this
-                        // run recorded); the file's own exposure is not read.
-                        exposure: raw.map_or(1., |r| r.exposure),
+                        // run recorded); the file's own exposure is not read. A card RAW the
+                        // sensor channel never recorded develops at the calibrated card-RAW
+                        // exposure (see `super::colour`'s module notes).
+                        exposure: raw.map_or(super::colour::CARD_RAW_EXPOSURE, |r| r.exposure),
                     }
                 },
             )
@@ -1727,7 +1729,9 @@ mod tests {
     fn a_raw_input_mode_develops_a_raw_the_still_channel_did_not_write() {
         let colour = [40u8, 180, 90];
         let mut ram = vec![0u8; 0x4000];
-        let lut = xtrans::Response::xt5(1.).mosaic_lut();
+        // The mosaic uses the card-RAW exposure the develop applies to a RAW the still channel
+        // did not write, so the round trip is exact.
+        let lut = xtrans::Response::xt5(super::super::colour::CARD_RAW_EXPOSURE).mosaic_lut();
         for y in 0..12 {
             xtrans::mosaic_line_with(
                 &colour.repeat(24),
@@ -1806,6 +1810,54 @@ mod tests {
         assert!(
             (i32::from(half) - i32::from(straight) / 2).abs() <= 1,
             "{half} {straight}"
+        );
+    }
+
+    /// A develop of a RAW the still channel did not write (the card RAF of an in-camera RAW
+    /// conversion) uses the calibrated card-RAW exposure, not the still channel's reference
+    /// exposure: the same samples come out `CARD_RAW_LEVEL_GAIN` (2.2x) brighter in the linear
+    /// level before the tone curve (Session 41 camera calibration).
+    #[test]
+    fn a_card_raw_develops_at_the_calibrated_exposure() {
+        let colour = [128u8, 128, 128];
+        let mut ram = vec![0u8; 0x4000];
+        for y in 0..12 {
+            xtrans::mosaic_line_with(
+                &colour.repeat(24),
+                (y, 0),
+                &mut ram[y * 64..y * 64 + 48],
+                &xtrans::Response::xt5(1.).mosaic_lut(),
+            );
+        }
+        let mut host = RecordingHost {
+            ram_base: RAM,
+            ram,
+            ..Default::default()
+        };
+        let words = rifp_words(RAM, RAM + 0x1000);
+        // RAW input mode, no still RAW record: the card-RAW develop.
+        let card = |o: u64| if o == 0x08 { 0x1122_0000 } else { words(o) };
+        rifp_run(&mut Cx::new(&mut host, 0, 0, 0), card, None).unwrap();
+        let card_level = host.ram[0x1000];
+        // The same samples through a still RAW record at the reference exposure 1.0.
+        let record = StillRaw {
+            address: RAM,
+            pitch: 64,
+            width: 24,
+            lines: 12,
+            packed12: false,
+            exposure: 1.,
+            ..Default::default()
+        };
+        rifp_run(&mut Cx::new(&mut host, 0, 0, 0), card, Some(record)).unwrap();
+        let record_level = host.ram[0x1000];
+        assert_eq!(record_level, 128, "reference exposure keeps the sRGB byte");
+        let expect = xtrans::srgb_byte(
+            (xtrans::srgb_to_linear(colour[0]) * super::super::colour::CARD_RAW_LEVEL_GAIN).min(1.),
+        );
+        assert!(
+            card_level.abs_diff(expect) <= 1,
+            "card {card_level} expected {expect} (record {record_level})"
         );
     }
 

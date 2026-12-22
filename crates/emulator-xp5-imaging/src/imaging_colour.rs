@@ -69,8 +69,42 @@
 //! caller keeps the declared development, bit for bit. The 11-bit and 10-bit fields of the
 //! YCbCr block, noise reduction, sharpening, the film grain and the later blocks are not
 //! modelled, nor is the rounding of each stage.
+//!
+//! # Session 41 calibration against the physical camera (X-T50 1.32)
+//!
+//! A strict-emulator run of the stock RAW CONVERSION on a card RAF (`DSCF0801.RAF`) programs
+//! every stage above and the words are read exactly (Session 41 register trace
+//! `XT5_RIFP_TRACE`: `0xffd06200` = `0x01010100`, unity gains, the film matrix, the ten step
+//! fields and 31 points, `0xffd07100` = `0x30111415`, BT.601 and the film chroma matrix; the
+//! `0xff960000` 3D LUT is written once at boot and is the same table for every film). Against
+//! the camera's picture the modelled develop was 2-3x too dark in the mid tones for every film
+//! (PROVIA Y mean 20.7 vs 31.5, ACROS 18.6 vs 35.5; Y mean abs 12-20 levels). The develop of
+//! a RAW the still channel did not record now uses [`CARD_RAW_EXPOSURE`] instead of the
+//! still channel's reference exposure 1.0: the 14-bit linear level before the programmed tone
+//! curve is 2.2x larger, which is the camera's own level gain. Measured on the five film
+//! planes (PROVIA, CLASSIC CHROME, NOSTALGIC Neg, ETERNA BLEACH BYPASS, ACROS), Y mean abs
+//! 11.9 -> 5.1, 12.5 -> 3.9, 20.1 -> 6.9, 17.2 -> 3.7, 16.9 -> 3.7 and Y correlation 0.966 ->
+//! 0.991 (see `research/xt50-132/film-simulations.md`).
+//!
+//! What remains: the camera's tone response is still not this curve exactly (the residual is
+//! +-4 levels of a per-level shape error and the camera's high-frequency detail is ~1.4x the
+//! model's: noise reduction, sharpening, the demosaic and the stage rounding are not
+//! modelled), the chroma amplitude overshoots on three of the five films once the level is
+//! right (Cb std PROVIA 6.3 vs 6.5, CLASSIC CHROME 6.4 vs 5.2, NOSTALGIC Neg 8.6 vs 6.1), and
+//! the tone-curve records are ten cubic pieces in the firmware's own tables (the X-T5 decode,
+//! 31 = 3*10+1 control points) while this model interpolates the 31 points linearly; the
+//! cubic reading is not closer against the camera (Y mean abs 4.8 but correlation 0.955 for
+//! PROVIA against 5.1 / 0.990 for the linear one), so the interpolation was left as it was.
 use fujimod_emulator_imaging::xtrans;
 use std::sync::{Arc, Mutex};
+
+/// Exposure of a RAW the still channel did not record — the in-camera RAW conversion of a
+/// card RAF — relative to the still channel's reference exposure (see the module notes): the
+/// camera's own level gain before its tone curve, measured against the physical X-T50's film
+/// planes (Session 41). A develop at the reference exposure 1.0 comes out 2.2x too dark.
+pub const CARD_RAW_EXPOSURE: f64 = 1.0 / CARD_RAW_LEVEL_GAIN;
+/// The camera's level gain of a card RAW before the programmed tone curve (`1/CARD_RAW_EXPOSURE`).
+pub const CARD_RAW_LEVEL_GAIN: f64 = 2.2;
 
 /// Base and byte span of the XP5 3D LUT register bank (`0xff960000..0xff96d000`).
 pub const FILM_LUT_BASE: u64 = 0xff96_0000;
