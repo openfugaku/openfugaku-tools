@@ -280,6 +280,12 @@ pub enum Model {
         phase_edges: Option<String>,
         frame_period: Option<String>,
     },
+    /// EXR image input's sensor commands and frame timing: publishes the exposure and phase edge 0.
+    ExrSensorControl {
+        options: serde_json::Value,
+        exposure: String,
+        edges: String,
+    },
     DisplayTiming {
         options: serde_json::Value,
         clock: String,
@@ -598,6 +604,7 @@ impl Model {
             Model::VectorGpu { .. } => "vector-gpu",
             Model::Nand { .. } => "nand",
             Model::ExternalFrames { .. } => "external-frames",
+            Model::ExrSensorControl { .. } => "exr-sensor-control",
             Model::DisplayTiming { .. } => "display-timing",
             Model::Dram { .. } => "dram",
             Model::DramPhy { .. } => "dram-phy",
