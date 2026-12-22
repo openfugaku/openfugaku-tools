@@ -175,11 +175,21 @@ impl Recorder {
             status: "Live".into(),
             error: None,
             controls: vec![
-                studio_control(0x500d, "Shutter", "1/250", &[]),
-                studio_control(0x5007, "Aperture", "f/2.8", &[]),
-                studio_control(0x5010, "EV", "0.0", &[]),
-                studio_control(0x500f, "ISO", "400", &[]),
-                studio_control(0x5005, "WB", "Auto", &[]),
+                studio_control(0x500d, "Shutter", "1/250", &[333, 167, 80, 40, 20, 10]),
+                studio_control(
+                    0x5007,
+                    "Aperture",
+                    "f/2.8",
+                    &[280, 400, 560, 800, 1100, 1600],
+                ),
+                studio_control(
+                    0x5010,
+                    "EV",
+                    "0.0",
+                    &[-1000_i16, -700, -300, 0, 300, 700, 1000].map(|ev| ev as u16 as u32),
+                ),
+                studio_control(0x500f, "ISO", "400", &[200, 400, 800, 1600, 3200, 6400]),
+                studio_control(0x5005, "WB", "Auto", &[2, 4, 0x8006, 0x8001, 6, 0x800a]),
             ],
             settings: vec![
                 studio_control(
@@ -329,28 +339,13 @@ impl Recorder {
                             self.status = "Photo captured".into();
                         }
                         RecordCommand::StepShutter(inc) => {
-                            step_studio_control(
-                                &mut self.controls,
-                                0x500d,
-                                &["1/30", "1/60", "1/125", "1/250", "1/500", "1/1000"],
-                                inc,
-                            );
+                            step_studio_control(&mut self.controls, 0x500d, inc);
                         }
                         RecordCommand::StepAperture(inc) => {
-                            step_studio_control(
-                                &mut self.controls,
-                                0x5007,
-                                &["f/2.8", "f/4", "f/5.6", "f/8", "f/11", "f/16"],
-                                inc,
-                            );
+                            step_studio_control(&mut self.controls, 0x5007, inc);
                         }
                         RecordCommand::StepCompensation(inc) => {
-                            step_studio_control(
-                                &mut self.controls,
-                                0x5010,
-                                &["-1.0", "-0.7", "-0.3", "0.0", "+0.3", "+0.7", "+1.0"],
-                                inc,
-                            );
+                            step_studio_control(&mut self.controls, 0x5010, inc);
                         }
                         RecordCommand::SetProperty { code, value } => {
                             for control in self.controls.iter_mut().chain(self.settings.iter_mut())
@@ -363,28 +358,9 @@ impl Recorder {
                                 }
                             }
                         }
-                        RecordCommand::StepProperty { code, increment } => match code {
-                            0x500f | 0xd02a => step_studio_control(
-                                &mut self.controls,
-                                code,
-                                &["200", "400", "800", "1600", "3200", "6400"],
-                                increment,
-                            ),
-                            0x5005 => step_studio_control(
-                                &mut self.controls,
-                                code,
-                                &[
-                                    "Auto",
-                                    "Daylight",
-                                    "Shade",
-                                    "Fluorescent 1",
-                                    "Incandescent",
-                                    "Custom",
-                                ],
-                                increment,
-                            ),
-                            _ => {}
-                        },
+                        RecordCommand::StepProperty { code, increment } => {
+                            step_studio_control(&mut self.controls, code, increment);
+                        }
                         _ => {}
                     }
                     return (None, false);
@@ -812,22 +788,25 @@ fn format_raw_value(code: u16, raw: u32) -> String {
     }
 }
 
-fn step_studio_control(
-    controls: &mut [RecordControl],
-    code: u16,
-    values: &[&str],
-    increment: bool,
-) {
+fn step_studio_control(controls: &mut [RecordControl], code: u16, increment: bool) {
     let Some(control) = controls.iter_mut().find(|c| c.code == code && c.writable) else {
         return;
     };
-    let idx = values.iter().position(|v| *v == control.value).unwrap_or(0);
-    let next = if increment {
-        (idx + 1).min(values.len().saturating_sub(1))
-    } else {
-        idx.saturating_sub(1)
+    let Some(index) = control
+        .options
+        .iter()
+        .position(|o| o.label == control.value)
+    else {
+        return;
     };
-    control.value = values[next].to_owned();
+    let next = if increment {
+        index + 1
+    } else {
+        index.saturating_sub(1)
+    };
+    if let Some(option) = control.options.get(next) {
+        control.value.clone_from(&option.label);
+    }
 }
 
 /// Choose the adjacent allowed value for a writable PTP property descriptor.

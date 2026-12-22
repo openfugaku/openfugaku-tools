@@ -7,6 +7,7 @@ import SwiftUI
 /// top of the screen switches between them so they can be compared on the same feed.
 enum RecordProposal: String, CaseIterable, Identifiable {
   case monitor
+  case blackmagic
   case javity
   case janker
   case cojex
@@ -16,6 +17,7 @@ enum RecordProposal: String, CaseIterable, Identifiable {
 
   var title: String {
     switch self {
+    case .blackmagic: "BlackMagic"
     case .monitor: "Monitor"
     case .javity: "javity"
     case .janker: "Janker"
@@ -39,10 +41,13 @@ struct RecordProposalSwitcher: View {
   @AppStorage("RecordProposal") private var selection = RecordProposal.monitor.rawValue
   @AppStorage("RecordFullScreen") private var portraitFullScreen = false
   @Environment(\.verticalSizeClass) private var verticalSizeClass
+  @State private var clean = false
   @State private var landscapeTabs = false
 
   private var landscape: Bool { verticalSizeClass == .compact }
-  private var tabsHidden: Bool { landscape ? !landscapeTabs : portraitFullScreen }
+  private var sideRail: Bool { proposal == .blackmagic && landscape }
+  private var hideControls: Bool { proposal == .blackmagic && clean }
+  private var tabsHidden: Bool { hideControls || sideRail || (landscape ? !landscapeTabs : portraitFullScreen) }
 
   private var proposal: RecordProposal { RecordProposal(rawValue: selection) ?? .monitor }
 
@@ -50,11 +55,13 @@ struct RecordProposalSwitcher: View {
     proposalView
       .id(proposal)
       .overlay(alignment: .top) {
-        HStack(spacing: 6) {
-          switcher
-          fullScreenButton
+        if !hideControls && !sideRail {
+          HStack(spacing: 6) {
+            switcher
+            fullScreenButton
+          }
+          .padding(.top, 2)
         }
-        .padding(.top, 2)
       }
       .toolbar(tabsHidden ? .hidden : .visible, for: .tabBar)
       .environment(\.recordTabsVisible, !tabsHidden)
@@ -69,6 +76,7 @@ struct RecordProposalSwitcher: View {
 
   @ViewBuilder private var proposalView: some View {
     switch proposal {
+    case .blackmagic: BlackMagicRecordView(frameBuffer: frameBuffer, clean: $clean) { switcher }
     case .monitor: RecordView(frameBuffer: frameBuffer)
     case .javity: JavityRecordView(frameBuffer: frameBuffer)
     case .janker: JankerRecordView(frameBuffer: frameBuffer)
@@ -83,16 +91,27 @@ struct RecordProposalSwitcher: View {
         ForEach(RecordProposal.allCases) { Text($0.title).tag($0.rawValue) }
       }
     } label: {
-      HStack(spacing: 3) {
-        Text(proposal.title)
-        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+      if sideRail {
+        VStack(spacing: 4) {
+          Image(systemName: "video.fill").font(.system(size: 19))
+          Text("Record").font(.system(size: 10, weight: .medium))
+        }
+        .foregroundStyle(Color.openCineYellow)
+        .frame(width: 54, height: 56)
+        .background(Color.openCineYellow.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+        .accessibilityLabel(proposal.title)
+      } else {
+        HStack(spacing: 3) {
+          Text(proposal.title)
+          Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(.white.opacity(0.85))
+        .padding(.horizontal, 9)
+        .frame(height: 22)
+        .background(.black.opacity(0.45), in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
       }
-      .font(.system(size: 11, weight: .semibold))
-      .foregroundStyle(.white.opacity(0.85))
-      .padding(.horizontal, 9)
-      .frame(height: 22)
-      .background(.black.opacity(0.45), in: Capsule())
-      .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
     }
     .accessibilityIdentifier("record.proposal")
   }

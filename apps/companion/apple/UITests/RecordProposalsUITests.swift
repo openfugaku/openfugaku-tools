@@ -2,7 +2,7 @@ import XCTest
 
 /// Screenshots every Record proposal on the Studio sample, in portrait and landscape.
 @MainActor final class RecordProposalsUITests: XCTestCase {
-  private static let proposals = ["monitor", "javity", "janker", "cojex", "fusion"]
+  private static let proposals = ["monitor", "blackmagic", "javity", "janker", "cojex", "fusion"]
 
   override func setUp() {
     continueAfterFailure = true
@@ -54,6 +54,95 @@ import XCTest
     capture("switcher-menu")
     monitor.tap()
     XCTAssertTrue(app.buttons["monitor.system.record"].firstMatch.waitForExistence(timeout: 5))
+  }
+
+  func testBlackMagic() {
+    let app = launchRecord("blackmagic")
+    let shutter = app.buttons["blackmagic.shutter"]
+    let iso = app.buttons["blackmagic.ISO"]
+    let finder = app.descendants(matching: .any)["blackmagic.finder"].firstMatch
+    XCTAssertTrue(iso.waitForExistence(timeout: 6))
+    let picture = finder.frame
+    let position = shutter.frame
+    capture("blackmagic-portrait")
+    app.buttons["Monitor tools"].tap()
+    XCTAssertTrue(app.buttons["Toggle Zebra"].exists)
+    XCTAssertEqual(shutter.frame, position)
+    capture("blackmagic-portrait-tools")
+    iso.tap()
+    XCTAssertEqual(finder.frame, picture)
+    XCTAssertEqual(shutter.frame, position)
+    app.buttons["blackmagic.stop.1"].tap()
+    XCTAssertEqual(iso.value as? String, "800")
+    capture("blackmagic-portrait-iso")
+    rotate(.landscapeLeft)
+    XCTAssertEqual(finder.frame.width, finder.frame.height * 1.5, accuracy: 1)
+    let wide = finder.frame
+    capture("blackmagic-landscape-iso")
+    let center = app.buttons["blackmagic.current"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    center.press(forDuration: 0.1, thenDragTo: center.withOffset(CGVector(dx: 0, dy: -50)))
+    XCTAssertEqual(iso.value as? String, "1600")
+    let release = shutter.frame
+    app.buttons["Exposure compensation"].tap()
+    XCTAssertEqual(app.buttons["blackmagic.current"].frame.midY, wide.midY, accuracy: 5)
+    capture("blackmagic-ev")
+    app.buttons["Preview magnification"].tap()
+    app.buttons["2×"].tap()
+    XCTAssertEqual(finder.value as? String, "Preview 2×")
+    capture("blackmagic-zoom")
+    app.buttons["1×"].tap()
+    app.buttons["Monitor tools"].tap()
+    app.buttons["Peaking"].tap()
+    XCTAssertEqual(app.buttons["Peaking"].value as? String, "Off")
+    app.buttons["Zebra"].tap()
+    XCTAssertEqual(app.buttons["Zebra"].value as? String, "Off")
+    XCTAssertTrue(app.staticTexts["85%"].exists)
+    XCTAssertEqual(shutter.frame, release)
+    capture("blackmagic-zebra")
+    app.sliders["Zebra level"].adjust(toNormalizedSliderPosition: 0)
+    XCTAssertTrue(app.staticTexts["70%"].exists)
+    app.buttons["Settings"].firstMatch.tap()
+    let record = app.tabBars.buttons["Record"].firstMatch
+    XCTAssertTrue(record.waitForExistence(timeout: 5))
+    record.tap()
+    XCTAssertTrue(app.buttons["Toggle Zebra"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["70%"].exists)
+    XCTAssertEqual(app.buttons["Zebra"].value as? String, "Off")
+    app.buttons["Toggle Zebra"].tap()
+    XCTAssertEqual(app.buttons["Zebra"].value as? String, "On")
+    sleep(2)
+    capture("blackmagic-enabled")
+    finder.swipeUp()
+    XCTAssertTrue(iso.waitForNonExistence(timeout: 4))
+    capture("blackmagic-clean")
+    finder.swipeDown()
+    XCTAssertTrue(iso.waitForExistence(timeout: 4))
+    XCTAssertEqual(finder.frame, wide)
+    XCTAssertEqual(app.buttons["Zebra"].value as? String, "On")
+    app.buttons["Toggle Zebra"].tap()
+    app.buttons["Monitor tools"].tap()
+    shutter.tap()
+    XCTAssertTrue(shutter.wait(for: \.label, toEqual: "Stop recording", timeout: 5))
+    capture("blackmagic-landscape")
+    shutter.tap()
+    XCTAssertTrue(shutter.wait(for: \.label, toEqual: "Record video", timeout: 5))
+    let wb = app.buttons["blackmagic.WB"]
+    wb.tap()
+    app.buttons["blackmagic.stop.1"].tap()
+    XCTAssertEqual(wb.value as? String, "Daylight")
+    capture("blackmagic-wb")
+    app.buttons["Focus marks"].tap()
+    finder.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+    let first = app.buttons["Focus 1"]
+    first.tap()
+    XCTAssertEqual(first.value as? String, "4, 4")
+    finder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    app.buttons["Focus 2"].tap()
+    first.tap()
+    capture("blackmagic-marks")
+    XCTAssertEqual(finder.frame, wide)
+    app.buttons["record.proposal"].tap()
+    XCTAssertTrue(app.buttons["Monitor"].firstMatch.waitForExistence(timeout: 3))
   }
 
   func testFusion() {
