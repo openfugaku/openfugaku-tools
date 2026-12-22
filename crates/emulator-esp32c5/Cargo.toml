@@ -12,9 +12,13 @@ license.workspace = true
 doctest = false
 
 [dependencies]
+aes = "0.8"
 fujimod-emulator-devices.workspace = true
 fujimod-emulator-parts-io.workspace = true
 fujimod-workspace-hack.workspace = true
+num-bigint = "0.4.8"
+sha1 = { version = "0.10", features = ["compress"] }
+sha2 = { workspace = true, features = ["compress"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 fujimod-emulator-cpu-unicorn.workspace = true

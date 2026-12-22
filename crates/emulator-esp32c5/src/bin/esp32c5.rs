@@ -1,6 +1,7 @@
 //! Boot an ESP32-C5 flash image and print its consoles.
 //!
-//!     esp32c5 --rom ROM.bin --flash FLASH.bin [--psram MIB] [--ms N] [--discover] [--trace]
+//!     esp32c5 --rom ROM.bin --flash FLASH.bin [--psram MIB] [--ms N] [--wall SECONDS]
+//!             [--discover] [--trace]
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 
@@ -11,6 +12,7 @@ fn main() -> Result<(), String> {
         machine::{Image, Machine},
     };
     let (mut rom, mut flash, mut psram, mut ms) = (None, None, 8, 1000);
+    let mut wall = u64::MAX;
     let (mut trace, mut discover) = (false, false);
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -21,6 +23,7 @@ fn main() -> Result<(), String> {
             "--flash" => flash = Some(value()?),
             "--psram" => psram = number(value()?)?,
             "--ms" => ms = number(value()?)?,
+            "--wall" => wall = number(value()?)?,
             "--trace" => trace = true,
             "--discover" => discover = true,
             _ => return Err(format!("unknown option {flag}")),
@@ -55,7 +58,7 @@ fn main() -> Result<(), String> {
                 println!("{step:6} ms {tag} | {}", String::from_utf8_lossy(line).trim_end());
             }
         }
-        if outcome.is_err() {
+        if outcome.is_err() || started.elapsed().as_secs() >= wall {
             break;
         }
     }

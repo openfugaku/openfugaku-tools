@@ -58,6 +58,7 @@ impl Flash {
                 continue;
             }
             match bit {
+                17 => {} // marks a program or erase, which also polls status
                 18 => self.user(regs)?,
                 20 | 21 => {} // release from, enter deep power down
                 22 => self.erase(0, self.memory.len())?,
@@ -142,6 +143,8 @@ impl Flash {
             Some(0x15) => repeat(reply, &self.status[2..3]),
             Some(0x06) => self.write_enabled = true,
             Some(0x04) => self.write_enabled = false,
+            // Operations finish at once, so suspend and resume find nothing.
+            Some(0x75 | 0x7a) => {}
             Some(0x50 | 0x66 | 0x99 | 0xab | 0xb9 | 0xff) => {}
             Some(0x01) if self.write_enabled => {
                 for (status, &byte) in self.status.iter_mut().zip(out) {

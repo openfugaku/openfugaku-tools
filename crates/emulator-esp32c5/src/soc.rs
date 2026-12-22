@@ -2,6 +2,8 @@
 //! low-power domain and eFuse. Documented registers behave by their field
 //! rules (`registers`); this file adds what the hardware does with them.
 use crate::{
+    crypto::Crypto,
+    dma::{DMA, Dma, Space},
     flash::{Flash, SPI1},
     interrupts::Interrupts,
     modem::Modem,
@@ -38,6 +40,12 @@ const GROUPS: &[(u32, u32, u32, u32, usize)] = &[
     (LP_TIMER + 0x28, LP_TIMER + 0x2c, LP_TIMER + 0x30, LP_TIMER + 0x34, 15),
     (LP_WDT + 0x24, LP_WDT + 0x28, LP_WDT + 0x2c, LP_WDT + 0x30, 18),
     (SPI1 + 0xc8, SPI1 + 0xcc, SPI1 + 0xc0, SPI1 + 0xc4, 44),
+    (DMA, DMA + 0x04, DMA + 0x08, DMA + 0x0c, 71),
+    (DMA + 0x10, DMA + 0x14, DMA + 0x18, DMA + 0x1c, 72),
+    (DMA + 0x20, DMA + 0x24, DMA + 0x28, DMA + 0x2c, 73),
+    (DMA + 0x30, DMA + 0x34, DMA + 0x38, DMA + 0x3c, 74),
+    (DMA + 0x40, DMA + 0x44, DMA + 0x48, DMA + 0x4c, 75),
+    (DMA + 0x50, DMA + 0x54, DMA + 0x58, DMA + 0x5c, 76),
 ];
 /// interrupts.h: T0 then the watchdog of each group; raw bits 0 and 2.
 const TG_SOURCE: usize = 57;
@@ -47,14 +55,16 @@ const SYSTIMER_SOURCE: usize = 61;
 const MHZ_XTAL: u64 = 48;
 /// The calibrated on-chip slow RC oscillator (clk_tree_defs.h).
 const SLOW_HZ: u64 = 136_000;
+/// The on-chip fast RC oscillator (clk_tree_defs.h).
+const FAST_HZ: u64 = 20_000_000;
 const SOF_NS: u64 = 1_000_000;
 
 /// MMU: 512 entries of 64 KiB at 0x42000000 (ext_mem_defs.h).
 pub const MMU_BASE: u32 = 0x4200_0000;
 pub const MMU_PAGE: u32 = 0x1_0000;
 pub const MMU_ENTRIES: usize = 512;
-const MMU_PSRAM: u32 = 1 << 9;
-const MMU_VALID: u32 = 1 << 10;
+pub const MMU_PSRAM: u32 = 1 << 9;
+pub const MMU_VALID: u32 = 1 << 10;
 
 /// Maps retired instructions to nanoseconds at the selected CPU clock.
 #[derive(Clone, Copy)]
@@ -127,6 +137,8 @@ pub struct Soc {
     pub spi2: Spi2,
     pub flash: Option<Flash>,
     pub modem: Modem,
+    dma: Dma,
+    crypto: Crypto,
     pub sram: Memory,
     pub uart: Vec<u8>,
     pub usb: Vec<u8>,
@@ -158,13 +170,15 @@ impl Soc {
         // Strapping: boot from SPI flash (GPIO27, GPIO28 high).
         regs.set(0x6009_1000, 0x1c);
         regs.set(MMU_CONTENT, 0);
-        Self {
+        let mut soc = Self {
             regs,
             interrupts: Interrupts::default(),
             clock: Clock { retired: 0, ns: 0, mhz: MHZ_XTAL },
             spi2: Spi2::default(),
             flash,
             modem: Modem::default(),
+            dma: Dma::default(),
+            crypto: Crypto::default(),
             sram,
             uart: Vec::new(),
             usb: Vec::new(),
@@ -178,7 +192,13 @@ impl Soc {
             remaps: Vec::new(),
             random: identity.seed | 1,
             deadline: u64::MAX,
+        };
+        // Both groups come out of reset calibrating continuously.
+        for group in 0..2 {
+            let config = soc.regs.get(TIMG[group] + 0x68);
+            soc.calibrate(group, config);
         }
+        soc
     }
 
     pub fn now(&self, lines: &Lines) -> u64 {
@@ -300,15 +320,31 @@ impl Soc {
             0x68 => {
                 let config = self.regs.get(base + 0x68);
                 if config & (1 << 31 | 1 << 12) != 0 {
-                    let cycles = u64::from(config >> 16 & 0x7fff);
-                    let ticks = cycles * MHZ_XTAL * 1_000_000 / SLOW_HZ;
-                    self.regs.set(base + 0x6c, (ticks as u32) << 7 | 1);
-                    self.regs.bits(base + 0x68, 1 << 15, true);
+                    self.calibrate(group, config);
                 }
             }
             _ => {}
         }
         Ok(())
+    }
+
+    /// Count crystal ticks over cycles of the clock PCR_CTRL_32K_CONF selects.
+    fn calibrate(&mut self, group: usize, config: u32) {
+        let base = TIMG[group];
+        let select = self.regs.get(PCR + 0x130);
+        let hz = match select & 7 {
+            0 => SLOW_HZ,
+            4 => FAST_HZ / (u64::from(select >> 8 & 0xff) + 1),
+            // No 32 kHz crystal is fitted: the measurement times out.
+            _ => {
+                self.regs.bits(base + 0x80, 1, true);
+                return;
+            }
+        };
+        let ticks = u64::from(config >> 16 & 0x7fff) * MHZ_XTAL * 1_000_000 / hz;
+        self.regs.set(base + 0x6c, (ticks as u32) << 7 | 1);
+        self.regs.bits(base + 0x68, 1 << 15, true);
+        self.regs.bits(base + 0x80, 1, false);
     }
 
     fn watchdog_deadline(&self, group: usize) -> Option<u64> {
@@ -407,6 +443,9 @@ impl Soc {
                 _ => self.interrupts.drive(source, status != 0),
             }
         }
+        for (source, level) in self.crypto.sources(&self.regs) {
+            self.interrupts.drive(source, level);
+        }
         for (source, level) in self.modem.sources() {
             self.interrupts.drive(source, level);
         }
@@ -420,6 +459,12 @@ impl Soc {
             if address == status {
                 return Ok(self.regs.get(raw) & self.regs.get(enable));
             }
+        }
+        if Crypto::is_memory(address) {
+            return Ok(self.regs.get(address));
+        }
+        if let Some(value) = Crypto::read(address) {
+            return Ok(value);
         }
         match address {
             // An idle transmitter with an empty FIFO.
@@ -455,7 +500,7 @@ impl Soc {
         now: u64,
         lines: &mut Lines,
     ) -> Result<(), String> {
-        if (IO_MUX..IO_MUX + 0x100).contains(&address) {
+        if (IO_MUX..IO_MUX + 0x100).contains(&address) || Crypto::is_memory(address) {
             // io_mux_reg.h names these per pin; all fields are plain R/W.
             self.regs.set(address, value);
             return Ok(());
@@ -518,6 +563,15 @@ impl Soc {
                 self.clock.anchor(lines.retired(), now);
                 self.clock.mhz = mhz.max(1);
                 lines.yield_now();
+            }
+            _ if (DMA..DMA + 0x1000).contains(&address) || (0x6008_8000..0x6008_c000).contains(&address) => {
+                let space =
+                    Space { sram: &self.sram, flash: self.flash.as_ref(), mmu: &self.mmu };
+                if page == DMA {
+                    self.dma.written(address, value, &mut self.regs, &space)?;
+                } else {
+                    self.crypto.written(address, value, &mut self.regs, &mut self.dma, &space)?;
+                }
             }
             _ if page == SYSTIMER => self.systimer_write(address - SYSTIMER, now),
             _ if page == TIMG[0] => self.timg_write(0, address - TIMG[0], now)?,

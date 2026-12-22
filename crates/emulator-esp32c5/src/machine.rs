@@ -109,11 +109,21 @@ impl Machine {
 
     /// Run the guest and its devices to virtual time `until`.
     pub fn run_until(&mut self, until: u64) -> Result<(), String> {
+        let (mut last, mut stuck) = ((0, 0), 0);
         loop {
             self.settle()?;
             let retired = self.cpu.retired();
             let soc = self.cpu.bus().0;
             let now = soc.clock.at(retired);
+            stuck = if last == (retired, now) { stuck + 1 } else { 0 };
+            last = (retired, now);
+            if stuck > 1000 {
+                return Err(format!(
+                    "no progress at {now} ns: next event {}, interrupts pending {}",
+                    soc.deadline,
+                    soc.interrupts.pending()
+                ));
+            }
             if now >= until {
                 return Ok(());
             }

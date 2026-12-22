@@ -2742,6 +2742,7 @@ dependencies = [
 name = "fujimod-emulator-esp32c5"
 version = "0.1.0"
 dependencies = [
+ "aes 0.8.4",
  "fujimod-emulator-cpu",
  "fujimod-emulator-cpu-unicorn",
  "fujimod-emulator-devices",
@@ -2749,6 +2750,9 @@ dependencies = [
  "fujimod-emulator-exr2-plan",
  "fujimod-emulator-parts-io",
  "fujimod-workspace-hack",
+ "num-bigint",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
 ]
 
 [[package]]
