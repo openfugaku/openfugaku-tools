@@ -10,8 +10,20 @@ const END: u32 = 0x600b_0000;
 const LPCON: u32 = 0x600a_f000;
 const ANA_MST: u32 = 0x600a_f800;
 
+/// PHY handshakes, named for the libphy routines that use them.
+const TX_DC: u32 = 0x600a_0418;
+const IQ_ESTIMATE: [u32; 2] = [0x600a_0474, 0x600a_047c];
+const POWER_DETECT: u32 = 0x600a_080c;
+const PBUS: u32 = 0x600a_0884;
+const FREQUENCY_SET: u32 = 0x600a_0028;
+const MAC_READY: u32 = 0x600a_4ddc;
+/// DAC code at which an ideal transmitter has no DC offset.
+const DC_NULL: u32 = 256;
+
 #[derive(Default)]
 pub struct Modem {
+    /// Front-end DAC values set over the PHY bus, by block and register.
+    pbus: BTreeMap<(u32, u32), u32>,
     analog: BTreeMap<(u8, u8), u8>,
     /// Undocumented registers touched, with access counts, for bring-up.
     pub touched: BTreeMap<u32, (u64, u64)>,
@@ -30,6 +42,18 @@ impl Modem {
                 let data = self.analog.get(&key).copied().unwrap_or(0);
                 Ok(control & 0xffff | u32::from(data) << 16)
             }
+            // The I and Q comparators report which side of null each DAC is.
+            TX_DC => {
+                let above = |block| self.pbus.get(&(block, 1)).is_some_and(|&dac| dac > DC_NULL);
+                Ok(regs.get(address) & !(3 << 28)
+                    | 1 << 22
+                    | u32::from(above(3)) << 28
+                    | u32::from(above(2)) << 29)
+            }
+            a if IQ_ESTIMATE.contains(&a) => Ok(regs.get(a) | 1 << 16),
+            POWER_DETECT => Ok(regs.get(address) | 7 << 14),
+            FREQUENCY_SET => Ok(regs.get(address) | 1 << 8),
+            MAC_READY => Ok(regs.get(address) | 1),
             // BBPLL calibration done.
             0x600a_f818 => Ok(regs.get(address) | 1 << 24),
             _ => {
@@ -49,6 +73,10 @@ impl Modem {
     ) -> Result<(), String> {
         regs.set(address, value);
         match address {
+            // Start bit 1, block [5:2], value [14:6], register [16:15].
+            PBUS if value & 2 != 0 => {
+                self.pbus.insert((value >> 2 & 0xf, value >> 15 & 3), value >> 6 & 0x1ff);
+            }
             ANA_MST | 0x600a_f804 => {
                 if value & 1 << 24 != 0 {
                     self.analog.insert((value as u8, (value >> 8) as u8), (value >> 16) as u8);
