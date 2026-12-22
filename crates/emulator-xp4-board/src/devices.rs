@@ -356,6 +356,11 @@ impl<T: Device> Device for Connected<T> {
     ) -> Option<fujimod_emulator_devices::bus::ReadValidity> {
         self.0.try_lock().ok()?.projected_value_until(address, size)
     }
+    fn private_write(&self, address: u64, size: u8, now: u64) -> bool {
+        self.0
+            .try_lock()
+            .is_ok_and(|model| model.private_write(address, size, now))
+    }
     fn future_deadline_is_stable(&self) -> bool {
         self.0
             .try_lock()

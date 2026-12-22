@@ -671,6 +671,12 @@ pub trait Device: Send + std::any::Any {
     fn projected_value_until(&self, _address: u64, _size: u8) -> Option<ReadValidity> {
         None
     }
+    /// Whether a guest write of this register at `now`, as the device stands,
+    /// changes no state that another model's deadline reads, and advancing the
+    /// device before it changes nothing at all.
+    fn private_write(&self, _address: u64, _size: u8, _now: u64) -> bool {
+        false
+    }
     /// A future or absent `next_deadline(now)` stays identical as the clock
     /// advances toward that deadline, until the device or its inputs change.
     fn future_deadline_is_stable(&self) -> bool {

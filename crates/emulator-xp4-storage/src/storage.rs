@@ -2351,6 +2351,13 @@ impl DmaController {
     }
 }
 impl DmaController {
+    /// Whether advancing at `now` changes nothing: it only gives a ready
+    /// channel its completion tick.
+    fn settled(&self, now: u64) -> bool {
+        self.channels.iter().enumerate().all(|(n, c)| {
+            c.due.is_none_or(|due| due > now) && (!c.submitted || self.ready_time(n).is_none())
+        })
+    }
     /// A channel or request register whose read has no effect and that only a
     /// write or a completion changes.
     fn quiet_register(&self, address: u64) -> Option<u32> {
@@ -2405,11 +2412,24 @@ impl Device for DmaController {
             return None;
         }
         let value = self.quiet_register(address)?;
-        // Advancing would only give a ready channel its completion tick.
-        let settled = self.channels.iter().enumerate().all(|(n, c)| {
-            c.due.is_none_or(|due| due > now) && (!c.submitted || self.ready_time(n).is_none())
-        });
-        settled.then(|| u64::from(value))
+        self.settled(now).then(|| u64::from(value))
+    }
+    fn private_write(&self, address: u64, size: u8, now: u64) -> bool {
+        // The serial controllers and the serial flash read exchanges and port
+        // requests, which start with +0x28 and end with a completion.
+        let private = match address {
+            0xfff4a500..0xfff4a520 | 0xfff4a800..0xfff4a880 => true,
+            _ => address.checked_sub(DMA).is_some_and(|offset| {
+                matches!(
+                    offset % 0x1000,
+                    0x10 | 0x14 | 0x18 | 0x1c | 0x20 | 0x24 | 0x2c | 0x34
+                ) && self
+                    .channels
+                    .get((offset / 0x1000) as usize)
+                    .is_some_and(|c| !c.submitted && c.due.is_none())
+            }),
+        };
+        private && size == 4 && self.port.is_some() && self.settled(now)
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         match self.access(cx, address, size, false, 0) {
@@ -2735,6 +2755,15 @@ mod tests {
             let (state, events) = (dma.save(), h.events.clone());
             let mut quiet = 0;
             for address in dma_registers() {
+                if dma.private_write(address, 4, h.now) {
+                    // Nothing is due, and no running channel is touched.
+                    advance(dma, h);
+                    assert_eq!((dma.save(), &h.events), (state.clone(), &events));
+                    let channel = address.checked_sub(DMA).map(|at| at as usize / 0x1000);
+                    let idle =
+                        |n: usize| !dma.channels[n].submitted && dma.channels[n].due.is_none();
+                    assert!(channel.is_none_or(idle), "{address:#x} at {}", h.now);
+                }
                 let Some(value) = dma.read_without_advance(address, 4, h.now) else {
                     continue;
                 };
@@ -2769,6 +2798,11 @@ mod tests {
         assert_eq!(check(&mut dma, &mut h), idle - 2);
         assert_eq!(dma.read_without_advance(memory + 0x30, 4, h.now), Some(1));
         assert_eq!(dma.read_without_advance(memory + 0x30, 2, h.now), None);
+        // A start, a stop and an acknowledgment reach other models.
+        assert!(dma.private_write(memory + 0x10, 4, h.now));
+        assert!(!dma.private_write(memory + 0x28, 4, h.now));
+        assert!(!dma.private_write(memory + 0x30, 4, h.now));
+        assert!(!dma.private_write(DMA + 0x4010, 4, h.now));
     }
     #[test]
     fn a_linked_audio_channel_records_paced_silence_block_after_block() {

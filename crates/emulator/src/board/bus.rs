@@ -149,6 +149,12 @@ impl KnownDeadlines {
             self.unsettle(self.observers[id][index]);
         }
     }
+    /// `id` changed in ways only its own deadline can read.
+    fn changed_privately(&mut self, id: usize) {
+        self.ended += 1;
+        self.asked[id] = None;
+        self.unsettle(id);
+    }
     fn forget(&mut self) {
         self.asked.fill(None);
         self.ended += 1;
@@ -1912,7 +1918,20 @@ impl Bus {
                     fujimod_perf::DevicePhase::AdvanceRead
                 },
             );
-            self.touch(id);
+            let private = self.mode == Mode::Strict
+                && value.is_some()
+                && self.windows[id]
+                    .device
+                    .private_write(address, size, host.now());
+            if private {
+                self.mark_deferred();
+                self.pass = None;
+                self.known.changed_privately(id);
+                self.mark_local(id);
+                self.mark_external(id);
+            } else {
+                self.touch(id);
+            }
             let bus_view = self.windows[id].bus_view;
             let device = &mut self.windows[id].device;
             let mut phase = "advance";
@@ -1962,7 +1981,11 @@ impl Bus {
             })();
             drop(started);
             self.windows[id].access_cost.end(sample);
-            self.known.changed(id);
+            if private {
+                self.known.changed_privately(id);
+            } else {
+                self.known.changed(id);
+            }
             self.publication_after(id, publication);
             supported = match outcome {
                 Ok(supported) => supported,
@@ -2934,12 +2957,14 @@ mod tests {
     }
     #[test]
     fn steady_nodes_match_asking_every_model_on_random_graphs() {
-        // Each model's deadline follows its own register and the registers of
-        // the models it lists; reaching it moves its register on.
+        // Each model's deadline follows its own register, the registers of the
+        // models it lists and a delay only it reads; reaching the deadline
+        // moves its register on.
         struct Model {
             registers: Arc<[AtomicU64]>,
             own: usize,
             listed: Vec<usize>,
+            delay: u64,
         }
         use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
         impl Device for Model {
@@ -2949,8 +2974,15 @@ mod tests {
             fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
                 0
             }
-            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, value: u64) {
-                self.registers[self.own].store(value, Relaxed);
+            fn write(&mut self, _: &mut Cx<'_>, address: u64, _: u8, value: u64) {
+                if address & 4 != 0 {
+                    self.delay = value & 15;
+                } else {
+                    self.registers[self.own].store(value, Relaxed);
+                }
+            }
+            fn private_write(&self, address: u64, _: u8, now: u64) -> bool {
+                address & 4 != 0 && self.next_deadline(now).is_none_or(|at| at > now)
             }
             fn read_without_advance(&self, _: u64, _: u8, _: u64) -> Option<u64> {
                 Some(0)
@@ -2972,7 +3004,7 @@ mod tests {
                 let own = self.registers[self.own].load(Relaxed);
                 let listed = self.listed.iter();
                 let offset = listed.map(|&id| self.registers[id].load(Relaxed) & 7);
-                (own != 0).then(|| own + offset.sum::<u64>())
+                (own != 0).then(|| own + self.delay + offset.sum::<u64>())
             }
             fn advance(&mut self, cx: &mut Cx<'_>) {
                 if self
@@ -3013,8 +3045,9 @@ mod tests {
                         registers: registers.clone(),
                         own: id,
                         listed: listed.clone().unwrap_or_default(),
+                        delay: 0,
                     };
-                    bus.register(0x1000 * id as u64, 4, Box::new(model))
+                    bus.register(0x1000 * id as u64, 8, Box::new(model))
                         .unwrap();
                 }
                 for (id, listed) in listed.iter().enumerate() {
@@ -3031,7 +3064,7 @@ mod tests {
             let (mut now, mut projected) = (1, 0);
             for _ in 0..3_000 {
                 now += next(3) as u64 / 2;
-                let address = 0x1000 * next(models) as u64;
+                let address = 0x1000 * next(models) as u64 + 4 * next(2) as u64;
                 let value =
                     (next(4) == 0).then(|| (now + next(90) as u64) * (next(5) as u64).min(1));
                 let refreshed = next(3) != 0;
@@ -3047,7 +3080,7 @@ mod tests {
                 });
                 assert!(seen[0] == seen[1], "{models} models at {now}");
                 let [kept, asked] = sides.each_mut().map(|(bus, kept)| {
-                    bus.project_read(address, 4, now, kept)
+                    bus.project_read(address & !4, 4, now, kept)
                         .map(|read| (read.device, read.valid_before))
                 });
                 assert_eq!(kept.map(|read| read.0), asked.map(|read| read.0));
