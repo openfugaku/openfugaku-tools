@@ -56,6 +56,17 @@
 //!   simulations get a zero matrix `[S]`. Row 0 is Cb, row 1 is Cr `[G]`. The firmware keeps
 //!   the RGB matrix mild and sets the saturation here (gains of 1.3 to 2.5) `[S]` (the
 //!   parameter step 0x2d2f608 run on the host for each film simulation index).
+//! * Luma bands, 0xffd07258: four luma bounds (one byte each) and five `(shift, gain)` pairs.
+//!   Word i at 0xffd0725c + 4 i holds the shift in its low half (11-bit signed) and the gain in
+//!   its high half (10-bit unsigned), both Q8: the band of the output luma Y (the first band
+//!   whose bound is above Y, bounds are upper edges) scales the chroma differences by
+//!   `f(Y) = gain[band] + ((shift[band] * Y) >> 8)` (`Cb = (Cb * f + 128) >> 8`, same for Cr,
+//!   luma unchanged) — the XP4 luma-band law; the builder 0x2e5fb2c selects a per-film record
+//!   from the camera store `[S]`, neutral is no bounds and `gain 0x100, shift 0`. Session 42
+//!   static decode (X-T5 4.31) and RIFP words: PROVIA bounds 64,128,192,230 shifts
+//!   128,64,0,-64,-256 gains 208,224,256,304,476; NOSTALGIC Neg bounds 50,150,200,250 shifts
+//!   0,-150,-150,-150,-150 gains 256,285,285,285,285; ETERNA BLEACH BYPASS bounds
+//!   45,105,150,212 shifts 0,-150,0,150,0 gains 256,282,220,132,256; monochrome neutral.
 //!
 //! # What a run does with them ([`ColourPath::ycbcr`])
 //!
@@ -64,7 +75,8 @@
 //! [`fujimod_emulator_imaging::xtrans`]). Then, in this order `[G]`: colour gains; the matrix
 //! when its switch is set; the tone curves when their switch is set, else the declared sRGB
 //! encoding; 14 to 8 bits; the YCbCr matrix when it is programmed, else BT.601 full range;
-//! the chroma matrix when its switch is set. A path with no gain other than unity, no matrix,
+//! the chroma matrix when its switch is set; the luma bands when they are programmed; the
+//! film 3D LUT. A path with no gain other than unity, no matrix,
 //! no curve and no chroma matrix is the declared law ([`ColourPath::is_declared`]): the
 //! caller keeps the declared development, bit for bit. The 11-bit and 10-bit fields of the
 //! YCbCr block, noise reduction, sharpening, the film grain and the later blocks are not
@@ -320,6 +332,30 @@ const CURVES: [u64; 3] = [0x4224, 0x4264, 0x42a4];
 const YC_SWITCHES: u64 = 0x5100;
 const YCBCR: u64 = 0x5200;
 const CHROMA: u64 = 0x5234;
+const LUMA_BANDS: u64 = 0x5258;
+
+/// The luma-band stage: four luma bounds and five `(shift, gain)` chroma multipliers (Q8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LumaBands {
+    /// Upper edge of bands 0..3 (the last band has no bound); a luma equal to a bound is in
+    /// the upper band.
+    pub bounds: [i32; 4],
+    /// Signed 11-bit shift per band.
+    pub shift: [i32; 5],
+    /// Unsigned 10-bit gain per band, unity 0x100.
+    pub gain: [i32; 5],
+}
+
+impl LumaBands {
+    /// The chroma multiplier (Q8) at luma `y`.
+    pub fn at(&self, y: i32) -> i32 {
+        let mut band = 0;
+        while band < 4 && y >= self.bounds[band] {
+            band += 1;
+        }
+        self.gain[band] + ((self.shift[band] * y) >> 8)
+    }
+}
 
 /// The colour path words of one RIFP run (see the module notes).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -337,6 +373,8 @@ pub struct ColourPath {
     pub ycbcr: Option<[[i32; 3]; 3]>,
     /// The chroma matrix (rows Cb, Cr) when its switch is set, unity 0x400.
     pub chroma: Option<[[i32; 2]; 2]>,
+    /// The luma-band chroma stage when the firmware programs one.
+    pub luma_bands: Option<LumaBands>,
     /// Optional 17 x 17 x 17 film 3D LUT stage (`0xff960000..0xff96cb34`).
     pub lut: Option<Box<FilmLut>>,
 }
@@ -420,6 +458,21 @@ impl ColourPath {
             [half(CHROMA, false), half(CHROMA, true)],
             [half(CHROMA + 4, true), half(CHROMA + 4, false)],
         ];
+        let packed = word(LUMA_BANDS);
+        let bounds: [i32; 4] = std::array::from_fn(|i| (packed >> (8 * i) & 0xff) as i32);
+        let shift: [i32; 5] = std::array::from_fn(|i| {
+            (((word(LUMA_BANDS + 4 + 4 * i as u64) & 0x7ff) as i32) << 21) >> 21
+        });
+        let gain: [i32; 5] =
+            std::array::from_fn(|i| (word(LUMA_BANDS + 4 + 4 * i as u64) >> 16 & 0x3ff) as i32);
+        let bands = LumaBands {
+            bounds,
+            shift,
+            gain,
+        };
+        let bands = (bounds != [0; 4]
+            && (0..5).any(|i| bands.gain[i] != 0x100 || bands.shift[i] != 0))
+        .then_some(bands);
         Self {
             gains,
             matrix: (switches & 1 << 8 != 0 && colour != [[0; 3]; 3]).then_some(colour),
@@ -429,6 +482,7 @@ impl ColourPath {
             // A zero matrix with the switch set is a programmed stage: the monochrome film
             // simulations.
             chroma: (word(YC_SWITCHES) & 1 << 4 != 0 && chroma != IDENTITY).then_some(chroma),
+            luma_bands: bands,
             lut: None,
         }
     }
@@ -445,6 +499,7 @@ impl ColourPath {
             && self.curves.is_none()
             && self.ycbcr.is_none_or(|ycbcr| ycbcr == BT601)
             && self.chroma.is_none()
+            && self.luma_bands.is_none()
             && self.lut.is_none()
     }
     /// Y, Cb and Cr (not clamped) of linear 14-bit red, green and blue (see the module notes).
@@ -470,6 +525,11 @@ impl ColourPath {
                 (m[1][0] * cb + m[1][1] * cr + 512) >> 10,
             );
         }
+        if let Some(bands) = &self.luma_bands {
+            let f = bands.at(y);
+            cb = (cb * f + 128) >> 8;
+            cr = (cr * f + 128) >> 8;
+        }
         if let Some(lut) = &self.lut {
             let ycc = lut.apply([f64::from(y), f64::from(cb), f64::from(cr)]);
             return [
@@ -494,6 +554,9 @@ impl ColourPath {
         }
         if let Some(chroma) = &self.chroma {
             parts.push(format!("chroma matrix {chroma:?}"));
+        }
+        if let Some(bands) = &self.luma_bands {
+            parts.push(format!("luma bands {bands:?}"));
         }
         if self.lut.is_some() {
             parts.push("film 3D LUT".into());
@@ -730,6 +793,58 @@ mod tests {
         identity.insert(0x5100, 1 << 4);
         identity.insert(0x5234, 0x400);
         identity.insert(0x5238, 0x400);
+        assert!(path(&identity).is_declared());
+    }
+
+    #[test]
+    fn the_luma_bands_scale_chroma_by_the_output_luma() {
+        // PROVIA's luma bands as the emulator programs them (Session 42 RIFP W list).
+        let mut words = stock();
+        words.insert(0x5258, 0xe6c0_8040);
+        words.insert(0x525c, 0x00d0_0080);
+        words.insert(0x5260, 0x00e0_0040);
+        words.insert(0x5264, 0x0100_0000);
+        words.insert(0x5268, 0x0130_07c0);
+        words.insert(0x526c, 0x01dc_0700);
+        let banded = path(&words);
+        let bands = banded.luma_bands.clone().expect("luma bands programmed");
+        assert_eq!(bands.bounds, [64, 128, 192, 230]);
+        assert_eq!(bands.gain, [208, 224, 256, 304, 476]);
+        assert_eq!(bands.shift, [128, 64, 0, -64, -256]);
+        assert!(!banded.is_declared());
+        // The multiplier at each band, and that a luma equal to a bound is in the upper band.
+        assert_eq!((bands.at(32), bands.at(64), bands.at(96)), (224, 240, 248));
+        assert_eq!(
+            (bands.at(160), bands.at(220), bands.at(240)),
+            (256, 249, 236)
+        );
+        // The stage scales the chroma differences of the plain path, luma unchanged.
+        let colour = [0x3000u16, 0x1000, 0x200];
+        let plain = path(&stock()).ycbcr(colour);
+        let out = banded.ycbcr(colour);
+        assert_eq!(out[0], plain[0]);
+        let f = bands.at(plain[0]);
+        for c in 1..=2 {
+            let d = plain[c] - 128;
+            assert_eq!(out[c] - 128, (d * f + 128) >> 8);
+        }
+        // No bounds or an identity record leaves the stage off.
+        words.insert(0x5258, 0);
+        assert!(path(&words).luma_bands.is_none());
+        let mut identity = stock();
+        identity.insert(0x5258, 0xe6c0_8040);
+        for (i, word) in [
+            0x0100_0000u32,
+            0x0100_0000,
+            0x0100_0000,
+            0x0100_0000,
+            0x0100_0000,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            identity.insert(0x525c + 4 * i as u64, word);
+        }
         assert!(path(&identity).is_declared());
     }
 
