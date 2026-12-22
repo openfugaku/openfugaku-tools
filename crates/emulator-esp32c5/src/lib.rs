@@ -145,5 +145,6 @@ mod tests {
         cpu.run(1).unwrap();
         let fault = cpu.run(1).unwrap_err();
         assert!(fault.contains("UC_ERR_EXCEPTION"), "{fault}");
+        assert_eq!(cpu.run(1).unwrap_err(), fault);
     }
 }

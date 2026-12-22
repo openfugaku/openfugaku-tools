@@ -1,7 +1,7 @@
 //! Native RV32 accessory with contiguous RAM and a single MMIO page.
 //! Instruction budgets come from the owning device's virtual clock.
 use crate::{check, ffi};
-use std::ffi::c_void;
+use std::{ffi::c_void, ptr::NonNull};
 
 pub trait Registers: Send {
     fn read(&mut self, offset: u64, size: u32) -> Result<u64, String>;
@@ -60,7 +60,7 @@ unsafe extern "C" fn write<R: Registers>(
 pub struct Cpu<R: Registers> {
     api: ffi::Api,
     uc: ffi::Engine,
-    page: Box<Page<R>>,
+    page: NonNull<Page<R>>,
     pc: u32,
 }
 // SAFETY: the engine and callback state are exclusively owned, never shared.
@@ -72,6 +72,8 @@ impl<R: Registers> Drop for Cpu<R> {
         // SAFETY: this handle was opened once and has no other owner.
         unsafe {
             (self.api.uc_close)(self.uc);
+            // Reclaim the allocation only after the last possible callback.
+            drop(Box::from_raw(self.page.as_ptr()));
         }
     }
 }
@@ -92,12 +94,12 @@ impl<R: Registers> Cpu<R> {
         let mut uc = std::ptr::null_mut();
         // SAFETY: pinned unicorn.h UC_ARCH_RISCV, UC_MODE_RISCV32.
         check(&api, unsafe { (api.uc_open)(8, 1 << 2, &mut uc) })?;
-        let mut page = Box::new(Page {
+        let page = NonNull::from(Box::leak(Box::new(Page {
             registers,
             fault: None,
             stop: api.uc_emu_stop,
-        });
-        let data = std::ptr::from_mut(&mut *page).cast();
+        })));
+        let data = page.as_ptr().cast();
         let cpu = Self {
             api,
             uc,
@@ -130,11 +132,13 @@ impl<R: Registers> Cpu<R> {
     }
 
     pub fn registers(&mut self) -> &mut R {
-        &mut self.page.registers
+        // SAFETY: callbacks run only inside run(), excluded by this borrow.
+        unsafe { &mut self.page.as_mut().registers }
     }
 
     pub fn run(&mut self, instructions: usize) -> Result<(), String> {
-        if let Some(reason) = &self.page.fault {
+        // SAFETY: no call into Unicorn is active while checking the page.
+        if let Some(reason) = &unsafe { self.page.as_ref() }.fault {
             return Err(reason.clone());
         }
         if instructions == 0 {
@@ -145,10 +149,15 @@ impl<R: Registers> Cpu<R> {
         // riscv.h. Use the size-checked ABI with an RV32 destination.
         unsafe {
             let status = (api.uc_emu_start)(self.uc, self.pc.into(), u64::MAX, 0, instructions);
-            if let Some(reason) = &self.page.fault {
+            let page = self.page.as_mut();
+            if let Some(reason) = &page.fault {
                 return Err(reason.clone());
             }
-            check(api, status)?;
+            if let Err(reason) = check(api, status) {
+                // Retrying from the old PC could replay partially committed I/O.
+                page.fault = Some(reason.clone());
+                return Err(reason);
+            }
             let mut size = size_of::<u32>();
             check(
                 api,
