@@ -1125,7 +1125,7 @@ impl Board {
             .filter(|n| {
                 matches!(
                     n["model"]["kind"].as_str(),
-                    Some("gpio" | "adc" | "encoder" | "i2c" | "spi-controller")
+                    Some("gpio" | "adc" | "encoder" | "i2c" | "spi-controller" | "x-mount-lens")
                 )
             })
             .cloned()
