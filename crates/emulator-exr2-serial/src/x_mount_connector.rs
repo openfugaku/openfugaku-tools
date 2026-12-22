@@ -9,7 +9,10 @@ use fujimod_emulator_devices::exr2::{gpio, irq};
 use fujimod_emulator_devices::{
     Cx, Device,
     checkpoint::Checkpoint,
-    parts::pins::{Pin, Pins},
+    parts::{
+        optics::{FocusMotor, FocusMotorHandle},
+        pins::{Pin, Pins},
+    },
 };
 use fujimod_emulator_parts_io::serial::{Unconnected, Wire};
 use fujimod_emulator_parts_lens::x_mount;
@@ -184,6 +187,22 @@ impl XMountLens {
             transport,
             state,
         })
+    }
+    /// Give the mounted lens's focus motor to the models that image through it. An empty
+    /// mount leaves the handle unset.
+    pub fn publish_focus(&self, output: &FocusMotorHandle) -> Result<(), String> {
+        let Some(port) = &self.port else {
+            return Ok(());
+        };
+        let (min, max) = port.focus_range();
+        let motor = port.clone();
+        output
+            .set(FocusMotor {
+                position: Box::new(move |now| f64::from(motor.focus(now).0)),
+                travel: [f64::from(min), f64::from(max)],
+                defocus_circle_um: port.defocus_circle_um(),
+            })
+            .map_err(|_| "X-mount already has a lens focus motor".into())
     }
     pub fn windows(&self) -> &[(u64, u64)] {
         self.transport.windows()

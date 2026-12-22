@@ -16,6 +16,7 @@ pub struct Renderer {
     input: Input,
     parameters: ParameterHandle,
     projection: Option<Arc<super::optics::Projection>>,
+    lens_focus: Option<super::lens_focus::LensFocus>,
     scenes: Arc<super::optics::SceneCache>,
     previous: Option<Arc<Image>>,
 }
@@ -85,6 +86,7 @@ impl Renderer {
             },
             parameters,
             projection,
+            lens_focus: None,
             scenes,
             previous: None,
         })
@@ -99,9 +101,19 @@ impl Renderer {
             input: Input::Normalized(calibration.validate()?),
             parameters,
             projection: None,
+            lens_focus: None,
             scenes: Arc::new(super::optics::SceneCache::default()),
             previous: None,
         })
+    }
+    /// Let the mounted lens focus the picture. A declared projection already does.
+    pub fn attach_lens_focus(&mut self, lens: super::lens_focus::LensFocus) -> Result<(), String> {
+        if self.projection.is_some() {
+            return Err("a projected picture takes no second lens focus".into());
+        }
+        self.scenes = lens.projection().scene_cache();
+        self.lens_focus = Some(lens);
+        Ok(())
     }
     pub fn physical(&self) -> bool {
         matches!(self.input, Input::Physical { .. })
@@ -156,7 +168,17 @@ impl Renderer {
             Input::Normalized(calibration) => serde_json::json!({"normalized_rgb":calibration}),
         }
     }
+    /// [`Self::capture_at`] for a scene in focus at every position of a mounted lens.
     pub fn capture(&mut self) -> Result<Option<Arc<Image>>, String> {
+        self.capture_at(0, None)
+    }
+    /// Latch the exposure at board time `now` of a scene in focus at the mounted lens's
+    /// position `scene`.
+    pub fn capture_at(
+        &mut self,
+        now: u64,
+        scene: Option<fujimod_emulator_imaging::focus::SceneFocus>,
+    ) -> Result<Option<Arc<Image>>, String> {
         let mut exposure = match &self.input {
             Input::Physical {
                 exposure,
@@ -181,6 +203,11 @@ impl Renderer {
             }
         };
         exposure.focus_shift_mm = self.projection.as_ref().map(|p| p.focus()).transpose()?;
+        let defocused = self
+            .lens_focus
+            .as_ref()
+            .and_then(|lens| lens.expose(&mut exposure, now, scene));
+        let projection = defocused.or(self.projection.as_ref()).cloned();
         exposure.view = self
             .frames
             .lock()
@@ -231,7 +258,7 @@ impl Renderer {
             film,
             gain,
             digital_gain_q10: digital as u32,
-            projection: self.projection.clone(),
+            projection,
             scenes: self.scenes.clone(),
             outputs: Mutex::new(Vec::new()),
             measurements: Mutex::new(Vec::new()),
@@ -968,6 +995,118 @@ mod tests {
             .sum();
         assert_eq!(total, 64 * 48 / 2);
         assert_eq!(frame.histograms.lock().unwrap().len(), 1);
+    }
+    #[test]
+    fn a_mounted_lens_blurs_the_picture_by_its_distance_from_the_scene_focus() {
+        use crate::lens_focus::LensFocus;
+        use fujimod_emulator_devices::parts::optics::{FocusMotor, FocusMotorHandle};
+        use fujimod_emulator_imaging::focus::SceneFocus;
+        const REST: f64 = -9.;
+        const LAYOUT: ImageLayout = ImageLayout {
+            width: 64,
+            height: 48,
+            stride: 128,
+        };
+        // The motor rests at -9 and moves up one unit per tick.
+        let mounted = || {
+            let motor = FocusMotorHandle::default();
+            let moving = FocusMotor {
+                position: Box::new(|now| REST + now as f64),
+                travel: [-28., 782.],
+                defocus_circle_um: Some(1_410),
+            };
+            assert!(motor.set(moving).is_ok());
+            motor
+        };
+        let capture = |motor: Option<FocusMotorHandle>, now, scene, aperture_squared| {
+            let (mut renderer, ..) = renderer();
+            let Input::Physical { aperture, .. } = &renderer.input else {
+                unreachable!()
+            };
+            *aperture.lock().unwrap() = aperture_squared;
+            if let Some(motor) = motor {
+                renderer
+                    .attach_lens_focus(LensFocus::new(motor).unwrap())
+                    .unwrap();
+            }
+            renderer.capture_at(now, scene).unwrap().unwrap()
+        };
+        let state = |image: &Image| {
+            let saved = image.checkpoint().unwrap();
+            (
+                image.fingerprint(),
+                saved.state(),
+                image.render(LAYOUT, 0).unwrap(),
+            )
+        };
+        let samples = |image: &Image| {
+            let frame = image.measurement([64, 48]).unwrap();
+            (0..64)
+                .map(|x| frame.sample(x, 24, [64, 48])[1])
+                .collect::<Vec<_>>()
+        };
+
+        let sharp = capture(None, 0, None, 4.);
+        let at_rest = Some(SceneFocus::Position(REST));
+        for (name, image) in [
+            (
+                "empty mount",
+                capture(Some(Default::default()), 100, at_rest, 4.),
+            ),
+            ("no scene focus", capture(Some(mounted()), 100, None, 4.)),
+            ("sharp at rest", capture(Some(mounted()), 0, at_rest, 4.)),
+        ] {
+            assert_eq!(state(&image), state(&sharp), "{name}");
+            assert_eq!(samples(&image), samples(&sharp), "{name}");
+        }
+
+        let contrast = |image: &Image| {
+            let row = samples(image);
+            row.windows(2)
+                .map(|p| u32::from(p[0].abs_diff(p[1])))
+                .sum::<u32>()
+        };
+        let near = capture(Some(mounted()), 200, at_rest, 4.);
+        let far = capture(Some(mounted()), 400, at_rest, 4.);
+        assert_ne!(samples(&near), samples(&far));
+        assert!(contrast(&sharp) > contrast(&near) && contrast(&near) > contrast(&far));
+        // The distance counts, not its direction.
+        let above = capture(
+            Some(mounted()),
+            0,
+            Some(SceneFocus::Position(REST + 200.)),
+            4.,
+        );
+        assert_eq!(samples(&above), samples(&near));
+        // The declared circle does not follow the f-number.
+        let shift = |image: &Image| {
+            let lens = LensFocus::new(mounted()).unwrap();
+            let subject = lens.projection().shift_for_circle(0., 4.);
+            image.exposure.focus_shift_mm.unwrap() - subject
+        };
+        let stopped_down = capture(Some(mounted()), 200, at_rest, 64.);
+        assert!((shift(&stopped_down) / shift(&near) - 4.).abs() < 1e-9);
+
+        let restored = Image::from_checkpoint(&near.checkpoint().unwrap()).unwrap();
+        assert_eq!(state(&restored), state(&near));
+        assert_eq!(samples(&restored), samples(&near));
+    }
+    #[test]
+    fn a_picture_with_a_projection_refuses_a_second_lens_focus() {
+        let projection = crate::optics::Projection::new(
+            fujimod_emulator_imaging::optics::Spec {
+                focus: "lens".into(),
+                focal_length_mm: 18.5,
+                subject_distance_mm: 2000.,
+                sensor_width_mm: 23.6,
+                relative_illumination: fujimod_emulator_imaging::optics::Illumination::Uniform,
+            },
+            Default::default(),
+        )
+        .unwrap();
+        let (mut renderer, ..) = renderer_with_projection(Some(projection));
+        let lens = crate::lens_focus::LensFocus::new(Default::default()).unwrap();
+        assert!(renderer.attach_lens_focus(lens).is_err());
     }
     #[test]
     fn projection_free_path_reuses_binned_scene() {

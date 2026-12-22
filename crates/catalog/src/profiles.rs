@@ -570,6 +570,10 @@ pub struct Radiometry {
     /// Declared lens projection; absent when no lens is mounted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projection: Option<Projection>,
+    /// X-mount connector node whose mounted lens focuses the picture, for a body without a
+    /// declared projection. Absent, the picture is sharp at every lens position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lens_focus: Option<String>,
     /// Declared rolling references.
     pub rolling_references: Vec<RollingReference>,
     /// Invalid readouts while a sensor drive-mode change acquires sync.

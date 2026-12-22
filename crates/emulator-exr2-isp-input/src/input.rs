@@ -947,7 +947,8 @@ impl ImageInput {
             (self.state.r[0x28 / 4] >> 16 & 0x3fff) as usize,
             (self.state.r[0x28 / 4] & 0xfff) as usize + 1,
         ])?;
-        if sensor.latch(cx.now())?.is_none() {
+        let scene_focus = fujimod_emulator_imaging::frame::focus_of(cx);
+        if sensor.latch(cx.now(), scene_focus)?.is_none() {
             return Ok(false);
         }
         self.publish_window_end(cx.now())?;

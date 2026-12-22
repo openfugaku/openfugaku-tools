@@ -11,6 +11,9 @@ pub struct PhysicalSpec {
     pub parameters: String,
     pub calibration: Calibration,
     pub projection: Option<super::optics::Spec>,
+    /// Connector node whose mounted lens focuses the picture.
+    #[serde(default)]
+    pub lens_focus: Option<String>,
 }
 
 #[derive(Deserialize)]

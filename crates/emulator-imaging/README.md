@@ -34,6 +34,9 @@ Two more scene options go with the picture, set and changed the same ways:
   default in focus everywhere): the lens position at which the picture is
   sharp. Live view and the focus statistics blur it and split its
   phase-detect views in proportion to the defocus (`focus` module).
+  An EXR II body whose `capture_color.radiometry.lens_focus` names its X-mount
+  connector blurs its sensor frames and live view with the mounted lens. It
+  splits no phase-detect views, and it stays sharp without a lens.
 
 At creation they are the description's `picture_ev` and `picture_focus`, or
 `fujimod-emulator --picture-ev` and `--picture-focus`. While the camera runs:

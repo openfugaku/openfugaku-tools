@@ -4099,6 +4099,7 @@ class HardwareRadiometricCalibration(TypedDict, total=False):
 
 class HardwareRadiometry(TypedDict, total=False):
     curtains: NotRequired[HardwareCurtains | None]
+    lens_focus: NotRequired[str | None]
     live_view: NotRequired[HardwareRadiometricCalibration | None]
     mode_change_frames: Required[int]
     pixel_clock_hz: Required[int]

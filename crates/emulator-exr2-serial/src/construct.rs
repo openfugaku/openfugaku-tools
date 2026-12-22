@@ -61,6 +61,7 @@ fn memory_dma(builder: Builder<'_>, model: Model) -> Result<Built, String> {
 
 fn x_mount_lens(builder: Builder<'_>, model: Model) -> Result<Built, String> {
     let Builder {
+        name,
         windows,
         resources,
         built,
@@ -101,6 +102,7 @@ fn x_mount_lens(builder: Builder<'_>, model: Model) -> Result<Built, String> {
         if expected != windows.iter().map(|w| (w.base, w.size)).collect() {
             return Err("X-mount lens requires exactly its serial/DMA register windows".into());
         }
+        device.publish_focus(&resources.focus_motor(name))?;
         Box::new(device)
     }))
 }
