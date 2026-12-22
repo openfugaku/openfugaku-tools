@@ -123,3 +123,27 @@ impl Endpoint for Accessory {
         Ok(reply.into())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clic_vector_setup_is_not_silently_accepted() {
+        // ESP-IDF v5.5.2 components/esp_system/port/cpu_start.c sets the
+        // vector table via riscv/include/esp_private/interrupt_clic.h.
+        // Replace this boundary test with interrupt delivery when supported.
+        let image: Vec<_> = [
+            0x408002b7_u32, // lui t0,0x40800
+            0x30729073,     // csrw mtvt,t0
+            0x00000013,     // nop
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+        let mut cpu = Cpu::new(0x4080_0000, 4096, &image, SPI2, Spi2::default()).unwrap();
+        cpu.run(1).unwrap();
+        let fault = cpu.run(1).unwrap_err();
+        assert!(fault.contains("UC_ERR_EXCEPTION"), "{fault}");
+    }
+}
