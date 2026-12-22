@@ -20031,6 +20031,15 @@
           "additionalProperties": false,
           "description": "A bridged lens motor's resting position and its pulse output.",
           "properties": {
+            "coarse_pulse_units": {
+              "description": "Position units one clock edge moves the motor at the bridge's coarsest division.\nAbsent: an eighth of `position_units_per_step`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "initial_position": {
               "format": "int64",
               "type": "integer"

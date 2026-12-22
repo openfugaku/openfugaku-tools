@@ -1,5 +1,7 @@
 //! Four-byte I2C motor bridge, clocked by a muxed PWM/GPIO pad.
 //! Register 0 selects enable/reset/direction; register 2 selects division.
+//! A division code's travel is `position_units_per_step` over 64, 32, 16 or 8,
+//! unless the body declares the travel of the coarsest code itself.
 //! PWM cycle IRQs are independent of microstep angle. Relative position units
 //! and the pulse unit's clock scale are declared inputs, not calibrated values.
 //! Completed I2C writes call `write_register`; host reads are observational.
@@ -10,6 +12,9 @@ use fujimod_emulator_devices::parts::pins::{Pin, Pins};
 use fujimod_emulator_devices::{Cx, Device, bus::InterruptLine};
 use serde::{Deserialize, Serialize};
 
+/// Clock edges per motor step at division codes 0 to 3.
+const DIVISIONS: [u64; 4] = [64, 32, 16, 8];
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Options {
@@ -17,6 +22,10 @@ pub struct Options {
     pub pulse_pin: Pin,
     pub pulse_function: u8,
     pub position_units_per_step: u64,
+    /// Units one clock edge moves the motor at the coarsest division (code 3).
+    /// Absent: an eighth of `position_units_per_step`.
+    #[serde(default)]
+    pub coarse_pulse_units: Option<u64>,
     pub initial_position: i64,
     /// Mechanical end stops: steps past them are absorbed (an iris homing
     /// against its stop). Unbounded when absent.
@@ -55,10 +64,12 @@ impl Bridge {
         if options.pulse_channel >= 12
             || options.position_units_per_step == 0
             || !options.position_units_per_step.is_multiple_of(64)
+            || options.coarse_pulse_units == Some(0)
             || !(1..=3).contains(&options.pulse_function)
         {
             return Err(
-                "lens bridge requires a pulse pad and position units divisible by 64".into(),
+                "lens bridge requires a pulse pad, position units divisible by 64 and a coarse pulse that moves"
+                    .into(),
             );
         }
         if options
@@ -131,7 +142,7 @@ impl Bridge {
     fn configuration(&self) -> Result<Configuration, String> {
         let r = self.wiring.registers.snapshot();
         let control = r[0];
-        let divider = [64, 32, 16, 8][(r[2] >> 4 & 3) as usize];
+        let divider = DIVISIONS[(r[2] >> 4 & 3) as usize];
         let (clock, manual) = match self.wiring.gpio.function(self.options.pulse_pin)? {
             0 if control & 0xc0 == 0xc0 => (
                 None,
@@ -210,8 +221,13 @@ impl Bridge {
         if configuration.control & 0xc0 != 0xc0 {
             return Ok(());
         }
+        let units = self
+            .options
+            .coarse_pulse_units
+            .filter(|_| configuration.divider == DIVISIONS[3])
+            .unwrap_or(self.options.position_units_per_step / configuration.divider);
         let delta = edges
-            .checked_mul(self.options.position_units_per_step / configuration.divider)
+            .checked_mul(units)
             .and_then(|v| i64::try_from(v).ok())
             .ok_or("lens bridge travel overflow")?;
         self.position = self
@@ -272,9 +288,17 @@ mod tests {
     use fujimod_emulator_devices::exr2::pulse::{
         Options as PulseOptions, PulseUnit, Wiring as PulseWiring,
     };
+    use fujimod_emulator_devices::test_host::{TestHost, write};
     use std::sync::{Arc, Mutex};
 
     fn bridge(travel_limits: Option<[i64; 2]>, initial_position: i64) -> Result<Bridge, String> {
+        bridge_with_pads(travel_limits, initial_position, None).map(|(bridge, _)| bridge)
+    }
+    fn bridge_with_pads(
+        travel_limits: Option<[i64; 2]>,
+        initial_position: i64,
+        coarse_pulse_units: Option<u64>,
+    ) -> Result<(Bridge, gpio::Gpio), String> {
         let gpio = gpio::Gpio::new(
             gpio::Options {
                 input_levels: [0; 16],
@@ -306,6 +330,7 @@ mod tests {
                 pulse_pin: Pin { port: 1, pin: 6 },
                 pulse_function: 1,
                 position_units_per_step: 64,
+                coarse_pulse_units,
                 initial_position,
                 travel_limits,
             },
@@ -316,9 +341,10 @@ mod tests {
                 clock_irq: InterruptLine::Core { core: 0, line: 12 },
             },
         )
+        .map(|bridge| (bridge, gpio))
     }
-    // X100T-like iris: position -102 is f/2, -11 is f/16.
-    const IRIS: [(i64, f64); 3] = [(-102, 2.0), (-54, 5.6568), (-11, 16.0)];
+    // X100T-like iris: position -102, the open stop, is f/2 and -18 is f/16.
+    const IRIS: [(i64, f64); 3] = [(-102, 2.0), (-54, 5.6568), (-18, 16.0)];
     fn moving(close: bool) -> Configuration {
         Configuration {
             control: 0xc0 | if close { 0x10 } else { 0 },
@@ -330,7 +356,7 @@ mod tests {
 
     #[test]
     fn nd_transmission_scales_the_published_aperture() {
-        let mut b = bridge(Some([-109, 0]), -102).unwrap();
+        let mut b = bridge(Some([-102, 0]), -102).unwrap();
         let aperture = Arc::new(Mutex::new(1.0));
         let nd = Arc::new(Mutex::new(8.0)); // filter in
         b.attach_nd(nd.clone());
@@ -343,14 +369,14 @@ mod tests {
 
     #[test]
     fn travel_limits_must_enclose_the_initial_position() {
-        assert!(bridge(Some([-109, 0]), 5).is_err());
-        assert!(bridge(Some([0, -109]), 0).is_err());
-        assert!(bridge(Some([-109, 0]), 0).is_ok());
+        assert!(bridge(Some([-102, 0]), 5).is_err());
+        assert!(bridge(Some([0, -102]), 0).is_err());
+        assert!(bridge(Some([-102, 0]), 0).is_ok());
     }
 
     #[test]
     fn iris_output_follows_the_clamped_position() {
-        let mut b = bridge(Some([-109, 0]), 0).unwrap();
+        let mut b = bridge(Some([-102, 0]), 0).unwrap();
         let aperture = Arc::new(Mutex::new(1.0));
         assert!(b.attach_aperture(aperture.clone(), vec![(0, 2.0)]).is_err());
         assert!(
@@ -360,13 +386,103 @@ mod tests {
         b.attach_aperture(aperture.clone(), IRIS.to_vec()).unwrap();
         assert_eq!(*aperture.lock().unwrap(), 256.0); // beyond the last point: f/16
         b.step(moving(true), 500).unwrap(); // homing into the open stop
-        assert_eq!(b.position(), -109);
+        assert_eq!(b.position(), -102);
         assert_eq!(*aperture.lock().unwrap(), 4.0); // f/2
-        b.step(moving(false), 48).unwrap();
-        assert_eq!(b.position(), -61);
+        b.step(moving(false), 36).unwrap();
+        assert_eq!(b.position(), -66);
         // Log-interpolated between f/2 (-102) and f/5.6568 (-54).
-        let t = 41.0 / 48.0;
+        let t = 36.0 / 48.0;
         let expected = libm::exp(libm::log(2.0) * (1.0 - t) + libm::log(5.6568) * t);
         assert!((*aperture.lock().unwrap() - expected * expected).abs() < 1e-9);
+    }
+
+    /// Move as a driver does that clocks all steps but the last with the pulse unit at the
+    /// finest division and the last one with a GPIO pulse at the coarsest.
+    fn drive(b: &mut Bridge, gpio: &mut gpio::Gpio, host: &mut TestHost, steps: i64) {
+        let direction = if steps < 0 { 0x10 } else { 0 };
+        b.step(moving(steps < 0), steps.unsigned_abs() - 1).unwrap();
+        b.wiring
+            .registers
+            .write_register(0, 0xc0 | direction)
+            .unwrap();
+        b.wiring.registers.write_register(2, 0x30).unwrap();
+        for level in [0, 1 << 6] {
+            // Port 1 pin 6: its write mask, then its output level.
+            write(gpio, host, gpio::BASE + 64, 1 << 22 | level);
+            let mut cx = host.cx();
+            b.advance(&mut cx);
+            assert_eq!(cx.take_refusal(), None);
+        }
+    }
+
+    #[test]
+    fn a_declared_coarse_pulse_ends_each_move_on_its_exact_step() {
+        let (mut b, mut gpio) = bridge_with_pads(Some([-102, 0]), -102, Some(1)).unwrap();
+        let mut host = TestHost::new();
+        let mut expected = -102;
+        for steps in [48, 24, -12, 1, -1, 4, 4, 4, 4, -4, -4, -4, -4, 12, -60] {
+            drive(&mut b, &mut gpio, &mut host, steps);
+            expected += steps;
+            assert_eq!(b.position(), expected, "after {steps} steps");
+        }
+        // Repeated moves there and back leave no drift.
+        for _ in 0..20 {
+            drive(&mut b, &mut gpio, &mut host, 84);
+            drive(&mut b, &mut gpio, &mut host, -84);
+        }
+        assert_eq!(b.position(), expected);
+    }
+
+    #[test]
+    fn homing_puts_every_f_number_on_its_calibrated_step() {
+        // The X100T homes by 102 steps open and counts its f-numbers from where that ends.
+        for start in [0, -18, -102] {
+            let (mut b, mut gpio) = bridge_with_pads(Some([-102, 0]), start, Some(1)).unwrap();
+            let mut host = TestHost::new();
+            let aperture = Arc::new(Mutex::new(1.0));
+            b.attach_aperture(aperture.clone(), IRIS.to_vec()).unwrap();
+            drive(&mut b, &mut gpio, &mut host, -102);
+            assert_eq!(
+                *aperture.lock().unwrap(),
+                4.0,
+                "f/2 after homing from {start}"
+            );
+            drive(&mut b, &mut gpio, &mut host, 84);
+            assert_eq!(
+                *aperture.lock().unwrap(),
+                256.0,
+                "f/16 after homing from {start}"
+            );
+        }
+    }
+
+    #[test]
+    fn end_stops_absorb_the_coarse_pulse() {
+        let (mut b, mut gpio) = bridge_with_pads(Some([-102, 0]), -43, Some(1)).unwrap();
+        let mut host = TestHost::new();
+        drive(&mut b, &mut gpio, &mut host, -59);
+        assert_eq!(b.position(), -102, "the last pulse reaches the stop");
+        drive(&mut b, &mut gpio, &mut host, -1);
+        assert_eq!(b.position(), -102);
+        drive(&mut b, &mut gpio, &mut host, 200);
+        assert_eq!(b.position(), 0);
+        drive(&mut b, &mut gpio, &mut host, -84);
+        assert_eq!(b.position(), -84, "a move away from a stop is exact");
+    }
+
+    #[test]
+    fn only_the_coarsest_division_takes_the_declared_pulse() {
+        assert!(bridge_with_pads(None, 0, Some(0)).is_err());
+        for coarse in [None, Some(1), Some(4)] {
+            for (divider, units) in [(64, 1), (32, 2), (16, 4), (8, coarse.unwrap_or(8) as i64)] {
+                let (mut b, _) = bridge_with_pads(None, 0, coarse).unwrap();
+                let at = Configuration {
+                    divider,
+                    ..moving(false)
+                };
+                b.step(at, 3).unwrap();
+                assert_eq!(b.position(), 3 * units, "{coarse:?} at 1/{divider}");
+            }
+        }
     }
 }

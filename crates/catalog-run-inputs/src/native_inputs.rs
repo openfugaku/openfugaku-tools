@@ -145,6 +145,10 @@ pub struct NativeWindowAnalysisInputs {
 pub struct NativeI2cMotorBridgeInputs {
     pub initial_position: i64,
     pub position_units_per_step: u64,
+    /// Position units one clock edge moves the motor at the bridge's coarsest division.
+    /// Absent: an eighth of `position_units_per_step`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coarse_pulse_units: Option<u64>,
     pub pulse_channel: u64,
     pub pulse_function: u64,
     pub pulse_pin: NativeGpioInputsOutputLevelsItemPin,
