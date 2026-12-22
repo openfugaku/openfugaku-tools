@@ -22,6 +22,18 @@ pub struct Options {
     /// against its stop). Unbounded when absent.
     #[serde(default)]
     pub travel_limits: Option<[i64; 2]>,
+    /// Clock divisions of register 2's four modes.
+    #[serde(default = "divisions")]
+    pub divisions: [u64; 4],
+    /// Position units between edges of the bridge's phase output, for a board
+    /// whose step interrupt is that output. Each clock edge then moves the
+    /// phase to the next position of its mode, and the phase keeps running
+    /// against an end stop. Without it every PWM cycle interrupts.
+    #[serde(default)]
+    pub phase_output_units: Option<u64>,
+}
+fn divisions() -> [u64; 4] {
+    [64, 32, 16, 8]
 }
 pub struct Wiring {
     pub registers: Registers,
@@ -42,6 +54,8 @@ pub struct Bridge {
     configuration: Option<Configuration>,
     due: Option<u64>,
     position: i64,
+    /// Excitation phase in position units, kept with `phase_output_units`.
+    phase: i64,
     /// Iris output (f-number squared) and its position/f-number calibration.
     aperture: Option<(
         fujimod_emulator_devices::parts::optics::ApertureHandle,
@@ -56,9 +70,17 @@ impl Bridge {
             || options.position_units_per_step == 0
             || !options.position_units_per_step.is_multiple_of(64)
             || !(1..=3).contains(&options.pulse_function)
+            || options
+                .divisions
+                .iter()
+                .any(|&d| d == 0 || !options.position_units_per_step.is_multiple_of(d))
+            || options
+                .phase_output_units
+                .is_some_and(|units| units == 0 || i64::try_from(units).is_err())
         {
             return Err(
-                "lens bridge requires a pulse pad and position units divisible by 64".into(),
+                "lens bridge requires a pulse pad and position units divisible by 64 and its divisions"
+                    .into(),
             );
         }
         if options
@@ -73,6 +95,7 @@ impl Bridge {
             wiring,
             configuration: None,
             due: None,
+            phase: 0,
             aperture: None,
             nd: None,
         })
@@ -131,7 +154,7 @@ impl Bridge {
     fn configuration(&self) -> Result<Configuration, String> {
         let r = self.wiring.registers.snapshot();
         let control = r[0];
-        let divider = [64, 32, 16, 8][(r[2] >> 4 & 3) as usize];
+        let divider = self.options.divisions[(r[2] >> 4 & 3) as usize];
         let (clock, manual) = match self.wiring.gpio.function(self.options.pulse_pin)? {
             0 if control & 0xc0 == 0xc0 => (
                 None,
@@ -172,7 +195,10 @@ impl Bridge {
                 .is_some_and(|old| old.manual == Some(false))
                 && configuration.manual == Some(true)
             {
-                self.step(configuration, 1)?;
+                let crossed = self.step(configuration, 1)?;
+                if self.options.phase_output_units.is_some() && crossed {
+                    self.interrupt(cx)?;
+                }
             }
             self.due = if let Some(clock) = &configuration.clock {
                 Some(
@@ -191,48 +217,84 @@ impl Bridge {
         };
         let period = configuration.clock.unwrap().period;
         let edges = 1 + (cx.now() - due) / period;
-        self.step(configuration, edges)?;
+        let crossed = self.step(configuration, edges)?;
         self.due = Some(
             edges
                 .checked_mul(period)
                 .and_then(|d| due.checked_add(d))
                 .ok_or("lens bridge deadline overflow")?,
         );
-        // The timer IRQ counts PWM cycles, independent of the bridge's
-        // microstep division. GPIO-generated clocks do not run that timer.
+        // Without a phase output the timer IRQ counts PWM cycles, independent
+        // of the bridge's microstep division. GPIO-generated clocks do not run
+        // that timer.
+        if self.options.phase_output_units.is_none() || crossed {
+            self.interrupt(cx)?;
+        }
+        Ok(())
+    }
+    fn interrupt(&self, cx: &mut Cx<'_>) -> Result<(), String> {
         match self.wiring.clock_irq {
             InterruptLine::Core { core, line } => cx.raise_irq(core, line)?,
             InterruptLine::Shared(line) => cx.set_irq(line, true),
         }
         Ok(())
     }
-    fn step(&mut self, configuration: Configuration, edges: u64) -> Result<(), String> {
+    /// Move by clock edges. True when the phase output had an edge.
+    fn step(&mut self, configuration: Configuration, edges: u64) -> Result<bool, String> {
         if configuration.control & 0xc0 != 0xc0 {
-            return Ok(());
+            return Ok(false);
         }
-        let delta = edges
-            .checked_mul(self.options.position_units_per_step / configuration.divider)
+        let units = self.options.position_units_per_step / configuration.divider;
+        let mut delta = edges
+            .checked_mul(units)
             .and_then(|v| i64::try_from(v).ok())
             .ok_or("lens bridge travel overflow")?;
+        let backward = configuration.control & 0x10 != 0;
+        if backward {
+            delta = -delta;
+        }
+        let mut crossed = false;
+        if let Some(output) = self.options.phase_output_units {
+            // Between two positions of the mode, the first edge only reaches
+            // the next one.
+            let past = self.phase.rem_euclid(units as i64);
+            if past != 0 {
+                delta += if backward { units as i64 - past } else { -past };
+            }
+            let next = self
+                .phase
+                .checked_add(delta)
+                .ok_or("lens bridge phase overflow")?;
+            let output = output as i64;
+            crossed = if backward {
+                (next - 1).div_euclid(output) != (self.phase - 1).div_euclid(output)
+            } else {
+                next.div_euclid(output) != self.phase.div_euclid(output)
+            };
+            self.phase = next;
+        }
         self.position = self
             .position
-            .checked_add(if configuration.control & 0x10 != 0 {
-                -delta
-            } else {
-                delta
-            })
+            .checked_add(delta)
             .ok_or("lens bridge position overflow")?;
         if let Some([lo, hi]) = self.options.travel_limits {
             self.position = self.position.clamp(lo, hi);
         }
-        self.publish_aperture()
+        self.publish_aperture()?;
+        Ok(crossed)
     }
 }
 impl Device for Bridge {
-    fujimod_emulator_devices::checkpoint_fields!(configuration:Option<Configuration>,due:Option<u64>,position:i64);
+    fujimod_emulator_devices::checkpoint_fields!(
+        configuration: Option<Configuration>,
+        due: Option<u64>,
+        position: i64,
+        #[serde(default)]
+        phase: i64,
+    );
     fn fingerprint(&self) -> Result<serde_json::Value, String> {
         Ok(
-            serde_json::json!({"configuration":self.configuration,"due":self.due,"position":self.position}),
+            serde_json::json!({"configuration":self.configuration,"due":self.due,"position":self.position,"phase":self.phase}),
         )
     }
 
@@ -240,7 +302,7 @@ impl Device for Bridge {
         "i2c-motor-bridge"
     }
     fn save(&self) -> serde_json::Value {
-        serde_json::json!({"configuration":self.configuration,"due":self.due,"position":self.position})
+        serde_json::json!({"configuration":self.configuration,"due":self.due,"position":self.position,"phase":self.phase})
     }
     fn read(&mut self, cx: &mut Cx<'_>, _: u64, _: u8) -> u64 {
         cx.unmodeled();
@@ -308,6 +370,8 @@ mod tests {
                 position_units_per_step: 64,
                 initial_position,
                 travel_limits,
+                divisions: divisions(),
+                phase_output_units: None,
             },
             Wiring {
                 registers: Registers::default(),
@@ -326,6 +390,37 @@ mod tests {
             clock: None,
             manual: None,
         }
+    }
+
+    #[test]
+    fn phase_output_counts_half_steps_and_a_half_step_edge_ends_on_one() {
+        let mut b = bridge(Some([0, 3264]), 100).unwrap();
+        b.options.divisions = [64, 32, 16, 2];
+        b.options.phase_output_units = Some(32);
+        // Homing: the phase keeps counting while the iris rests at its stop.
+        let edges =
+            |b: &mut Bridge, close, n| (0..n).filter(|_| b.step(moving(close), 1).unwrap()).count();
+        assert_eq!(edges(&mut b, true, 102 * 32), 102);
+        assert_eq!(b.position(), 0);
+        // 35 half steps on the microstep clock and three late microsteps, then
+        // one half-step edge: exactly 36.
+        assert_eq!(edges(&mut b, false, 35 * 32 + 3), 35);
+        let half_step = Configuration {
+            divider: 2,
+            ..moving(false)
+        };
+        assert!(b.step(half_step, 1).unwrap());
+        assert_eq!(b.position(), 36 * 32);
+        // The same backward.
+        assert_eq!(edges(&mut b, true, 3 * 32 + 5), 3);
+        let half_step = Configuration {
+            divider: 2,
+            ..moving(true)
+        };
+        assert!(b.step(half_step, 1).unwrap());
+        assert_eq!(b.position(), 32 * 32);
+        assert!(b.step(half_step, 1).unwrap());
+        assert_eq!(b.position(), 31 * 32);
     }
 
     #[test]
