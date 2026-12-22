@@ -138,14 +138,3 @@ fn xe5_112_marble_init_uses_the_4_kib_window_and_its_own_loader() {
         assert!(staging.address >= address + size);
     }
 }
-
-#[test]
-fn a_card_loader_without_a_v2_build_is_refused() {
-    // The X-M5 recipe names its own card loader; no SD boot v2 loader is built for it.
-    let recipe = Recipe::bundled("xm5-130").unwrap().unwrap();
-    let error = recipe.build_sd_boot_v2().unwrap_err().to_string();
-    assert!(
-        error.contains("No SD boot v2 facts") || error.contains("No XP5 SD boot v2 loader"),
-        "{error}"
-    );
-}

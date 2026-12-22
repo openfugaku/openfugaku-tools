@@ -190,3 +190,20 @@ pub(crate) fn package(setup: &Setup, facts: &FirmwareSdBootV2) -> Result<Vec<Fil
     file[offset..].copy_from_slice(&program);
     Ok(vec![File::new("marble_init.bin", file)?])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_loader_without_a_v2_build_is_refused() {
+        let error = match asset(CardLoader::Xm5) {
+            Ok(_) => panic!("the xm5 card loader has no SD boot v2 build"),
+            Err(error) => error.to_string(),
+        };
+        assert_eq!(
+            error,
+            "No XP5 SD boot v2 loader is built for this body's card loader"
+        );
+    }
+}

@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "image_bytes": 26816,
+  "image_bytes": 27008,
   "symbols": {
     "sdb2_entry": 0,
-    "sdb2_binding": 16400,
-    "setup_sd_board": 15000
+    "sdb2_binding": 16616,
+    "setup_sd_board": 15216
   }
 }
