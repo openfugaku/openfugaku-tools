@@ -1482,6 +1482,9 @@ fn xp4_session(
             retained,
         )?;
     }
+    if inputs.flash.is_some() {
+        xp4::shared::configure_flash_geometry(&mut session)?;
+    }
     Ok(session)
 }
 

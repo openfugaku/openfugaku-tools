@@ -1000,6 +1000,22 @@ pub fn set_power_input(
     Err(format!("No XP4 serial part declares input word {register}"))
 }
 
+/// Leave the NOR controller describing its array, as the loader an application start skips does.
+pub fn configure_flash_geometry(
+    session: &mut fujimod_emulator_session::Session,
+) -> Result<(), String> {
+    let node = serial_flash(session)?;
+    session
+        .board
+        .edit_device::<Connected<SerialFlashController>, _>(node, |flash| {
+            flash
+                .0
+                .lock()
+                .map_err(|_| "NOR controller lock poisoned")?
+                .configure_geometry()
+        })
+}
+
 /// Reset NOR program observation, refusing unsettled commands.
 pub fn reset_nor_program_coverage(
     session: &mut fujimod_emulator_session::Session,

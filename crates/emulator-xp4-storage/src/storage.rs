@@ -807,6 +807,19 @@ impl SerialFlashController {
         self.gate = Some(gate);
         Ok(self)
     }
+    /// Describe the connected array in the geometry register (+0x14) as the stock loader leaves
+    /// it: erase-unit exponent from bit 16, page bytes from bit 4, read mode 3 in the low bits.
+    pub fn configure_geometry(&mut self) -> Result<(), String> {
+        let geometry = self
+            .port
+            .lock()
+            .map_err(|_| "NOR port lock poisoned")?
+            .nor
+            .geometry;
+        self.regs[0x14 / 4] =
+            geometry.erase_bytes.trailing_zeros() << 16 | (geometry.page_bytes as u32) << 4 | 3;
+        Ok(())
+    }
     /// Begin an observation epoch only when no earlier mutation can complete later.
     pub fn reset_nor_program_coverage(&self) -> Result<(), String> {
         let mut port = self.port.lock().map_err(|_| "NOR port lock poisoned")?;
@@ -3181,6 +3194,21 @@ mod tests {
         assert_eq!(cold.next_deadline(140), None);
     }
 
+    #[test]
+    fn geometry_register_describes_the_array_as_the_loader_leaves_it() {
+        for (erase_bytes, expected) in [(0x10000, 0x101003), (0x20000, 0x111003)] {
+            let geometry = Geometry {
+                erase_bytes,
+                page_bytes: 256,
+                erase_ticks: 20,
+                page_ticks: 12,
+            };
+            let mut flash = SerialFlashController::new(port(vec![0; 32], 0, geometry).unwrap(), 37);
+            assert_eq!(flash.regs[0x14 / 4], 0);
+            flash.configure_geometry().unwrap();
+            assert_eq!(flash.regs[0x14 / 4], expected);
+        }
+    }
     #[test]
     fn route_strobes_preserve_peer_and_late_selection_starts_a_full_transfer() {
         let image: Vec<u8> = (0..32).collect();
