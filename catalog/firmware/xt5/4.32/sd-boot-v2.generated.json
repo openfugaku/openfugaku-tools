@@ -100,6 +100,6 @@
   ],
   "resident_region": {
     "address": 13172736,
-    "size": 16
+    "size": 262144
   }
 }
