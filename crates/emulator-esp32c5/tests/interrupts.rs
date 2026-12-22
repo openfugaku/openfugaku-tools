@@ -3,7 +3,7 @@
 //! selectively vectored CLIC line, the mintthresh mask, and mret restoring
 //! the interrupt level from mcause.mpil (components/riscv/vectors.S).
 
-use fujimod_emulator_esp32c5::{SRAM, core};
+use fujimod_emulator_esp32c5::{SRAM, machine::Machine};
 
 const MTVEC: u32 = SRAM + 0x100;
 const MTVT: u32 = SRAM + 0x200;
@@ -71,8 +71,9 @@ struct Outcome {
 }
 
 fn run() -> Outcome {
-    let mut cpu = core(&image()).unwrap();
-    cpu.run(2_000).unwrap();
+    let mut machine = Machine::bare(&image()).unwrap();
+    machine.run_instructions(2_000).unwrap();
+    let cpu = machine.cpu();
     let pc = cpu.pc();
     let mut x = |name| cpu.x(name).unwrap();
     Outcome {

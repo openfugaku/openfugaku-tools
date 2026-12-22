@@ -142,7 +142,7 @@ fn guest_must_arm_before_the_first_edge() {
     let mut peer = Accessory::new(&program(), 0, 1.try_into().unwrap()).unwrap();
     let mut host = Ram::new(4096);
     assert!(
-        peer.advance(&mut host.cx(), 13)
+        peer.advance(&mut host.cx(), 0)
             .unwrap_err()
             .contains("not armed")
     );

@@ -44,6 +44,7 @@ pub struct Interrupts {
     clic_config: u32,
     /// Lines last presented to the core, to send only changes.
     presented: [Line; LINES],
+    dirty: bool,
 }
 
 impl Default for Interrupts {
@@ -54,19 +55,16 @@ impl Default for Interrupts {
             clic: [ClicLine::default(); LINES],
             clic_config: 0,
             presented: [Line::default(); LINES],
+            dirty: false,
         }
     }
 }
 
 impl Interrupts {
-    /// Raise or lower a peripheral source.
-    pub fn set_source(&mut self, source: usize, level: bool, lines: &mut Lines) -> Result<(), String> {
-        let slot = self
-            .sources
-            .get_mut(source)
-            .ok_or_else(|| format!("no ESP32-C5 interrupt source {source}"))?;
-        *slot = level;
-        self.present(lines)
+    /// Set a peripheral source's level; [`Self::present`] delivers it.
+    pub fn drive(&mut self, source: usize, level: bool) {
+        self.dirty |= self.sources[source] != level;
+        self.sources[source] = level;
     }
 
     fn line_level(&self, line: usize) -> bool {
@@ -76,7 +74,15 @@ impl Interrupts {
             .any(|(&target, level)| level && target as usize == line)
     }
 
-    fn present(&mut self, lines: &mut Lines) -> Result<(), String> {
+    /// Whether any enabled line is pending, whatever its level.
+    pub fn pending(&self) -> bool {
+        self.presented.iter().any(|line| line.pending)
+    }
+
+    pub fn present(&mut self, lines: &mut Lines) -> Result<(), String> {
+        if !std::mem::take(&mut self.dirty) {
+            return Ok(());
+        }
         for number in 1..LINES {
             let clic = self.clic[number];
             let line = Line {
@@ -161,6 +167,7 @@ impl Interrupts {
                 ));
             }
         }
+        self.dirty = true;
         self.present(lines)
     }
 }
