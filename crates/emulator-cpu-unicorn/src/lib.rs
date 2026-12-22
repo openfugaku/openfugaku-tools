@@ -10,6 +10,8 @@ pub mod memory;
 mod observers;
 mod pager;
 pub mod rprofile;
+#[cfg(not(any(target_arch = "wasm32", target_os = "emscripten")))]
+pub mod rv32;
 #[cfg(test)]
 mod test_support;
 #[cfg(not(target_os = "emscripten"))]
