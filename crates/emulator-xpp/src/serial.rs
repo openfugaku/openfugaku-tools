@@ -361,6 +361,23 @@ impl DiscoveryPort {
             frame: Vec::new(),
         })
     }
+    /// Base of the port's register window.
+    pub fn base(&self) -> u64 {
+        self.base
+    }
+    /// The word a register of the port holds.
+    pub fn register(&self, offset: u64) -> u32 {
+        self.registers
+            .get((offset / 4) as usize)
+            .copied()
+            .unwrap_or(0)
+    }
+    /// Complete a send to a device outside the port's peers: the word reads
+    /// back from +0x60 and the done flag sets.
+    pub fn complete(&mut self, word: u32) {
+        self.registers[(SEND / 4) as usize] = word;
+        self.registers[STATUS] |= DONE;
+    }
     fn frame_selected(&self) -> bool {
         self.frames.is_some()
             && (self.peer.is_none() || self.registers[0] & WORD_LENGTH_MASK == BYTE_TRANSFER)

@@ -6,13 +6,160 @@
 //! at its expiry (X-T20 2.11 kernel 0x59710 sets it for mode 1, and 0x5a1b4
 //! then writes reload 0). Channel blocks at `+0x100 + n*0x10` hold the count,
 //! the reload and two retained words. The counting law is the XP4 one.
+//!
+//! A channel declared as an encoder input counts the edges of a two-phase
+//! position encoder instead of the clock while its configuration bit 16 is
+//! clear (X100F 2.12 kernel 0x596ac: bit 16 set selects the internal clock,
+//! and the input modes 0x5a4e4, 0x5a5b8 and 0x5a68c clear it). Starting the
+//! channel keeps the count written at +0x100 + n*0x10; each encoder edge then
+//! changes it by the channel's declared rule, and reading the count word
+//! returns it. Which input pins a channel counts and its edge rule are
+//! declared, not decoded from configuration bits 9..8 and 1..0; a compare
+//! match raises nothing.
+//!
+//! A channel declared as a pulse output publishes its pulses while it runs on
+//! the internal clock with bits 13..12 = 1 (kernel 0x5a348, the pulse mode:
+//! reload period - 1, compare word +0x08 the duty): a pulse starts at each
+//! expiry and lasts the duty's ticks. The pulses reach a pad through
+//! [`PulseOutputs`]; which pad is declared.
 use fujimod_emulator_xp4_io::interval_timers::Counter;
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
 
 /// Register window size in bytes.
 pub const WINDOW: u32 = 0x200;
 const CHANNELS: usize = 16;
 /// Configuration bit selecting one-shot counting.
 const ONE_SHOT: u32 = 1 << 4;
+/// Configuration bit selecting the internal clock; clear, an encoder input.
+const INTERNAL_CLOCK: u32 = 1 << 16;
+
+/// How an encoder-input channel counts the encoder's edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InputRule {
+    /// One count up per edge of either phase.
+    EveryEdge,
+    /// One count per edge of phase A, up when the encoder moves forward and
+    /// down when it moves back: half the edges, signed.
+    PhaseA,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InputChannel {
+    channel: usize,
+    rule: InputRule,
+    running: bool,
+    count: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InputState {
+    /// The encoder's Gray-code phase, 0..3: (A, B) = 00, 10, 11, 01.
+    phase: Option<u8>,
+    channels: Vec<InputChannel>,
+}
+
+/// The connection an encoder receives to the timer's input channels: it
+/// reports its phase, not access to the timer. The timer owns the state and
+/// checkpoints it.
+#[derive(Clone, Default)]
+pub struct CounterInputs(Arc<Mutex<InputState>>);
+
+impl CounterInputs {
+    /// The encoder now reads `phase` (0..3, Gray order). A change to a
+    /// neighbouring phase is one edge; the first report sets the rest phase.
+    pub fn encoder_phase(&self, phase: u8) -> Result<(), String> {
+        if phase > 3 {
+            return Err("Invalid encoder phase".into());
+        }
+        let mut state = self.0.lock().unwrap();
+        let Some(old) = state.phase.replace(phase) else {
+            return Ok(());
+        };
+        let step = phase.wrapping_sub(old) & 3;
+        let forward = match step {
+            0 => return Ok(()),
+            1 => true,
+            3 => false,
+            _ => return Err("Encoder phase skipped an edge".into()),
+        };
+        // Phase A changes between ordinals 0/1 and 2/3.
+        let a_changed = gray(old).0 != gray(phase).0;
+        for c in state.channels.iter_mut().filter(|c| c.running) {
+            c.count = match c.rule {
+                InputRule::EveryEdge => c.count.wrapping_add(1),
+                InputRule::PhaseA if a_changed && forward => c.count.wrapping_add(1),
+                InputRule::PhaseA if a_changed => c.count.wrapping_sub(1),
+                InputRule::PhaseA => c.count,
+            };
+        }
+        Ok(())
+    }
+}
+
+impl Serialize for CounterInputs {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.lock().unwrap().serialize(serializer)
+    }
+}
+impl<'de> Deserialize<'de> for CounterInputs {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        InputState::deserialize(deserializer).map(|s| Self(Arc::new(Mutex::new(s))))
+    }
+}
+
+/// The schedule of a running pulse output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pulses {
+    /// Tick of the next pulse start the timer has not reached.
+    pub next: u64,
+    /// Ticks from one pulse start to the next.
+    pub period: u64,
+    /// Ticks a pulse lasts.
+    pub duty: u64,
+    /// Start of the last pulse the timer passed, if it passed one.
+    pub previous: Option<u64>,
+}
+
+/// The connection a pad receives to the timer's pulse-output channels. The
+/// schedules derive from the timer's registers, so they are not checkpointed.
+#[derive(Clone, Default)]
+pub struct PulseOutputs(Arc<Mutex<Vec<Output>>>);
+
+#[derive(Clone, Copy)]
+struct Output {
+    channel: usize,
+    pulses: Option<Pulses>,
+    previous: Option<u64>,
+}
+
+impl PulseOutputs {
+    /// The schedule of output channel `channel` while it runs.
+    pub fn pulses(&self, channel: usize) -> Option<Pulses> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|o| o.channel == channel)
+            .and_then(|o| o.pulses)
+    }
+    pub fn declares(&self, channel: usize) -> bool {
+        self.0.lock().unwrap().iter().any(|o| o.channel == channel)
+    }
+}
+
+/// Levels of phases A and B at Gray ordinal `phase`.
+pub fn gray(phase: u8) -> (bool, bool) {
+    match phase & 3 {
+        0 => (false, false),
+        1 => (true, false),
+        2 => (true, true),
+        _ => (false, true),
+    }
+}
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +168,18 @@ pub struct TickTimers {
     irqs: Vec<Option<usize>>,
     configuration: Vec<u32>,
     retained: Vec<[u32; 2]>,
+    /// Encoder-input channels; the encoder holds a clone of this connection.
+    #[serde(default, skip_serializing_if = "CounterInputs::is_unused")]
+    inputs: CounterInputs,
+    /// Pulse-output channels; published after every change.
+    #[serde(skip)]
+    outputs: PulseOutputs,
+}
+
+impl CounterInputs {
+    fn is_unused(&self) -> bool {
+        *self.0.lock().unwrap() == InputState::default()
+    }
 }
 
 impl TickTimers {
@@ -36,16 +195,112 @@ impl TickTimers {
             irqs,
             configuration: vec![0; CHANNELS],
             retained: vec![[0; 2]; CHANNELS],
+            inputs: CounterInputs::default(),
+            outputs: PulseOutputs::default(),
         })
+    }
+    /// Declare channels whose pulse output reaches a pad.
+    pub fn with_outputs(self, channels: &[usize]) -> Result<Self, String> {
+        let mut outputs = Vec::new();
+        for &channel in channels {
+            if channel >= CHANNELS || outputs.iter().any(|o: &Output| o.channel == channel) {
+                return Err("Invalid X-Processor Pro timer pulse output".into());
+            }
+            outputs.push(Output {
+                channel,
+                pulses: None,
+                previous: None,
+            });
+        }
+        *self.outputs.0.lock().unwrap() = outputs;
+        self.publish();
+        Ok(self)
+    }
+    /// The connection a pad follows the pulse outputs through.
+    pub fn pulse_outputs(&self) -> PulseOutputs {
+        self.outputs.clone()
+    }
+    /// Publish each pulse-output channel's schedule.
+    fn publish(&self) {
+        let mut outputs = self.outputs.0.lock().unwrap();
+        for o in outputs.iter_mut() {
+            let c = &self.counters[o.channel];
+            let configuration = self.configuration[o.channel];
+            let previous = o.previous;
+            o.pulses = c
+                .next
+                .filter(|_| configuration & INTERNAL_CLOCK != 0 && (configuration >> 12) & 3 == 1)
+                .map(|next| Pulses {
+                    next,
+                    period: u64::from(c.reload) + 1,
+                    duty: u64::from(self.retained[o.channel][0]),
+                    previous,
+                });
+        }
+    }
+    /// Declare channels that count encoder edges by `rule` while their
+    /// internal clock bit is clear.
+    pub fn with_inputs(self, inputs: &[(usize, InputRule)]) -> Result<Self, String> {
+        let mut channels: Vec<InputChannel> = Vec::new();
+        for &(channel, rule) in inputs {
+            if channel >= CHANNELS || channels.iter().any(|c| c.channel == channel) {
+                return Err("Invalid X-Processor Pro timer encoder input".into());
+            }
+            channels.push(InputChannel {
+                channel,
+                rule,
+                running: false,
+                count: 0,
+            });
+        }
+        self.inputs.0.lock().unwrap().channels = channels;
+        Ok(self)
+    }
+    /// The connection an encoder reports its phase through.
+    pub fn counter_inputs(&self) -> CounterInputs {
+        self.inputs.clone()
+    }
+    /// Take `state`'s values, keeping this model's encoder connection.
+    pub fn adopt(&mut self, state: Self) -> Result<(), String> {
+        self.check(&state)?;
+        let inputs = std::mem::take(&mut *state.inputs.0.lock().unwrap());
+        let link = self.inputs.clone();
+        let outputs = self.outputs.clone();
+        *self = Self {
+            inputs: link,
+            outputs,
+            ..state
+        };
+        *self.inputs.0.lock().unwrap() = inputs;
+        self.publish();
+        Ok(())
+    }
+    /// Whether channel `n` counts its encoder input now.
+    fn input_mode(&self, channel: usize) -> bool {
+        self.configuration[channel] & INTERNAL_CLOCK == 0
+            && self
+                .inputs
+                .0
+                .lock()
+                .unwrap()
+                .channels
+                .iter()
+                .any(|c| c.channel == channel)
+    }
+    fn with_input<T>(&self, channel: usize, f: impl FnOnce(&mut InputChannel) -> T) -> Option<T> {
+        let mut state = self.inputs.0.lock().unwrap();
+        state
+            .channels
+            .iter_mut()
+            .find(|c| c.channel == channel)
+            .map(f)
     }
     pub fn save(&self) -> serde_json::Value {
         serde_json::to_value(self).unwrap()
     }
     pub fn restore(&mut self, value: &serde_json::Value) -> Result<(), String> {
         let state: Self = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        self.check(&state)?;
-        *self = state;
-        Ok(())
+        self.adopt(state)
     }
     /// Whether `state` is a possible state of these timers: same interrupt
     /// wiring, channel shape and enable/deadline agreement.
@@ -55,6 +310,19 @@ impl TickTimers {
             || state.configuration.len() != CHANNELS
             || state.retained.len() != CHANNELS
             || state.counters.iter().any(|c| c.enabled != c.next.is_some())
+            || {
+                let declared = |s: &Self| {
+                    s.inputs
+                        .0
+                        .lock()
+                        .unwrap()
+                        .channels
+                        .iter()
+                        .map(|c| (c.channel, c.rule))
+                        .collect::<Vec<_>>()
+                };
+                declared(state) != declared(self)
+            }
         {
             return Err("Invalid X-Processor Pro timer checkpoint".into());
         }
@@ -64,6 +332,9 @@ impl TickTimers {
         self.counters.iter().filter_map(|c| c.next).min()
     }
     pub fn count_at(&self, channel: usize, now: u64) -> Option<u32> {
+        if channel < CHANNELS && self.input_mode(channel) {
+            return self.with_input(channel, |c| c.count);
+        }
         self.counters.get(channel).map(|counter| counter.value(now))
     }
     pub fn next_interrupt_tick(&self, mut admits: impl FnMut(usize) -> bool) -> Option<u64> {
@@ -75,9 +346,14 @@ impl TickTimers {
     }
     pub fn tick(&mut self, now: u64) -> Vec<usize> {
         let mut fired = Vec::new();
+        let mut outputs = self.outputs.0.lock().unwrap();
         for (channel, c) in self.counters.iter_mut().enumerate() {
+            let expiry = c.next;
             if !c.expire(now) {
                 continue;
+            }
+            if let Some(o) = outputs.iter_mut().find(|o| o.channel == channel) {
+                o.previous = expiry;
             }
             if self.configuration[channel] & ONE_SHOT != 0 {
                 c.value = 0;
@@ -88,9 +364,25 @@ impl TickTimers {
                 fired.push(irq);
             }
         }
+        drop(outputs);
+        self.publish();
         fired
     }
     pub fn access(
+        &mut self,
+        now: u64,
+        offset: u32,
+        size: u32,
+        write: bool,
+        value: u32,
+    ) -> Result<u32, String> {
+        let result = self.register(now, offset, size, write, value);
+        if write {
+            self.publish();
+        }
+        result
+    }
+    fn register(
         &mut self,
         now: u64,
         offset: u32,
@@ -105,17 +397,29 @@ impl TickTimers {
             0 => {
                 if write {
                     let select = !(value >> 16) & 0xffff;
-                    for (channel, c) in self.counters.iter_mut().enumerate() {
-                        if select & (1 << channel) != 0 {
-                            c.enable(now, value & (1 << channel) != 0);
+                    for channel in 0..CHANNELS {
+                        if select & (1 << channel) == 0 {
+                            continue;
+                        }
+                        let start = value & (1 << channel) != 0;
+                        if self.input_mode(channel) {
+                            self.with_input(channel, |c| c.running = start);
+                        } else {
+                            self.counters[channel].enable(now, start);
                         }
                     }
                 }
+                let state = self.inputs.0.lock().unwrap();
+                let inputs = state
+                    .channels
+                    .iter()
+                    .filter(|c| c.running)
+                    .fold(0, |bits, c| bits | 1 << c.channel);
                 Ok(self
                     .counters
                     .iter()
                     .enumerate()
-                    .fold(0, |bits, (i, c)| bits | (u32::from(c.enabled) << i)))
+                    .fold(inputs, |bits, (i, c)| bits | (u32::from(c.enabled) << i)))
             }
             0x10..0x50 => {
                 let word = &mut self.configuration[((offset - 0x10) / 4) as usize];
@@ -126,6 +430,16 @@ impl TickTimers {
             }
             0x100..WINDOW => {
                 let channel = ((offset - 0x100) / 0x10) as usize;
+                if offset & 0xc == 0 && self.input_mode(channel) {
+                    return Ok(self
+                        .with_input(channel, |c| {
+                            if write {
+                                c.count = value;
+                            }
+                            c.count
+                        })
+                        .unwrap_or(0));
+                }
                 let c = &mut self.counters[channel];
                 match offset & 0xc {
                     0 => {
@@ -189,6 +503,61 @@ mod tests {
         );
         assert!(t.access(110, WINDOW, 4, false, 0).is_err());
         assert!(TickTimers::new(&[(16, 63)]).is_err());
+    }
+
+    #[test]
+    fn encoder_input_channels_count_edges_while_the_clock_bit_is_clear() {
+        let t = TickTimers::new(&[])
+            .unwrap()
+            .with_inputs(&[(0, InputRule::PhaseA), (9, InputRule::EveryEdge)])
+            .unwrap();
+        let mut t = t;
+        let encoder = t.counter_inputs();
+        encoder.encoder_phase(2).unwrap();
+        // Kernel 0x5a5b8: input configuration (bit 16 clear), count 0, start.
+        for (channel, block) in [(0u32, 0x100u32), (9, 0x190)] {
+            t.access(0, 0x10 + 4 * channel, 4, true, 0x4c).unwrap();
+            t.access(0, block, 4, true, 0).unwrap();
+        }
+        t.access(0, 0, 4, true, 0xfdfe_0201).unwrap();
+        assert_eq!(t.access(0, 0, 4, false, 0).unwrap(), 0x201);
+        assert_eq!(t.next_event_tick(0), None);
+        // Five edges forward from phase 2: 3, 0, 1, 2, 3.
+        for phase in [3, 0, 1, 2, 3] {
+            encoder.encoder_phase(phase).unwrap();
+        }
+        assert_eq!(t.access(5, 0x190, 4, false, 0).unwrap(), 5);
+        // Phase A changes on 2->3, 0->1 and 2->3.
+        assert_eq!(t.access(5, 0x100, 4, false, 0).unwrap(), 3);
+        // Back eight edges: every edge counts up, phase A down four times.
+        for phase in [2, 1, 0, 3, 2, 1, 0, 3] {
+            encoder.encoder_phase(phase).unwrap();
+        }
+        assert_eq!(t.count_at(9, 9), Some(13));
+        assert_eq!(t.count_at(0, 9), Some(-1i32 as u32));
+        // Stopped, the count holds.
+        t.access(9, 0, 4, true, 0xfdfe_0000).unwrap();
+        encoder.encoder_phase(0).unwrap();
+        assert_eq!(t.count_at(9, 9), Some(13));
+        assert!(encoder.encoder_phase(2).is_err());
+        // A restore keeps the encoder's connection.
+        let saved = t.save();
+        let mut resumed = TickTimers::new(&[])
+            .unwrap()
+            .with_inputs(&[(0, InputRule::PhaseA), (9, InputRule::EveryEdge)])
+            .unwrap();
+        let link = resumed.counter_inputs();
+        resumed.restore(&saved).unwrap();
+        resumed.access(9, 0, 4, true, 0xfdff_0200).unwrap();
+        link.encoder_phase(1).unwrap();
+        assert_eq!(resumed.count_at(9, 9), Some(14));
+        // Declared inputs must match.
+        assert!(TickTimers::new(&[]).unwrap().restore(&saved).is_err());
+        // With the clock bit set the channel counts the clock.
+        t.access(9, 0x34, 4, true, 0x10000).unwrap();
+        t.access(9, 0x190, 4, true, 7).unwrap();
+        t.access(9, 0, 4, true, 0xfdff_0200).unwrap();
+        assert_eq!(t.next_event_tick(9), Some(17));
     }
 
     #[test]

@@ -4162,12 +4162,14 @@ class HardwareReset(TypedDict, total=False):
     loader_handoff: NotRequired[ResetLoaderHandoff | None]
     pll_input: NotRequired[ResetPllInput | None]
     processed_frame_input: NotRequired[ResetProcessedFrameInput | None]
+    pulse_pads: NotRequired[ResetPulsePads | None]
     sd_cards: NotRequired[list[ResetSdSlotCard]]
     sensor_frame: NotRequired[ResetSensorFrame | None]
     sensor_input: NotRequired[ResetSensorInput | None]
     serial_flash: NotRequired[ResetSerialFlash | None]
     shutter: NotRequired[ResetShutterInput | None]
     spi_inputs: NotRequired[dict[str, ResetSpiInputs] | None]
+    stepper_driver: NotRequired[ResetStepperDriver | None]
     still_development: NotRequired[ResetStillDevelopment | None]
     sub_cpu: NotRequired[ResetSubCpu | None]
     temperature_input: NotRequired[ResetTemperatureInput | None]
@@ -6179,6 +6181,11 @@ class ResetProcessedFrameInput(TypedDict, total=False):
     luma: Required[int]
 
 
+class ResetPulsePads(TypedDict, total=False):
+    basis: Required[str]
+    outputs: Required[list[tuple[int, int, int, int]]]
+
+
 class ResetRegisterChipInput(TypedDict, total=False):
     address: Required[int]
     basis: Required[str]
@@ -6324,6 +6331,33 @@ class ResetStatisticsScene(TypedDict, total=False):
     name: Required[str]
     samples_per_cell: Required[int]
     signal_shift: Required[int]
+
+
+class ResetStepperDriver(TypedDict, total=False):
+    basis: Required[str]
+    motors: Required[list[ResetStepperMotor]]
+    port: Required[int]
+    select: NotRequired[int | None]
+    step_ticks: Required[int]
+
+
+class ResetStepperEncoder(TypedDict, total=False):
+    counters: Required[list[ResetStepperEncoderCounter]]
+    phases: Required[list[tuple[int, int]]]
+    steps_per_edge: Required[int]
+
+
+class ResetStepperEncoderCounter(TypedDict, total=False):
+    channel: Required[int]
+    rule: Required[StepperEncoderRule]
+
+
+class ResetStepperMotor(TypedDict, total=False):
+    busy: NotRequired[tuple[int, int, int] | None]
+    command: Required[int]
+    encoder: NotRequired[ResetStepperEncoder | None]
+    home: NotRequired[tuple[int, int, int, int, int] | None]
+    sensor: NotRequired[tuple[int, int, int, int] | None]
 
 
 class ResetStillDevelopment(TypedDict, total=False):
@@ -8022,6 +8056,9 @@ class StateWord(TypedDict, total=False):
 class StatusRegister(TypedDict, total=False):
     address: Required[int]
     value: Required[int]
+
+
+type StepperEncoderRule = Literal["every-edge", "phase-a"]
 
 
 type StillEngineKind = Literal["iifp", "recc", "resz", "reszl", "retch", "mix"]

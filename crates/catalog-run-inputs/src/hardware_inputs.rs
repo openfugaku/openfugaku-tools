@@ -519,6 +519,103 @@ pub struct ShutterInput {
     pub step_ticks: u64,
 }
 
+/// A stepper-motor driver on a serial port: 16-bit command words, per motor a
+/// command nibble with start bit 11, direction bit 10 and a 10-bit step count.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetStepperDriver"))]
+pub struct StepperDriverInput {
+    /// Declared basis.
+    pub basis: String,
+    /// Serial port base address.
+    pub port: u64,
+    /// Ticks per motor step.
+    pub step_ticks: u64,
+    /// The driver's motors.
+    pub motors: Vec<StepperMotorInput>,
+    /// Chip-select bits of the port's register +0x10 that address the driver
+    /// when it shares the port with another serial peer, such as the sub-CPU;
+    /// words sent without them reach that peer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub select: Option<u64>,
+}
+
+/// One motor of a stepper-motor driver.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetStepperMotor"))]
+pub struct StepperMotorInput {
+    /// Top four bits of the words that command this motor.
+    pub command: u64,
+    /// GPIO bank, pin and external interrupt line that read high while it moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy: Option<(u64, u64, u64)>,
+    /// Position sensor: bank, pin, external line and steps between level changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensor: Option<(u64, u64, u64, u64)>,
+    /// Home sensor: bank, pin, external line, the position (forward steps
+    /// from reset) at which it rises, and the lower or equal position below
+    /// which it falls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<(u64, u64, u64, i64, i64)>,
+    /// Two-phase position encoder the motor turns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoder: Option<StepperEncoderInput>,
+}
+
+/// A two-phase position encoder turned by a stepper motor, counted by tick
+/// timer channels.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetStepperEncoder"))]
+pub struct StepperEncoderInput {
+    /// GPIO bank and pin of phase A, then of phase B.
+    pub phases: [(u64, u64); 2],
+    /// Motor steps per encoder edge.
+    pub steps_per_edge: u64,
+    /// Tick timer channels that count the encoder, each with its rule.
+    pub counters: Vec<StepperEncoderCounter>,
+}
+
+/// A tick timer channel counting a stepper encoder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetStepperEncoderCounter"))]
+pub struct StepperEncoderCounter {
+    /// Tick timer channel.
+    pub channel: u64,
+    /// `every-edge`: one count up per edge of either phase; `phase-a`: one
+    /// count per phase A edge, up forward and down in reverse.
+    pub rule: StepperEncoderRule,
+}
+
+/// How a tick timer channel counts encoder edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum StepperEncoderRule {
+    EveryEdge,
+    PhaseA,
+}
+
+/// GPIO input pads that follow tick timer pulse outputs: high from each
+/// pulse start for the pulse's duty.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetPulsePads"))]
+pub struct PulsePadsInput {
+    /// Declared basis.
+    pub basis: String,
+    /// Each output: tick timer channel, then the GPIO bank, pin and external
+    /// interrupt line its pulses reach.
+    pub outputs: Vec<(u64, u64, u64, u64)>,
+}
+
 /// Keys whose GPIO inputs also reach external interrupt lines.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2063,6 +2160,12 @@ pub struct HardwareReset {
     /// Declared keys on external interrupt lines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_lines: Option<KeyLinesInput>,
+    /// Declared stepper-motor driver on a serial port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stepper_driver: Option<StepperDriverInput>,
+    /// Declared GPIO pads that follow tick timer pulse outputs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pulse_pads: Option<PulsePadsInput>,
     /// Declared GPIO pads wired to level-sensitive interrupt inputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpio_interrupts: Option<GpioInterruptsInput>,
