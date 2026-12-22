@@ -1102,6 +1102,10 @@ fn idr(width: u32, height: u32, id: u32) -> Vec<u8> {
 }
 
 impl Device for MaliV61 {
+    /// The job's and the picture's completion ticks, recorded when each starts.
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         "xp4-mali-v61"
     }
