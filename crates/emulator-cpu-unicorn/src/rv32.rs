@@ -31,7 +31,9 @@ impl Memory {
     pub fn new(bytes: usize, fill: u8) -> Self {
         let word = u64::from_ne_bytes([fill; 8]);
         Self(Arc::new(Backing {
-            words: (0..bytes.div_ceil(8)).map(|_| UnsafeCell::new(word)).collect(),
+            words: (0..bytes.div_ceil(8))
+                .map(|_| UnsafeCell::new(word))
+                .collect(),
         }))
     }
     pub fn len(&self) -> usize {
@@ -42,7 +44,10 @@ impl Memory {
     }
     fn at(&self, offset: usize, bytes: usize) -> Result<*mut u8, String> {
         if offset.checked_add(bytes).is_none_or(|end| end > self.len()) {
-            return Err(format!("host memory access {offset:#x}+{bytes:#x} exceeds {:#x}", self.len()));
+            return Err(format!(
+                "host memory access {offset:#x}+{bytes:#x} exceeds {:#x}",
+                self.len()
+            ));
         }
         // SAFETY: the range was just checked against the allocation.
         Ok(unsafe { self.0.words.as_ptr().cast::<u8>().cast_mut().add(offset) })
@@ -64,8 +69,13 @@ impl Memory {
 /// Device registers behind the CPU's MMIO windows. Addresses are absolute.
 pub trait Bus: Send {
     fn read(&mut self, address: u32, size: u32, lines: &mut Lines) -> Result<u64, String>;
-    fn write(&mut self, address: u32, size: u32, value: u64, lines: &mut Lines)
-    -> Result<(), String>;
+    fn write(
+        &mut self,
+        address: u32,
+        size: u32,
+        value: u64,
+        lines: &mut Lines,
+    ) -> Result<(), String>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,9 +186,17 @@ impl<B> Window<B> {
 
 // SAFETY: callbacks are synchronous and the engine holds stable boxed windows
 // until uc_close. No references are held across uc_emu_start.
-unsafe extern "C" fn read<B: Bus>(uc: ffi::Engine, offset: u64, size: u32, data: *mut c_void) -> u64 {
-    unsafe { &mut *data.cast::<Window<B>>() }
-        .access(uc, |bus, lines, address| bus.read(address, size, lines), offset)
+unsafe extern "C" fn read<B: Bus>(
+    uc: ffi::Engine,
+    offset: u64,
+    size: u32,
+    data: *mut c_void,
+) -> u64 {
+    unsafe { &mut *data.cast::<Window<B>>() }.access(
+        uc,
+        |bus, lines, address| bus.read(address, size, lines),
+        offset,
+    )
 }
 unsafe extern "C" fn write<B: Bus>(
     uc: ffi::Engine,
@@ -230,25 +248,47 @@ impl<B> Drop for Cpu<B> {
 
 impl<B: Bus> Cpu<B> {
     pub fn new(layout: Layout<'_>, bus: B) -> Result<Self, String> {
-        let Layout { model, reset, windows } = layout;
-        if windows.iter().any(|&(base, size)| base % PAGE != 0 || size == 0 || size % PAGE != 0) {
+        let Layout {
+            model,
+            reset,
+            windows,
+        } = layout;
+        if windows
+            .iter()
+            .any(|&(base, size)| base % PAGE != 0 || size == 0 || size % PAGE != 0)
+        {
             return Err("RV32 MMIO windows must be whole 4 KiB pages".into());
         }
         let api = ffi::Api::linked()?;
-        let counter =
-            api.extensions.instruction_counter.ok_or("Unicorn lacks its instruction counter")?;
-        let block_exits =
-            api.extensions.set_block_exits.ok_or("Unicorn lacks block-entry exits")?;
+        let counter = api
+            .extensions
+            .instruction_counter
+            .ok_or("Unicorn lacks its instruction counter")?;
+        let block_exits = api
+            .extensions
+            .set_block_exits
+            .ok_or("Unicorn lacks block-entry exits")?;
         let mut uc = std::ptr::null_mut();
         // SAFETY: pinned unicorn.h UC_ARCH_RISCV, UC_MODE_RISCV32.
         check(&api, unsafe { (api.uc_open)(8, 1 << 2, &mut uc) })?;
         let shared = NonNull::from(Box::leak(Box::new(Shared {
             bus,
-            lines: Lines { uc, clic: model == Model::Esp32c5, counter },
+            lines: Lines {
+                uc,
+                clic: model == Model::Esp32c5,
+                counter,
+            },
             fault: None,
             stop: api.uc_emu_stop,
         })));
-        let mut cpu = Self { api, uc, shared, windows: Vec::new(), mapped: Vec::new(), pc: reset };
+        let mut cpu = Self {
+            api,
+            uc,
+            shared,
+            windows: Vec::new(),
+            mapped: Vec::new(),
+            pc: reset,
+        };
         let api = &cpu.api;
         // SAFETY: callback data belongs to cpu and both callback types match
         // unicorn.h.
@@ -357,7 +397,12 @@ impl<B: Bus> Cpu<B> {
         let mut size = size_of::<u32>();
         // SAFETY: exclusive engine access and a size-checked RV32 destination.
         check(&self.api, unsafe {
-            (self.api.uc_reg_read2)(self.uc, id, std::ptr::from_mut(&mut value).cast(), &mut size)
+            (self.api.uc_reg_read2)(
+                self.uc,
+                id,
+                std::ptr::from_mut(&mut value).cast(),
+                &mut size,
+            )
         })?;
         Ok(value)
     }
@@ -406,6 +451,10 @@ impl<B: Bus> Cpu<B> {
         }
         self.pc = pc;
         // SAFETY: reads one CPU field between runs.
-        Ok(if unsafe { ffi::uc_embedder_halted(self.uc) } { Exit::Halted } else { Exit::Budget })
+        Ok(if unsafe { ffi::uc_embedder_halted(self.uc) } {
+            Exit::Halted
+        } else {
+            Exit::Budget
+        })
     }
 }

@@ -24,10 +24,12 @@ arrayvec = { version = "0.7" }
 bitflags = { version = "2", default-features = false, features = ["std"] }
 bytemuck = { version = "1", default-features = false, features = ["aarch64_simd"] }
 concurrent-queue = { version = "2" }
+crc32fast = { version = "1" }
 crypto-common-c65f7effa3be6d31 = { package = "crypto-common", version = "0.1", default-features = false, features = ["std"] }
 digest-93f6ce9d446188ac = { package = "digest", version = "0.10", features = ["mac", "std"] }
 digest-a6292c17cd707f01 = { package = "digest", version = "0.11", features = ["alloc", "mac", "oid"] }
 fastrand = { version = "2" }
+flate2 = { version = "1" }
 futures-core = { version = "0.3" }
 futures-util = { version = "0.3", features = ["sink"] }
 half = { version = "2", default-features = false, features = ["num-traits"] }
@@ -43,11 +45,15 @@ quote = { version = "1" }
 regex = { version = "1" }
 regex-automata = { version = "0.4", default-features = false, features = ["dfa-onepass", "dfa-search", "hybrid", "meta", "nfa", "perf", "std", "unicode"] }
 regex-syntax = { version = "0.8" }
+rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
 serde_core = { version = "1", default-features = false, features = ["alloc", "rc", "result", "std"] }
 serde_json = { version = "1", features = ["alloc", "float_roundtrip"] }
+sha2 = { version = "0.10", features = ["compress"] }
+simd-adler32 = { version = "0.3" }
 slab = { version = "0.4" }
 smallvec = { version = "1", default-features = false, features = ["const_generics"] }
+smoltcp = { version = "0.12", default-features = false, features = ["medium-ethernet", "proto-dhcpv4", "proto-dns", "proto-ipv6", "socket-tcp", "socket-udp", "std"] }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 tempfile = { version = "3" }
 thiserror = { version = "2" }
@@ -60,10 +66,12 @@ bitflags = { version = "2", default-features = false, features = ["std"] }
 bytemuck = { version = "1", default-features = false, features = ["aarch64_simd"] }
 cc = { version = "1", default-features = false, features = ["parallel"] }
 concurrent-queue = { version = "2" }
+crc32fast = { version = "1" }
 crypto-common-c65f7effa3be6d31 = { package = "crypto-common", version = "0.1", default-features = false, features = ["std"] }
 digest-93f6ce9d446188ac = { package = "digest", version = "0.10", features = ["mac", "std"] }
 digest-a6292c17cd707f01 = { package = "digest", version = "0.11", features = ["alloc", "mac", "oid"] }
 fastrand = { version = "2" }
+flate2 = { version = "1" }
 futures-core = { version = "0.3" }
 futures-util = { version = "0.3", features = ["sink"] }
 half = { version = "2", default-features = false, features = ["num-traits"] }
@@ -79,11 +87,15 @@ quote = { version = "1" }
 regex = { version = "1" }
 regex-automata = { version = "0.4", default-features = false, features = ["dfa-onepass", "dfa-search", "hybrid", "meta", "nfa", "perf", "std", "unicode"] }
 regex-syntax = { version = "0.8" }
+rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
 serde_core = { version = "1", default-features = false, features = ["alloc", "rc", "result", "std"] }
 serde_json = { version = "1", features = ["alloc", "float_roundtrip"] }
+sha2 = { version = "0.10", features = ["compress"] }
+simd-adler32 = { version = "0.3" }
 slab = { version = "0.4" }
 smallvec = { version = "1", default-features = false, features = ["const_generics"] }
+smoltcp = { version = "0.12", default-features = false, features = ["medium-ethernet", "proto-dhcpv4", "proto-dns", "proto-ipv6", "socket-tcp", "socket-udp", "std"] }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-traits", "full"] }
 tempfile = { version = "3" }
@@ -117,13 +129,13 @@ nix = { version = "0.31", features = ["fs", "net", "signal"] }
 prost-types = { version = "0.14" }
 rmcp = { version = "3", features = ["transport-io"] }
 rustix = { version = "1", features = ["event", "fs", "net", "pipe", "process", "time"] }
-rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 rusty_h264-common = { version = "0.17", default-features = false, features = ["asm", "libm"] }
 rusty_h264-encoder = { version = "0.17", default-features = false, features = ["asm", "libm"] }
 schemars = { version = "1", features = ["chrono04"] }
 serde_core = { version = "1" }
 serde_json = { version = "1", default-features = false, features = ["raw_value"] }
-sha2 = { version = "0.10", features = ["asm-aarch64"] }
+sha1 = { version = "0.10", features = ["compress"] }
+sha2 = { version = "0.10", default-features = false, features = ["asm-aarch64"] }
 smallvec = { version = "1", default-features = false, features = ["const_new", "union"] }
 subtle = { version = "2" }
 tokio = { version = "1", features = ["full"] }
@@ -156,13 +168,13 @@ nix = { version = "0.31", features = ["fs", "net", "signal"] }
 prost-types = { version = "0.14" }
 rmcp = { version = "3", features = ["transport-io"] }
 rustix = { version = "1", features = ["event", "fs", "net", "pipe", "process", "time"] }
-rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 rusty_h264-common = { version = "0.17", default-features = false, features = ["asm", "libm"] }
 rusty_h264-encoder = { version = "0.17", default-features = false, features = ["asm", "libm"] }
 schemars = { version = "1", features = ["chrono04"] }
 serde_core = { version = "1" }
 serde_json = { version = "1", default-features = false, features = ["raw_value"] }
-sha2 = { version = "0.10", features = ["asm-aarch64"] }
+sha1 = { version = "0.10", features = ["compress"] }
+sha2 = { version = "0.10", default-features = false, features = ["asm-aarch64"] }
 smallvec = { version = "1", default-features = false, features = ["const_new", "union"] }
 subtle = { version = "2" }
 syn-f595c2ba2a3f28df = { package = "syn", version = "2", default-features = false, features = ["visit", "visit-mut"] }
@@ -194,12 +206,12 @@ naga-types = { version = "30", default-features = false, features = ["std"] }
 nix = { version = "0.31", features = ["fs", "net", "signal"] }
 rmcp = { version = "3", features = ["transport-io"] }
 rustix = { version = "1", features = ["event", "fs", "mm", "net", "pipe", "process", "time"] }
-rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 rusty_h264-common = { version = "0.17", default-features = false, features = ["asm", "libm"] }
 rusty_h264-encoder = { version = "0.17", default-features = false, features = ["asm", "libm"] }
 schemars = { version = "1", features = ["chrono04"] }
 serde_core = { version = "1" }
 serde_json = { version = "1", default-features = false, features = ["raw_value"] }
+sha1 = { version = "0.10", features = ["compress"] }
 smallvec = { version = "1", default-features = false, features = ["const_new", "union"] }
 subtle = { version = "2" }
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
@@ -231,12 +243,12 @@ naga-types = { version = "30", default-features = false, features = ["std"] }
 nix = { version = "0.31", features = ["fs", "net", "signal"] }
 rmcp = { version = "3", features = ["transport-io"] }
 rustix = { version = "1", features = ["event", "fs", "mm", "net", "pipe", "process", "time"] }
-rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 rusty_h264-common = { version = "0.17", default-features = false, features = ["asm", "libm"] }
 rusty_h264-encoder = { version = "0.17", default-features = false, features = ["asm", "libm"] }
 schemars = { version = "1", features = ["chrono04"] }
 serde_core = { version = "1" }
 serde_json = { version = "1", default-features = false, features = ["raw_value"] }
+sha1 = { version = "0.10", features = ["compress"] }
 smallvec = { version = "1", default-features = false, features = ["const_new", "union"] }
 subtle = { version = "2" }
 syn-f595c2ba2a3f28df = { package = "syn", version = "2", default-features = false, features = ["visit", "visit-mut"] }
