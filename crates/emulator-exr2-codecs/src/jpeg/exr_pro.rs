@@ -1,12 +1,14 @@
-//! EXR Pro (X-Pro1 3.82) JPEG codec at one register page and its two DMA
-//! channels at another.
+//! EXR JPEG codec (X-Pro1 3.82, original X100 2.11) at one register page and
+//! its two DMA channels at another.
 //!
 //! Codec page: quantization tables at +0x400 (luma), +0x500 and +0x600
 //! (chroma) as 64 words in natural order, Huffman tables at +0x800/+0x880
 //! (luma DC/AC) and +0xc00/+0xc80 (chroma DC/AC) as one word per byte (16
 //! counts, then values), the restart interval in +0x14/+0x18, the height in
 //! +0x1c/+0x20 and the width in +0x24/+0x28 (high byte, low byte). Setting
-//! +0x6c bit 7 starts an encode, +0x6c bit 2 resets, +0x6c bit 8 reads busy.
+//! +0x6c bit 7 starts the codec, +0x6c bit 2 resets, +0x6c bit 8 reads busy.
+//! +0x00 bit 3 selects a decode; in an encode, +0x6c bit 0 selects a measuring
+//! pass, which reports the stream size and writes no stream.
 //! The stream size reads as +0x2c << 16 | +0x30 << 8 | +0x34 and +0x40 bits
 //! 0..3 as the error code (0, none).
 //!
@@ -19,7 +21,8 @@
 //! +0x2c + 1 lines of a block, +0x30 + 1 blocks a row, +0x34 the gap after a
 //! line, +0x38 the step after a block and +0x3c the step after a row (28-bit
 //! signed). Channel 1 writes the stream linearly to its address, bounded by
-//! its count.
+//! its count. A decode reverses the roles: channel 0 reads the whole file
+//! linearly from SOI and channel 1 writes the packed picture in blocks.
 //!
 //! An encode emits SOI, then the shared baseline kernel's DHT..EOI. The
 //! uploaded Huffman tables must be T.81 Annex K's and both chroma quantization
@@ -28,13 +31,19 @@
 //! set, its count reads 0, the codec reports the bytes written and channel 0
 //! reports the input left in proportion to the stream not written (declared;
 //! the hardware's stopping point is not measured). Timing is declared.
+//!
+//! A decode needs the complete stream in channel 0's count and a picture of
+//! the size channel 1's program writes; it completes both channels and then
+//! the codec. A stream the shared decoder rejects refuses, because the error
+//! codes in +0x40 are not known. Each packed chroma sample is the mean of the
+//! two samples the shared decoder returns for its pixel pair.
 use fujimod_emulator_devices::exr2::irq_routes::Irq;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_image_codecs::jpeg::tables::{
     AC_CHROMA_BITS, AC_CHROMA_VALUES, AC_LUMA_BITS, AC_LUMA_VALUES, DC_CHROMA_BITS,
     DC_CHROMA_VALUES, DC_LUMA_BITS, DC_LUMA_VALUES, ZIGZAG,
 };
-use fujimod_emulator_image_codecs::jpeg::{Codec, OUTPUT_OVERFLOW};
+use fujimod_emulator_image_codecs::jpeg::{Codec, OUTPUT_OVERFLOW, decode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -44,6 +53,14 @@ const CHANNEL: u32 = 0x80;
 /// The codec configuration words the still path writes; others refuse.
 const SAMPLING: u32 = 0x24;
 const SCAN: u32 = 0x3c;
+/// The +0x38 word every observed decode writes; others refuse.
+const DECODE_SCAN: u32 = 0x60;
+/// Bytes a decode's count may run past the end of its image (declared).
+const MAX_PADDING: usize = 1024;
+/// +0x00: the codec runs a decode.
+const DECODE: u32 = 1 << 3;
+/// +0x6c: an encode only measures its stream.
+const MEASURE: u32 = 1;
 const MAX_STREAM: usize = 64 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -63,15 +80,69 @@ struct State {
     dma: BTreeMap<u32, u32>,
     /// Bytes still to move per channel, once the channel has run.
     remaining: [Option<u32>; 2],
-    /// Due tick of the running encode.
+    /// Due tick of the running operation.
     pending: Option<u64>,
     encodes: u64,
+    measures: u64,
+    decodes: u64,
     overflows: u64,
 }
 
 pub struct ExrProJpeg {
     options: Options,
     state: State,
+}
+
+/// A channel's block program: how a packed 4:2:2 raster lies in memory.
+struct Blocks {
+    address: i64,
+    total: usize,
+    lines: usize,
+    blocks: usize,
+    /// Bytes of one line of a block.
+    width: usize,
+    gap: i64,
+    step: i64,
+    row_step: i64,
+}
+
+impl Blocks {
+    /// Bytes of one picture line.
+    fn stride(&self) -> usize {
+        self.width * self.blocks
+    }
+
+    fn height(&self) -> usize {
+        self.total / self.stride()
+    }
+
+    /// Visits every block line in transfer order as its memory address and
+    /// its offset in the contiguous raster.
+    fn visit(&self, mut line: impl FnMut(u64, usize) -> Result<(), String>) -> Result<(), String> {
+        let mut at = self.address;
+        for row in 0..self.height() / self.lines {
+            for block in 0..self.blocks {
+                for l in 0..self.lines {
+                    let memory = u64::try_from(at)
+                        .map_err(|_| "EXR Pro JPEG block address underflows".to_string())?;
+                    line(
+                        memory,
+                        (row * self.lines + l) * self.stride() + block * self.width,
+                    )?;
+                    at += self.width as i64;
+                    if l + 1 < self.lines {
+                        at += self.gap;
+                    }
+                }
+                at += if block + 1 < self.blocks {
+                    self.step
+                } else {
+                    self.row_step
+                };
+            }
+        }
+        Ok(())
+    }
 }
 
 enum Page {
@@ -170,67 +241,142 @@ impl ExrProJpeg {
         Ok(())
     }
 
+    /// Refuses a channel that is not armed in `mode` (1 linear, 2 blocks).
+    fn armed(&self, channel: u32, mode: u32, refusal: &str) -> Result<(), String> {
+        let config = self.dma(channel, 0x20);
+        if config >> 31 == 0 || config >> 12 & 3 != mode || self.dma(channel, 0x04) & 1 == 0 {
+            return Err(refusal.into());
+        }
+        Ok(())
+    }
+
+    fn linear(&self, channel: u32) -> (u64, usize) {
+        (
+            u64::from(self.dma(channel, 0x24) & 0x0fff_fff8),
+            (self.dma(channel, 0x28) & 0x0fff_fff8) as usize,
+        )
+    }
+
+    fn blocks(&self, channel: u32) -> Result<Blocks, String> {
+        let (address, total) = self.linear(channel);
+        let lines = i64::from(self.dma(channel, 0x2c) & 0x1fff) + 1;
+        let blocks = (self.dma(channel, 0x30) & 0xfff) as usize + 1;
+        let gap = signed28(self.dma(channel, 0x34));
+        let step = signed28(self.dma(channel, 0x38));
+        // A block's last line plus the block step lands one block width on.
+        let span = -(step + (lines - 1) * gap);
+        if self.dma(channel, 0x2c) >> 16 & 0xfff != 0
+            || lines < 2
+            || span <= 0
+            || span % (lines - 1) != 0
+        {
+            return Err("EXR Pro JPEG block program is outside the modeled law".into());
+        }
+        let width = (span / (lines - 1)) as usize;
+        if total == 0 || !total.is_multiple_of(width * blocks * lines as usize) {
+            return Err("EXR Pro JPEG block count is not whole block rows".into());
+        }
+        Ok(Blocks {
+            address: address as i64,
+            total,
+            lines: lines as usize,
+            blocks,
+            width,
+            gap,
+            step,
+            row_step: signed28(self.dma(channel, 0x3c)),
+        })
+    }
+
     /// The packed 4:2:2 raster channel 0's block program reads, with its
     /// width in pixels and height in lines.
     fn source(&self, cx: &Cx<'_>) -> Result<(Vec<u8>, usize, usize), String> {
-        let config = self.dma(0, 0x20);
-        if config >> 31 == 0 || config >> 12 & 3 != 2 || self.dma(0, 0x04) & 1 == 0 {
-            return Err("EXR Pro JPEG source channel is not an armed block transfer".into());
+        self.armed(
+            0,
+            2,
+            "EXR Pro JPEG source channel is not an armed block transfer",
+        )?;
+        let blocks = self.blocks(0)?;
+        let mut raster = vec![0; blocks.total];
+        blocks.visit(|memory, at| cx.ram_read(memory, &mut raster[at..at + blocks.width]))?;
+        Ok((raster, blocks.stride() / 2, blocks.height()))
+    }
+
+    fn decode(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
+        if self.codec(0) & 1 == 0 || self.codec(0x38) != DECODE_SCAN || self.codec(0x48) != 0 {
+            return Err("EXR Pro JPEG decode configuration is not a known one".into());
         }
-        let address = i64::from(self.dma(0, 0x24) & 0x0fff_fff8);
-        let total = (self.dma(0, 0x28) & 0x0fff_fff8) as usize;
-        let lines = (self.dma(0, 0x2c) & 0x1fff) as i64 + 1;
-        let blocks = (self.dma(0, 0x30) & 0xfff) as i64 + 1;
-        let gap = signed28(self.dma(0, 0x34));
-        let step = signed28(self.dma(0, 0x38));
-        let row_step = signed28(self.dma(0, 0x3c));
-        // A block's last line plus the block step lands one block width on.
-        let span = -(step + (lines - 1) * gap);
-        if self.dma(0, 0x2c) >> 16 & 0xfff != 0 || lines < 2 || span <= 0 || span % (lines - 1) != 0
-        {
-            return Err("EXR Pro JPEG source block program is outside the modeled law".into());
+        self.armed(
+            0,
+            1,
+            "EXR Pro JPEG stream channel is not an armed linear transfer",
+        )?;
+        self.armed(
+            1,
+            2,
+            "EXR Pro JPEG picture channel is not an armed block transfer",
+        )?;
+        let (address, count) = self.linear(0);
+        if count > MAX_STREAM {
+            return Err("EXR Pro JPEG stream exceeds the modeled bound".into());
         }
-        let width = (span / (lines - 1)) as usize;
-        let row = width * (blocks * lines) as usize;
-        if total == 0 || !total.is_multiple_of(row) {
-            return Err("EXR Pro JPEG source count is not whole block rows".into());
+        let mut stream = vec![0; count];
+        cx.ram_read(address, &mut stream)?;
+        // The count is rounded up past the end of the image. An earlier end
+        // marker can belong to an Exif thumbnail, so only the tail counts.
+        let tail = &stream[count.saturating_sub(MAX_PADDING)..];
+        if !tail.windows(2).any(|w| w == [0xff, 0xd9]) {
+            return Err("EXR Pro JPEG models only a complete stream in one transfer".into());
         }
-        let rows = total / row;
-        let stride = width * blocks as usize;
-        let mut raster = vec![0; total];
-        let mut at = address;
-        for r in 0..rows {
-            for b in 0..blocks as usize {
-                for l in 0..lines as usize {
-                    let from = u64::try_from(at)
-                        .map_err(|_| "EXR Pro JPEG source address underflows".to_string())?;
-                    let line = (r * lines as usize + l) * stride + b * width;
-                    cx.ram_read(from, &mut raster[line..line + width])?;
-                    at += width as i64;
-                    if l + 1 < lines as usize {
-                        at += gap;
-                    }
-                }
-                at += if b + 1 < blocks as usize {
-                    step
-                } else {
-                    row_step
-                };
-            }
+        let blocks = self.blocks(1)?;
+        let (width, height) = (blocks.stride() / 2, blocks.height());
+        let (samples, decoded_width, decoded_height) = decode(&stream, width, height)?;
+        if (decoded_width, decoded_height) != (width, height) {
+            return Err(format!(
+                "EXR Pro JPEG picture {decoded_width}x{decoded_height} differs from the output's {width}x{height}"
+            ));
         }
-        Ok((raster, stride / 2, rows * lines as usize))
+        let mut raster = Vec::with_capacity(blocks.total);
+        for pair in samples.as_chunks::<6>().0 {
+            let mean = |a: u8, b: u8| (u16::from(a) + u16::from(b)).div_ceil(2) as u8;
+            raster.extend_from_slice(&[
+                pair[0],
+                pair[3],
+                mean(pair[1], pair[4]),
+                mean(pair[2], pair[5]),
+            ]);
+        }
+        blocks.visit(|memory, at| cx.ram_write(memory, &raster[at..at + blocks.width]))?;
+        self.state.decodes += 1;
+        self.state.remaining = [Some(0); 2];
+        for channel in 0..2 {
+            *self.state.dma.entry(channel * CHANNEL + 0x08).or_insert(0) |= 1;
+        }
+        self.options.dma_irq.raise(cx)?;
+        self.options.codec_irq.raise(cx)
+    }
+
+    fn report_size(&mut self, size: usize) {
+        for (offset, shift) in [(0x2c, 16), (0x30, 8), (0x34, 0)] {
+            self.state
+                .codec
+                .insert(offset, (size >> shift) as u32 & 0xff);
+        }
     }
 
     fn encode(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
         if self.codec(0) & 1 == 0 || self.codec(0x0c) != SAMPLING || self.codec(0x10) != SCAN {
             return Err("EXR Pro JPEG configuration is outside the still path's".into());
         }
-        let config = self.dma(1, 0x20);
-        if config >> 31 == 0 || config >> 12 & 3 != 1 || self.dma(1, 0x04) & 1 == 0 {
-            return Err("EXR Pro JPEG output channel is not an armed linear transfer".into());
+        let measure = self.codec(0x6c) & MEASURE != 0;
+        if !measure {
+            self.armed(
+                1,
+                1,
+                "EXR Pro JPEG output channel is not an armed linear transfer",
+            )?;
         }
-        let destination = u64::from(self.dma(1, 0x24) & 0x0fff_fff8);
-        let capacity = (self.dma(1, 0x28) & 0x0fff_fff8) as usize;
+        let (destination, capacity) = self.linear(1);
         let (width, height) = (self.pair(0x24, 0x28), self.pair(0x1c, 0x20));
         let restart = self.pair(0x14, 0x18) as u16;
         let (source, source_width, source_height) = self.source(cx)?;
@@ -248,13 +394,17 @@ impl ExrProJpeg {
         let mut stream = Vec::with_capacity(body.len() + 2);
         stream.extend_from_slice(&[0xff, 0xd8]);
         stream.extend_from_slice(&body);
+        if measure {
+            self.report_size(stream.len());
+            self.state.measures += 1;
+            self.state.remaining[0] = Some(0);
+            *self.state.dma.entry(0x08).or_insert(0) |= 1;
+            self.options.dma_irq.raise(cx)?;
+            return self.options.codec_irq.raise(cx);
+        }
         let written = stream.len().min(capacity);
         cx.ram_write(destination, &stream[..written])?;
-        for (offset, shift) in [(0x2c, 16), (0x30, 8), (0x34, 0)] {
-            self.state
-                .codec
-                .insert(offset, (written >> shift) as u32 & 0xff);
-        }
+        self.report_size(written);
         self.state.encodes += 1;
         if written < stream.len() {
             // Stopped at the output limit: the input consumed is taken in
@@ -368,7 +518,12 @@ impl Device for ExrProJpeg {
             return;
         }
         self.state.pending = None;
-        if let Err(error) = self.encode(cx) {
+        let result = if self.codec(0) & DECODE != 0 {
+            self.decode(cx)
+        } else {
+            self.encode(cx)
+        };
+        if let Err(error) = result {
             if error == OUTPUT_OVERFLOW {
                 cx.fail("EXR Pro JPEG stream exceeds the modeled bound");
             } else {
