@@ -135,6 +135,8 @@ pub struct Client {
     failed: Option<u64>,
     /// The error that fenced this connection, sent as the disconnect reason.
     failure: Option<String>,
+    /// Set once `close` has said goodbye, so dropping does not say it again.
+    closed: bool,
 }
 impl Client {
     pub async fn connect(url: &str, token: &str) -> Result<Self> {
@@ -230,6 +232,7 @@ impl Client {
                             outcomes: BTreeMap::new(),
                             failed: None,
                             failure: None,
+                            closed: false,
                         }
                     }),
                     _ => Err(err("relay rejected protocol handshake")),
@@ -492,21 +495,51 @@ impl Client {
     }
 }
 
-/// Tell the owner why this controller is leaving: "done", or the error that
-/// fenced the connection. Best effort; a lost goodbye shows as a lost connection.
-/// Dropping never blocks: a client can be dropped on an executor thread or
-/// under a lock, and the peer's I/O thread sends the goodbye on its own.
+#[cfg(not(target_arch = "wasm32"))]
+impl Client {
+    /// The goodbye that tells the owner why this controller is leaving:
+    /// "done", or the error that fenced the connection.
+    fn goodbye(&self) -> Option<Vec<u8>> {
+        let reason = match &self.failure {
+            Some(error) => bounded_reason(&format!("ended after error: {error}")),
+            None => "done".to_owned(),
+        };
+        (Message::Goodbye { reason }).encode().ok()
+    }
+}
+
+impl Client {
+    /// End this controller's connection: say goodbye and wait up to a second
+    /// for the goodbye to leave, so the owner releases its claim at once. A
+    /// program that ends a session and may then exit calls this; dropping the
+    /// client says goodbye too, but does not wait for it to leave. A browser
+    /// controller sends no goodbye.
+    pub async fn close(&mut self) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(bytes) = self.goodbye()
+            && let Socket::Peer(peer) = &mut self.socket
+        {
+            peer.finish(bytes).await;
+        }
+    }
+}
+
+/// Best effort; a lost goodbye shows as a lost connection. Dropping never
+/// blocks: a client can be dropped on an executor thread or under a lock, and
+/// the peer's I/O thread sends the goodbye on its own. `close` waits for it.
 #[cfg(not(target_arch = "wasm32"))]
 impl Drop for Client {
     fn drop(&mut self) {
-        if let Socket::Peer(peer) = &mut self.socket {
-            let reason = match &self.failure {
-                Some(error) => bounded_reason(&format!("ended after error: {error}")),
-                None => "done".to_owned(),
-            };
-            if let Ok(bytes) = (Message::Goodbye { reason }).encode() {
-                peer.queue_goodbye(bytes);
-            }
+        if self.closed {
+            return;
+        }
+        let goodbye = self.goodbye();
+        if let (Socket::Peer(peer), Some(bytes)) = (&mut self.socket, goodbye) {
+            peer.queue_goodbye(bytes);
         }
     }
 }

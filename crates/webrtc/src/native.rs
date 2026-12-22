@@ -226,18 +226,24 @@ impl PeerSocket {
         self.send.close();
         queued
     }
-    /// Queue a final message, close, and block up to a second for it to be
-    /// sent: for a program about to exit, which would otherwise end the I/O
-    /// thread first. Never call it on an async executor's thread.
-    pub fn goodbye(&mut self, bytes: Vec<u8>) {
+    /// Queue a final message, close, and wait up to a second for the I/O
+    /// thread to send it and exit: for a session that ends before its program
+    /// does, which could otherwise exit first.
+    pub async fn finish(&mut self, bytes: Vec<u8>) {
         if self.queue_goodbye(bytes) {
-            futures_lite::future::block_on(futures_lite::future::or(
+            futures_lite::future::or(
                 async {
                     let _ = self.finished.recv().await;
                 },
                 futures_timer::Delay::new(Duration::from_secs(1)),
-            ));
+            )
+            .await;
         }
+    }
+    /// `finish`, blocking: for a synchronous program about to exit. Never call
+    /// it on an async executor's thread.
+    pub fn goodbye(&mut self, bytes: Vec<u8>) {
+        futures_lite::future::block_on(self.finish(bytes));
     }
     pub async fn send(&mut self, bytes: Vec<u8>) -> Result<()> {
         if self.send.send(bytes).await.is_ok() {
@@ -1028,6 +1034,26 @@ mod goodbye_tests {
             assert!(started.elapsed() < Duration::from_millis(200));
             // The I/O thread still sends it after the caller has moved on.
             assert_eq!(goodbyes.recv().await.unwrap(), b"done");
+        });
+    }
+
+    #[test]
+    fn finishing_waits_for_the_io_thread_to_send_and_exit() {
+        futures_lite::future::block_on(async {
+            let flushed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let done = flushed.clone();
+            let mut peer = PeerSocket::start("fujimod-webrtc-test", move |channels| async move {
+                let _ = channels.ready.send(Ok(())).await;
+                while channels.outbound.recv().await.is_ok() {}
+                // The acknowledgement arrives a moment after the queue closes.
+                futures_timer::Delay::new(Duration::from_millis(200)).await;
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            })
+            .await
+            .unwrap();
+            peer.finish(b"done".to_vec()).await;
+            assert!(flushed.load(std::sync::atomic::Ordering::SeqCst));
         });
     }
 }
