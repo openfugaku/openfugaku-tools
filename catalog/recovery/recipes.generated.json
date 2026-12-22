@@ -2708,6 +2708,205 @@
     "missing": []
   },
   {
+    "firmware_id": "gfx100s-213",
+    "source_size": 50197040,
+    "source_sha256": "ea997915ac5accc79699392b47909bb29506f66ec8d571e5804dd1fb0408fd12",
+    "update_filename": "GXUP0004.DAT",
+    "generation": "xp4",
+    "plan": {
+      "size": 73842688,
+      "entry": 0,
+      "regions": [
+        {
+          "name": "loader+sync",
+          "address": 0,
+          "source": {
+            "dat_offset": 131700,
+            "size": 262144,
+            "compression": "raw",
+            "decoded_size": 262144,
+            "sha256": "e067903cb047a9e8d1e9d3b88518cefdcf655e5ed4d7b810c58eb4696d9befa8"
+          }
+        },
+        {
+          "name": "section table",
+          "address": 14811136,
+          "source": {
+            "dat_offset": 1311348,
+            "size": 1024,
+            "compression": "raw",
+            "decoded_size": 1024,
+            "sha256": "4afe9459c5ce3172338304efe12b6a76bb0a229fa695fb88e62bd217d0e741fa"
+          }
+        },
+        {
+          "name": "kernel0",
+          "address": 262144,
+          "source": {
+            "dat_offset": 393844,
+            "size": 112224,
+            "compression": "raw",
+            "decoded_size": 112224,
+            "sha256": "584d41523762a1565f49b8852543dc81ec49dbbedc9078f3d3ce1e447fe36219"
+          }
+        },
+        {
+          "name": "resources1",
+          "address": 1966080,
+          "source": {
+            "dat_offset": 26215028,
+            "size": 3538944,
+            "compression": "method4",
+            "decoded_size": 6797480,
+            "sha256": "8ed6e7215a101961e2fd87401a8fafcf6f6f86a1db63fa589adf695ee710044d"
+          }
+        },
+        {
+          "name": "resources2",
+          "address": 9306112,
+          "source": {
+            "dat_offset": 31195764,
+            "size": 671421,
+            "compression": "raw",
+            "decoded_size": 671421,
+            "sha256": "748de5756e3114a56ce6baeb86fd321e3ff2a036dd882a654d53c96534f8f844"
+          }
+        },
+        {
+          "name": "module3",
+          "address": 14812160,
+          "source": {
+            "dat_offset": 1442420,
+            "size": 149888,
+            "compression": "raw",
+            "decoded_size": 149888,
+            "sha256": "87b32511a0da3024888e6bbc37116f22aaa3b530e36de5c13aadc95081a992ec"
+          }
+        },
+        {
+          "name": "module4",
+          "address": 15860736,
+          "source": {
+            "dat_offset": 1966708,
+            "size": 149888,
+            "compression": "raw",
+            "decoded_size": 149888,
+            "sha256": "c57f7c9656700f67b1f2813ece4222babefd0afb3be20e01efe29b22c075b6e3"
+          }
+        },
+        {
+          "name": "section5",
+          "address": 16912384,
+          "source": {
+            "dat_offset": 2490996,
+            "size": 3932160,
+            "compression": "method4",
+            "decoded_size": 8389100,
+            "sha256": "eb5372dfda41009b969ccf148f031b3976230a6a9d249d0ea3d0588e6feab157"
+          }
+        },
+        {
+          "name": "section6",
+          "address": 32669696,
+          "source": {
+            "dat_offset": 6423156,
+            "size": 5505024,
+            "compression": "method4",
+            "decoded_size": 10248192,
+            "sha256": "cf6c76fde4415ba452b7f5ad350f0b8f30ac39e888b5889e1289bd9d4078b9f2"
+          }
+        },
+        {
+          "name": "overlays",
+          "address": 62861312,
+          "source": {
+            "dat_offset": 11928180,
+            "size": 4980736,
+            "compression": "method4",
+            "decoded_size": 10981376,
+            "sha256": "45a0aad4051571b8b7b7790470bddd6ab7489e45b258dc7ab0f122620c82f217"
+          }
+        }
+      ],
+      "bss": [
+        {
+          "name": "kernel0",
+          "address": 374368,
+          "size": 171712
+        },
+        {
+          "name": "module3",
+          "address": 14962048,
+          "size": 231552
+        },
+        {
+          "name": "module4",
+          "address": 16010624,
+          "size": 231552
+        },
+        {
+          "name": "section5",
+          "address": 25305088,
+          "size": 7364608
+        },
+        {
+          "name": "section6",
+          "address": 42917888,
+          "size": 19943424
+        }
+      ],
+      "edits": [
+        {
+          "address": 46040,
+          "old": 1,
+          "new": 0,
+          "what": "select stock XP4 RAM-preloaded loader branch"
+        },
+        {
+          "address": 14811144,
+          "old": 0,
+          "new": 1,
+          "what": "XP4 section table preloaded flag"
+        }
+      ]
+    },
+    "packaging": null,
+    "exr": null,
+    "setup": {
+      "dat_offset": 628,
+      "active_size": 29696,
+      "active_sha256": "d3c5b65e03f9c77c91e0fb96886e15588180419b80a1459de909da940ea5dc87",
+      "slot_size": 131072,
+      "flash_aperture": 4026531840,
+      "code_offset": 2048,
+      "code_size": 6816,
+      "code_sha256": "1a1ecd48f2d813ff530a524d7a1e019a5127afcdef341c9af06afbb2dff0c62a",
+      "continuation_offset": 29536,
+      "continuation_address": 4026561376,
+      "linked_sram_base": 4293984256
+    },
+    "xp5": null,
+    "cold_start": {
+      "mode_flag": 46040,
+      "mode_test": 1540
+    },
+    "file_api": {
+      "mount": 4293927888,
+      "open": 4293928064,
+      "read": 4293928420,
+      "close": 4293928920,
+      "load_address": 4293984256,
+      "workspace": 4294105088
+    },
+    "sd_boot_combination": null,
+    "firmware_update": null,
+    "updater": null,
+    "missing": [
+      "version-independent stock updater acceptance",
+      "XP4 preloaded firmware readers: No unique XP4 indexed firmware-read boundary"
+    ]
+  },
+  {
     "firmware_id": "gfx50r-311",
     "source_size": 53544208,
     "source_sha256": "fdee77287b64f789da8e1b552caa3ccb45f8f2409adafc9e05811932d0871296",
