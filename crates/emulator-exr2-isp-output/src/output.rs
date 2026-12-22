@@ -8,7 +8,7 @@ use fujimod_emulator_devices::exr2::irq_routes::IrqRoutes;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_image_processing::analysis::nearest_pairs;
 use fujimod_emulator_imaging::analysis::ImageLayout;
-use fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputHandle;
+use fujimod_emulator_imaging::exr2_isp::memory_outputs::{MemoryOutputHandle, one_shot_delay};
 use fujimod_emulator_imaging::exr2_isp::options::output::{GeometryPolicy, Options};
 use fujimod_emulator_imaging::exr2_isp::output_channels::{FrameTransfer, OutputChannels, Source};
 use fujimod_emulator_imaging::exr2_isp::{
@@ -258,21 +258,6 @@ impl OutputChannel {
         let Ok(route) = self.wiring.routes.latch(self.wiring.irq) else {
             return Ok(());
         };
-        // A one-shot readout carries the frame whose exposure stock is waiting
-        // for, so it cannot complete before the sensor has read that frame's
-        // input window. On the X-E2S the 151.5 ms still frame outlasts the
-        // bank's own latency, and stock tells a single still from a burst by
-        // whether the RAW completes before the image this readout feeds
-        // (cards 62 and 63: RAW completion 0x3f09 at 292.3 ms, the readout's
-        // consumer 0x3f53 at 300.9 and 301.9 ms).
-        let window_end = match &self.wiring.memory_outputs {
-            Some(wire) if self.single_frame => {
-                wire.lock()
-                    .map_err(|_| "RAW readback outputs poisoned")?
-                    .sensor_window_end
-            }
-            _ => None,
-        };
         let bounds = dma::span(self.registers[0xc0 / 4] as u64, layout.bytes()?)?;
         let (lo, hi) = (bounds.start, bounds.end);
         let mut channels = self.wiring.channels.0.lock().unwrap();
@@ -307,14 +292,11 @@ impl OutputChannel {
         } else {
             &self.options.clock
         };
-        transfer.prepare_deferred(
-            edge.tick,
-            clock
-                .delay(layout.bytes()?)?
-                .max(window_end.map_or(0, |end| end.saturating_sub(edge.tick))),
-            raster,
-            layout.stride,
-        )?;
+        let mut delay = clock.delay(layout.bytes()?)?;
+        if self.single_frame {
+            delay = one_shot_delay(&self.wiring.memory_outputs, edge.tick, delay)?;
+        }
+        transfer.prepare_deferred(edge.tick, delay, raster, layout.stride)?;
         let result = match &frames.pixels {
             fujimod_emulator_imaging::scene::frames::Pixels::Sensor(image) => (|| {
                 let frozen = fujimod_emulator_image_formation::radiometric::Image::of(image)?
