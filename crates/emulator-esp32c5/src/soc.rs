@@ -31,14 +31,56 @@ const CACHE: u32 = 0x600c_8000;
 
 /// Interrupt groups as (raw register, masked status, enable, clear, source).
 const GROUPS: &[(u32, u32, u32, u32, usize)] = &[
-    (UART[0] + 0x04, UART[0] + 0x08, UART[0] + 0x0c, UART[0] + 0x10, 47),
-    (UART[1] + 0x04, UART[1] + 0x08, UART[1] + 0x0c, UART[1] + 0x10, 48),
-    (TIMG[0] + 0x74, TIMG[0] + 0x78, TIMG[0] + 0x70, TIMG[0] + 0x7c, TG_SOURCE),
-    (TIMG[1] + 0x74, TIMG[1] + 0x78, TIMG[1] + 0x70, TIMG[1] + 0x7c, TG_SOURCE + 2),
-    (SYSTIMER + 0x68, SYSTIMER + 0x70, SYSTIMER + 0x64, SYSTIMER + 0x6c, SYSTIMER_SOURCE),
+    (
+        UART[0] + 0x04,
+        UART[0] + 0x08,
+        UART[0] + 0x0c,
+        UART[0] + 0x10,
+        47,
+    ),
+    (
+        UART[1] + 0x04,
+        UART[1] + 0x08,
+        UART[1] + 0x0c,
+        UART[1] + 0x10,
+        48,
+    ),
+    (
+        TIMG[0] + 0x74,
+        TIMG[0] + 0x78,
+        TIMG[0] + 0x70,
+        TIMG[0] + 0x7c,
+        TG_SOURCE,
+    ),
+    (
+        TIMG[1] + 0x74,
+        TIMG[1] + 0x78,
+        TIMG[1] + 0x70,
+        TIMG[1] + 0x7c,
+        TG_SOURCE + 2,
+    ),
+    (
+        SYSTIMER + 0x68,
+        SYSTIMER + 0x70,
+        SYSTIMER + 0x64,
+        SYSTIMER + 0x6c,
+        SYSTIMER_SOURCE,
+    ),
     (USB + 0x08, USB + 0x0c, USB + 0x10, USB + 0x14, 54),
-    (LP_TIMER + 0x28, LP_TIMER + 0x2c, LP_TIMER + 0x30, LP_TIMER + 0x34, 15),
-    (LP_WDT + 0x24, LP_WDT + 0x28, LP_WDT + 0x2c, LP_WDT + 0x30, 18),
+    (
+        LP_TIMER + 0x28,
+        LP_TIMER + 0x2c,
+        LP_TIMER + 0x30,
+        LP_TIMER + 0x34,
+        15,
+    ),
+    (
+        LP_WDT + 0x24,
+        LP_WDT + 0x28,
+        LP_WDT + 0x2c,
+        LP_WDT + 0x30,
+        18,
+    ),
     (SPI1 + 0xc8, SPI1 + 0xcc, SPI1 + 0xc0, SPI1 + 0xc4, 44),
     (DMA, DMA + 0x04, DMA + 0x08, DMA + 0x0c, 71),
     (DMA + 0x10, DMA + 0x14, DMA + 0x18, DMA + 0x1c, 72),
@@ -170,10 +212,19 @@ impl Soc {
         // Strapping: boot from SPI flash (GPIO27, GPIO28 high).
         regs.set(0x6009_1000, 0x1c);
         regs.set(MMU_CONTENT, 0);
+        // PCR_CLK_XTAL_FREQ reports the board's crystal.
+        regs.set(
+            PCR + 0x110,
+            regs.get(PCR + 0x110) & !(0x7f << 24) | (MHZ_XTAL as u32) << 24,
+        );
         let mut soc = Self {
             regs,
             interrupts: Interrupts::default(),
-            clock: Clock { retired: 0, ns: 0, mhz: MHZ_XTAL },
+            clock: Clock {
+                retired: 0,
+                ns: 0,
+                mhz: MHZ_XTAL,
+            },
             spi2: Spi2::default(),
             flash,
             modem: Modem::default(),
@@ -184,7 +235,13 @@ impl Soc {
             usb: Vec::new(),
             usb_fifo: Vec::new(),
             next_sof: SOF_NS,
-            units: [Counter { running: true, ..Counter::default() }, Counter::default()],
+            units: [
+                Counter {
+                    running: true,
+                    ..Counter::default()
+                },
+                Counter::default(),
+            ],
             targets: [None; 3],
             timers: [Counter::default(); 2],
             watchdogs: [Watchdog::default(); 2],
@@ -194,8 +251,8 @@ impl Soc {
             deadline: u64::MAX,
         };
         // Both groups come out of reset calibrating continuously.
-        for group in 0..2 {
-            let config = soc.regs.get(TIMG[group] + 0x68);
+        for (group, base) in TIMG.into_iter().enumerate() {
+            let config = soc.regs.get(base + 0x68);
             soc.calibrate(group, config);
         }
         soc
@@ -226,16 +283,21 @@ impl Soc {
                 for unit in 0..2 {
                     let running = conf & 1 << (30 - unit) != 0;
                     if running != self.units[unit].running {
-                        self.units[unit] =
-                            Counter { value: self.unit(unit, now), since: now, running };
+                        self.units[unit] = Counter {
+                            value: self.unit(unit, now),
+                            since: now,
+                            running,
+                        };
                     }
                 }
             }
             0x04 | 0x08 => {
                 let unit = (offset as usize - 4) / 4;
                 let value = self.unit(unit, now);
-                self.regs.set(SYSTIMER + 0x40 + 8 * unit as u32, (value >> 32) as u32);
-                self.regs.set(SYSTIMER + 0x44 + 8 * unit as u32, value as u32);
+                self.regs
+                    .set(SYSTIMER + 0x40 + 8 * unit as u32, (value >> 32) as u32);
+                self.regs
+                    .set(SYSTIMER + 0x44 + 8 * unit as u32, value as u32);
                 self.regs.bits(SYSTIMER + offset, 1 << 29, true);
             }
             0x5c | 0x60 => {
@@ -243,7 +305,11 @@ impl Soc {
                 let load = SYSTIMER + 0x0c + 8 * unit as u32;
                 let value =
                     u64::from(self.regs.get(load)) << 32 | u64::from(self.regs.get(load + 4));
-                self.units[unit] = Counter { value, since: now, ..self.units[unit] };
+                self.units[unit] = Counter {
+                    value,
+                    since: now,
+                    ..self.units[unit]
+                };
             }
             0x50 | 0x54 | 0x58 => self.arm_target((offset as usize - 0x50) / 4, now),
             _ => {}
@@ -253,7 +319,10 @@ impl Soc {
     fn target_conf(&self, target: usize) -> (usize, Option<u64>) {
         let conf = self.regs.get(SYSTIMER + 0x34 + 4 * target as u32);
         let period = u64::from(conf & 0x3ff_ffff);
-        ((conf >> 31) as usize, (conf & 1 << 30 != 0).then_some(period))
+        (
+            (conf >> 31) as usize,
+            (conf & 1 << 30 != 0).then_some(period),
+        )
     }
 
     fn arm_target(&mut self, target: usize, now: u64) {
@@ -280,7 +349,10 @@ impl Soc {
 
     fn timer_rate(&self, group: usize) -> (u64, u64) {
         let divider = u64::from(self.regs.get(TIMG[group]) >> 13 & 0xffff);
-        (MHZ_XTAL, 1000 * if divider == 0 { 0x1_0000 } else { divider })
+        (
+            MHZ_XTAL,
+            1000 * if divider == 0 { 0x1_0000 } else { divider },
+        )
     }
 
     fn timg_write(&mut self, group: usize, offset: u32, now: u64) -> Result<(), String> {
@@ -293,7 +365,11 @@ impl Soc {
                 }
                 let (num, den) = self.timer_rate(group);
                 let value = self.timers[group].at(now, num, den);
-                self.timers[group] = Counter { value, since: now, running: config >> 31 != 0 };
+                self.timers[group] = Counter {
+                    value,
+                    since: now,
+                    running: config >> 31 != 0,
+                };
             }
             0x0c => {
                 let (num, den) = self.timer_rate(group);
@@ -305,7 +381,11 @@ impl Soc {
             0x20 => {
                 let value = u64::from(self.regs.get(base + 0x1c)) << 32
                     | u64::from(self.regs.get(base + 0x18));
-                self.timers[group] = Counter { value, since: now, ..self.timers[group] };
+                self.timers[group] = Counter {
+                    value,
+                    since: now,
+                    ..self.timers[group]
+                };
             }
             0x48 => {
                 let enabled = self.regs.get(base + 0x48) >> 31 != 0;
@@ -372,7 +452,10 @@ impl Soc {
     /// Run every device event due at `now`, then find the next one.
     pub fn advance(&mut self, now: u64, lines: &mut Lines) -> Result<(), String> {
         for target in 0..3 {
-            if self.systimer_deadline(target, now).is_some_and(|at| at <= now) {
+            if self
+                .systimer_deadline(target, now)
+                .is_some_and(|at| at <= now)
+            {
                 self.regs.bits(SYSTIMER + 0x68, 1 << target, true);
                 let (_, period) = self.target_conf(target);
                 self.targets[target] = match (period, self.targets[target]) {
@@ -405,7 +488,11 @@ impl Soc {
             self.regs.bits(USB + 0x08, 1 << 1, true);
             self.next_sof = now - now % SOF_NS + SOF_NS;
         }
-        let space = Space { sram: &self.sram, flash: self.flash.as_ref(), mmu: &self.mmu };
+        let space = Space {
+            sram: &self.sram,
+            flash: self.flash.as_ref(),
+            mmu: &self.mmu,
+        };
         self.modem.advance(now, &mut self.regs, &space)?;
         self.schedule(now);
         self.present(lines)
@@ -438,7 +525,8 @@ impl Soc {
                 }
                 SYSTIMER_SOURCE => {
                     for target in 0..3 {
-                        self.interrupts.drive(source + target, status & 1 << target != 0);
+                        self.interrupts
+                            .drive(source + target, status & 1 << target != 0);
                     }
                 }
                 _ => self.interrupts.drive(source, status != 0),
@@ -478,9 +566,7 @@ impl Soc {
                 Ok(self.regs.get(a))
             }
             a if a == USB + 0x24 => Ok((now / SOF_NS) as u32 & 0x7ff),
-            MMU_CONTENT => {
-                Ok(self.mmu[self.regs.get(MMU_INDEX) as usize % MMU_ENTRIES])
-            }
+            MMU_CONTENT => Ok(self.mmu[self.regs.get(MMU_INDEX) as usize % MMU_ENTRIES]),
             a if a == LPPERI + 0x08 || a == LPPERI + 0x28 => Ok(self.random()),
             // Cache operations complete at once: the emulated CPU is coherent.
             a if a == CACHE + 0x94 => Ok(self.regs.get(a) | 1 << 4),
@@ -547,7 +633,8 @@ impl Soc {
                 for word in 0..2 {
                     let old = self.regs.get(LP_TIMER + 0x14 + 4 * word);
                     self.regs.set(LP_TIMER + 0x1c + 4 * word, old);
-                    self.regs.set(LP_TIMER + 0x14 + 4 * word, (ticks >> (32 * word)) as u32);
+                    self.regs
+                        .set(LP_TIMER + 0x14 + 4 * word, (ticks >> (32 * word)) as u32);
                 }
             }
             a if a == LP_AON + 0x34 && value >> 31 != 0 => {
@@ -565,13 +652,19 @@ impl Soc {
                 self.clock.mhz = mhz.max(1);
                 lines.yield_now();
             }
-            _ if (DMA..DMA + 0x1000).contains(&address) || (0x6008_8000..0x6008_c000).contains(&address) => {
-                let space =
-                    Space { sram: &self.sram, flash: self.flash.as_ref(), mmu: &self.mmu };
+            _ if (DMA..DMA + 0x1000).contains(&address)
+                || (0x6008_8000..0x6008_c000).contains(&address) =>
+            {
+                let space = Space {
+                    sram: &self.sram,
+                    flash: self.flash.as_ref(),
+                    mmu: &self.mmu,
+                };
                 if page == DMA {
                     self.dma.written(address, value, &mut self.regs, &space)?;
                 } else {
-                    self.crypto.written(address, value, &mut self.regs, &mut self.dma, &space)?;
+                    self.crypto
+                        .written(address, value, &mut self.regs, &mut self.dma, &space)?;
                 }
             }
             _ if page == SYSTIMER => self.systimer_write(address - SYSTIMER, now),
@@ -619,7 +712,13 @@ impl Bus for Soc {
         extract(value, address, size).map(u64::from)
     }
 
-    fn write(&mut self, address: u32, size: u32, value: u64, lines: &mut Lines) -> Result<(), String> {
+    fn write(
+        &mut self,
+        address: u32,
+        size: u32,
+        value: u64,
+        lines: &mut Lines,
+    ) -> Result<(), String> {
         if Interrupts::claims(address) {
             return self.interrupts.write(address, size, value, lines);
         }
@@ -630,7 +729,11 @@ impl Bus for Soc {
         let word = address & !3;
         let value = merge(self.regs.get(word), address, size, value as u32)?;
         if Modem::claims(address) {
-            let space = Space { sram: &self.sram, flash: self.flash.as_ref(), mmu: &self.mmu };
+            let space = Space {
+                sram: &self.sram,
+                flash: self.flash.as_ref(),
+                mmu: &self.mmu,
+            };
             self.modem.write(word, value, now, &mut self.regs, &space)?;
         } else {
             self.register_write(word, value, now, lines)?;

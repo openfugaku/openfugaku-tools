@@ -49,11 +49,15 @@ const TSF_VALUE: u32 = 0x600a_d820;
 /// The receive control header ahead of every frame.
 const HEADER: usize = 64;
 const FCS: usize = 4;
+/// Ahead of a frame to transmit.
+const TX_HEADER: usize = 8;
 const OWNER: u32 = 1 << 31;
 const EOF: u32 = 1 << 30;
 /// 802.11 timing in the 5 GHz band.
 const SIFS_NS: u64 = 16_000;
 const SLOT_NS: u64 = 9_000;
+/// From the end of a frame to the end of its acknowledgment at 6 Mbit/s.
+pub const ACK_NS: u64 = SIFS_NS + 44_000;
 
 /// Legacy OFDM rates in Mbit/s by L-SIG code minus 8.
 const OFDM: [u32; 8] = [48, 24, 12, 6, 54, 36, 18, 9];
@@ -77,9 +81,7 @@ impl Rate {
                 55 => 2,
                 _ => 3,
             },
-            Self::Ofdm(rate) => {
-                8 + OFDM.iter().position(|&known| known == rate).unwrap_or(3) as u8
-            }
+            Self::Ofdm(rate) => 8 + OFDM.iter().position(|&known| known == rate).unwrap_or(3) as u8,
             Self::Ht(mcs) => mcs as u8,
         }
     }
@@ -93,9 +95,10 @@ impl Rate {
         match self {
             Self::Dsss(rate) => 192_000 + bits * 10_000 / u64::from(rate),
             Self::Ofdm(rate) => symbols(20_000, 4 * u64::from(rate)),
-            Self::Ht(mcs) => {
-                symbols(36_000, [26, 52, 78, 104, 156, 208, 234, 260][mcs as usize & 7])
-            }
+            Self::Ht(mcs) => symbols(
+                36_000,
+                [26, 52, 78, 104, 156, 208, 234, 260][mcs as usize & 7],
+            ),
         }
     }
 }
@@ -140,8 +143,18 @@ pub struct Wifi {
 impl Wifi {
     /// Put a frame from another station on the air.
     pub fn receive(&mut self, frame: Frame) {
-        let at = self.incoming.partition_point(|queued| queued.end <= frame.end);
+        let group = frame.bytes.get(4).is_none_or(|byte| byte & 1 != 0);
+        let done = frame.end + if group { 0 } else { ACK_NS };
+        self.busy_until = self.busy_until.max(done);
+        let at = self
+            .incoming
+            .partition_point(|queued| queued.end <= frame.end);
         self.incoming.insert(at, frame);
+    }
+
+    /// When the air is next idle, for a station that listens before it talks.
+    pub fn busy_until(&self) -> u64 {
+        self.busy_until
     }
 
     pub fn read(&self, address: u32, now: u64, regs: &Registers) -> Option<u32> {
@@ -181,23 +194,23 @@ impl Wifi {
             }
             TSF_CONTROL => {
                 let micros = now / 1000;
-                for interface in 0..2 {
+                for (interface, offset) in self.tsf_offset.iter_mut().enumerate() {
                     if value & 1 << interface != 0 {
-                        let tsf = micros.wrapping_add(self.tsf_offset[interface]);
+                        let tsf = micros.wrapping_add(*offset);
                         regs.set(TSF_VALUE, tsf as u32);
                         regs.set(TSF_VALUE + 4, (tsf >> 32) as u32);
                     }
                     if value & 0x20 << interface != 0 {
-                        let load = u64::from(regs.get(TSF_LOAD))
-                            | u64::from(regs.get(TSF_LOAD + 4)) << 32;
-                        self.tsf_offset[interface] = load.wrapping_sub(micros);
+                        let load =
+                            u64::from(regs.get(TSF_LOAD)) | u64::from(regs.get(TSF_LOAD + 4)) << 32;
+                        *offset = load.wrapping_sub(micros);
                     }
                 }
                 regs.bits(TSF_CONTROL, 0xe0, false);
             }
             _ => {
                 let below = TX_START.wrapping_sub(address);
-                if below < 16 * QUEUES && below % 16 == 0 && value >> 30 == 3 {
+                if below < 16 * QUEUES && below.is_multiple_of(16) && value >> 30 == 3 {
                     self.transmit(below / 16, now, mhz, regs, space)?;
                 }
             }
@@ -217,8 +230,7 @@ impl Wifi {
             return Ok(());
         }
         // mac_tx_set_plcp0: the first descriptor, as an offset into HP SRAM.
-        let mut descriptor =
-            crate::machine::SRAM | regs.get(TX_START - 16 * queue) & 0xf_ffff;
+        let mut descriptor = crate::machine::SRAM | regs.get(TX_START - 16 * queue) & 0xf_ffff;
         let mut bytes = Vec::new();
         while descriptor != 0 {
             let word = space.word(descriptor)?;
@@ -234,17 +246,29 @@ impl Wifi {
         let plcp = regs.get(TX_PLCP1 - 120 * queue);
         let code = plcp >> 12 & 0x1f;
         let rate = match plcp >> 25 & 3 {
-            0 if code >= 8 => Rate::Ofdm(OFDM[code as usize - 8 & 7]),
+            0 if code >= 8 => Rate::Ofdm(OFDM[(code as usize - 8) & 7]),
             0 => Rate::Dsss([10, 20, 55, 110][code as usize & 3]),
             1 => Rate::Ht(code & 7),
-            _ => return Err(format!("Wi-Fi transmit format in PLCP1 {plcp:#x} is not modeled")),
+            _ => {
+                return Err(format!(
+                    "Wi-Fi transmit format in PLCP1 {plcp:#x} is not modeled"
+                ));
+            }
         };
         if plcp >> 25 & 3 == 0 {
             let length = (plcp & 0xfff) as usize;
-            if length < FCS || length - FCS > bytes.len() {
-                return Err(format!("Wi-Fi frame of {length} bytes in {} of memory", bytes.len()));
+            // The buffer opens with eight bytes for the MAC: the same length first.
+            let stated = bytes
+                .get(..2)
+                .map(|half| usize::from(half[0]) | usize::from(half[1]) << 8);
+            if stated != Some(length) || length < FCS || TX_HEADER + length - FCS > bytes.len() {
+                return Err(format!(
+                    "Wi-Fi frame of {length} bytes, {stated:?} in its header, {} in memory",
+                    bytes.len()
+                ));
             }
-            bytes.truncate(length - FCS);
+            bytes.truncate(TX_HEADER + length - FCS);
+            bytes.drain(..TX_HEADER);
         }
         if bytes.len() < 10 {
             return Err(format!("Wi-Fi transmit of a {} byte frame", bytes.len()));
@@ -255,9 +279,15 @@ impl Wifi {
         let start = now.max(self.busy_until) + SIFS_NS + SLOT_NS * slots;
         let end = start + rate.airtime_ns(bytes.len() + FCS);
         let group = bytes[4] & 1 != 0;
-        let done = if group { end } else { end + SIFS_NS + Rate::Ofdm(6).airtime_ns(14) };
+        let done = if group { end } else { end + ACK_NS };
         self.busy_until = done;
-        let frame = Frame { end, mhz, rate, rssi: 0, bytes };
+        let frame = Frame {
+            end,
+            mhz,
+            rate,
+            rssi: 0,
+            bytes,
+        };
         self.pending.insert(queue, Pending { queue, frame, done });
         Ok(())
     }
@@ -275,10 +305,16 @@ impl Wifi {
         regs: &mut Registers,
         space: &Space<'_>,
     ) -> Result<(), String> {
-        let done: Vec<u32> =
-            self.pending.values().filter(|p| p.done <= now).map(|p| p.queue).collect();
+        let done: Vec<u32> = self
+            .pending
+            .values()
+            .filter(|p| p.done <= now)
+            .map(|p| p.queue)
+            .collect();
         for queue in done {
-            let Some(Pending { frame, .. }) = self.pending.remove(&queue) else { continue };
+            let Some(Pending { frame, .. }) = self.pending.remove(&queue) else {
+                continue;
+            };
             let mut to = [0; 6];
             to.copy_from_slice(&frame.bytes[4..10]);
             let answered = to[0] & 1 != 0 || self.stations.contains(&to);
@@ -290,7 +326,9 @@ impl Wifi {
             self.sent.push_back(frame);
         }
         while self.incoming.front().is_some_and(|frame| frame.end <= now) {
-            let Some(frame) = self.incoming.pop_front() else { break };
+            let Some(frame) = self.incoming.pop_front() else {
+                break;
+            };
             if frame.mhz == mhz && regs.get(RX_CONTROL) >> 31 != 0 {
                 self.deliver(&frame, regs, space)?;
             }
@@ -378,7 +416,11 @@ impl Wifi {
         let mut rest = &data[..];
         let mut descriptor = self.next;
         while !rest.is_empty() {
-            let word = if descriptor == 0 { 0 } else { space.word(descriptor)? };
+            let word = if descriptor == 0 {
+                0
+            } else {
+                space.word(descriptor)?
+            };
             if word & OWNER == 0 {
                 self.overruns += 1;
                 return Ok(());
@@ -417,6 +459,8 @@ pub fn channel(mhz: u32) -> u8 {
 /// The IEEE 802 CRC-32 that ends every frame.
 fn fcs(bytes: &[u8]) -> u32 {
     !bytes.iter().fold(u32::MAX, |crc, &byte| {
-        (0..8).fold(crc ^ u32::from(byte), |crc, _| crc >> 1 ^ if crc & 1 != 0 { 0xedb8_8320 } else { 0 })
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+            crc >> 1 ^ if crc & 1 != 0 { 0xedb8_8320 } else { 0 }
+        })
     })
 }

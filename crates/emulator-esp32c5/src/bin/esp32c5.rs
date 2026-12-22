@@ -28,7 +28,8 @@ fn main() -> Result<(), String> {
             "--read" => {
                 let text = value()?;
                 let (address, words) = text.split_once(':').ok_or("--read HEX_ADDRESS:WORDS")?;
-                let address = u32::from_str_radix(address, 16).map_err(|error| error.to_string())?;
+                let address =
+                    u32::from_str_radix(address, 16).map_err(|error| error.to_string())?;
                 peeks.push((address, number(words.into())? as u32));
             }
             "--trace" => trace = true,
@@ -42,8 +43,15 @@ fn main() -> Result<(), String> {
     };
     let (rom, flash) = (load(rom, "rom")?, load(flash, "flash")?);
     let mut machine = Machine::boot(
-        &Image { rom: &rom, flash: &flash, psram: (psram as usize) << 20 },
-        Identity { mac: [0x60, 0x55, 0xf9, 0xc5, 0x00, 0x01], seed: 1 },
+        &Image {
+            rom: &rom,
+            flash: &flash,
+            psram: (psram as usize) << 20,
+        },
+        Identity {
+            mac: [0x60, 0x55, 0xf9, 0xc5, 0x00, 0x01],
+            seed: 1,
+        },
     )?;
     if discover {
         machine.soc().regs.discovered = Some(Default::default());
@@ -62,11 +70,19 @@ fn main() -> Result<(), String> {
                 }
                 shown[index] += line.len();
                 let tag = ["uart", "usb "][index];
-                println!("{step:6} ms {tag} | {}", String::from_utf8_lossy(line).trim_end());
+                println!(
+                    "{step:6} ms {tag} | {}",
+                    String::from_utf8_lossy(line).trim_end()
+                );
             }
         }
         for frame in machine.soc().modem.wifi.sent.drain(..) {
-            let hex: String = frame.bytes.iter().take(48).map(|byte| format!("{byte:02x}")).collect();
+            let hex: String = frame
+                .bytes
+                .iter()
+                .take(48)
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
             println!(
                 "{:6} ms air  | {} MHz {:?} {} bytes {hex}",
                 frame.end / 1_000_000,
@@ -103,7 +119,14 @@ fn main() -> Result<(), String> {
     }
     let cpu = machine.cpu();
     if trace {
-        for (name, index) in [("ra", 1), ("sp", 2), ("a0", 10), ("a1", 11), ("a2", 12), ("a5", 15)] {
+        for (name, index) in [
+            ("ra", 1),
+            ("sp", 2),
+            ("a0", 10),
+            ("a1", 11),
+            ("a2", 12),
+            ("a5", 15),
+        ] {
             println!("{name} {:#010x}", cpu.x(index)?);
         }
         for (address, (reads, writes)) in machine.soc().regs.discovered.iter().flatten() {

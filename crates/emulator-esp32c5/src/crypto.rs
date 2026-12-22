@@ -24,11 +24,13 @@ pub struct Crypto {
 }
 
 fn load(regs: &Registers, address: u32, bytes: usize) -> Vec<u8> {
-    (0..bytes as u32 / 4).flat_map(|word| regs.get(address + 4 * word).to_le_bytes()).collect()
+    (0..bytes as u32 / 4)
+        .flat_map(|word| regs.get(address + 4 * word).to_le_bytes())
+        .collect()
 }
 
 fn store(regs: &mut Registers, address: u32, bytes: &[u8]) {
-    for (index, word) in bytes.chunks_exact(4).enumerate() {
+    for (index, word) in bytes.as_chunks::<4>().0.iter().enumerate() {
         let word = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
         regs.set(address + 4 * index as u32, word);
     }
@@ -63,7 +65,10 @@ impl Crypto {
             (SOURCES[0], self.aes_done && regs.get(AES + 0xb0) & 1 != 0),
             (SOURCES[1], self.sha_done && regs.get(SHA + 0x28) & 1 != 0),
             (SOURCES[2], self.rsa_done && regs.get(RSA + 0x82c) & 1 != 0),
-            (SOURCES[3], regs.get(ECC + 0x0c) & regs.get(ECC + 0x14) & 1 != 0),
+            (
+                SOURCES[3],
+                regs.get(ECC + 0x0c) & regs.get(ECC + 0x14) & 1 != 0,
+            ),
         ]
     }
 
@@ -103,7 +108,12 @@ impl Crypto {
         Ok(())
     }
 
-    fn aes(&mut self, regs: &mut Registers, dma: &mut Dma, space: &Space<'_>) -> Result<(), String> {
+    fn aes(
+        &mut self,
+        regs: &mut Registers,
+        dma: &mut Dma,
+        space: &Space<'_>,
+    ) -> Result<(), String> {
         let mode = regs.get(AES + 0x40);
         let cipher = Aes::new(regs, mode)?;
         if regs.get(AES + 0x90) & 1 == 0 {
@@ -119,7 +129,13 @@ impl Crypto {
         let mut iv = [0; 16];
         iv.copy_from_slice(&load(regs, AES + 0x50, 16));
         let wide = regs.get(AES + 0x9c) & 1 != 0;
-        cipher.run(regs.get(AES + 0x94), mode & 4 != 0, wide, &mut iv, &mut data)?;
+        cipher.run(
+            regs.get(AES + 0x94),
+            mode & 4 != 0,
+            wide,
+            &mut iv,
+            &mut data,
+        )?;
         store(regs, AES + 0x50, &iv);
         dma.push(dma::AES, &data, regs, space)?;
         regs.set(AES + 0x4c, 2);
@@ -129,15 +145,19 @@ impl Crypto {
 }
 
 enum Aes {
-    Short(aes::Aes128),
-    Long(aes::Aes256),
+    Short(Box<aes::Aes128>),
+    Long(Box<aes::Aes256>),
 }
 
 impl Aes {
     fn new(regs: &Registers, mode: u32) -> Result<Self, String> {
         match mode & 3 {
-            0 => Ok(Self::Short(aes::Aes128::new(GenericArray::from_slice(&load(regs, AES, 16))))),
-            2 => Ok(Self::Long(aes::Aes256::new(GenericArray::from_slice(&load(regs, AES, 32))))),
+            0 => Ok(Self::Short(Box::new(aes::Aes128::new(
+                GenericArray::from_slice(&load(regs, AES, 16)),
+            )))),
+            2 => Ok(Self::Long(Box::new(aes::Aes256::new(
+                GenericArray::from_slice(&load(regs, AES, 32)),
+            )))),
             _ => Err(format!("AES mode {mode} is not supported by the C5")),
         }
     }
@@ -166,7 +186,7 @@ impl Aes {
                 *byte ^= with;
             }
         };
-        for chunk in data.chunks_exact_mut(16) {
+        for chunk in data.as_chunks_mut::<16>().0 {
             let mut block = [0; 16];
             block.copy_from_slice(chunk);
             let input = block;
@@ -221,22 +241,52 @@ impl Aes {
     }
 }
 
-const SHA1: [u32; 5] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476, 0xc3d2_e1f0];
+const SHA1: [u32; 5] = [
+    0x6745_2301,
+    0xefcd_ab89,
+    0x98ba_dcfe,
+    0x1032_5476,
+    0xc3d2_e1f0,
+];
 const SHA224: [u32; 8] = [
-    0xc105_9ed8, 0x367c_d507, 0x3070_dd17, 0xf70e_5939, 0xffc0_0b31, 0x6858_1511, 0x64f9_8fa7,
+    0xc105_9ed8,
+    0x367c_d507,
+    0x3070_dd17,
+    0xf70e_5939,
+    0xffc0_0b31,
+    0x6858_1511,
+    0x64f9_8fa7,
     0xbefa_4fa4,
 ];
 const SHA256: [u32; 8] = [
-    0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab,
+    0x6a09_e667,
+    0xbb67_ae85,
+    0x3c6e_f372,
+    0xa54f_f53a,
+    0x510e_527f,
+    0x9b05_688c,
+    0x1f83_d9ab,
     0x5be0_cd19,
 ];
 const SHA384: [u64; 8] = [
-    0xcbbb_9d5d_c105_9ed8, 0x629a_292a_367c_d507, 0x9159_015a_3070_dd17, 0x152f_ecd8_f70e_5939,
-    0x6733_2667_ffc0_0b31, 0x8eb4_4a87_6858_1511, 0xdb0c_2e0d_64f9_8fa7, 0x47b5_481d_befa_4fa4,
+    0xcbbb_9d5d_c105_9ed8,
+    0x629a_292a_367c_d507,
+    0x9159_015a_3070_dd17,
+    0x152f_ecd8_f70e_5939,
+    0x6733_2667_ffc0_0b31,
+    0x8eb4_4a87_6858_1511,
+    0xdb0c_2e0d_64f9_8fa7,
+    0x47b5_481d_befa_4fa4,
 ];
 const SHA512: [u64; 8] = [
-    0x6a09_e667_f3bc_c908, 0xbb67_ae85_84ca_a73b, 0x3c6e_f372_fe94_f82b, 0xa54f_f53a_5f1d_36f1,
-    0x510e_527f_ade6_82d1, 0x9b05_688c_2b3e_6c1f, 0x1f83_d9ab_fb41_bd6b, 0x5be0_cd19_137e_2179,
+    0x6a09_e667_f3bc_c908,
+    0xbb67_ae85_84ca_a73b,
+    0x3c6e_f372_fe94_f82b,
+    0xa54f_f53a_5f1d_36f1,
+    0x510e_527f_ade6_82d1,
+    0x9b05_688c_2b3e_6c1f,
+    0x1f83_d9ab_fb41_bd6b,
+    0x5be0_cd19_137e_2179,
 ];
 
 /// sha_types.h: SHA1, SHA2-224, 256, then the 64-bit family.
@@ -259,11 +309,15 @@ fn sha(regs: &mut Registers, data: &[u8], first: bool) -> Result<(), String> {
     let old = load(regs, SHA + 0x40, 64);
     if sha_block_bytes(regs)? == 64 {
         let mut state = [0u32; 8];
-        for (word, bytes) in state.iter_mut().zip(old.chunks_exact(4)) {
+        for (word, bytes) in state.iter_mut().zip(old.as_chunks::<4>().0) {
             *word = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
         }
-        let blocks: Vec<_> =
-            data.chunks_exact(64).map(|block| *GenericArray::from_slice(block)).collect();
+        let blocks: Vec<_> = data
+            .as_chunks::<64>()
+            .0
+            .iter()
+            .map(|block| *GenericArray::from_slice(block))
+            .collect();
         let words = if mode == 0 {
             let mut short = [state[0], state[1], state[2], state[3], state[4]];
             if first {
@@ -279,17 +333,26 @@ fn sha(regs: &mut Registers, data: &[u8], first: bool) -> Result<(), String> {
             sha2::compress256(&mut state, &blocks);
             8
         };
-        let out: Vec<u8> = state[..words].iter().flat_map(|word| word.to_be_bytes()).collect();
+        let out: Vec<u8> = state[..words]
+            .iter()
+            .flat_map(|word| word.to_be_bytes())
+            .collect();
         store(regs, SHA + 0x40, &out);
     } else {
         let mut state = if mode == 3 { SHA384 } else { SHA512 };
         if !first {
-            for (word, bytes) in state.iter_mut().zip(old.chunks_exact(8)) {
-                *word = bytes.iter().fold(0, |word, &byte| word << 8 | u64::from(byte));
+            for (word, bytes) in state.iter_mut().zip(old.as_chunks::<8>().0) {
+                *word = bytes
+                    .iter()
+                    .fold(0, |word, &byte| word << 8 | u64::from(byte));
             }
         }
-        let blocks: Vec<_> =
-            data.chunks_exact(128).map(|block| *GenericArray::from_slice(block)).collect();
+        let blocks: Vec<_> = data
+            .as_chunks::<128>()
+            .0
+            .iter()
+            .map(|block| *GenericArray::from_slice(block))
+            .collect();
         sha2::compress512(&mut state, &blocks);
         let out: Vec<u8> = state.iter().flat_map(|word| word.to_be_bytes()).collect();
         store(regs, SHA + 0x40, &out);
@@ -313,11 +376,19 @@ fn rsa(regs: &mut Registers, operation: u32) -> Result<(), String> {
         store_number(regs, Z, &product, bytes);
         return Ok(());
     }
-    let (x, y, modulus) = (number(regs, X, bytes), number(regs, Y, bytes), number(regs, M, bytes));
+    let (x, y, modulus) = (
+        number(regs, X, bytes),
+        number(regs, Y, bytes),
+        number(regs, M, bytes),
+    );
     if modulus == BigUint::ZERO {
         return Err("RSA operation with a zero modulus".into());
     }
-    let result = if operation == 0x80c { x.modpow(&y, &modulus) } else { x * y % modulus };
+    let result = if operation == 0x80c {
+        x.modpow(&y, &modulus)
+    } else {
+        x * y % modulus
+    };
     store_number(regs, Z, &result, bytes);
     Ok(())
 }
@@ -333,7 +404,8 @@ type Point = Option<(BigUint, BigUint)>;
 
 impl Curve {
     fn new(length: u32) -> Result<Self, String> {
-        let hex = |digits: &str| BigUint::parse_bytes(digits.as_bytes(), 16).expect("curve constant");
+        let hex =
+            |digits: &str| BigUint::parse_bytes(digits.as_bytes(), 16).expect("curve constant");
         let (p, b, bytes) = match length {
             0 => (
                 "fffffffffffffffffffffffffffffffeffffffffffffffff",
@@ -354,7 +426,11 @@ impl Curve {
             ),
             _ => return Err("the SM2 curve is not modeled".into()),
         };
-        Ok(Self { p: hex(p), b: hex(b), bytes })
+        Ok(Self {
+            p: hex(p),
+            b: hex(b),
+            bytes,
+        })
     }
 
     fn contains(&self, x: &BigUint, y: &BigUint) -> bool {

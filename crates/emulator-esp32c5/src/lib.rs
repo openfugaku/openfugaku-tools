@@ -3,13 +3,13 @@
 //! [`Accessory`] runs a small RAM image behind a camera's SPI bus.
 #![cfg(not(target_arch = "wasm32"))]
 
-mod crypto;
-mod dma;
+pub mod crypto;
+pub mod dma;
 mod flash;
 pub mod interrupts;
 pub mod machine;
 mod modem;
-mod registers;
+pub mod registers;
 mod soc;
 mod spi2;
 pub mod wifi;

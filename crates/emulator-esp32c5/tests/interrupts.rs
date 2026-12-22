@@ -90,9 +90,16 @@ fn run() -> Outcome {
 #[test]
 fn software_interrupt_reaches_its_vectored_handler_once() {
     let outcome = run();
-    assert_eq!(outcome.pc, SRAM + 0x70, "guest should idle in its done loop");
+    assert_eq!(
+        outcome.pc,
+        SRAM + 0x70,
+        "guest should idle in its done loop"
+    );
     assert_eq!(outcome.taken, 1);
-    assert_eq!(outcome.taken_while_masked, 0, "mintthresh 0x7f masks level 3");
+    assert_eq!(
+        outcome.taken_while_masked, 0,
+        "mintthresh 0x7f masks level 3"
+    );
     // Level 3 is ctl 0x60 padded with ones: 0x7f in mintstatus.mil.
     assert_eq!(outcome.in_handler, 0x7f00_0000);
     // Interrupt flag, mpil 0, CLIC line 17.

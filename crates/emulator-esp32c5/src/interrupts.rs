@@ -124,12 +124,22 @@ impl Interrupts {
             a if (INTPRI + FROM_CPU..INTPRI + FROM_CPU + 16).contains(&a) && size == 4 => {
                 u32::from(self.sources[FROM_CPU_SOURCE + ((a - INTPRI - FROM_CPU) / 4) as usize])
             }
-            _ => return Err(format!("unsupported ESP32-C5 interrupt read {address:#x} size {size}")),
+            _ => {
+                return Err(format!(
+                    "unsupported ESP32-C5 interrupt read {address:#x} size {size}"
+                ));
+            }
         };
         Ok(value.into())
     }
 
-    pub fn write(&mut self, address: u32, size: u32, value: u64, lines: &mut Lines) -> Result<(), String> {
+    pub fn write(
+        &mut self,
+        address: u32,
+        size: u32,
+        value: u64,
+        lines: &mut Lines,
+    ) -> Result<(), String> {
         match address {
             a if (CLIC_CTRL..CLIC_CTRL + 4 * LINES as u32).contains(&a) => {
                 let line = ((a - CLIC_CTRL) / 4) as usize;
@@ -149,17 +159,22 @@ impl Interrupts {
             }
             a if a == CLIC + CLIC_CONFIG && size == 4 => self.clic_config = value as u32,
             a if a == CLIC + CLIC_THRESH => {
-                return Err("CLIC_INT_THRESH_REG is the pre-v3 P4 threshold; C5 uses mintthresh".into());
+                return Err(
+                    "CLIC_INT_THRESH_REG is the pre-v3 P4 threshold; C5 uses mintthresh".into(),
+                );
             }
             a if (INTMTX..INTMTX + 4 * SOURCES as u32).contains(&a) && size == 4 && a % 4 == 0 => {
                 let target = value as u32 & 0x3f;
                 if target as usize >= LINES {
-                    return Err(format!("interrupt matrix target {target} is not a CLIC line"));
+                    return Err(format!(
+                        "interrupt matrix target {target} is not a CLIC line"
+                    ));
                 }
                 self.map[((a - INTMTX) / 4) as usize] = target as u8;
             }
             a if (INTPRI + FROM_CPU..INTPRI + FROM_CPU + 16).contains(&a) && size == 4 => {
-                self.sources[FROM_CPU_SOURCE + ((a - INTPRI - FROM_CPU) / 4) as usize] = value & 1 != 0;
+                self.sources[FROM_CPU_SOURCE + ((a - INTPRI - FROM_CPU) / 4) as usize] =
+                    value & 1 != 0;
             }
             _ => {
                 return Err(format!(
@@ -177,6 +192,8 @@ fn sub_word(word: u32, offset: u32, size: u32) -> Result<u64, String> {
         (4, 0) => Ok(word.into()),
         (2, 0 | 2) => Ok(((word >> (8 * (offset % 4))) & 0xffff).into()),
         (1, o) => Ok(((word >> (8 * o)) & 0xff).into()),
-        _ => Err(format!("misaligned CLIC access size {size} at +{offset:#x}")),
+        _ => Err(format!(
+            "misaligned CLIC access size {size} at +{offset:#x}"
+        )),
     }
 }

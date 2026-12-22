@@ -172,7 +172,11 @@ impl Flash {
             Some(0xd8) => self.erase(address & !0xffff, 0x1_0000)?,
             // Leaving a continuous read mode clocks 1s with no command.
             None if out.iter().all(|&byte| byte == 0xff) => {}
-            _ => return Err(format!("unsupported flash command {code:x?} at {address:#x}")),
+            _ => {
+                return Err(format!(
+                    "unsupported flash command {code:x?} at {address:#x}"
+                ));
+            }
         }
         Ok(())
     }
@@ -206,7 +210,11 @@ impl Flash {
                 self.psram.read(address % self.psram.len(), reply)?;
             }
             Some(0x02 | 0x38) => self.psram.write(address % self.psram.len(), out)?,
-            _ => return Err(format!("unsupported PSRAM command {code:x?} at {address:#x}")),
+            _ => {
+                return Err(format!(
+                    "unsupported PSRAM command {code:x?} at {address:#x}"
+                ));
+            }
         }
         Ok(())
     }

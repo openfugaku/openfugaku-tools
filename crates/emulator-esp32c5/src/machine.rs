@@ -3,9 +3,7 @@ use crate::{
     flash::Flash,
     soc::{Identity, MMU_BASE, MMU_PAGE, Soc, WINDOWS},
 };
-use fujimod_emulator_cpu_unicorn::rv32::{
-    Cpu, EXECUTE, Exit, Layout, Memory, Model, READ, WRITE,
-};
+use fujimod_emulator_cpu_unicorn::rv32::{Cpu, EXECUTE, Exit, Layout, Memory, Model, READ, WRITE};
 
 /// soc.h SOC_DIRAM_DRAM_LOW and the 384 KiB of HP SRAM.
 pub const SRAM: u32 = 0x4080_0000;
@@ -35,20 +33,31 @@ impl Machine {
     /// Cold boot through the mask ROM.
     pub fn boot(image: &Image<'_>, identity: Identity) -> Result<Self, String> {
         if image.rom.len() != ROM_BYTES as usize {
-            return Err(format!("ESP32-C5 ROM must be {ROM_BYTES} bytes, not {}", image.rom.len()));
+            return Err(format!(
+                "ESP32-C5 ROM must be {ROM_BYTES} bytes, not {}",
+                image.rom.len()
+            ));
         }
         if !image.flash.len().is_power_of_two() || image.flash.len() < 1 << 20 {
-            return Err(format!("flash size {} is not a flash chip", image.flash.len()));
+            return Err(format!(
+                "flash size {} is not a flash chip",
+                image.flash.len()
+            ));
         }
         let flash = Memory::new(image.flash.len(), 0xff);
         flash.write(0, image.flash)?;
-        let mut machine =
-            Self::with(ROM, Some(Flash::new(flash, Memory::new(image.psram, 0))), identity)?;
+        let mut machine = Self::with(
+            ROM,
+            Some(Flash::new(flash, Memory::new(image.psram, 0))),
+            identity,
+        )?;
         let rom = Memory::new(ROM_BYTES as usize, 0);
         rom.write(0, image.rom)?;
         machine.cpu.map(ROM, &rom, 0, ROM_BYTES, READ | EXECUTE)?;
         let lp = Memory::new(LP_RAM_BYTES as usize, 0);
-        machine.cpu.map(LP_RAM, &lp, 0, LP_RAM_BYTES, READ | WRITE | EXECUTE)?;
+        machine
+            .cpu
+            .map(LP_RAM, &lp, 0, LP_RAM_BYTES, READ | WRITE | EXECUTE)?;
         Ok(machine)
     }
 
@@ -57,7 +66,14 @@ impl Machine {
         if image.is_empty() || image.len() > SRAM_BYTES as usize {
             return Err("RV32 image must fit in HP SRAM".into());
         }
-        let machine = Self::with(SRAM, None, Identity { mac: [2, 0, 0, 0, 0, 5], seed: 1 })?;
+        let machine = Self::with(
+            SRAM,
+            None,
+            Identity {
+                mac: [2, 0, 0, 0, 0, 5],
+                seed: 1,
+            },
+        )?;
         let mut machine = machine;
         machine.soc().sram.write(0, image)?;
         Ok(machine)
@@ -66,7 +82,11 @@ impl Machine {
     fn with(reset: u32, flash: Option<Flash>, identity: Identity) -> Result<Self, String> {
         let sram = Memory::new(SRAM_BYTES as usize, 0);
         let mut cpu = Cpu::new(
-            Layout { model: Model::Esp32c5, reset, windows: WINDOWS },
+            Layout {
+                model: Model::Esp32c5,
+                reset,
+                windows: WINDOWS,
+            },
             Soc::new(sram.clone(), flash, identity),
         )?;
         cpu.map(SRAM, &sram, 0, SRAM_BYTES, READ | WRITE | EXECUTE)?;
@@ -101,7 +121,8 @@ impl Machine {
             if let Some((memory, offset, writable)) = target {
                 let memory = memory.clone();
                 let permissions = READ | EXECUTE | if writable { WRITE } else { 0 };
-                self.cpu.map(address, &memory, offset, MMU_PAGE, permissions)?;
+                self.cpu
+                    .map(address, &memory, offset, MMU_PAGE, permissions)?;
             }
         }
         Ok(())

@@ -24,6 +24,9 @@ sha2 = { workspace = true, features = ["compress"] }
 fujimod-emulator-cpu-unicorn.workspace = true
 
 [dev-dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+smoltcp = { workspace = true, features = ["proto-ipv6", "socket-tcp"] }
 fujimod-emulator-cpu.workspace = true
 fujimod-emulator-exr2-boot-serial.workspace = true
 fujimod-emulator-exr2-plan.workspace = true

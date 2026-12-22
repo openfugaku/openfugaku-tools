@@ -33,10 +33,18 @@ impl Space<'_> {
             return Ok((self.sram, offset, self.sram.len() - offset));
         }
         let offset = address.wrapping_sub(MMU_BASE);
-        let entry = self.mmu.get((offset / MMU_PAGE) as usize).copied().unwrap_or(0);
+        let entry = self
+            .mmu
+            .get((offset / MMU_PAGE) as usize)
+            .copied()
+            .unwrap_or(0);
         let flash = self.flash.filter(|_| entry & MMU_VALID != 0);
         let flash = flash.ok_or_else(|| format!("DMA address {address:#x} is not memory"))?;
-        let memory = if entry & MMU_PSRAM != 0 { &flash.psram } else { &flash.memory };
+        let memory = if entry & MMU_PSRAM != 0 {
+            &flash.psram
+        } else {
+            &flash.memory
+        };
         let inside = offset % MMU_PAGE;
         let start = (entry & 0x1ff) * MMU_PAGE + inside;
         Ok((memory, start as usize, (MMU_PAGE - inside) as usize))
@@ -128,14 +136,25 @@ impl Dma {
                 }
                 if value & 3 << 1 != 0 {
                     let descriptor = regs.get(DMA + 0x3b8 + 4 * channel as u32);
-                    self.transmit[channel] = Some(Cursor { descriptor, offset: 0 });
+                    self.transmit[channel] = Some(Cursor {
+                        descriptor,
+                        offset: 0,
+                    });
                 }
             } else {
                 continue;
             }
             // Park bits report an idle channel.
-            regs.bits(receive_base(channel) + 0x10, 1 << 4, self.receive[channel].is_none());
-            regs.bits(transmit_base(channel) + 0x10, 1 << 3, self.transmit[channel].is_none());
+            regs.bits(
+                receive_base(channel) + 0x10,
+                1 << 4,
+                self.receive[channel].is_none(),
+            );
+            regs.bits(
+                transmit_base(channel) + 0x10,
+                1 << 3,
+                self.transmit[channel].is_none(),
+            );
             let memory_to_memory = regs.get(receive_base(channel)) & 1 << 4 != 0;
             if memory_to_memory
                 && self.transmit[channel].is_some()
@@ -164,7 +183,10 @@ impl Dma {
             .ok_or_else(|| format!("no DMA channel transmits to peripheral {peripheral}"))?;
         let data = self.pull_channel(channel, bytes, regs, space)?;
         if data.len() != bytes {
-            return Err(format!("DMA list ends after {} of {bytes} bytes", data.len()));
+            return Err(format!(
+                "DMA list ends after {} of {bytes} bytes",
+                data.len()
+            ));
         }
         Ok(data)
     }
@@ -200,7 +222,10 @@ impl Dma {
             let word = space.word(cursor.descriptor)?;
             if regs.get(base + 0x04) & 1 << 12 != 0 && word & OWNER_DMA == 0 {
                 regs.bits(raw, 1 << 2, true);
-                return Err(format!("DMA transmit descriptor {:#x} not owned", cursor.descriptor));
+                return Err(format!(
+                    "DMA transmit descriptor {:#x} not owned",
+                    cursor.descriptor
+                ));
             }
             let length = (word >> 12 & 0xfff) as usize;
             let count = (length - cursor.offset).min(bytes - data.len());
@@ -222,7 +247,10 @@ impl Dma {
                 regs.bits(raw, 1 << 1, true);
             }
             let next = space.word(cursor.descriptor + 8)?;
-            self.transmit[channel] = (next != 0).then_some(Cursor { descriptor: next, offset: 0 });
+            self.transmit[channel] = (next != 0).then_some(Cursor {
+                descriptor: next,
+                offset: 0,
+            });
             if next == 0 {
                 regs.bits(raw, 1 << 3, true);
                 regs.bits(base + 0x10, 1 << 3, true);
@@ -246,12 +274,18 @@ impl Dma {
         while !data.is_empty() {
             let Some(cursor) = self.receive[channel] else {
                 regs.bits(raw, 1 << 4, true);
-                return Err(format!("DMA receive list ends with {} bytes left", data.len()));
+                return Err(format!(
+                    "DMA receive list ends with {} bytes left",
+                    data.len()
+                ));
             };
             let word = space.word(cursor.descriptor)?;
             if regs.get(base + 0x04) & 1 << 12 != 0 && word & OWNER_DMA == 0 {
                 regs.bits(raw, 1 << 3, true);
-                return Err(format!("DMA receive descriptor {:#x} not owned", cursor.descriptor));
+                return Err(format!(
+                    "DMA receive descriptor {:#x} not owned",
+                    cursor.descriptor
+                ));
             }
             let count = ((word & 0xfff) as usize).min(data.len());
             space.write(space.word(cursor.descriptor + 4)?, &data[..count])?;
@@ -265,7 +299,10 @@ impl Dma {
                 regs.bits(raw, 1 << 1, true);
             }
             let next = space.word(cursor.descriptor + 8)?;
-            self.receive[channel] = (next != 0).then_some(Cursor { descriptor: next, offset: 0 });
+            self.receive[channel] = (next != 0).then_some(Cursor {
+                descriptor: next,
+                offset: 0,
+            });
             regs.bits(base + 0x10, 1 << 4, next == 0);
         }
         Ok(())

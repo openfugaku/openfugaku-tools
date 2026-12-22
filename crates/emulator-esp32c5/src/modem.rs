@@ -45,7 +45,11 @@ impl Modem {
             sdm << 8 | u64::from(self.analog.get(&(RFPLL, register)).copied().unwrap_or(0))
         });
         let vco = (sdm + (64 << 18)) * 48;
-        let scale = if regs.get(BAND) & 1 << 5 != 0 { (1, 3) } else { (3, 4) };
+        let scale = if regs.get(BAND) & 1 << 5 != 0 {
+            (1, 3)
+        } else {
+            (3, 4)
+        };
         (((vco * scale.0 / scale.1) + (1 << 17)) >> 18) as u32
     }
 
@@ -93,11 +97,13 @@ impl Modem {
         match address {
             // Start bit 1, block [5:2], value [14:6], register [16:15].
             PBUS if value & 2 != 0 => {
-                self.pbus.insert((value >> 2 & 0xf, value >> 15 & 3), value >> 6 & 0x1ff);
+                self.pbus
+                    .insert((value >> 2 & 0xf, value >> 15 & 3), value >> 6 & 0x1ff);
             }
             a if ANA_MST.contains(&a) => {
                 if value & 1 << 24 != 0 {
-                    self.analog.insert((value as u8, (value >> 8) as u8), (value >> 16) as u8);
+                    self.analog
+                        .insert((value as u8, (value >> 8) as u8), (value >> 16) as u8);
                 }
             }
             _ => {
