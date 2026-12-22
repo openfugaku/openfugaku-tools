@@ -553,6 +553,11 @@ its digest, it tries the other slot. It opens files for reading only, so it keep
 A different installed firmware, no usable stage 3 or any unexpected word leaves a stock start. The
 command writes neither the manifests nor stage 3.
 
+Stage 3 may end with a table of up to four more files, each with a path, a RAM address and a
+capacity. The loader reads them into RAM before the firmware starts and puts a descriptor with a sum
+in front of each, for a resident image that is larger than its region. A missing, oversized or
+unreadable file is left out and does not stop the start.
+
 The compiled loader is `assets/sd-boot-v2-xp5-loader.generated.bin`; its `.json` companion gives the
 offsets the packager binds. The loader starts on the page the recipe's `extension_alignment` gives.
 A recipe whose `card_loader` is `xe5` gets `assets/sd-boot-v2-xp5-xe5-loader.generated.bin`, the
