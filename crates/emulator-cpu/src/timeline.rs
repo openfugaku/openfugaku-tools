@@ -118,6 +118,37 @@ pub struct Event {
     pub target: Target,
     pub token: u64,
 }
+/// The pending events in ascending order. The scheduler asks for the first
+/// several times per slice and device access, and a board has a few dozen at
+/// most: keep them sorted, the first one last.
+#[derive(Clone, Default)]
+struct Queue(Vec<Event>);
+impl Queue {
+    fn first(&self) -> Option<&Event> {
+        self.0.last()
+    }
+    fn pop_first(&mut self) -> Option<Event> {
+        self.0.pop()
+    }
+    fn insert(&mut self, event: Event) {
+        let place = self.0.partition_point(|other| *other > event);
+        if self.0.get(place) != Some(&event) {
+            self.0.insert(place, event);
+        }
+    }
+    fn remove(&mut self, event: &Event) {
+        self.0.retain(|other| other != event);
+    }
+    fn retain(&mut self, keep: impl FnMut(&Event) -> bool) {
+        self.0.retain(keep);
+    }
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+    fn iter(&self) -> impl Iterator<Item = &Event> {
+        self.0.iter().rev()
+    }
+}
 /// The framework owns this queue and calls a device at the timestamp it
 /// removed. Model event tokens handle cancellation; queue order is stable.
 #[derive(Clone)]
@@ -126,7 +157,7 @@ pub struct Timeline {
     phase: u64,
     ratio: Ratio,
     sequence: u64,
-    queue: BTreeSet<Event>,
+    queue: Queue,
     /// Entries each processor is behind the frontier.
     lags: Vec<u64>,
 }
@@ -144,7 +175,7 @@ impl Timeline {
             phase: 0,
             ratio,
             sequence: 0,
-            queue: BTreeSet::new(),
+            queue: Queue::default(),
             lags: vec![0; processors],
         })
     }
@@ -227,7 +258,7 @@ impl Timeline {
         if self.lags.len() != processors {
             return Err("timeline snapshot processor count differs".into());
         }
-        for event in &self.queue {
+        for event in self.queue.iter() {
             let valid = match event.target {
                 Target::DeviceEvent(id) | Target::DeviceDeadline(id) => id < devices,
                 Target::ProcessorDeadline(id) => id < processors,
@@ -423,7 +454,7 @@ impl Timeline {
             .collect::<Result<Vec<_>, _>>()?;
         Self::new(ratio, lags.len())?;
         ratio.advance_phase(phase, 0)?;
-        let mut queue = BTreeSet::new();
+        let mut queue = Queue::default();
         let mut seen = BTreeSet::new();
         for row in state["events"]
             .as_array()
@@ -480,6 +511,52 @@ mod tests {
         assert!(timeline.advance_waiting(true, None).unwrap());
         assert_eq!(timeline.now(), 9003);
         assert_eq!(timeline.pop_due().unwrap().token, 7);
+    }
+    #[test]
+    fn the_queue_keeps_the_order_of_a_sorted_set() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |limit: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 20) % limit
+        };
+        let (mut queue, mut set) = (Queue::default(), BTreeSet::new());
+        for _ in 0..20_000 {
+            let event = Event {
+                at: next(6),
+                sequence: next(6),
+                target: [
+                    Target::DeviceEvent(next(3) as usize),
+                    Target::DeviceDeadline(next(3) as usize),
+                    Target::ProcessorDeadline(0),
+                    Target::DomainEvent,
+                ][next(4) as usize],
+                token: next(2),
+            };
+            match next(12) {
+                0..=5 => {
+                    queue.insert(event);
+                    set.insert(event);
+                }
+                6 | 7 => assert_eq!(queue.pop_first(), set.pop_first()),
+                8 | 9 => {
+                    queue.remove(&event);
+                    set.remove(&event);
+                }
+                10 => {
+                    queue.retain(|other| other.target != event.target);
+                    set.retain(|other| other.target != event.target);
+                }
+                _ if next(40) == 0 => {
+                    queue.clear();
+                    set.clear();
+                }
+                _ => {}
+            }
+            assert_eq!(queue.first(), set.first());
+            assert!(queue.iter().eq(&set));
+        }
     }
     #[test]
     fn replacing_a_model_deadline_preserves_explicit_and_processor_events() {
