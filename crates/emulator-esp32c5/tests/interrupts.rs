@@ -27,7 +27,7 @@ fn image() -> Vec<u8> {
         0x04732223, // 0x40800030: sw t2, 0x44(t1)  # line 17: level 3, shv, ie
         0x07f00393, // 0x40800034: addi t2, zero, 127
         0x34739073, // 0x40800038: csrw mintthresh, t2
-        0x30042073, // 0x4080003c: csrsi mstatus, MIE
+        0x30046073, // 0x4080003c: csrsi mstatus, MIE
         0x00000513, // 0x40800040: addi a0, zero, 0
         0x600c5337, // 0x40800044: lui t1, 0x600c5
         0x00100393, // 0x40800048: addi t2, zero, 1
