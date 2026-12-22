@@ -40,6 +40,15 @@
 //!   output does not depend on the colour gains or, until it clips, on the exposure.
 //! * PostYC (any other input): the input is a packed 4:2:2 picture, copied.
 //!
+//! A run that writes its picture over a still picture the sensor model recorded replaces that
+//! record from the written line on ([`fujimod_emulator_sensor_input::sensor::Sensor::overwrite_still_raw`],
+//! called by [`super::preview`]): the guest reused the RAW buffer, so a later run whose input is
+//! there reads the picture, not RAW, while a RAW from elsewhere still inherits the record's
+//! exposure. X-T50 1.32 in-camera RAW CONVERSION: the two develop runs (mode 0x11221000, input
+//! 0x80200000, the card RAW) write their picture at 0xbb200000, inside the still RAW the capture
+//! left at 0xbb10d140, and each mode 0x10002002 run that follows reads that picture from
+//! 0xbb200000.
+//!
 //! Either way output pixel (x, y) takes input (crop x + x * crop width / output width, crop y +
 //! y * crop lines / output lines), nearest neighbour. Every run, banded or not, is handled on
 //! its own; the last output is kept ([`YcOutput`]) for RESZ.
@@ -3017,6 +3026,166 @@ mod tests {
             assert_eq!(&host.ram[at..at + 24], [y, y, cb, cr].repeat(6).as_slice());
         }
         assert_eq!(shared.get().map(|p| p.address), Some(RAM + 0x1000));
+    }
+
+    /// One queued RIFP run on the device: program its words and start it, then let it end.
+    #[allow(clippy::too_many_arguments)]
+    fn run_rifp(
+        rifp: &mut super::super::preview::Preview,
+        host: &mut RecordingHost,
+        mode: u32,
+        input: u64,
+        pitch: u32,
+        size: (u32, u32),
+        output: u64,
+        out_pitch: u32,
+    ) {
+        for (o, v) in [
+            (0x08, mode),
+            (0x0c, input as u32),
+            (0x10, (input >> 32) as u32),
+            (0x1c, pitch),
+            (0x20, size.1 << 16 | size.0),
+            (0x40, output as u32),
+            (0x44, (output >> 32) as u32),
+            (0x50, out_pitch),
+        ] {
+            let mut cx = Cx::new(&mut *host, 0, 0, 0);
+            rifp.write(&mut cx, 0xffd02000 + o, 4, u64::from(v));
+            assert!(cx.refusal().is_none());
+        }
+        let mut cx = Cx::new(&mut *host, 0, 0, 0);
+        rifp.write(&mut cx, 0xffd02004, 4, 1);
+        assert!(cx.refusal().is_none());
+        drop(cx);
+        host.now = rifp.next_deadline(0).expect("a scheduled run end");
+        let mut cx = Cx::new(&mut *host, 0, 0, 0);
+        rifp.advance(&mut cx);
+        assert!(cx.refusal().is_none());
+    }
+
+    /// X-T50 1.32 in-camera RAW CONVERSION on the devices. The card RAW (a RAW the still
+    /// channel did not write, mode 0x11221000) develops to a picture at an address inside the
+    /// still RAW the capture left; the two mode 0x10002002 runs that follow read that picture.
+    /// The picture replaced the RAW bytes, so the copies read the picture, not RAW, and the
+    /// develop still inherits the record's exposure.
+    #[test]
+    fn a_picture_written_over_the_still_raw_is_copied_not_developed() {
+        use super::super::preview::{Io, Preview, StillPath};
+        const STILL: usize = 0x000;
+        const CARD: usize = 0x800;
+        let colour = [40u8, 180, 90];
+        let exposure = 1.25;
+        let response = xtrans::Response::xt5(exposure);
+        let mut ram = vec![0u8; 0x4000];
+        for base in [STILL, CARD] {
+            for y in 0..12 {
+                xtrans::mosaic_line_with(
+                    &colour.repeat(24),
+                    (y, 0),
+                    &mut ram[base + y * 64..base + y * 64 + 48],
+                    &response.mosaic_lut(),
+                );
+            }
+        }
+        let mut host = RecordingHost {
+            ram_base: RAM,
+            ram,
+            ..Default::default()
+        };
+        let sensor = fujimod_emulator_sensor_input::sensor::Sensor::new(None, Default::default());
+        sensor.record_derived_raw(StillRaw {
+            address: RAM + STILL as u64,
+            pitch: 64,
+            width: 24,
+            lines: 12,
+            packed12: false,
+            phase: (0, 0),
+            exposure,
+        });
+        let shared = YcOutput::default();
+        let mut io = Io::default();
+        let mut rifp = Preview::new(
+            true,
+            io.clone(),
+            &toml::from_str("completion_us=100\nsource_luma=128").unwrap(),
+        )
+        .unwrap()
+        .with_still_path(StillPath {
+            sensor: sensor.clone(),
+            output: shared.clone(),
+            develop: true,
+            movie: false,
+            film_lut: None,
+        });
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        io.write(&mut cx, 0xffd0104c, 4, 1);
+        drop(cx);
+        // Run 0: the card RAW develops (mode 0x11221000) to 0x100, inside the still RAW at 0
+        // (24x12, pitch 64): the picture covers lines 4..16 of that RAW.
+        run_rifp(
+            &mut rifp,
+            &mut host,
+            0x1122_1000,
+            RAM + CARD as u64,
+            64,
+            (24, 12),
+            RAM + 0x100,
+            64,
+        );
+        let [y, cb, cr] = xtrans::ycbcr_jfif(colour).map(|v| v as u8);
+        for line in 0..12 {
+            let at = 0x100 + line * 64;
+            assert_eq!(&host.ram[at..at + 48], [y, y, cb, cr].repeat(12).as_slice());
+        }
+        // The record kept the lines before the picture and its exposure.
+        let record = sensor.still_raw().unwrap();
+        assert_eq!((record.lines, record.exposure), (4, exposure));
+        // Run 1: mode 0x10002002 from the picture: a copy of the picture's bytes.
+        run_rifp(
+            &mut rifp,
+            &mut host,
+            0x1000_2002,
+            RAM + 0x100,
+            64,
+            (24, 12),
+            RAM + 0x2000,
+            64,
+        );
+        for line in 0..12 {
+            let (to, from) = (0x2000 + line * 64, 0x100 + line * 64);
+            assert_eq!(host.ram[to..to + 48], host.ram[from..from + 48]);
+        }
+        // Run 2: the card RAW develops again, at the record's exposure, to 0x1000.
+        run_rifp(
+            &mut rifp,
+            &mut host,
+            0x1122_1000,
+            RAM + CARD as u64,
+            64,
+            (24, 12),
+            RAM + 0x1000,
+            64,
+        );
+        for line in 0..12 {
+            let (to, from) = (0x1000 + line * 64, 0x100 + line * 64);
+            assert_eq!(host.ram[to..to + 48], host.ram[from..from + 48]);
+        }
+        // Run 3: mode 0x10002002 from that picture: copied byte for byte.
+        run_rifp(
+            &mut rifp,
+            &mut host,
+            0x1000_2002,
+            RAM + 0x1000,
+            64,
+            (24, 12),
+            RAM + 0x3000,
+            64,
+        );
+        for line in 0..12 {
+            let (to, from) = (0x3000 + line * 64, 0x1000 + line * 64);
+            assert_eq!(host.ram[to..to + 48], host.ram[from..from + 48]);
+        }
     }
 
     /// RZL2: the RESZ layout with the address words 4 bytes lower and no inline source. Two

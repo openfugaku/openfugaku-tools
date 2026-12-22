@@ -142,6 +142,27 @@ impl SensorState {
         *self.still_writes.entry(picture.address).or_default() += 1;
         self.still_raw = Some(picture);
     }
+    /// A picture at `address`, `pitch`, `lines` was written over guest memory by another
+    /// block (see [`Sensor::overwrite_still_raw`]): a still channel picture the write overlaps
+    /// no longer holds its RAW from the overwritten line on, so its record keeps only the
+    /// lines before the write and later readers of the overwritten bytes no longer develop
+    /// them as RAW. The record itself stays, with its tile site and exposure, so a RAW read
+    /// from elsewhere (the card, in RAW conversion) still develops at the session's exposure.
+    pub fn overwrite_still_raw(&mut self, address: u64, pitch: u64, lines: u32) {
+        if pitch == 0 || lines == 0 {
+            return;
+        }
+        let end = address.saturating_add(pitch.saturating_mul(u64::from(lines)));
+        for picture in self
+            .still_raw
+            .iter_mut()
+            .chain(self.earlier_still_raws.iter_mut())
+        {
+            if picture.pitch != 0 && picture.address < end && address < picture.end() {
+                picture.truncate_at(address);
+            }
+        }
+    }
 }
 #[derive(Clone, Copy)]
 pub struct ImageRoutes {
@@ -334,6 +355,17 @@ impl StillRaw {
     }
     fn overlaps(&self, other: &StillRaw) -> bool {
         self.address < other.end() && other.address < self.end()
+    }
+    /// Keep only the whole lines before `address`: the bytes from `address` on were written
+    /// over ([`SensorState::overwrite_still_raw`]).
+    fn truncate_at(&mut self, address: u64) {
+        if self.pitch == 0 {
+            return;
+        }
+        let lines = address.saturating_sub(self.address) / self.pitch;
+        if lines < u64::from(self.lines) {
+            self.lines = lines.min(u64::from(u32::MAX)) as u32;
+        }
     }
 }
 /// The frame length the sensor command block's timing generator programs, followed in the
@@ -627,6 +659,18 @@ impl Sensor {
     /// copy), so later readers of its address develop it like a still channel picture.
     pub fn record_derived_raw(&self, picture: StillRaw) {
         self.0.lock().unwrap().record_still_raw(picture);
+    }
+    /// Another block wrote a picture to `address` (pitch `pitch`, `lines` lines) over guest
+    /// memory: a still channel picture recorded there no longer holds its RAW from the
+    /// overwritten line on ([`SensorState::overwrite_still_raw`]), so a later reader of those
+    /// bytes develops the picture the guest wrote there, not the RAW. X-T50 1.32 RAW
+    /// CONVERSION writes its developed picture at 0xbb200000, inside the still RAW the capture
+    /// left at 0xbb10d140, and then copies that picture (mode 0x10002002) instead of RAW.
+    pub fn overwrite_still_raw(&self, address: u64, pitch: u64, lines: u32) {
+        self.0
+            .lock()
+            .unwrap()
+            .overwrite_still_raw(address, pitch, lines);
     }
     /// Make one RAW DMA channel the still channel (see [`StillChannel`]). Set it before the
     /// sensor is cloned into its devices.
@@ -2339,6 +2383,52 @@ mod tests {
             state.earlier_still_raws[EARLIER_STILL_RAWS - 1],
             picture(0x2_8000_0000)
         );
+    }
+
+    /// A picture written over a still RAW (the X-T50 1.32 RAW CONVERSION writes its developed
+    /// picture at 0xbb200000, inside the still RAW at 0xbb10d140) leaves the record only the
+    /// lines before the write, with its exposure; a write over the whole record leaves none,
+    /// and an unrelated write changes nothing.
+    #[test]
+    fn a_picture_written_over_a_still_raw_truncates_its_record() {
+        let raw = StillRaw {
+            address: 0xbb10d140,
+            pitch: 0x3d80,
+            width: 7752,
+            lines: 5184,
+            packed12: false,
+            phase: (3, 2),
+            exposure: 1.5,
+        };
+        let sensor = Sensor::new(None, gates((0, 0)));
+        sensor.record_derived_raw(raw);
+        // A picture elsewhere (below the RAW, and one that ends where the RAW starts).
+        sensor.overwrite_still_raw(0x80200000, 0x3d80, 5184);
+        sensor.overwrite_still_raw(0xbb10d140 - 0x3d80 * 5184, 0x3d80, 5184);
+        assert_eq!(sensor.still_raw(), Some(raw));
+        // Two lines into the RAW: the record keeps those two lines and its exposure and site.
+        sensor.overwrite_still_raw(0xbb10d140 + 2 * 0x3d80, 0x100, 7);
+        assert_eq!(sensor.still_raw(), Some(StillRaw { lines: 2, ..raw }));
+        assert_eq!(
+            sensor.still_raw_at(0xbb10d140, 0x3d80),
+            Some(StillRaw { lines: 2, ..raw })
+        );
+        // The overwritten address is no longer in it; an unknown input still gets the record
+        // (for its exposure).
+        assert_eq!(
+            sensor.still_raw_at(0xbb10d140 + 2 * 0x3d80, 0x3d80),
+            Some(StillRaw { lines: 2, ..raw })
+        );
+        assert!(
+            !sensor
+                .still_raw()
+                .unwrap()
+                .contains(0xbb10d140 + 2 * 0x3d80, 0x3d80)
+        );
+        // A write over the first line leaves no lines at all.
+        sensor.overwrite_still_raw(0xbb10d140, 0x3d80, 5184);
+        assert_eq!(sensor.still_raw(), Some(StillRaw { lines: 0, ..raw }));
+        assert!(!sensor.still_raw().unwrap().contains(0xbb10d140, 0x3d80));
     }
     /// Gain register writes set the shared exposure (gain 4095 / (4095 - code), first code);
     /// a snapshot restore recomputes it from the registers.

@@ -652,6 +652,16 @@ impl Device for Rifp {
                     still.film_lut.as_ref(),
                 ) {
                     Ok(picture) => {
+                        // The picture replaced those bytes: a still channel picture the model
+                        // recorded at that address no longer holds RAW there, so a later run
+                        // reading it (the mode 0x10002002 copies of X-T50 1.32 RAW
+                        // conversion, from the picture at 0xbb200000 written inside the still
+                        // RAW at 0xbb10d140) copies the picture instead of developing it.
+                        still.sensor.overwrite_still_raw(
+                            picture.address,
+                            picture.pitch,
+                            picture.lines,
+                        );
                         self.state.yc_output = Some(picture);
                         still.output.set(Some(picture));
                         ran = Some(picture);
