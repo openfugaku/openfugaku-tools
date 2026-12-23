@@ -81,19 +81,25 @@
         "control_id": "focus_stick.down"
       },
       "electrical": {
-        "kind": "adc",
-        "connection_id": "controls-adc-9",
-        "intervals": [
+        "kind": "adc_conjunction",
+        "terms": [
           {
-            "kind": "configuration_u16",
-            "lower": 13990,
-            "upper": 13988
+            "connection_id": "controls-adc-9",
+            "interval": {
+              "kind": "configuration_u16",
+              "lower": 13990,
+              "upper": 13988
+            }
+          },
+          {
+            "connection_id": "controls-gpio-7-9",
+            "expected_level": false
           }
         ],
         "callback": 19120392,
         "expected_result": 1
       },
-      "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, table 0x01812764 entry 0, key 73 = 8DIR_D) samples ADC channel 9 against configuration u16 bounds [13990, 13988] (0x36a6..0x36a4) paired with active-low detect contact GPIO 7.9."
+      "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, table 0x01812760 entry 0, key 73 = 8DIR_D) enters state 2 (callback 0x0123c108 returns 1) when ADC channel 9 lies in configuration u16 bounds [13990, 13988] (0x36a6..0x36a4) and GPIO 7.9 is low."
     },
     {
       "id": "row-11",
@@ -102,19 +108,25 @@
         "control_id": "focus_stick.left"
       },
       "electrical": {
-        "kind": "adc",
-        "connection_id": "controls-adc-9",
-        "intervals": [
+        "kind": "adc_conjunction",
+        "terms": [
           {
-            "kind": "configuration_u16",
-            "lower": 13994,
-            "upper": 13992
+            "connection_id": "controls-adc-9",
+            "interval": {
+              "kind": "configuration_u16",
+              "lower": 13994,
+              "upper": 13992
+            }
+          },
+          {
+            "connection_id": "controls-gpio-7-9",
+            "expected_level": false
           }
         ],
         "callback": 19120392,
         "expected_result": 1
       },
-      "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, table 0x01812764 entry 1, key 75 = 8DIR_L) samples ADC channel 9 against configuration u16 bounds [13994, 13992] (0x36aa..0x36a8) paired with active-low detect contact GPIO 7.9."
+      "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, table 0x01812760 entry 1, key 75 = 8DIR_L) enters state 2 (callback 0x0123c108 returns 1) when ADC channel 9 lies in configuration u16 bounds [13994, 13992] (0x36aa..0x36a8) and GPIO 7.9 is low."
     },
     {
       "id": "row-12",
@@ -123,19 +135,25 @@
         "control_id": "focus_stick.right"
       },
       "electrical": {
-        "kind": "adc",
-        "connection_id": "controls-adc-9",
-        "intervals": [
+        "kind": "adc_conjunction",
+        "terms": [
           {
-            "kind": "configuration_u16",
-            "lower": 14002,
-            "upper": 14000
+            "connection_id": "controls-adc-9",
+            "interval": {
+              "kind": "configuration_u16",
+              "lower": 14002,
+              "upper": 14000
+            }
+          },
+          {
+            "connection_id": "controls-gpio-7-9",
+            "expected_level": false
           }
         ],
         "callback": 19120392,
         "expected_result": 1
       },
-      "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, table 0x01812764 entry 3, key 74 = 8DIR_R) samples ADC channel 9 against configuration u16 bounds [14002, 14000] (0x36b2..0x36b0) paired with active-low detect contact GPIO 7.9."
+      "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, table 0x01812760 entry 3, key 74 = 8DIR_R) enters state 2 (callback 0x0123c108 returns 1) when ADC channel 9 lies in configuration u16 bounds [14002, 14000] (0x36b2..0x36b0) and GPIO 7.9 is low."
     },
     {
       "id": "row-13",
@@ -144,19 +162,94 @@
         "control_id": "focus_stick.up"
       },
       "electrical": {
-        "kind": "adc",
-        "connection_id": "controls-adc-9",
-        "intervals": [
+        "kind": "adc_conjunction",
+        "terms": [
           {
-            "kind": "configuration_u16",
-            "lower": 14010,
-            "upper": 14008
+            "connection_id": "controls-adc-9",
+            "interval": {
+              "kind": "configuration_u16",
+              "lower": 14010,
+              "upper": 14008
+            }
+          },
+          {
+            "connection_id": "controls-gpio-7-9",
+            "expected_level": false
           }
         ],
         "callback": 19120392,
         "expected_result": 1
       },
-      "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, table 0x01812764 entry 5, key 72 = 8DIR_U) samples ADC channel 9 against configuration u16 bounds [14010, 14008] (0x36ba..0x36b8) paired with active-low detect contact GPIO 7.9."
+      "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, table 0x01812760 entry 5, key 72 = 8DIR_U) enters state 2 (callback 0x0123c108 returns 1) when ADC channel 9 lies in configuration u16 bounds [14010, 14008] (0x36ba..0x36b8) and GPIO 7.9 is low."
+    },
+    {
+      "id": "row-18",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick"
+      },
+      "electrical": {
+        "kind": "adc_conjunction",
+        "terms": [
+          {
+            "connection_id": "controls-adc-9",
+            "interval": {
+              "kind": "literal",
+              "lower": 0,
+              "upper": 4095,
+              "unless": [
+                {
+                  "kind": "configuration_u16",
+                  "lower": 13990,
+                  "upper": 13988
+                },
+                {
+                  "kind": "configuration_u16",
+                  "lower": 13994,
+                  "upper": 13992
+                },
+                {
+                  "kind": "configuration_u16",
+                  "lower": 13998,
+                  "upper": 13996
+                },
+                {
+                  "kind": "configuration_u16",
+                  "lower": 14002,
+                  "upper": 14000
+                },
+                {
+                  "kind": "configuration_u16",
+                  "lower": 14006,
+                  "upper": 14004
+                },
+                {
+                  "kind": "configuration_u16",
+                  "lower": 14010,
+                  "upper": 14008
+                },
+                {
+                  "kind": "configuration_u16",
+                  "lower": 14014,
+                  "upper": 14012
+                },
+                {
+                  "kind": "configuration_u16",
+                  "lower": 14018,
+                  "upper": 14016
+                }
+              ]
+            }
+          },
+          {
+            "connection_id": "controls-gpio-7-9",
+            "expected_level": false
+          }
+        ],
+        "callback": 19120392,
+        "expected_result": 1
+      },
+      "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, key 71 = 8DIR_PUSH) enters state 5 (callback 0x0123c108 returns 1) when GPIO 7.9 is low and ADC channel 9 lies outside all eight calibrated direction bands in table 0x01812760."
     },
     {
       "id": "row-20",

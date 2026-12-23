@@ -1,5 +1,24 @@
 {
   "$defs": {
+    "AdcBandTerm": {
+      "additionalProperties": false,
+      "description": "One ADC connection and the interval required on its sample.",
+      "properties": {
+        "connection_id": {
+          "description": "Body connection carrying this sample.",
+          "type": "string"
+        },
+        "interval": {
+          "$ref": "#/$defs/AdcInterval",
+          "description": "Unconditional interval tested on this sample."
+        }
+      },
+      "required": [
+        "connection_id",
+        "interval"
+      ],
+      "type": "object"
+    },
     "AdcCondition": {
       "description": "Scanner state a callback requires before an analog interval counts.",
       "oneOf": [
@@ -197,30 +216,24 @@
       ]
     },
     "AdcTerm": {
-      "additionalProperties": false,
-      "description": "One ADC connection and the band required by a compound callback.",
-      "properties": {
-        "connection_id": {
-          "description": "Body connection carrying this sample.",
-          "type": "string"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AdcBandTerm",
+          "description": "One ADC connection and its required sample band."
         },
-        "interval": {
-          "$ref": "#/$defs/AdcInterval",
-          "description": "Unconditional interval tested on this sample."
+        {
+          "$ref": "#/$defs/GpioContactTerm",
+          "description": "One GPIO contact and its required logic level."
         }
-      },
-      "required": [
-        "connection_id",
-        "interval"
       ],
-      "type": "object"
+      "description": "One connection term required by a compound callback."
     },
     "ElectricalInput": {
       "description": "Located electrical meaning, separate from scanner table operands.",
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "A callback whose Boolean result is the conjunction of several ADC bands.",
+          "description": "A callback whose Boolean result is the conjunction of ADC bands and optional GPIO contacts.",
           "properties": {
             "callback": {
               "description": "Located callback evaluating all terms.",
@@ -638,6 +651,25 @@
           "type": "object"
         }
       ]
+    },
+    "GpioContactTerm": {
+      "additionalProperties": false,
+      "description": "One GPIO connection and the logic level required on its contact.",
+      "properties": {
+        "connection_id": {
+          "description": "Body connection carrying this digital contact.",
+          "type": "string"
+        },
+        "expected_level": {
+          "description": "Logic level required on the contact.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connection_id",
+        "expected_level"
+      ],
+      "type": "object"
     },
     "GpioScanner": {
       "description": "Firmware scanner predicates used for digital keys.",

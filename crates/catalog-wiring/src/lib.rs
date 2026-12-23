@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use fujimod_catalog::reference::{ConnectionSignal, ResolvedSelection};
 use fujimod_catalog_construction::ConstructionModel;
 use fujimod_catalog_controls::{
-    AdcCondition, AdcEncoderCalibration, AdcInterval, ControlBehavior, ControlMotion,
+    AdcCondition, AdcEncoderCalibration, AdcInterval, AdcTerm, ControlBehavior, ControlMotion,
     ElectricalInput, FirmwareControlIds, InputBinding, InputTarget, LocatedInput, PhysicalControl,
     PhysicalControls,
     facts::{ConfigurationLocation, ControlInterface, DecodedTouch},
@@ -83,6 +83,14 @@ pub struct Wire {
     pub scanner_record: Option<ScannerRecord>,
 }
 
+/// One concrete electrical term inside a conjunction predicate.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConjunctionTerm {
+    Adc { channel: u8, interval: AdcInterval },
+    Gpio { port: u8, pin: u8, active_level: u8 },
+}
+
 /// An electrical predicate on concrete body signals.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -104,7 +112,7 @@ pub enum WireKind {
         expected_result: Option<u32>,
     },
     AdcConjunction {
-        terms: Vec<(u8, AdcInterval)>,
+        terms: Vec<ConjunctionTerm>,
         expected_result: u32,
     },
     SerialStatus {
@@ -166,7 +174,10 @@ impl WireKind {
                 .collect(),
             Self::AdcConjunction { terms, .. } => terms
                 .iter()
-                .map(|(channel, interval)| (*channel, interval))
+                .filter_map(|term| match term {
+                    ConjunctionTerm::Adc { channel, interval } => Some((*channel, interval)),
+                    ConjunctionTerm::Gpio { .. } => None,
+                })
                 .collect(),
             _ => Vec::new(),
         }
@@ -765,11 +776,25 @@ impl Resolver<'_> {
             } => WireKind::AdcConjunction {
                 terms: terms
                     .iter()
-                    .map(|term| {
-                        Ok((
-                            self.one_adc_channel(&term.connection_id)?,
-                            term.interval.clone(),
-                        ))
+                    .map(|term| match term {
+                        AdcTerm::Adc(term) => Ok(ConjunctionTerm::Adc {
+                            channel: self.one_adc_channel(&term.connection_id)?,
+                            interval: term.interval.clone(),
+                        }),
+                        AdcTerm::Gpio(term) => {
+                            let pins = self.gpio_pins(&term.connection_id)?;
+                            let [(port, pin)] = pins.as_slice() else {
+                                return Err(format!(
+                                    "Control input has incompatible body wiring: {}",
+                                    term.connection_id
+                                ));
+                            };
+                            Ok(ConjunctionTerm::Gpio {
+                                port: *port,
+                                pin: *pin,
+                                active_level: u8::from(term.expected_level),
+                            })
+                        }
                     })
                     .collect::<Result<_, String>>()?,
                 expected_result: *expected_result,
@@ -1674,6 +1699,60 @@ mod tests {
                     active: false
                 },
                 "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn gfx100s_focus_stick_wires_adc_and_gpio_conjunction_terms() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("gfx100s-213")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        let stick = located
+            .controls
+            .iter()
+            .find(|row| row.id == "focus_stick")
+            .unwrap();
+        assert_eq!(stick.unavailable, None);
+        for (action, key) in [
+            ("up", "8DIR_U"),
+            ("down", "8DIR_D"),
+            ("left", "8DIR_L"),
+            ("right", "8DIR_R"),
+            ("press", "8DIR_PUSH"),
+        ] {
+            assert_eq!(
+                stick.action(action),
+                Some(&[key.to_owned()][..]),
+                "{action}"
+            );
+            let [wire] = stick.input[key].as_slice() else {
+                panic!("expected one wire for {key}");
+            };
+            let super::WireKind::AdcConjunction {
+                terms,
+                expected_result,
+            } = &wire.kind
+            else {
+                panic!("expected AdcConjunction for {key}, got {:?}", wire.kind);
+            };
+            assert_eq!(*expected_result, 1, "{key}");
+            assert_eq!(terms.len(), 2, "{key}");
+            assert!(
+                matches!(terms[0], super::ConjunctionTerm::Adc { channel: 9, .. }),
+                "{key}: {:?}",
+                terms[0]
+            );
+            assert_eq!(
+                terms[1],
+                super::ConjunctionTerm::Gpio {
+                    port: 7,
+                    pin: 9,
+                    active_level: 0,
+                },
+                "{key}"
             );
         }
     }

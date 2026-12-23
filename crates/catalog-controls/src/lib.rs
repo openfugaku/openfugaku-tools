@@ -799,7 +799,7 @@ pub struct AdcEncoderCalibration {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub enum ElectricalInput {
-    /// A callback whose Boolean result is the conjunction of several ADC bands.
+    /// A callback whose Boolean result is the conjunction of ADC bands and optional GPIO contacts.
     AdcConjunction {
         /// Every term must hold for the callback to return one.
         terms: Vec<AdcTerm>,
@@ -916,7 +916,7 @@ pub enum ElectricalInput {
     },
 }
 
-/// One ADC connection and the band required by a compound callback.
+/// One ADC connection and the interval required on its sample.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -925,11 +925,53 @@ pub enum ElectricalInput {
     derive(tsify::Tsify),
     tsify(hashmap_as_object, missing_as_null)
 )]
-pub struct AdcTerm {
+pub struct AdcBandTerm {
     /// Body connection carrying this sample.
     pub connection_id: String,
     /// Unconditional interval tested on this sample.
     pub interval: AdcInterval,
+}
+
+/// One GPIO connection and the logic level required on its contact.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct GpioContactTerm {
+    /// Body connection carrying this digital contact.
+    pub connection_id: String,
+    /// Logic level required on the contact.
+    pub expected_level: bool,
+}
+
+/// One connection term required by a compound callback.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum AdcTerm {
+    /// One ADC connection and its required sample band.
+    Adc(AdcBandTerm),
+    /// One GPIO contact and its required logic level.
+    Gpio(GpioContactTerm),
+}
+
+impl AdcTerm {
+    /// Body connection carried by this conjunction term.
+    pub fn connection_id(&self) -> &str {
+        match self {
+            Self::Adc(term) => &term.connection_id,
+            Self::Gpio(term) => &term.connection_id,
+        }
+    }
 }
 
 impl ElectricalInput {
@@ -941,16 +983,29 @@ impl ElectricalInput {
         } = self
         {
             let mut seen = BTreeSet::new();
+            let has_adc = terms.iter().any(|term| matches!(term, AdcTerm::Adc(_)));
             if !(2..=12).contains(&terms.len())
+                || !has_adc
                 || *callback == 0
                 || callback % 4 != 0
                 || *expected_result > 1
                 || terms.iter().any(|term| {
-                    term.connection_id.is_empty()
-                        || !seen.insert(&term.connection_id)
-                        || !term.interval.bounds_valid()
-                        || term.interval.condition().is_some()
-                        || !term.interval.exclusions().is_empty()
+                    let id = term.connection_id();
+                    if id.is_empty() || !seen.insert(id) {
+                        return true;
+                    }
+                    match term {
+                        AdcTerm::Adc(term) => {
+                            !term.interval.bounds_valid()
+                                || term.interval.condition().is_some()
+                                || term.interval.exclusions().iter().any(|excluded| {
+                                    !excluded.bounds_valid()
+                                        || excluded.condition().is_some()
+                                        || !excluded.exclusions().is_empty()
+                                })
+                        }
+                        AdcTerm::Gpio(_) => false,
+                    }
                 })
             {
                 return Err("invalid ADC conjunction".into());
@@ -1822,22 +1877,24 @@ impl FirmwareControlIds {
                 ));
             }
             if let Some(electrical) = &input.electrical {
-                let connection_ids: Vec<&String> = match electrical {
+                let connection_ids: Vec<&str> = match electrical {
                     ElectricalInput::Adc { connection_id, .. }
                     | ElectricalInput::Gpio { connection_id, .. }
                     | ElectricalInput::GpioContacts { connection_id, .. }
                     | ElectricalInput::GpioTransition { connection_id, .. }
                     | ElectricalInput::AdcTransition { connection_id, .. }
-                    | ElectricalInput::GpioQuadrature { connection_id, .. } => vec![connection_id],
-                    ElectricalInput::GpioFixedCycle { connection_id, .. }
-                    | ElectricalInput::SerialStatus { connection_id, .. } => vec![connection_id],
+                    | ElectricalInput::GpioQuadrature { connection_id, .. }
+                    | ElectricalInput::GpioFixedCycle { connection_id, .. }
+                    | ElectricalInput::SerialStatus { connection_id, .. } => {
+                        vec![connection_id.as_str()]
+                    }
                     ElectricalInput::AdcConjunction { terms, .. } => {
-                        terms.iter().map(|term| &term.connection_id).collect()
+                        terms.iter().map(AdcTerm::connection_id).collect()
                     }
                 };
                 electrical.validate_conjunction()?;
                 for connection_id in connection_ids {
-                    if !connections.contains(connection_id.as_str()) {
+                    if !connections.contains(connection_id) {
                         return Err(format!(
                             "input {} has unknown electrical connection {connection_id}",
                             input.id
@@ -1848,7 +1905,8 @@ impl FirmwareControlIds {
                             .control(control_id)?
                             .control
                             .connection_ids
-                            .contains(connection_id)
+                            .iter()
+                            .any(|id| id == connection_id)
                     {
                         return Err(format!(
                             "input {} uses a connection not assigned to {control_id}",
@@ -2297,6 +2355,32 @@ mod tests {
         )
         .unwrap();
         assert!(!overflow.bounds_valid());
+
+        // Mixed ADC + GPIO contact conjunction (e.g. analog stick with active-low detect contact).
+        let mixed = json!({"kind":"adc_conjunction","callback":4096,"expected_result":1,
+        "terms":[
+            {"connection_id":"axis","interval":{"kind":"literal","lower":0,"upper":4095,
+                "unless":[{"kind":"configuration_u16","lower":13990,"upper":13988}]}},
+            {"connection_id":"detect","expected_level":false}
+        ]});
+        let parsed: ElectricalInput = serde_json::from_value(mixed.clone()).unwrap();
+        parsed.validate_conjunction().unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), mixed);
+
+        // Pure-GPIO conjunction is rejected (use gpio_contacts instead), as are nested exclusions.
+        for bad in [
+            json!({"kind":"adc_conjunction","callback":4096,"expected_result":1,
+                "terms":[{"connection_id":"a","expected_level":false},{"connection_id":"b","expected_level":true}]}),
+            json!({"kind":"adc_conjunction","callback":4096,"expected_result":1,
+            "terms":[
+                {"connection_id":"axis","interval":{"kind":"literal","lower":0,"upper":4095,
+                    "unless":[{"kind":"literal","lower":10,"upper":20,"unless":[{"kind":"literal","lower":12,"upper":14}]}]}},
+                {"connection_id":"detect","expected_level":false}
+            ]}),
+        ] {
+            let input: ElectricalInput = serde_json::from_value(bad).unwrap();
+            assert!(input.validate_conjunction().is_err());
+        }
     }
 
     #[test]

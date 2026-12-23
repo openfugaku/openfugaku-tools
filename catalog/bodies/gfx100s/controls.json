@@ -241,6 +241,10 @@
             "kind": "debug_key",
             "name": "8DIR_R"
           }
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "8DIR_PUSH"
         }
       }
     },

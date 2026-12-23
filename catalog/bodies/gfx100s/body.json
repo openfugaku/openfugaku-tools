@@ -30,16 +30,6 @@
       ],
       "dram_basis": "Installed DRAM capacity is unknown; this profile makes no body-level capacity claim."
     },
-    "card_slots": [
-      {
-        "controller_id": "sd-host-0",
-        "detect_connection_id": "sd-card-detect"
-      },
-      {
-        "controller_id": "sd-host-1",
-        "detect_connection_id": "sd-card-2-detect"
-      }
-    ],
     "reset_inputs": {
       "adc_input": {
         "basis": "Twelve simulated GFX100S startup samples from the modeled Program comparison. Physical levels are unknown.",
@@ -515,7 +505,17 @@
         "basis": "Nominal simulated ambient temperature for GFX100S startup.",
         "millicelsius": 25000
       }
-    }
+    },
+    "card_slots": [
+      {
+        "controller_id": "sd-host-0",
+        "detect_connection_id": "sd-card-detect"
+      },
+      {
+        "controller_id": "sd-host-1",
+        "detect_connection_id": "sd-card-2-detect"
+      }
+    ]
   },
   "storage_slots": [
     {

@@ -22,6 +22,11 @@ class AProfileStateVariant1(TypedDict, total=False):
     virtual_timer_irq: Required[int]
 
 
+class AdcBandTerm(TypedDict, total=False):
+    connection_id: Required[str]
+    interval: Required[AdcInterval]
+
+
 type AdcCondition = AdcConditionVariant0 | AdcConditionVariant1
 
 
@@ -61,9 +66,7 @@ class AdcIntervalVariant1(TypedDict, total=False):
     when: NotRequired[AdcCondition | None]
 
 
-class AdcTerm(TypedDict, total=False):
-    connection_id: Required[str]
-    interval: Required[AdcInterval]
+type AdcTerm = AdcBandTerm | GpioContactTerm
 
 
 class AdditionalUiModes(TypedDict, total=False):
@@ -3768,6 +3771,11 @@ class GlyphResources(TypedDict, total=False):
     icon_index: Required[int]
     record_size: Required[int]
     registry_address: Required[int]
+
+
+class GpioContactTerm(TypedDict, total=False):
+    connection_id: Required[str]
+    expected_level: Required[bool]
 
 
 class GpioFeedback(TypedDict, total=False):
