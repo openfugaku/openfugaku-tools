@@ -83,6 +83,20 @@ struct Mapping {
 /// One installed `Hook::Memory`. A load matches by the address the processor
 /// issued, a store by its physical address after translation; either matches
 /// when its first byte lies in `begin..=end`.
+///
+/// An access is reported once, before it reaches memory or a device, except:
+/// - A store that crosses a 4 KiB page is reported as one store per page,
+///   since the pages need not be physically adjacent. A crossing load is
+///   reported once, at its first byte.
+/// - The value of a 16-byte store is its low 8 bytes; `size` stays 16.
+/// - A store exclusive is reported while its reservation holds, before it
+///   takes the monitor lock, which the hook's owner may need. If another
+///   processor breaks the reservation in between, the reported store fails
+///   without writing, and the guest's retry is reported again. A store
+///   exclusive without a reservation is not reported.
+///
+/// The JIT writes guest registers back before each memory access, so a
+/// callback reads their values at the accessing instruction.
 struct MemoryHook {
     key: usize,
     callback: unsafe fn(Access, u64, i32, i64, *mut c_void),
@@ -133,6 +147,11 @@ impl State {
         })
     }
 
+    /// Whether a hook observes loads. Every load must then execute.
+    fn loads_hooked(&self) -> bool {
+        self.memory_hooks.borrow().iter().any(|hook| hook.read)
+    }
+
     /// Tell the memory hooks about one access before it reaches memory or a
     /// device. `matched` is the address hooks compare: the processor address
     /// of a load, the physical address of a store.
@@ -141,8 +160,9 @@ impl State {
             return;
         }
         let write = access == Access::Write;
-        // A callback may install or remove hooks.
-        let hooks: Vec<_> = self
+        // A callback may install or remove hooks. One it removes must not run
+        // again: its owner may already have released the callback data.
+        let matching: Vec<_> = self
             .memory_hooks
             .borrow()
             .iter()
@@ -150,9 +170,9 @@ impl State {
                 (if write { hook.write } else { hook.read })
                     && (hook.begin..=hook.end).contains(&matched)
             })
-            .map(|hook| (hook.callback, hook.data))
+            .map(|hook| hook.key)
             .collect();
-        if hooks.is_empty() {
+        if matching.is_empty() {
             return;
         }
         let mut word = [0; 8];
@@ -161,7 +181,16 @@ impl State {
             word[..kept].copy_from_slice(&value[..kept]);
         }
         let previous = self.hooked_pc.replace(Some(pc));
-        for (callback, data) in hooks {
+        for key in matching {
+            let installed = self
+                .memory_hooks
+                .borrow()
+                .iter()
+                .find(|hook| hook.key == key)
+                .map(|hook| (hook.callback, hook.data));
+            let Some((callback, data)) = installed else {
+                continue;
+            };
             unsafe {
                 callback(
                     access,
@@ -487,9 +516,8 @@ impl State {
         let resolved = self.physical(address, access)?;
         let (pointer, physical) = self.ram(resolved, width, Some(access))?;
         if !self.memory_hooks.borrow().is_empty() {
-            // Hooks run without the monitor lock, which their owner may take.
-            // A store is reported while its reservation holds; a peer that
-            // breaks it before the store below still makes that store fail.
+            // Hooks run without the monitor lock, which their owner may take,
+            // so a reported store can still fail below (see `MemoryHook`).
             if access == Access::Read {
                 self.observe_access(pc, access, address, bytes);
             } else if self.monitors()?.reservation(self.reservation)
@@ -3016,7 +3044,7 @@ mod tests {
             2
         }
         unsafe fn write_unused(_: u64, _: u32, _: u64, _: *mut c_void) {}
-        for isolated in [false, true] {
+        for (isolated, hooked) in [(false, false), (true, false), (true, true)] {
             let core = mapped_el1();
             core.write_memory(0x9008, &0x40_0401_u64.to_le_bytes())
                 .unwrap();
@@ -3063,6 +3091,14 @@ mod tests {
             code(&core, 0x20_0440, &[0xb9400020, 0xd65f03c0]);
             write(&core, Register::X(1), 0x20_0000);
             write(&core, Register::X(3), 0x800);
+            let accesses = Accesses {
+                core: &core,
+                seen: RefCell::default(),
+            };
+            if hooked {
+                unsafe { core.install_hook(memory_hook(&accesses, true, 0x20_0000, 0x20_0003)) }
+                    .unwrap();
+            }
             assert!(matches!(
                 run(&core, 0x400, 1024),
                 Exit::Hint(Hint::WaitForInterrupt)
@@ -3073,7 +3109,10 @@ mod tests {
             let mut saved = [0; 4];
             core.read_memory(0x20_0800, &mut saved).unwrap();
             assert_eq!(u32::from_le_bytes(saved), 1);
-            assert_eq!(core.state.poll.skipped() > 0, isolated);
+            // A load hook sees each load of the poll, so none is skipped.
+            assert_eq!(core.state.poll.skipped() > 0, isolated && !hooked);
+            // Each of the 126 rounds before the last five instructions loads once.
+            assert_eq!(accesses.seen.borrow().len(), if hooked { 126 } else { 0 });
         }
     }
 
@@ -3244,5 +3283,193 @@ mod tests {
         );
         assert_eq!(read(&core, Register::X(4)), 0);
         assert_eq!(word(&core, 0x20_1400), 0x77);
+    }
+
+    #[test]
+    fn memory_hooks_do_not_report_a_store_exclusive_without_a_reservation() {
+        let core = mapped_el1();
+        // STXR W4, W0, [X1]; WFI.
+        code(&core, 0x20_0400, &[0x8804_7c20, 0xd503_207f]);
+        write(&core, Register::X(1), 0x1400);
+        write(&core, Register::X(0), 0x77);
+        let accesses = Accesses {
+            core: &core,
+            seen: RefCell::default(),
+        };
+        unsafe { core.install_hook(memory_hook(&accesses, false, 0x20_1400, 0x20_1403)) }.unwrap();
+        run(&core, 0x400, 16);
+        assert_eq!(read(&core, Register::X(4)), 1);
+        assert_eq!(word(&core, 0x20_1400), 0);
+        assert!(accesses.seen.borrow().is_empty());
+    }
+
+    #[test]
+    fn memory_hooks_split_a_store_at_a_page_and_keep_the_size_of_a_vector_store() {
+        let core = mapped_el1();
+        // STR X0, [X1]; LDR X2, [X1]; STR Q0, [X3]; WFI.
+        code(
+            &core,
+            0x20_0400,
+            &[0xf900_0020, 0xf940_0022, 0x3d80_0060, 0xd503_207f],
+        );
+        write(&core, Register::X(0), 0x1122_3344_5566_7788);
+        write(&core, Register::X(1), 0xffc);
+        write(&core, Register::X(3), 0x1100);
+        let vector = [0x5a; 16];
+        core.write_register(Register::V(0), &vector).unwrap();
+        let accesses = Accesses {
+            core: &core,
+            seen: RefCell::default(),
+        };
+        // Only the second page's stores and loads that start on the first are hooked.
+        unsafe {
+            core.install_hook(memory_hook(&accesses, false, 0x20_1000, 0x20_1fff))
+                .unwrap();
+            core.install_hook(memory_hook(&accesses, true, 0xffc, 0xffc))
+                .unwrap();
+        }
+        run(&core, 0x400, 16);
+        assert_eq!(
+            *accesses.seen.borrow(),
+            [
+                (Access::Write, 0x20_1000, 4, 0x1122_3344, 0x400),
+                (Access::Read, 0xffc, 8, 0, 0x404),
+                (Access::Write, 0x20_1100, 16, 0x5a5a_5a5a_5a5a_5a5a, 0x408),
+            ]
+        );
+        assert_eq!(read(&core, Register::X(2)), 0x1122_3344_5566_7788);
+        let mut stored = [0; 16];
+        core.read_memory(0x20_1100, &mut stored).unwrap();
+        assert_eq!(stored, vector);
+    }
+
+    #[test]
+    fn an_unbounded_store_hook_sees_every_store_and_its_removal_restores_native_stores() {
+        let core = mapped_el1();
+        hooked_page_program(&core);
+        core.state.monitors().unwrap().begin_write_watch_window();
+        let accesses = Accesses {
+            core: &core,
+            seen: RefCell::default(),
+        };
+        let hook = unsafe {
+            core.install_hook(Hook::Memory {
+                callback: accessed,
+                data: (&accesses as *const Accesses).cast_mut().cast(),
+                read: false,
+                write: true,
+                range: HookRange::All,
+            })
+        }
+        .unwrap();
+        run(&core, 0x400, 16);
+        run(&core, 0x400, 16);
+        let stores: Vec<_> = accesses.seen.borrow().iter().map(|seen| seen.1).collect();
+        assert_eq!(stores, [0x20_1400, 0x20_1410, 0x20_1401].repeat(2));
+        assert!(core.state.pages.native_write_pointer(0x1400).is_none());
+        core.remove_hook(hook).unwrap();
+        run(&core, 0x400, 16);
+        assert_eq!(accesses.seen.borrow().len(), 6);
+        assert!(core.state.pages.native_write_pointer(0x1400).is_some());
+        core.state.monitors().unwrap().end_write_watch_window();
+    }
+
+    #[test]
+    fn a_memory_hook_reads_registers_as_the_accessing_instruction_finds_them() {
+        struct Links {
+            core: *const Core,
+            seen: RefCell<Vec<(u64, u64, u64)>>,
+        }
+        unsafe fn link(_: Access, _: u64, _: i32, _: i64, data: *mut c_void) {
+            let links = unsafe { &*data.cast::<Links>() };
+            let core = unsafe { &*links.core };
+            links.seen.borrow_mut().push((
+                read(core, Register::X(30)),
+                read(core, Register::Sp),
+                read(core, Register::Pstate) >> 28,
+            ));
+        }
+        let core = mapped_el1();
+        // One block that overwrites X30, SP and NZCV on both sides of a store.
+        code(
+            &core,
+            0x20_0400,
+            &[
+                0xd280_003e, // MOV X30, #1
+                0x9100_403f, // ADD SP, X1, #16
+                0xeb1f_03ff, // CMP XZR, XZR
+                0xb900_0020, // STR W0, [X1]
+                0xd280_005e, // MOV X30, #2
+                0x9100_803f, // ADD SP, X1, #32
+                0xf100_07ff, // CMP SP, #1
+                0xb900_0020, // STR W0, [X1]
+                0xd280_007e, // MOV X30, #3
+                0xd503_207f, // WFI
+            ],
+        );
+        write(&core, Register::X(1), 0x1400);
+        let links = Links {
+            core: &core,
+            seen: RefCell::default(),
+        };
+        unsafe {
+            core.install_hook(Hook::Memory {
+                callback: link,
+                data: (&links as *const Links).cast_mut().cast(),
+                read: false,
+                write: true,
+                range: HookRange::Inclusive {
+                    begin: 0x20_1400,
+                    end: 0x20_1403,
+                },
+            })
+        }
+        .unwrap();
+        run(&core, 0x400, 16);
+        // CMP sets Z and C for equal operands, C alone for a larger first one.
+        assert_eq!(*links.seen.borrow(), [(1, 0x1410, 6), (2, 0x1420, 2)]);
+        assert_eq!(read(&core, Register::X(30)), 3);
+    }
+
+    #[test]
+    fn a_memory_hook_removed_by_an_earlier_callback_does_not_run() {
+        struct Remover {
+            core: *const Core,
+            other: Cell<Option<HookId>>,
+        }
+        unsafe fn remove_other(_: Access, _: u64, _: i32, _: i64, data: *mut c_void) {
+            let remover = unsafe { &*data.cast::<Remover>() };
+            if let Some(other) = remover.other.take() {
+                unsafe { &*remover.core }.remove_hook(other).unwrap();
+            }
+        }
+        let core = mapped_el1();
+        hooked_page_program(&core);
+        let remover = Remover {
+            core: &core,
+            other: Cell::new(None),
+        };
+        let accesses = Accesses {
+            core: &core,
+            seen: RefCell::default(),
+        };
+        unsafe {
+            core.install_hook(Hook::Memory {
+                callback: remove_other,
+                data: (&remover as *const Remover).cast_mut().cast(),
+                read: false,
+                write: true,
+                range: HookRange::All,
+            })
+            .unwrap();
+            let other = core
+                .install_hook(memory_hook(&accesses, false, 0x20_1400, 0x20_1403))
+                .unwrap();
+            remover.other.set(Some(other));
+        }
+        run(&core, 0x400, 16);
+        assert!(remover.other.get().is_none());
+        assert!(accesses.seen.borrow().is_empty());
+        assert_eq!(core.state.memory_hooks.borrow().len(), 1);
     }
 }
