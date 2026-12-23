@@ -197,6 +197,7 @@ fn devices_and_resources(
         storage: None,
         serial_hold: None,
         film_lut: Default::default(),
+        card_raw_gain_row: firmware.id == "xt50-132",
         alarm_controller: None,
         power_resource: None,
         displays: BTreeMap::new(),

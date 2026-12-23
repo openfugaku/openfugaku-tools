@@ -47,7 +47,10 @@
 //! exposure. X-T50 1.32 in-camera RAW CONVERSION: the two develop runs (mode 0x11221000, input
 //! 0x80200000, the card RAW) write their picture at 0xbb200000, inside the still RAW the capture
 //! left at 0xbb10d140, and each mode 0x10002002 run that follows reads that picture from
-//! 0xbb200000.
+//! 0xbb200000. The gated `xt50-132` card-RAW profile (`card_raw_gain_row`) develops that card
+//! RAW (the `raw.is_none()` RAW-input branch only) with the calibrated E, the opt-in 40-u16 gain
+//! row and the first-set 3D table selector (see `super::colour`'s module notes); every other
+//! run keeps the Session 41 path and the static `0xff960000` LUT.
 //!
 //! Either way output pixel (x, y) takes input (crop x + x * crop width / output width, crop y +
 //! y * crop lines / output lines), nearest neighbour. Every run, banded or not, is handled on
@@ -949,7 +952,7 @@ pub fn rifp_run(
     raw: Option<StillRaw>,
     default_cfa: xtrans::Cfa,
 ) -> Result<YcPicture, String> {
-    rifp_run_with_lut(cx, word, raw, default_cfa, None)
+    rifp_run_with_lut(cx, word, raw, default_cfa, None, false)
 }
 
 /// One RIFP still run with an optional `0xff960000..0xff96d000` film 3D LUT memory.
@@ -959,6 +962,7 @@ pub fn rifp_run_with_lut(
     raw: Option<StillRaw>,
     default_cfa: xtrans::Cfa,
     film_lut: Option<&super::colour::FilmLutMemory>,
+    card_raw_gain_row: bool,
 ) -> Result<YcPicture, String> {
     let output = u64::from(word(0x40)) | (u64::from(word(0x44) & 7) << 32);
     let out_pitch = (word(0x50) & 0xfffff) as usize;
@@ -970,6 +974,7 @@ pub fn rifp_run_with_lut(
         Some(out_pitch),
         None,
         film_lut,
+        card_raw_gain_row,
         |cx, y, line| cx.ram_write(output + (y * out_pitch) as u64, line),
     )?;
     capture_run(cx, &word, output, out_pitch, out)?;
@@ -1163,7 +1168,7 @@ pub fn rifp_into_resz(
     default_cfa: xtrans::Cfa,
     job: &ReszJob,
 ) -> Result<(), String> {
-    rifp_into_resz_with_lut(cx, word, raw, default_cfa, job, None)
+    rifp_into_resz_with_lut(cx, word, raw, default_cfa, job, None, false)
 }
 
 /// [`rifp_into_resz`] with an optional `0xff960000..0xff96d000` film 3D LUT memory.
@@ -1174,6 +1179,7 @@ pub fn rifp_into_resz_with_lut(
     default_cfa: xtrans::Cfa,
     job: &ReszJob,
     film_lut: Option<&super::colour::FilmLutMemory>,
+    card_raw_gain_row: bool,
 ) -> Result<(), String> {
     if job.two_plane() {
         let (width, lines) = pixels_lines(word(0x20));
@@ -1193,6 +1199,7 @@ pub fn rifp_into_resz_with_lut(
             None,
             Some(&sampling),
             film_lut,
+            card_raw_gain_row,
             |cx, y, line| {
                 for (pair, yc) in line.as_chunks::<4>().0.iter().enumerate() {
                     luma[2 * pair..2 * pair + 2].copy_from_slice(&yc[..2]);
@@ -1217,6 +1224,7 @@ pub fn rifp_into_resz_with_lut(
         None,
         None,
         film_lut,
+        card_raw_gain_row,
         |cx, y, line| stream.feed(cx, y, line),
     )?;
     stream.finish()
@@ -1271,11 +1279,13 @@ fn rifp_lines(
     out_pitch: Option<usize>,
     sampling: Option<&Sampling>,
     film_lut: Option<&super::colour::FilmLutMemory>,
+    card_raw_gain_row: bool,
     mut emit: impl FnMut(&mut Cx<'_>, usize, &[u8]) -> Result<(), String>,
 ) -> Result<(usize, usize), String> {
     let address = |low, high| u64::from(word(low)) | (u64::from(word(high) & 7) << 32);
     let (input, pitch) = (address(0x0c, 0x10), word(0x1c) as usize);
     let output = address(0x40, 0x44);
+    let card_raw = raw.is_none();
     let ((width, lines), origin, crop, out) = match sampling {
         Some(sampling) => {
             let size = pixels_lines(word(0x20));
@@ -1307,8 +1317,18 @@ fn rifp_lines(
                         // The exposure of the session's last still picture, if any (a RAF this
                         // run recorded); the file's own exposure is not read. A card RAW the
                         // sensor channel never recorded develops at the calibrated card-RAW
-                        // exposure (see `super::colour`'s module notes).
-                        exposure: raw.map_or(super::colour::CARD_RAW_EXPOSURE, |r| r.exposure),
+                        // exposure (see `super::colour`'s module notes); the gated X-T50 profile
+                        // uses the gain-row-calibrated E instead.
+                        exposure: raw.map_or_else(
+                            || {
+                                if card_raw_gain_row {
+                                    super::colour::XT50_CARD_RAW_EXPOSURE
+                                } else {
+                                    super::colour::CARD_RAW_EXPOSURE
+                                }
+                            },
+                            |r| r.exposure,
+                        ),
                     }
                 },
             )
@@ -1385,9 +1405,20 @@ fn rifp_lines(
         .map_err(|e| format!("{}: {e}", geometry()))?
         .with_response(xtrans::Response::xt5(r.exposure));
         // The colour path words of this run (RIFP sub-block pages); a path the firmware left
-        // at the declared law keeps the declared development.
-        let path = super::colour::ColourPath::from_words(word)
-            .with_lut(film_lut.and_then(|mem| super::colour::FilmLut::from_words(|o| mem.word(o))));
+        // at the declared law keeps the declared development. The gated X-T50 card-RAW profile
+        // enables the gain row and selects the first-set 3D table instead of the static
+        // `0xff960000` table.
+        let path = super::colour::ColourPath::from_words(word);
+        let path = if card_raw_gain_row && card_raw {
+            let lut = super::colour::first_set_lut(word, |address, size| {
+                cx.ram_bytes(address, size).ok()
+            });
+            path.with_gain_row(word).with_lut(lut)
+        } else {
+            path.with_lut(
+                film_lut.and_then(|mem| super::colour::FilmLut::from_words(|o| mem.word(o))),
+            )
+        };
         cx.log(&format!(
             "{} develops {} RAW at site {phase:?}, exposure {:.3} x reference; colour path: {}{}",
             geometry(),
@@ -2425,6 +2456,7 @@ mod tests {
             develop,
             movie: true,
             film_lut: None,
+            card_raw_gain_row: false,
         });
         io.write(cx, 0xffd0104c, 4, 1);
         rifp
@@ -2473,6 +2505,7 @@ mod tests {
             develop: false,
             movie: true,
             film_lut: None,
+            card_raw_gain_row: false,
         });
         let mut resz = resz().with_raw_movie_path(output.clone());
         let mut cx = Cx::new(&mut host, 0, 0, 0);
@@ -2724,6 +2757,7 @@ mod tests {
             develop: true,
             movie: false,
             film_lut: None,
+            card_raw_gain_row: false,
         });
         let mut resz = resz();
         resz.rifp = Some(shared.clone());
@@ -2908,6 +2942,7 @@ mod tests {
             develop: false,
             movie: true,
             film_lut: None,
+            card_raw_gain_row: false,
         });
         let mut resz = resz().with_movie_path(shared.clone());
         let mut cx = Cx::new(&mut host, 0, 0, 0);
@@ -3047,6 +3082,7 @@ mod tests {
             develop: true,
             movie: false,
             film_lut: None,
+            card_raw_gain_row: false,
         });
         let mut resz = resz();
         resz.rifp = Some(shared.clone());
@@ -3169,6 +3205,7 @@ mod tests {
             develop: true,
             movie: false,
             film_lut: None,
+            card_raw_gain_row: false,
         });
         let mut cx = Cx::new(&mut host, 0, 0, 0);
         io.write(&mut cx, 0xffd0104c, 4, 1);
@@ -3625,5 +3662,141 @@ mod tests {
         let resz = resz();
         resz.rifp.as_ref().unwrap().set(Some(picture));
         resz
+    }
+
+    /// Film-1 PROVIA's 40-u16 record (`s42-films-blocks.json` zones).
+    const XT50_FILM1_ROW: [u16; 40] = [
+        2190, 2185, 2179, 2174, 2169, 2164, 2159, 2148, 2138, 2129, 2109, 2091, 2073, 2038, 2006,
+        1978, 1931, 1891, 1854, 1801, 1732, 1690, 1624, 1644, 1588, 1487, 1417, 1320, 1227, 1141,
+        1066, 990, 925, 871, 766, 694, 640, 585, 548, 512,
+    ];
+
+    fn xt50_set_row(words: &mut std::collections::BTreeMap<u64, u32>, points: &[u16; 40]) {
+        for (i, pair) in points.chunks(2).enumerate() {
+            let high = u32::from(pair.get(1).copied().unwrap_or(0));
+            words.insert(0x4008 + 4 * i as u64, u32::from(pair[0]) | high << 16);
+        }
+    }
+
+    fn xt50_set_matrix(
+        words: &mut std::collections::BTreeMap<u64, u32>,
+        at: u64,
+        matrix: [[i32; 3]; 3],
+    ) {
+        for (row, values) in matrix.iter().enumerate() {
+            for (column, value) in values.iter().enumerate() {
+                let index = 4 * row + column;
+                let word = at + (index as u64 / 2) * 4;
+                let shift = (index % 2) * 16;
+                *words.entry(word).or_default() |= ((*value as u32) & 0x1fff) << shift;
+            }
+        }
+    }
+
+    fn xt50_table_bytes(green: bool) -> Vec<u8> {
+        let mut bytes = vec![0u8; 0xb640];
+        for b in 0..17usize {
+            for g in 0..17usize {
+                for r in 0..17usize {
+                    let bank = ((b & 1) << 2) | ((g & 1) << 1) | (r & 1);
+                    let index = (b >> 1) * 81 + (g >> 1) * 9 + (r >> 1);
+                    let off = (bank * 729 + index) * 8;
+                    let axis = |i: usize| (i as f64 * 4095.0 / 16.0).round() as u32;
+                    let node = if green {
+                        [0, 4095, 0]
+                    } else {
+                        [axis(r), axis(g), axis(b)]
+                    };
+                    let w0 = node[0] | node[1] << 16;
+                    bytes[off..off + 4].copy_from_slice(&w0.to_le_bytes());
+                    bytes[off + 4..off + 8].copy_from_slice(&node[2].to_le_bytes());
+                }
+            }
+        }
+        bytes
+    }
+
+    fn xt50_develop(
+        template: &[u8],
+        words: &std::collections::BTreeMap<u64, u32>,
+        table: Option<&[u8]>,
+        card_raw_gain_row: bool,
+    ) -> [u8; 4] {
+        let mut ram = template.to_vec();
+        if let Some(table) = table {
+            ram[0x2000..0x2000 + table.len()].copy_from_slice(table);
+        }
+        let mut host = RecordingHost {
+            ram_base: RAM,
+            ram,
+            ..Default::default()
+        };
+        let word = |o: u64| words.get(&o).copied().unwrap_or(0);
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        rifp_run_with_lut(&mut cx, word, None, None, card_raw_gain_row).unwrap();
+        [
+            host.ram[0x1000],
+            host.ram[0x1001],
+            host.ram[0x1002],
+            host.ram[0x1003],
+        ]
+    }
+
+    /// The gated X-T50 card-RAW profile applies the calibrated E, the film-1 gain row and the
+    /// first-set 3D table; the default profile keeps the old 2.2 exposure and ignores both.
+    #[test]
+    fn the_gated_xt50_card_raw_profile_applies_row_e_and_selected_table() {
+        // Flat raw samples 4096 on every CFA site.
+        let mut template = vec![0u8; 0x10000];
+        for chunk in template[..64 * 12].chunks_exact_mut(2) {
+            chunk.copy_from_slice(&4096u16.to_le_bytes());
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, 64),
+            (0x20, 12 << 16 | 24),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 48),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+
+        // Row + E, no 3D table selected.
+        assert_eq!(
+            xt50_develop(&template, &words, None, true),
+            [216, 216, 138, 156]
+        );
+
+        // Enable the first-set selector with a synthetic constant-green table at RAM+0x2000.
+        let to_rgb = [[1024, 0, 1436], [1024, -352, -731], [1024, 1815, 0]];
+        let to_ycbcr = [[306, 601, 117], [-173, -339, 512], [512, -429, -83]];
+        let ptr = (RAM + 0x2000) as u32;
+        words.insert(0x6000, 1);
+        words.insert(0x6034, ptr);
+        words.insert(0x6038, 0);
+        words.insert(0x603c, 1);
+        xt50_set_matrix(&mut words, 0x6004, to_rgb);
+        xt50_set_matrix(&mut words, 0x601c, to_ycbcr);
+        let green = xt50_table_bytes(true);
+        // Table output constant green: Y=(601*255+512)>>10? In the model exact [150,44,21].
+        assert_eq!(
+            xt50_develop(&template, &words, Some(&green), true),
+            [150, 150, 44, 21]
+        );
+        // Default profile with the same words: old 2.2 exposure, row/table ignored.
+        assert_eq!(
+            xt50_develop(&template, &words, Some(&green), false),
+            [247, 247, 133, 134]
+        );
+        // Identity 8-bank table decodes and preserves the gated no-table result.
+        let identity = xt50_table_bytes(false);
+        assert_eq!(
+            xt50_develop(&template, &words, Some(&identity), true),
+            [216, 216, 138, 156]
+        );
     }
 }

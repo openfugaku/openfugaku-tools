@@ -107,6 +107,47 @@
 //! 31 = 3*10+1 control points) while this model interpolates the 31 points linearly; the
 //! cubic reading is not closer against the camera (Y mean abs 4.8 but correlation 0.955 for
 //! PROVIA against 5.1 / 0.990 for the linear one), so the interpolation was left as it was.
+//!
+//! # X-T50 1.32 calibrated card-RAW profile (Session 44, opt-in)
+//!
+//! A `card_raw_gain_row` profile flag (true only for firmware `xt50-132`) activates the
+//! Session 43-calibrated law on the card-RAW RAW-input branch only (`raw.is_none()` in the
+//! RIFP run). The default profile keeps the Session 41 exposure (`CARD_RAW_LEVEL_GAIN = 2.2`)
+//! and the static `0xff960000` table bit for bit; the gated profile uses:
+//!
+//! * **New E.** The 14-bit linear level is `clip(round(lin_raw * E), 0, 16383)` with
+//!   `lin_raw = (raw - 1024) * 16383 / (XT5_GAIN[c] * 7679.5)` and `E = 0.61`
+//!   ([`XT50_CARD_RAW_LEVEL_GAIN`]). The existing [`linear_levels`] computes exactly this when
+//!   the response exposure is `1 / E` ([`XT50_CARD_RAW_EXPOSURE`]):
+//!   `linear(c, sample) = (sample - 1024) / (XT5_GAIN[c] * exposure * 7679.5) = lin_raw * E / 16383`,
+//!   and its `.clamp(0, 1) * FULL` clips at `FULL` **after** the E gain (raw above ~13613 for
+//!   green clips, not at the X-T5 white raw 8704). On the five camera planes one global
+//!   `E = 0.62` gave mean Y error 3.70 vs 4.65 at 2.2; the profile uses 0.61 (the per-film best
+//!   is 0.557-0.646).
+//! * **Gain row `0xffd06004..0xffd06054`** (40 u16 points, weights word `0x000c0e06` = 6, 14,
+//!   12). Thirteen cubic Bezier segments with widths
+//!   `[4,4,8,16,32,64,128,256,512,512,512,1024,1024]` (sum 4096, `T_BITS = 9`, 512 = x1) give
+//!   `g(b)` from a 12-bit weighted luma `b`:
+//!   `b = clamp(((wR >> 2) * 6 + (wG >> 2) * 14 + (wB >> 2) * 12) >> 5, 0, 4095)`. The offline
+//!   replica used `round((6R + 14G + 12B) / 128)`; the integer form above is the X100VI-exact
+//!   form and was validated to the same level. Applied after colour gains and before the
+//!   film matrix/curves: `x12 = min((w * g) >> 11, 4095)`, `x14 = x12 << 2`. The row is absent
+//!   when all 40 u16 are 0 or all `0x0200` (the unity record) and is opt-in
+//!   ([`ColourPath::with_gain_row`]).
+//! * **First-set 3D table `0xffd08000..0xffd0803c`.** On the gated card-RAW branch the static
+//!   boot table (`0xff960000`, REALA ACE table 3 for every film) is replaced by the first-set
+//!   selector: `0xffd08000` bit 0 enable, `0xffd08004..0xffd08018` nine signed 13-bit Q10
+//!   YCbCr->RGB fields, `0xffd0801c..0xffd08030` nine RGB->YCbCr fields,
+//!   `0xffd08034`/`0xffd08038` low/high pointer, and `0xffd0803c` bit 0 second enable (which
+//!   trails the same enable in every recorded film; the selection follows bit 0 of
+//!   `0xffd08000` and the pointer). Disabled or pointer 0 means **no** 3D table (never the
+//!   static `0xff960000` one). Enabled reads `0xb640` bytes at the pointer (`0x1_f7f00000 +
+//!   type * 0xb640`, the 8-bank 17^3 12-bit node layout of [`FilmLut::from_words`]) from guest
+//!   RAM and decodes it with the two Q10 matrices; a failed or all-zero read falls back to the
+//!   firmware-stored table at `0x1d1dd88 + type * 0xb640`. Trace: film-9 -> table 2, film-11 ->
+//!   table 1, REALA ACE -> table 3, film-1/4/12 -> no table (film-12 writes the matrices but
+//!   enable/pointer 0). The shadow map, extra-colour block, detail/NR and demosaic remain
+//!   unmodelled.
 use fujimod_emulator_imaging::xtrans;
 use std::sync::{Arc, Mutex};
 
@@ -117,6 +158,10 @@ use std::sync::{Arc, Mutex};
 pub const CARD_RAW_EXPOSURE: f64 = 1.0 / CARD_RAW_LEVEL_GAIN;
 /// The camera's level gain of a card RAW before the programmed tone curve (`1/CARD_RAW_EXPOSURE`).
 pub const CARD_RAW_LEVEL_GAIN: f64 = 2.2;
+/// Calibrated X-T50 1.32 card-RAW level gain E with the 40-u16 gain row (Session 43).
+pub const XT50_CARD_RAW_LEVEL_GAIN: f64 = 0.61;
+/// Exposure (`1 / E`) that makes [`linear_levels`] produce `clip(round(lin_raw * E), 0, FULL)`.
+pub const XT50_CARD_RAW_EXPOSURE: f64 = 1.0 / XT50_CARD_RAW_LEVEL_GAIN;
 
 /// Base and byte span of the XP5 3D LUT register bank (`0xff960000..0xff96d000`).
 pub const FILM_LUT_BASE: u64 = 0xff96_0000;
@@ -292,6 +337,46 @@ impl FilmLut {
         })
     }
 
+    /// Decode a 17 x 17 x 17 node table stored as the XP5 8-bank packed 12-bit node layout
+    /// (`0xb640` bytes, the same layout [`FilmLut::from_words`] reads from `0xff960000`),
+    /// with the two Q10 matrices given directly (the first-set `0xffd08004`/`0xffd0801c`
+    /// fields). Returns `None` when either matrix is zero, the buffer is short, or all nodes
+    /// are zero.
+    pub fn from_table_bytes(
+        bytes: &[u8],
+        to_rgb: [[i32; 3]; 3],
+        to_ycbcr: [[i32; 3]; 3],
+    ) -> Option<Self> {
+        if to_rgb == [[0; 3]; 3] || to_ycbcr == [[0; 3]; 3] || bytes.len() < 8 * 729 * 8 {
+            return None;
+        }
+        let mut nodes = Vec::with_capacity(LUT_AXIS * LUT_AXIS * LUT_AXIS);
+        for b in 0..LUT_AXIS {
+            for g in 0..LUT_AXIS {
+                for r in 0..LUT_AXIS {
+                    let bank = ((b & 1) << 2) | ((g & 1) << 1) | (r & 1);
+                    let index = (b >> 1) * 81 + (g >> 1) * 9 + (r >> 1);
+                    let off = (bank * 729 + index) * 8;
+                    let w0 = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+                    let w1 = u32::from_le_bytes(bytes[off + 4..off + 8].try_into().unwrap());
+                    nodes.push([
+                        (w0 & 0xfff) as u16,
+                        ((w0 >> 16) & 0xfff) as u16,
+                        (w1 & 0xfff) as u16,
+                    ]);
+                }
+            }
+        }
+        if nodes.iter().all(|n| *n == [0, 0, 0]) {
+            return None;
+        }
+        Some(Self {
+            nodes,
+            to_rgb,
+            to_ycbcr,
+        })
+    }
+
     /// Transform `[Y, Cb, Cr]` (`Cb, Cr` centred at 0) through `to_rgb`, trilinear 17^3
     /// interpolation, and `to_ycbcr`.
     pub fn apply(&self, ycc: [f64; 3]) -> [f64; 3] {
@@ -333,6 +418,128 @@ const YC_SWITCHES: u64 = 0x5100;
 const YCBCR: u64 = 0x5200;
 const CHROMA: u64 = 0x5234;
 const LUMA_BANDS: u64 = 0x5258;
+
+/// XP5 40-u16 gain row (`0xffd06004..0xffd06054`), offsets from `0xffd02000`.
+const GAIN_ROW_WEIGHTS: u64 = 0x4004;
+const GAIN_ROW: u64 = 0x4008;
+const GAIN_ROW_POINTS: usize = 40;
+const GAIN_ROW_WIDTHS: [usize; 13] = [4, 4, 8, 16, 32, 64, 128, 256, 512, 512, 512, 1024, 1024];
+
+/// XP5 first-set 3D table selector (`0xffd08000..0xffd0803c`), offsets from `0xffd02000`.
+const FIRST_TABLE_ENABLE: u64 = 0x6000;
+const FIRST_TABLE_TO_RGB: u64 = 0x6004;
+const FIRST_TABLE_TO_YCBCR: u64 = 0x601c;
+const FIRST_TABLE_PTR_LO: u64 = 0x6034;
+const FIRST_TABLE_PTR_HI: u64 = 0x6038;
+const FIRST_TABLE_SECOND_ENABLE: u64 = 0x603c;
+const TABLE_DATA_SIZE: usize = 0xb640;
+const TABLE_PTR_BASE: u64 = 0x1_f7f0_0000;
+const TABLE_STRIDE: u64 = 0xb640;
+const FIRMWARE_TABLE_BASE: u64 = 0x1d1_dd88;
+
+/// One 40-u16 gain row: 13 cubic Bezier segments over a 12-bit weighted luma.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GainRow {
+    weights: [i32; 3],
+    lut: Box<[u16; 4096]>,
+}
+
+fn bezier_row(points: &[u16; GAIN_ROW_POINTS]) -> Box<[u16; 4096]> {
+    const T_BITS: i64 = 9;
+    const S: i64 = 1 << T_BITS;
+    let mut row = Box::new([0u16; 4096]);
+    let mut start = 0usize;
+    for (segment, width) in GAIN_ROW_WIDTHS.into_iter().enumerate() {
+        let n = width as i64;
+        for b in start..start + width {
+            let t = ((b - start) as i64 * S) / n;
+            let u = S - t;
+            let p = |i: usize| i64::from(points[3 * segment + i]);
+            let out = (u * u * u * p(0)
+                + 3 * u * u * t * p(1)
+                + 3 * u * t * t * p(2)
+                + t * t * t * p(3)
+                + (S * S * S >> 1))
+                >> (3 * T_BITS);
+            row[b] = out.clamp(0, i64::from(u16::MAX)) as u16;
+        }
+        start += width;
+    }
+    row
+}
+
+impl GainRow {
+    /// Parse from `word` offsets (from `0xffd02000`); `None` when the 40 u16 are all 0 or
+    /// all `0x0200` (the unity record).
+    fn from_words(word: impl Fn(u64) -> u32) -> Option<Self> {
+        let points: [u16; GAIN_ROW_POINTS] = std::array::from_fn(|i| {
+            let i = i as u64;
+            ((word(GAIN_ROW + i / 2 * 4) >> (i % 2 * 16)) & 0xffff) as u16
+        });
+        if points.iter().all(|p| *p == 0) || points.iter().all(|p| *p == 0x0200) {
+            return None;
+        }
+        let weights = word(GAIN_ROW_WEIGHTS);
+        Some(Self {
+            weights: [
+                (weights & 0xff) as i32,
+                (weights >> 8 & 0xff) as i32,
+                (weights >> 16 & 0xff) as i32,
+            ],
+            lut: bezier_row(&points),
+        })
+    }
+
+    /// 12-bit weighted luma of 14-bit linear RGB (`6R + 14G + 12B`).
+    fn luma(&self, rgb: [i32; 3]) -> usize {
+        let weighted = (0..3)
+            .map(|c| i64::from(rgb[c] >> 2) * i64::from(self.weights[c]))
+            .sum::<i64>()
+            >> 5;
+        weighted.clamp(0, 4095) as usize
+    }
+
+    /// Apply the row to 14-bit linear RGB: `min((w * g) >> 11, 4095) << 2`.
+    fn apply(&self, rgb: [i32; 3]) -> [i32; 3] {
+        let gain = i64::from(self.lut[self.luma(rgb)]);
+        rgb.map(|w| {
+            let level = (i64::from(w) * gain) >> 11;
+            (level.clamp(0, 4095) as i32) << 2
+        })
+    }
+}
+
+/// Decode the first-set 3D table selected by the `0xffd08000..0xffd0803c` words, reading
+/// `0xb640` bytes from the pointer (then from the firmware stored table at
+/// `0x1d1dd88 + type * 0xb640`) through `read`. `None` when disabled, pointer 0, or neither
+/// copy decodes to a nonzero node table with nonzero matrices.
+pub fn first_set_lut(
+    word: impl Fn(u64) -> u32,
+    mut read: impl FnMut(u64, usize) -> Option<Vec<u8>>,
+) -> Option<FilmLut> {
+    if word(FIRST_TABLE_ENABLE) & 1 == 0 {
+        return None;
+    }
+    let _second_enable = word(FIRST_TABLE_SECOND_ENABLE) & 1;
+    let ptr = u64::from(word(FIRST_TABLE_PTR_LO)) | (u64::from(word(FIRST_TABLE_PTR_HI) & 7) << 32);
+    if ptr == 0 {
+        return None;
+    }
+    let to_rgb = matrix(&word, FIRST_TABLE_TO_RGB, false);
+    let to_ycbcr = matrix(&word, FIRST_TABLE_TO_YCBCR, false);
+    if let Some(bytes) = read(ptr, TABLE_DATA_SIZE)
+        && let Some(lut) = FilmLut::from_table_bytes(&bytes, to_rgb, to_ycbcr)
+    {
+        return Some(lut);
+    }
+    let offset = ptr.checked_sub(TABLE_PTR_BASE)?;
+    let kind = offset / TABLE_STRIDE;
+    if offset % TABLE_STRIDE != 0 || kind >= 4 {
+        return None;
+    }
+    let bytes = read(FIRMWARE_TABLE_BASE + kind * TABLE_STRIDE, TABLE_DATA_SIZE)?;
+    FilmLut::from_table_bytes(&bytes, to_rgb, to_ycbcr)
+}
 
 /// The luma-band stage: four luma bounds and five `(shift, gain)` chroma multipliers (Q8).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -377,6 +584,8 @@ pub struct ColourPath {
     pub luma_bands: Option<LumaBands>,
     /// Optional 17 x 17 x 17 film 3D LUT stage (`0xff960000..0xff96cb34`).
     pub lut: Option<Box<FilmLut>>,
+    /// Opt-in XP5 40-u16 gain row (`0xffd06004..0xffd06054`).
+    gain_row: Option<GainRow>,
 }
 
 /// A 13-bit signed field.
@@ -484,7 +693,14 @@ impl ColourPath {
             chroma: (word(YC_SWITCHES) & 1 << 4 != 0 && chroma != IDENTITY).then_some(chroma),
             luma_bands: bands,
             lut: None,
+            gain_row: None,
         }
+    }
+    /// Enable the XP5 40-u16 gain row from `word` offsets (from `0xffd02000`); an absent or
+    /// unity (`0x0200`) row leaves the stage off.
+    pub fn with_gain_row(mut self, word: impl Fn(u64) -> u32) -> Self {
+        self.gain_row = GainRow::from_words(word);
+        self
     }
     /// Attach a decoded film 3D LUT stage.
     pub fn with_lut(mut self, lut: Option<FilmLut>) -> Self {
@@ -501,11 +717,15 @@ impl ColourPath {
             && self.chroma.is_none()
             && self.luma_bands.is_none()
             && self.lut.is_none()
+            && self.gain_row.is_none()
     }
     /// Y, Cb and Cr (not clamped) of linear 14-bit red, green and blue (see the module notes).
     pub fn ycbcr(&self, linear: [u16; 3]) -> [i32; 3] {
         let mut rgb: [i32; 3] =
             std::array::from_fn(|c| ((i32::from(linear[c]) * self.gains[c]) >> 8).min(FULL));
+        if let Some(gain_row) = &self.gain_row {
+            rgb = gain_row.apply(rgb);
+        }
         if let Some(matrix) = &self.matrix {
             rgb = matrix.map(|row| {
                 ((row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2] + 512) >> 10).clamp(0, FULL)
@@ -557,6 +777,9 @@ impl ColourPath {
         }
         if let Some(bands) = &self.luma_bands {
             parts.push(format!("luma bands {bands:?}"));
+        }
+        if self.gain_row.is_some() {
+            parts.push("gain row".into());
         }
         if self.lut.is_some() {
             parts.push("film 3D LUT".into());
@@ -1005,5 +1228,204 @@ mod tests {
         mem.write(FILM_LUT_BASE + LUT_BUFFER_SELECT, 4, 1);
         assert_eq!(mem.word(0), table_word as u32);
         assert_eq!(mem.word(4), 0x789);
+    }
+
+    /// Film-1 PROVIA's 40-u16 record (`s42-films-blocks.json` zones).
+    const FILM1_ROW: [u16; 40] = [
+        2190, 2185, 2179, 2174, 2169, 2164, 2159, 2148, 2138, 2129, 2109, 2091, 2073, 2038, 2006,
+        1978, 1931, 1891, 1854, 1801, 1732, 1690, 1624, 1644, 1588, 1487, 1417, 1320, 1227, 1141,
+        1066, 990, 925, 871, 766, 694, 640, 585, 548, 512,
+    ];
+
+    fn set_row(words: &mut BTreeMap<u64, u32>, points: &[u16; 40]) {
+        for (i, pair) in points.chunks(2).enumerate() {
+            let high = u32::from(pair.get(1).copied().unwrap_or(0));
+            words.insert(GAIN_ROW + 4 * i as u64, u32::from(pair[0]) | high << 16);
+        }
+    }
+
+    fn set_matrix(words: &mut BTreeMap<u64, u32>, at: u64, m: [[i32; 3]; 3]) {
+        for (row, values) in m.iter().enumerate() {
+            for (column, value) in values.iter().enumerate() {
+                let index = 4 * row + column;
+                let word = at + (index as u64 / 2) * 4;
+                let shift = (index % 2) * 16;
+                *words.entry(word).or_default() |= ((*value as u32) & 0x1fff) << shift;
+            }
+        }
+    }
+
+    fn table_bytes(swap_rb: bool) -> Vec<u8> {
+        let mut bytes = vec![0u8; TABLE_DATA_SIZE];
+        for b in 0..LUT_AXIS {
+            for g in 0..LUT_AXIS {
+                for r in 0..LUT_AXIS {
+                    let bank = ((b & 1) << 2) | ((g & 1) << 1) | (r & 1);
+                    let index = (b >> 1) * 81 + (g >> 1) * 9 + (r >> 1);
+                    let off = (bank * 729 + index) * 8;
+                    let scale = |v: usize| ((v * 4095) / (LUT_AXIS - 1)) as u32;
+                    let (nr, ng, nb) = if swap_rb {
+                        (scale(b), scale(g), scale(r))
+                    } else {
+                        (scale(r), scale(g), scale(b))
+                    };
+                    bytes[off..off + 4].copy_from_slice(&(nr | ng << 16).to_le_bytes());
+                    bytes[off + 4..off + 8].copy_from_slice(&nb.to_le_bytes());
+                }
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn gain_row_bezier_matches_the_film_record() {
+        let row = bezier_row(&FILM1_ROW);
+        for (b, expected) in [
+            (0usize, 2190u16),
+            (1, 2186),
+            (4, 2174),
+            (8, 2159),
+            (32, 2073),
+            (187, 1775),
+            (512, 1588),
+            (1024, 1320),
+            (2048, 871),
+            (4095, 512),
+        ] {
+            assert_eq!(row[b], expected, "b={b}");
+        }
+    }
+
+    #[test]
+    fn gain_row_weights_row_presence_and_opt_in() {
+        let mut words = stock();
+        words.insert(GAIN_ROW_WEIGHTS, 0x000c_0e06);
+        set_row(&mut words, &FILM1_ROW);
+        let get = |o: u64| words.get(&o).copied().unwrap_or(0);
+        let row = GainRow::from_words(get).expect("non-unity row");
+        assert_eq!(row.weights, [6, 14, 12]);
+        assert_eq!(row.luma([12000, 12000, 12000]), 3000);
+        assert_eq!(
+            row.luma([8192, 4096, 2048]),
+            (2048 * 6 + 1024 * 14 + 512 * 12) >> 5
+        );
+        assert_eq!(row.luma([u16::MAX as i32; 3]), 4095);
+
+        // All zero and all 0x0200 are absent.
+        let mut zero = BTreeMap::new();
+        set_row(&mut zero, &[0; 40]);
+        assert!(GainRow::from_words(|o| zero.get(&o).copied().unwrap_or(0)).is_none());
+        let mut unity = BTreeMap::new();
+        set_row(&mut unity, &[0x0200; 40]);
+        assert!(GainRow::from_words(|o| unity.get(&o).copied().unwrap_or(0)).is_none());
+
+        // The default path ignores the row words; with_gain_row opts in.
+        let linear = [0x1000u16, 0x1000, 0x1000];
+        let plain = path(&stock());
+        let ignored = path(&words);
+        assert_eq!(ignored.ycbcr(linear), plain.ycbcr(linear));
+        assert!(ignored.is_declared());
+        let enabled = path(&words).with_gain_row(get);
+        assert!(!enabled.is_declared());
+        assert_ne!(enabled.ycbcr(linear), plain.ycbcr(linear));
+        // Unity row keeps the default.
+        let unity_path = path(&unity).with_gain_row(|o| unity.get(&o).copied().unwrap_or(0));
+        assert_eq!(unity_path, path(&unity));
+    }
+
+    #[test]
+    fn gain_row_scales_and_clamps_to_the_14_bit_range() {
+        let mut words = stock();
+        set_row(&mut words, &[0x0400; 40]);
+        let get = |o: u64| words.get(&o).copied().unwrap_or(0);
+        // g = 0x400 (x2): 0x1000 -> (0x1000 * 0x400) >> 11 = 0x800, expanded to x4.
+        let doubled = path(&words).with_gain_row(get).ycbcr([0x1000; 3]);
+        let level = 0x800u16 << 2;
+        let byte = i32::from(xtrans::srgb_byte(f64::from(level) / f64::from(0x3fff)));
+        assert_eq!(doubled[0], byte);
+        assert_eq!((doubled[1], doubled[2]), (128, 128));
+        // A high row value clamps the 12-bit result to 4095 before expansion.
+        let mut high = stock();
+        set_row(&mut high, &[0x7fff; 40]);
+        let get_high = |o: u64| high.get(&o).copied().unwrap_or(0);
+        let clamped = path(&high).with_gain_row(get_high).ycbcr([0x3fff; 3]);
+        assert_eq!(clamped, [255, 128, 128]);
+    }
+
+    #[test]
+    fn xt50_e_matches_the_calibrated_linear_and_clips_after_e() {
+        let levels = linear_levels(&xtrans::Response::xt5(XT50_CARD_RAW_EXPOSURE));
+        assert_eq!(levels[1][12000], 14283);
+        assert_eq!(levels[1][8192], 9328);
+        assert_eq!(levels[1][13610], 16379);
+        assert_eq!(levels[1][16383], 16383);
+        // The default profile keeps the Session 41 2.2 gain.
+        let default = linear_levels(&xtrans::Response::xt5(CARD_RAW_EXPOSURE));
+        assert_eq!(default[1][4096], 14418);
+        assert_eq!(default[1][8192], 16383);
+        assert_ne!(default[1][12000], levels[1][12000]);
+    }
+
+    #[test]
+    fn first_set_table_selection_and_fallback() {
+        let to_rgb = [[1024, 0, 1436], [1024, -352, -731], [1024, 1815, 0]];
+        let to_ycbcr = BT601;
+        let bytes = table_bytes(false);
+        let decoded = FilmLut::from_table_bytes(&bytes, to_rgb, to_ycbcr).expect("table bytes");
+        let mem = FilmLutMemory::new();
+        write_matrix_words(&mem, LUT_TO_RGB, to_rgb);
+        write_matrix_words(&mem, LUT_TO_YCBCR, to_ycbcr);
+        write_8bank_lut(&mem, false);
+        mem.write(FILM_LUT_BASE + LUT_BUFFER_SELECT, 4, 1);
+        let from_words = FilmLut::from_words(|o| mem.word(o)).expect("words table");
+        assert_eq!(decoded, from_words);
+        let mut words = BTreeMap::new();
+        set_matrix(&mut words, FIRST_TABLE_TO_RGB, to_rgb);
+        set_matrix(&mut words, FIRST_TABLE_TO_YCBCR, to_ycbcr);
+
+        // Disabled and pointer 0 select no table even when bytes are available.
+        let mut disabled = words.clone();
+        disabled.insert(FIRST_TABLE_PTR_LO, 0x1234);
+        disabled.insert(FIRST_TABLE_ENABLE, 0);
+        let disabled_get = |o: u64| disabled.get(&o).copied().unwrap_or(0);
+        assert!(first_set_lut(disabled_get, |_, _| Some(bytes.clone())).is_none());
+        let mut no_ptr = words.clone();
+        no_ptr.insert(FIRST_TABLE_ENABLE, 1);
+        no_ptr.insert(FIRST_TABLE_SECOND_ENABLE, 1);
+        let no_ptr_get = |o: u64| no_ptr.get(&o).copied().unwrap_or(0);
+        assert!(first_set_lut(no_ptr_get, |_, _| Some(bytes.clone())).is_none());
+
+        // Enabled pointer (type 2) reads the table and uses the 0x6004/0x601c matrices.
+        let ptr = TABLE_PTR_BASE + 2 * TABLE_STRIDE;
+        words.insert(FIRST_TABLE_ENABLE, 1);
+        words.insert(FIRST_TABLE_SECOND_ENABLE, 1);
+        words.insert(FIRST_TABLE_PTR_LO, ptr as u32);
+        words.insert(FIRST_TABLE_PTR_HI, (ptr >> 32) as u32);
+        let get = |o: u64| words.get(&o).copied().unwrap_or(0);
+        let selected = first_set_lut(get, |address, size| {
+            assert_eq!((address, size), (ptr, TABLE_DATA_SIZE));
+            Some(bytes.clone())
+        })
+        .expect("enabled table");
+        assert_eq!(selected, decoded);
+
+        // A failed pointer read falls back to the firmware table 0x1d1dd88 + type*0xb640.
+        let firmware = FIRMWARE_TABLE_BASE + 2 * TABLE_STRIDE;
+        let fallback = first_set_lut(get, |address, size| {
+            (address == firmware && size == TABLE_DATA_SIZE).then(|| bytes.clone())
+        })
+        .expect("firmware fallback");
+        assert_eq!(fallback, decoded);
+        // All-zero bytes at the pointer also fall back.
+        let fallback = first_set_lut(get, |address, size| {
+            if address == ptr && size == TABLE_DATA_SIZE {
+                Some(vec![0u8; TABLE_DATA_SIZE])
+            } else {
+                (address == firmware).then(|| bytes.clone())
+            }
+        })
+        .expect("zero pointer table fallback");
+        assert_eq!(fallback, decoded);
+        assert!(first_set_lut(get, |_, _| None).is_none());
     }
 }
