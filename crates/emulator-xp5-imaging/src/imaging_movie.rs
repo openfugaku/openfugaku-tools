@@ -70,8 +70,10 @@
 //!
 //! # Model
 //!
-//! * RESZ: a start with a two-plane 4:2:0 destination and source address 0 waits for the RIFP
-//!   run that follows it and is served when that run ends ([`super::still::Resz`]).
+//! * RESZ: a start with a two-plane 4:2:0 destination and +0x10 bit 28 (queued; its source
+//!   words are not programmed and keep whatever an earlier still start wrote) or source
+//!   address 0 waits for the RIFP run that follows it and is served when that run ends
+//!   ([`super::still::Resz`], [`super::still::RESZ_QUEUED`]).
 //! * RIFP, YC modes ([`rifp_inline_picture`]): a queued run with mode 2 (+0x08 bits 1..0) and
 //!   an input second plane is a two-plane 4:2:0 YC input. The picture of pixels and lines
 //!   0..=last (+0x28 / +0x2c) from crop origin +0x24 of the input planes is the inline

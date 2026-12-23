@@ -68,21 +68,31 @@
 //! destination class 2 (+0x10 bits 5..4) and a second destination plane writes two-plane
 //! 8-bit 4:2:0: Y at +0xe4 / +0xe8, interleaved Cb, Cr at +0xec / +0xf0, both at the pitch
 //! +0xf4 ([`ReszJob::scale_two_plane`]). Its source is the second-plane pair of the source
-//! words, or, with source address 0, the RIFP run that follows it in the queue (below): that
+//! words, or, for an inline start (below), the RIFP run that follows it in the queue: that
 //! run's two-plane inline picture, or its developed RAW lines. X-T5 4.31 FHD recording
 //! programs +0x10 = 0x10000121 (queue bit 28, source class 1, destination class 2), 1920x1080
 //! in, crop and out, steps 0x1000, destination pitch 0x1600 (run93 end state).
 //!
 //! In RCIZ queue mode (0x1486de0 -> 0x13be318) the driver writes only the destination words:
-//! the source is the RIFP inline stream. The recf queue fill 0x2d3a980 takes this mode when bit
+//! the source is the RIFP inline stream. The same queue argument sets +0x10 bit 28
+//! ([`RESZ_QUEUED`]): the configure 0x1486948 stores `queue != 0` (0x14869dc `cmp x1, #0`,
+//! `cset`) as the first field of its parameter block, which the setter 0x13bd494 writes to
+//! bit 28, and the address setter 0x13be318 skips the four source words when its queue
+//! argument is set. The source words therefore keep the last direct start's addresses: after
+//! a still, the ResizeToRecordSize source (X-S20 3.30: 0x7a7be000, second plane 0x7c0f9c00)
+//! is still there when the movie's queued starts come. The model takes every start with bit
+//! 28 as inline, whatever its source words hold [INFERRED: that the block selects its input by
+//! bit 28 follows from the driver never programming a source with it; the bit is not traced
+//! on the hardware]. A start with bit 28 clear and source address 0 is taken as inline too.
+//! The recf queue fill 0x2d3a980 takes this mode when bit
 //! 4 of its mode word is set (0x2d10120); it then queues RESZ first (parameters 0x1487770 at
 //! 0x2d3aa78, checks, 0x1486de0 at 0x2d3ab94: addresses 0x1486d78, START 0x13bd3d4 queued
 //! twice) and only then the RIFP page and the RIFP START (0x2c51a9c at 0x2d3aa04).
 //! recfRecizProcess 0x2d3b2d0 drains that queue (0x2c51f98), waits for the RIFP completion
 //! (event 0x30, 0x2d3b3ac) and then for RESZ (0x1487fb4). Its check at 0x2d3aaa8 ties the RESZ
 //! source lines to the RIFP input lines (RESZ lines = RIFP lines - (0x22 or 6) << shift, a
-//! filter margin). So a start with source address 0 waits for the next RIFP run to end (or the
-//! current one, if one is in progress) and then:
+//! filter margin). So an inline start waits for the next RIFP run to end (or the current one,
+//! if one is in progress) and then:
 //!
 //! * a run with an output address (+0x40 / +0x44): reads that output ([`YcOutput`]) at its pitch;
 //! * a run without one (the X-T5 4.31 drive-mode BKT stills): takes the run's output lines as
@@ -224,9 +234,14 @@ pub struct Layout {
     pub source: u64,
     /// The same for the destination.
     pub output: u64,
-    /// Whether a zero source address reads the RIFP still output (RCIZ inline).
+    /// Whether the block takes the RIFP output inline (RCIZ): a start with +0x10 bit 28
+    /// ([`RESZ_QUEUED`]) or with source address 0 reads it.
     pub inline: bool,
 }
+
+/// RESZ +0x10 bit 28: the start was configured through the RCIZ register queue, which writes
+/// no source words; its source is the RIFP inline stream (see the module notes).
+pub const RESZ_QUEUED: u32 = 1 << 28;
 
 /// RESZ 0xffd0c000.
 pub static RESZ: Layout = Layout {
@@ -278,7 +293,7 @@ pub struct ReszJob {
     inline_stream: bool,
 }
 
-/// What a zero source address reads (RCIZ inline, see the module notes).
+/// What an inline start reads (RCIZ, see the module notes).
 enum Inline {
     /// The last RIFP picture in guest memory, if any.
     Picture(Option<YcPicture>),
@@ -311,9 +326,9 @@ impl ReszPlan {
 
 /// What a start with a two-plane 4:2:0 destination reads.
 enum TwoPlaneSource {
-    /// Its source planes, or, with source address 0, this two-plane RIFP inline picture.
+    /// Its source planes, or, for an inline start, this two-plane RIFP inline picture.
     Picture(Option<YcPicture>),
-    /// With source address 0: the lines of a RIFP RAW run without an output address,
+    /// For an inline start: the lines of a RIFP RAW run without an output address,
     /// (pixels, lines), sampled as the run develops them ([`rifp_into_resz`]).
     Stream(usize, usize),
 }
@@ -381,7 +396,7 @@ impl ReszStream {
 }
 
 impl ReszJob {
-    /// Scale this job's picture; `inline` replaces a zero source address.
+    /// Scale this job's picture; `inline` replaces the source of an inline start.
     pub fn scale(&self, cx: &mut Cx<'_>, inline: Option<YcPicture>) -> Result<(), String> {
         let p = self.plan(Inline::Picture(inline))?;
         let bytes = cx.ram_bytes(p.source, p.pitch * (p.lines - 1) + 2 * p.used)?;
@@ -397,7 +412,7 @@ impl ReszJob {
         )
     }
 
-    /// This inline job (source address 0) fed by a RIFP run whose packed 4:2:2 output of
+    /// This inline job ([`ReszJob::inline_source`]) fed by a RIFP run whose packed 4:2:2 output of
     /// `stream` (pixels, lines) goes straight into RESZ (RCIZ, see the module notes).
     pub fn stream(&self, cx: &mut Cx<'_>, stream: (usize, usize)) -> Result<ReszStream, String> {
         let plan = self.plan(Inline::Stream(stream.0, stream.1))?;
@@ -418,7 +433,7 @@ impl ReszJob {
         let (mut source, mut pitch) = (address(src), word(src + 0x10) as usize);
         let (output, out_pitch) = (address(dst), word(dst + 0x10) as usize);
         let name = self.layout.block;
-        let from_rifp = source == 0;
+        let from_rifp = self.inline_source();
         let mut stream = None;
         match inline {
             Inline::Stream(..) if !from_rifp => {
@@ -555,7 +570,7 @@ impl ReszJob {
     }
 
     /// Whether this job scales the RIFP RAW movie stream: destination class 3 (+0x10 is
-    /// 0x10000131), a zero source address (the inline stream) and a second destination plane, on
+    /// 0x10000131, queued: the inline stream) and a second destination plane, on
     /// a block that takes the stream inline.
     fn class_three_inline(&self) -> bool {
         let word = |o| self.words.get(&o).copied().unwrap_or(0);
@@ -566,16 +581,24 @@ impl ReszJob {
             && (word(dst + 8) & 7 != 0 || word(dst + 0xc) != 0)
     }
 
-    /// Whether the source address words are zero: the source is the RIFP inline stream.
+    /// Whether the source is the RIFP inline stream: a queued start ([`ReszJob::queued`]), or
+    /// source address words that are zero.
     pub fn inline_source(&self) -> bool {
         let word = |o: u64| self.words.get(&o).copied().unwrap_or(0);
         let src = self.layout.source;
-        word(src) & 7 == 0 && word(src + 4) == 0
+        self.queued() || (word(src) & 7 == 0 && word(src + 4) == 0)
+    }
+
+    /// Whether this start on a block that takes the RIFP output inline has +0x10 bit 28
+    /// ([`RESZ_QUEUED`]): its source words were not programmed and are ignored.
+    pub fn queued(&self) -> bool {
+        (self.layout.inline || self.inline_stream)
+            && self.words.get(&0x10).is_some_and(|w| w & RESZ_QUEUED != 0)
     }
 
     /// Scale a two-plane 4:2:0 picture to the two-plane destination, nearest neighbour; the
     /// chroma plane takes the Cb, Cr pair at the chroma site of each output pixel pair.
-    /// `inline` replaces a zero source address (the RIFP inline stream). Returns the log line.
+    /// `inline` replaces the source of an inline start (the RIFP inline stream). Returns the log line.
     pub fn scale_two_plane(
         &self,
         cx: &mut Cx<'_>,
@@ -662,7 +685,7 @@ impl ReszJob {
         let name = self.layout.block;
         let (mut luma, mut chroma, mut pitch) =
             (address(src), address(src + 8), word(src + 0x10) as usize);
-        let from_rifp = luma == 0;
+        let from_rifp = self.inline_source();
         let (width, lines) = size(word(0x14));
         let mut stream = None;
         match source {
@@ -775,11 +798,15 @@ impl ReszJob {
 
 impl ReszJob {
     /// Whether this job reads a two-plane 4:2:0 picture and writes a packed one: source class
-    /// 2 (+0x10 bits 1..0) with a second source plane, and a destination that is not two-plane.
+    /// 2 (+0x10 bits 1..0) with a second source plane, a destination that is not two-plane, and
+    /// source words that were programmed (not a queued start).
     pub fn two_plane_source(&self) -> bool {
         let word = |o: u64| self.words.get(&o).copied().unwrap_or(0);
         let src = self.layout.source;
-        word(0x10) & 3 == 2 && (word(src + 0xc) != 0 || word(src + 8) & 7 != 0) && !self.two_plane()
+        word(0x10) & 3 == 2
+            && (word(src + 0xc) != 0 || word(src + 8) & 7 != 0)
+            && !self.two_plane()
+            && !self.queued()
     }
 
     /// Scale a two-plane 8-bit 4:2:0 source (Y plane and interleaved Cb, Cr plane at one pitch)
@@ -1408,8 +1435,9 @@ impl Resz {
         }
     }
     /// The movie path (`XT5_MOVIE_PATH=real`): a start whose destination is two-plane 4:2:0
-    /// ([`ReszJob::two_plane`]) scales at once from its source planes or, with source address
-    /// 0 (RCIZ: the queue starts RESZ before the RIFP run that feeds it), waits in `output` for
+    /// ([`ReszJob::two_plane`]) scales at once from its source planes or, as an inline start
+    /// ([`ReszJob::inline_source`]; RCIZ: the queue starts RESZ before the RIFP run that feeds
+    /// it), waits in `output` for
     /// the next RIFP run to end, as an inline still start does. A start the model cannot
     /// follow is logged and only completes. Other starts keep the still-path behaviour.
     pub fn with_movie_path(mut self, output: YcOutput) -> Self {
@@ -1418,7 +1446,7 @@ impl Resz {
         self
     }
     /// A block that takes the RIFP RAW movie stream as an inline source (its `inline_source`
-    /// fact): a class-3 start with a zero source address waits for the RIFP run that develops
+    /// fact): a class-3 inline start waits for the RIFP run that develops
     /// the sensor's packed RAW movie frame ([`super::movie::rifp_raw_movie`]). Other starts
     /// keep their behaviour.
     pub fn with_raw_movie_path(mut self, output: YcOutput) -> Self {
@@ -1439,8 +1467,8 @@ impl Resz {
             inline_stream: self.raw_movie,
         }
     }
-    /// A start: scale now, or, with an inline layout and source address 0 while a RIFP run is
-    /// in progress, when that run ends.
+    /// A start: scale now, or, with an inline layout and an inline source
+    /// ([`ReszJob::inline_source`]), when the next (or current) RIFP run ends.
     fn start(&self, cx: &mut Cx<'_>, job: ReszJob, rifp: &YcOutput) -> Result<(), String> {
         if job.two_plane_source() {
             let line = job.scale_from_two_plane(cx)?;
@@ -1450,9 +1478,8 @@ impl Resz {
         if !self.layout.inline {
             return job.scale(cx, None);
         }
-        let source = self.layout.source;
         let mut shared = rifp.0.lock().unwrap();
-        if job.words[&source] & 7 == 0 && job.words[&(source + 4)] == 0 {
+        if job.inline_source() {
             // The RCIZ queue starts RESZ before the RIFP run that feeds it (see the module
             // notes), so an idle RIFP waits for its next run too.
             cx.log(&format!(
@@ -2243,39 +2270,54 @@ mod tests {
             (0xf4, 16),
             (0x04, 1),
         ];
-        let shared = YcOutput::default();
-        let mut movie = resz().with_movie_path(shared.clone());
-        movie.rifp = Some(shared.clone());
-        let mut cx = Cx::new(&mut host, 0, 0, 0);
-        let sensor = fujimod_emulator_sensor_input::sensor::Sensor::new(None, Default::default());
-        let mut rifp = rifp_device(&mut cx, sensor, &shared, true);
-        for (o, v) in words {
-            movie.write(&mut cx, 0xffd0c000 + o, 4, u64::from(v));
+        // Without and with the source words a still's direct start left behind (the queued
+        // movie start does not program them; +0x10 bit 28 makes it inline all the same).
+        for stale in [false, true] {
+            host.ram[0x1000..0x1200].fill(0xee);
+            let shared = YcOutput::default();
+            let mut movie = resz().with_movie_path(shared.clone());
+            movie.rifp = Some(shared.clone());
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            let sensor =
+                fujimod_emulator_sensor_input::sensor::Sensor::new(None, Default::default());
+            let mut rifp = rifp_device(&mut cx, sensor, &shared, true);
+            if stale {
+                for (o, v) in [(0xd4, RAM as u32 + 0x800), (0xdc, RAM as u32 + 0xa00)] {
+                    movie.write(&mut cx, 0xffd0c000 + o, 4, u64::from(v));
+                }
+            }
+            for (o, v) in words {
+                movie.write(&mut cx, 0xffd0c000 + o, 4, u64::from(v));
+            }
+            // The X-T5 4.31 FHD run: mode 2 with an input second plane, 8 pixels by 4 lines.
+            for (o, v) in [
+                (0x08, 0x1000_6012),
+                (0x0c, RAM as u32),
+                (0x14, RAM as u32 + 0x100),
+                (0x1c, 16),
+                (0x20, 4 << 16 | 8),
+                (0x28, 7),
+                (0x2c, 3),
+                (0x04, 1),
+            ] {
+                rifp.write(&mut cx, 0xffd02000 + o, 4, u64::from(v));
+            }
+            assert!(cx.refusal().is_none());
+            assert!(host.ram[0x1000..0x1200].iter().all(|b| *b == 0xee));
+            host.now = rifp.next_deadline(0).unwrap();
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            rifp.advance(&mut cx);
+            assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
+            assert_eq!(
+                &host.ram[0x1000..0x1005],
+                [0, 2, 4, 6, 0xee],
+                "stale {stale}"
+            );
+            assert_eq!(&host.ram[0x1010..0x1015], [32, 34, 36, 38, 0xee]);
+            assert_eq!(&host.ram[0x1100..0x1105], [0x80, 0x81, 0x84, 0x85, 0xee]);
+            assert_eq!(host.ram[0x1110], 0xee);
+            assert!(shared.take_deferred().is_none());
         }
-        // The X-T5 4.31 FHD run: mode 2 with an input second plane, 8 pixels by 4 lines.
-        for (o, v) in [
-            (0x08, 0x1000_6012),
-            (0x0c, RAM as u32),
-            (0x14, RAM as u32 + 0x100),
-            (0x1c, 16),
-            (0x20, 4 << 16 | 8),
-            (0x28, 7),
-            (0x2c, 3),
-            (0x04, 1),
-        ] {
-            rifp.write(&mut cx, 0xffd02000 + o, 4, u64::from(v));
-        }
-        assert!(cx.refusal().is_none());
-        assert!(host.ram[0x1000..0x1200].iter().all(|b| *b == 0xee));
-        host.now = rifp.next_deadline(0).unwrap();
-        let mut cx = Cx::new(&mut host, 0, 0, 0);
-        rifp.advance(&mut cx);
-        assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
-        assert_eq!(&host.ram[0x1000..0x1005], [0, 2, 4, 6, 0xee]);
-        assert_eq!(&host.ram[0x1010..0x1015], [32, 34, 36, 38, 0xee]);
-        assert_eq!(&host.ram[0x1100..0x1105], [0x80, 0x81, 0x84, 0x85, 0xee]);
-        assert_eq!(host.ram[0x1110], 0xee);
-        assert!(shared.take_deferred().is_none());
 
         let mut still = resz();
         still.rifp.as_ref().unwrap().set(Some(inline));
@@ -2316,8 +2358,15 @@ mod tests {
             lines: 4,
             chroma: None,
         };
-        for mut resz in [resz(), resz_with(picture)] {
+        // The third start is queued (+0x10 bit 28) over source words an earlier direct start
+        // left (0x1800, outside the picture): it is inline all the same.
+        for (mut resz, queued) in [(resz(), false), (resz_with(picture), false), (resz(), true)] {
             let mut cx = Cx::new(&mut host, 0, 0, 0);
+            if queued {
+                for (o, v) in [(0x10, RESZ_QUEUED), (0xd4, RAM as u32 + 0x1800), (0xe0, 20)] {
+                    resz.write(&mut cx, 0xffd0c000 + o, 4, u64::from(v));
+                }
+            }
             for (o, v) in [
                 (0x14, 3 << 16 | 7),
                 (0x20, 3 << 16 | 7),
@@ -2602,6 +2651,7 @@ mod tests {
     /// address of 0.
     #[test]
     fn a_two_plane_stream_smaller_than_the_resz_source_refuses() {
+        // A source address makes the start direct only without the queue bit (+0x10 bit 28).
         let job = |source: u32| ReszJob {
             base: 0xffd0c000,
             layout: &RESZ,
@@ -2609,6 +2659,10 @@ mod tests {
             words: TWO_PLANE_FROM_RAW
                 .into_iter()
                 .chain([(0xd4, source)])
+                .map(|(o, v)| match o {
+                    0x10 if source != 0 => (o, v & !RESZ_QUEUED),
+                    _ => (o, v),
+                })
                 .collect(),
         };
         assert!(job(0).two_plane() && job(0).inline_source());
