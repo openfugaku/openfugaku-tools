@@ -85,7 +85,7 @@ fn malformed_pair_is_rejected_before_the_first_download() {
 #[test]
 fn associations_cannot_be_saved_or_deleted_as_stills() {
     block_on(async {
-        for (format, association_type) in [(0x3001, 0), (0x3801, 1)] {
+        for (format, association_type) in [(0x3001, 0), (0x3001, 1)] {
             let data = ObjectInfo {
                 storage: STILL,
                 size: 4,
@@ -108,6 +108,51 @@ fn associations_cannot_be_saved_or_deleted_as_stills() {
                     .await
                     .is_err()
             );
+            t.release().await.unwrap();
+            assert!(s.into_inner().into_inner().0.is_empty());
+        }
+    });
+}
+
+/// X-Pro2 5.11 fills AssociationType on tethered files that are not
+/// associations: 1 on a RAF from the real camera, 7 on a JPEG in the
+/// emulator. They are saved and released like any other still.
+#[test]
+fn a_still_with_an_association_type_is_saved() {
+    block_on(async {
+        for (format, association_type, filename) in
+            [(0xb103, 1, "DSCF0001.RAF"), (0x3801, 7, "DSCF0001.JPG")]
+        {
+            let data = ObjectInfo {
+                storage: STILL,
+                size: 4,
+                format,
+                association_type,
+                filename: filename.into(),
+                ..Default::default()
+            }
+            .encode()
+            .unwrap();
+            let mut s = session(vec![
+                get(0xd16e, 5),
+                get(0xd207, 2),
+                handles(STILL, &[33]),
+                read(GET_OBJECT_INFO, &[33], data.clone()),
+                read(GET_OBJECT, &[33], vec![42; 4]),
+                read(GET_OBJECT_INFO, &[33], data),
+                call(DELETE_OBJECT, &[33, 0]),
+                get(0xd207, 1),
+            ]);
+            let mut t = Tether::usb(&mut s, timing()).await.unwrap();
+            let mut saved = Vec::new();
+            t.save(33, |info, bytes| {
+                saved = bytes.to_vec();
+                assert_eq!(info.association_type, association_type);
+                Ok(())
+            })
+            .await
+            .unwrap();
+            assert_eq!(saved, [42; 4]);
             t.release().await.unwrap();
             assert!(s.into_inner().into_inner().0.is_empty());
         }

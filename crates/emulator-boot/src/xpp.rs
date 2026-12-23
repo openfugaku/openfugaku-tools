@@ -16,7 +16,7 @@ use fujimod_catalog::{
 };
 use fujimod_catalog_configuration::RunInstructionRate;
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_catalog_run_inputs::hardware_inputs::{HardwareReset, SdCardInput, SdSlotCard};
+use fujimod_catalog_run_inputs::hardware_inputs::{HardwareReset, SdCardDetect, SdSlotCard};
 use fujimod_emulator::board::factory;
 use fujimod_emulator_cpu::Register;
 use serde_json::{Value, json};
@@ -527,7 +527,11 @@ fn block_register_layouts(
                     size: block.size,
                 });
             }
-            BlockDevice::ImagingControl { readout, basis } => {
+            BlockDevice::ImagingControl {
+                readout,
+                cleaning,
+                basis,
+            } => {
                 maps.imaging_control = Some(ImagingControl {
                     base: block.base,
                     basis: basis.clone(),
@@ -537,6 +541,11 @@ fn block_register_layouts(
                         offset: readout.offset,
                         ticks: readout.ticks,
                         starts_on_frame: readout.starts_on_frame,
+                    }),
+                    cleaning: cleaning.as_ref().map(|cleaning| SensorCleaning {
+                        basis: cleaning.basis.clone(),
+                        irq_route: named_irq(block, "cleaning").unwrap_or_default() as u32,
+                        ticks: cleaning.ticks,
                     }),
                     size: block.size,
                 });
@@ -1123,6 +1132,48 @@ fn serial_nodes(
     Ok(nodes)
 }
 
+/// Let the body's serial status connections drive their registers on the
+/// register-file peer behind the named serial controller, such as a switch the
+/// sub-CPU reports in one of its registers.
+fn declare_serial_status(nodes: &mut [Value], body: &Body, soc: &Soc) -> Result<(), String> {
+    let mut wired: BTreeMap<u64, BTreeSet<u8>> = BTreeMap::new();
+    for connection in &body.connections {
+        for signal in &connection.signals {
+            let ConnectionSignal::SerialStatus {
+                block_id, register, ..
+            } = signal
+            else {
+                continue;
+            };
+            let block = soc
+                .blocks
+                .iter()
+                .find(|block| block.id == *block_id)
+                .ok_or_else(|| {
+                    format!(
+                        "serial status connection {} names an absent SoC block: {block_id}",
+                        connection.id
+                    )
+                })?;
+            wired.entry(block.base).or_default().insert(*register);
+        }
+    }
+    for (base, registers) in wired {
+        let mut peers = nodes.iter_mut().filter(|node| {
+            node["model"]["kind"] == "serial-port"
+                && node["model"]["base"].as_u64() == Some(base)
+                && node["model"]["peer"]["kind"] == "registers"
+        });
+        let (Some(node), None) = (peers.next(), peers.next()) else {
+            return Err(format!(
+                "serial status registers at {base:#x} need one register-file peer"
+            ));
+        };
+        node["model"]["peer"]["status"] = json!(registers);
+    }
+    Ok(())
+}
+
 /// Whether an SD host's update port is one the device accepts: an aligned word
 /// between the reset word and the SDHCI bank that is not a vendor register.
 ///
@@ -1141,7 +1192,7 @@ fn valid_sd_update_offset(register_offset: u64, update_offset: u64) -> bool {
 fn selected_sd_hosts<'a>(
     hosts: &'a [XppSdHost],
     slots: &'a [SdSlotCard],
-) -> Result<Vec<(&'a XppSdHost, &'a SdCardInput)>, String> {
+) -> Result<Vec<(&'a XppSdHost, &'a SdSlotCard)>, String> {
     let mut hosts_by_base = BTreeMap::new();
     let mut reset_channels = BTreeSet::new();
     for host in hosts {
@@ -1180,10 +1231,7 @@ fn selected_sd_hosts<'a>(
                 slot.host_base
             )
         })?;
-        if selected
-            .insert(host.reset_channel, (*host, &slot.card))
-            .is_some()
-        {
+        if selected.insert(host.reset_channel, (*host, slot)).is_some() {
             return Err(format!(
                 "Duplicate SD card input for host at {:#x}",
                 slot.host_base
@@ -1194,6 +1242,55 @@ fn selected_sd_hosts<'a>(
         return Err("Missing SD card input for the primary X-Processor Pro SD host".into());
     }
     Ok(selected.into_values().collect())
+}
+
+/// The board node of SD host channel `channel`: `sd` for channel 0, `sd<n>` otherwise.
+fn sd_channel_node(channel: u64) -> String {
+    if channel == 0 {
+        "sd".into()
+    } else {
+        format!("sd{channel}")
+    }
+}
+
+/// The board node of the SD host that holds a slot's card; hosts sit at
+/// 0xfff92000 + 0x1000 * channel, which assembly checks.
+pub(crate) fn sd_node(slot: &SdSlotCard) -> String {
+    sd_channel_node(slot.host_base.wrapping_sub(0xfff92000) / 0x1000)
+}
+
+/// The GPIO input words with each declared card-detect pin at the level its
+/// slot's card presence gives.
+fn card_detect_levels<'a>(
+    levels: &[u64],
+    detects: impl IntoIterator<Item = (&'a SdCardDetect, bool)>,
+) -> Result<Vec<u64>, String> {
+    let mut levels = levels.to_vec();
+    let mut pins = BTreeSet::new();
+    for (detect, present) in detects {
+        let word = levels
+            .get_mut(usize::from(detect.port))
+            .filter(|_| detect.pin < 16)
+            .ok_or_else(|| {
+                format!(
+                    "SD card-detect pin {}-{} is outside the GPIO input words",
+                    detect.port, detect.pin
+                )
+            })?;
+        if !pins.insert((detect.port, detect.pin)) {
+            return Err(format!(
+                "SD card-detect pin {}-{} serves two slots",
+                detect.port, detect.pin
+            ));
+        }
+        let bit = 1 << detect.pin;
+        if present == detect.present_level {
+            *word |= bit;
+        } else {
+            *word &= !bit;
+        }
+    }
+    Ok(levels)
 }
 
 /// Graph nodes for the declared X-Processor Pro register maps and body inputs,
@@ -1247,7 +1344,13 @@ fn nodes(
     let mut out = Vec::new();
     let mut node = |name: String, model: Value| out.push(json!({ "name": name, "model": model }));
 
+    // A declared DMA endpoint (`capture`) brings its own model of the bank page
+    // with the flash PL330, so the idle bank at that base is not also mapped.
+    let endpoint = reset.capture.as_ref().map(|capture| capture.base);
     for (n, (base, channels)) in maps.input_capture_banks.iter().enumerate() {
+        if Some(*base) == endpoint {
+            continue;
+        }
         node(
             format!("capture{n}"),
             json!({ "kind": "input-capture", "base": base, "channels": channels }),
@@ -1262,11 +1365,17 @@ fn nodes(
             }),
         );
     }
+    let detected = sd_hosts
+        .iter()
+        .filter_map(|(_, slot)| slot.detect.as_ref().map(|detect| (detect, slot.present)));
     if let (Some(gpio), Some(levels)) = (&maps.gpio, &reset.gpio_input) {
+        let levels = card_detect_levels(&levels.levels, detected)?;
         node(
             "gpio".into(),
-            json!({ "kind": "gpio", "base": gpio.base, "options": { "input_levels": levels.levels } }),
+            json!({ "kind": "gpio", "base": gpio.base, "options": { "input_levels": levels } }),
         );
+    } else if detected.count() != 0 {
+        return Err("an SD card-detect switch requires the GPIO bank".into());
     }
     if let Some(clocks) = &maps.pll_clocks {
         node(
@@ -1551,7 +1660,7 @@ fn nodes(
             json!({ "kind": "usb", "config": {
                 "base": usb.base, "irq": usb.irq_route, "command_ticks": usb.command_ticks,
                 "transaction_ticks": usb.transaction_ticks, "speed": speed,
-            }}),
+            }, "vbus": { "bank": cable.vbus_bank, "pin": cable.vbus_pin }}),
         );
     }
     if let (Some(dram), Some(refresh)) = (&maps.dram_controller, &reset.dram_refresh) {
@@ -1693,6 +1802,9 @@ fn nodes(
                     "offset": r.offset, "irq": r.irq_route, "ticks": r.ticks,
                     "frame_period": readout_frames,
                 })),
+                "cleaning": control.cleaning.as_ref().map(|c| json!({
+                    "irq": c.irq_route, "ticks": c.ticks,
+                })),
                 "sensor_frame": reset.sensor_frame.as_ref().map(|frame| &frame.profile),
                 "tile_phase": reset.sensor_frame.as_ref().map(|frame| frame.tile_phase),
                 "sensor_image": inputs.sensor_image.map(|image| json!({
@@ -1721,15 +1833,12 @@ fn nodes(
             }),
         );
     }
-    for (sd, card) in sd_hosts {
+    for (sd, slot) in sd_hosts {
+        let card = &slot.card;
         if card.format.filesystem != "fat32" {
             return Err("the SD card input must be a FAT32 card".into());
         }
-        let name = if sd.reset_channel == 0 {
-            "sd".into()
-        } else {
-            format!("sd{}", sd.reset_channel)
-        };
+        let name = sd_channel_node(sd.reset_channel);
         node(
             name,
             json!({
@@ -1747,6 +1856,7 @@ fn nodes(
                     "label": card.format.label,
                 },
                 "files": {}, "irq": sd.irq_route, "reset_channel": sd.reset_channel,
+                "card_absent": !slot.present,
             }),
         );
     }
@@ -1886,6 +1996,7 @@ pub fn assemble(resolved: &ResolvedConfiguration, inputs: &Inputs<'_>) -> Result
         &ram_banks(&selection.soc.memory_regions),
         inputs,
     )?;
+    declare_serial_status(&mut node_list, body, &selection.soc)?;
     // Command dials last: they take GPIO pads the bank node declares.
     node_list.extend(encoder_nodes(body, profile)?);
     let mut devices = json!({
@@ -1970,7 +2081,7 @@ pub fn definition(
 mod tests {
     use super::*;
     use fujimod_emulator::board::bus::Mode;
-    use fujimod_emulator_xpp::board::{Spec, build};
+    use fujimod_emulator_xpp::board::{Spec, build, build_at_epoch};
     use std::path::Path;
 
     fn starts() -> Vec<ProcessorStart> {
@@ -2028,6 +2139,447 @@ mod tests {
         }
     }
 
+    /// Band `n` of the synthetic X-Pro2 shutter speed dial (ADC 6), rising.
+    fn xpro2_dial_band(n: usize) -> (u16, u16) {
+        (30 + 45 * n as u16, 74 + 45 * n as u16)
+    }
+
+    /// Band `n` of the synthetic X-Pro2 sensitivity ring (ADC 5), falling.
+    fn xpro2_ring_band(n: usize) -> (u16, u16) {
+        (975 - 45 * n as u16, 1019 - 45 * n as u16)
+    }
+
+    /// The X-Pro2 panel compiled over a synthetic configuration block: 22
+    /// contiguous bands of 45 levels on the shutter speed dial and the
+    /// sensitivity ring; 40-level bands rising from level 30 in offset order
+    /// on the ADC 3 buttons, below the rest level the body declares; and
+    /// 48-level bands falling from the top of the range on the exposure
+    /// compensation dial's twenty thirds of a stop, so the body's resting
+    /// ADC 7 sample reads the seventh band, 0 EV, as it does in the stock
+    /// configuration.
+    fn xpro2_controls() -> fujimod_emulator_controls::Controls {
+        use fujimod_catalog_controls::AdcInterval;
+        use fujimod_catalog_wiring::WireKind;
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let located = fujimod_catalog_wiring::locate(&resolved.reference).unwrap();
+        let mut calibration = vec![0u8; 0x3900];
+        let mut put = |offset: usize, value: u16| {
+            calibration[offset..offset + 2].copy_from_slice(&value.to_le_bytes())
+        };
+        for n in 0..22 {
+            let (low, high) = xpro2_dial_band(n);
+            put(0x36c2 + 4 * n, low);
+            put(0x36c0 + 4 * n, high);
+            let (low, high) = xpro2_ring_band(n);
+            put(0x376a + 4 * n, low);
+            put(0x3768 + 4 * n, high);
+        }
+        let mut ladders: BTreeMap<u8, BTreeSet<(u32, u32)>> = BTreeMap::new();
+        for wire in located
+            .controls
+            .iter()
+            .flat_map(|control| control.input.values().flatten())
+        {
+            if let WireKind::Adc {
+                channel, intervals, ..
+            } = &wire.kind
+            {
+                for interval in intervals {
+                    if let AdcInterval::ConfigurationU16 { lower, upper, .. } = interval {
+                        ladders
+                            .entry(*channel)
+                            .or_default()
+                            .insert((*lower, *upper));
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            ladders.keys().copied().collect::<Vec<_>>(),
+            [3, 6, 7],
+            "ladders read from the configuration"
+        );
+        for (n, (lower, upper)) in ladders[&3].iter().enumerate() {
+            put(*lower as usize, 30 + 40 * n as u16);
+            put(*upper as usize, 69 + 40 * n as u16);
+        }
+        for (n, (lower, upper)) in ladders[&7].iter().enumerate() {
+            put(*lower as usize, 976 - 48 * n as u16);
+            put(*upper as usize, 1023 - 48 * n as u16);
+        }
+        let registers = json!([
+            [["Pc", 0x40000], ["Pstate", 0xd3]],
+            [["Pc", 0x40000], ["Pstate", 0xd3]],
+        ]);
+        let definition = definition("xpro2-511", &[], registers, &[], &assets(), None).unwrap();
+        fujimod_emulator_controls::compile(&located, &definition, Some(&calibration), 54_000_000)
+            .unwrap()
+    }
+
+    /// With a configuration that gives every ladder its bands, the X-Pro2
+    /// panel compiles in one piece and offers every control that has an
+    /// electrical input. The ADC 3 ladder holds the focus stick's press
+    /// while the stick's directions are GPIO contacts, so the buttons, the
+    /// selector and the stick form one component of 2^15 raw combinations.
+    /// The contact driver refuses a pose with more than 128 observations or
+    /// an observation over 64 bytes. The sensitivity ring's poses check both
+    /// ladders' 44 bands: one observation per band was 176 and kept the
+    /// firmware's calibrated panel from connecting.
+    #[test]
+    fn xpro2_panel_poses_fit_the_contact_driver() {
+        let controls = xpro2_controls();
+        for actuator in &controls.confirmation.actuators {
+            for pose in &actuator.states {
+                let observations = pose.ready.iter().chain(&pose.expected);
+                assert!(
+                    pose.ready.len() + pose.expected.len() <= 128,
+                    "{} {}",
+                    actuator.id,
+                    pose.position
+                );
+                assert!(
+                    observations
+                        .into_iter()
+                        .all(|check| check.bytes.len() <= 64)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn xpro2_panel_offers_every_wired_control() {
+        let controls = xpro2_controls();
+        let offered: BTreeSet<&str> = controls
+            .confirmation
+            .catalog
+            .iter()
+            .filter(|input| input.supported)
+            .map(|input| input.id.as_str())
+            .collect();
+        let expected = BTreeSet::from([
+            "ae_lock_button",
+            "af_lock_button",
+            "bright_frame_simulation_button",
+            "delete_button",
+            "disp_back_button",
+            "exposure_compensation_dial",
+            "focus_mode_selector",
+            "focus_stick.down",
+            "focus_stick.left",
+            "focus_stick.press",
+            "focus_stick.right",
+            "focus_stick.up",
+            "front_command_dial",
+            "menu_ok_button",
+            "metering_button",
+            "movie_record_button",
+            "playback_button",
+            "power_switch",
+            "quick_menu_button",
+            "rear_command_dial",
+            "selector.down",
+            "selector.left",
+            "selector.right",
+            "selector.up",
+            "sensitivity_dial",
+            "shutter_button",
+            "shutter_speed_dial",
+            "view_mode_button",
+            "viewfinder_selector.toward-grip",
+            "viewfinder_selector.toward-lens",
+        ]);
+        assert_eq!(offered, expected);
+        // The command dials turn through their encoders. One firmware step
+        // is a whole phase cycle; the same positive cycle posts the front
+        // dial's decrease (CMD2_L) and the rear dial's increase (CMD_RIGHT).
+        let rotary: BTreeMap<&str, (&str, i32)> = controls
+            .confirmation
+            .interfaces
+            .iter()
+            .filter_map(|interface| match interface {
+                fujimod_emulator_session::contact_driver::Interface::Rotary {
+                    id,
+                    node,
+                    edges_per_step,
+                } => Some((id.as_str(), (node.as_str(), *edges_per_step))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            rotary,
+            BTreeMap::from([
+                ("front_command_dial", ("controls-encoder-front", -4)),
+                ("rear_command_dial", ("controls-encoder-rear", 4)),
+            ])
+        );
+        for dial in ["front_command_dial", "rear_command_dial"] {
+            let input = controls
+                .confirmation
+                .catalog
+                .iter()
+                .find(|input| input.id == dial)
+                .unwrap();
+            assert_eq!(input.relative, Some(true), "{dial}");
+        }
+        let unwired: BTreeSet<&str> = controls
+            .problems
+            .iter()
+            .map(|problem| problem.control.as_str())
+            .collect();
+        assert_eq!(
+            unwired,
+            BTreeSet::from([
+                "battery_chamber_cover_latch",
+                "battery_latch",
+                "dial_lock_release",
+                "diopter_adjustment_control",
+                "lens_release_button",
+            ])
+        );
+    }
+
+    /// The sub-CPU reports the ON/OFF switch in bit 0 of its register 0x60,
+    /// which the firmware reads as ON while clear. The switch drives that bit
+    /// on the serial port's register-file peer, and only that bit.
+    #[test]
+    fn xpro2_power_switch_drives_the_sub_cpu_power_bit() {
+        use fujimod_emulator_devices::parts::switch_panel::{Signal, SwitchPanel};
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let assembly = assemble(
+            &resolved,
+            &Inputs {
+                starts: &starts(),
+                sub_cpu_registers: &[],
+                assets: &assets(),
+                sensor_image: None,
+            },
+        )
+        .unwrap();
+        let peers: Vec<(&str, &Value)> = assembly.devices["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|node| node["model"]["peer"]["status"].is_array())
+            .map(|node| (node["name"].as_str().unwrap(), &node["model"]))
+            .collect();
+        let [(name, model)] = peers.as_slice() else {
+            panic!("{peers:?}");
+        };
+        assert_eq!(model["base"], 0xfff2a000_u64);
+        assert_eq!(model["peer"]["status"], json!([0x60]));
+        let controls = xpro2_controls();
+        let status = |panel: &SwitchPanel| {
+            panel
+                .signals()
+                .unwrap()
+                .into_iter()
+                .filter_map(|signal| match signal {
+                    Signal::SerialStatus {
+                        node,
+                        route,
+                        register,
+                        mask,
+                        value,
+                    } => Some((node, route, register, mask, value)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let on = SwitchPanel::new(controls.wiring).unwrap();
+        assert_eq!(status(&on), [(name.to_string(), 0, 0x60, 1, 0)]);
+        let off = on.transition("power_switch", "OFF").unwrap();
+        assert_eq!(status(&off), [(name.to_string(), 0, 0x60, 1, 1)]);
+        let on = off.transition("power_switch", "ON").unwrap();
+        assert_eq!(status(&on), [(name.to_string(), 0, 0x60, 1, 0)]);
+    }
+
+    /// The X-Pro2 reads its sensitivity dial as table 0xd91850 at the ring's
+    /// ADC 5 band index minus the shutter speed dial's ADC 6 band index,
+    /// modulo 22. Whatever the shutter speed dial's position, every
+    /// sensitivity position compiles to levels the firmware reads as it.
+    #[test]
+    fn xpro2_sensitivity_dial_reads_against_the_shutter_speed_dial() {
+        use fujimod_emulator_devices::parts::switch_panel::{Signal, SwitchPanel};
+        const RING: [u8; 22] = [
+            106, 127, 126, 125, 124, 123, 122, 121, 120, 119, 118, 117, 116, 115, 114, 113, 112,
+            111, 110, 109, 108, 107,
+        ];
+        const DIAL: [u8; 22] = [
+            88, 89, 90, 91, 92, 93, 94, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 105, 105, 88,
+            88, 88,
+        ];
+        let band = |bands: fn(usize) -> (u16, u16), level: u16| {
+            (0..22)
+                .find(|&n| (bands(n).0..=bands(n).1).contains(&level))
+                .unwrap_or_else(|| panic!("level {level} is in no band"))
+        };
+        let controls = xpro2_controls();
+        for control in ["sensitivity_dial", "shutter_speed_dial"] {
+            assert!(
+                !controls
+                    .problems
+                    .iter()
+                    .any(|problem| problem.control == control),
+                "{control} is not offered"
+            );
+        }
+        // Physical keys of the sensitivity positions, in controls.json order.
+        let positions: Vec<(&str, u8)> = [
+            "A", "200", "250", "320", "400", "500", "640", "800", "1000", "1250", "1600", "2000",
+            "2500", "3200", "4000", "5000", "6400", "8000", "10000", "12800", "H", "L",
+        ]
+        .into_iter()
+        .zip([
+            106, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123,
+            124, 125, 126, 127, 107,
+        ])
+        .collect();
+        let mut panel = SwitchPanel::new(controls.wiring).unwrap();
+        for (dial, dial_key) in [("A", 88), ("4000", 90), ("60", 97), ("B", 105)] {
+            panel = panel.transition("shutter_speed_dial", dial).unwrap();
+            for (position, key) in &positions {
+                let next = panel.transition("sensitivity_dial", position).unwrap();
+                let mut levels = BTreeMap::new();
+                for signal in next.signals().unwrap() {
+                    if let Signal::Analog { channel, value, .. } = signal {
+                        levels.insert(channel, value);
+                    }
+                }
+                let dial_index = band(xpro2_dial_band, levels[&6]);
+                let ring_index = band(xpro2_ring_band, levels[&5]);
+                assert_eq!(DIAL[dial_index], dial_key, "dial {dial}, ISO {position}");
+                assert_eq!(
+                    RING[(ring_index + 22 - dial_index) % 22],
+                    *key,
+                    "dial {dial}, ISO {position}"
+                );
+                panel = next;
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_xpro2_slot_two_opens_its_contacts_and_raises_its_card_detect_pin() {
+        let assembled = |present: bool| {
+            let mut resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+            let reset = resolved
+                .reference
+                .body
+                .hardware
+                .as_mut()
+                .and_then(|hardware| hardware.reset_inputs.as_mut())
+                .unwrap();
+            reset.sd_cards[1].present = present;
+            assemble(
+                &resolved,
+                &Inputs {
+                    starts: &starts(),
+                    sub_cpu_registers: &[],
+                    assets: &assets(),
+                    sensor_image: None,
+                },
+            )
+            .unwrap()
+        };
+        let full = assembled(true);
+        assert_eq!(
+            node(&full.devices, "gpio")["options"]["input_levels"][10],
+            0x280
+        );
+        assert_eq!(node(&full.devices, "sd1")["card_absent"], false);
+        let empty = assembled(false);
+        assert_eq!(
+            node(&empty.devices, "gpio")["options"]["input_levels"][10],
+            0x380
+        );
+        assert_eq!(node(&empty.devices, "sd")["card_absent"], false);
+        assert_eq!(node(&empty.devices, "sd1")["card_absent"], true);
+        let spec: Spec = serde_json::from_value(empty.devices).unwrap();
+        let flash = BTreeMap::from([(empty.flash_asset.to_string(), vec![0xff; 0x1000])]);
+        let built = build(
+            empty.execution,
+            spec,
+            &flash,
+            Mode::Strict,
+            fujimod_catalog_configuration::RunEngine::Unicorn,
+        )
+        .unwrap();
+        assert!(built.contacts["sd"].present());
+        assert!(!built.contacts["sd1"].present());
+    }
+
+    #[test]
+    fn xpro2_slot_two_files_reach_the_second_sd_host() {
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let slots = &resolved.hardware_inputs().unwrap().sd_cards;
+        assert_eq!(sd_node(&slots[0]), "sd");
+        assert_eq!(sd_node(&slots[1]), "sd1");
+        let assembly = assemble(
+            &resolved,
+            &Inputs {
+                starts: &starts(),
+                sub_cpu_registers: &[],
+                assets: &assets(),
+                sensor_image: None,
+            },
+        )
+        .unwrap();
+        let spec: Spec = serde_json::from_value(assembly.devices).unwrap();
+        let flash = BTreeMap::from([(assembly.flash_asset.to_string(), vec![0xff; 0x1000])]);
+        let mut session = build(
+            assembly.execution,
+            spec,
+            &flash,
+            Mode::Strict,
+            fujimod_catalog_configuration::RunEngine::Unicorn,
+        )
+        .unwrap()
+        .into_session(json!({}))
+        .unwrap();
+        let file = (
+            "DCIM/100_FUJI/DSCF0001.JPG".to_string(),
+            b"slot two".to_vec(),
+        );
+        session
+            .install_card_files(&sd_node(&slots[1]), None, std::slice::from_ref(&file))
+            .unwrap();
+        assert_eq!(session.card_read("sd1", &file.0, None, 64).unwrap(), file.1);
+        assert!(session.card_read("sd", &file.0, None, 64).is_err());
+    }
+
+    #[test]
+    fn card_detect_pins_follow_presence_once_each() {
+        let detect = |port, pin, present_level| SdCardDetect {
+            basis: String::new(),
+            port,
+            pin,
+            present_level,
+        };
+        let low = detect(1, 4, false);
+        let high = detect(1, 8, true);
+        assert_eq!(
+            card_detect_levels(&[0, 0x0110], [(&low, false), (&high, false)]).unwrap(),
+            [0, 0x0010]
+        );
+        assert_eq!(
+            card_detect_levels(&[0, 0], [(&low, true), (&high, true)]).unwrap(),
+            [0, 0x0100]
+        );
+        assert_eq!(
+            card_detect_levels(&[0, 0], [(&low, true), (&low, false)]).unwrap_err(),
+            "SD card-detect pin 1-4 serves two slots"
+        );
+        for outside in [detect(2, 0, false), detect(1, 16, false)] {
+            assert_eq!(
+                card_detect_levels(&[0, 0], [(&outside, true)]).unwrap_err(),
+                format!(
+                    "SD card-detect pin {}-{} is outside the GPIO input words",
+                    outside.port, outside.pin
+                )
+            );
+        }
+    }
+
     #[test]
     fn xpro2_declares_independent_sd_hosts() {
         let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
@@ -2036,7 +2588,7 @@ mod tests {
             &Inputs {
                 starts: &starts(),
                 sub_cpu_registers: &[],
-                assets: &BTreeMap::new(),
+                assets: &assets(),
                 sensor_image: None,
             },
         )
@@ -2067,6 +2619,68 @@ mod tests {
         built.contacts["sd1"].set(false, false);
         assert!(built.contacts["sd"].present());
         assert!(!built.contacts["sd1"].present());
+    }
+
+    #[test]
+    fn xpro2_board_builds_for_a_power_cycle_epoch() {
+        // A cold epoch starts late on the timeline; every device clock must
+        // begin there, not at tick 0.
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let assembly = assemble(
+            &resolved,
+            &Inputs {
+                starts: &starts(),
+                sub_cpu_registers: &[],
+                assets: &assets(),
+                sensor_image: None,
+            },
+        )
+        .unwrap();
+        let spec: Spec = serde_json::from_value(assembly.devices).unwrap();
+        let flash = BTreeMap::from([(assembly.flash_asset.to_string(), vec![0xff; 0x1000])]);
+        let tick = 918_000_123;
+        let built = build_at_epoch(
+            assembly.execution,
+            spec,
+            &flash,
+            Mode::Strict,
+            fujimod_catalog_configuration::RunEngine::Unicorn,
+            Some((tick, vec![0, 0])),
+        )
+        .unwrap();
+        assert_eq!(built.board.now(), tick);
+    }
+
+    #[test]
+    fn xpro2_power_supply_names_assembled_nodes() {
+        use fujimod_catalog::reference::DurableMedium;
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let body = &resolved.reference.body;
+        let supply = body.power_supply.as_ref().unwrap();
+        let switch = supply.switch.as_ref().unwrap();
+        assert_eq!(
+            (switch.control.as_str(), switch.on.as_str()),
+            ("power_switch", "ON")
+        );
+        let assembly = assemble(
+            &resolved,
+            &Inputs {
+                starts: &starts(),
+                sub_cpu_registers: &[],
+                assets: &assets(),
+                sensor_image: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(node(&assembly.devices, &supply.resource)["kind"], "power");
+        for medium in &body.durable_media {
+            let (resource, kind) = match medium {
+                DurableMedium::Card { resource } => (resource, "sd"),
+                DurableMedium::Flash { resource } => (resource, "flash"),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(node(&assembly.devices, resource)["kind"], kind);
+        }
     }
 
     #[test]
@@ -2112,25 +2726,67 @@ mod tests {
     }
 
     #[test]
-    fn only_xpro2_selects_the_first_input_capture_bank() {
+    fn only_xpro2_declares_the_input_capture_reset_input() {
         for (configuration, expected) in [
-            ("xpro2-511", &[(0xfff2f000, 5)][..]),
-            ("xt20-211", &[]),
-            ("xt2-441", &[]),
-            ("gfx50r-311", &[]),
+            ("xpro2-511", Some((0xfff2_f000u64, 2u8, 90u64))),
+            ("xt20-211", None),
+            ("xt2-441", None),
+            ("gfx50r-311", None),
         ] {
             let resolved = ResolvedConfiguration::bundled(configuration).unwrap();
-            let maps = block_register_layouts(
-                &resolved.reference.soc,
-                &body_board(&resolved).unwrap().block_overrides,
-            )
-            .unwrap();
-            assert_eq!(
-                maps.input_capture_banks.as_slice(),
-                expected,
-                "{configuration}"
-            );
+            let capture = resolved
+                .hardware_inputs()
+                .unwrap()
+                .capture
+                .as_ref()
+                .map(|capture| (capture.base, capture.channel, capture.irq));
+            assert_eq!(capture, expected, "{configuration}");
         }
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let assembly = assemble(
+            &resolved,
+            &Inputs {
+                starts: &starts(),
+                sub_cpu_registers: &[],
+                assets: &assets(),
+                sensor_image: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            node(&assembly.devices, "flash")["capture"],
+            json!({"base": 0xfff2_f000_u64, "channel": 2, "irq": 90, "completion_ticks": 9_000})
+        );
+    }
+
+    #[test]
+    fn the_declared_capture_endpoint_takes_the_x_pro2_bank_page() {
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let devices = assemble(
+            &resolved,
+            &Inputs {
+                starts: &starts(),
+                sub_cpu_registers: &[],
+                assets: &assets(),
+                sensor_image: None,
+            },
+        )
+        .unwrap()
+        .devices;
+        // The PL330's channel-2 endpoint models the page, so the idle bank at
+        // the same base is not mapped beside it.
+        assert!(
+            devices["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|node| node["model"]["kind"] != "input-capture"),
+            "the idle bank overlaps the declared endpoint"
+        );
+        assert_eq!(
+            node(&devices, "flash")["capture"],
+            json!({"base": 0xfff2_f000_u64, "channel": 2, "irq": 90, "completion_ticks": 9_000})
+        );
     }
 
     #[test]
@@ -2145,26 +2801,21 @@ mod tests {
                 .unwrap();
             window.base = base;
             window.size = size;
-            let mut overrides = body_board(&resolved).unwrap().block_overrides.clone();
-            let input_capture = overrides
-                .iter_mut()
-                .find(|row| row.block_id == "capture0")
-                .unwrap();
-            let BlockDevice::InputCapture {
-                channels,
-                transmit_requests,
-                ..
-            } = &mut input_capture.device
-            else {
-                panic!("X-Pro2 capture0 has no input-capture declaration");
-            };
-            *channels = channel_count;
+            let mut transmit_requests = Vec::new();
             if dma {
                 transmit_requests.push(fujimod_catalog::soc::CaptureTransmit {
                     channel: 2,
                     request: 32,
                 });
             }
+            let overrides = vec![BlockOverride {
+                block_id: "capture0".to_string(),
+                device: BlockDevice::InputCapture {
+                    channels: channel_count,
+                    transmit_requests,
+                    basis: "test".to_string(),
+                },
+            }];
             block_register_layouts(&soc, &overrides)
         };
         for (base, size, channels, dma) in [
@@ -2314,6 +2965,10 @@ mod tests {
             node(devices, "imaging")["readout"],
             json!({"offset": 0xc0, "irq": 98, "ticks": 2_605_440, "frame_period": 880_000})
         );
+        assert_eq!(
+            node(devices, "imaging")["cleaning"],
+            json!({"irq": 104, "ticks": 115_200_000})
+        );
         assert_eq!(node(devices, "jpeg-encoder")["kind"], "jpeg");
         assert_eq!(node(devices, "jpeg-decoder")["irq"], 135);
         assert_eq!(
@@ -2363,6 +3018,10 @@ mod tests {
             json!([[0, 0, 0], [1, 0, 1]])
         );
         assert!(assembly.usb_vbus.is_some());
+        assert_eq!(
+            node(&assembly.devices, "usb")["vbus"],
+            json!({"bank": assembly.usb_vbus.unwrap().0, "pin": assembly.usb_vbus.unwrap().1})
+        );
 
         // CPU side from the catalog: DRAM, its read-only alias and the peripheral window.
         let execution = &assembly.execution;

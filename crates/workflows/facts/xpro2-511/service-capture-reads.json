@@ -1,0 +1,11 @@
+{
+  "firmware_id": "xpro2-511",
+  "complete": ["configuration-mirror", "bss-0", "bss-3", "bss-4", "bss-6"],
+  "partial": [
+    {
+      "name": "bss-5",
+      "end": 16670720
+    }
+  ],
+  "basis": "service_capture on a physical X-Pro2 5.11 in service mode, 2026-12-20 (README.md, 'On a real X-Pro2'): these ranges read completely with 248-byte memory reads and matched their manifest SHA-256. bss-5 read from its start up to 0xfe6000; the read at 0xfe6000 never completed and the camera stopped answering until its battery was removed. The rest of bss-5, the loaded images and the overlay bank were not read."
+}

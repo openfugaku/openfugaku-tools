@@ -914,6 +914,40 @@ pub enum ElectricalInput {
         /// Masked status value while the input is active.
         active_value: u32,
     },
+    /// A callback comparing the difference of two ADC band indices with one
+    /// value, such as the X-Pro2's ISO ring read against its shutter speed
+    /// dial. Each ladder's index is its first band holding the sample; with
+    /// no such band on either ladder the callback returns zero.
+    AdcIndexDifference {
+        /// The ladder whose index is the minuend.
+        minuend: AdcLadder,
+        /// The ladder whose index is subtracted.
+        subtrahend: AdcLadder,
+        /// The callback returns one when the minuend index minus the
+        /// subtrahend index, modulo the common band count, equals this.
+        difference: u32,
+        /// Located callback evaluating the difference.
+        callback: u64,
+        /// Callback result interpreted as an active input.
+        expected_result: u32,
+    },
+}
+
+/// One ADC connection read as the index of the first of ordered bands that
+/// holds its sample.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct AdcLadder {
+    /// Body connection carrying this sample.
+    pub connection_id: String,
+    /// Unconditional bands in index order.
+    pub bands: Vec<AdcInterval>,
 }
 
 /// One ADC connection and the band required by a compound callback.
@@ -954,6 +988,36 @@ impl ElectricalInput {
                 })
             {
                 return Err("invalid ADC conjunction".into());
+            }
+        }
+        if let Self::AdcIndexDifference {
+            minuend,
+            subtrahend,
+            difference,
+            callback,
+            expected_result,
+        } = self
+        {
+            let count = minuend.bands.len();
+            let plain = |ladder: &AdcLadder| {
+                !ladder.connection_id.is_empty()
+                    && ladder.bands.iter().all(|band| {
+                        band.bounds_valid()
+                            && band.condition().is_none()
+                            && band.exclusions().is_empty()
+                    })
+            };
+            if !(2..=64).contains(&count)
+                || subtrahend.bands.len() != count
+                || minuend.connection_id == subtrahend.connection_id
+                || !plain(minuend)
+                || !plain(subtrahend)
+                || *difference as usize >= count
+                || *callback == 0
+                || callback % 4 != 0
+                || *expected_result > 1
+            {
+                return Err("invalid ADC index difference".into());
             }
         }
         Ok(())
@@ -1834,6 +1898,11 @@ impl FirmwareControlIds {
                     ElectricalInput::AdcConjunction { terms, .. } => {
                         terms.iter().map(|term| &term.connection_id).collect()
                     }
+                    ElectricalInput::AdcIndexDifference {
+                        minuend,
+                        subtrahend,
+                        ..
+                    } => vec![&minuend.connection_id, &subtrahend.connection_id],
                 };
                 electrical.validate_conjunction()?;
                 for connection_id in connection_ids {
@@ -1995,6 +2064,7 @@ impl FirmwareControlIds {
                     electrical,
                     ElectricalInput::Adc { .. }
                         | ElectricalInput::AdcConjunction { .. }
+                        | ElectricalInput::AdcIndexDifference { .. }
                         | ElectricalInput::Gpio { .. }
                         | ElectricalInput::GpioContacts { .. }
                         | ElectricalInput::SerialStatus { .. }
@@ -2297,6 +2367,33 @@ mod tests {
         )
         .unwrap();
         assert!(!overflow.bounds_valid());
+    }
+
+    #[test]
+    fn adc_index_difference_needs_two_ladders_of_one_length_and_a_difference_inside_them() {
+        let ladder = |connection: &str, count: u16| {
+            json!({"connection_id": connection, "bands": (0..count)
+                .map(|n| json!({"kind":"literal","lower":10 * n,"upper":10 * n + 9}))
+                .collect::<Vec<_>>()})
+        };
+        let value = |minuend: Value, subtrahend: Value, difference: u32, result: u32| {
+            json!({"kind":"adc_index_difference","minuend":minuend,"subtrahend":subtrahend,
+                "difference":difference,"callback":4096,"expected_result":result})
+        };
+        let valid = value(ladder("ring", 22), ladder("dial", 22), 21, 1);
+        let input: ElectricalInput = serde_json::from_value(valid.clone()).unwrap();
+        input.validate_conjunction().unwrap();
+        assert_eq!(serde_json::to_value(input).unwrap(), valid);
+        for changed in [
+            value(ladder("ring", 22), ladder("dial", 22), 22, 1),
+            value(ladder("ring", 22), ladder("dial", 21), 0, 1),
+            value(ladder("ring", 22), ladder("ring", 22), 0, 1),
+            value(ladder("ring", 1), ladder("dial", 1), 0, 1),
+            value(ladder("ring", 22), ladder("dial", 22), 0, 2),
+        ] {
+            let input: ElectricalInput = serde_json::from_value(changed).unwrap();
+            assert!(input.validate_conjunction().is_err());
+        }
     }
 
     #[test]

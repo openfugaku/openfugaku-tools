@@ -198,8 +198,9 @@ pub struct Startup {
     pub quantum: Option<usize>,
     pub card_image: Option<PathBuf>,
     pub card_files: Vec<(String, crate::media::CardFile)>,
-    /// The run's card for SD slot 2, which fills the body's second SD host
-    /// (XP4); `None` leaves that slot as the catalog declares it.
+    /// The run's card for SD slot 2, which fills or empties the body's second
+    /// SD slot (XP4 and X-Processor Pro); `None` leaves that slot as the
+    /// catalog declares it.
     pub second_card: Option<crate::media::CardInsert>,
     /// Initial settings for the catalog profile or an XP4 plan’s NOR journal.
     pub camera_settings: BTreeMap<String, String>,
@@ -441,8 +442,9 @@ pub enum KeyWire {
     Analog(fujimod_catalog_wiring::AnalogKey),
     /// One step of a command dial; a press turns it, a release does nothing.
     Dial(fujimod_catalog_wiring::DialStep),
-    /// A switch position read from several GPIO contacts together; a press
-    /// sets every contact, and a release leaves the switch where it is.
+    /// A position read from several GPIO contacts together; a press sets
+    /// every contact, and a release returns a momentary control's contacts
+    /// to rest and leaves a switch where it is.
     Contacts(fujimod_catalog_wiring::ContactPattern),
 }
 
@@ -568,16 +570,39 @@ impl Board {
     /// Present a key pressed or released. ADC bands whose bounds live in the
     /// firmware's configuration are read from the block the firmware has loaded.
     pub fn key_input(&mut self, wire: &KeyWire, pressed: bool) -> Result<(), String> {
+        self.key_input_installed(wire, pressed, None)
+    }
+
+    /// As [`Board::key_input`]; until the firmware has loaded its
+    /// configuration, ADC bands come from `installed`, the block as the flash
+    /// holds it (`fujimod_emulator_controls::installed_configuration`), so a
+    /// key can be held from power-on.
+    pub fn key_input_installed(
+        &mut self,
+        wire: &KeyWire,
+        pressed: bool,
+        installed: Option<&dyn Calibration>,
+    ) -> Result<(), String> {
         match wire {
             KeyWire::Digital(key) => self.gpio_input(key.port, key.pin, key.active == pressed),
             KeyWire::Analog(key) => {
-                let calibration = key
+                let loaded = match key
                     .calibration
                     .map(|location| LoadedConfiguration::new(self, location))
-                    .transpose()?;
+                    .transpose()
+                {
+                    Ok(loaded) => loaded,
+                    Err(_) if installed.is_some() => None,
+                    Err(error) => return Err(error),
+                };
+                let calibration = match &loaded {
+                    Some(loaded) => Some(loaded as &dyn Calibration),
+                    None if key.calibration.is_some() => installed,
+                    None => None,
+                };
                 let (down, up) = fujimod_emulator_controls::adc_levels_from(
                     key,
-                    calibration.as_ref().map(|c| c as &dyn Calibration),
+                    calibration,
                     self.adc_sample(key.channel),
                 )?;
                 self.adc_input(key.channel, if pressed { down } else { up })
@@ -600,7 +625,12 @@ impl Board {
                 }
                 Ok(())
             }
-            KeyWire::Contacts(_) => Ok(()),
+            KeyWire::Contacts(pattern) => {
+                for &(port, pin, level) in pattern.released.iter().flatten() {
+                    self.gpio_input(port, pin, level)?;
+                }
+                Ok(())
+            }
         }
     }
 
@@ -755,6 +785,44 @@ fn named(
         .collect()
 }
 
+/// Write `header` at the settings profile's loader offset in the start's
+/// loader handoff image. Returns false when the profile names no offset.
+fn place_handoff_header(
+    resolved: &ResolvedConfiguration,
+    images: &mut [(u64, Vec<u8>)],
+    header: &[u8],
+) -> Result<bool, String> {
+    let profile = resolved
+        .reference
+        .settings
+        .as_ref()
+        .and_then(|layout| layout.profile.as_ref())
+        .ok_or("firmware has no user profile")?;
+    let Some(offset) = profile.loader_offset else {
+        return Ok(false);
+    };
+    let address = resolved
+        .reference
+        .application_startup
+        .as_ref()
+        .ok_or("camera settings need a catalog startup record")?
+        .loader_handoff
+        .address;
+    let (_, handoff) = images
+        .iter_mut()
+        .find(|(base, _)| *base == address)
+        .ok_or("camera settings need the loader handoff image")?;
+    let offset = usize::try_from(offset).map_err(|_| "profile header offset is too large")?;
+    let end = offset
+        .checked_add(header.len())
+        .ok_or("profile header extent overflow")?;
+    handoff
+        .get_mut(offset..end)
+        .ok_or("profile header is outside the loader handoff")?
+        .copy_from_slice(header);
+    Ok(true)
+}
+
 /// A loader can pass the profile to the kernel in its handoff, while the
 /// camera also reads the same bytes back from its sub-CPU or power controller.
 fn install_profile_header(
@@ -767,11 +835,18 @@ fn install_profile_header(
         Plan::Xpp {
             sub_cpu_registers, ..
         } => {
+            let handoff = place_handoff_header(resolved, images, header)?;
             let first = resolved
                 .hardware_inputs()
                 .and_then(|inputs| inputs.sub_cpu.as_ref())
-                .and_then(|peer| peer.profile_header)
-                .ok_or("camera settings need a sub-CPU profile header location")?;
+                .and_then(|peer| peer.profile_header);
+            let Some(first) = first else {
+                return if handoff {
+                    Ok(Vec::new())
+                } else {
+                    Err("camera settings need a sub-CPU profile header location".into())
+                };
+            };
             if header.len() != 16 || first > 128 - 16 {
                 return Err("profile header does not fit the sub-CPU register file".into());
             }
@@ -779,36 +854,15 @@ fn install_profile_header(
             Ok(Vec::new())
         }
         Plan::Xp4 { .. } => {
+            if !place_handoff_header(resolved, images, header)? {
+                return Err("profile has no loader offset".into());
+            }
             let profile = resolved
                 .reference
                 .settings
                 .as_ref()
                 .and_then(|layout| layout.profile.as_ref())
                 .ok_or("firmware has no user profile")?;
-            let address = resolved
-                .reference
-                .application_startup
-                .as_ref()
-                .ok_or("camera settings need a catalog startup record")?
-                .loader_handoff
-                .address;
-            let (_, handoff) = images
-                .iter_mut()
-                .find(|(base, _)| *base == address)
-                .ok_or("camera settings need the loader handoff image")?;
-            let offset = usize::try_from(
-                profile
-                    .loader_offset
-                    .ok_or("profile has no loader offset")?,
-            )
-            .map_err(|_| "profile header offset is too large")?;
-            let end = offset
-                .checked_add(header.len())
-                .ok_or("profile header extent overflow")?;
-            handoff
-                .get_mut(offset..end)
-                .ok_or("profile header is outside the loader handoff")?
-                .copy_from_slice(header);
             let Some(first) = profile.power_register else {
                 return Ok(Vec::new());
             };
@@ -993,12 +1047,22 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                 ..
             },
         ) => {
-            if startup.second_card.is_some() {
-                return Err(format!(
-                    "body {} has one SD card slot, not slot 2",
-                    body.body.id
-                ));
-            }
+            let resolved = &xpp_second_slot(resolved, startup.second_card.as_ref())?;
+            let second_medium = startup
+                .second_card
+                .as_ref()
+                .filter(|card| card.image.is_some() || !card.files.is_empty())
+                .map(|card| {
+                    Ok::<_, String>(SecondMedium {
+                        image: card
+                            .image
+                            .as_deref()
+                            .map(crate::media::read_image)
+                            .transpose()?,
+                        files: crate::media::read_files(&card.files)?,
+                    })
+                })
+                .transpose()?;
             if registers.len() != body.soc.processors.len() {
                 return Err(
                     "X-Processor Pro startup plan core count differs from the selected SoC".into(),
@@ -1023,6 +1087,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                 flash: flash.ok_or("X-Processor Pro requires flash backing")?,
                 card_files: files.into_iter().collect(),
                 card: card_image.as_ref().map(|image| image.original.clone()),
+                second_medium,
                 mode,
                 engine,
                 quantum,
@@ -1096,9 +1161,18 @@ struct XppInputs {
     flash: Vec<u8>,
     card_files: Vec<(String, Vec<u8>)>,
     card: Option<fujimod_emulator_devices::parts::sd_card::Card>,
+    /// The image and files of the run's card for SD slot 2.
+    second_medium: Option<SecondMedium>,
     mode: Mode,
     engine: RunEngine,
     quantum: usize,
+}
+
+/// A run's SD slot 2 card contents: an image opened read-only, the files merged into it
+/// (or into the slot's declared empty card without one).
+struct SecondMedium {
+    image: Option<fujimod_emulator_devices::parts::sd_card::Card>,
+    files: Vec<(String, Vec<u8>)>,
 }
 
 struct XppRestart {
@@ -1185,6 +1259,13 @@ fn xpp_session(
             .cloned()
             .ok_or("board has no modeled SD card slot")?;
         session.install_card_files(&slot, Some(image.clone()), &inputs.card_files)?;
+    }
+    if let Some(medium) = &inputs.second_medium {
+        let slot = resolved
+            .hardware_inputs()
+            .and_then(|reset| reset.sd_cards.get(1))
+            .ok_or("the run's SD slot 2 card needs the body's second SD card input")?;
+        session.install_card_files(&xpp::sd_node(slot), medium.image.clone(), &medium.files)?;
     }
     if let Some(supply) = &resolved.reference.body.power_supply
         && !resolved.reference.body.durable_media.is_empty()
@@ -1411,6 +1492,48 @@ fn second_slot(
     Ok(())
 }
 
+/// The run's card for SD slot 2 sets whether an X-Processor Pro body's second
+/// slot holds a card, its contacts and its card-detect pin with it; without
+/// one the slot stays as the catalog declares it. Its image and files are
+/// installed once the board is built.
+fn xpp_second_slot(
+    resolved: &ResolvedConfiguration,
+    card: Option<&crate::media::CardInsert>,
+) -> Result<ResolvedConfiguration, String> {
+    let mut resolved = resolved.clone();
+    let Some(card) = card else {
+        return Ok(resolved);
+    };
+    if card.write_protected {
+        return Err("a card in SD slot 2 is writable on X-Processor Pro".into());
+    }
+    if !card.present && (card.image.is_some() || !card.files.is_empty()) {
+        return Err("an empty SD slot 2 holds no image or files".into());
+    }
+    let body = resolved.reference.body.id.clone();
+    let preset = resolved
+        .configuration
+        .preset
+        .as_mut()
+        .and_then(|preset| preset.power_on_inputs.as_mut());
+    let inputs = match preset {
+        Some(inputs) => inputs,
+        None => resolved
+            .reference
+            .body
+            .hardware
+            .as_mut()
+            .and_then(|hardware| hardware.reset_inputs.as_mut())
+            .ok_or_else(|| format!("body {body} declares no resting inputs"))?,
+    };
+    inputs
+        .sd_cards
+        .get_mut(1)
+        .ok_or_else(|| format!("body {body} has one SD card slot, not slot 2"))?
+        .present = card.present;
+    Ok(resolved)
+}
+
 /// A `--card-image` file and the medium read from it, before the caller's files were merged.
 struct CardImage {
     path: PathBuf,
@@ -1566,6 +1689,29 @@ mod tests {
     }
 
     #[test]
+    fn an_x_pro2_profile_header_goes_to_the_loader_handoff_and_the_sub_cpu() {
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let startup = resolved.reference.application_startup.as_ref().unwrap();
+        let mut images = [(startup.loader_handoff.address, startup.handoff_block())];
+        let mut plan = Plan::Xpp {
+            registers: Vec::new(),
+            sub_cpu_registers: Vec::new(),
+            assets: BTreeMap::new(),
+        };
+        let header: Vec<u8> = (0..16).collect();
+        let words = install_profile_header(&resolved, &mut plan, &mut images, &header).unwrap();
+        assert!(words.is_empty());
+        assert_eq!(images[0].1[328..344], header);
+        let Plan::Xpp {
+            sub_cpu_registers, ..
+        } = plan
+        else {
+            unreachable!()
+        };
+        assert_eq!(sub_cpu_registers, (80..96).zip(header).collect::<Vec<_>>());
+    }
+
+    #[test]
     fn a_run_card_for_slot_two_fills_the_second_sd_host_only() {
         let hosts = || json!({"sd_hosts": [{"card_absent": false}, {"card_absent": true}]});
         let mut filled = hosts();
@@ -1586,6 +1732,54 @@ mod tests {
             ..Default::default()
         };
         assert!(second_slot(&mut hosts(), "xt3", &protected).is_err());
+    }
+
+    #[test]
+    fn a_run_card_for_slot_two_sets_the_xpp_second_slot_only() {
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let slots = |resolved: &ResolvedConfiguration| {
+            resolved
+                .hardware_inputs()
+                .unwrap()
+                .sd_cards
+                .iter()
+                .map(|slot| slot.present)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            slots(&xpp_second_slot(&resolved, None).unwrap()),
+            [true, true]
+        );
+        let empty = crate::media::CardInsert {
+            present: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            slots(&xpp_second_slot(&resolved, Some(&empty)).unwrap()),
+            [true, false]
+        );
+        let protected = crate::media::CardInsert {
+            write_protected: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            xpp_second_slot(&resolved, Some(&protected)).unwrap_err(),
+            "a card in SD slot 2 is writable on X-Processor Pro"
+        );
+        let absent_image = crate::media::CardInsert {
+            present: false,
+            image: Some("card.img".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            xpp_second_slot(&resolved, Some(&absent_image)).unwrap_err(),
+            "an empty SD slot 2 holds no image or files"
+        );
+        let xt20 = ResolvedConfiguration::bundled("xt20-211").unwrap();
+        assert_eq!(
+            xpp_second_slot(&xt20, Some(&empty)).unwrap_err(),
+            "body xt20 has one SD card slot, not slot 2"
+        );
     }
 
     #[test]

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "block-fffd2000",
+  "base": 4294778880,
+  "size": 4096,
+  "kind": "address-window",
+  "device": {
+    "model": "register_block",
+    "idle_bits": [
+      {
+        "mask": 1,
+        "offset": 0
+      },
+      {
+        "mask": 262148,
+        "offset": 152
+      }
+    ],
+    "basis": "Unit at 0xfffd2000 of X-Pro2 5.11 (image 0x1263000), the sibling of the 0xfffd4000 unit: register range table 0x18d9180 lists 0xfffd2000..0xfffd209c (flags 0x80, span 0x800) next to 0xfffd4000..0xfffd4098, and a field-writer family covers +0x000..+0x09c (0x1434960 writes +0x00 bit 0, 0x14349a8..0x143589c write +0x004..+0x03c, +0x044, +0x048, +0x054..+0x07c, +0x090, +0x094 and +0x09c through the write helper 0x5aa2c). 0x1433e4c writes +0x00 bit 0 as 0 and then polls it through 0x1434984 until it reads 1. +0x098 is read only as status (0x1435860 takes bits 18, 16..17, 2 and 0..1); 0x1434684 (caller 0x143474c) and 0x14347a0 (caller 0x143481c) poll it until bits 18 and 2 both read 1. The emulated X-Pro2 reaches it from the DRIVE menu: the unowned write of 0 to +0x00 stopped the run there (2026-12-18). Its name and what it computes are unknown. +0x00 bit 0 and +0x098 bits 2 and 18 are the only status bits the driver waits for and are declared idle. No interrupt, DMA or data is modeled."
+  }
+}

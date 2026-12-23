@@ -196,6 +196,28 @@
         }
       ]
     },
+    "AdcLadder": {
+      "additionalProperties": false,
+      "description": "One ADC connection read as the index of the first of ordered bands that\nholds its sample.",
+      "properties": {
+        "bands": {
+          "description": "Unconditional bands in index order.",
+          "items": {
+            "$ref": "#/$defs/AdcInterval"
+          },
+          "type": "array"
+        },
+        "connection_id": {
+          "description": "Body connection carrying this sample.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "connection_id",
+        "bands"
+      ],
+      "type": "object"
+    },
     "AdcTerm": {
       "additionalProperties": false,
       "description": "One ADC connection and the band required by a compound callback.",
@@ -916,6 +938,51 @@
             "register",
             "mask",
             "active_value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A callback comparing the difference of two ADC band indices with one\nvalue, such as the X-Pro2's ISO ring read against its shutter speed\ndial. Each ladder's index is its first band holding the sample; with\nno such band on either ladder the callback returns zero.",
+          "properties": {
+            "callback": {
+              "description": "Located callback evaluating the difference.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "difference": {
+              "description": "The callback returns one when the minuend index minus the\nsubtrahend index, modulo the common band count, equals this.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "expected_result": {
+              "description": "Callback result interpreted as an active input.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "adc_index_difference",
+              "type": "string"
+            },
+            "minuend": {
+              "$ref": "#/$defs/AdcLadder",
+              "description": "The ladder whose index is the minuend."
+            },
+            "subtrahend": {
+              "$ref": "#/$defs/AdcLadder",
+              "description": "The ladder whose index is subtracted."
+            }
+          },
+          "required": [
+            "kind",
+            "minuend",
+            "subtrahend",
+            "difference",
+            "callback",
+            "expected_result"
           ],
           "type": "object"
         }

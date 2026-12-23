@@ -3,17 +3,29 @@
 ## Physical X-Pro2 qualification remains open
 
 The next physical milestone is identification, not flashing. No body was
-connected during the work represented by this handoff. Do not mistake the
+connected during the work represented by this handoff; a later session
+identified one body over USB (step 1 below). Do not mistake the
 reference X-T2 ROM, a modified SD image or the original DAT for a proven
 X-Pro2 recovery path.
 
-1. Identify the model and firmware using the maintained service tools.
+1. Identify the model and firmware using the maintained service tools. Done
+   on one body on 2026-12-20 (InternalVersion 2.45, service query base 0,
+   capacity `0x80020`), with a read-only RAM capture; see
+   [usb-service-entry.md](usb-service-entry.md) and
+   [service-ram-vs-emulator.md](service-ram-vs-emulator.md).
 2. Obtain two bounded reads of the candidate 32 KiB ROM window, with reviewed
    debug prerequisites and explicit user authorization for any configuration
    change. The ordinary fffw RAM command enables a RAM debug flag first; it is
    not equivalent to an acquisition that never changes that flag.
 3. Compare both reads and repeat after a separate cold cycle. An identical
    prefix does not by itself establish the complete X-Pro2 ROM size.
+   Steps 2 and 3 were done on the same body on 2026-12-21. The only write was
+   the RAM read gate, configuration RAM byte `0xF7` = 1. Two reads of
+   `0xfff00000` + 32 KiB in one session, then two more after the battery was
+   out for 30 s, all have SHA-256
+   `632445259ac679bf36281ea3f707b127759e0802bd507ba2b8d5b926492fd59f`: the X-T2
+   4.41 boot ROM, and the value #1601 reports for its own X-Pro2. Nothing past
+   32 KiB was read. The ROM bytes stay with the owner.
 4. Establish physical NOR/SD selection and button release behavior. The model's
    laboratory contact is not a discovered button map.
 5. Verify original boot with absent SD, missing/truncated/corrupt boot files,

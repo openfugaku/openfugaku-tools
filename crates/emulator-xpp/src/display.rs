@@ -1,7 +1,8 @@
 //! X-Processor Pro display frame interrupts.
 //!
 //! An interrupt law, not a register model of the display controller: each
-//! declared line receives one edge per frame period, counted from tick zero.
+//! declared line receives one edge per frame period, counted from tick zero;
+//! a board epoch that starts later (a power cycle) begins at the next period.
 //! The X-T20 2.11 frame handlers (0xc9d854, 0xc9d994) keep their callback
 //! state in RAM and read no controller register, so nothing is acknowledged.
 //! Periods that pass between device calls raise one edge per line. The period
@@ -85,6 +86,14 @@ impl FrameClock {
             period,
             next: period,
         })
+    }
+    /// A board epoch that begins at `tick`: the first frame is the first
+    /// period multiple after it.
+    pub fn starting_after(mut self, tick: u64) -> Result<Self, String> {
+        self.next = (tick / self.period + 1)
+            .checked_mul(self.period)
+            .ok_or("Display frame deadline overflow")?;
+        Ok(self)
     }
 }
 impl Device for FrameClock {
@@ -312,6 +321,16 @@ impl Output {
                 ..Capture::default()
             },
         })
+    }
+    /// A board epoch that begins at `tick`: the first capture is the first
+    /// scanout period multiple after it.
+    pub fn starting_after(mut self, tick: u64) -> Result<Self, String> {
+        if let Some(scanout) = self.scanout {
+            self.capture.next = (tick / scanout.period + 1)
+                .checked_mul(scanout.period)
+                .ok_or("Display scanout deadline overflow")?;
+        }
+        Ok(self)
     }
     /// Use timed bit-16 request completion in place of fixed bits at +0.
     pub fn with_handshake(mut self, ticks: u64) -> Result<Self, String> {

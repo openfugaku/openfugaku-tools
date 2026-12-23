@@ -1704,8 +1704,27 @@ pub struct ImagingControl {
     /// Sensor read-out unit at one of the channel offsets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub readout: Option<SensorReadout>,
+    /// Sensor cleaning unit at +0x3c0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleaning: Option<SensorCleaning>,
     /// Declared size.
     pub size: u64,
+}
+
+/// Sensor cleaning unit of the imaging control page: a started cleaning
+/// finishes after the declared ticks, sets its completion status and raises
+/// its interrupt until the status is cleared.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "HardwareSensorCleaning"))]
+pub struct SensorCleaning {
+    /// Declared basis.
+    pub basis: String,
+    /// Interrupt line of the completion status.
+    pub irq_route: u32,
+    /// Device ticks a cleaning takes.
+    pub ticks: u64,
 }
 
 /// Sensor read-out unit of the imaging control page: a started read-out

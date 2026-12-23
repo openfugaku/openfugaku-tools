@@ -196,3 +196,44 @@ fn bounded_boot_code_capture_is_specific_to_its_firmware() {
         assert!(!state.regions.iter().any(|r| r.name == "boot-rom"));
     }
 }
+
+#[test]
+fn xpro2_state_regions_are_the_extents_a_camera_read() {
+    // A memory read at 0xfe6000, inside bss-5, never completed on a physical
+    // X-Pro2 5.11 (crates/workflows/facts/xpro2-511/service-capture-reads.json),
+    // so the record lists only the laid-out extents the camera read.
+    let catalog = ReferenceCatalog::bundled().unwrap();
+    let selection = catalog.resolve_firmware("xpro2-511").unwrap();
+    let state = selection.state.unwrap();
+    state.validate().unwrap();
+    let names: Vec<_> = state.regions.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "configuration-mirror",
+            "bss-0",
+            "bss-3",
+            "bss-4",
+            "bss-5",
+            "bss-6"
+        ]
+    );
+    let mut extents: Vec<_> = state
+        .regions
+        .iter()
+        .map(|r| (r.address, r.address + r.size))
+        .collect();
+    extents.sort();
+    assert!(extents.windows(2).all(|pair| pair[0].1 <= pair[1].0));
+    assert!(state.regions.iter().all(|r| !r.constant));
+    assert!(
+        extents
+            .iter()
+            .all(|&(start, end)| !(start..end).contains(&0xfe_6000))
+    );
+    let bss5 = state.regions.iter().find(|r| r.name == "bss-5").unwrap();
+    assert_eq!(
+        (bss5.address, bss5.address + bss5.size),
+        (0xe3_4000, 0xfe_6000)
+    );
+}
