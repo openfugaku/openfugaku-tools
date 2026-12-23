@@ -10,6 +10,11 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+/// Functional upper bound for one sensor DMA frame (256 MiB: accommodates
+/// 102 MP medium-format 16-bit RAW frames at ~204 MiB while refusing runaway
+/// guest strides or heights).
+const MAX_FUNCTIONAL_DMA_BYTES: u64 = 256 * 1024 * 1024;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SensorState {
     pub registers: BTreeMap<u16, u8>,
@@ -847,7 +852,7 @@ impl Sensor {
             ));
         }
         let size = stride * u64::from(height - 1) + line;
-        if size > 128 * 1024 * 1024 {
+        if size > MAX_FUNCTIONAL_DMA_BYTES {
             return Err("receiver frame exceeds functional DMA limit".into());
         }
         if let Some((picture, scene)) = movie.zip(self.6) {
@@ -993,7 +998,7 @@ impl Sensor {
                 reg(0x08)
             ));
         }
-        if pitch * u64::from(lines - 1) + line > 128 * 1024 * 1024 {
+        if pitch * u64::from(lines - 1) + line > MAX_FUNCTIONAL_DMA_BYTES {
             return Err("still RAW frame exceeds functional DMA limit".into());
         }
         let second_lane = (s.second_programmed && reg(SECOND_LANE.enable) & 1 != 0).then(|| {
@@ -2916,6 +2921,168 @@ mod tests {
         sensor.image_write(&mut Cx::new(&mut host, 0, 0, 0), 0x58, 4);
         sensor.frame_start(0);
         assert!(sensor.frame(&mut Cx::new(&mut host, 0, 0, 0), 0).is_err());
+    }
+    #[test]
+    fn functional_dma_limit_accepts_medium_format_frames_and_refuses_above_256_mib() {
+        #[derive(Default)]
+        struct CountingHost {
+            ram_base: u64,
+            ram_len: u64,
+            writes: usize,
+            max_end: u64,
+            irqs: Vec<(u32, bool)>,
+        }
+        impl fujimod_emulator_devices::Host for CountingHost {
+            fn now(&self) -> u64 {
+                0
+            }
+            fn schedule(&mut self, _: usize, _: u64, _: u64) {}
+            fn set_irq(&mut self, line: u32, level: bool) {
+                self.irqs.push((line, level));
+            }
+            fn raise_irq(&mut self, _: usize, _: u32) -> Result<(), String> {
+                Ok(())
+            }
+            fn set_core_irq(&mut self, _: usize, _: u32, _: bool) -> Result<(), String> {
+                Ok(())
+            }
+            fn reset_core(&mut self, _: usize, _: bool) -> Result<(), String> {
+                Ok(())
+            }
+            fn ram_read(&self, _: u64, out: &mut [u8]) -> Result<(), String> {
+                out.fill(0);
+                Ok(())
+            }
+            fn ram_write(&mut self, address: u64, bytes: &[u8]) -> Result<(), String> {
+                let end = address
+                    .checked_add(bytes.len() as u64)
+                    .ok_or("RAM write overflow")?;
+                if address < self.ram_base || end > self.ram_base + self.ram_len {
+                    return Err("outside RAM".into());
+                }
+                self.writes += 1;
+                self.max_end = self.max_end.max(end);
+                Ok(())
+            }
+            fn record(&mut self, _: fujimod_emulator_devices::Record) {}
+        }
+
+        let base_addr = 0x1000_0000u64;
+        let medium_format_stride = 204 * 1024 * 1024u32; // >128 MiB, <256 MiB (~204 MiB GFX frame)
+        let oversized_stride = 256 * 1024 * 1024u32; // stride * (2 - 1) + 8 > 256 MiB
+
+        // Receiver DMA path: accepts ~204 MiB frame and refuses >256 MiB.
+        let receiver = Sensor::new(
+            Some(ImageRoutes {
+                dma: Some([97, 98]),
+                timing: [102, 100],
+                line_stride: true,
+                frame_start_pulse: None,
+            }),
+            gates((0x59, 4)),
+        );
+        let mut host = CountingHost {
+            ram_base: base_addr,
+            ram_len: 300 * 1024 * 1024,
+            ..Default::default()
+        };
+        for (offset, value) in [
+            (0x40, 1),
+            (0x44, 4),
+            (0x48, 2),
+            (0x50, base_addr as u32),
+            (0x58, medium_format_stride),
+            (0x60, 1),
+        ] {
+            receiver.image_write(&mut Cx::new(&mut host, 0, 0, 0), offset, value);
+        }
+        receiver.frame_start(0);
+        receiver.frame(&mut Cx::new(&mut host, 0, 0, 0), 0).unwrap();
+        assert_eq!(host.writes, 2);
+        assert_eq!(
+            host.max_end,
+            base_addr + u64::from(medium_format_stride) + 8
+        );
+        assert!(host.irqs.iter().rev().find(|(i, _)| *i == 97).unwrap().1);
+
+        receiver.image_write(&mut Cx::new(&mut host, 0, 0, 0), 0x58, oversized_stride);
+        receiver.frame_start(0);
+        let err = receiver
+            .frame(&mut Cx::new(&mut host, 0, 0, 0), 0)
+            .unwrap_err();
+        assert!(
+            err.contains("receiver frame exceeds functional DMA limit"),
+            "{err}"
+        );
+
+        // Still RAW DMA path: accepts ~204 MiB frame and refuses >256 MiB.
+        let still = Sensor::new(
+            Some(ImageRoutes {
+                dma: Some([97, 98]),
+                timing: [102, 100],
+                line_stride: true,
+                frame_start_pulse: None,
+            }),
+            gates((0x59, 4)),
+        )
+        .with_still_channel(StillChannel {
+            channel: 1,
+            sixteen_bit_codes: 1 << 5,
+            scene: bars,
+            optical_black: (0, 0),
+        });
+        let mut still_host = CountingHost {
+            ram_base: base_addr,
+            ram_len: 300 * 1024 * 1024,
+            ..Default::default()
+        };
+        for (offset, value) in [
+            (0xdc, 5 << 16),
+            (0xc4, 4),
+            (0xc8, 2),
+            (0xcc, 0),
+            (0xd0, base_addr as u32),
+            (0xd4, 0),
+            (0xd8, medium_format_stride),
+            (0xe0, 2),
+            (0xc0, 1),
+        ] {
+            still.image_write(&mut Cx::new(&mut still_host, 0, 0, 0), offset, value);
+        }
+        still.frame_start(1);
+        still
+            .frame(&mut Cx::new(&mut still_host, 0, 0, 0), 1)
+            .unwrap();
+        assert_eq!(still_host.writes, 2);
+        assert_eq!(
+            still_host.max_end,
+            base_addr + u64::from(medium_format_stride) + 8
+        );
+        assert!(
+            still_host
+                .irqs
+                .iter()
+                .rev()
+                .find(|(i, _)| *i == 98)
+                .unwrap()
+                .1
+        );
+
+        for (offset, value) in [
+            (0xdc, 5 << 16),
+            (0xd0, base_addr as u32),
+            (0xd8, oversized_stride),
+        ] {
+            still.image_write(&mut Cx::new(&mut still_host, 0, 0, 0), offset, value);
+        }
+        still.frame_start(1);
+        let err = still
+            .frame(&mut Cx::new(&mut still_host, 0, 0, 0), 1)
+            .unwrap_err();
+        assert!(
+            err.contains("still RAW frame exceeds functional DMA limit"),
+            "{err}"
+        );
     }
     #[test]
     fn packet_lists_read_gate_cancel_and_exact_deadline_are_program_independent() {
