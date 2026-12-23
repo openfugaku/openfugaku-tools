@@ -1,7 +1,6 @@
 """A read watch is armed once and hands its recorded loads to the host."""
 
 import pytest
-
 from fujimod.emulator import Xp4Definition, make_board
 
 
