@@ -9,3 +9,4 @@ mod x70_power;
 mod x70_presets;
 mod x70_rec;
 mod xm1_sd;
+mod xpro2_sd_boot_v1;

@@ -44,7 +44,7 @@ pub fn library() -> Option<Library> {
     library_for(FIRMWARE)
 }
 
-fn library_for(firmware: &str) -> Option<Library> {
+pub fn library_for(firmware: &str) -> Option<Library> {
     let library = Library::from_env().unwrap_or_else(|error| panic!("firmware library: {error}"));
     library
         .firmwares()

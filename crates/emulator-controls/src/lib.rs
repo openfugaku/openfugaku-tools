@@ -117,6 +117,10 @@ struct Checks<'a> {
     sources: BTreeMap<u64, &'a fujimod_catalog_wiring::Wire>,
 }
 
+/// The longest calibration run one observation checks; the contact driver
+/// reads at most 64 bytes per observation.
+const CALIBRATION_RUN_BYTES: usize = 64;
+
 fn configuration_offsets(interval: &AdcInterval) -> Option<[u32; 2]> {
     match interval {
         AdcInterval::ConfigurationU16 { lower, upper, .. } => Some([*lower, *upper]),
@@ -172,16 +176,34 @@ impl Checks<'_> {
                 }
             }
         }
-        if !tags.is_empty() && (self.calibration.is_none() || self.location.is_none()) {
+        if !tags.is_empty()
+            && (self.provisional || self.calibration.is_none() || self.location.is_none())
+        {
             if !self.provisional {
                 return Err("Calibrated input has no checked loaded-calibration location".into());
             }
             tags.clear();
         }
+        // Bands of one ladder sit side by side in the configuration; check
+        // each contiguous run as one observation of at most 64 bytes, so a
+        // dial with many bands on two channels stays within the driver's
+        // bound on a pose's observations.
+        let mut runs: Vec<(u32, usize)> = Vec::new();
         for tag in tags {
+            match runs.last_mut() {
+                Some((start, length))
+                    if tag <= *start + *length as u32
+                        && (tag + 2 - *start) as usize <= CALIBRATION_RUN_BYTES =>
+                {
+                    *length = (*length).max((tag + 2 - *start) as usize);
+                }
+                _ => runs.push((tag, 2)),
+            }
+        }
+        for (tag, length) in runs {
             let raw = self
                 .calibration
-                .and_then(|calibration| calibration.bytes(tag, 2))
+                .and_then(|calibration| calibration.bytes(tag, length))
                 .ok_or("Calibration observation exceeds its input")?;
             match self.location {
                 Some(ConfigurationLocation::Pointer { address }) => ready.push(Check {
@@ -249,13 +271,16 @@ pub fn compile(
 /// Compile a loader start's panel before the firmware has loaded the
 /// configuration its ADC bands are checked against. Calibrated bands keep
 /// their scanner checks and omit only the loaded-bound checks; the REC panel
-/// replaces this one once the configuration exists.
+/// replaces this one once the configuration exists. With `installed`, the
+/// configuration as the flash holds it before the firmware copies it, the
+/// panel also offers the calibrated controls, at the levels it gives.
 pub fn compile_provisional(
     located: &Located,
     definition: &Value,
+    installed: Option<&dyn Calibration>,
     ticks_per_second: u64,
 ) -> Result<Controls, String> {
-    compile_with(located, definition, None, ticks_per_second, true)
+    compile_with(located, definition, installed, ticks_per_second, true)
 }
 
 fn compile_with(
@@ -558,6 +583,18 @@ pub fn connect(
     connect_with(session, selection, ticks_per_second, true)
 }
 
+/// Replace a provisional panel with the one the firmware's loaded
+/// configuration calibrates, keeping the host's positions and scheduled
+/// inputs. Refuses, leaving the provisional panel, before the firmware has
+/// loaded its configuration.
+pub fn connect_replacing(
+    session: &mut Session,
+    selection: &ResolvedSelection,
+    ticks_per_second: u64,
+) -> Result<Vec<Problem>, String> {
+    session.replace_controls(|session| connect(session, selection, ticks_per_second))
+}
+
 /// Install the catalog panel a loader start exposes before its firmware has
 /// loaded the configuration calibrated bands are checked against.
 pub fn connect_provisional(
@@ -566,6 +603,30 @@ pub fn connect_provisional(
     ticks_per_second: u64,
 ) -> Result<Vec<Problem>, String> {
     connect_with(session, selection, ticks_per_second, false)
+}
+
+/// The configuration block as the installed flash holds it, for a firmware
+/// that loads the block by copying a window of its flash (X-Processor Pro):
+/// the firmware's copy holds the same bytes, so its ADC bands are known from
+/// power-on. None when the firmware declares no such window, or unless
+/// exactly one flash medium of the board answers host reads.
+pub fn installed_configuration(
+    session: &Session,
+    selection: &ResolvedSelection,
+) -> Option<Vec<u8>> {
+    use fujimod_emulator_devices::capability::FlashStore;
+    let window = selection.settings.as_ref()?.configuration.as_ref()?;
+    let bytes = usize::try_from(window.bytes).ok()?;
+    let mut answers = session.nodes.values().filter_map(|&node| {
+        session
+            .board
+            .inspect_capability::<dyn FlashStore, _>(node, |medium| {
+                medium.installed(window.flash_offset, bytes)
+            })
+            .ok()
+    });
+    let installed = answers.next()?;
+    answers.next().is_none().then_some(installed)
 }
 
 fn connect_with(
@@ -592,7 +653,15 @@ fn connect_with(
             ticks_per_second,
         )?
     } else {
-        compile_provisional(&located, &session.definition, ticks_per_second)?
+        let installed = installed_configuration(session, selection);
+        compile_provisional(
+            &located,
+            &session.definition,
+            installed
+                .as_ref()
+                .map(|calibration| calibration as &dyn Calibration),
+            ticks_per_second,
+        )?
     };
     session.configure_controls(controls.wiring)?;
     if let Err(error) = session.configure_contact_driver(controls.confirmation) {
@@ -751,6 +820,94 @@ mod tests {
         assert_eq!(pressed.ready.len(), 3);
     }
 
+    #[test]
+    fn an_installed_configuration_offers_calibrated_buttons_before_the_firmware_loads_it() {
+        let configuration = |lower, upper| WireKind::Adc {
+            channel: 2,
+            intervals: vec![AdcInterval::ConfigurationU16 {
+                lower,
+                upper,
+                when: None,
+                unless: Vec::new(),
+            }],
+            expected_result: Some(1),
+        };
+        let located = Located {
+            controls: vec![
+                button("up", "UP", configuration(0x10, 0x12), 0),
+                button("down", "DOWN", configuration(0x14, 0x16), 1),
+            ],
+            scanner_stable_offset: Some(21),
+            calibration: Some(
+                fujimod_catalog_controls::facts::ConfigurationLocation::Pointer { address: 0x8000 },
+            ),
+            analog_levels: 1024,
+        };
+        let definition = json!({
+            "devices": {"nodes": [
+                {"name": "gpio", "model": {"kind": "gpio", "options": {"input_levels": [0, 0xffff]}}},
+                {"name": "adc", "model": {"kind": "adc", "options": {"samples": [0, 0, 1023, 0]}}},
+            ]},
+            "execution": {"mappings": [], "ram": [{"base": 0, "size": 0x10000}]},
+        });
+        let mut installed = vec![0u8; 0x20];
+        for (offset, value) in [(0x10, 100), (0x12, 199), (0x14, 300), (0x16, 399)] {
+            installed[offset..offset + 2].copy_from_slice(&u16::to_le_bytes(value));
+        }
+        let without = super::compile_provisional(&located, &definition, None, 12_000_000).unwrap();
+        assert!(
+            !without
+                .wiring
+                .circuits
+                .iter()
+                .any(|circuit| circuit.controls.iter().any(|id| id == "up"))
+        );
+        let calibration: &dyn super::Calibration = &installed;
+        let with = super::compile_provisional(&located, &definition, Some(calibration), 12_000_000)
+            .unwrap();
+        assert!(with.problems.is_empty());
+        let ladder = with
+            .wiring
+            .circuits
+            .iter()
+            .find(|circuit| circuit.controls == ["down", "up"])
+            .unwrap();
+        let pressed_up = ladder
+            .cases
+            .iter()
+            .find(|case| case.positions == ["released", "pressed"])
+            .unwrap();
+        assert!(matches!(
+            pressed_up.signals.as_slice(),
+            [Signal::Analog {
+                channel: 2,
+                value: 149,
+                ..
+            }]
+        ));
+        // Until the firmware has loaded its block, nothing checks it.
+        for actuator in &with.confirmation.actuators {
+            for state in &actuator.states {
+                assert!(
+                    state
+                        .ready
+                        .iter()
+                        .chain(&state.expected)
+                        .all(|check| check.pointer.is_none())
+                );
+            }
+        }
+        // The REC panel checks the bounds it was compiled from.
+        let live = super::compile(&located, &definition, Some(calibration), 12_000_000).unwrap();
+        assert!(live.confirmation.actuators.iter().any(|actuator| {
+            actuator
+                .states
+                .iter()
+                .flat_map(|state| state.ready.iter().chain(&state.expected))
+                .any(|check| check.pointer.is_some())
+        }));
+    }
+
     fn literal(lower: u16, upper: u16) -> AdcInterval {
         AdcInterval::Literal {
             lower,
@@ -856,5 +1013,127 @@ mod tests {
             ..key
         };
         assert!(super::adc_levels(&outside, Some(calibration)).is_err());
+    }
+
+    /// One control with several actions, each on its own wire.
+    fn multi(id: &str, actions: &[(&str, WireKind)], first: u64) -> LocatedControl {
+        let key = |action: &str| format!("{}_{}", id.to_uppercase(), action.to_uppercase());
+        LocatedControl {
+            id: id.into(),
+            name: id.to_uppercase(),
+            kind: "joystick".into(),
+            mechanical: false,
+            unavailable: None,
+            keys: actions.iter().map(|(action, _)| key(action)).collect(),
+            input: actions
+                .iter()
+                .zip(first..)
+                .map(|((action, kind), index)| {
+                    (
+                        key(action),
+                        vec![Wire {
+                            kind: kind.clone(),
+                            scanner_record: Some(record(index)),
+                        }],
+                    )
+                })
+                .collect(),
+            actions: actions
+                .iter()
+                .map(|(action, _)| ((*action).into(), vec![key(action)]))
+                .collect(),
+            positions: Vec::new(),
+            interface: None,
+        }
+    }
+
+    #[test]
+    fn a_stick_whose_press_shares_a_ladder_counts_one_held_direction_at_a_time() {
+        // The X-Pro2's ADC 3 ladder: six buttons, the selector's four
+        // directions and the focus stick's press, whose four directions are
+        // GPIO contacts. Fifteen two-position inputs make 32768 raw
+        // combinations, but a stick or selector is held one way at a time.
+        let gpio = |pin| WireKind::Gpio {
+            port: 1,
+            pin,
+            active_level: 0,
+        };
+        let mut controls: Vec<LocatedControl> = (0..6)
+            .map(|n| {
+                let lower = 50 * n as u16;
+                button(
+                    &format!("b{n}"),
+                    &format!("B{n}"),
+                    band(lower, lower + 49),
+                    n,
+                )
+            })
+            .collect();
+        controls.push(multi(
+            "selector",
+            &[
+                ("up", band(300, 349)),
+                ("down", band(350, 399)),
+                ("left", band(400, 449)),
+                ("right", band(450, 499)),
+            ],
+            6,
+        ));
+        controls.push(multi(
+            "stick",
+            &[
+                ("up", gpio(0)),
+                ("down", gpio(1)),
+                ("left", gpio(2)),
+                ("right", gpio(3)),
+                ("press", band(500, 549)),
+            ],
+            10,
+        ));
+        let located = Located {
+            controls,
+            scanner_stable_offset: Some(21),
+            calibration: None,
+            analog_levels: 1024,
+        };
+        let definition = json!({
+            "devices": {"nodes": [
+                {"name": "gpio", "model": {"kind": "gpio", "options": {"input_levels": [0, 0xffff]}}},
+                {"name": "adc", "model": {"kind": "adc", "options": {"samples": [0, 0, 1023, 0]}}},
+            ]},
+            "execution": {"mappings": [], "ram": [{"base": 0, "size": 0x10000}]},
+        });
+        let controls = super::compile(&located, &definition, None, 12_000_000).unwrap();
+        assert!(controls.problems.is_empty());
+        let [circuit] = controls.wiring.circuits.as_slice() else {
+            panic!("one component: {:?}", controls.wiring.circuits.len());
+        };
+        let index = |id: &str| circuit.controls.iter().position(|c| c == id).unwrap();
+        let (up, press, b0) = (index("stick.up"), index("stick.press"), index("b0"));
+        assert!(
+            !circuit
+                .cases
+                .iter()
+                .any(|case| case.positions[up] == "pressed" && case.positions[press] == "pressed")
+        );
+        // Holding the stick up leaves the ladder free for one button.
+        let both = circuit
+            .cases
+            .iter()
+            .find(|case| {
+                case.positions
+                    .iter()
+                    .enumerate()
+                    .all(|(i, position)| (position == "pressed") == (i == up || i == b0))
+            })
+            .unwrap();
+        assert!(both.signals.iter().any(|signal| matches!(
+            signal,
+            Signal::Analog {
+                channel: 2,
+                value: 0..=49,
+                ..
+            }
+        )));
     }
 }

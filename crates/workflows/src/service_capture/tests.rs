@@ -413,3 +413,42 @@ fn wrong_product_or_firmware_never_reaches_the_gate() {
         assert_eq!(script.remaining(), 0);
     }
 }
+
+#[test]
+fn consecutive_slow_ranges_on_one_session_write_the_gate_only_once() {
+    let mut f = executable_facts();
+    f.normal_usb = None;
+    f.read_mode = ReadMode::Slow;
+    f.bulk = None;
+    let ids = UsbIds {
+        vendor_id: 17,
+        product_id: 42,
+    };
+    let first = f
+        .with_ram(Region {
+            address: 0x3000,
+            size: 16,
+        })
+        .validate()
+        .unwrap();
+    let second = f
+        .with_ram(Region {
+            address: 0x4000,
+            size: 16,
+        })
+        .validate()
+        .unwrap();
+    // The first range finds the gate closed and opens it; the second finds it
+    // already open and writes nothing.
+    let mut steps = qualified_setup(false);
+    steps.extend(memory(0x3000, b"0123456789abcdef"));
+    steps.extend(qualified_setup(true));
+    steps.extend(memory(0x4000, b"ghijklmnopqrstuv"));
+    let (mut session, script) = opened(steps);
+    for (plan, expected) in [(first, b"0123456789abcdef"), (second, b"ghijklmnopqrstuv")] {
+        let mut reader = block_on(plan.prepare(&mut session, &ids)).unwrap();
+        assert_eq!(block_on(reader.next_chunk()).unwrap().unwrap(), expected);
+        assert!(block_on(reader.next_chunk()).unwrap().is_none());
+    }
+    assert_eq!(script.remaining(), 0);
+}

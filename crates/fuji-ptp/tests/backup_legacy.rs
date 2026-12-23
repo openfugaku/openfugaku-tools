@@ -37,6 +37,131 @@ fn only_published_body_sizes_and_slots_are_accepted() {
             assert!(Inspector::new(&file(model, len)).is_err());
         }
     }
+    for len in [5627, 5629] {
+        assert!(Inspector::new(&file("X-Pro2", len)).is_err());
+    }
+    assert!(Inspector::new(&file("X-T2", 5628)).is_err());
+}
+
+/// C1 and C5 of an X-Pro2 5.11 backup made with X Acquire, rebuilt in a blank
+/// file (no body identity). The owner compared both with the camera's menus.
+#[test]
+fn x_pro2_slots_decode_with_names_and_stay_inspection_only() {
+    let a = 3877;
+    let c5 = a + 4 * 256;
+    let mut f = file("X-Pro2", 5628);
+    for (at, bytes) in [
+        // C1 "KODA 3R4B": Classic Chrome, WB Auto, NR -3, DR200, Color -1,
+        // Sharpness +1, Highlight +1, Shadow +2, Grain off.
+        (a - 33, &[0][..]),
+        (a - 7, &[1]),
+        (a, &[13]),
+        (a + 3, &[2]),
+        (a + 7, &[8]),
+        (a + 9, &[3, 3, 2, 2]),
+        (a + 59, b"KODA 3R4B"),
+        // C5 "CROME": Classic Chrome, NR -4, DR400, Color +4, Sharpness 0,
+        // Highlight -2, Shadow +4, Grain weak.
+        (c5 - 7, &[0]),
+        (c5, &[13]),
+        (c5 + 3, &[3]),
+        (c5 + 7, &[3]),
+        (c5 + 9, &[4, 6, 0, 1]),
+        (c5 + 59, b"CROME"),
+    ] {
+        f = patch(&f, at, bytes);
+    }
+    let reader = Inspector::new(&f).unwrap();
+    assert_eq!(reader.layout(), Layout::XPro2);
+    assert!(reader.firmware_evidence().contains("5.11"));
+    assert!(reader.checksum().is_none());
+    let look = |slot| reader.inspect_look(slot).unwrap();
+    let c1 = look(1);
+    assert_eq!(c1.recipe.name, "KODA 3R4B");
+    assert!(c1.unresolved.is_empty());
+    for (setting, value) in [
+        (
+            Setting::FilmSimulation,
+            Value::Choice("Classic Chrome".into()),
+        ),
+        (Setting::WhiteBalance, Value::Choice("AUTO".into())),
+        (Setting::NoiseReduction, Value::Integer(-3)),
+        (Setting::DynamicRange, Value::Integer(200)),
+        (Setting::Color, Value::Integer(-1)),
+        (Setting::Sharpness, Value::Integer(1)),
+        (Setting::Highlight, Value::HalfSteps(2)),
+        (Setting::Shadow, Value::HalfSteps(4)),
+        (Setting::Grain, Value::Choice("OFF".into())),
+    ] {
+        assert_eq!(c1.recipe.settings[&setting], value, "{setting:?}");
+    }
+    let c5 = look(5);
+    assert_eq!(c5.recipe.name, "CROME");
+    for (setting, value) in [
+        (Setting::NoiseReduction, Value::Integer(-4)),
+        (Setting::DynamicRange, Value::Integer(400)),
+        (Setting::Color, Value::Integer(4)),
+        (Setting::Sharpness, Value::Integer(0)),
+        (Setting::Highlight, Value::HalfSteps(-4)),
+        (Setting::Shadow, Value::HalfSteps(8)),
+    ] {
+        assert_eq!(c5.recipe.settings[&setting], value, "{setting:?}");
+    }
+    let grain = reader.slot(5).unwrap();
+    assert_eq!(
+        grain
+            .fields
+            .iter()
+            .find(|f| f.setting == Setting::Grain)
+            .unwrap()
+            .meaning
+            .as_deref(),
+        Some("WEAK (size unspecified)")
+    );
+    assert_eq!(reader.slot(4).unwrap().name.as_deref(), Some(""));
+    assert!(
+        reader
+            .slot(1)
+            .unwrap()
+            .to_string()
+            .contains("C1: KODA 3R4B")
+    );
+    // A long name runs to the end of the slot record, no further.
+    let long = patch(&f, a + 59, &[b'A'; 128]);
+    assert_eq!(
+        Inspector::new(&long)
+            .unwrap()
+            .slot(1)
+            .unwrap()
+            .name
+            .unwrap()
+            .len(),
+        128
+    );
+    assert!(
+        Inspector::new(&patch(&f, a + 59, &[0xff]))
+            .unwrap()
+            .slot(1)
+            .is_err()
+    );
+    // No candidate file: the payload's leading word may be an integrity check.
+    let edit = SlotEdit {
+        slot: 1,
+        setting: Setting::Color,
+        value: Value::Integer(0),
+    };
+    assert!(reader.plan_edits(&[edit]).is_err());
+    assert!(
+        reader
+            .plan_with_names(
+                &[],
+                &[NameEdit {
+                    slot: 1,
+                    name: "X".into()
+                }]
+            )
+            .is_err()
+    );
 }
 #[test]
 fn layouts_are_distinct_and_color_lookup_is_not_linear() {

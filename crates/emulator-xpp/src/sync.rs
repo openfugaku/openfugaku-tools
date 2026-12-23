@@ -95,6 +95,14 @@ impl Generator {
             },
         })
     }
+    /// A board epoch that begins at `tick`: the first frame is the first
+    /// period multiple after it.
+    pub fn starting_after(mut self, tick: u64) -> Result<Self, String> {
+        self.state.next = (tick / self.period + 1)
+            .checked_mul(self.period)
+            .ok_or("Frame sync deadline overflow")?;
+        Ok(self)
+    }
     /// Bit 0 reads set again at once after a write clears it.
     pub fn with_reads_set_after_clear(mut self, on: bool) -> Self {
         self.reads_set_after_clear = on;

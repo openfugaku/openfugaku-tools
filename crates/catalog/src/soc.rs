@@ -392,6 +392,9 @@ pub enum BlockDevice {
         /// Sensor read-out law, when declared.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         readout: Option<BlockSensorReadout>,
+        /// Sensor cleaning unit law, when declared.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cleaning: Option<BlockSensorCleaning>,
         /// Declared basis.
         basis: String,
     },
@@ -1067,6 +1070,22 @@ pub struct BlockSensorReadout {
     /// The read-out begins on the first frame after its start.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub starts_on_frame: bool,
+}
+
+/// Sensor cleaning unit law, with its interrupt line on the block.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct BlockSensorCleaning {
+    /// Declared basis.
+    pub basis: String,
+    /// Device ticks a cleaning takes.
+    pub ticks: u64,
 }
 
 /// One frame interrupt source; its line is on the block by output name.
