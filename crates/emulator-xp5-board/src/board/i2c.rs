@@ -164,6 +164,102 @@ mod tests {
         );
     }
 
+    /// A tap read through the controller's registers, with every byte command
+    /// completed by its own event and the panel woken only by its deadlines.
+    #[test]
+    fn a_tap_reaches_the_controller_registers_with_an_interrupt_for_each_report() {
+        use fujimod_emulator_devices::parts::touch_input::{ContactInput, Phase};
+        use fujimod_emulator_devices::test_host::recording::RecordingHost;
+        use fujimod_emulator_devices::{Cx, Device};
+
+        const BASE: u64 = 0xff92_6000;
+        const PANEL: u32 = 102;
+        const TAP: u64 = 5_000;
+        let wiring = "interrupt = 290\nbyte_ns = 10\n[[targets]]\naddress = 0x24\n\
+            part = { kind = 'hid-touch-panel', interrupt = 102, width = 960, height = 640, \
+            rotated = false }";
+        let mut controller = build(BASE, 0x1000, &options(wiring)).unwrap();
+        let mut host = RecordingHost::default();
+        let settle = |controller: &mut Controller<Targets>, host: &mut RecordingHost| {
+            while let Some(at) = controller
+                .next_deadline(host.now)
+                .filter(|&at| at <= host.now)
+            {
+                let mut cx = Cx::new(host, 0, 0, 0);
+                controller.advance(&mut cx);
+                assert_eq!(cx.refusal(), None);
+                assert_ne!(controller.next_deadline(host.now), Some(at), "no progress");
+            }
+        };
+        let put = |controller: &mut Controller<Targets>,
+                   host: &mut RecordingHost,
+                   offset: u64,
+                   value: u64| {
+            let mut cx = Cx::new(host, 0, 0, 0);
+            controller.write(&mut cx, BASE + offset, 1, value);
+            assert_eq!(cx.refusal(), None);
+            if let Some((_, at, token)) = host.events.pop() {
+                host.now = at;
+                let mut cx = Cx::new(host, 0, 0, 0);
+                controller.event(&mut cx, token);
+                assert_eq!(cx.refusal(), None);
+            }
+            settle(controller, host);
+        };
+        let read_report = |controller: &mut Controller<Targets>, host: &mut RecordingHost| {
+            put(controller, host, 0x10, 0x24 << 1 | 1);
+            put(controller, host, 0x04, 0x52);
+            let addressed = panel_levels(host);
+            let report: Vec<u64> = (0..26)
+                .map(|index| {
+                    let acknowledge = if index < 25 { 0x08 } else { 0 };
+                    put(controller, host, 0x04, 0x52 | acknowledge);
+                    controller.read(&mut Cx::new(host, 0, 0, 0), BASE + 0x10, 1)
+                })
+                .collect();
+            assert_eq!(panel_levels(host), addressed, "one report for one read");
+            put(controller, host, 0x04, 0x42);
+            (addressed, report)
+        };
+        fn panel_levels(host: &RecordingHost) -> Vec<bool> {
+            let panel = host.irqs.iter().filter(|(line, _)| *line == PANEL);
+            panel.map(|(_, level)| *level).collect()
+        }
+
+        put(&mut controller, &mut host, 0x08, 0x2c);
+        let contact = |tick, phase| ContactInput {
+            tick,
+            contact: 0,
+            phase,
+            x: 300,
+            y: 200,
+        };
+        let script = [contact(TAP, Phase::Down), contact(TAP + 1, Phase::Up)];
+        controller
+            .touch_panel_mut()
+            .unwrap()
+            .touch(0, &script)
+            .unwrap();
+        assert_eq!(controller.next_deadline(0), Some(TAP));
+        host.now = TAP;
+        settle(&mut controller, &mut host);
+        assert_eq!(panel_levels(&host), [true]);
+
+        let (addressed, down) = read_report(&mut controller, &mut host);
+        assert_eq!(addressed, [true, false], "released by the address byte");
+        assert_eq!(down[..3], [17, 0, 1]);
+        assert_eq!(down[7..13], [0, 0xa0, 0x2c, 1, 200, 0]);
+        // The lift waits for the next scan.
+        assert_eq!(panel_levels(&host), [true, false]);
+        host.now = controller.next_deadline(host.now).unwrap();
+        assert_eq!(host.now, TAP + hid_touch_panel::SCAN_NS);
+        settle(&mut controller, &mut host);
+        let (addressed, up) = read_report(&mut controller, &mut host);
+        assert_eq!(addressed, [true, false, true, false]);
+        assert_eq!(up[7..13], [0, 0x60, 0x2c, 1, 200, 0]);
+        assert_eq!(controller.next_deadline(host.now), None);
+    }
+
     #[test]
     fn declared_targets_take_their_part_kinds_and_unknown_fields_refuse() {
         let wiring = "interrupt = 289\nbyte_ns = 1000000\n\

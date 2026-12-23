@@ -18,8 +18,9 @@ pub trait Bus: Send + 'static {
     fn stop(&mut self);
     /// Advance peripherals with clocks or sideband outputs of their own.
     fn update_targets(&mut self, _cx: &mut crate::Cx<'_>, _conversion: bool) {}
-    /// The next time `update_targets` has work that no bus access or scheduled
-    /// target event brings, such as a scripted external input coming due.
+    /// The next time `update_targets` has work that no data byte, STOP or
+    /// scheduled target event brings: a scripted external input coming due, or
+    /// now when a START changed an output.
     fn next_deadline(&self, _now: u64) -> Option<u64> {
         None
     }

@@ -25,7 +25,8 @@
 //!
 //! Targets with outputs of their own (an interrupt line, a conversion clock)
 //! are updated after each completed data byte and after a STOP, at their own
-//! scheduled events, and at the deadline they name for an external input.
+//! scheduled events, and at the deadline they name for an external input or an
+//! output that a START changed.
 //!
 //! An address with no attached target is not acknowledged. Targets acknowledge
 //! every data byte; a write or read the target does not model refuses. Slave

@@ -11,7 +11,8 @@
 //! 4:0), then X and Y as little-endian words, then pressure, major, minor and
 //! orientation, which read zero. This is the touch report layout Linux's
 //! `cyttsp5` driver decodes. A read with no latched report returns the empty
-//! report, length zero. Bytes past the report's length read zero.
+//! report, length zero. Bytes past the report's length read zero. Each report
+//! is returned by one read transaction: a read that stops early drops the rest.
 //!
 //! **Interrupt.** The line is asserted while a report is latched and released
 //! when a read transaction addresses the part.
@@ -20,7 +21,7 @@
 //! command register 5, state 0 on or 1 sleep). Asleep, the panel latches no
 //! reports and drops a latched one; a contact still held on wake is reported
 //! as a touch-down. No command response report is produced. Any other write
-//! refuses.
+//! refuses, including one that a STOP or repeated START cuts short.
 //!
 //! **Contacts.** Scripted contacts are external inputs in panel coordinates. A
 //! report is latched when the contacts differ from what the last report said,
@@ -30,9 +31,10 @@
 //! the script still sees each of them; moves in between coalesce.
 //!
 //! The scan period (10 ms), the time-stamp unit (100 us of virtual time), the
-//! zero padding and the sleep behavior are declared model inputs, not measured
-//! on a part. The reset input is not modeled: the part is out of reset from
-//! the start, awake, and never produces a reset report.
+//! zero padding, the dropped rest of a short read and the sleep behavior are
+//! declared model inputs, not measured on a part. The reset input is not
+//! modeled: the part is out of reset from the start, awake, and never produces
+//! a reset report.
 use crate::i2c::Registers;
 use fujimod_emulator_devices::{
     Cx,
@@ -132,16 +134,22 @@ impl HidTouchPanel {
         })
     }
 
-    pub fn interrupt(&self) -> u32 {
-        self.options.interrupt
-    }
-
     fn admit(&self, now: u64, script: &[ContactInput]) -> Result<[bool; CONTACTS], String> {
         if self.inputs.len() + script.len() > QUEUE_LIMIT {
             return Err("touch contact script is full".into());
         }
-        let mut planned = self.planned;
-        let mut last = self.inputs.back().map_or(now, |e| e.tick.max(now));
+        let last = self.inputs.back().map_or(now, |e| e.tick.max(now));
+        self.plan(self.planned, last, script)
+    }
+
+    /// Which contacts are down after `script`, which starts with the contacts in
+    /// `planned` down and at time `last` or later.
+    fn plan<'a>(
+        &self,
+        mut planned: [bool; CONTACTS],
+        mut last: u64,
+        script: impl IntoIterator<Item = &'a ContactInput>,
+    ) -> Result<[bool; CONTACTS], String> {
         for e in script {
             if e.tick < last
                 || e.contact >= CONTACTS
@@ -255,6 +263,19 @@ impl HidTouchPanel {
         Ok(())
     }
 
+    /// A write transaction ends; one that is not a whole command is refused at
+    /// the next update.
+    fn end_command(&mut self) {
+        if let Transfer::Command(bytes) = &self.transfer
+            && bytes.len() < 4
+        {
+            self.refusal = Some(format!(
+                "touch panel write {bytes:02x?} is not a complete HID command"
+            ));
+        }
+        self.transfer = Transfer::Idle;
+    }
+
     fn validate_state(&self, state: &Self) -> Result<(), String> {
         let inside =
             |contact: &Contact| contact.x < self.options.width && contact.y < self.options.height;
@@ -262,7 +283,8 @@ impl HidTouchPanel {
         if state.options != self.options
             || !state.contacts.iter().chain(&state.reported).all(inside)
             || state.inputs.len() > QUEUE_LIMIT
-            || state.inputs.iter().any(|e| e.contact >= CONTACTS)
+            || self.plan(state.contacts.map(|contact| contact.down), 0, &state.inputs)
+                != Ok(state.planned)
             || state.counter > 3
             || !state.latched.as_ref().is_none_or(report)
             || !match &state.transfer {
@@ -283,6 +305,7 @@ impl Registers for HidTouchPanel {
         "hid-touch-panel"
     }
     fn start(&mut self, read: bool) {
+        self.end_command();
         self.transfer = if read {
             Transfer::Report(self.latched.take().unwrap_or_else(|| vec![0, 0]), 0)
         } else {
@@ -290,14 +313,7 @@ impl Registers for HidTouchPanel {
         };
     }
     fn stop(&mut self) {
-        if let Transfer::Command(bytes) = &self.transfer
-            && bytes.len() < 4
-        {
-            self.refusal = Some(format!(
-                "touch panel write {bytes:02x?} is not a complete HID command"
-            ));
-        }
-        self.transfer = Transfer::Idle;
+        self.end_command();
     }
     /// The first byte of a write transaction; it is command data like the rest.
     fn select(&mut self, byte: u8) -> u8 {
@@ -565,6 +581,14 @@ mod tests {
             update(&mut panel, &mut host, 7);
             assert!(panel.refusal.is_none());
         }
+        // Selecting a register for a combined read is not modeled either.
+        panel.start(false);
+        panel.select(0x05);
+        panel.write(1, 0x00).unwrap();
+        panel.start(true);
+        assert!(panel.refusal.take().is_some());
+        panel.stop();
+        assert!(panel.refusal.is_none(), "a read is not a cut-short command");
         assert!(panel.read(0).is_err());
         assert!(panel.write(0, 0).is_err());
 
@@ -617,6 +641,16 @@ mod tests {
         let mut restored = self::panel(false);
         restored.restore_checkpoint(&saved).unwrap();
         assert!(self::panel(true).validate_checkpoint(&saved).is_err());
+        for (path, value) in [
+            ("/inputs/0/x", serde_json::json!(960)),
+            ("/inputs/0/contact", serde_json::json!(2)),
+            ("/inputs/0/phase", serde_json::json!("Down")),
+            ("/planned/0", serde_json::json!(true)),
+        ] {
+            let mut damaged = panel.save();
+            *damaged.pointer_mut(path).unwrap() = value;
+            assert!(self::panel(false).restore(&damaged).is_err(), "{path}");
+        }
         let mut json = self::panel(false);
         json.restore(&panel.save()).unwrap();
         host.now = SCAN_NS;

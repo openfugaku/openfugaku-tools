@@ -39,10 +39,11 @@ pub trait Registers: Send {
     }
     /// A START or repeated START addressed this part.
     fn start(&mut self, _read: bool) {}
-    /// The transaction that addressed this part ended with a STOP.
+    /// The transaction that addressed this part ended: a STOP, or a repeated
+    /// START to another address.
     fn stop(&mut self) {}
     fn update(&mut self, _cx: &mut Cx<'_>, _conversion: bool) {}
-    /// The next time `update` has work that no bus access or scheduled event brings.
+    /// The next time `update` has work that no data byte, STOP or scheduled event brings.
     fn next_deadline(&self, _now: u64) -> Option<u64> {
         None
     }
@@ -140,11 +141,15 @@ impl Targets {
 }
 impl Bus for Targets {
     fn start(&mut self, address: u16, read: bool) -> bool {
-        self.active = self
+        let addressed = self
             .targets
             .iter()
             .position(|t| u16::from(t.address) == address);
-        if let Some(index) = self.active {
+        if self.active != addressed {
+            self.stop();
+        }
+        self.active = addressed;
+        if let Some(index) = addressed {
             if !read {
                 self.pointers[index].selected = false;
             }
@@ -354,6 +359,65 @@ mod tests {
         assert!(bus.read().unwrap_err().contains("never written"));
         assert!(bus.start(0x68, true));
         assert!(bus.read().unwrap_err().contains("0x68"));
+    }
+
+    #[test]
+    fn a_part_sees_its_transactions_begin_and_end() {
+        use std::sync::{Arc, Mutex};
+
+        struct Bounds(Arc<Mutex<Vec<&'static str>>>);
+        impl Registers for Bounds {
+            fn name(&self) -> &'static str {
+                "bounds"
+            }
+            fn start(&mut self, read: bool) {
+                let bound = if read { "read" } else { "write" };
+                self.0.lock().unwrap().push(bound);
+            }
+            fn stop(&mut self) {
+                self.0.lock().unwrap().push("end");
+            }
+            fn write(&mut self, _: u8, _: u8) -> Result<(), String> {
+                Ok(())
+            }
+            fn read(&mut self, _: u8) -> Result<u8, String> {
+                Ok(0)
+            }
+            fn save(&self) -> Value {
+                Value::Null
+            }
+            fn restore(&mut self, _: &Value) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let bounds = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = Targets::new(vec![
+            Target {
+                address: 0x24,
+                registers: Box::new(Bounds(bounds.clone())),
+            },
+            Target {
+                address: 0x66,
+                registers: Box::new(RetainedRegisters::default()),
+            },
+        ])
+        .unwrap();
+        let mut seen = || std::mem::take(&mut *bounds.lock().unwrap());
+        // A repeated START to the same address continues its transaction.
+        assert!(bus.start(0x24, false));
+        assert!(bus.start(0x24, true));
+        bus.stop();
+        bus.stop();
+        assert_eq!(seen(), ["write", "read", "end"]);
+        // One to another address, answered or not, ends it.
+        for other in [0x66, 0x67] {
+            bus.start(0x24, true);
+            bus.start(other, false);
+            assert_eq!(seen(), ["read", "end"]);
+            bus.stop();
+            assert!(seen().is_empty());
+        }
     }
 
     #[test]
