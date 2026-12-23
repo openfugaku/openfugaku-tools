@@ -1749,38 +1749,19 @@ mod tests {
     }
 
     #[test]
-    fn gfx_selected_mask_word_uses_only_selected_profile() {
+    fn gfx_dotlcd_windows_are_not_duplicated_by_register_blocks() {
         let resolved = ResolvedConfiguration::bundled("gfx100s-213-cpu-entry").unwrap();
         let catalog = Catalog::new(&resolved).unwrap();
         let blocks = catalog.register_blocks().unwrap();
-        let expected = [0xfff3_00a0u64, 0xfff3_10a0];
-        let mut words: Vec<_> = blocks
-            .iter()
-            .filter(|b| expected.contains(&b["base"].as_u64().unwrap()))
-            .collect();
-        words.sort_by_key(|word| word["base"].as_u64().unwrap());
-        assert_eq!(
-            words
-                .iter()
-                .map(|word| word["base"].as_u64().unwrap())
-                .collect::<Vec<_>>(),
-            expected
-        );
-        for word in &words {
-            assert_eq!(word["size"], 4);
-            assert_eq!(word["idle"], json!([]));
-            assert_eq!(word["fixed"], json!([]));
-            assert_eq!(word["commands"], json!([]));
-            assert!(word["job"].is_null() && word["frames"].is_null());
-        }
-        let other = xt3().register_blocks().unwrap();
+        let dotlcd_words = [0xfff3_00a0u64, 0xfff3_10a0];
         assert!(
-            !other
+            !blocks
                 .iter()
-                .any(|b| expected.contains(&b["base"].as_u64().unwrap()))
+                .any(|b| dotlcd_words.contains(&b["base"].as_u64().unwrap())),
+            "xp4_dotlcd owns 0xfff300a0 and 0xfff310a0; register_blocks must not overlap"
         );
         let fallback = catalog.register_storage().unwrap();
-        for address in expected {
+        for address in dotlcd_words {
             assert!(
                 !fallback
                     .iter()
@@ -2258,12 +2239,26 @@ mod tests {
         let compiled = definition(&resolved, registers, &[]).expect("definition compiles");
         let parsed: crate::Definition =
             serde_json::from_value(compiled).expect("definition parses");
-        assert_eq!(parsed.ram_size, 2_147_483_648);
+        assert_eq!(parsed.ram_size, 0xf000_0000);
+        assert_eq!(parsed.bus_dram_limit, Some(0x1_0000_0000));
         assert!(parsed.sensor_single_read_descriptor);
-        assert_eq!(parsed.gpio_pad_readback.unwrap()[10], 272);
+        // Port 10 bit 4 (Slot 1 card-detect) is low (inserted), while pad_readback keeps both
+        // card-detect bits (0x110) so runtime removal updates the GPIO data register.
+        assert_eq!(parsed.gpio.unwrap()[10], 0x100);
+        assert_eq!(parsed.gpio_pad_readback.unwrap()[10], 0x110);
         assert_eq!(parsed.xp4_dotlcd.unwrap().transfer_bytes, 19488);
         assert_eq!(parsed.unknown_spi_inputs, vec![0xfff3_5000]);
-        let (_, _, _, _, _, _, _, rtc, _) = parsed.checksum_power_spi.unwrap();
+        assert_eq!(parsed.sd_hosts.len(), 1);
+        assert_eq!(parsed.sd_hosts[0].options.base, 0xfffc_4000);
+        let link = parsed.stabilizer_link.expect("SPI2 stabilizer link");
+        assert_eq!(link.base, 0xfff3_4000);
+        assert_eq!(link.replies.get(&41), Some(&512));
+        let irq_lines: Vec<u32> = parsed.gpio_interrupts.iter().map(|r| r.line).collect();
+        assert_eq!(irq_lines, vec![171, 155, 167, 168]);
+        let (_, _, _, _, _, power_inputs, _, rtc, _) = parsed.checksum_power_spi.unwrap();
+        assert_eq!(power_inputs.get(&47), Some(&2200));
+        assert_eq!(power_inputs.get(&48), Some(&2200));
+        assert_eq!(power_inputs.get(&49), Some(&2200));
         assert_eq!(
             rtc.unwrap().retained_commit_group.unwrap(),
             vec![31, 32, 33, 34]

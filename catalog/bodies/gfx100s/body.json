@@ -7,22 +7,6 @@
     "board": {
       "block_overrides": [
         {
-          "block_id": "register-fff300a0",
-          "device": {
-            "model": "register_block",
-            "idle_bits": [],
-            "basis": "The software reads and writes a channel mask word. Zero initial state is a declared stand-in; IRQ routing and transfer behavior are not modeled."
-          }
-        },
-        {
-          "block_id": "register-fff310a0",
-          "device": {
-            "model": "register_block",
-            "idle_bits": [],
-            "basis": "The software reads and writes a channel mask word. Zero initial state is a declared stand-in; IRQ routing and transfer behavior are not modeled."
-          }
-        },
-        {
           "block_id": "bank-command-fff49c10",
           "device": {
             "model": "bank_command",
@@ -46,6 +30,16 @@
       ],
       "dram_basis": "Installed DRAM capacity is unknown; this profile makes no body-level capacity claim."
     },
+    "card_slots": [
+      {
+        "controller_id": "sd-host-0",
+        "detect_connection_id": "sd-card-detect"
+      },
+      {
+        "controller_id": "sd-host-1",
+        "detect_connection_id": "sd-card-2-detect"
+      }
+    ],
     "reset_inputs": {
       "adc_input": {
         "basis": "Twelve simulated GFX100S startup samples from the modeled Program comparison. Physical levels are unknown.",
@@ -65,19 +59,19 @@
         ]
       },
       "gpio_input": {
-        "basis": "Initial simulated GFX100S port levels and pad readback mask from the modeled Program comparison.",
+        "basis": "Initial simulated GFX100S port levels and pad readback mask. Port 0 bit 4 (stabilizer ready) rests high while unpowered or in reset; port 6 bits 1 (DRIVE) and 2 (DELETE) rest high (released); port 10 bit 4 (Slot 1 card-detect, active low) is low for the declared Slot 1 SD card while bit 8 (Slot 2) stays high (empty). pad_readback[10] keeps both card-detect bits (0x110) so runtime card insertion and removal are reflected in the GPIO data register.",
         "levels": [
-          26627,
+          26643,
           0,
           8192,
           0,
           0,
           0,
-          2,
+          6,
           608,
           0,
           96,
-          272,
+          256,
           0,
           0,
           0,
@@ -103,6 +97,23 @@
           0
         ]
       },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Declared, not measured: an empty 8 GiB SDHC card with high speed in Slot 1 (sd-host-0, 0xfffc4000), formatted as one FAT32 partition from sector 8192 with 32 KiB clusters, matching the X-T4 and X-S10.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294721536
+        }
+      ],
       "kernel_unit": "kernel",
       "loader_handoff": {
         "address": 66668,
@@ -359,7 +370,7 @@
         "delay_ticks": 64
       },
       "gpio_interrupts": {
-        "basis": "Declared ready-pad wiring from the modeled GFX100S Program comparison. Physical edge source and timing are unmeasured.",
+        "basis": "Stabilizer ready pad 0.4 drives active-low GIC 171 and active-high GIC 155; shutter button scanner rows 4 (S1, GPIO 0.0) and 5 (S2, GPIO 0.1) are kind-4 active-low interrupt contacts on GIC 167 and GIC 168, matching the X-T4 and X-S10.",
         "routes": [
           {
             "port": 0,
@@ -372,6 +383,18 @@
             "pin": 4,
             "line": 155,
             "active_high": true
+          },
+          {
+            "port": 0,
+            "pin": 0,
+            "line": 167,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 1,
+            "line": 168,
+            "active_high": false
           }
         ]
       },
@@ -380,7 +403,7 @@
           "basis": "Modeled GFX100S power and RTC checksum-serial controller on SPI1.",
           "level": "low",
           "power_checksum_registers": {
-            "basis": "Startup register values, retained words, and RTC commit group from the GFX100S Program comparison.",
+            "basis": "Startup register values, retained words, charged battery capacity stand-ins (registers 47..49 = 2200, matching X-T4/X-S10), and RTC commit group from the GFX100S Program comparison.",
             "chip_select": {
               "active_high": true,
               "pin": 5,
@@ -399,9 +422,9 @@
               "34": 14506,
               "37": 0,
               "38": 0,
-              "47": 0,
-              "48": 0,
-              "49": 0,
+              "47": 2200,
+              "48": 2200,
+              "49": 2200,
               "50": 2982
             },
             "retained_registers": [
@@ -442,8 +465,38 @@
           }
         },
         "2": {
-          "basis": "Placeholder fixed-low MISO level on SPI2 when the external stabilizer companion is detached.",
-          "level": "low"
+          "basis": "In-body stabilizer controller on SPI2.",
+          "level": "low",
+          "stabilizer_link": {
+            "basis": "GFX100S 2.13 BIS stabilizer on SPI2: startup routine 0x01237888 powers GPIO 3.4 and 3.5, releases reset on GPIO 12.2, selects chip select GPIO 12.1 active low, and waits on ready pad GPIO 0.4. Status command 0x29 (41) replies 0x0200 (512, initialized flag bit 9). Boot delay 40000 ticks at 54 MHz is declared, not measured on hardware.",
+            "boot_ticks": 40000,
+            "power": [
+              {
+                "pin": 4,
+                "port": 3
+              },
+              {
+                "pin": 5,
+                "port": 3
+              }
+            ],
+            "ready": {
+              "pin": 4,
+              "port": 0
+            },
+            "replies": {
+              "41": 512
+            },
+            "reset": {
+              "pin": 2,
+              "port": 12
+            },
+            "select": {
+              "active_high": false,
+              "pin": 1,
+              "port": 12
+            }
+          }
         },
         "3": {
           "basis": "Unmodeled SPI3 external peer.",
@@ -520,6 +573,148 @@
         {
           "kind": "adc",
           "channel": 3
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-6-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 6,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-6-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 6,
+          "pin": 2,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-7-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 7,
+          "pin": 9,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-adc-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 9
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "sd-card-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 4,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "sd-card-2-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 8,
+          "active_level": false
         }
       ],
       "evidence": {

@@ -390,6 +390,66 @@ fn xs10_control_links_wire_the_menu_controls_and_validate() {
 }
 
 #[test]
+fn gfx100s_control_links_wire_the_controls_and_validate() {
+    use fujimod_catalog_controls::{ElectricalInput, FirmwareControlIds, PhysicalControls};
+    use std::collections::BTreeSet;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog");
+    let read = |path: &str| -> Value {
+        serde_json::from_slice(&fs::read(root.join(path)).unwrap()).unwrap()
+    };
+    let body = read("bodies/gfx100s/body.json");
+    let physical = PhysicalControls::decode_document(
+        &read("bodies/gfx100s/controls.json"),
+        "gfx100s controls",
+    )
+    .unwrap();
+    let selection = fujimod_catalog::ReferenceCatalog::load(&root)
+        .unwrap()
+        .resolve_firmware("gfx100s-213")
+        .unwrap();
+    let loaded =
+        FirmwareControlIds::decode_document(selection.control_ids.as_ref().unwrap(), "gfx100s")
+            .unwrap();
+    let connections: BTreeSet<&str> = body["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    loaded.validate(&physical, &connections).unwrap();
+
+    let connection = |key: &str| -> String {
+        let inputs: Vec<_> = loaded
+            .inputs
+            .iter()
+            .filter(|input| input.debug_key.as_deref() == Some(key))
+            .filter_map(|input| match &input.electrical {
+                Some(ElectricalInput::Gpio { connection_id, .. })
+                | Some(ElectricalInput::Adc { connection_id, .. }) => Some(connection_id.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(inputs.len(), 1, "{key}: {inputs:?}");
+        inputs.into_iter().next().unwrap()
+    };
+    for (keys, expected) in [
+        (&["CARD"][..], "sd-card-detect"),
+        (&["S1"], "controls-gpio-0-0"),
+        (&["S2"], "controls-gpio-0-1"),
+        (&["DRIVE"], "controls-gpio-6-1"),
+        (&["DELETE"], "controls-gpio-6-2"),
+        (&["8DIR_U", "8DIR_D", "8DIR_L", "8DIR_R"], "controls-adc-9"),
+        (&["EXE_M", "K_Q", "AE-LOCK"], "controls-adc-3"),
+        (&["DISP_B"], "controls-gpio-9-5"),
+        (&["K_PLAY"], "controls-gpio-9-6"),
+    ] {
+        for key in keys {
+            assert_eq!(connection(key), expected, "{key}");
+        }
+    }
+}
+
+#[test]
 fn firmware_versions_load_without_execution_profiles_and_agree_with_located_bulk_identities() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog");
     let disk = fujimod_catalog::ReferenceCatalog::load(&root).unwrap();
