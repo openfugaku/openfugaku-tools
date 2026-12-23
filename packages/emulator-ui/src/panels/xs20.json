@@ -5,7 +5,8 @@
     "mode_dial": "firm",
     "fn_dial": "compact",
     "front_command_dial": "compact",
-    "rear_command_dial": "compact"
+    "rear_command_dial": "compact",
+    "aperture_ring": "soft"
   },
   "layout": [
     {
@@ -87,6 +88,12 @@
           "id": "rear_command_dial",
           "variant": "ticks",
           "caption": "REAR DIAL"
+        },
+        {
+          "kind": "control",
+          "id": "aperture_ring",
+          "variant": "dial",
+          "caption": "APERTURE"
         }
       ]
     },
@@ -140,6 +147,12 @@
                   "id": "disp_back_button",
                   "variant": "key",
                   "face": ["DISP", "BACK"]
+                },
+                {
+                  "kind": "control",
+                  "id": "bluetooth_button",
+                  "variant": "key",
+                  "face": ["BT"]
                 }
               ]
             }
