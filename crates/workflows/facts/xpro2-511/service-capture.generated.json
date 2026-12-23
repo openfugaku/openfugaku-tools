@@ -1,0 +1,113 @@
+{
+  "format_version": 1,
+  "firmware_id": "xpro2-511",
+  "firmware_sha256": "6f9792e53a776ee116732a6df4425b0f5393ad2f53655f573924afe9c61dc54d",
+  "normal_usb": null,
+  "service_usb": {
+    "vendor_id": 1227,
+    "product_id": 65408
+  },
+  "product": "X-Pro2",
+  "internal_version": "2.45",
+  "entry": {
+    "physical_keys": [
+      "8DIR_U",
+      "S2"
+    ],
+    "usb_condition": "Power on with the focus stick held up and the shutter button fully pressed; the camera then enumerates as 04cb:ff80."
+  },
+  "read_gate": {
+    "offset": 247,
+    "enabled_value": 1,
+    "ram_only": true
+  },
+  "slow_read_bytes": 248,
+  "read_mode": "slow",
+  "ram": {
+    "address": 40271872,
+    "size": 4325376
+  },
+  "bulk": null,
+  "code_checks": [
+    {
+      "region": {
+        "address": 12142212,
+        "size": 164
+      },
+      "sha256": [
+        123,
+        191,
+        70,
+        140,
+        84,
+        182,
+        85,
+        85,
+        88,
+        221,
+        199,
+        162,
+        183,
+        241,
+        30,
+        153,
+        53,
+        178,
+        14,
+        127,
+        10,
+        64,
+        214,
+        23,
+        82,
+        76,
+        239,
+        228,
+        52,
+        68,
+        212,
+        135
+      ]
+    },
+    {
+      "region": {
+        "address": 11400136,
+        "size": 300
+      },
+      "sha256": [
+        183,
+        251,
+        199,
+        31,
+        73,
+        31,
+        238,
+        185,
+        234,
+        123,
+        165,
+        62,
+        175,
+        17,
+        238,
+        182,
+        226,
+        148,
+        15,
+        120,
+        231,
+        191,
+        228,
+        210,
+        24,
+        154,
+        47,
+        175,
+        118,
+        95,
+        182,
+        10
+      ]
+    }
+  ]
+}

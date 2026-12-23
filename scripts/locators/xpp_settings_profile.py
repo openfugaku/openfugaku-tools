@@ -1,0 +1,482 @@
+"""Locate the profile bytes an X-Processor Pro firmware takes from its configuration.
+
+    python3 scripts/locators/xpp_settings_profile.py BODY VERSION UPDATE.DAT \
+        [--check | --compare]
+
+A new X-Processor Pro profile is not only the stock defaults image. The
+profile loader copies the defaults and then overwrites some fields with values
+it reads from the configuration store (language, image size, file and folder
+prefixes, wireless name...); the custom-settings loader does the same in each
+custom page; the record writer stamps version bytes after the defaults. The
+settings record keeps those as `profile.derived_fields` and as main record
+`fields`.
+
+The locator finds the routines from the addresses the checked-in record
+already names and runs them (scripts/locators/xpp_arm.py) instead of reading
+offsets out of a disassembly:
+
+- The profile loader is the routine that builds both the header address and
+  the main defaults address. Every call it makes is skipped and logged; the
+  callee it calls with the most different r0 values is the configuration
+  reader, which answers from a probe configuration. The copy whose source is
+  the main defaults gives the defaults' RAM address, so a RAM store maps to a
+  record offset.
+- The custom loader is the routine that builds the custom defaults address and
+  copies it, run the same way.
+- Each configuration byte a loader reads is set to every value 0..255 in turn,
+  the others staying zero. A profile byte that follows the value is a
+  `bank_copy` (consecutive bytes merge); one that changes otherwise is a
+  `bank_map` whose `otherwise` is its most common answer. A profile byte that
+  follows two configuration bytes, or is stored on some paths only, stops the
+  locator.
+- The writer is the routine that copies the main defaults' RAM to the record
+  buffer. Its own byte stores after the defaults are the stamp field; the rest
+  up to the parity stays as the buffer starts, erased (0xff).
+
+The derived fields and the main record fields from the end of the defaults to
+the parity are replaced; the rest of the record is kept. Requires
+fujimod-decompress (cargo build --release -p fujimod-firmware). --check
+compares with the checked-in file. --compare instead compares the bytes both
+records give for every value of every configuration byte read, and for the
+writer's range: on X-T20 2.11 they agree with the checked-in record, which
+lists the language map's 1 -> 1 row and keeps the erased +0xf7a/+0xf7b as a
+derived fill rather than a field.
+"""
+
+import argparse
+import json
+import sys
+from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from xpp_arm import STACK, Cpu, Unsupported, function_start, movw_movt_sites
+from xpp_image import ROOT, Image
+from xpp_settings import record_folder, verified
+
+ERASED = 0xFF
+LIMIT = 50_000
+
+
+class Run:
+    """One run of a routine with every call skipped and logged."""
+
+    def __init__(
+        self,
+        image: Image,
+        start: int,
+        reader: int | None = None,
+        bank: dict[int, int] | None = None,
+    ) -> None:
+        self.calls: list[tuple[int, int, int, int]] = []
+        self.reads: list[int] = []
+        self.sources: dict[int, int] = {}
+        bank = bank or {}
+        image_load = Cpu.load
+
+        def call(cpu: Cpu, target: int) -> int:
+            self.calls.append((target, cpu.r[0], cpu.r[1], cpu.r[2]))
+            if target == reader:
+                self.reads.append(cpu.r[0])
+                return bank.get(cpu.r[0], 0)
+            return 0
+
+        run = self
+
+        class Traced(Cpu):
+            def load(self, address: int, size: int) -> int:
+                value = image_load(self, address, size)
+                if size == 1 and address not in self.ram and image.mapped(address):
+                    run.last_load = address
+                return value
+
+            def store(self, address: int, value: int, size: int) -> None:
+                super().store(address, value, size)
+                last = run.last_load
+                if (
+                    size == 1
+                    and last is not None
+                    and image.read(last, 1)[0] == value & 0xFF
+                ):
+                    run.sources[address] = last
+                run.last_load = None
+
+        self.last_load: int | None = None
+        cpu = Traced(image, calls=call, unmapped=ERASED)
+        cpu.call(start, 0, limit=LIMIT)
+        self.stores = {
+            address: byte
+            for address, byte in cpu.ram.items()
+            if not STACK - 0x10000 <= address < STACK + 0x100
+        }
+
+    def copy_destination(
+        self, source: int, size: int | None = None, reader: int | None = None
+    ) -> int | None:
+        found = {
+            destination
+            for target, destination, origin, length in self.calls
+            if target != reader
+            and origin == source
+            and (size is None or length == size)
+        }
+        if len(found) > 1:
+            sys.exit(f"several copies of {source:#x}")
+        return found.pop() if found else None
+
+
+def entry(image: Image, site: int) -> int | None:
+    """The routine around `site`: its first PUSH after the previous return,
+    past any literal pool words; None for a site with no routine boundary
+    before it (data that happens to hold the word)."""
+    try:
+        start = function_start(image, site)
+    except SystemExit:
+        return None
+    for address in range(start, site, 4):
+        if image.word(address) & 0xFFFF0000 == 0xE92D0000:
+            return address
+    return start
+
+
+def functions_building(image: Image, *addresses: int) -> set[int]:
+    sets = [
+        {entry(image, site) for site in movw_movt_sites(image, address)} - {None}
+        for address in addresses
+    ]
+    return set.intersection(*sets)
+
+
+def runs(image: Image, starts: set[int], reader: int | None = None) -> dict[int, Run]:
+    done = {}
+    for start in sorted(starts):
+        try:
+            done[start] = Run(image, start, reader)
+        except Unsupported, KeyError:
+            continue
+    return done
+
+
+def reader_of(run: Run) -> int:
+    distinct: dict[int, set[int]] = {}
+    for target, r0, _, _ in run.calls:
+        distinct.setdefault(target, set()).add(r0)
+    ranked = sorted(distinct.items(), key=lambda item: -len(item[1]))
+    if not ranked or len(ranked[0][1]) < 4:
+        sys.exit("the profile loader calls no configuration reader")
+    if len(ranked) > 1 and len(ranked[1][1]) == len(ranked[0][1]):
+        sys.exit("two callees could be the configuration reader")
+    return ranked[0][0]
+
+
+def derive(
+    image: Image,
+    start: int,
+    reader: int,
+    window: tuple[int, int, int, int],
+    store: str,
+    describe: Callable[[dict, int], str],
+) -> list[dict]:
+    """Fields of one store that follow the configuration, by probing each byte."""
+    ram, record_offset, size, base = window
+
+    def record(address: int) -> int | None:
+        offset = address - ram + record_offset
+        return offset if 0 <= offset < size else None
+
+    baseline = Run(image, start, reader)
+    pending = sorted(set(baseline.reads))
+    seen = set(pending)
+    owner: dict[int, int] = {}
+    answers: dict[int, list[int]] = {}
+    while pending:
+        offset = pending.pop(0)
+        outputs = []
+        for value in range(256):
+            probe = Run(image, start, reader, {offset: value})
+            for extra in set(probe.reads) - seen:
+                seen.add(extra)
+                pending.append(extra)
+            outputs.append(probe.stores)
+        addresses = set().union(*outputs)
+        for address in sorted(addresses):
+            if record(address) is None:
+                continue
+            column = [output.get(address) for output in outputs]
+            if len(set(column)) == 1:
+                continue
+            if None in column:
+                sys.exit(f"{start:#x} stores +{address - ram:#x} on some paths only")
+            if address in owner and owner[address] != offset:
+                sys.exit(
+                    f"{start:#x}: +{address - ram:#x} follows configuration "
+                    f"{owner[address]:#x} and {offset:#x}"
+                )
+            owner[address] = offset
+            answers[address] = column
+    fields: list[dict] = []
+    for address in sorted(owner):
+        offset, column = owner[address], answers[address]
+        target = record(address)
+        if column == list(range(256)):
+            last = fields[-1] if fields else None
+            if (
+                last is not None
+                and last["source"]["kind"] == "bank_copy"
+                and last["offset"] + last["bytes"] == target
+                and last["source"]["offset"] + last["bytes"] == offset
+            ):
+                last["bytes"] += 1
+                continue
+            fields.append({
+                "store": store,
+                "offset": target,
+                "bytes": 1,
+                "source": {"kind": "bank_copy", "offset": offset},
+            })
+            continue
+        counts = Counter(column)
+        otherwise = max(sorted(counts), key=lambda answer: counts[answer])
+        fields.append({
+            "store": store,
+            "offset": target,
+            "bytes": 1,
+            "source": {
+                "kind": "bank_map",
+                "offset": offset,
+                "mask": 0xFF,
+                "values": [
+                    {"input": value, "output": answer}
+                    for value, answer in enumerate(column)
+                    if answer != otherwise
+                ],
+                "otherwise": otherwise,
+            },
+        })
+    for field in fields:
+        field["basis"] = describe(field, field["offset"] - record_offset + ram - base)
+    return fields
+
+
+def loader_text(start: int, store: str) -> Callable[[dict, int], str]:
+    def describe(field: dict, ram: int) -> str:
+        source = field["source"]
+        last = source["offset"] + field["bytes"] - 1
+        span = (
+            f"configuration byte {source['offset']:#x}"
+            if field["bytes"] == 1
+            else f"configuration bytes {source['offset']:#x}..{last:#x}"
+        )
+        verb = "copies" if source["kind"] == "bank_copy" else "maps"
+        if store == "main":
+            where = f"profile +{ram:#x}"
+        else:
+            where = f"custom page {ram // 0x100} +{ram % 0x100:#x}"
+        return f"Stock loader {start:#x} {verb} {span} into {where}."
+
+    return describe
+
+
+def located(image: Image, record: dict) -> tuple[list[dict], list[dict]]:
+    profile = record["profile"]
+    header = profile["header"]["address"]
+    main = profile["records"]["main"]
+    custom = profile["records"]["custom"]
+    loaders = runs(
+        image, functions_building(image, header, main["defaults"]["address"])
+    )
+    if len(loaders) != 1:
+        sys.exit(f"{len(loaders)} routines build the profile header and defaults")
+    ((loader, first),) = loaders.items()
+    reader = reader_of(first)
+    defaults = first.copy_destination(
+        main["defaults"]["address"], main["defaults"]["size"], reader
+    )
+    base = first.copy_destination(header, profile["header"]["size"], reader)
+    if defaults is None or base is None:
+        sys.exit(f"{loader:#x} does not copy the profile header and main defaults")
+    derived = derive(
+        image,
+        loader,
+        reader,
+        (defaults, main["defaults_offset"], main["bytes"], base),
+        "main",
+        loader_text(loader, "main"),
+    )
+    customs = {}
+    for start, run in runs(
+        image,
+        functions_building(image, custom["defaults"]["address"]),
+        reader=reader,
+    ).items():
+        destination = run.copy_destination(custom["defaults"]["address"], 0x100, reader)
+        if destination is not None and run.reads:
+            customs[start] = destination
+    if len(customs) != 1:
+        sys.exit(
+            f"{len(customs)} routines copy the custom defaults and read the configuration"
+        )
+    ((start, destination),) = customs.items()
+    derived += derive(
+        image,
+        start,
+        reader,
+        (destination, custom["defaults_offset"], custom["bytes"], destination),
+        "custom",
+        loader_text(start, "custom"),
+    )
+    return derived, writer_fields(image, main, defaults)
+
+
+def writer_fields(image: Image, main: dict, defaults: int) -> list[dict]:
+    size = main["defaults"]["size"]
+    movw_r2 = 0xE3002000 | ((size >> 12) << 16) | (size & 0xFFF)
+    starts = {
+        entry(image, site) for site in image.find_all(movw_r2.to_bytes(4, "little"), 4)
+    } - {None}
+    end = main["defaults_offset"] + size
+    writers = {}
+    for start, run in runs(image, starts).items():
+        copied = run.copy_destination(defaults, size)
+        if copied is None:
+            continue
+        buffer = copied - main["defaults_offset"]
+        stamped = {
+            address - buffer: byte
+            for address, byte in run.stores.items()
+            if end <= address - buffer < main["parity_offset"]
+        }
+        if stamped:
+            writers[start] = (run, buffer, stamped)
+    if len(writers) != 1:
+        sys.exit(f"{len(writers)} routines copy the profile and stamp the record")
+    ((start, (run, buffer, stamped)),) = writers.items()
+    fields = []
+    offset = end
+    while offset < main["parity_offset"]:
+        stamp = offset in stamped
+        run_end = offset
+        while run_end < main["parity_offset"] and (run_end in stamped) == stamp:
+            run_end += 1
+        if stamp:
+            sources = "/".join(
+                f"{run.sources[buffer + o]:#x}" if buffer + o in run.sources else "?"
+                for o in range(offset, run_end)
+            )
+            fields.append({
+                "offset": offset,
+                "bytes": [stamped[o] for o in range(offset, run_end)],
+                "basis": (
+                    f"Stock writer {start:#x} stamps version bytes from {sources} "
+                    f"into main record +{offset:#x}..+{run_end - 1:#x}."
+                ),
+            })
+        else:
+            fields.append({
+                "offset": offset,
+                "bytes": [ERASED] * (run_end - offset),
+                "basis": (
+                    f"Main record buffer begins erased; stock writer {start:#x} "
+                    f"leaves +{offset:#x}..+{run_end - 1:#x} after the defaults."
+                ),
+            })
+        offset = run_end
+    return fields
+
+
+def merged(record: dict, derived: list[dict], stamp: list[dict]) -> dict:
+    result = json.loads(json.dumps(record))
+    profile = result["profile"]
+    main = profile["records"]["main"]
+    end = main["defaults_offset"] + main["defaults"]["size"]
+    kept = [
+        field
+        for field in main["fields"]
+        if field["offset"] + len(field["bytes"]) <= end
+        or field["offset"] >= main["parity_offset"]
+    ]
+    main["fields"] = sorted(kept + stamp, key=lambda field: field["offset"])
+    profile["derived_fields"] = derived
+    return result
+
+
+def evaluate(profile: dict, configuration: dict[int, int]) -> dict:
+    """(store, offset) -> byte for the derived fields and the writer's range."""
+    main = profile["records"]["main"]
+    end = main["defaults_offset"] + main["defaults"]["size"]
+    out = {}
+    for field in main["fields"]:
+        for index, byte in enumerate(field["bytes"]):
+            if end <= field["offset"] + index < main["parity_offset"]:
+                out[("main", field["offset"] + index)] = byte
+    for field in profile["derived_fields"]:
+        source = field["source"]
+        for index in range(field["bytes"]):
+            key = (field["store"], field["offset"] + index)
+            if source["kind"] == "fill":
+                out[key] = source["value"]
+            elif source["kind"] == "bank_copy":
+                out[key] = configuration.get(source["offset"] + index, 0)
+            elif source["kind"] == "bank_map":
+                value = configuration.get(source["offset"], 0)
+                answers = {row["input"]: row["output"] for row in source["values"]}
+                out[key] = answers.get(value, source["otherwise"])
+            else:
+                sys.exit(f"cannot compare a {source['kind']} field")
+    return out
+
+
+def compare(checked: dict, fresh: dict) -> None:
+    offsets = set()
+    for profile in (checked, fresh):
+        for field in profile["derived_fields"]:
+            if field["source"]["kind"] != "fill":
+                offsets.update(
+                    field["source"]["offset"] + index for index in range(field["bytes"])
+                )
+    probes = [{}] + [
+        {offset: value} for offset in sorted(offsets) for value in range(256)
+    ]
+    for probe in probes:
+        a, b = evaluate(checked, probe), evaluate(fresh, probe)
+        if a != b:
+            keys = sorted(key for key in set(a) | set(b) if a.get(key) != b.get(key))
+            sys.exit(f"configuration {probe}: the records differ at {keys[:8]}")
+    print(f"the checked-in and located records agree on {len(probes)} configurations")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("body")
+    parser.add_argument("version")
+    parser.add_argument("update", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--compare", action="store_true")
+    arguments = parser.parse_args()
+    image = Image(arguments.update)
+    record = verified(image, arguments.body, arguments.version)
+    derived, stamp = located(image, record)
+    result = merged(record, derived, stamp)
+    for field in derived + stamp:
+        print(field["basis"])
+    if arguments.compare:
+        compare(record["profile"], result["profile"])
+        return
+    text = json.dumps(result, indent=2) + "\n"
+    path = record_folder(arguments.body, arguments.version) / "settings.generated.json"
+    if arguments.check:
+        if path.read_text() != text:
+            sys.exit(f"{path.relative_to(ROOT)} differs from a fresh generation")
+        print(f"{path.relative_to(ROOT)} matches")
+        return
+    path.write_text(text)
+    print(f"wrote {path.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    main()

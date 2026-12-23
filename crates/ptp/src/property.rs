@@ -283,16 +283,30 @@ impl Property {
         Self::read(&mut Reader::new(data))
     }
     /// Consume one descriptor in a larger dataset.
+    ///
+    /// A descriptor whose data ends right after its current value has no
+    /// form: X-Pro2 5.11 omits the form flag byte of every property without
+    /// one (its clock, firmware version, device name and text properties)
+    /// rather than sending a zero. A well-formed descriptor never ends there,
+    /// so this only reads what would otherwise be refused.
     pub fn read(r: &mut Reader<'_>) -> Result<Self> {
         let code = r.u16()?;
         let data_type = DataType::from_code(r.u16()?)?;
+        let writable = r.u8()? == 1;
+        let default = data_type.read(r)?;
+        let current = data_type.read(r)?;
+        let form = if r.remaining() == 0 {
+            PropertyForm::Any
+        } else {
+            PropertyForm::read(r, data_type)?
+        };
         Ok(Self {
             code,
             data_type,
-            writable: r.u8()? == 1,
-            default: data_type.read(r)?,
-            current: data_type.read(r)?,
-            form: PropertyForm::read(r, data_type)?,
+            writable,
+            default,
+            current,
+            form,
         })
     }
     pub fn accepts(&self, value: &Value) -> bool {

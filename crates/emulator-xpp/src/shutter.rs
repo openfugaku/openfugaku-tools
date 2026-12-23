@@ -106,6 +106,14 @@ impl Shutter {
             },
         })
     }
+    /// A board epoch that begins at `tick`: the first sample is the first
+    /// poll period multiple after it.
+    pub fn starting_after(mut self, tick: u64) -> Result<Self, String> {
+        self.state.poll_at = (tick / self.timing.poll + 1)
+            .checked_mul(self.timing.poll)
+            .ok_or("Shutter poll deadline overflow")?;
+        Ok(self)
+    }
     fn turning(&self) -> bool {
         let (bank, register) = self.wiring.mode;
         let mode = self.pins.lock().unwrap().register(bank, register);

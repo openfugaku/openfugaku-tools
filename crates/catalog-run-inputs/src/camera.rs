@@ -398,6 +398,26 @@ pub enum ActionInput {
     /// After the ff80 identification, read a physical memory range over ff80
     /// and report its SHA-256 (compared with `sha256` when given).
     Ff80Read(Ff80Read),
+    /// After the enumeration of an application-profile board, configure the
+    /// device and run a read-only PTP session on its still-image interface:
+    /// GetDeviceInfo, OpenSession, storages, object information, the first
+    /// file's thumbnail and contents, every listed device property's value,
+    /// CloseSession.
+    PtpSession(PtpSession),
+    /// After the enumeration of an application-profile board (and after a
+    /// `ptp_session`, when both are given), tether the camera as fujimod's
+    /// USB tether does: take host priority, inspect every control, shoot
+    /// once, download the frame, and return priority. The camera's PC
+    /// connection mode must be USB tether shooting.
+    PtpTether(PtpTether),
+    /// After the enumeration of an application-profile board (and after
+    /// `ptp_session` and `ptp_tether`, when given), run the read-only PTP
+    /// checks a real X-Pro2 went through, for the camera's PC connection
+    /// mode: in USB tether shooting the focus area descriptor, the battery
+    /// and histogram values, autofocus, live view frames and InitiateCapture
+    /// during live view; in USB RAW CONV./BACKUP RESTORE the settings
+    /// backup download; otherwise the card walked folder by folder.
+    PtpChecks(PtpChecks),
 }
 
 /// A key press and its hold.
@@ -499,6 +519,24 @@ pub struct UsbEnumerate {}
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Ff80Identify {}
+
+/// A read-only PTP session right after the USB enumeration; it takes no options.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PtpSession {}
+
+/// A USB tether exchange right after the USB enumeration; it takes no options.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PtpTether {}
+
+/// The read-only PTP checks right after the USB enumeration; it takes no options.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PtpChecks {}
 
 /// A memory range read over ff80.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

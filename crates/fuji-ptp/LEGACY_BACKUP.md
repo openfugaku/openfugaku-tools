@@ -12,6 +12,32 @@ to save the result under a new name. Existing files are never overwritten.
 cargo run -p fujimod-fuji-ptp --example settings_file -- legacy-plan xt3.dat 1 recipe.json
 ```
 
+## X-Pro2: inspection and unchanged restore
+
+`Inspector` also reads X-Pro2 backups (5,628 bytes). The layout comes from one
+owner's file, saved with FUJIFILM X Acquire from an X-Pro2 on firmware 5.11.
+Its C1 and C5 readings were compared with the camera's EDIT/SAVE CUSTOM SETTING
+menus and matched in every mapped field.
+
+- The fields sit at the X100F offsets with the C1 anchor at 3,877, 32 bytes
+  earlier, matching the 32-byte difference in file size. Slots are 256 bytes
+  apart.
+- Slot names start 59 bytes after each anchor and are zero-filled to the end of
+  the 256-byte slot record. The camera's maximum name length is not recorded.
+- The payload starts with a 32-bit word that no sum or CRC-32 tried here
+  reproduces. A second backup of the same camera, downloaded with
+  `backup::download` 70 minutes later, differed from the first in 26 bytes
+  of current shooting state ahead of the slots, yet kept the same first word.
+  So the word is not a check over the whole payload. It may still protect the
+  slot records, which did not change, so `plan_edits` and
+  `plan_with_names` still refuse X-Pro2 files and no candidate is produced.
+- An unchanged download can be restored through `RestoreRequest::Original`. On a real
+  X-Pro2 5.11 in USB RAW CONV./BACKUP RESTORE, a fresh session uploaded the
+  file it had just downloaded with the same SendObjectInfo and SendObject as
+  `backup::restore`. The camera accepted both, and a download after a power
+  cycle was identical byte for byte. Edited files stay refused.
+- WB shifts and the per-slot bytes outside the mapped fields are not decoded.
+
 ```rust,ignore
 let inspector = backup::legacy::Inspector::new(&original)?;
 let plan = inspector.plan_recipe(3, &recipe)?;

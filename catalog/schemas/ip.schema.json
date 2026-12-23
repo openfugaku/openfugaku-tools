@@ -1266,6 +1266,17 @@
               "description": "Declared basis.",
               "type": "string"
             },
+            "cleaning": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BlockSensorCleaning"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Sensor cleaning unit law, when declared."
+            },
             "model": {
               "const": "imaging_control",
               "type": "string"
@@ -3159,6 +3170,27 @@
       },
       "required": [
         "start",
+        "ticks"
+      ],
+      "type": "object"
+    },
+    "BlockSensorCleaning": {
+      "additionalProperties": false,
+      "description": "Sensor cleaning unit law, with its interrupt line on the block.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "ticks": {
+          "description": "Device ticks a cleaning takes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
         "ticks"
       ],
       "type": "object"

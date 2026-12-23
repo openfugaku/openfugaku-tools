@@ -1,0 +1,104 @@
+{
+  "firmware_id": "xpro2-511",
+  "firmware_sha256": "6f9792e53a776ee116732a6df4425b0f5393ad2f53655f573924afe9c61dc54d",
+  "ranges": [
+    {
+      "name": "configuration-mirror",
+      "address": 40271872,
+      "size": 4325376,
+      "static_bytes": 0,
+      "group": "runtime"
+    },
+    {
+      "name": "image-0",
+      "address": 262144,
+      "size": 113120,
+      "static_bytes": 113120,
+      "group": "image"
+    },
+    {
+      "name": "bss-0",
+      "address": 375264,
+      "size": 147392,
+      "static_bytes": 0,
+      "group": "runtime"
+    },
+    {
+      "name": "image-1",
+      "address": 1966080,
+      "size": 4448260,
+      "static_bytes": 4448260,
+      "group": "image"
+    },
+    {
+      "name": "image-2",
+      "address": 7274496,
+      "size": 590640,
+      "static_bytes": 590640,
+      "group": "image"
+    },
+    {
+      "name": "image-3",
+      "address": 9765888,
+      "size": 183744,
+      "static_bytes": 183744,
+      "group": "image"
+    },
+    {
+      "name": "bss-3",
+      "address": 9949632,
+      "size": 228480,
+      "static_bytes": 0,
+      "group": "runtime"
+    },
+    {
+      "name": "image-4",
+      "address": 10290176,
+      "size": 183744,
+      "static_bytes": 183744,
+      "group": "image"
+    },
+    {
+      "name": "bss-4",
+      "address": 10473920,
+      "size": 228480,
+      "static_bytes": 0,
+      "group": "runtime"
+    },
+    {
+      "name": "image-5",
+      "address": 10817536,
+      "size": 4075520,
+      "static_bytes": 4075500,
+      "group": "image"
+    },
+    {
+      "name": "bss-5",
+      "address": 14893056,
+      "size": 4386816,
+      "static_bytes": 0,
+      "group": "runtime"
+    },
+    {
+      "name": "image-6",
+      "address": 19279872,
+      "size": 6815744,
+      "static_bytes": 6815744,
+      "group": "image"
+    },
+    {
+      "name": "bss-6",
+      "address": 26095616,
+      "size": 7163904,
+      "static_bytes": 0,
+      "group": "runtime"
+    },
+    {
+      "name": "overlay-bank",
+      "address": 33259520,
+      "size": 6975488,
+      "static_bytes": 6975488,
+      "group": "image"
+    }
+  ]
+}

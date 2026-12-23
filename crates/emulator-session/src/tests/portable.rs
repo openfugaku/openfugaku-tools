@@ -497,3 +497,43 @@ fn a_session_without_connected_controls_adopts_the_snapshots_contacts() {
     let connected = session();
     assert!(connected.import_snapshot(&bare).is_err());
 }
+
+#[test]
+fn a_replaced_panel_keeps_the_scheduled_host_inputs() {
+    use crate::contact_driver::Scheduled;
+    let mut session = session();
+    let at = session.board.now() + 50;
+    session
+        .schedule_input(
+            at,
+            Scheduled::Press {
+                id: "menu".into(),
+                stage: None,
+            },
+        )
+        .unwrap();
+    let panel = session.controls.as_ref().unwrap().spec().clone();
+    let driver = session.contact_driver.as_ref().unwrap().spec.clone();
+    let scheduled = |session: &Session| session.contact_driver.as_ref().unwrap().next_scheduled();
+
+    // A connect that fails, as before the firmware loads its configuration,
+    // leaves the old panel and its queue.
+    let refused = session.replace_controls(|_| Err::<(), _>("not loaded".to_owned()));
+    assert_eq!(refused.unwrap_err(), "not loaded");
+    assert!(session.controls.is_some());
+    assert_eq!(scheduled(&session), Some(at));
+
+    session
+        .replace_controls(|session| {
+            assert!(session.controls.is_none() && session.contact_driver.is_none());
+            session.configure_controls(panel.clone())?;
+            session.configure_contact_driver(driver.clone())
+        })
+        .unwrap();
+    assert_eq!(scheduled(&session), Some(at));
+
+    // A transition in flight keeps its panel.
+    session.contact_input("menu", None, false).unwrap();
+    assert!(session.replace_controls(|_| Ok(())).is_err());
+    assert!(session.controls.is_some());
+}
