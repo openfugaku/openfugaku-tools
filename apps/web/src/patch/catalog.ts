@@ -1,4 +1,5 @@
 import { releaseFilename, releaseTag } from './releases.ts';
+import { sdBootV2RootFiles } from '../ota/processors.ts';
 import {
   inspectPatch,
   sha256,
@@ -32,7 +33,7 @@ export interface PatchFirmware {
 }
 /** A file the release offers for the SD card, published as a release asset. */
 export interface SdCardFile {
-  /** Path on the card, in upper-case 8.3 names: `FUJIMOD/RECIPES/AGFAOPT.JSN`. */
+  /** Path on the card, using upper-case 8.3 names or a declared processor root file. */
   path: string;
   asset: string;
   sha256: string;
@@ -62,7 +63,7 @@ export interface PatchIndex {
 }
 const hash = /^[0-9a-f]{64}$/;
 const shortName = '[A-Z0-9_~-]{1,8}(?:\\.[A-Z0-9_~-]{1,3})?';
-/** Card paths use the 8.3 names the camera's file system reads. */
+/** Ordinary card paths use 8.3 names. Declared processor root files are checked separately. */
 export const sdCardPath = new RegExp(`^(?:${shortName}/)*${shortName}$`);
 const httpsUrl = (value: unknown) => {
   try {
@@ -74,6 +75,11 @@ const httpsUrl = (value: unknown) => {
 const cardNames: ReadonlySet<unknown> = new Set(['install', 'rescue', 'remove']);
 const optionalText = (value: unknown) =>
   value === undefined || (typeof value === 'string' && value.length > 0 && value.length < 200);
+const declaredProcessorRoot = (file: SdCardFile) =>
+  typeof file.processor === 'string' &&
+  file.firmware === undefined &&
+  file.card === undefined &&
+  sdBootV2RootFiles(file.processor).includes(file.path);
 function validateCard(value: unknown, firmwares: ReadonlySet<string>): SdCardFile[] {
   if (!Array.isArray(value)) throw new Error('The release card files are invalid.');
   const paths = new Set<string>();
@@ -81,7 +87,7 @@ function validateCard(value: unknown, firmwares: ReadonlySet<string>): SdCardFil
     if (
       !file ||
       typeof file.path !== 'string' ||
-      !sdCardPath.test(file.path) ||
+      (!sdCardPath.test(file.path) && !declaredProcessorRoot(file)) ||
       typeof file.asset !== 'string' ||
       !releaseFilename.test(file.asset) ||
       typeof file.sha256 !== 'string' ||

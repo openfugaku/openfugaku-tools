@@ -9,6 +9,7 @@ import type { ReleaseFiles } from '../../patch/release';
 import { loadOtaRelease, sdBootV2AssetBase, type SdBootV2Release } from '../../ota/release';
 import {
   sdBootV2For,
+  sdBootV2RootFiles,
   sdBootV2Plan,
   conflicting,
   offered,
@@ -51,14 +52,7 @@ export function SdBootV2Download(props: {
   const chosen = createMemo(() => cameras().filter((camera) => chosenIds().has(camera.id)));
   const blocked = createMemo(() => conflicting(cameras(), chosen(), card()));
   const processors = createMemo(() => [...new Set(chosen().map((camera) => camera.processor))]);
-  const rootFiles = createMemo(() => [
-    ...new Set(
-      processors().flatMap((processor) => {
-        const boot = sdBootV2For(processor);
-        return boot ? ['FFBOOT.BIN', 'FFSYS.BIN', boot.stage2] : [];
-      }),
-    ),
-  ]);
+  const rootFiles = createMemo(() => [...new Set(processors().flatMap(sdBootV2RootFiles))]);
   const recipes = createMemo(() => {
     const supported = chosen().length ? chosen() : cameras();
     return recipeCatalog(card()).filter((recipe) => offered(recipe, supported));

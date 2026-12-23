@@ -1,5 +1,6 @@
 import type { SdCardFile, PatchFirmware } from '../../patch/catalog';
 import type { Firmware } from '../../catalog';
+import { sdBootV2For, sdBootV2RootFiles } from '../../ota/processors';
 import {
   sdBootV2FirstInstallManifest,
   sdBootV2FirstInstallState,
@@ -9,6 +10,8 @@ import {
   storeName,
   type SdBootV2Release,
 } from '../../ota/release';
+
+export { sdBootV2For, sdBootV2RootFiles, type SdBootV2Processor } from '../../ota/processors';
 
 /** A camera the release supports, as offered in the download checklist. */
 export interface CardCamera {
@@ -23,18 +26,6 @@ export interface CardCamera {
   download_url: string;
 }
 
-/** Processor generations whose SD boot files the card documents. */
-export interface SdBootV2Processor {
-  name: string;
-  stage2: string;
-}
-const sdBootV2Processors: Record<string, SdBootV2Processor> = {
-  'EXR Processor II': { name: 'EXR II', stage2: 'FM_EXR2.BIN' },
-};
-export function sdBootV2For(processor: string): SdBootV2Processor | undefined {
-  return sdBootV2Processors[processor];
-}
-
 /** Every release camera whose processor has complete SD boot files, most mods first. */
 export function releaseCameras(
   firmwares: readonly PatchFirmware[],
@@ -44,7 +35,9 @@ export function releaseCameras(
   return firmwares
     .flatMap((entry) => {
       const processor = catalog.find((known) => known.sha256 === entry.sha256)?.processor;
-      return processor && sdBootV2For(processor) && !sdBootV2Files(card, processor).missing.length
+      return processor &&
+        sdBootV2For(processor)?.stage2 &&
+        !sdBootV2Files(card, processor).missing.length
         ? [
             {
               id: sdBootV2Firmware(entry.id),
@@ -62,9 +55,11 @@ export function releaseCameras(
 
 /** Root files written for one processor: the release's files, and the documented names it lacks. */
 export function sdBootV2Files(card: readonly SdCardFile[], processor: string) {
-  const files = card.filter((file) => file.processor === processor);
-  const boot = sdBootV2For(processor);
-  const names = boot ? ['FFBOOT.BIN', 'FFSYS.BIN', boot.stage2] : [];
+  const files = card.filter(
+    (file) =>
+      file.processor === processor && file.firmware === undefined && file.card === undefined,
+  );
+  const names = sdBootV2RootFiles(processor);
   return {
     files,
     missing: names.filter((name) => !files.some((file) => file.path === name)),
@@ -80,19 +75,16 @@ export function conflicting(
   const folders = new Map(chosen.map(({ id }) => [sdBootV2SystemFolder(id), id]));
   const required = new Map<string, string>();
   for (const camera of chosen)
-    for (const file of card)
-      if (file.processor === camera.processor) required.set(file.path, file.sha256);
+    for (const file of sdBootV2Files(card, camera.processor).files)
+      required.set(file.path, file.sha256);
   return new Set(
     cameras
       .filter((camera) => {
         const owner = folders.get(sdBootV2SystemFolder(camera.id));
         return (
           (owner !== undefined && owner !== camera.id) ||
-          card.some(
-            (file) =>
-              file.processor === camera.processor &&
-              required.has(file.path) &&
-              required.get(file.path) !== file.sha256,
+          sdBootV2Files(card, camera.processor).files.some(
+            (file) => required.has(file.path) && required.get(file.path) !== file.sha256,
           )
         );
       })
@@ -136,17 +128,31 @@ const json = (value: unknown) => new TextEncoder().encode(`${JSON.stringify(valu
 export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; problems: string[] } {
   const files: PlannedFile[] = [],
     problems: string[] = [];
-  const releaseFile = (file: SdCardFile): PlannedFile => {
-    const releaseTag =
-      file.firmware === undefined ? undefined : input.firmwareTags?.[file.firmware];
-    return { ...file, from: 'release', ...(releaseTag === undefined ? {} : { releaseTag }) };
+  const byPath = new Map<string, PlannedFile>();
+  const addFile = (file: PlannedFile) => {
+    const existing = byPath.get(file.path);
+    if (!existing) {
+      byPath.set(file.path, file);
+      files.push(file);
+    } else if (
+      existing.from === 'data' ||
+      file.from === 'data' ||
+      existing.sha256 !== file.sha256 ||
+      existing.bytes !== file.bytes
+    ) {
+      const problem = `The selected files require different contents for ${file.path}.`;
+      if (!problems.includes(problem)) problems.push(problem);
+    }
   };
+  const releaseFile = (file: SdCardFile): PlannedFile => ({ ...file, from: 'release' });
   if (!input.cameras.length) return { files, problems: ['Choose a camera.'] };
   for (const processor of new Set(input.cameras.map((camera) => camera.processor))) {
     const boot = sdBootV2Files(input.card, processor);
+    if (!sdBootV2For(processor)?.stage2)
+      problems.push(`This release has no supported SD boot v2 stage 2 for ${processor} cameras.`);
     if (boot.missing.length)
       problems.push(`This release has no ${boot.missing.join(', ')} for ${processor} cameras.`);
-    for (const file of boot.files) files.push(releaseFile(file));
+    for (const file of boot.files) addFile(releaseFile(file));
   }
   for (const file of input.card)
     if (
@@ -155,9 +161,9 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
       !input.excluded.has(file.path) &&
       offered(file, input.cameras)
     )
-      files.push(releaseFile(file));
+      addFile(releaseFile(file));
   const folders = new Set<string>();
-  const store = new Map<string, PlannedFile>();
+  const store: PlannedFile[] = [];
   for (const camera of input.cameras) {
     const release = input.releases.get(camera.id);
     if (!release || release.firmware !== camera.id) {
@@ -170,14 +176,16 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
       continue;
     }
     folders.add(system);
-    files.push(
-      { path: `${system}/A.JSN`, from: 'data', data: json(sdBootV2FirstInstallManifest(release)) },
-      { path: `${system}/STATE.JSN`, from: 'data', data: json(sdBootV2FirstInstallState()) },
-    );
+    addFile({
+      path: `${system}/A.JSN`,
+      from: 'data',
+      data: json(sdBootV2FirstInstallManifest(release)),
+    });
+    addFile({ path: `${system}/STATE.JSN`, from: 'data', data: json(sdBootV2FirstInstallState()) });
     const releaseTag = sdBootV2ReleaseTag(input.firmwareTags, camera.id);
     for (const file of Object.values(release.fs)) {
       const name = storeName(file.sha256);
-      store.set(name, {
+      store.push({
         path: `FUJIMOD/SYSTEM/STORE/${name}`,
         from: 'store',
         name,
@@ -187,6 +195,6 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
       });
     }
   }
-  files.push(...store.values());
+  for (const file of store) addFile(file);
   return { files, problems };
 }

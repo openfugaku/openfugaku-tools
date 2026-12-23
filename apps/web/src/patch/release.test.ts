@@ -300,6 +300,30 @@ test('a firmware card file names its install, rescue or remove card', async () =
     expect(() => validateIndex({ ...index, sd_card_files: [file(card)] })).not.toThrow();
   expect(() => validateIndex({ ...index, sd_card_files: [file('other')] })).toThrow();
 });
+
+test('only a processor’s declared shared root boot filenames may exceed 8.3', async () => {
+  const { index } = await fixture();
+  const file = {
+    path: 'MARBLE_INIT.BIN',
+    asset: 'MARBLE_INIT.BIN',
+    sha256: 'f'.repeat(64),
+    bytes: 2,
+    processor: 'X-Processor 5',
+  };
+  expect(() => validateIndex({ ...index, sd_card_files: [file] })).not.toThrow();
+  for (const invalid of [
+    { ...file, processor: undefined },
+    { ...file, processor: 'EXR Processor II' },
+    { ...file, firmware: index.firmwares[0].id, card: 'install' },
+    { ...file, path: 'FUJIMOD/MARBLE_INIT.BIN' },
+    { ...file, path: 'MARBLE_OTHER.BIN' },
+    { ...file, path: 'marble_init.bin' },
+  ])
+    expect(() => validateIndex({ ...index, sd_card_files: [invalid] })).toThrow();
+  expect(() =>
+    validateIndex({ ...index, sd_card_files: [{ ...file, path: 'FFBOOT.BIN' }] }),
+  ).not.toThrow();
+});
 test('edited Markdown is fetched as text without a checksum or byte count', async () => {
   const { files, fetcher } = await fixture();
   files.set('/releases/v2/notes.md', new Response('Updated notes, with a different length.'));
