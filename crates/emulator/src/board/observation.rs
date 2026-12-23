@@ -432,7 +432,10 @@ impl Board {
 
     /// Observe bounded CPU writes to physical memory, without observing reads.
     /// This is supported on AArch64 where a read/write hook would impose
-    /// unnecessary overhead on polling loops.
+    /// unnecessary overhead on polling loops. On Dynarmic A64 a store
+    /// exclusive is recorded before its outcome is known: one that loses its
+    /// reservation to another processor at that moment is recorded without
+    /// writing, and its retry is recorded again.
     pub fn memory_write_watch_begin(
         &self,
         ranges: Vec<Span>,

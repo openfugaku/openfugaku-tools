@@ -1495,6 +1495,44 @@ mod tests {
         assert_eq!(store_board_outcome(&plain), store_board_outcome(&watched));
     }
 
+    /// `watch_writes` hooks every store of every processor and filters them itself.
+    #[test]
+    fn dynarmic_a64_unbounded_store_hooks_serve_the_write_notes() {
+        use crate::board::write_watch::WriteSource;
+        let Some(mut plain) = dynarmic_a64_store_board() else {
+            return;
+        };
+        plain.run_until(100, 8).unwrap();
+        let mut watched = dynarmic_a64_store_board().unwrap();
+        watched
+            .watch_writes(&[(0x5010, 1), (0x5100, 0x20)])
+            .unwrap();
+        watched.run_until(100, 8).unwrap();
+        let (notes, dropped) = watched.take_write_notes();
+        assert_eq!(dropped, 0);
+        let mut stores: Vec<_> = notes
+            .iter()
+            .map(|n| {
+                assert_eq!(n.old, [0; 4]);
+                (n.source, n.pc, n.address, n.value.clone())
+            })
+            .collect();
+        stores.sort_unstable_by_key(|store| store.2);
+        let store = |core: usize, pc, address| {
+            let value = (0x1234_5600 + core as u32).to_le_bytes().to_vec();
+            (WriteSource::Core(core), Some(pc), address, value)
+        };
+        assert_eq!(
+            stores,
+            [
+                store(0, 0x4008, 0x5010),
+                store(1, 0x4100, 0x5100),
+                store(1, 0x4108, 0x5110),
+            ]
+        );
+        assert_eq!(store_board_outcome(&plain), store_board_outcome(&watched));
+    }
+
     #[test]
     fn dynarmic_a64_read_watch_records_loads_without_changing_guest_results() {
         let Some(mut plain) = dynarmic_a64_store_board() else {

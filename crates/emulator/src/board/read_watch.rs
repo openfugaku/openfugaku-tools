@@ -235,6 +235,8 @@ unsafe fn watched_read(access: Access, address: u64, size: i32, _: i64, data: *m
 impl Board {
     /// Watch processor loads from `ranges` (processor address, length) on every core: each load
     /// that starts in a range is recorded for `take_read_notes`. A board arms one read watch.
+    /// While an AArch64 processor is held in a proven spin on RAM (see `spin_wait`), it does not
+    /// execute the spin's loads, so they are not recorded.
     /// Loads need a processor read hook, which the hypervisor backend does not have, so a board
     /// with such a processor refuses.
     pub fn watch_reads(&mut self, ranges: &[(u64, u64)]) -> Result<(), String> {

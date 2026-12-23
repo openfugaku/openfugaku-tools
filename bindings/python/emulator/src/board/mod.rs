@@ -514,7 +514,10 @@ impl Board {
     /// Observe bounded CPU writes, without reads or instruction fetches,
     /// including on AArch64 cores. `exclude_pcs` drops stores made by code in
     /// those ranges, as in `memory_watch_begin`. `memory_watch_state` and
-    /// `memory_watch_end` read and end it.
+    /// `memory_watch_end` read and end it. A store exclusive on Dynarmic A64
+    /// is recorded before its outcome is known: if another core breaks its
+    /// reservation at that moment, the record's store did not write, and its
+    /// retry is recorded again.
     #[pyo3(signature=(ranges,limit=1_000_000,exclude_pcs=None))]
     fn memory_write_watch_begin(
         &mut self,
@@ -575,7 +578,9 @@ impl Board {
     }
     /// Record every processor load that starts in `ranges` (processor address,
     /// length) on every core, without its value. A board arms one read watch
-    /// and keeps it; while it is armed the board runs one processor at a time.
+    /// and keeps it. While it is armed the board runs one processor at a time,
+    /// which changes how the cores of a board with fixed windows interleave.
+    /// Loads of a spin on RAM that the board proves and skips are not recorded.
     fn read_watch_begin(&mut self, ranges: Vec<(u64, u64)>) -> PyResult<()> {
         self.board_mut()?.watch_reads(&ranges).map_err(error)
     }
