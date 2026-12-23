@@ -3026,6 +3026,41 @@
       ],
       "type": "object"
     },
+    "ResetSdCardDetect": {
+      "additionalProperties": false,
+      "description": "A slot's card-detect switch on one GPIO input pin.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "pin": {
+          "description": "Pin within the bank.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "description": "GPIO bank.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "present_level": {
+          "description": "The pin's level while a card is in the slot.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "basis",
+        "port",
+        "pin",
+        "present_level"
+      ],
+      "type": "object"
+    },
     "ResetSdCardFormat": {
       "additionalProperties": false,
       "description": "Declared sd card format facts.",
@@ -3104,6 +3139,17 @@
         "card": {
           "$ref": "#/$defs/ResetSdCardInput",
           "description": "The card."
+        },
+        "detect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetSdCardDetect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The GPIO input the firmware reads as the slot's card-detect switch,\nwhen the body declares one. The board drives it from `present`."
         },
         "host_base": {
           "description": "Base of the SD host whose slot holds the card.",

@@ -9,6 +9,10 @@
     {
       "output": "readout",
       "line": 98
+    },
+    {
+      "output": "cleaning",
+      "line": 104
     }
   ],
   "device": {
@@ -19,6 +23,10 @@
       "ticks": 2605440,
       "starts_on_frame": true
     },
-    "basis": "Imaging control page of X-T20 2.11 section 5: +0x000 bit 0 is a run bit that 0xc33ec8 clears and then waits to read set (stopped); one register-bus channel at +0x200 (0xc345b4..0xc34864) sends a RAM frame 0x81 hi lo value (write) or 0x82 hi lo (read) to a select in configuration bits 8-12 and returns the reply byte in bits 15:8 of eight receive words at +0x21c. The imaging-side chip is a register file: the start-up writes a register and reads it back until it matches (seg6 0x17fa434). Commands and stops complete at once; what the chip does with the values is not modeled. Six transfer channels at +0x240 + 0x40*n (0xc34910..0xc34e94) are configured with mode, address and length words and started and stopped by +0x04 bit 0 (seg6 0x156a754 and 0x156a7b0). A reset pulse on +0x00 (0xc348d8) also stops a channel: seg6 0x16b7fbc resets the channels in its mask and then waits at 0x16b8118 for channel 0's run bit to read clear, which leaving SETUP for REC requires. Those words read back, and no data moves."
+    "cleaning": {
+      "basis": "Sensor cleaning unit at +0x3c0 of X-Pro2 5.11 section 5 (0xaf3ff0..0xaf46bc; X-T20 2.11 has the same words at 0xc35b74..0xc36208). The power-off step 0x16b4e10 (message 0x156b) raises GPIO 10-0 and 10-1, hooks logical interrupt 0x29, which table 0xe158dc maps to source 0x5d = GIC 104 configured edge-triggered (0xd7d184), writes the vibration parameters to +0x3c8..+0x3dc (0xaf4274), writes 1 to +0x3e4 and starts the unit with +0x3c4 bit 0. The handler 0x16b4df4 sends 0x156c; its step 0x16b4d2c lowers the GPIOs, unhooks the interrupt and writes 1 to +0x3e8 and +0x3e4, then the power-off goes on. Without the interrupt the firmware waits for its 0x156d timeout, configuration 0x8dd3 = 20 times 1000 (0x16b4f50); the emulator then released the power hold 22.4 s after OFF. Nothing writes +0x3c4 back to 0 after a cleaning and the parameter writer refuses while bit 0 reads set (0xaf43e8), so the unit clears it at the end. The run time is fitted to a real X-Pro2 5.11, where SENSOR CLEANING stays on screen about 2 s at power-off (timed by hand): with 2.4 s the emulator draws the screen 1.8 s after OFF, keeps it 1.8 s and drops the supply 3.65 s after OFF; 1 s kept it 0.6 s, and 2.6 s gave the same times as 2.4 s.",
+      "ticks": 115200000
+    },
+    "basis": "Imaging control page of X-T20 2.11 section 5: +0x000 bit 0 is a run bit that 0xc33ec8 clears and then waits to read set (stopped); one register-bus channel at +0x200 (0xc345b4..0xc34864) sends a RAM frame 0x81 hi lo value (write) or 0x82 hi lo (read) to a select in configuration bits 8-12 and returns the reply byte in bits 15:8 of eight receive words at +0x21c. The imaging-side chip is a register file: the start-up writes a register and reads it back until it matches (seg6 0x17fa434). Commands and stops complete at once; what the chip does with the values is not modeled. Six transfer channels at +0x240 + 0x40*n (0xc34910..0xc34e94) are configured with mode, address and length words and started and stopped by +0x04 bit 0 (seg6 0x156a754 and 0x156a7b0). A reset pulse on +0x00 (0xc348d8) also stops a channel: seg6 0x16b7fbc resets the channels in its mask and then waits at 0x16b8118 for channel 0's run bit to read clear, which leaving SETUP for REC requires. Those words read back, and no data moves. +0x3c0 bit 0 is a second run bit that reads set: X-T20 2.11 0xc35b74 and X-Pro2 5.11 0xaf3ff0 write it 0 and 0xc35ba8 and 0xaf4020 read it until bit 0 is set; the X-Pro2 power-off path waits on it at 0x1583e28 before it shows sensor cleaning."
   }
 }

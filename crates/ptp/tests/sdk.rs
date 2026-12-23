@@ -20,6 +20,28 @@ fn descriptor_width_signed_range_and_array_bounds() {
     assert!(Property::parse(&[1, 2, 2, 0, 1, 0, 1, 2, 0xff, 0xff]).is_err());
 }
 
+/// X-Pro2 5.11 ends a descriptor without a form after its current value,
+/// with no form flag byte; it reads as a descriptor of any value.
+#[test]
+fn a_descriptor_ending_after_its_current_value_has_no_form() {
+    // FirmwareVersion: UINT16, read-only, default 0, current 0x0511.
+    let version = Property::parse(&[0x53, 0xd1, 4, 0, 0, 0, 0, 0x11, 0x05]).unwrap();
+    assert_eq!(version.code, 0xd153);
+    assert!(!version.writable);
+    assert_eq!(version.current, Value::U16(0x0511));
+    assert_eq!(version.form, PropertyForm::Any);
+    // CopyrightText: a writable string, both values empty.
+    let text = Property::parse(&[0x15, 0xd2, 0xff, 0xff, 1, 1, 0, 0, 1, 0, 0]).unwrap();
+    assert!(text.writable);
+    assert_eq!(text.current, Value::String(String::new()));
+    assert_eq!(text.form, PropertyForm::Any);
+    // The same descriptors with their form flag read the same way, and a
+    // descriptor cut inside its current value is still refused.
+    let flagged = Property::parse(&[0x53, 0xd1, 4, 0, 0, 0, 0, 0x11, 0x05, 0]).unwrap();
+    assert_eq!(flagged, version);
+    assert!(Property::parse(&[0x53, 0xd1, 4, 0, 0, 0, 0, 0x11]).is_err());
+}
+
 #[test]
 fn extended_datasets_roundtrip() {
     let info = ObjectInfo {

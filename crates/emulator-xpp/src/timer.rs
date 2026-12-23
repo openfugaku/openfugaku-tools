@@ -66,6 +66,27 @@ impl TickTimers {
     pub fn count_at(&self, channel: usize, now: u64) -> Option<u32> {
         self.counters.get(channel).map(|counter| counter.value(now))
     }
+    pub fn irq(&self, channel: usize) -> Option<usize> {
+        self.irqs.get(channel).copied().flatten()
+    }
+    pub fn next_of(&self, channel: usize) -> Option<u64> {
+        self.counters.get(channel).and_then(|counter| counter.next)
+    }
+    /// Apply expiries already due on one channel without reporting its line.
+    /// Used when a pulse that changed nothing is later allowed to matter again.
+    pub fn catch_up(&mut self, channel: usize, now: u64) {
+        let Some(counter) = self.counters.get_mut(channel) else {
+            return;
+        };
+        if !counter.expire(now) {
+            return;
+        }
+        if self.configuration[channel] & ONE_SHOT != 0 {
+            counter.value = 0;
+            counter.enabled = false;
+            counter.next = None;
+        }
+    }
     pub fn next_interrupt_tick(&self, mut admits: impl FnMut(usize) -> bool) -> Option<u64> {
         self.counters
             .iter()

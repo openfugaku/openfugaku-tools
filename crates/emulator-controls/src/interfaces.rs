@@ -439,29 +439,9 @@ pub fn encoder(
             if *threshold != 1 || event == second_event {
                 return Err("Unsupported rotary debounce or direction events".into());
             }
-            // The native encoder's positive cycle is 00,01,11,10,00. Count the
-            // events the firmware's permutation, transition and reset tables
-            // dispatch; never assume that a positive cycle means clockwise.
-            let emitted = |phases: [u8; 4]| -> Result<Vec<u32>, String> {
-                let mut old = index_of(phase_map, 0)?;
-                let mut latched = false;
-                let mut events = Vec::new();
-                for phase in phases {
-                    let sample = index_of(phase_map, phase)?;
-                    if reset[sample] == 1 {
-                        latched = false;
-                    }
-                    let event = u32::from(transitions[sample * 4 + old]);
-                    if event != 0 && !latched {
-                        events.push(event);
-                        latched = true;
-                    }
-                    old = sample;
-                }
-                Ok(events)
-            };
-            let positive = emitted([1, 3, 2, 0])?;
-            let negative = emitted([2, 3, 1, 0])?;
+            // Never assume that a positive cycle means clockwise.
+            let [positive, negative] =
+                fujimod_catalog_wiring::quadrature_cycle_events(phase_map, transitions, reset)?;
             let sign = if positive == [*second_event] && negative == [*event] {
                 1
             } else if negative == [*second_event] && positive == [*event] {

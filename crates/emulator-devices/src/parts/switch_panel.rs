@@ -134,8 +134,10 @@ impl SwitchPanel {
                     .ok_or("circuit state count overflow")?;
                 wired.insert(id);
             }
+            // The cases bound the work, not the raw product: controls that
+            // are held one way at a time leave most combinations undeclared.
             if names.is_empty()
-                || count > 4096
+                || circuit.cases.len() > 4096
                 || circuit.cases.is_empty()
                 || circuit.cases.len() > count
             {
@@ -433,5 +435,78 @@ mod tests {
             }
         );
         assert!(SwitchPanel::new(status_buttons([3, 1])).is_err());
+    }
+    /// `count` buttons on one ladder, each case holding at most one of them.
+    fn ladder(count: usize) -> Spec {
+        let names: Vec<String> = (0..count).map(|n| format!("b{n:02}")).collect();
+        Spec {
+            controls: names
+                .iter()
+                .map(|id| Control {
+                    id: id.clone(),
+                    label: id.clone(),
+                    kind: "button".into(),
+                    positions: vec!["released".into(), "pressed".into()],
+                    initial: "released".into(),
+                    unavailable: None,
+                })
+                .collect(),
+            circuits: vec![Circuit {
+                controls: names.clone(),
+                cases: (0..=count)
+                    .map(|held| Case {
+                        positions: (0..count)
+                            .map(|n| if n == held { "pressed" } else { "released" }.into())
+                            .collect(),
+                        signals: vec![Signal::Analog {
+                            node: "adc".into(),
+                            channel: 3,
+                            value: 10 * held as u16,
+                        }],
+                    })
+                    .collect(),
+            }],
+        }
+    }
+    #[test]
+    fn a_ladder_is_bounded_by_its_declared_cases_not_its_raw_combinations() {
+        // Thirteen buttons make 8192 raw combinations but declare 14 cases.
+        let panel = SwitchPanel::new(ladder(13)).unwrap();
+        let held = panel.transition("b07", "pressed").unwrap();
+        assert_eq!(
+            held.signals().unwrap(),
+            vec![Signal::Analog {
+                node: "adc".into(),
+                channel: 3,
+                value: 70
+            }]
+        );
+        // Two held at once is not a declared case.
+        assert!(held.transition("b08", "pressed").is_err());
+        // 4097 distinct declared cases are refused whatever the raw count.
+        let mut wide = ladder(13);
+        wide.circuits[0].cases = (0..4097u16)
+            .map(|bits| Case {
+                positions: (0..13)
+                    .map(|n| {
+                        if bits >> n & 1 == 1 {
+                            "pressed"
+                        } else {
+                            "released"
+                        }
+                        .into()
+                    })
+                    .collect(),
+                signals: vec![Signal::Analog {
+                    node: "adc".into(),
+                    channel: 3,
+                    value: bits,
+                }],
+            })
+            .collect();
+        assert_eq!(
+            SwitchPanel::new(wide).err().as_deref(),
+            Some("circuit case count exceeds its declared contact combinations")
+        );
     }
 }

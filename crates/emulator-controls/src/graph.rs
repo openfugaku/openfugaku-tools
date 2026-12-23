@@ -80,15 +80,63 @@ fn routes(node: &Value, kinds: &[&str]) -> Vec<SerialRoute> {
         .collect()
 }
 
-/// Readable serial status routes of every serial controller with endpoints of `kinds`.
+/// The one status route of a serial port whose register-file peer declares
+/// status registers. Registers it does not list read zero.
+fn port_route(node: &Value) -> Option<SerialRoute> {
+    let model = &node["model"];
+    let peer = &model["peer"];
+    if peer["kind"] != "registers" {
+        return None;
+    }
+    let status_registers: Vec<u8> = numbers(&peer["status"])
+        .into_iter()
+        .filter_map(|r| u8::try_from(r).ok())
+        .collect();
+    if status_registers.is_empty() {
+        return None;
+    }
+    let declared: Vec<(u8, u64)> = peer["registers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|pair| Some((u8::try_from(pair[0].as_u64()?).ok()?, pair[1].as_u64()?)))
+        .collect();
+    let registers = status_registers
+        .iter()
+        .map(|&register| {
+            let value = declared
+                .iter()
+                .rev()
+                .find(|(known, _)| *known == register)
+                .map_or(0, |(_, value)| *value);
+            (register, value)
+        })
+        .collect();
+    Some(SerialRoute {
+        node: name(node),
+        index: 0,
+        base: model["base"].as_u64()?,
+        readable: true,
+        status_registers,
+        registers,
+    })
+}
+
+/// Readable serial status routes of every serial controller with endpoints of
+/// `kinds`. A serial port's register-file peer counts as a `registers` endpoint.
 pub fn serial_routes<'a>(nodes: &[&'a Value], kinds: &[&str]) -> Vec<(&'a Value, SerialRoute)> {
     nodes
         .iter()
-        .filter(|node| kind(node) == "spi-controller")
         .flat_map(|node| {
-            routes(node, kinds)
-                .into_iter()
-                .map(move |route| (*node, route))
+            match kind(node) {
+                "spi-controller" => routes(node, kinds),
+                "serial-port" if kinds.contains(&"registers") => {
+                    port_route(node).into_iter().collect()
+                }
+                _ => Vec::new(),
+            }
+            .into_iter()
+            .map(move |route| (*node, route))
         })
         .collect()
 }

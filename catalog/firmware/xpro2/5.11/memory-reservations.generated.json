@@ -3,7 +3,7 @@
   "schema": 1,
   "id": "xpro2-511-memory-reservations",
   "firmware_id": "xpro2-511",
-  "dram_size": null,
+  "dram_size": 1073741824,
   "reservations": [
     {
       "name": "font_library",
@@ -14,16 +14,21 @@
       "name": "language_fonts",
       "address": 7929856,
       "size": 1441792
+    },
+    {
+      "name": "configuration",
+      "address": 40271872,
+      "size": 4325376
     }
   ],
   "locator_failures": [
     {
       "locator": "main_heap",
-      "reason": "No X-Processor Pro locator yet; the range stays unavailable"
+      "reason": "Not identified on the X-Processor Pro: its variable-size pools are static task-mailbox arrays inside section bss; the range stays unavailable"
     },
     {
       "locator": "graphics_heap",
-      "reason": "No X-Processor Pro locator yet; the range stays unavailable"
+      "reason": "Not identified on the X-Processor Pro; the range stays unavailable"
     }
   ]
 }

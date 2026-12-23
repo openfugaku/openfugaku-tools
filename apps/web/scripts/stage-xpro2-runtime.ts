@@ -43,39 +43,11 @@ if (
 )
   throw Error('Expected the stock X-Pro2 5.11 XPP graph with RGB scene input.');
 
-const wired = new Set([
-  'selector.up',
-  'selector.down',
-  'selector.left',
-  'selector.right',
-  'menu_ok_button',
-  'disp_back_button',
-  'shutter_half',
-  'shutter_full',
-]);
+// The graph's contact catalog says which X-Pro2 controls its session drives; the
+// catalog controls it does not list are added as unavailable.
 const existing = graph.contactDriver.catalog;
-if (
-  existing.some((input) => input.supported && !wired.has(input.id)) ||
-  graph.contactDriver.actuators.some(({ id }) => !wired.has(id)) ||
-  graph.contactDriver.interfaces.length
-)
-  throw Error('X-Pro2 graph enables an unverified physical control.');
-const shutterStages = [
-  { id: 'shutter_half', label: 'Shutter half-press' },
-  { id: 'shutter_full', label: 'Shutter full-press' },
-];
-graph.contactDriver.catalog = [
-  ...existing.filter(({ id }) => wired.has(id)),
-  ...shutterStages
-    .filter(({ id }) => !existing.some((input) => input.id === id))
-    .map((stage) => ({
-      ...stage,
-      kind: 'button',
-      supported: false,
-      unavailable: 'The current X-Pro2 runtime lacks this shutter contact.',
-    })),
-  ...unavailableControls,
-];
+const listed = new Set(existing.map(({ id }) => id));
+graph.contactDriver.catalog = [...existing, ...unavailableControls(listed)];
 
 const outputCatalog = join(directory, 'catalog.json');
 const sourceCatalog =

@@ -48,6 +48,14 @@ impl KeyLines {
             state: State { poll_at: poll },
         })
     }
+    /// A board epoch that begins at `tick`: the first sample is the first
+    /// poll period multiple after it.
+    pub fn starting_after(mut self, tick: u64) -> Result<Self, String> {
+        self.state.poll_at = (tick / self.poll + 1)
+            .checked_mul(self.poll)
+            .ok_or("Key line poll deadline overflow")?;
+        Ok(self)
+    }
 }
 impl Device for KeyLines {
     fn name(&self) -> &'static str {

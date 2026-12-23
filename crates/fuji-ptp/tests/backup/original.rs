@@ -40,6 +40,7 @@ fn saved_original_bytes_round_trip_in_a_separate_session() {
         for (model, size) in [
             ("X100F", 5660),
             ("X-T3", 33404),
+            ("X-Pro2", 5628),
             ("X-T5", 0x977c),
             ("X-E5", 4096),
             ("X-S20", 8192),
@@ -125,6 +126,7 @@ fn unknown_body_empty_identity_bad_size_and_checksum_never_upload() {
         for (model, size) in [
             ("unknown", 5660),
             ("X100F", 5661),
+            ("X-Pro2", 5629),
             ("X-T3", 33404),
             ("X-S20", 4096),
             ("X-E5", 0xa8),
