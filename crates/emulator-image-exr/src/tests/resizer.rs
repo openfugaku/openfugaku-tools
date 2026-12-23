@@ -1,4 +1,4 @@
-use crate::exr_resizer::{ExrResizer, Options};
+use crate::resizer::{ExrResizer, Options};
 use fujimod_emulator_devices::Device;
 use fujimod_emulator_devices::exr2::irq_routes::Irq;
 use fujimod_emulator_devices::test_host::*;
