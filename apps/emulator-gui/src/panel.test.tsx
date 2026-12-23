@@ -5,6 +5,8 @@ import catalog from '../../../packages/emulator-ui/src/ui/fixtures/catalog-input
 import controls from '../../../catalog/bodies/x70/controls.json';
 import xh2Controls from '../../../catalog/bodies/xh2/controls.json';
 import xh2Panel from '@fujimod/emulator-ui/panels/xh2.json';
+import xs20Controls from '../../../catalog/bodies/xs20/controls.json';
+import xs20Panel from '@fujimod/emulator-ui/panels/xs20.json';
 import x70Panel from '@fujimod/emulator-ui/panels/x70.json';
 import { nativePanel } from './panel';
 
@@ -33,4 +35,9 @@ test('a body without a hand-arranged panel gets the default layout', () => {
 test('the X-H2 panel keeps controls the session has yet to wire', () => {
   const panel = nativePanel('xh2', [], xh2Controls as PhysicalControls);
   expect(panel.layout).toEqual(xh2Panel.layout);
+});
+
+test('the X-S20 panel keeps controls the session has yet to wire', () => {
+  const panel = nativePanel('xs20', [], xs20Controls as PhysicalControls);
+  expect(panel.layout).toEqual(xs20Panel.layout);
 });

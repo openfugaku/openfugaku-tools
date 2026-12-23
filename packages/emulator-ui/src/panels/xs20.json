@@ -2,6 +2,7 @@
   "schema": 1,
   "body": "xs20",
   "detentSounds": {
+    "aperture_ring": "soft",
     "mode_dial": "firm",
     "fn_dial": "compact",
     "front_command_dial": "compact",
@@ -87,6 +88,36 @@
           "id": "rear_command_dial",
           "variant": "ticks",
           "caption": "REAR DIAL"
+        },
+        {
+          "kind": "control",
+          "id": "aperture_ring",
+          "variant": "dial",
+          "caption": "APERTURE"
+        },
+        {
+          "kind": "control",
+          "id": "diopter_adjustment_control",
+          "variant": "ticks",
+          "caption": "DIOPTER"
+        },
+        {
+          "kind": "control",
+          "id": "lens_release_button",
+          "variant": "key",
+          "caption": "LENS"
+        },
+        {
+          "kind": "control",
+          "id": "battery_latch",
+          "variant": "key",
+          "caption": "BATTERY"
+        },
+        {
+          "kind": "control",
+          "id": "battery_chamber_cover_latch",
+          "variant": "key",
+          "caption": "COVER"
         }
       ]
     },
@@ -140,6 +171,12 @@
                   "id": "disp_back_button",
                   "variant": "key",
                   "face": ["DISP", "BACK"]
+                },
+                {
+                  "kind": "control",
+                  "id": "bluetooth_button",
+                  "variant": "key",
+                  "face": ["BT"]
                 }
               ]
             }

@@ -1274,8 +1274,8 @@ mod tests {
         );
     }
 
-    /// The X-S20's hand-arranged panel binds only inputs its session offers, so the desktop
-    /// window shows it instead of the default layout.
+    /// The X-S20's hand-arranged panel places every control but the touch screen, and each
+    /// one it binds outside the known unwired controls is an input its session offers.
     #[test]
     fn xs20_body_panel_binds_session_inputs() {
         let resolved = ResolvedConfiguration::bundled("xs20-330").unwrap();
@@ -1335,12 +1335,23 @@ mod tests {
         for node in layout["layout"].as_array().unwrap() {
             bound(node, &mut ids);
         }
-        assert_eq!(ids.len(), 22);
-        let missing: Vec<_> = ids
+        assert_eq!(ids.len(), 28);
+        // The panel draws these disabled. The aperture ring is offered only once a session
+        // mounts a lens; the others have no located wiring.
+        let unwired = std::collections::BTreeSet::from([
+            "aperture_ring",
+            "battery_chamber_cover_latch",
+            "battery_latch",
+            "bluetooth_button",
+            "diopter_adjustment_control",
+            "lens_release_button",
+        ]);
+        let missing: std::collections::BTreeSet<_> = ids
             .iter()
-            .filter(|id| !offered.contains(id.as_str()))
+            .map(String::as_str)
+            .filter(|id| !offered.contains(id))
             .collect();
-        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(missing, unwired);
     }
 
     #[test]
