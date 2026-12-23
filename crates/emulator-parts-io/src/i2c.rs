@@ -403,7 +403,7 @@ mod tests {
             },
         ])
         .unwrap();
-        let mut seen = || std::mem::take(&mut *bounds.lock().unwrap());
+        let seen = || std::mem::take(&mut *bounds.lock().unwrap());
         // A repeated START to the same address continues its transaction.
         assert!(bus.start(0x24, false));
         assert!(bus.start(0x24, true));

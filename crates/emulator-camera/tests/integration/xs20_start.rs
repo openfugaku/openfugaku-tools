@@ -1,5 +1,5 @@
-//! Open the X-S20 3.30 from its catalog record: stock to REC, and held into
-//! service with the USB cable the combination needs.
+//! Open the X-S20 3.30 from its catalog record: stock to REC, a tap on its
+//! touch panel, and held into service with the USB cable the combination needs.
 //!
 //! Set `FUJIMOD_FIRMWARE_LIBRARY` to a firmware library. Without it, or
 //! without this firmware in it, the tests return without opening a camera.
@@ -8,6 +8,7 @@ use fujimod_emulator_boot as boot;
 use fujimod_emulator_camera::{
     BootCache, Cards, ExecutionPolicy, FirmwareChoice, Library, Request, Stage, Start, open,
 };
+use fujimod_emulator_session::Session;
 
 const FIRMWARE: &str = "xs20-330";
 
@@ -49,6 +50,47 @@ fn stock_boots_to_rec() {
     .unwrap_or_else(|error| panic!("open: {error}"));
     assert_eq!(opened.stage, Stage::Rec);
     assert!(opened.session().controls.is_some(), "the board's panel");
+}
+
+#[test]
+fn stock_reads_both_reports_of_a_tap() {
+    let Some(library) = library() else {
+        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY to a firmware library");
+        return;
+    };
+    let mut opened = open(
+        &library,
+        &super::support::state(),
+        request(Start::Rom, true),
+    )
+    .unwrap_or_else(|error| panic!("open: {error}"));
+    let quantum = opened.camera.quantum;
+    let half_second = opened.camera.ticks_per_second / 2;
+    let session = opened.session_mut();
+    let panel = |session: &Session| {
+        let controllers = session.board.device_states("i2c-controller").unwrap();
+        let mut panels = controllers
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|controller| controller["bus"]["targets"].as_array().unwrap())
+            .filter(|target| target["options"]["rotated"].is_boolean());
+        let panel = panels.next().expect("the body's touch panel").clone();
+        assert!(panels.next().is_none());
+        panel
+    };
+    assert_eq!(panel(session)["counter"], 0, "no report before a touch");
+    let (node, script) = session
+        .touch_input("touch_screen", "tap", 480, 320)
+        .unwrap();
+    session.touch(&node, &script).unwrap();
+    let until = session.board.now() + half_second;
+    session.board.run_until(until, quantum).expect("run");
+    let after = panel(session);
+    assert_eq!(after["counter"], 2, "a touch-down and a lift-off: {after}");
+    assert!(after["latched"].is_null(), "stock read both: {after}");
+    assert_eq!(after["asserted"], false);
+    assert_eq!(after["inputs"], serde_json::json!([]));
 }
 
 #[test]
