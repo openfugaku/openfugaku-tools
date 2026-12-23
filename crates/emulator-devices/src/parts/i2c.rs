@@ -18,6 +18,17 @@ pub trait Bus: Send + 'static {
     fn stop(&mut self);
     /// Advance peripherals with clocks or sideband outputs of their own.
     fn update_targets(&mut self, _cx: &mut crate::Cx<'_>, _conversion: bool) {}
+    /// The next time `update_targets` has work that no bus access or scheduled
+    /// target event brings, such as a scripted external input coming due.
+    fn next_deadline(&self, _now: u64) -> Option<u64> {
+        None
+    }
+    fn touch_panel(&self) -> Option<&(dyn crate::capability::TouchPanel + 'static)> {
+        None
+    }
+    fn touch_panel_mut(&mut self) -> Option<&mut (dyn crate::capability::TouchPanel + 'static)> {
+        None
+    }
     fn proximity_input(&self) -> Option<&(dyn crate::capability::ProximityInput + 'static)> {
         None
     }

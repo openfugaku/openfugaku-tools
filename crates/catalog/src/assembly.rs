@@ -811,6 +811,18 @@ pub enum PeripheralPart {
     Tmd2772Proximity,
     /// Control-bus device of unknown function whose registers read back their last write.
     RetainedRegisters,
+    /// Two-contact touch panel controller with HID over I2C framing on a control bus: the
+    /// host reads length-prefixed contact reports from the input register and the part
+    /// raises an interrupt for each.
+    HidTouchPanel {
+        /// Contact coordinate domain, X in `0..width`.
+        width: u16,
+        /// Contact coordinate domain, Y in `0..height`.
+        height: u16,
+        /// The panel is mounted turned by 180 degrees: the controller reports a contact at
+        /// (x, y) as (`width` - x, `height` - y).
+        rotated: bool,
+    },
     /// Lens image-stabilizer command and status protocol.
     Stabilizer {
         /// Supported command encodings.

@@ -2,7 +2,10 @@
 use fujimod_emulator_ip::socionext::i2c::{Controller, Options};
 use fujimod_emulator_parts_io::i2c::{Registers, RetainedRegisters, Target, Targets};
 use fujimod_emulator_parts_io::{
-    lsm6ds_i2c::Lsm6ds, power_controller::FuelGauge, tmd2772::Proximity,
+    hid_touch_panel::{self, HidTouchPanel},
+    lsm6ds_i2c::Lsm6ds,
+    power_controller::FuelGauge,
+    tmd2772::Proximity,
 };
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -34,6 +37,8 @@ enum Part {
         #[serde(default)]
         acceleration: [i16; 3],
     },
+    /// Touch panel controller with HID over I2C framing and its interrupt line.
+    HidTouchPanel(hid_touch_panel::Options),
 }
 
 pub fn build(base: u64, size: u64, options: &toml::Table) -> Result<Controller<Targets>, String> {
@@ -45,30 +50,46 @@ pub fn build(base: u64, size: u64, options: &toml::Table) -> Result<Controller<T
         .map_err(|e| format!("I2C wiring: {e}"))?;
     let mut lines = BTreeSet::from([wiring.interrupt]);
     for connection in &wiring.targets {
-        if let Part::Tmd2772Proximity {
-            interrupt: Some(line),
-        } = connection.part
+        let line = match connection.part {
+            Part::Tmd2772Proximity { interrupt } => interrupt,
+            Part::HidTouchPanel(options) => Some(options.interrupt),
+            _ => None,
+        };
+        if let Some(line) = line
             && (!(32..1020).contains(&line) || !lines.insert(line))
         {
             return Err("I2C target needs a distinct shared interrupt line".into());
         }
     }
+    let panels = wiring.targets.iter();
+    if panels
+        .filter(|connection| matches!(connection.part, Part::HidTouchPanel(_)))
+        .count()
+        > 1
+    {
+        return Err("an I2C controller carries at most one touch panel".into());
+    }
     let targets = wiring
         .targets
         .into_iter()
-        .map(|connection| Target {
-            address: connection.address,
-            registers: match connection.part {
-                Part::FuelGauge => Box::new(FuelGauge::new()) as Box<dyn Registers>,
-                Part::RetainedRegisters => Box::new(RetainedRegisters::default()),
-                Part::Tmd2772Proximity { interrupt: None } => Box::new(Proximity::default()),
-                Part::Tmd2772Proximity {
-                    interrupt: Some(line),
-                } => Box::new(Proximity::with_interrupt(line)),
-                Part::Lsm6ds { acceleration } => Box::new(Lsm6ds::new(acceleration)),
-            },
+        .map(|connection| {
+            Ok(Target {
+                address: connection.address,
+                registers: match connection.part {
+                    Part::HidTouchPanel(options) => {
+                        Box::new(HidTouchPanel::new(options)?) as Box<dyn Registers>
+                    }
+                    Part::FuelGauge => Box::new(FuelGauge::new()),
+                    Part::RetainedRegisters => Box::new(RetainedRegisters::default()),
+                    Part::Tmd2772Proximity { interrupt: None } => Box::new(Proximity::default()),
+                    Part::Tmd2772Proximity {
+                        interrupt: Some(line),
+                    } => Box::new(Proximity::with_interrupt(line)),
+                    Part::Lsm6ds { acceleration } => Box::new(Lsm6ds::new(acceleration)),
+                },
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, String>>()?;
     Controller::new(
         Options {
             base,
@@ -99,6 +120,48 @@ mod tests {
         assert!(input.admit_sample(0x36, 1023).is_err());
         assert!(input.admit_sample(0x39, 1024).is_err());
         assert!(build(0xff925000, 0x1000, &options(&wiring.replace("122", "289"))).is_err());
+    }
+
+    #[test]
+    fn a_wired_touch_panel_takes_scripted_contacts_and_needs_its_interrupt_line() {
+        use fujimod_emulator_devices::Device;
+        use fujimod_emulator_devices::parts::touch_input::{ContactInput, Phase};
+
+        let wiring = "interrupt = 290\nbyte_ns = 1\n[[targets]]\naddress = 0x24\n\
+            part = { kind = 'hid-touch-panel', interrupt = 102, width = 960, height = 640, \
+            rotated = true }";
+        let mut controller = build(0xff926000, 0x1000, &options(wiring)).unwrap();
+        let contact = |x| ContactInput {
+            tick: 5,
+            contact: 0,
+            phase: Phase::Down,
+            x,
+            y: 0,
+        };
+        assert_eq!(controller.next_deadline(0), None);
+        let panel = controller.touch_panel_mut().unwrap();
+        assert!(panel.admit_touch(0, &[contact(960)]).is_err());
+        panel.touch(0, &[contact(959)]).unwrap();
+        assert_eq!(controller.next_deadline(0), Some(5));
+        assert!(
+            build(0xff926000, 0x1000, &options(&wiring.replace("102", "290"))).is_err(),
+            "the controller's own line"
+        );
+        assert!(
+            build(
+                0xff926000,
+                0x1000,
+                &options(&wiring.replace("interrupt = 102, ", ""))
+            )
+            .is_err()
+        );
+        let plain = "interrupt = 290\nbyte_ns = 1";
+        assert!(
+            build(0xff926000, 0x1000, &options(plain))
+                .unwrap()
+                .touch_panel()
+                .is_none()
+        );
     }
 
     #[test]

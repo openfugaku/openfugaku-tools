@@ -25078,6 +25078,41 @@
         },
         {
           "additionalProperties": false,
+          "description": "Two-contact touch panel controller with HID over I2C framing on a control bus: the\nhost reads length-prefixed contact reports from the input register and the part\nraises an interrupt for each.",
+          "properties": {
+            "height": {
+              "description": "Contact coordinate domain, Y in `0..height`.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "hid-touch-panel",
+              "type": "string"
+            },
+            "rotated": {
+              "description": "The panel is mounted turned by 180 degrees: the controller reports a contact at\n(x, y) as (`width` - x, `height` - y).",
+              "type": "boolean"
+            },
+            "width": {
+              "description": "Contact coordinate domain, X in `0..width`.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "width",
+            "height",
+            "rotated"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Lens image-stabilizer command and status protocol.",
           "properties": {
             "commands": {

@@ -632,6 +632,41 @@
       ]
     },
     {
+      "id": "touch-panel-bus",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "serial",
+          "block_id": "i2c2",
+          "channel": 0,
+          "address": 36
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 102
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xs20-330"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xs20-330",
+            "address": 21068264,
+            "space": "code"
+          },
+          {
+            "firmware_id": "xs20-330",
+            "address": 21067268,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
       "id": "sd-card-detect",
       "kind": "sd-card",
       "signals": [
@@ -676,7 +711,8 @@
     "serial-command-16-read",
     "serial-command-8-read",
     "xt5-stabilizer-stage",
-    "xf18-55-lens"
+    "xf18-55-lens",
+    "xs20-touch-panel"
   ],
   "wiring": [
     {
@@ -688,6 +724,12 @@
       "source_id": "flash",
       "target_id": "xs20-serial-nor",
       "signal": "storage"
+    },
+    {
+      "source_id": "i2c2",
+      "target_id": "xs20-touch-panel",
+      "signal": "serial_data",
+      "address": 36
     }
   ]
 }

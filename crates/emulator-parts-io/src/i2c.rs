@@ -2,12 +2,18 @@
 //! protocol: after a write START, the first byte selects a register (through
 //! the part's `select`, which decodes command bits and can apply side effects);
 //! later written bytes and read bytes move through consecutive registers. A
-//! read START keeps the pointer. Each target keeps its own pointer.
+//! read START keeps the pointer. Each target keeps its own pointer. A part
+//! that is not a register file (`start`, `stop`) sees the transaction bounds
+//! and keeps its own position.
 //!
 //! An address without a declared target is not acknowledged. A register a part
 //! does not model refuses.
 use fujimod_emulator_devices::parts::i2c::Bus;
-use fujimod_emulator_devices::{Cx, capability::ProximityInput, checkpoint::Checkpoint};
+use fujimod_emulator_devices::{
+    Cx,
+    capability::{ProximityInput, TouchPanel},
+    checkpoint::Checkpoint,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -25,7 +31,21 @@ pub trait Registers: Send {
     fn proximity_input_mut(&mut self) -> Option<&mut (dyn ProximityInput + 'static)> {
         None
     }
+    fn touch_panel(&self) -> Option<&(dyn TouchPanel + 'static)> {
+        None
+    }
+    fn touch_panel_mut(&mut self) -> Option<&mut (dyn TouchPanel + 'static)> {
+        None
+    }
+    /// A START or repeated START addressed this part.
+    fn start(&mut self, _read: bool) {}
+    /// The transaction that addressed this part ended with a STOP.
+    fn stop(&mut self) {}
     fn update(&mut self, _cx: &mut Cx<'_>, _conversion: bool) {}
+    /// The next time `update` has work that no bus access or scheduled event brings.
+    fn next_deadline(&self, _now: u64) -> Option<u64> {
+        None
+    }
     fn write(&mut self, register: u8, value: u8) -> Result<(), String>;
     fn read(&mut self, register: u8) -> Result<u8, String>;
     fn checkpoint(&self) -> Result<Checkpoint, String> {
@@ -124,8 +144,11 @@ impl Bus for Targets {
             .targets
             .iter()
             .position(|t| u16::from(t.address) == address);
-        if let (Some(index), false) = (self.active, read) {
-            self.pointers[index].selected = false;
+        if let Some(index) = self.active {
+            if !read {
+                self.pointers[index].selected = false;
+            }
+            self.targets[index].registers.start(read);
         }
         self.active.is_some()
     }
@@ -164,7 +187,25 @@ impl Bus for Targets {
         Ok(value)
     }
     fn stop(&mut self) {
-        self.active = None;
+        if let Some(index) = self.active.take() {
+            self.targets[index].registers.stop();
+        }
+    }
+    fn next_deadline(&self, now: u64) -> Option<u64> {
+        self.targets
+            .iter()
+            .filter_map(|target| target.registers.next_deadline(now))
+            .min()
+    }
+    fn touch_panel(&self) -> Option<&(dyn TouchPanel + 'static)> {
+        self.targets
+            .iter()
+            .find_map(|target| target.registers.touch_panel())
+    }
+    fn touch_panel_mut(&mut self) -> Option<&mut (dyn TouchPanel + 'static)> {
+        self.targets
+            .iter_mut()
+            .find_map(|target| target.registers.touch_panel_mut())
     }
     fn checkpoint(&self) -> Result<Checkpoint, String> {
         let children = self

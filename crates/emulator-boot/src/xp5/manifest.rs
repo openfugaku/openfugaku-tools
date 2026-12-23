@@ -314,6 +314,32 @@ mod tests {
     }
 
     #[test]
+    fn xs20_touch_panel_is_wired_to_i2c2_with_its_body_interrupt() {
+        let state = BootState::for_firmware("xs20-330", None)
+            .unwrap()
+            .with_catalog_windows(
+                &fujimod_catalog_resolution::ResolvedConfiguration::bundled("xs20-330").unwrap(),
+            )
+            .unwrap();
+        let bus = state
+            .device
+            .iter()
+            .find(|device| device.base == 0xff92_6000)
+            .expect("X-S20 I2C port 2");
+        let [target] = bus.options["targets"].as_array().unwrap().as_slice() else {
+            panic!("one target");
+        };
+        assert_eq!(target["address"].as_integer(), Some(0x24));
+        let part = &target["part"];
+        assert_eq!(part["kind"].as_str(), Some("hid-touch-panel"));
+        assert_eq!(part["interrupt"].as_integer(), Some(102));
+        assert_eq!(part["width"].as_integer(), Some(960));
+        assert_eq!(part["height"].as_integer(), Some(640));
+        assert_eq!(part["rotated"].as_bool(), Some(true));
+        fujimod_emulator_xp5_board::board::i2c::build(bus.base, bus.size, &bus.options).unwrap();
+    }
+
+    #[test]
     fn xm5_boot_attaches_the_fuel_gauge_to_i2c1() {
         let state = BootState::for_firmware("xm5-130", None)
             .unwrap()
