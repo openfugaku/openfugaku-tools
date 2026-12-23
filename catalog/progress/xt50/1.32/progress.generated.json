@@ -2127,7 +2127,7 @@
     "film-simulations": {
       "result": "fail",
       "passed": 0,
-      "total": 15
+      "total": 14
     },
     "playback-picture": {
       "result": "pass",
