@@ -11,7 +11,6 @@ pub fn register(constructors: &mut Constructors) {
     constructors.add("output-channel", output_channel);
     constructors.add("still-processor", still_processor);
     constructors.add("scaler", scaler);
-    constructors.add("exr-resizer", exr_resizer);
     constructors.add("warp", warp);
     constructors.add("avc-codec", avc_codec);
     constructors.add("image-transfer", image_transfer);
@@ -101,21 +100,6 @@ fn scaler(_builder: Builder<'_>, model: Model) -> Result<Built, String> {
     };
     let options = decode(options)?;
     Ok(Built::Device(Box::new(crate::scaler::Scaler::new(
-        options,
-        route(irq)?,
-    )?)))
-}
-
-fn exr_resizer(builder: Builder<'_>, model: Model) -> Result<Built, String> {
-    let Builder { windows, .. } = builder;
-    let Model::ExrResizer { options, irq } = model else {
-        return Err("constructor called for another model kind".into());
-    };
-    let options: crate::exr_resizer::Options = decode(options)?;
-    if windows.len() != 1 || windows[0].base != options.base || windows[0].size != 0x1000 {
-        return Err("EXR resizer requires exactly its register page".into());
-    }
-    Ok(Built::Device(Box::new(crate::ExrResizer::new(
         options,
         route(irq)?,
     )?)))

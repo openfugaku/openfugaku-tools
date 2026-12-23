@@ -3162,6 +3162,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fujimod-emulator-image-exr"
+version = "0.1.0"
+dependencies = [
+ "fujimod-emulator-devices",
+ "fujimod-emulator-exr2-plan",
+ "fujimod-workspace-hack",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fujimod-emulator-image-formation"
 version = "0.1.0"
 dependencies = [
@@ -3321,6 +3332,7 @@ dependencies = [
  "fujimod-emulator-exr2-serial",
  "fujimod-emulator-exr2-storage",
  "fujimod-emulator-exr2-system",
+ "fujimod-emulator-image-exr",
  "fujimod-emulator-parts-wifi",
  "fujimod-workspace-hack",
 ]
