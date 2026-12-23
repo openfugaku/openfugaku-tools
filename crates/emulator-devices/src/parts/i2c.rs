@@ -52,6 +52,62 @@ pub trait Bus: Send + 'static {
     }
 }
 
+/// One target part behind a bus's register-pointer protocol: a pointer byte
+/// selects a register, then bytes move through consecutive registers.
+pub trait Registers: Send {
+    fn name(&self) -> &'static str;
+    /// The register a pointer byte selects, after any device command it encodes.
+    fn select(&mut self, byte: u8) -> u8 {
+        byte
+    }
+    fn proximity_input(&self) -> Option<&(dyn crate::capability::ProximityInput + 'static)> {
+        None
+    }
+    fn proximity_input_mut(
+        &mut self,
+    ) -> Option<&mut (dyn crate::capability::ProximityInput + 'static)> {
+        None
+    }
+    fn touch_panel(&self) -> Option<&(dyn crate::capability::TouchPanel + 'static)> {
+        None
+    }
+    fn touch_panel_mut(&mut self) -> Option<&mut (dyn crate::capability::TouchPanel + 'static)> {
+        None
+    }
+    /// A START or repeated START addressed this part.
+    fn start(&mut self, _read: bool) {}
+    /// The transaction that addressed this part ended: a STOP, or a repeated
+    /// START to another address.
+    fn stop(&mut self) {}
+    fn update(&mut self, _cx: &mut crate::Cx<'_>, _conversion: bool) {}
+    /// The next time `update` has work that no data byte, STOP or scheduled event brings.
+    fn next_deadline(&self, _now: u64) -> Option<u64> {
+        None
+    }
+    fn write(&mut self, register: u8, value: u8) -> Result<(), String>;
+    fn read(&mut self, register: u8) -> Result<u8, String>;
+    fn checkpoint(&self) -> Result<crate::checkpoint::Checkpoint, String> {
+        Err(format!(
+            "{} has no exact checkpoint implementation",
+            self.name()
+        ))
+    }
+    fn validate_checkpoint(&self, _: &crate::checkpoint::Checkpoint) -> Result<(), String> {
+        Err(format!(
+            "{} has no exact checkpoint implementation",
+            self.name()
+        ))
+    }
+    fn restore_checkpoint(&mut self, _: &crate::checkpoint::Checkpoint) -> Result<(), String> {
+        Err(format!(
+            "{} has no exact checkpoint implementation",
+            self.name()
+        ))
+    }
+    fn save(&self) -> Value;
+    fn restore(&mut self, state: &Value) -> Result<(), String>;
+}
+
 /// Change one declared register value supplied by an attached I2C part.
 ///
 /// Host input APIs use this to model external register changes; firmware still

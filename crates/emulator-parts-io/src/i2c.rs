@@ -8,7 +8,7 @@
 //!
 //! An address without a declared target is not acknowledged. A register a part
 //! does not model refuses.
-use fujimod_emulator_devices::parts::i2c::Bus;
+use fujimod_emulator_devices::parts::i2c::{Bus, Registers};
 use fujimod_emulator_devices::{
     Cx,
     capability::{ProximityInput, TouchPanel},
@@ -17,59 +17,6 @@ use fujimod_emulator_devices::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-
-/// A part's registers as the pointer protocol reaches them.
-pub trait Registers: Send {
-    fn name(&self) -> &'static str;
-    /// The register a pointer byte selects, after any device command it encodes.
-    fn select(&mut self, byte: u8) -> u8 {
-        byte
-    }
-    fn proximity_input(&self) -> Option<&(dyn ProximityInput + 'static)> {
-        None
-    }
-    fn proximity_input_mut(&mut self) -> Option<&mut (dyn ProximityInput + 'static)> {
-        None
-    }
-    fn touch_panel(&self) -> Option<&(dyn TouchPanel + 'static)> {
-        None
-    }
-    fn touch_panel_mut(&mut self) -> Option<&mut (dyn TouchPanel + 'static)> {
-        None
-    }
-    /// A START or repeated START addressed this part.
-    fn start(&mut self, _read: bool) {}
-    /// The transaction that addressed this part ended: a STOP, or a repeated
-    /// START to another address.
-    fn stop(&mut self) {}
-    fn update(&mut self, _cx: &mut Cx<'_>, _conversion: bool) {}
-    /// The next time `update` has work that no data byte, STOP or scheduled event brings.
-    fn next_deadline(&self, _now: u64) -> Option<u64> {
-        None
-    }
-    fn write(&mut self, register: u8, value: u8) -> Result<(), String>;
-    fn read(&mut self, register: u8) -> Result<u8, String>;
-    fn checkpoint(&self) -> Result<Checkpoint, String> {
-        Err(format!(
-            "{} has no exact checkpoint implementation",
-            self.name()
-        ))
-    }
-    fn validate_checkpoint(&self, _: &Checkpoint) -> Result<(), String> {
-        Err(format!(
-            "{} has no exact checkpoint implementation",
-            self.name()
-        ))
-    }
-    fn restore_checkpoint(&mut self, _: &Checkpoint) -> Result<(), String> {
-        Err(format!(
-            "{} has no exact checkpoint implementation",
-            self.name()
-        ))
-    }
-    fn save(&self) -> Value;
-    fn restore(&mut self, state: &Value) -> Result<(), String>;
-}
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -35,12 +35,14 @@
 //! declared model inputs, not measured on a part. The reset input is not
 //! modeled: the part is out of reset from the start, awake, and never produces
 //! a reset report.
-use crate::i2c::Registers;
 use fujimod_emulator_devices::{
     Cx,
     capability::TouchPanel,
     checkpoint::Checkpoint,
-    parts::touch_input::{ContactInput, Phase},
+    parts::{
+        i2c::Registers,
+        touch_input::{ContactInput, Phase},
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -1,11 +1,10 @@
 //! Checked board wiring for I2C controllers and their declared targets.
+use fujimod_emulator_devices::parts::i2c::Registers;
 use fujimod_emulator_ip::socionext::i2c::{Controller, Options};
-use fujimod_emulator_parts_io::i2c::{Registers, RetainedRegisters, Target, Targets};
+use fujimod_emulator_parts_controls::hid_touch_panel::{self, HidTouchPanel};
+use fujimod_emulator_parts_io::i2c::{RetainedRegisters, Target, Targets};
 use fujimod_emulator_parts_io::{
-    hid_touch_panel::{self, HidTouchPanel},
-    lsm6ds_i2c::Lsm6ds,
-    power_controller::FuelGauge,
-    tmd2772::Proximity,
+    lsm6ds_i2c::Lsm6ds, power_controller::FuelGauge, tmd2772::Proximity,
 };
 use serde::Deserialize;
 use std::collections::BTreeSet;

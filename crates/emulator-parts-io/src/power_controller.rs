@@ -415,7 +415,7 @@ impl FuelGauge {
     }
 }
 
-impl crate::i2c::Registers for FuelGauge {
+impl fujimod_emulator_devices::parts::i2c::Registers for FuelGauge {
     fn name(&self) -> &'static str {
         "fuel-gauge"
     }
