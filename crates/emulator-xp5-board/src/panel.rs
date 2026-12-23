@@ -46,6 +46,9 @@ pub struct Names {
     /// The eye sensor control and the control bus node and target address of its proximity
     /// sensor.
     pub eye_sensor: Option<((String, String), (String, u8))>,
+    /// The touch screen control and its panel: the control bus node that carries the touch
+    /// controller, and the panel's width and height.
+    pub touch_screen: Option<((String, String), (String, u16, u16))>,
     /// The mounted lens's aperture ring, when the catalog binds its positions.
     pub lens_aperture_ring: Option<LensRing>,
     pub rear_dial: Option<(String, String)>,
@@ -640,6 +643,29 @@ pub fn compile(
     }
     if let Some(dial) = &options.fn_dial {
         rotary(&names.fn_dial, nodes.fn_dial.as_ref(), dial.edges_per_step)?;
+    }
+    if let Some(((id, label), (node, width, height))) = &names.touch_screen {
+        catalog.push(ControlInput {
+            id: id.clone(),
+            label: label.clone(),
+            kind: "touch".into(),
+            supported: true,
+            unavailable: None,
+            positions: None,
+            initial: None,
+            power_on_position: None,
+            relative: None,
+            width: Some(*width),
+            height: Some(*height),
+            stages: None,
+        });
+        interfaces.push(Interface::Touch {
+            id: id.clone(),
+            node: node.clone(),
+            width: *width,
+            height: *height,
+            offsets: [0, 0],
+        });
     }
     Ok(Panel {
         wiring: Spec { controls, circuits },
@@ -1341,6 +1367,71 @@ mod tests {
             .filter(|id| !offered.contains(id.as_str()))
             .collect();
         assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    #[test]
+    fn xs20_touch_screen_is_a_touch_input_on_its_panel_bus() {
+        let resolved = ResolvedConfiguration::bundled("xs20-330").unwrap();
+        let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
+        let names = crate::ladder_controls::panel_names(&resolved).unwrap();
+        assert_eq!(
+            names.touch_screen,
+            Some((
+                ("touch_screen".into(), "Touch screen".into()),
+                ("0xff926000".into(), 960, 640)
+            ))
+        );
+        let mut adc = vec![4095u16; 15];
+        for dial in &options.dials {
+            adc[dial.channel as usize] = dial.positions[0].sample;
+        }
+        let nodes = Nodes {
+            adc: "adc".into(),
+            gpio: "gpio".into(),
+            power: ("spi".into(), 2),
+            rear_dial: None,
+            front_dial: None,
+            fn_dial: None,
+        };
+        let idle = Idle {
+            adc: &adc,
+            register: &|_| Ok(0),
+        };
+        let panel = compile(&options, &names, &nodes, &idle, 1_000_000_000).unwrap();
+        let input = panel
+            .confirmation
+            .catalog
+            .iter()
+            .find(|input| input.id == "touch_screen")
+            .unwrap();
+        assert_eq!(
+            (
+                input.kind.as_str(),
+                input.supported,
+                input.width,
+                input.height
+            ),
+            ("touch", true, Some(960), Some(640))
+        );
+        assert!(
+            panel
+                .confirmation
+                .interfaces
+                .iter()
+                .any(|interface| matches!(
+                    interface,
+                    Interface::Touch { id, node, width: 960, height: 640, offsets: [0, 0] }
+                        if id == "touch_screen" && node == "0xff926000"
+                ))
+        );
+        // A body that wires no touch controller offers no touch input.
+        let other = ResolvedConfiguration::bundled("xh2s-730").unwrap();
+        assert!(
+            crate::ladder_controls::panel_names(&other)
+                .unwrap()
+                .touch_screen
+                .is_none()
+        );
     }
 
     #[test]

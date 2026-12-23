@@ -1675,12 +1675,24 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         Some(names) => proximity_target(resolved)?.map(|target| (names, target)),
         None => None,
     };
+    let touch_screen = match controls.controls.iter().find(|(_, control)| {
+        matches!(
+            control.behavior,
+            Some(fujimod_catalog_controls::ControlBehavior::Touch)
+        )
+    }) {
+        Some((id, control)) => {
+            touch_panel_target(resolved)?.map(|target| ((id.clone(), control.name.clone()), target))
+        }
+        None => None,
+    };
     let lens_aperture_ring = lens_ring(&controls, &positions);
     Ok(crate::panel::Names {
         keys,
         positions,
         shutter,
         eye_sensor,
+        touch_screen,
         lens_aperture_ring,
         rear_dial: dial("rear_command_dial")?,
         front_dial: dial("front_command_dial")?,
@@ -1758,6 +1770,39 @@ fn proximity_target(resolved: &ResolvedConfiguration) -> Result<Option<(String, 
         .address
         .ok_or_else(|| format!("proximity sensor wire from {} has no address", bus.id))?;
     Ok(Some((format!("{:#x}", bus.base), address)))
+}
+
+/// The control bus (named by its block base) that carries the body's touch panel
+/// controller, and the panel's width and height, if one is wired.
+fn touch_panel_target(
+    resolved: &ResolvedConfiguration,
+) -> Result<Option<(String, u16, u16)>, String> {
+    use fujimod_catalog::{assembly::PeripheralPart, reference::PartModel};
+    let selection = &resolved.reference;
+    let mut targets = selection.body.wiring.iter().filter_map(|wire| {
+        selection.parts.iter().find_map(|part| match part.model {
+            PartModel::Peripheral {
+                interface: PeripheralPart::HidTouchPanel { width, height, .. },
+            } if part.id == wire.target_id => Some((wire, width, height)),
+            _ => None,
+        })
+    });
+    let Some((wire, width, height)) = targets.next() else {
+        return Ok(None);
+    };
+    if targets.next().is_some() {
+        return Err(format!(
+            "body {} wires more than one touch panel",
+            selection.body.id
+        ));
+    }
+    let bus = selection
+        .soc
+        .blocks
+        .iter()
+        .find(|block| block.id == wire.source_id)
+        .ok_or_else(|| format!("touch panel bus {} is not a block", wire.source_id))?;
+    Ok(Some((format!("{:#x}", bus.base), width, height)))
 }
 
 /// The run's sample on one channel of its single ADC block input.
