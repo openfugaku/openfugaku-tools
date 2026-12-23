@@ -7,7 +7,8 @@ from typing import TypedDict
 
 import pytest
 from commit import Failure, Repository
-from sync import replay, resolve_pinned_submodules
+from rebase_progress import Progress
+from sync import replay, resolved_pin
 
 
 def run(*arguments: str, cwd: Path, env: dict[str, str] | None = None) -> str:
@@ -145,6 +146,24 @@ def pin_repositories(tmp_path: Path, resolved: bool = False) -> PinRepositories:
     )
 
 
+def replayed(
+    shared: Path,
+    onto: str,
+    commits: list[str],
+    pin_maps: dict[str, dict[str, str]] | None = None,
+) -> tuple[str, int, int]:
+    """The head ``replay`` made, and how many commits it kept and dropped."""
+    progress = progress_onto(onto, commits[-1])
+    progress.pin_maps = pin_maps or {}
+    replay(Repository(shared), progress, commits)
+    kept = sum(map(bool, progress.done.values()))
+    return progress.head, kept, len(progress.done) - kept
+
+
+def progress_onto(onto: str, start: str) -> Progress:
+    return Progress("topic", "main", onto, fork="", start=start, head=onto)
+
+
 def test_replay_maps_a_moved_pin_to_the_rebased_submodule_commit(
     tmp_path: Path,
 ) -> None:
@@ -152,8 +171,8 @@ def test_replay_maps_a_moved_pin_to_the_rebased_submodule_commit(
     shared = repos["shared"]
     assert isinstance(shared, Path)
     before = head_of(shared)
-    head, kept, dropped = replay(
-        Repository(shared),
+    head, kept, dropped = replayed(
+        shared,
         repos["new_base"],
         [repos["pin_commit"], repos["work_commit"]],
     )
@@ -171,8 +190,8 @@ def test_replay_maps_a_pin_whose_twin_resolved_a_conflict(tmp_path: Path) -> Non
     repos = pin_repositories(tmp_path, resolved=True)
     shared = repos["shared"]
     assert isinstance(shared, Path)
-    head, kept, dropped = replay(
-        Repository(shared),
+    head, kept, dropped = replayed(
+        shared,
         repos["new_base"],
         [repos["pin_commit"], repos["work_commit"]],
     )
@@ -198,7 +217,7 @@ def test_replay_names_a_pin_with_no_rebased_commit(tmp_path: Path) -> None:
     )
     run("git", "commit", "-qm", "pin unknown", cwd=shared)
     with pytest.raises(Failure, match=f"{unknown}.*patch id"):
-        replay(Repository(shared), repos["new_base"], [head_of(shared)])
+        replayed(shared, repos["new_base"], [head_of(shared)])
 
 
 def test_replay_rewrites_a_clean_pin_move_to_the_rebased_commit(tmp_path: Path) -> None:
@@ -207,9 +226,7 @@ def test_replay_rewrites_a_clean_pin_move_to_the_rebased_commit(tmp_path: Path) 
     assert isinstance(shared, Path)
     # The new base still pins the original commit, so this pin commit applies
     # cleanly; its pin still moves to the rebased submodule commit.
-    head, kept, dropped = replay(
-        Repository(shared), repos["base_commit"], [repos["pin_commit"]]
-    )
+    head, kept, dropped = replayed(shared, repos["base_commit"], [repos["pin_commit"]])
     assert (kept, dropped) == (1, 0)
     assert run("git", "ls-tree", head, "lib", cwd=shared).split()[2] == repos["rebased"]
 
@@ -219,8 +236,8 @@ def test_replay_prefers_the_submodule_rebases_commit_map(tmp_path: Path) -> None
     shared = repos["shared"]
     assert isinstance(shared, Path)
     # The recorded map wins over the patch id, which would pick the rebased twin.
-    head, kept, dropped = replay(
-        Repository(shared),
+    head, kept, dropped = replayed(
+        shared,
         repos["base_commit"],
         [repos["pin_commit"]],
         pin_maps={"lib": {repos["pinned"]: repos["main"]}},
@@ -238,10 +255,12 @@ def test_replay_keeps_the_new_base_pin_when_a_commit_leaves_it_alone(
     # ``work`` changes only work.txt; its gitlink still names the pin its
     # parent set, while the new base pins the submodule's main commit.
     pin_commit, note = repos["pin_commit"], repos["work_commit"]
-    base_tree = run(
-        "git", "rev-parse", f"{repos['new_base']}^{{tree}}", cwd=shared
-    ).strip()
-    tree = resolve_pinned_submodules(
-        Repository(shared), repos["new_base"], note, pin_commit, [base_tree, "lib"], {}
+    pinned = resolved_pin(
+        Repository(shared),
+        progress_onto(repos["new_base"], note),
+        note,
+        pin_commit,
+        "lib",
+        {},
     )
-    assert run("git", "ls-tree", tree, "lib", cwd=shared).split()[2] == repos["main"]
+    assert pinned == repos["main"]

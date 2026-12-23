@@ -82,6 +82,28 @@ fn the_camera_description_configures_the_mt5931_access_point() {
 }
 
 #[test]
+fn the_camera_description_configures_the_mt5931_phone() {
+    let Some(library) = library() else {
+        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+        return;
+    };
+    let phone = json!({
+        "address": [2, 0, 0, 0, 0, 2],
+        "bridge": [{"host_port": 15740, "camera_port": 55740}]
+    });
+    let camera: CameraDescription = serde_json::from_value(json!({
+        "body": "x70",
+        "firmware": "x70-110",
+        "phone": phone
+    }))
+    .expect("camera description");
+    let request = description::request(&camera, Path::new(".")).expect("phone request");
+    let opened = open_unbooted(&library, request).expect("open with a modeled phone");
+    let sdio = device_node(&opened, "sdio");
+    assert_eq!(sdio["model"]["module"]["mt5931"]["phone"], phone);
+}
+
+#[test]
 fn an_absent_sd_card_boots_stock_and_is_reported_absent() {
     let Some(library) = library() else {
         eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");

@@ -4,6 +4,7 @@ import type { Firmware } from '../../catalog';
 import { storeName, validateOtaRelease, type SdBootV2Release } from '../../ota/release';
 import {
   sdBootV2Files,
+  sdBootV2For,
   sdBootV2Plan,
   conflicting,
   offered,
@@ -37,6 +38,13 @@ const file = (path: string, sha: string, processor?: string): SdCardFile => ({
   bytes: 3,
   ...(processor ? { processor } : {}),
 });
+const firmwareFile = (path: string, sha: string, firmware: string): SdCardFile => ({
+  path,
+  asset: storeName(sha),
+  sha256: sha,
+  bytes: 3,
+  firmware,
+});
 
 test('the checklist lists cameras whose processor has complete SD boot files, most mods first', () => {
   const catalog = [
@@ -64,6 +72,103 @@ test('the checklist lists cameras whose processor has complete SD boot files, mo
   const partial = card.slice(0, 2);
   expect(releaseCameras([release('x70-110', 3, digest('a'))], catalog, partial)).toEqual([]);
   expect(releaseCameras([release('x70-110', 3, digest('a'))], catalog, [])).toEqual([]);
+});
+
+test('X-Processor Pro cameras need shared processor boot files and firmware-scoped FFSYS.BIN', () => {
+  const catalog = [{ sha256: digest('a'), processor: 'X-Processor Pro' }] as Firmware[];
+  const releaseCard = [
+    file('FFBOOT.BIN', digest('1'), 'X-Processor Pro'),
+    file('FFAUTO.BIN', digest('3'), 'X-Processor Pro'),
+    firmwareFile('FFSYS.BIN', digest('2'), 'xt20-211'),
+  ];
+  const releases = [release('xt20-211', 4, digest('a'))];
+  expect(releaseCameras(releases, catalog, releaseCard).map((entry) => entry.id)).toEqual([
+    'XT20-211',
+  ]);
+  for (const name of ['FFBOOT.BIN', 'FFSYS.BIN', 'FFAUTO.BIN'])
+    expect(
+      releaseCameras(
+        releases,
+        catalog,
+        releaseCard.filter((entry) => entry.path !== name),
+      ),
+    ).toEqual([]);
+  // Firmware-scoped FFBOOT.BIN/FFAUTO.BIN and processor-scoped FFSYS.BIN do not satisfy XPP lookup.
+  expect(
+    releaseCameras(releases, catalog, [
+      firmwareFile('FFBOOT.BIN', digest('1'), 'xt20-211'),
+      firmwareFile('FFAUTO.BIN', digest('3'), 'xt20-211'),
+      firmwareFile('FFSYS.BIN', digest('2'), 'xt20-211'),
+    ]),
+  ).toEqual([]);
+  expect(
+    releaseCameras(releases, catalog, [
+      file('FFBOOT.BIN', digest('1'), 'X-Processor Pro'),
+      file('FFAUTO.BIN', digest('3'), 'X-Processor Pro'),
+      file('FFSYS.BIN', digest('2'), 'X-Processor Pro'),
+    ]),
+  ).toEqual([]);
+});
+
+test('an X-Processor Pro plan writes its boot files, manifests, store files and optional LUTs', () => {
+  const card = [
+    file('FFBOOT.BIN', digest('1'), 'X-Processor Pro'),
+    file('FFAUTO.BIN', digest('3'), 'X-Processor Pro'),
+    firmwareFile('FFSYS.BIN', digest('2'), 'xt20-211'),
+    file('FUJIMOD/LUTS/FUJI.CUB', digest('4')),
+    file('FUJIMOD/RECIPES/A.JSN', digest('5')),
+  ];
+  const releases = new Map<string, SdBootV2Release>([
+    [
+      'XT20-211',
+      {
+        firmware: 'XT20-211',
+        version: '1',
+        fs: { '/firmware.patch': { sha256: digest('6'), size: 7 } },
+      },
+    ],
+  ]);
+  const cameraWithLut = {
+    ...camera('XT20-211', 'X-Processor Pro'),
+    mods: ['recipes', 'lut-live-preview'],
+  };
+  const plan = sdBootV2Plan({
+    cameras: [cameraWithLut],
+    card,
+    releases,
+    processorTags: {},
+    excluded: new Set(),
+  });
+  expect(plan.problems).toEqual([]);
+  expect(plan.files.map((entry) => entry.path).sort()).toEqual([
+    'FFAUTO.BIN',
+    'FFBOOT.BIN',
+    'FFSYS.BIN',
+    'FUJIMOD/LUTS/FUJI.CUB',
+    'FUJIMOD/RECIPES/A.JSN',
+    `FUJIMOD/SYSTEM/STORE/${storeName(digest('6'))}`,
+    'FUJIMOD/SYSTEM/XT20-211/A.JSN',
+    'FUJIMOD/SYSTEM/XT20-211/STATE.JSN',
+  ]);
+  const withoutLut = sdBootV2Plan({
+    cameras: [{ ...cameraWithLut, mods: ['recipes'] }],
+    card,
+    releases,
+    processorTags: {},
+    excluded: new Set(),
+  });
+  expect(withoutLut.files.map((entry) => entry.path)).not.toContain('FUJIMOD/LUTS/FUJI.CUB');
+});
+
+test('the install steps name each processor’s automatic boot file and the files to delete', () => {
+  expect(sdBootV2For('EXR Processor II')).toMatchObject({
+    automatic: 'FM_EXR2.BIN',
+    remove: ['FFBOOT.BIN', 'FM_EXR2.BIN'],
+  });
+  expect(sdBootV2For('X-Processor Pro')).toMatchObject({
+    automatic: 'FFAUTO.BIN',
+    remove: ['FFBOOT.BIN', 'FFAUTO.BIN', 'FFSYS.BIN'],
+  });
 });
 
 test('store names and release manifests follow the camera update layer', () => {
@@ -117,6 +222,7 @@ test('the plan writes boot files, chosen card files, both manifests and one copy
     cameras: [camera('X70-110'), camera('XE2-411')],
     card,
     releases,
+    processorTags: {},
     excluded: new Set(['FUJIMOD/RECIPES/B.JSN']),
   });
   expect(plan.problems).toEqual([]);
@@ -168,6 +274,7 @@ test('store files carry the release tag of the camera whose manifest names them'
       ],
     ]),
     firmwareTags: { 'x70-110': 'v1', 'xe2-411': 'v2' },
+    processorTags: {},
     excluded: new Set(),
   });
   expect(plan.problems).toEqual([]);
@@ -182,6 +289,7 @@ test('missing boot files or release manifests stop the download', () => {
     cameras: [camera('X70-110')],
     card: [file('FFBOOT.BIN', digest('1'), 'EXR Processor II')],
     releases: new Map(),
+    processorTags: {},
     excluded: new Set(),
   });
   expect(plan.problems).toEqual([
@@ -189,7 +297,13 @@ test('missing boot files or release manifests stop the download', () => {
     'The X70-110 release files are unavailable.',
   ]);
   expect(
-    sdBootV2Plan({ cameras: [], card: [], releases: new Map(), excluded: new Set() }).problems,
+    sdBootV2Plan({
+      cameras: [],
+      card: [],
+      releases: new Map(),
+      processorTags: {},
+      excluded: new Set(),
+    }).problems,
   ).toHaveLength(1);
   expect(sdBootV2Files([], 'Other').missing).toEqual([]);
 });
@@ -197,26 +311,54 @@ test('missing boot files or release manifests stop the download', () => {
 test('cameras whose root files differ from the chosen cameras’ cannot join the card', () => {
   const card = [
     file('FFBOOT.BIN', digest('1'), 'EXR Processor II'),
-    file('FFBOOT.BIN', digest('2'), 'X-Processor Pro'),
-    file('FM_XPP.BIN', digest('3'), 'X-Processor Pro'),
+    file('FFSYS.BIN', digest('2'), 'EXR Processor II'),
+    file('FM_EXR2.BIN', digest('3'), 'EXR Processor II'),
+    file('FFBOOT.BIN', digest('4'), 'X-Processor Pro'),
+    file('FFAUTO.BIN', digest('6'), 'X-Processor Pro'),
+    firmwareFile('FFSYS.BIN', digest('5'), 'xt20-211'),
+    firmwareFile('FFSYS.BIN', digest('8'), 'xh1-215'),
   ];
-  const all = [camera('X70-110'), camera('XE2-411'), camera('XT20-211', 'X-Processor Pro')];
-  expect([...conflicting(all, [all[0]], card)]).toEqual(['XT20-211']);
+  const x70 = camera('X70-110');
+  const xe2 = camera('XE2-411');
+  const xt20 = camera('XT20-211', 'X-Processor Pro');
+  const xh1 = camera('XH1-215', 'X-Processor Pro');
+  const all = [x70, xe2, xt20, xh1];
+  expect([...conflicting(all, [x70], card)]).toEqual(['XT20-211', 'XH1-215']);
+  expect([...conflicting(all, [x70, xe2], card)]).toEqual(['XT20-211', 'XH1-215']);
+  expect(conflicting([x70, xe2], [x70, xe2], card).size).toBe(0);
+  expect(conflicting(all, [xt20], card)).toEqual(new Set(['X70-110', 'XE2-411', 'XH1-215']));
+  expect(conflicting([xt20, xh1], [xh1], card)).toEqual(new Set(['XT20-211']));
   expect([...conflicting(all, [], card)]).toEqual([]);
+  // Two X-Processor Pro bodies cannot share a card even with identical FFSYS.BIN or an empty card.
+  expect(conflicting([xt20, xh1], [xt20], [])).toEqual(new Set(['XH1-215']));
+  const plan = sdBootV2Plan({
+    cameras: [xt20, xh1],
+    card,
+    releases: new Map([
+      ['XT20-211', { firmware: 'XT20-211', version: '1', fs: {} }],
+      ['XH1-215', { firmware: 'XH1-215', version: '1', fs: {} }],
+    ]),
+    processorTags: {},
+    excluded: new Set(),
+  });
+  expect(plan.problems).toContain('Choose one X-Processor Pro camera per SD card.');
 });
 
 test('recipe and film files are offered only to cameras whose release has the mod that reads them', () => {
   const recipe = file('FUJIMOD/RECIPES/A.JSN', digest('a'));
   const film = file('FUJIMOD/FILMS/A.FLM', digest('b'));
+  const lut = file('FUJIMOD/LUTS/FUJI.CUB', digest('d'));
   const other = file('FUJIMOD/NOTES.TXT', digest('c'));
   const plain = { ...camera('X70-110'), mods: ['fujimod'] };
-  expect([recipe, film, other].map((entry) => offered(entry, [plain]))).toEqual([
+  expect([recipe, film, lut, other].map((entry) => offered(entry, [plain]))).toEqual([
+    false,
     false,
     false,
     true,
   ]);
   expect(offered(recipe, [plain, camera('XE2-411')])).toBe(true);
   expect(offered(film, [{ ...plain, mods: ['card-films'] }])).toBe(true);
+  expect(offered(lut, [{ ...plain, mods: ['lut-live-preview'] }])).toBe(true);
 });
 
 test('a firmware’s own SD card files never join other cameras’ cards', () => {
@@ -231,6 +373,7 @@ test('a firmware’s own SD card files never join other cameras’ cards', () =>
     cameras: [camera('X70-110')],
     card,
     releases: new Map([['X70-110', { firmware: 'X70-110', version: '1', fs: {} }]]),
+    processorTags: {},
     excluded: new Set(),
   });
   expect(plan.problems).toEqual([]);
@@ -274,7 +417,13 @@ test('a model folder binds the manifest to one firmware version', () => {
   const cameras = [camera('X100VI-131'), camera('X100VI-132')];
   const releases = new Map(cameras.map(({ id }) => [id, { firmware: id, version: '1', fs: {} }]));
   expect(conflicting(cameras, [cameras[0]], [])).toEqual(new Set(['X100VI-132']));
-  const { files, problems } = sdBootV2Plan({ cameras, card: [], releases, excluded: new Set() });
+  const { files, problems } = sdBootV2Plan({
+    cameras,
+    card: [],
+    releases,
+    processorTags: {},
+    excluded: new Set(),
+  });
   expect(problems).toContain('Choose one firmware version for X100VI-132.');
   const manifests = files.filter((file) => file.path === 'FUJIMOD/SYSTEM/X100VI/A.JSN');
   expect(manifests).toHaveLength(1);

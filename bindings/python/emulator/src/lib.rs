@@ -64,6 +64,21 @@ fn compile_controls(
     .map_err(|e| error(e.to_string()))
 }
 
+/// Build an XP4 board definition's `byte_i2c` controllers from a processor record and a body's
+/// board (its `block_overrides` and `byte_i2c_inputs`), as the XP4 catalog builds them: a JSON
+/// list, empty when the board declares no byte I2C inputs.
+#[cfg(not(target_os = "emscripten"))]
+#[pyfunction]
+fn xp4_byte_i2c_definition(soc: &str, board: &str) -> PyResult<String> {
+    let soc: serde_json::Value = serde_json::from_str(soc)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    let board: serde_json::Value = serde_json::from_str(board)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    let controllers =
+        fujimod_emulator_xp4_board::catalog::byte_i2c_definition(&soc, &board).map_err(error)?;
+    serde_json::to_string(&controllers).map_err(|e| error(e.to_string()))
+}
+
 /// Load explicitly located, identity-checked inputs before constructing a board.
 #[pyfunction]
 fn load_input_assets<'py>(
@@ -105,11 +120,11 @@ fn load_input_assets<'py>(
     gil_used = true
 )]
 mod binding {
-    #[cfg(not(target_os = "emscripten"))]
-    #[pymodule_export]
-    use super::compile_controls;
     #[pymodule_export]
     use super::{arm64_register, load_input_assets, prepare_configuration};
+    #[cfg(not(target_os = "emscripten"))]
+    #[pymodule_export]
+    use super::{compile_controls, xp4_byte_i2c_definition};
     #[pymodule_export]
     use fujimod_python_base::NativeError;
 

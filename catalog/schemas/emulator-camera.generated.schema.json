@@ -486,6 +486,14 @@
       },
       "type": "array"
     },
+    "phone": {
+      "additionalProperties": true,
+      "description": "A virtual phone that joins the network an MT5931 camera serves, using\nthe options validated by the Wi-Fi model.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "picture": {
       "description": "The picture the camera sees: `bars` for colour bars, `video:…` or\n`fifo:…` for a live source, `none` for the flat stand-in, and otherwise\nthe host path of an uncompressed 24- or 32-bit BMP, relative to the\ndescription. Omitted, the flat stand-in. An unreadable BMP refuses the\nopen. It can be changed while the camera runs.",
       "type": [

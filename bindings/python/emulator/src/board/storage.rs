@@ -86,6 +86,21 @@ impl CardMedium {
             .map_err(error)?;
         Ok(PyBytes::new(py, &bytes))
     }
+    /// `length` bytes of a file from byte `offset`; the file may be larger
+    /// than `read` allows.
+    fn read_range<'py>(
+        &self,
+        py: Python<'py>,
+        path: &str,
+        offset: u64,
+        length: usize,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let bytes = fat::Reader::new(&self.0)
+            .map_err(error)?
+            .read_range(path, offset, length)
+            .map_err(error)?;
+        Ok(PyBytes::new(py, &bytes))
+    }
 }
 #[pymethods]
 impl NandMedium {

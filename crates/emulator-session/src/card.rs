@@ -108,6 +108,27 @@ impl Session {
         fujimod_perf::add_bytes(fujimod_perf::ByteCounter::CardFileRead, bytes.len() as u64);
         Ok(bytes)
     }
+    /// `length` bytes of a card file from byte `offset`; the file itself may
+    /// be larger than a whole-file read allows.
+    pub fn card_read_range(
+        &self,
+        name: &str,
+        path: &str,
+        revision: Option<u64>,
+        offset: u64,
+        length: usize,
+    ) -> Result<Vec<u8>, String> {
+        if !(1..=fat::MAX_BYTES).contains(&length) {
+            return Err("card reads require a bound of 1..96 MiB".into());
+        }
+        let bytes = self
+            .board
+            .inspect_capability::<dyn CardSlot, _>(self.node(name)?, |host| {
+                fat::Reader::new(host.readable_card(revision)?)?.read_range(path, offset, length)
+            })?;
+        fujimod_perf::add_bytes(fujimod_perf::ByteCounter::CardFileRead, bytes.len() as u64);
+        Ok(bytes)
+    }
     fn admit_card_contacts(
         &self,
         name: &str,

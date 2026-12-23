@@ -125,7 +125,9 @@ fn xt3_boot_wires_the_fuel_gauge_and_touch_chip_to_declared_byte_i2c_controllers
     let inputs = resting("xt3");
     let wired = inputs.byte_i2c_inputs.expect("declared byte I2C buses");
     assert_eq!(wired.keys().collect::<Vec<_>>(), ["1", "2"]);
-    let gauge = wired["1"].register_chip.as_ref().expect("battery gauge");
+    let [gauge] = wired["1"].register_chips.as_deref().expect("battery gauge") else {
+        panic!("bus 1 holds the battery gauge alone");
+    };
     assert_eq!(gauge.address, 0x36);
     assert!(gauge.registers.contains(&(4, 0x60)));
     assert_eq!(wired["2"].touch_chip.as_ref().unwrap().address, 0x55);

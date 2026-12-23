@@ -9,6 +9,7 @@
       "fujimod-emulator-storage"
     ],
     "model": [
+      "fujimod-emulator-esp32c5",
       "fujimod-emulator-exr2-audio",
       "fujimod-emulator-exr2-boot-serial",
       "fujimod-emulator-exr2-codecs",

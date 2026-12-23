@@ -51,6 +51,8 @@ class emulator:
         ticks_per_second: SupportsIndex = 12_000_000,
     ) -> str: ...
     @staticmethod
+    def xp4_byte_i2c_definition(soc: str, board: str) -> str: ...
+    @staticmethod
     def xpp_definition(
         configuration_id: str,
         registers: str,
@@ -182,6 +184,14 @@ class emulator:
             present: bool,
             protected: bool,
         ) -> None: ...
+        def byte_i2c_register_input(
+            self,
+            /,
+            name: str,
+            address: SupportsIndex,
+            register: SupportsIndex,
+            value: SupportsIndex,
+        ) -> None: ...
         def card_medium(self, /, name: str) -> emulator.CardMedium: ...
         def card_read(
             self,
@@ -190,6 +200,15 @@ class emulator:
             path: str,
             revision: SupportsIndex | None = None,
             max_bytes: SupportsIndex = 67108864,
+        ) -> bytes: ...
+        def card_read_range(
+            self,
+            /,
+            name: str,
+            path: str,
+            offset: SupportsIndex,
+            length: SupportsIndex,
+            revision: SupportsIndex | None = None,
         ) -> bytes: ...
         def card_retain(
             self,
@@ -501,6 +520,9 @@ class emulator:
         ) -> emulator.CardMedium: ...
         def geometry(self, /) -> str: ...
         def read(self, /, path: str, max_bytes: SupportsIndex = 67108864) -> bytes: ...
+        def read_range(
+            self, /, path: str, offset: SupportsIndex, length: SupportsIndex
+        ) -> bytes: ...
         @staticmethod
         def restored(bytes: bytes) -> emulator.CardMedium: ...
         @property

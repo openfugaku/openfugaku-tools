@@ -54,7 +54,9 @@ or the current directory for inline or standard-input JSON.\n\n\
 --picture SPEC, --picture-ev STOPS and --picture-focus N|N% replace the description's picture,\n\
 picture_ev and picture_focus.\n\
 Run flags: --seconds N (guest time), --wall-seconds N (host time), --instruction-limit COUNT,\n\
---status-every N (guest time), --output DIR, --screenshot PNG, --trace FILE [--trace-limit N],\n\
+--status-every N (guest time), --output DIR, --screenshot PNG,\n\
+--trace FILE [--trace-limit N] [--trace-skip N] [--symbols FILE]\n\
+  (skip the first N instruction entries; name exact addresses from a symbols JSON file),\n\
 --load-snapshot FILE, --save-snapshot FILE, --save-nor FILE (XP4), --save-card FILE, --quantum N,\n\
 --mod MANIFEST...,\n\
 --patch FILE, --stub NAME@ADDR=VALUE..., --discovery, --cpu-backend unicorn|dynarmic,\n\
@@ -137,6 +139,8 @@ impl Source {
 struct TraceFlags {
     path: String,
     limit: Option<usize>,
+    skip: Option<u64>,
+    symbols: Option<String>,
 }
 
 /// The host-local flags of one run: its limits, outputs and debugging aids.
@@ -189,7 +193,7 @@ enum Command {
 }
 
 /// Flags that take a value; `--gui` and `--discovery` are switches.
-const VALUED: [&str; 28] = [
+const VALUED: [&str; 30] = [
     "--camera",
     "--actions",
     "--picture",
@@ -203,6 +207,8 @@ const VALUED: [&str; 28] = [
     "--screenshot",
     "--trace",
     "--trace-limit",
+    "--trace-skip",
+    "--symbols",
     "--load-snapshot",
     "--save-snapshot",
     "--save-nor",
@@ -344,10 +350,19 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
         "--trace-limit",
         number("--trace-limit", take("--trace-limit"))?,
     )?;
-    run.trace = match (take("--trace"), trace_limit) {
-        (Some(path), limit) => Some(TraceFlags { path, limit }),
-        (None, Some(_)) => return Err("--trace-limit requires --trace".into()),
-        (None, None) => None,
+    let trace_skip = number("--trace-skip", take("--trace-skip"))?;
+    let symbols = take("--symbols");
+    run.trace = match (take("--trace"), trace_limit, trace_skip, symbols) {
+        (Some(path), limit, skip, symbols) => Some(TraceFlags {
+            path,
+            limit,
+            skip,
+            symbols,
+        }),
+        (None, Some(_), _, _) => return Err("--trace-limit requires --trace".into()),
+        (None, _, Some(_), _) => return Err("--trace-skip requires --trace".into()),
+        (None, _, _, Some(_)) => return Err("--symbols requires --trace".into()),
+        (None, None, None, None) => None,
     };
     run.output = take("--output");
     run.screenshot = take("--screenshot");
@@ -655,11 +670,19 @@ impl Boot {
             .transpose()
     }
 
-    fn pc_trace(&self) -> Option<boot::TraceOutput> {
-        self.run.trace.as_ref().map(|trace| boot::TraceOutput {
-            path: PathBuf::from(&trace.path),
-            limit: trace.limit.unwrap_or(200_000),
-        })
+    fn pc_trace(&self) -> Result<Option<boot::TraceOutput>, String> {
+        self.run
+            .trace
+            .as_ref()
+            .map(|trace| {
+                boot::TraceOutput::new(
+                    PathBuf::from(&trace.path),
+                    trace.limit.unwrap_or(200_000),
+                    trace.skip.unwrap_or(0),
+                    self.path(&trace.symbols).as_deref(),
+                )
+            })
+            .transpose()
     }
 
     fn execution_policy(&self, exact_default: bool) -> ExecutionPolicy {
@@ -1003,7 +1026,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
     };
     let screenshot = boot_options.path(&run.screenshot);
     let limit = run.instruction_limit.unwrap_or(2_000_000_000);
-    let pc_trace = boot_options.pc_trace();
+    let pc_trace = boot_options.pc_trace()?;
     let cpu_backend = resolved.configuration.cpu_backend();
     let execution_policy =
         boot_options.execution_policy(pc_trace.is_some() || cpu_backend == RunCpuBackend::Dynarmic);
@@ -1154,7 +1177,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
     if boot_options.camera.nand_image.is_some() {
         return Err("camera.nand_image does not apply to XP5 runs".into());
     }
-    let pc_trace = boot_options.pc_trace();
+    let pc_trace = boot_options.pc_trace()?;
     let execution_policy = boot_options.execution_policy(pc_trace.is_some());
     let gpio = (!boot_options.actions.gpio.is_empty()).then(|| {
         boot_options
@@ -1321,7 +1344,7 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     } else {
         boot::host::parse_power_inputs(&options.actions.power.join(","))?
     });
-    let trace_output = options.pc_trace();
+    let trace_output = options.pc_trace()?;
     let cpu_backend = resolved.configuration.cpu_backend();
     let policy =
         options.execution_policy(trace_output.is_some() || cpu_backend == RunCpuBackend::Dynarmic);
@@ -1583,6 +1606,7 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
             .access_point
             .clone()
             .map(serde_json::Value::Object),
+        phone: options.camera.phone.clone().map(serde_json::Value::Object),
         lens: None,
     };
     let selection = options.resolved.reference.clone();
@@ -1849,6 +1873,8 @@ mod tests {
                 "trace.bin",
                 "--trace-limit",
                 "10",
+                "--symbols",
+                "symbols.json",
                 "--mod",
                 "a",
                 "--mod",
@@ -1870,13 +1896,18 @@ mod tests {
             boot.run.trace,
             Some(TraceFlags {
                 path: "trace.bin".into(),
-                limit: Some(10)
+                limit: Some(10),
+                skip: None,
+                symbols: Some("symbols.json".into()),
             })
         );
         assert_eq!(boot.run.mods, ["a", "b"]);
         assert!(boot.run.discovery);
         assert!(parse_command(args(&["boot", "--camera", "a", "--seconds", "-1"])).is_err());
         assert!(parse_command(args(&["boot", "--camera", "a", "--trace-limit", "3"])).is_err());
+        assert!(parse_command(args(&["boot", "--camera", "a", "--trace-skip", "3"])).is_err());
+        assert!(parse_command(args(&["boot", "--camera", "a", "--symbols", "s.json"])).is_err());
+        assert!(parse_command(args(&["open", "--camera", "a", "--symbols", "s.json"])).is_err());
         assert!(
             parse_command(args(&[
                 "boot", "--camera", "a", "--output", "x", "--output", "y"

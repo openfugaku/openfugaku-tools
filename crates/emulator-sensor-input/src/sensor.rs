@@ -75,6 +75,10 @@ pub struct SensorState {
     /// while no frame is being delivered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_clock: Option<FrameClock>,
+    /// The firmware holds the sensor's read-out (see [`Sensor::set_readout_held`]): frames
+    /// go on, but they end with no end-of-frame timing line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub readout_held: bool,
 }
 /// A receiver frame start and the frame's length, noted by the receiver as it delivers the
 /// frame ([`Sensor::note_frame_start`]).
@@ -109,6 +113,7 @@ impl Default for SensorState {
             generator: None,
             generator_running: false,
             frame_clock: None,
+            readout_held: false,
         }
     }
 }
@@ -435,6 +440,27 @@ impl Sensor {
     pub fn generator_running(&self) -> bool {
         self.0.lock().unwrap().generator_running
     }
+    /// The firmware holds or releases the sensor's read-out through a pad the body declares
+    /// (the XP4 board's `imaging_readout_hold`). While held, frames still start, with their
+    /// frame-start timing line and pulse, but they end with no end-of-frame timing line
+    /// (timing route 1, pending bits 2 and 3).
+    ///
+    /// X-T3 5.11: in a slow live view, such as power save, the AE task reads the sensor out
+    /// once every few frames. 0x020a1c24, a frame-start callback (GIC 101), counts frames
+    /// from 1 up to the period it keeps in 0x2e6c7cd. The end-of-frame callback (GIC 100,
+    /// list 0x011a2374, callback 0x0209c94c) restarts the count at 0 through 0x02097f9c, and
+    /// 0x0209d53c then holds pad 4.5 (logical pad 8, 0x020cf9f0) high as a GPIO output and
+    /// counts 1. One frame before the period ends, 0x020a1c24 masks the end-of-frame
+    /// callbacks (0x011a2c28) and releases the pad to its function (0x020cfa24). The count can
+    /// reach the period only if no end-of-frame line comes while the pad holds the sensor.
+    /// The pad's role is INFERRED from that cycle, not measured.
+    pub fn set_readout_held(&self, held: bool) {
+        self.0.lock().unwrap().readout_held = held;
+    }
+    /// The firmware holds the sensor's read-out (see [`Sensor::set_readout_held`]).
+    pub fn readout_held(&self) -> bool {
+        self.0.lock().unwrap().readout_held
+    }
     /// Let the frame length follow the sensor's registers in one decoded readout (see
     /// [`FrameTiming`]). Set it before the sensor is cloned into its devices.
     pub fn with_frame_timing(mut self, timing: FrameTiming) -> Self {
@@ -683,6 +709,11 @@ impl Sensor {
     pub fn timing(&self, cx: &mut Cx<'_>, start: bool) {
         let Some(routes) = self.1 else { return };
         let mut s = self.0.lock().unwrap();
+        // A held read-out ends its frame with no end-of-frame timing (see
+        // `Sensor::set_readout_held`).
+        if !start && s.readout_held {
+            return;
+        }
         // Global sensor timing remains active even without a RAW DMA buffer.
         // 1604184(event1) ->IRQ166 ->1603d98 ->imgdc32c6bd8/15ae.
         let pending = s.image.get(&0x144).copied().unwrap_or(0) | if start { 3 } else { 12 };
@@ -2378,6 +2409,60 @@ mod tests {
         }
         assert_eq!(command.save(), saved);
         assert!(host.ram.is_empty());
+    }
+    #[test]
+    fn a_held_readout_ends_its_frames_with_no_end_of_frame_timing() {
+        // X-T3 5.11 routes: frame start timing on GIC 102, end of frame on GIC 100, the
+        // frame start pulse on GIC 101.
+        let sensor = Sensor::new(
+            Some(ImageRoutes {
+                dma: None,
+                timing: [102, 100],
+                line_stride: false,
+                frame_start_pulse: Some(101),
+            }),
+            gates((0x51, 8)),
+        );
+        let mut command = Command::new(0xfff6c000, sensor.clone(), 17).unwrap();
+        let mut host = RecordingHost::default();
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xfff6c140, 4, 15);
+        let level = |host: &RecordingHost, line| {
+            host.irqs
+                .iter()
+                .rev()
+                .find(|(i, _)| *i == line)
+                .is_some_and(|&(_, high)| high)
+        };
+        sensor.set_readout_held(true);
+        assert!(sensor.readout_held());
+        // The frame still starts: its timing line and its pulse.
+        sensor.timing(&mut Cx::new(&mut host, 0, 0, 0), true);
+        assert!(level(&host, 102));
+        assert!(host.irqs.contains(&(101, true)));
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xfff6c144, 4, 3);
+        // It ends with no end-of-frame timing.
+        let before = host.irqs.len();
+        sensor.timing(&mut Cx::new(&mut host, 0, 0, 0), false);
+        assert!(!host.irqs[before..].iter().any(|&(i, _)| i == 100));
+        assert!(!level(&host, 100));
+        assert_eq!(
+            command.read(&mut Cx::new(&mut host, 0, 0, 0), 0xfff6c144, 4),
+            0
+        );
+        // Released, frames end with it again.
+        sensor.set_readout_held(false);
+        sensor.timing(&mut Cx::new(&mut host, 0, 0, 0), false);
+        assert!(level(&host, 100));
+        assert_eq!(
+            command.read(&mut Cx::new(&mut host, 0, 0, 0), 0xfff6c144, 4),
+            12
+        );
+        // The hold is sensor state: it is saved and restored with it.
+        sensor.set_readout_held(true);
+        let state = serde_json::to_value(&*sensor.0.lock().unwrap()).unwrap();
+        assert_eq!(state["readout_held"], true);
+        let restored: SensorState = serde_json::from_value(state).unwrap();
+        assert!(restored.readout_held);
     }
     #[test]
     fn frame_start_pulse_is_an_edge_at_every_frame_start_without_enable_or_status() {

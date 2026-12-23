@@ -1076,3 +1076,28 @@ fn connected_clock_removes_power_at_the_guest_hold_deadline() {
     assert_eq!(power.lock().unwrap().supply(), Supply::Off);
     assert!(board.now() >= clock::POWER_HOLD_RELEASE_LIMIT_TICKS);
 }
+
+#[test]
+fn pc_trace_skipping_records_the_tail_of_execution() {
+    let mut board = a7_board();
+    assert_eq!(board.execution_policy(), ExecutionPolicy::Exact);
+    // Four nops then a self-branch, so execution stays inside the code we wrote.
+    words(
+        &board,
+        CODE,
+        &[0xe1a00000, 0xe1a00000, 0xe1a00000, 0xe1a00000, 0xeafffffc],
+    );
+    let trace = board.trace_pcs_skipping(2, 3).unwrap();
+    run(&mut board, 8);
+    let entries = trace.take();
+    assert_eq!(
+        entries
+            .entries
+            .iter()
+            .map(|entry| entry.pc)
+            .collect::<Vec<_>>(),
+        vec![CODE + 12, CODE + 16]
+    );
+    assert_eq!(entries.omitted, 3);
+    assert!(board.trace_pcs_skipping(0, 0).is_err());
+}

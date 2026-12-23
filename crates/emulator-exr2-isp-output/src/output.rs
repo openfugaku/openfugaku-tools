@@ -8,7 +8,7 @@ use fujimod_emulator_devices::exr2::irq_routes::IrqRoutes;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_image_processing::analysis::nearest_pairs;
 use fujimod_emulator_imaging::analysis::ImageLayout;
-use fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputHandle;
+use fujimod_emulator_imaging::exr2_isp::memory_outputs::{MemoryOutputHandle, one_shot_delay};
 use fujimod_emulator_imaging::exr2_isp::options::output::{GeometryPolicy, Options};
 use fujimod_emulator_imaging::exr2_isp::output_channels::{FrameTransfer, OutputChannels, Source};
 use fujimod_emulator_imaging::exr2_isp::{
@@ -292,12 +292,11 @@ impl OutputChannel {
         } else {
             &self.options.clock
         };
-        transfer.prepare_deferred(
-            edge.tick,
-            clock.delay(layout.bytes()?)?,
-            raster,
-            layout.stride,
-        )?;
+        let mut delay = clock.delay(layout.bytes()?)?;
+        if self.single_frame {
+            delay = one_shot_delay(&self.wiring.memory_outputs, edge.tick, delay)?;
+        }
+        transfer.prepare_deferred(edge.tick, delay, raster, layout.stride)?;
         let result = match &frames.pixels {
             fujimod_emulator_imaging::scene::frames::Pixels::Sensor(image) => (|| {
                 let frozen = fujimod_emulator_image_formation::radiometric::Image::of(image)?

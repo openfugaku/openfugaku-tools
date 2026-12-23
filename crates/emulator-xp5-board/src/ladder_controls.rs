@@ -25,10 +25,15 @@ use fujimod_emulator_devices::parts::pins::Pin;
 
 /// Catalog control identities, including pad directions, and the emulator key
 /// that presses each. A ladder rung on any other identity is refused.
-const CONTROL_KEYS: [(&str, Key); 32] = [
+const CONTROL_KEYS: [(&str, Key); 34] = [
     ("afon_button", Key::AfOn),
     ("fn_button", Key::Fn1),
     ("iso_button", Key::Iso),
+    ("wb_button", Key::WhiteBalance),
+    (
+        "secondary_monitor_backlight_button",
+        Key::SecondaryMonitorLight,
+    ),
     ("movie_recording_button", Key::MovieRecord),
     ("menu_ok_button", Key::Menu),
     ("disp_back_bluetooth_button", Key::Back),

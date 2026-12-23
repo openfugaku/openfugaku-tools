@@ -25,6 +25,18 @@ def test_export_reload_round_trip(tmp_path: Path, filesystem: str) -> None:
     assert json.loads(reloaded.tree()) == json.loads(medium.tree())
 
 
+@pytest.mark.parametrize("filesystem", ["fat32", "exfat"])
+def test_a_range_of_a_file_reads_without_the_rest(filesystem: str) -> None:
+    content = bytes(range(256)) * 1200
+    medium = format_card(
+        [("A/DATA.BIN", content)], sectors=SECTORS, filesystem=filesystem
+    )
+    assert medium.read_range("A/DATA.BIN", 70001, 40000) == content[70001:110001]
+    assert medium.read_range("A/DATA.BIN", len(content) - 1, 1) == content[-1:]
+    with pytest.raises(RuntimeError, match="outside the file"):
+        medium.read_range("A/DATA.BIN", len(content), 1)
+
+
 def test_export_never_replaces_an_existing_image(tmp_path: Path) -> None:
     medium = format_card(sectors=SECTORS)
     image = tmp_path / "card.img"

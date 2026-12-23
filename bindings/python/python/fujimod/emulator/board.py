@@ -460,6 +460,7 @@ class Board:
         picture_ev: float | None = None,
         picture_focus: str | None = None,
         access_point: Mapping[str, object] | None = None,
+        phone: Mapping[str, object] | None = None,
         lens: str | PathLike[str] | None = None,
         engine: Literal["unicorn", "hypervisor"] | None = None,
         execution_policy: ExecutionPolicy | None = None,
@@ -500,7 +501,8 @@ class Board:
         focus (`N` lens units or `N%` of the travel); `set_scene_ev` and
         `set_scene_focus` change them later.
         `access_point` configures the virtual network of a modeled MT5931
-        Wi-Fi endpoint, using the same mapping as `from_inputs`.
+        Wi-Fi endpoint, and `phone` a virtual phone that joins the network that
+        endpoint serves, using the same mappings as `from_inputs`.
         `lens` is the path of a lens description for an EXR II body's
         X-mount, whose mount is empty when it is omitted, or of a catalog
         X-mount lens part for an XP5 body, which replaces the body's own lens.
@@ -540,6 +542,10 @@ class Board:
             if not isinstance(access_point, Mapping):
                 raise TypeError("access_point must be a mapping")
             request["access_point"] = dict(access_point)
+        if phone is not None:
+            if not isinstance(phone, Mapping):
+                raise TypeError("phone must be a mapping")
+            request["phone"] = dict(phone)
         for slot, card in (
             ("sd_card", sd_card),
             ("sd_card_2", sd_card_2),
@@ -1069,6 +1075,29 @@ def make_board(
     return Board(definition, assets)
 
 
+def xp4_byte_i2c_definition(
+    soc: Mapping[str, object], board: Mapping[str, object]
+) -> list[dict[str, object]]:
+    """An XP4 definition's ``byte_i2c`` controllers, as FujiMod's XP4 catalog builds them.
+
+    ``soc`` is the processor record (its ``blocks``) and ``board`` the body's board with its
+    ``block_overrides`` and ``byte_i2c_inputs``; both are JSON values. A body declares its
+    ``byte_i2c_inputs`` with the inputs it powers on with (the configuration preset's
+    ``power_on_inputs``, else the hardware's ``reset_inputs``), not in ``hardware.board``: merge
+    those inputs into the board first, or a bare ``hardware.board`` quietly gives an empty list.
+    The list is empty when the board declares no byte I2C inputs. A bus whose ``byte-i2c-<bus>`` block is missing or is no
+    byte I2C controller, a bus with both a touch chip and register chips, or a register declared
+    twice raises ``NativeError``; the board refuses a register bus without one to eight valid
+    chips at distinct addresses when it is built.
+    """
+    result = json.loads(
+        _native.xp4_byte_i2c_definition(json.dumps(soc), json.dumps(board))
+    )
+    if not isinstance(result, list):
+        raise TypeError("Native JSON result must be a list")
+    return [_json_object(row) for row in result]
+
+
 class NativeBoardOwner(Protocol):
     """Any board object that owns one native emulator board."""
 
@@ -1229,6 +1258,22 @@ class Session:
     def inputs_changed(self, node: str) -> None:
         """Notify a device after a caller-owned external input changes."""
         self._native_board().inputs_changed(self._node(node))
+
+    def byte_i2c_register_input(
+        self, name: str, address: int, register: int, value: int
+    ) -> None:
+        """Change a declared register of the register-file chip at seven-bit
+        `address` on the X-Processor 4 byte I2C bus node `name`, as the chip's
+        own sensing would; firmware sees it only through its normal I2C
+        transactions."""
+        if type(register) is not int or not 0 <= register <= 0xFFFF:
+            raise ValueError("register must be an unsigned 16-bit integer")
+        self._native_board().byte_i2c_register_input(
+            self._node(name),
+            self._byte(address, "address"),
+            register,
+            self._byte(value, "value"),
+        )
 
     def gpio_input(self, name: str, port: int, pin: int, high: bool) -> None:
         """Drive one externally owned GPIO input pad."""

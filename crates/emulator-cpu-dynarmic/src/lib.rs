@@ -3322,6 +3322,26 @@ impl Core {
         Ok(())
     }
 
+    /// Refuse RAM over any part of an existing mapping, as Unicorn and HVF
+    /// do: it would shadow part of that mapping, RAM this processor allocated
+    /// included, or leave two mappings answering for one address. Device
+    /// windows are installed over RAM and over each other on purpose, so MMIO
+    /// does not use this. Only the last mapping starting below the new
+    /// range's end can reach into it.
+    fn refuse_overlap(&self, address: u64, bytes: usize) -> Result<(), String> {
+        let end = address
+            .checked_add(bytes as u64)
+            .ok_or("Dynarmic mapping range overflows")?;
+        if let Some((&base, mapping)) = self.shared.mappings.borrow().range(..end).next_back()
+            && base + mapping.bytes() as u64 > address
+        {
+            return Err(format!(
+                "Dynarmic mapping {address:#x}..{end:#x} overlaps the mapping at {base:#x}"
+            ));
+        }
+        Ok(())
+    }
+
     /// Take whole pages out of one mapping, keeping the parts below and
     /// above them. Execute-in-place maps a copy over a page of a device
     /// window this way.
@@ -4486,6 +4506,18 @@ impl Cpu for Core {
     ) -> Result<(), String> {
         let canonical_base = physical;
         ram_window_end(address, canonical_base, bytes)?;
+        // The same backing mapped again in the same place changes nothing.
+        if let Some(&Mapping::Backing {
+            bytes: mapped,
+            permissions: current,
+            ptr,
+            canonical_base: canonical,
+        }) = self.shared.mappings.borrow().get(&address)
+            && (mapped, current, ptr, canonical) == (bytes, permissions, backing, canonical_base)
+        {
+            return Ok(());
+        }
+        self.refuse_overlap(address, bytes)?;
         self.shared.mapping_changed();
         self.shared.mappings.borrow_mut().insert(
             address,
@@ -4512,6 +4544,7 @@ impl Cpu for Core {
             return Err("physical replacement requires a stopped Dynarmic processor".into());
         }
         let end = ram_window_end(address, physical, bytes)?;
+        let owned = self.owned.borrow();
         let mut maps = self.shared.mappings.borrow_mut();
         let mut previous = Vec::new();
         let mut pieces = Vec::new();
@@ -4532,6 +4565,11 @@ impl Cpu for Core {
             let limit = base + bytes as u64;
             if limit <= cursor {
                 return Err("physical replacement has no complete external RAM underlay".into());
+            }
+            // RAM this processor allocated is one allocation, freed whole when
+            // its mapping is unmapped: a piece of it left mapped would dangle.
+            if owned.contains_key(&base) {
+                return Err("Dynarmic cannot replace part of RAM it allocated".into());
             }
             previous.push(base);
             if base < address {
@@ -4573,6 +4611,7 @@ impl Cpu for Core {
             },
         );
         drop(maps);
+        drop(owned);
         self.shared.mapping_changed();
         Ok(())
     }

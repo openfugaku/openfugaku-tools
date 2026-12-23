@@ -125,6 +125,7 @@ impl State {
             host_pause: _,
             clock_limit: _,
             power_off,
+            xip_epochs: _,
             memory: _,
             bus: _,
             timeline,

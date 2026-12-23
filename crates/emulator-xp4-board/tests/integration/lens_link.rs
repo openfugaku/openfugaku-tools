@@ -13,7 +13,7 @@ use std::cell::RefCell;
 const SPI0: u32 = 0xfff3_2000;
 const DATA: u32 = SPI0 + 8;
 const BANK: u32 = 0xfff4_1000;
-const READY_IRQ: u32 = 55;
+const READY_IRQ: u32 = 182;
 const MS: u64 = 54_000;
 
 fn input(name: &str) -> Value {

@@ -67,6 +67,7 @@ members = [
   "crates/emulator-cpu-hvf",
   "crates/emulator-cpu-unicorn",
   "crates/emulator-cpu-unicorn/sys",
+  "crates/emulator-esp32c5",
   "crates/emulator-devices",
   "crates/emulator-models",
   "crates/emulator-exr2-boot-serial",

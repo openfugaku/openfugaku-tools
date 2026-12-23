@@ -304,6 +304,7 @@ struct State {
     // Host run boundary, not a device deadline or persistent modeled state.
     clock_limit: Option<u64>,
     power_off: bool,
+    xip_epochs: Vec<(usize, u64)>,
     memory: Rc<memory::Memory>,
     bus: Bus,
     domain: Option<domain::Service>,
@@ -1111,6 +1112,7 @@ impl Board {
             host_scene: None,
             clock_limit: None,
             power_off: false,
+            xip_epochs: Vec::new(),
             memory: memory.clone(),
             bus,
             domain: None,
@@ -2286,22 +2288,25 @@ impl Board {
                     next_progress = instructions.saturating_add(100_000);
                 }
             }
-            self.refresh_execute_in_place()?;
-            let mut s = self.state.borrow_mut();
-            s.apply_memory(&self.cpus)?;
-            s.relay_domain_links(&self.cpus)?;
-            s.refresh_processors()?;
-            s.park();
-            s.due(&self.cpus)?;
-            s.push_pins(&self.cpus)?;
-            s.refresh_domain_proxy()?;
-            if s.timeline
-                .next_event()
-                .is_some_and(|event| event.at <= s.timeline.now())
             {
+                let mut s = self.state.borrow_mut();
+                s.apply_memory(&self.cpus)?;
+                s.relay_domain_links(&self.cpus)?;
+                s.refresh_processors()?;
+                s.park();
                 s.due(&self.cpus)?;
                 s.push_pins(&self.cpus)?;
+                s.refresh_domain_proxy()?;
+                if s.timeline
+                    .next_event()
+                    .is_some_and(|event| event.at <= s.timeline.now())
+                {
+                    s.due(&self.cpus)?;
+                    s.push_pins(&self.cpus)?;
+                }
             }
+            self.refresh_execute_in_place()?;
+            let mut s = self.state.borrow_mut();
             // Clock inputs advance with each processor's own execution and
             // idle time, including for parked peers. Host counter inspection
             // never drives an update.
@@ -4849,6 +4854,7 @@ impl State {
         }
         self.tighten(&*cpus[core], core)?;
         self.stop_for_exception(&*cpus[core], core)?;
+        self.stop_for_stale_xip(&*cpus[core])?;
         if cpus[core].supports_projected_device_reads() {
             cpus[core].set_device_read_anchor(self.device_read_anchor(core));
         }
@@ -4896,6 +4902,7 @@ impl State {
         self.push_pins(cpus)?;
         self.settle_after_pin_push(core)?;
         self.tighten(&*cpus[core], core)?;
+        self.stop_for_stale_xip(&*cpus[core])?;
         Ok(result)
     }
 
@@ -4907,6 +4914,25 @@ impl State {
             && let Some(entered) = cpu.instruction_progress()
         {
             cpu.tighten_instruction_limit(entered)?;
+        }
+        Ok(())
+    }
+    /// After a device access: an execute-in-place device whose epoch moved
+    /// must return its mapped copies to the device before the next instruction
+    /// reads or fetches from them.
+    fn stop_for_stale_xip(&self, cpu: &dyn Cpu) -> Result<(), String> {
+        if self
+            .xip_epochs
+            .iter()
+            .any(|&(device, epoch)| self.bus.execute_in_place_epoch(device) != Some(epoch))
+        {
+            if cpu.features().tighten_instruction_limit
+                && let Some(entered) = cpu.instruction_progress()
+            {
+                cpu.tighten_instruction_limit(entered)?;
+            } else {
+                cpu.stop()?;
+            }
         }
         Ok(())
     }
@@ -5098,6 +5124,7 @@ impl State {
         }
         self.tighten(&*cpus[core], core)?;
         self.stop_for_exception(&*cpus[core], core)?;
+        self.stop_for_stale_xip(&*cpus[core])?;
         if cpus[core].supports_projected_device_reads() {
             cpus[core].set_device_read_anchor(self.device_read_anchor(core));
         }

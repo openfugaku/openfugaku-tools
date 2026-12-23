@@ -10,6 +10,8 @@ pub mod memory;
 mod observers;
 mod pager;
 pub mod rprofile;
+#[cfg(not(any(target_arch = "wasm32", target_os = "emscripten")))]
+pub mod rv32;
 #[cfg(test)]
 mod test_support;
 #[cfg(not(target_os = "emscripten"))]
@@ -37,11 +39,15 @@ mod frozen;
 mod frozen_tests;
 mod guest_profile;
 #[cfg(test)]
+mod hook_self_removal_tests;
+#[cfg(test)]
 mod hook_tlb_flush_tests;
 pub mod jit;
 pub mod maintenance;
 #[cfg(test)]
 mod maintenance_tests;
+#[cfg(test)]
+mod pause_close_tests;
 #[cfg(test)]
 mod register_batch_tests;
 #[cfg(test)]
@@ -583,6 +589,8 @@ unsafe extern "C" fn mmio_write(
 }
 impl Drop for Core {
     fn drop(&mut self) {
+        // No pause request can reach the engine once it is unregistered.
+        frozen::unregister_engine(self.identity);
         unsafe {
             (self.api.uc_close)(self.raw);
         }
@@ -2145,19 +2153,25 @@ impl Cpu for Core {
 }
 
 unsafe extern "C" fn instruction(_: ffi::Engine, address: u64, size: u32, data: *mut c_void) {
-    let data = unsafe { &*data.cast::<HookData>() };
-    if let Hook::Instruction {
-        callback,
-        data: argument,
-        ..
-    } = data.hook
-    {
-        data.instruction_active.set(true);
-        unsafe {
-            callback(address, size, argument);
-        }
-        data.instruction_active.set(false);
+    // Take what the call needs before making it: a callback that removes its
+    // own hook frees this `HookData`, so it is not read afterwards.
+    let (callback, argument, active) = {
+        let data = unsafe { &*data.cast::<HookData>() };
+        let Hook::Instruction {
+            callback,
+            data: argument,
+            ..
+        } = data.hook
+        else {
+            return;
+        };
+        (callback, argument, data.instruction_active.clone())
+    };
+    active.set(true);
+    unsafe {
+        callback(address, size, argument);
     }
+    active.set(false);
 }
 unsafe extern "C" fn block(_: ffi::Engine, address: u64, size: u32, data: *mut c_void) {
     let context = unsafe { &*data.cast::<HookData>() };
@@ -2289,15 +2303,6 @@ pub(crate) unsafe extern "C" fn code_store(data: *mut c_void, address: u64, size
     unsafe {
         (context.callback)(context.data, address, size.max(0) as usize);
     }
-}
-/// The same trampoline as an ordinary Rust function pointer, for a backend
-/// that forwards the observer across a thread boundary.
-pub(crate) unsafe fn code_store_trampoline(data: *mut c_void, address: u64, size: usize) {
-    // `data` is a `CodeStoreContext` this backend owns for the life of the
-    // observer (`observe_code_stores`), the same layout `InstalledCodeStore`
-    // has: the callback first, then the owner's user pointer.
-    let context = unsafe { &*data.cast::<InstalledCodeStore>() };
-    unsafe { (context.callback)(context.data, address, size) }
 }
 unsafe extern "C" fn restart(data: *mut c_void, pc: u64) {
     let context = unsafe { &*data.cast::<InstalledTranslationHooks>() };

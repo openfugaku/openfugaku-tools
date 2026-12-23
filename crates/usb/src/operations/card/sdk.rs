@@ -150,6 +150,11 @@ impl Sdk<'_, '_> {
             self.host.word(self.p.error).await? == SENTINEL,
             "RAM allocation failed",
         )?;
+        // The stock allocator handed this block out, so cleanup gives it back even when it lies outside the located
+        // pool and is never used: otherwise every refused attempt holds one more block until the camera restarts.
+        if base != 0 {
+            self.base = Some(base);
+        }
         require(
             base >= self.p.pool_begin + 4
                 && u64::from(base) + u64::from(self.p.chunk_bytes) + u64::from(DATA_RESERVATION)
@@ -157,7 +162,6 @@ impl Sdk<'_, '_> {
                 && base.is_multiple_of(4),
             "Allocation outside the located RAM pool",
         )?;
-        self.base = Some(base);
         Ok(())
     }
     async fn start(&mut self, target: u32, args: &[u32]) -> Result<()> {

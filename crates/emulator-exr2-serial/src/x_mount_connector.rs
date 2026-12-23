@@ -156,11 +156,14 @@ impl XMountLens {
         }
         let port = lens
             .map(|(spec, timing)| {
-                // The X-E2 4.11 compares the state it reads with the drive target it set.
+                // The X-E2 4.11 compares the aperture state it reads with the
+                // drive target it set; the X-E2S 1.11 takes the zoom step from
+                // ZOOM_STATE's high byte.
                 x_mount::Port::with_timing(
                     spec,
                     timing,
                     x_mount::ApertureStateLayout::DriveField,
+                    x_mount::ZoomStateLayout::StepHighByte,
                     12_000_000,
                 )
             })

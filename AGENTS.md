@@ -51,8 +51,11 @@ fails, and the list only shrinks. Never add an entry.
 Work on a topic branch and open a pull request against `main`; nothing is
 committed to `main` directly. Push after every commit so no work stays only on
 one machine, and rebase onto the pull request's base often with
-`mise run rebase` (`-- --base BRANCH` where `gh` cannot look the base up). In a checkout several agents share,
-commit with `mise run commit -- -m "Describe the change" PATHS...`
+`mise run rebase` (`-- --base BRANCH` where `gh` cannot look the base up). When a
+commit conflicts, it changes nothing in the checkout and prints a folder under
+`.rebase/`: resolve the files there and run `mise run rebase -- --continue`, or
+give up with `-- --abort`. Never resolve with plain `git rebase`. In a checkout
+several agents share, commit with `mise run commit -- -m "Describe the change" PATHS...`
 (`scripts/git/commit.py`) rather than staging by hand.
 
 A pull request that changes anything visible includes screenshots of the

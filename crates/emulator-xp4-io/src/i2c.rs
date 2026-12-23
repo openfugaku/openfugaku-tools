@@ -145,26 +145,101 @@ pub struct RegisterPeer {
     #[serde(default, skip_serializing_if = "AddressBytes::is_one")]
     pub address_bytes: AddressBytes,
     pub registers: BTreeMap<u16, u8>,
+    /// The first write byte is a command byte instead of a plain register
+    /// address; absent for the plain protocol.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_byte: Option<CommandByte>,
+}
+/// Command-byte register protocol (TAOS/AMS light and proximity sensors):
+/// the first write byte of a transaction has bit 7 set. Bits 6:5 are the
+/// transaction type and bits 4:0 the register or special function:
+/// `0b00` repeated byte (reads and writes stay on the register), `0b01`
+/// auto-increment (they advance), `0b11` special function. Type `0b10` and
+/// undeclared special functions refuse. A special function changes only the
+/// declared register bits it clears.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandByte {
+    /// Special functions as `[command byte, register, bits cleared]`.
+    pub clears: Vec<(u8, u16, u8)>,
+}
+impl CommandByte {
+    const COMMAND: u8 = 0x80;
+    const REGISTER: u8 = 0x1f;
+    fn kind(byte: u8) -> u8 {
+        (byte >> 5) & 3
+    }
+    /// The register and auto-increment a command byte selects, or the
+    /// special-function clears it runs.
+    fn decode(&self, byte: u8) -> Result<Command, String> {
+        if byte & Self::COMMAND == 0 {
+            return Err("Command byte lacks its command bit".into());
+        }
+        match Self::kind(byte) {
+            0 | 1 => Ok(Command::Select {
+                register: u16::from(byte & Self::REGISTER),
+                increment: Self::kind(byte) == 1,
+            }),
+            3 => {
+                let clears: Vec<(u16, u8)> = self
+                    .clears
+                    .iter()
+                    .filter(|(command, _, _)| *command == byte)
+                    .map(|&(_, register, mask)| (register, mask))
+                    .collect();
+                if clears.is_empty() {
+                    Err("Undeclared command-byte special function".into())
+                } else {
+                    Ok(Command::Clear(clears))
+                }
+            }
+            _ => Err("Reserved command-byte transaction type".into()),
+        }
+    }
+}
+enum Command {
+    Select { register: u16, increment: bool },
+    Clear(Vec<(u16, u8)>),
+}
+impl RegisterPeer {
+    fn valid(&self) -> bool {
+        (8..=0x77).contains(&self.address)
+            && !self.registers.is_empty()
+            && self.registers.len() <= 128
+            && self
+                .registers
+                .keys()
+                .all(|key| *key <= self.address_bytes.max())
+            && self.command_byte.as_ref().is_none_or(|command| {
+                self.address_bytes == AddressBytes::One
+                    && command.clears.iter().all(|&(byte, register, mask)| {
+                        CommandByte::kind(byte) == 3
+                            && byte & CommandByte::COMMAND != 0
+                            && mask != 0
+                            && self.registers.contains_key(&register)
+                    })
+            })
+    }
+    /// The same chip with other register values.
+    fn same_chip(&self, other: &Self) -> bool {
+        self.address == other.address
+            && self.address_bytes == other.address_bytes
+            && self.command_byte == other.command_byte
+            && self.registers.keys().eq(other.registers.keys())
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Peer {
     Empty,
-    Register(RegisterPeer),
+    /// One to eight register-file chips at distinct addresses on one bus. An
+    /// address byte selects the chip that answers it, and the register
+    /// pointer belongs to that chip.
+    Register(Vec<RegisterPeer>),
     /// Touch chip with 16-bit register addresses; it also owns the input-ready
     /// interrupt named by its profile.
     Touch(TouchProfile),
     /// Explicit 12-bit, +/-2g family candidate with unknown identity.
     Level(LevelProfile),
-}
-impl Peer {
-    fn address7(&self) -> Option<u8> {
-        match self {
-            Self::Empty => None,
-            Self::Register(p) => Some(p.address),
-            Self::Touch(p) => Some(p.address),
-            Self::Level(p) => Some(p.address),
-        }
-    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -181,11 +256,72 @@ struct Transport {
     touch: Option<TouchChip>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     level: Option<LevelState>,
+    /// The chip of a `Peer::Register` bus that last answered its address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chip: Option<usize>,
+    /// A command-byte repeated-byte transaction: data stays on the pointer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    repeat: bool,
 }
 impl Transport {
+    fn new(peer: Peer) -> Result<Self, String> {
+        let touch = match &peer {
+            Peer::Touch(p) if !(32..512).contains(&p.input_ready_irq) => {
+                return Err("Invalid touch chip input-ready interrupt".into());
+            }
+            Peer::Touch(p) => Some(TouchChip::new(p.clone())?),
+            _ => None,
+        };
+        Ok(Self {
+            level: matches!(peer, Peer::Level(_)).then(LevelState::new),
+            peer,
+            selected: false,
+            pointer: None,
+            expect_pointer: false,
+            pointer_high: None,
+            touch,
+            chip: None,
+            repeat: false,
+        })
+    }
+    /// The register-file chip a transfer reaches: the one that last answered
+    /// its address.
+    fn register_peer(&self) -> Option<&RegisterPeer> {
+        match &self.peer {
+            Peer::Register(chips) => self.chip.and_then(|i| chips.get(i)),
+            _ => None,
+        }
+    }
+    fn register_peer_mut(&mut self) -> Option<&mut RegisterPeer> {
+        match &mut self.peer {
+            Peer::Register(chips) => self.chip.and_then(|i| chips.get_mut(i)),
+            _ => None,
+        }
+    }
+    fn address7(&self) -> Option<u8> {
+        match &self.peer {
+            Peer::Empty => None,
+            Peer::Register(_) => self.register_peer().map(|p| p.address),
+            Peer::Touch(p) => Some(p.address),
+            Peer::Level(p) => Some(p.address),
+        }
+    }
     fn address(&mut self, byte: u8) -> bool {
         self.selected = match (&self.peer, &mut self.touch) {
-            (Peer::Register(p), _) => p.address == byte >> 1,
+            (Peer::Register(chips), _) => {
+                match chips.iter().position(|p| p.address == byte >> 1) {
+                    Some(i) => {
+                        // The pointer belongs to the chip that set it.
+                        if self.chip != Some(i) {
+                            self.pointer = None;
+                            self.repeat = false;
+                        }
+                        self.chip = Some(i);
+                        true
+                    }
+                    None => false,
+                }
+            }
             (Peer::Touch(_), Some(chip)) => chip.address(byte),
             (Peer::Level(p), _) => p.address == byte >> 1,
             _ => false,
@@ -217,9 +353,20 @@ impl Transport {
             }
             return level.check_write(self.pointer.ok_or("Level pointer missing")? as u8, byte);
         }
-        let Peer::Register(p) = &self.peer else {
+        let Some(p) = self.register_peer() else {
             return Err("No selected I2C peer".into());
         };
+        if !self.selected {
+            return Err("Undeclared synthetic register write/pointer".into());
+        }
+        if let (Some(command), true) = (&p.command_byte, self.expect_pointer) {
+            return match command.decode(byte)? {
+                Command::Select { register, .. } if !p.registers.contains_key(&register) => {
+                    Err("Undeclared synthetic register write/pointer".into())
+                }
+                _ => Ok(()),
+            };
+        }
         let cell = if self.expect_pointer {
             if p.address_bytes == AddressBytes::Two && self.pointer_high.is_none() {
                 // The first of two address bytes selects nothing by itself.
@@ -257,22 +404,61 @@ impl Transport {
         Ok(())
     }
     fn write_register(&mut self, byte: u8) {
-        let Peer::Register(p) = &mut self.peer else {
+        let command = match self.register_peer() {
+            Some(p) if self.expect_pointer => p.command_byte.as_ref().map(|c| c.decode(byte)),
+            Some(_) => None,
+            None => return,
+        };
+        match command {
+            Some(Ok(Command::Select {
+                register,
+                increment,
+            })) => {
+                self.pointer = Some(register);
+                self.repeat = !increment;
+                self.expect_pointer = false;
+                return;
+            }
+            Some(Ok(Command::Clear(clears))) => {
+                if let Some(p) = self.register_peer_mut() {
+                    for (register, mask) in clears {
+                        if let Some(value) = p.registers.get_mut(&register) {
+                            *value &= !mask;
+                        }
+                    }
+                }
+                self.pointer = None;
+                self.repeat = false;
+                self.expect_pointer = false;
+                return;
+            }
+            // check_write refused it before submission.
+            Some(Err(_)) => return,
+            None => {}
+        }
+        let expect_pointer = self.expect_pointer;
+        let repeat = self.repeat;
+        let mut pointer_high = self.pointer_high;
+        let mut pointer = self.pointer;
+        let Some(p) = self.register_peer_mut() else {
             return;
         };
-        if self.expect_pointer {
-            if p.address_bytes == AddressBytes::Two && self.pointer_high.is_none() {
-                self.pointer_high = Some(byte);
+        if expect_pointer {
+            if p.address_bytes == AddressBytes::Two && pointer_high.is_none() {
+                pointer_high = Some(byte);
             } else {
-                self.pointer =
-                    Some(u16::from(self.pointer_high.take().unwrap_or(0)) << 8 | u16::from(byte));
+                pointer = Some(u16::from(pointer_high.take().unwrap_or(0)) << 8 | u16::from(byte));
                 self.expect_pointer = false;
             }
         } else {
-            let pointer = self.pointer.unwrap();
-            p.registers.insert(pointer, byte);
-            self.pointer = Some(Self::next(p.address_bytes, pointer));
+            let at = pointer.unwrap();
+            p.registers.insert(at, byte);
+            if !repeat {
+                pointer = Some(Self::next(p.address_bytes, at));
+            }
         }
+        self.pointer_high = pointer_high;
+        self.pointer = pointer;
     }
     /// The next read byte, without effect.
     fn read(&self) -> Result<u8, String> {
@@ -285,7 +471,7 @@ impl Transport {
             return level.read(p, r as u8);
         }
         if self.selected
-            && let Peer::Register(p) = &self.peer
+            && let Some(p) = self.register_peer()
             && let Some(v) = self.pointer.and_then(|a| p.registers.get(&a))
         {
             return Ok(*v);
@@ -309,10 +495,10 @@ impl Transport {
         if self.level.is_some() {
             self.pointer = self.pointer.map(|r| u16::from((r as u8).wrapping_add(1)));
         }
-        if let Peer::Register(p) = &self.peer {
-            self.pointer = self
-                .pointer
-                .map(|pointer| Self::next(p.address_bytes, pointer));
+        if let Some(width) = self.register_peer().map(|p| p.address_bytes)
+            && !self.repeat
+        {
+            self.pointer = self.pointer.map(|pointer| Self::next(width, pointer));
         }
         Ok(None)
     }
@@ -412,26 +598,27 @@ impl ByteI2c {
         {
             return Err("Invalid explicit byte I2C idle profile".into());
         }
-        if let Peer::Register(p) = &peer
-            && (!(8..=0x77).contains(&p.address)
-                || p.registers.is_empty()
-                || p.registers.len() > 128
-                || p.registers.keys().any(|key| *key > p.address_bytes.max()))
-        {
-            return Err("Invalid synthetic I2C peer address or register count".into());
+        if let Peer::Register(chips) = &peer {
+            let mut addresses: Vec<u8> = chips.iter().map(|p| p.address).collect();
+            addresses.sort_unstable();
+            addresses.dedup();
+            if chips.is_empty()
+                || chips.len() > 8
+                || addresses.len() != chips.len()
+                || chips.iter().any(|p| !p.valid())
+            {
+                return Err(
+                    "Invalid I2C register bus: one to eight valid chips at distinct addresses"
+                        .into(),
+                );
+            }
         }
         if let Peer::Level(p) = &peer
             && (p.address != 0x1d || p.sample_counts.iter().any(|x| !(-2048..=2047).contains(x)))
         {
             return Err("Invalid level candidate address or sample".into());
         }
-        let touch = match &peer {
-            Peer::Touch(p) if !(32..512).contains(&p.input_ready_irq) => {
-                return Err("Invalid touch chip input-ready interrupt".into());
-            }
-            Peer::Touch(p) => Some(TouchChip::new(p.clone())?),
-            _ => None,
-        };
+        let transport = Transport::new(peer.clone())?;
         // The declared peer itself binds checkpoints to this factory.
         let factory = serde_json::to_value(&peer).unwrap();
         let r = &profile.reset;
@@ -448,19 +635,7 @@ impl ByteI2c {
             low_drives: 0,
             phase: Phase::Idle,
             pending: None,
-            transport: Transport {
-                peer: peer.clone(),
-                selected: false,
-                pointer: None,
-                expect_pointer: false,
-                pointer_high: None,
-                touch,
-                level: if matches!(peer, Peer::Level(_)) {
-                    Some(LevelState::new())
-                } else {
-                    None
-                },
-            },
+            transport,
         };
         Ok(Self {
             base,
@@ -471,6 +646,45 @@ impl ByteI2c {
             state,
             irq_dirty: true,
         })
+    }
+    /// Change a declared register of the register-file chip at seven-bit
+    /// `address` on this bus, as the chip's own sensing would (a sample or
+    /// status bit). The firmware sees it only through bus transfers. False
+    /// when no register-file chip on this bus has that address. A register
+    /// whose byte a pending read has already taken refuses.
+    pub fn set_register_input(
+        &mut self,
+        address: u8,
+        register: u16,
+        value: u8,
+    ) -> Result<bool, String> {
+        let transport = &mut self.state.transport;
+        let Peer::Register(chips) = &transport.peer else {
+            return Ok(false);
+        };
+        let Some(index) = chips.iter().position(|p| p.address == address) else {
+            return Ok(false);
+        };
+        let reading = transport.selected
+            && transport.chip == Some(index)
+            && transport.pointer == Some(register)
+            && self
+                .state
+                .pending
+                .as_ref()
+                .is_some_and(|p| matches!(p.operation, Operation::Read { .. }));
+        if reading {
+            return Err("I2C register input during a pending read of that register".into());
+        }
+        let Peer::Register(chips) = &mut transport.peer else {
+            unreachable!()
+        };
+        let cell = chips[index]
+            .registers
+            .get_mut(&register)
+            .ok_or("Undeclared synthetic register input")?;
+        *cell = value;
+        Ok(true)
     }
     pub fn windows(&self) -> Vec<(u64, u64)> {
         vec![(self.base, self.base + 0x20)]
@@ -694,17 +908,26 @@ impl ByteI2c {
                     && !s.transport.selected
                     && !s.transport.expect_pointer => {}
             (Peer::Register(a), Peer::Register(b))
-                if a.address == b.address
-                    && a.address_bytes == b.address_bytes
-                    && a.registers.keys().eq(b.registers.keys())
-                    && s.transport.pointer_high.is_none_or(|_| {
-                        a.address_bytes == AddressBytes::Two && s.transport.expect_pointer
+                if a.len() == b.len()
+                    && a.iter().zip(b).all(|(a, b)| a.same_chip(b))
+                    && s.transport.chip.is_none_or(|i| i < b.len())
+                    && (!s.transport.selected || s.transport.chip.is_some())
+                    && s.transport.register_peer().is_none_or(|p| {
+                        (!s.transport.repeat || p.command_byte.is_some())
+                            && s.transport.pointer_high.is_none_or(|_| {
+                                p.address_bytes == AddressBytes::Two && s.transport.expect_pointer
+                            })
+                            && s.transport.pointer.is_none_or(|pointer| {
+                                p.registers.keys().any(|key| {
+                                    *key == pointer
+                                        || Transport::next(p.address_bytes, *key) == pointer
+                                })
+                            })
                     })
-                    && s.transport.pointer.is_none_or(|pointer| {
-                        a.registers.keys().any(|key| {
-                            *key == pointer || Transport::next(a.address_bytes, *key) == pointer
-                        })
-                    }) => {}
+                    && (s.transport.chip.is_some()
+                        || s.transport.pointer.is_none() && !s.transport.repeat)
+                    && s.transport.touch.is_none()
+                    && s.transport.level.is_none() => {}
             (Peer::Level(a), Peer::Level(b))
                 if a == b
                     && s.transport.level.as_ref().is_some_and(|v| v.valid())
@@ -730,7 +953,7 @@ impl ByteI2c {
             .pending
             .as_ref()
             .is_some_and(|p| p.operation == Operation::Stop);
-        if s.transport.selected && s.transport.peer.address7().is_none()
+        if s.transport.selected && s.transport.address7().is_none()
             || s.transport.expect_pointer
                 && !matches!(s.transport.peer, Peer::Register(_) | Peer::Level(_))
             || s.transport.selected
@@ -812,7 +1035,7 @@ impl ByteI2c {
             ("tick", Field::int(p.deadline)),
         ];
         if s.transport.selected
-            && let Some(address7) = s.transport.peer.address7()
+            && let Some(address7) = s.transport.address7()
             && !matches!(p.operation, Operation::Address(_))
         {
             fields.push(("address7", Field::int(address7)));

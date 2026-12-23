@@ -198,6 +198,7 @@ fn the_enable_bit_alone_clocks_the_primary_source() {
         secondary: true,
         companion_secondary: true,
         gate_start_edges: false,
+        raw_delay_lines: None,
     });
     let mut d = ImageInput::new(o, input_wiring()).unwrap();
     for (o, v) in [(0x48, 1), (0x38c, 0x2)] {
@@ -346,6 +347,7 @@ fn phase_clock_coalesces_irqs_but_preserves_physical_edges() {
         secondary: true,
         companion_secondary: true,
         gate_start_edges: false,
+        raw_delay_lines: None,
     });
     let w = input_wiring();
     let edges = w.edges.clone();
@@ -389,6 +391,7 @@ fn another_source_joins_the_scan_edge_and_command_dma_does_not_pause_it() {
         secondary: true,
         companion_secondary: true,
         gate_start_edges: false,
+        raw_delay_lines: None,
     });
     let w = input_wiring();
     let edges = w.edges.clone();
@@ -454,6 +457,7 @@ fn physical_sensor_latch_and_both_input_sources_share_one_edge() {
         secondary: true,
         companion_secondary: true,
         gate_start_edges: false,
+        raw_delay_lines: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -572,6 +576,7 @@ fn sensor_frames_after_a_drive_mode_change_raise_no_edge() {
         secondary: false,
         companion_secondary: false,
         gate_start_edges: false,
+        raw_delay_lines: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -612,6 +617,7 @@ fn the_frame_that_latches_a_raster_runs_at_its_length() {
         secondary: false,
         companion_secondary: false,
         gate_start_edges: false,
+        raw_delay_lines: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -675,6 +681,7 @@ fn a_global_reset_frame_ends_without_a_phase_0_edge() {
         secondary: true,
         companion_secondary: true,
         gate_start_edges: false,
+        raw_delay_lines: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -742,6 +749,7 @@ fn a_global_reset_frame_ends_without_a_phase_0_edge() {
         secondary: true,
         companion_secondary: true,
         gate_start_edges: true,
+        raw_delay_lines: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -768,27 +776,21 @@ fn a_global_reset_frame_ends_without_a_phase_0_edge() {
     advance(&mut d, &mut h, 24);
     assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
 }
-#[test]
-fn an_exposure_frame_carrying_a_raw_ends_after_its_readout() {
-    // X-E2S kit 65 (camera, 1/15, CL): each burst RAW, latched at the end of
-    // its exposure frame, completed 0.21-0.22 ms before that frame's irq 41
-    // (raw-done 224.44 ms, irq 41 224.66 ms, and three more frames), and no
-    // irq 39 followed. Stock then deselected source 1 before source 0.
-    use std::sync::{Arc, Mutex};
-    let (mut sensor, _) = curtain_sensor(
-        vec![0x2c],
-        Some(fujimod_emulator_parts_sensor::xtrans16::Curtains {
-            first_output: 0,
-            second_output: 1,
-            light_offset_seconds: 0.,
-        }),
-    );
-    for word in [[0x81, 0, 0x2c, 0, 0, 0, 0, 0], [0x81, 1, 4, 0, 0, 0, 0, 0]] {
-        sensor.command(&word).unwrap();
-    }
+/// A clocked sensor's input with RAW channel 2 armed on a one-line window, a
+/// RAW ending three lines after it, and 1000-tick lines in ten-line frames.
+fn line_timed_input() -> (
+    ImageInput,
+    TestHost,
+    fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputHandle,
+) {
+    let period: fujimod_emulator_imaging::timing::FramePeriod = Default::default();
+    let (sensor, _) = clocked_sensor(vec![], None, period.clone());
     let mut w = input_wiring();
-    w.frame_period = Some(Arc::new(Mutex::new(10)));
+    w.frame_period = Some(period);
     w.sensor = Some(sensor);
+    let outputs: fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputHandle =
+        Default::default();
+    w.memory_outputs = Some(outputs.clone());
     let mut o = input_options();
     o.sensor_period_ticks = Some(100);
     o.clock = Some(fujimod_emulator_imaging::exr2_isp::options::input::Clock {
@@ -797,47 +799,114 @@ fn an_exposure_frame_carrying_a_raw_ends_after_its_readout() {
         secondary: true,
         companion_secondary: true,
         gate_start_edges: true,
+        raw_delay_lines: Some(3),
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
-    write(&mut d, &mut h, 0xfff10048, 1);
-    advance(&mut d, &mut h, 3);
-    write(&mut d, &mut h, 0xfff1038c, 0x10003);
-    let acknowledged = |d: &mut ImageInput, h: &mut TestHost, tick| {
-        h.irqs.clear();
-        write(d, h, 0xfff10388, 0);
-        write(d, h, 0xfff10388, 1);
-        advance(d, h, tick);
-    };
-    // Both curtains run inside the exposure frame.
-    for (offset, value) in [
-        (0xc8, 0),
-        (0xdc, 1 << 16),
-        (0xc4, 0x1_0003),
-        (0xd8, 0x1_0003),
-    ] {
-        write(&mut d, &mut h, 0xfff10000 + offset, value);
+    // 2750 pixel clocks per line at 33 MHz: 1000 ticks a line at 12 MHz.
+    for (o, v) in [(0x54, 2749), (0x58, 9), (0x48, 1), (0x38c, 0x10003)] {
+        write(&mut d, &mut h, 0xfff10000 + o, v);
     }
-    acknowledged(&mut d, &mut h, 13);
-    assert_eq!(h.irqs, [(0, 39), (1, 41), (0, 40)]);
-    for (offset, value) in [
+    for (o, v) in [
         (0x14, 1),
         (0x18, 0),
         (0x24, 2),
-        (0x28, 1),
-        (0x2c, 0),
         (4, 1),
         (0x354, 0x10300000),
         (0x358, 0x8000),
         (0x35c, 1),
         (0x360, 16),
     ] {
-        write(&mut d, &mut h, 0xfff10000 + offset, value);
+        write(&mut d, &mut h, 0xfff10000 + o, v);
     }
-    acknowledged(&mut d, &mut h, 23);
-    assert!(h.irqs.is_empty());
-    advance(&mut d, &mut h, 28);
-    assert_eq!(h.irqs, [(0, 36), (1, 41), (0, 40)]);
+    (d, h, outputs)
+}
+/// Run to the next RAW completion interrupt and return its tick.
+fn next_raw_irq(d: &mut ImageInput, h: &mut TestHost) -> u64 {
+    h.irqs.clear();
+    for _ in 0..200 {
+        let tick = d.next_deadline(h.now).expect("a frame or RAW deadline");
+        advance(d, h, tick);
+        if h.irqs.contains(&(0, 36)) {
+            return tick;
+        }
+    }
+    panic!("no RAW completion interrupt");
+}
+#[test]
+fn a_raw_ends_a_fixed_number_of_lines_after_its_window() {
+    // X-E2S, window lines 62 to 3361 of 3374. Kit 65 (1/15 CL) at 24.545 us a
+    // line: RAW interrupts 82.60 ms after the frames' first edges (141.84 to
+    // 224.44 ms, and three more), line 3365.1, 0.2 ms before the frame ended.
+    // Card 63 (1/15 single) at 44.911 us a line: 151.13 ms (141.19 to
+    // 292.32 ms), line 3365.0. A time could match only one of the two.
+    let (mut d, mut h, outputs) = line_timed_input();
+    let raw = next_raw_irq(&mut d, &mut h);
+    // One window line and three more after the edge.
+    let edge = raw - 4_000;
+    assert_eq!(
+        outputs.lock().unwrap().sensor_window_end,
+        Some(edge + 1_000)
+    );
+    let arm = |d: &mut ImageInput, h: &mut TestHost| {
+        write(d, h, 0xfff10350, 1);
+        write(d, h, 0xfff1035c, 1);
+    };
+    arm(&mut d, &mut h);
+    assert_eq!(next_raw_irq(&mut d, &mut h), edge + 14_000);
+    // Lines twice as long, from the next frame edge.
+    arm(&mut d, &mut h);
+    write(&mut d, &mut h, 0xfff10054, 5499);
+    assert_eq!(next_raw_irq(&mut d, &mut h), edge + 20_000 + 8_000);
+    assert_eq!(
+        outputs.lock().unwrap().sensor_window_end,
+        Some(edge + 20_000 + 2_000)
+    );
+}
+#[test]
+fn a_raw_that_would_outlast_its_frame_is_refused() {
+    let (mut d, mut h, _) = line_timed_input();
+    // Three lines a frame cannot hold the window's line and three more.
+    write(&mut d, &mut h, 0xfff10058, 2);
+    let mut refused = None;
+    for _ in 0..200 {
+        let tick = d.next_deadline(h.now).expect("a sensor clock deadline");
+        h.now = tick;
+        let mut cx = h.cx();
+        d.advance(&mut cx);
+        if let Some(reason) = cx.refusal() {
+            refused = Some(reason.to_string());
+            break;
+        }
+    }
+    assert!(refused.unwrap().contains("ends after its sensor frame"));
+}
+#[test]
+fn deselecting_the_sources_leaves_a_started_comparator_running() {
+    // X-E2S card 64 (camera, 1/250, CL): stock started both comparators in
+    // the exposure frame with both sources selected, and deselected them
+    // within 0.7 ms of the frame's end. They still fired in the next frame, at
+    // 465.75, 793.35 and 1120.77 ms, with 0xfff1038c reading 0. Stock drops
+    // phase 0 on the RAW interrupt, 0.2 ms before that frame's end.
+    let (mut d, mut h, _) = line_timed_input();
+    let raw = next_raw_irq(&mut d, &mut h);
+    let end = raw - 4_000 + 10_000;
+    write(&mut d, &mut h, 0xfff100c8, 0);
+    write(&mut d, &mut h, 0xfff100c4, 0x1_0003);
+    write(&mut d, &mut h, 0xfff1038c, 0x10002);
+    // Started with phase 0 already deselected: it waits for a selection.
+    write(&mut d, &mut h, 0xfff100dc, 0);
+    write(&mut d, &mut h, 0xfff100d8, 0x1_0003);
+    while h.now < end + 1_000 {
+        assert_eq!(
+            read(&mut d, &mut h, 0xfff100c4),
+            if h.now <= end { 0x1_0003 } else { 0x8000_0003 }
+        );
+        let tick = d.next_deadline(h.now).unwrap().min(end + 1_000);
+        advance(&mut d, &mut h, tick);
+    }
+    assert_eq!(read(&mut d, &mut h, 0xfff100c4), 0x8000_0003);
+    assert_eq!(read(&mut d, &mut h, 0xfff100d8), 0x1_0003);
 }
 #[test]
 fn a_gate_turning_on_starts_a_synced_sensor_frame() {
@@ -865,6 +934,7 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
             secondary: true,
             companion_secondary: true,
             gate_start_edges: true,
+            raw_delay_lines: None,
         });
         let mut d = ImageInput::new(o, w).unwrap();
         let mut h = TestHost::new();
@@ -995,6 +1065,7 @@ fn a_selection_joining_the_first_sensor_frame_counts_from_its_start() {
         secondary: true,
         companion_secondary: true,
         gate_start_edges: true,
+        raw_delay_lines: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -1044,6 +1115,7 @@ fn register_sources_can_explicitly_follow_a_synthetic_sensor_without_input_enabl
         secondary: true,
         companion_secondary: false,
         gate_start_edges: false,
+        raw_delay_lines: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -1097,6 +1169,7 @@ fn explicit_sensor_clock_refuses_missing_sources_and_unused_periodic_fields() {
         secondary: true,
         companion_secondary: false,
         gate_start_edges: false,
+        raw_delay_lines: None,
     });
     assert!(ImageInput::new(options, input_wiring()).is_err());
     assert!(
@@ -1173,9 +1246,7 @@ fn raw_sensor_freezes_frame_packs12_preserves_padding_and_waits_for_ack() {
 
 #[test]
 fn a_still_raw_read_out_over_its_transfer_time_interrupts_inside_its_frame() {
-    // X-E2S single still: the RAW latched at the phase-0 edge that starts the
-    // 151.5 ms frame (card 63) completed 13 ms after that edge (kit 65).
-    // Stock clears the RAW status and enables its interrupt about 10.8 ms
+    // A body without line-timed RAW readouts. Stock clears the RAW status and enables its interrupt about 10.8 ms
     // after the edge, so the interrupt needs a transfer that is still running
     // then. A transfer that has already landed is cleared without one, and
     // the interrupt waits for the RAW latched when the frame ends.
@@ -2013,6 +2084,7 @@ fn source_mask_clock_keeps_line_geometry_out_of_the_frame_period() {
         secondary: true,
         companion_secondary: true,
         gate_start_edges: false,
+        raw_delay_lines: None,
     });
     let mut d = ImageInput::new(o, input_wiring()).unwrap();
     let mut h = TestHost::new();
@@ -2064,6 +2136,7 @@ fn physical_scan_period_changes_phase_edges_without_host_observation_effects() {
         secondary: true,
         companion_secondary: true,
         gate_start_edges: false,
+        raw_delay_lines: None,
     });
     let period = std::sync::Arc::new(std::sync::Mutex::new(10));
     let mut w = input_wiring();
@@ -2248,6 +2321,7 @@ fn record_phase_has_an_independent_register_gated_frame_edge() {
         secondary: true,
         companion_secondary: true,
         gate_start_edges: false,
+        raw_delay_lines: None,
     });
     let mut d = ImageInput::new(o, input_wiring()).unwrap();
     write(&mut d, &mut h, 0xfff10048, 1);
@@ -2349,6 +2423,7 @@ fn started_comparators_fire_once_at_their_frame_point_and_release_the_curtains()
         secondary: false,
         companion_secondary: false,
         gate_start_edges: false,
+        raw_delay_lines: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();

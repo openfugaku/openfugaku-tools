@@ -384,3 +384,11 @@ def test_open_camera_refuses_a_non_bool_data_cache_timing() -> None:
     for bad in (1, "yes", None):
         with pytest.raises(TypeError, match="data_cache_timing"):
             Board.open_camera(body="x70", data_cache_timing=bad)  # ty: ignore[invalid-argument-type]  # deliberately invalid
+
+
+def test_open_camera_takes_a_phone() -> None:
+    """The phone reaches the native description: an unknown body is refused after parsing it."""
+    with pytest.raises(TypeError, match="phone"):
+        Board.open_camera(body="x70", phone="phone")  # ty: ignore[invalid-argument-type]  # deliberately invalid
+    with pytest.raises(Exception, match="no-such-body|body"):
+        Board.open_camera(body="no-such-body", phone={"address": [2, 0, 0, 0, 0, 2]})

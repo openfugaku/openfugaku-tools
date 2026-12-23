@@ -15,6 +15,14 @@ fn output_with_still_clock(
     irq: u32,
     still_clock: Option<fujimod_emulator_imaging::exr2_isp::dma::Clock>,
 ) -> (OutputChannel, ImageFrames, IrqRoutes) {
+    output_with_memory_outputs(base, irq, still_clock, None)
+}
+fn output_with_memory_outputs(
+    base: u64,
+    irq: u32,
+    still_clock: Option<fujimod_emulator_imaging::exr2_isp::dma::Clock>,
+    memory_outputs: Option<fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputHandle>,
+) -> (OutputChannel, ImageFrames, IrqRoutes) {
     let frames = ImageFrames::new(ImageLayout {
         width: 8,
         height: 2,
@@ -36,7 +44,7 @@ fn output_with_still_clock(
             channel: usize::from(irq == 0x2d),
             channels: fujimod_emulator_imaging::exr2_isp::output_channels::OutputChannels::default(),
             frames: frames.clone(),
-            memory_outputs: None,
+            memory_outputs,
             routes: routes.clone(),
         },
     )
@@ -204,6 +212,53 @@ fn single_frame_readout_uses_the_still_clock() {
     assert!(m.effects.is_empty());
     advance(&mut d, &mut m, 35);
     assert_eq!(m.effects, [Effect::Dma(0x4000, 32), Effect::Irq(0, 0x2c)]);
+}
+#[test]
+fn single_frame_readout_waits_for_the_sensor_to_read_its_window() {
+    // X-E2S cards 62 and 63: a single still's 151.5 ms frame outlasts the
+    // bank's own latency. A bank that completed first let stock take the burst
+    // path at the RAW interrupt and wait forever for the still.
+    use fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputs;
+    for (window_end, completes) in [(Some(40), 40), (Some(12), 22), (None, 22)] {
+        let base = 0xfff12000;
+        let sensor = std::sync::Arc::new(std::sync::Mutex::new(MemoryOutputs {
+            sensor_window_end: window_end,
+            ..Default::default()
+        }));
+        let (mut d, frames, _) = output_with_memory_outputs(
+            base,
+            0x2c,
+            Some(fujimod_emulator_imaging::exr2_isp::dma::Clock::Fixed { ticks: 12 }),
+            Some(sensor.clone()),
+        );
+        let mut m = Memory::default();
+        for (o, v) in [
+            (4, 0x10007),
+            (0xb0, 0x10007),
+            (0xb4, 7),
+            (0xc0, 0x4000),
+            (0xc4, 8),
+            (0xd8, 1),
+            (0, 0x10001),
+        ] {
+            write(&mut d, &mut m, base + o, v);
+        }
+        frames
+            .publish(FrameEdge { index: 1, tick: 10 }, &[7; 32])
+            .unwrap();
+        advance(&mut d, &mut m, 10);
+        assert_eq!(d.next_deadline(10), Some(completes));
+        advance(&mut d, &mut m, completes);
+        assert_eq!(m.effects, [Effect::Dma(0x4000, 32), Effect::Irq(0, 0x2c)]);
+        // Continuous live-view frames keep their own clock.
+        write(&mut d, &mut m, base + 0xd4, 1);
+        frames
+            .publish(FrameEdge { index: 2, tick: 50 }, &[9; 32])
+            .unwrap();
+        sensor.lock().unwrap().sensor_window_end = Some(90);
+        advance(&mut d, &mut m, 50);
+        assert_eq!(d.next_deadline(50), Some(55));
+    }
 }
 #[test]
 fn output_stop_masked_irq_completion_and_refusals() {

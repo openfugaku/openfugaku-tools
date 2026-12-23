@@ -1,0 +1,12 @@
+{
+  "$schema": "https://fujimod.com/schemas/body.schema.json",
+  "schema": 1,
+  "id": "x100",
+  "soc_id": "exr",
+  "storage_slots": [
+    {
+      "id": "sd_card",
+      "basis": "FINEPIX X100 Owner's Manual: one SD card slot (SD, SDHC, SDXC)."
+    }
+  ]
+}

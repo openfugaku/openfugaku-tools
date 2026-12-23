@@ -128,6 +128,12 @@
       "sha256": "f43ef5154682248f53fab54cca4238cfc8904f31f84ac4ce1eeca222ffd28142"
     },
     {
+      "name": "alarm_wake",
+      "address": 19515856,
+      "size": 316,
+      "sha256": "b9687b74f9da67ddfdbe88bcaba960de440a190a921cacef7e28cf169add522b"
+    },
+    {
       "name": "deferred_timer_start",
       "address": 19320128,
       "size": 608,
@@ -216,12 +222,37 @@
       "pending_mode_address": 28243675,
       "menu_active_address": 27033160
     },
-    "power_off": null,
+    "power_off": {
+      "entry": 35284232,
+      "halt": 35284376,
+      "power_cut": 18626364,
+      "request_deadline_offset": 8,
+      "alarm": {
+        "seconds": [
+          37
+        ],
+        "enable": 25,
+        "enable_value": 1
+      },
+      "deadline_parameter": null,
+      "rollover_parameter": null,
+      "fixed_interval": null,
+      "wake_configuration": {
+        "pointer": 24357280,
+        "keys": [
+          949,
+          950
+        ],
+        "value": 1,
+        "alarm_wake": 19515856,
+        "boot_cause": 2
+      }
+    },
     "parameter_storage": {
       "address": 52623140,
       "bytes": 12
     },
-    "runtime_qualified": false,
+    "runtime_qualified": true,
     "request_token": {
       "offset": 8,
       "value": 16908289

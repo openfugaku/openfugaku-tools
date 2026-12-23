@@ -3653,7 +3653,7 @@
           "type": "string"
         },
         "bus_limit_bytes": {
-          "description": "Exclusive extent of the DRAM that bus masters address, when the\nmemory plan places their buffers above `limit_bytes`. Between the two,\nthe processors see other hardware; DMA reaches DRAM wherever no device\nor on-chip memory decodes the address.",
+          "description": "Exclusive extent of the DRAM that bus masters address, when the\nmemory plan places their buffers above `limit_bytes`. Between the two,\nthe processors see other hardware; DMA reaches DRAM wherever no\non-chip memory decodes the address, under the processors' device\nwindows too.",
           "format": "uint64",
           "minimum": 0,
           "type": [

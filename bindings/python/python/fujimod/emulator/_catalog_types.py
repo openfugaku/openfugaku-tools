@@ -4781,6 +4781,7 @@ class NativeImageInputInputsClock(TypedDict, total=False):
     companion_secondary: Required[bool]
     gate_start_edges: NotRequired[bool]
     mode: Required[NativeImageInputInputsClockMode]
+    raw_delay_lines: NotRequired[int | None]
     secondary: Required[bool]
     source: Required[NativeImageInputInputsClockSource]
 
@@ -5852,7 +5853,7 @@ class ResetBatteryGauge(TypedDict, total=False):
 
 class ResetByteI2cInput(TypedDict, total=False):
     basis: Required[str]
-    register_chip: NotRequired[ResetRegisterChipInput | None]
+    register_chips: NotRequired[list[ResetRegisterChipInput] | None]
     touch_chip: NotRequired[ResetTouchChipInput | None]
 
 
@@ -5883,6 +5884,10 @@ class ResetCodeWindow(TypedDict, total=False):
     sha256: Required[str]
 
 
+class ResetCommandByteInput(TypedDict, total=False):
+    clears: Required[list[tuple[int, int, int]]]
+
+
 class ResetControlOverride(TypedDict, total=False):
     input: Required[dict[str, list[ResetKeyOverride]]]
 
@@ -5890,6 +5895,7 @@ class ResetControlOverride(TypedDict, total=False):
 class ResetCountdownDial(TypedDict, total=False):
     channel: Required[int]
     control: Required[str]
+    increase_counts_down: NotRequired[bool]
     phase_ticks: Required[int]
     rest_phase: Required[int]
 
@@ -6178,6 +6184,7 @@ class ResetProcessedFrameInput(TypedDict, total=False):
 class ResetRegisterChipInput(TypedDict, total=False):
     address: Required[int]
     basis: Required[str]
+    command_byte: NotRequired[ResetCommandByteInput | None]
     registers: Required[list[tuple[int, int]]]
 
 
@@ -6244,6 +6251,7 @@ class ResetSensorInput(TypedDict, total=False):
     basis: Required[str]
     frame_active_ticks: Required[int]
     frame_period_ticks: Required[int]
+    readout_hold: NotRequired[ResetGpioPad | None]
     single_read_descriptor: NotRequired[bool]
     statistics_scene: Required[ResetStatisticsScene]
 

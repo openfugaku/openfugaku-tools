@@ -8,6 +8,7 @@ import type { Firmware } from '../../catalog';
 import type { ReleaseFiles } from '../../patch/release';
 import { loadOtaRelease, sdBootV2AssetBase, type SdBootV2Release } from '../../ota/release';
 import {
+  sdBootV2Files,
   sdBootV2For,
   sdBootV2Plan,
   conflicting,
@@ -26,6 +27,7 @@ export function SdBootV2Download(props: {
   selection?: { params: URLSearchParams; onChange: (models: readonly string[]) => void };
   release?: ReleaseFiles & {
     firmwareTags?: Record<string, string>;
+    processorTags?: Record<string, string>;
     releaseBases?: Record<string, string>;
   };
   catalog: readonly Firmware[];
@@ -51,12 +53,13 @@ export function SdBootV2Download(props: {
   const chosen = createMemo(() => cameras().filter((camera) => chosenIds().has(camera.id)));
   const blocked = createMemo(() => conflicting(cameras(), chosen(), card()));
   const processors = createMemo(() => [...new Set(chosen().map((camera) => camera.processor))]);
+  /** Cameras of different processors never share an SD card, so the first one's files apply. */
+  const boot = createMemo(() => sdBootV2For(processors()[0] ?? ''));
   const rootFiles = createMemo(() => [
     ...new Set(
-      processors().flatMap((processor) => {
-        const boot = sdBootV2For(processor);
-        return boot ? ['FFBOOT.BIN', 'FFSYS.BIN', boot.stage2] : [];
-      }),
+      chosen().flatMap((camera) =>
+        sdBootV2Files(card(), camera.processor, camera.id).files.map((file) => file.path),
+      ),
     ),
   ]);
   const recipes = createMemo(() => {
@@ -85,6 +88,7 @@ export function SdBootV2Download(props: {
       releases: loaded(),
       excluded: excluded(),
       firmwareTags: props.release?.firmwareTags,
+      processorTags: props.release?.processorTags,
     }),
   );
   const pending = () => chosen().some((camera) => !releases().has(camera.id));
@@ -277,9 +281,7 @@ export function SdBootV2Download(props: {
         name: `${camera.model} version ${camera.version}`,
       }))}
       files={['FUJIMOD', ...rootFiles()]}
-      loader={processors()
-        .map((processor) => sdBootV2For(processor)?.stage2)
-        .find(Boolean)}
+      boot={boot()}
       download={undefined}
     />
   );

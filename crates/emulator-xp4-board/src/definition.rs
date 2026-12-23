@@ -314,6 +314,13 @@ pub struct Definition {
     /// Completion line of the sensor unit's command at +0x404.
     #[serde(default)]
     pub imaging_unit_irq: Option<u32>,
+    /// A GPIO pad (bank, pin) through which the firmware holds the declared
+    /// `imaging` sensor's read-out: while the pad is a GPIO (function 0) with
+    /// its output latch high, frames end with no end-of-frame timing line
+    /// (see `fujimod_emulator_sensor_input::sensor::Sensor::set_readout_held`).
+    /// Absent by default. X-T3 5.11: pad 4.5.
+    #[serde(default)]
+    pub imaging_readout_hold: Option<(u8, u8)>,
     /// The declared `imaging` sensor's frames of one readout last as long as
     /// the sensor command block's timing generator programs (see
     /// `fujimod_emulator_sensor_input::sensor::GeneratorTiming`); absent by
@@ -472,7 +479,8 @@ pub struct SensorExposure {
 }
 
 /// A command dial whose quadrature phases drive a countdown timer channel's
-/// count inputs, the host's name for it, and the time between its edges.
+/// count inputs, the host's name for it, the time between its edges, and
+/// whether its increase step counts the channel down.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CountdownDial {
@@ -480,6 +488,8 @@ pub struct CountdownDial {
     pub channel: usize,
     pub phase_ticks: u64,
     pub rest_phase: u8,
+    #[serde(default)]
+    pub increase_counts_down: bool,
 }
 
 /// One command dial read as two ADC channels (phase bit 1 on the first): the

@@ -421,6 +421,37 @@ pub struct Devices {
     sensor: Option<fujimod_emulator_sensor_input::sensor::Sensor>,
 }
 
+/// Follows the GPIO pad that holds the imaging sensor's read-out (see
+/// [`Devices::imaging_readout_hold`]).
+struct ReadoutHold {
+    sensor: fujimod_emulator_sensor_input::sensor::Sensor,
+    port: usize,
+    pin: usize,
+}
+
+impl ReadoutHold {
+    fn follow(&self, pins: &fujimod_emulator_ip::socionext::gpio::Pins) {
+        let function = pins.register(self.port, 3 + self.pin / 8) >> (self.pin % 8 * 2) & 3;
+        let high = pins.register(self.port, 0) & (1 << self.pin) != 0;
+        self.sensor.set_readout_held(function == 0 && high);
+    }
+}
+
+impl fujimod_emulator_ip::socionext::gpio::OutputWatcher for ReadoutHold {
+    fn output_changed(
+        &mut self,
+        pins: &mut fujimod_emulator_ip::socionext::gpio::Pins,
+        port: usize,
+        _bit: usize,
+        _high: bool,
+        _now: u64,
+    ) {
+        if port == self.port {
+            self.follow(pins);
+        }
+    }
+}
+
 impl Devices {
     pub fn byte_i2c(&mut self, input: super::definition::ByteI2c) -> Result<(), String> {
         if !(32..512).contains(&input.irq)
@@ -489,6 +520,30 @@ impl Devices {
         }
         self.pins = Some(pins);
         self.gpio = Some(id);
+        Ok(())
+    }
+    /// The firmware holds the imaging sensor's read-out through GPIO pad
+    /// `pin` of bank `port`: while the pad is a GPIO (function 0, in the
+    /// two-bit function words +0x0c and +0x10) with its output latch (+0x00)
+    /// high, the sensor's frames end with no end-of-frame timing line (see
+    /// `fujimod_emulator_sensor_input::sensor::Sensor::set_readout_held`).
+    pub fn imaging_readout_hold(&mut self, port: usize, pin: usize) -> Result<(), String> {
+        if port >= 16 || pin >= 16 {
+            return Err("Invalid imaging read-out hold pad".into());
+        }
+        let sensor = self
+            .sensor
+            .clone()
+            .ok_or("An imaging read-out hold requires the imaging wiring")?;
+        let pins = self
+            .pins
+            .clone()
+            .ok_or("An imaging read-out hold requires GPIO wiring")?;
+        let hold = std::sync::Arc::new(std::sync::Mutex::new(ReadoutHold { sensor, port, pin }));
+        let mut pins = pins.lock().unwrap();
+        hold.lock().unwrap().follow(&pins);
+        pins.watch(0, hold.clone());
+        pins.watch(3 + pin / 8, hold);
         Ok(())
     }
     pub fn temperature(&mut self, value: i32, ticks: u64) -> Result<(), String> {
@@ -919,6 +974,7 @@ impl Devices {
                 channel: d.channel,
                 phase_ticks: d.phase_ticks,
                 rest_phase: d.rest_phase,
+                increase_counts_down: d.increase_counts_down,
             })
             .collect();
         let model = CountdownTimers::new(base, routes, &wiring)?;
@@ -2856,6 +2912,119 @@ mod imaging_admission_tests {
             .filter(|(l, _)| *l == line)
             .map(|(_, level)| *level)
             .collect()
+    }
+    /// Rises of the end-of-frame line (timing[1] = 100) and of the frame start
+    /// pulse (101) while the sensor streams three frames, after `writes` to the
+    /// GPIO block (offset, value) set up the read-out hold pad 4.5 (bank 4 at
+    /// +0x100).
+    fn held_frame_lines(writes: &[(u64, u64)]) -> (usize, usize) {
+        use fujimod_emulator_devices::test_host::recording::RecordingHost;
+        let mut devices = Devices::empty();
+        devices
+            .imaging(
+                map(None),
+                (100, 50, 10, 8),
+                (Some((0x59, 4)), Some((0, 1))),
+                None,
+                false,
+                Some(101),
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+        devices.gpio(0xfff41000, [0; 16], vec![], None).unwrap();
+        devices.imaging_readout_hold(4, 5).unwrap();
+        let mut gpio = devices.models[devices.gpio.unwrap()].take().unwrap();
+        let mut command = devices.models[0].take().unwrap();
+        let mut receiver = devices.models[1].take().unwrap();
+        let mut host = RecordingHost {
+            ram: vec![0x81, 0, 0, 0, 0, 0, 0, 0],
+            ram_base: 0x1000,
+            ..Default::default()
+        };
+        for &(offset, value) in writes {
+            gpio.write(
+                &mut Cx::new(&mut host, 0, 0, 0),
+                0xfff41000 + offset,
+                4,
+                value,
+            );
+        }
+        // Both timing lines enabled.
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xfff6c140, 4, 15);
+        for (offset, value) in [(0x210, 0x1000), (0x208, 0x10401), (0x218, 8), (0x204, 1)] {
+            command.write(
+                &mut Cx::new(&mut host, 0, 0, 0),
+                0xfff6c000 + offset,
+                4,
+                value,
+            );
+        }
+        host.now = 10;
+        command.read(&mut Cx::new(&mut host, 0, 0, 0), 0xfff6c204, 4);
+        receiver.write(&mut Cx::new(&mut host, 0, 0, 0), 0xfff69000, 4, 0);
+        for _ in 0..3 {
+            host.now += 100;
+            receiver.read(&mut Cx::new(&mut host, 0, 0, 0), 0xfff69000, 4);
+        }
+        let rises = |line| host.irqs.iter().filter(|&&irq| irq == (line, true)).count();
+        (rises(100), rises(101))
+    }
+    #[test]
+    fn a_held_readout_pad_withholds_the_end_of_frame_line() {
+        let (ends, starts) = held_frame_lines(&[]);
+        assert!(ends > 0 && starts > 0, "{ends} {starts}");
+        // X-T3 5.11 (0x020cf9f0): pad 4.5 a GPIO (bank +0x0c bits 10..11 = 0), latch
+        // (bank +0x00) high.
+        let held = [(0x10c, 0x0c00_0000), (0x100, 0x0020_0020)];
+        assert_eq!(held_frame_lines(&held), (0, starts));
+        // A GPIO with its latch low does not hold.
+        assert_eq!(
+            held_frame_lines(&[(0x10c, 0x0c00_0000), (0x100, 0x0020_0000)]),
+            (ends, starts)
+        );
+        // Released to its function (0x020cfa24: bank +0x0c bits 10..11 = 1), the
+        // latch still high.
+        let released = [held[0], held[1], (0x10c, 0x0c00_0400)];
+        assert_eq!(held_frame_lines(&released), (ends, starts));
+        // The same pad of another bank does not hold.
+        let other = [(0x0cc, 0x0c00_0000), (0x0c0, 0x0020_0020)];
+        assert_eq!(held_frame_lines(&other), (ends, starts));
+        // Held through the latch first, then the function.
+        let latch_first = [
+            (0x100, 0x0020_0020),
+            (0x10c, 0x0c00_0400),
+            (0x10c, 0x0c00_0000),
+        ];
+        assert_eq!(held_frame_lines(&latch_first), (0, starts));
+    }
+    #[test]
+    fn a_readout_hold_needs_the_imaging_and_gpio_wiring() {
+        let mut devices = Devices::empty();
+        devices.gpio(0xfff41000, [0; 16], vec![], None).unwrap();
+        assert!(devices.imaging_readout_hold(4, 5).is_err());
+        let mut devices = Devices::empty();
+        devices
+            .imaging(
+                map(None),
+                (100, 50, 10, 8),
+                (Some((0x59, 4)), Some((0, 1))),
+                None,
+                false,
+                None,
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+        assert!(devices.imaging_readout_hold(4, 5).is_err());
+        devices.gpio(0xfff41000, [0; 16], vec![], None).unwrap();
+        assert!(devices.imaging_readout_hold(16, 5).is_err());
+        assert!(devices.imaging_readout_hold(4, 16).is_err());
+        assert!(devices.imaging_readout_hold(4, 5).is_ok());
     }
     /// Ticks at which `line` rises while the sensor streams, after the timing
     /// generator is programmed for frames of 20 lines of 10 clocks, one sensor

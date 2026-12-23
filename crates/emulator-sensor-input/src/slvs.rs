@@ -46,7 +46,9 @@ pub struct Wiring {
     ///
     /// The timing frames also go on while the sensor is in standby, as long as the sensor
     /// command block's timing generator runs ([`Sensor::generator_running`]). An enabled input
-    /// buffer completes its frame at the end of each of them, data or not.
+    /// buffer completes its frame at the end of each of them, data or not. A sensor in standby
+    /// reads no frame out: its timing frames raise the frame-start timing and no frame-end
+    /// timing.
     pub timing_without_link: bool,
     pub control: Control,
 }
@@ -287,7 +289,15 @@ impl Device for Receiver {
                     cx.fail(error);
                     return;
                 }
-                if self.wiring.timing_output {
+                // A sensor in standby reads no frame out, so its timing-only frame raises the
+                // frame-start timing (above) but no frame-end timing (+0x144 bits 2|3). X-S10
+                // 3.11 MF live view: the firmware puts the sensor to sleep (0x024abac0) and
+                // counts 11 frame starts (0x02489600, frame-start callback 0x0247fed4) before
+                // it wakes it and reads a frame out. The frame-end callback 0x0248417c re-arms
+                // that count (0x0247f8bc), so a frame end in every sleeping frame keeps it at 1
+                // and live view never resumes. A streaming sensor with the link stopped (a
+                // long exposure) still ends its frames.
+                if self.wiring.timing_output && self.sensor.streaming() {
                     self.sensor.timing(cx, false);
                 }
             } else if end && self.state.active {
@@ -795,7 +805,9 @@ mod tests {
     /// X-S10 3.11: opening the menu stops the link and puts the sensor in standby (register 0
     /// bit 0) while the timing generator runs; the mode change counts timing callbacks. With
     /// `timing_without_link` the timing frames go on, without data, until the generator stops;
-    /// with the generator stopped, standby ends them at once.
+    /// with the generator stopped, standby ends them at once. A sensor in standby reads no
+    /// frame out: its timing frames raise the frame-start timing (+0x144 bits 0|1) and no
+    /// frame-end timing (bits 2|3).
     #[test]
     fn timing_frames_follow_the_running_generator_while_the_sensor_is_in_standby() {
         for running in [true, false] {
@@ -824,7 +836,8 @@ mod tests {
                 assert_eq!(timing(&sensor) & 3, if running { 3 } else { 0 });
                 host.now = frame * PERIOD + ACTIVE;
                 receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
-                assert_eq!(timing(&sensor), if running { 15 } else { 0 });
+                // No read-out in standby: the frame start's timing only, no frame end.
+                assert_eq!(timing(&sensor), if running { 3 } else { 0 });
                 sensor.image_write(&mut Cx::new(&mut host, 0, 0, 0), 0x144, 15);
             }
             // No data and no receiver causes in standby.
@@ -838,6 +851,40 @@ mod tests {
             assert_eq!(timing(&sensor), 0);
             assert_eq!(receiver.next_deadline(host.now), None);
         }
+    }
+    /// X-S10 3.11 MF live view: the firmware stops the link, puts the sensor to sleep (standby)
+    /// and counts frame starts before it wakes it for one read-out. Each sleeping frame raises
+    /// the frame-start timing and none raises the frame-end timing; once the sensor is awake and
+    /// the link runs, the next frame ends again.
+    #[test]
+    fn sleeping_frames_start_without_ending_until_the_sensor_wakes() {
+        let (sensor, mut receiver, mut host) = rig(true);
+        receiver.wiring.timing_without_link = true;
+        sensor.generator_write(0x184, 1);
+        enable(&mut receiver, &mut host);
+        let timing = |sensor: &Sensor| sensor.image_reg(0x144);
+        receiver.write(&mut Cx::new(&mut host, 0, 0, 0), BASE, 4, 0);
+        sensor.0.lock().unwrap().registers.insert(0, 0x15);
+        for frame in 1..=11 {
+            host.now = frame * PERIOD;
+            receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
+            assert_eq!(timing(&sensor), 3, "frame {frame} start");
+            host.now = frame * PERIOD + ACTIVE;
+            receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
+            assert_eq!(timing(&sensor), 3, "frame {frame} end");
+            sensor.image_write(&mut Cx::new(&mut host, 0, 0, 0), 0x144, 15);
+        }
+        assert_eq!(sensor.0.lock().unwrap().frames[0], 0);
+        // The firmware wakes the sensor and restarts the link: the next frame is read out.
+        sensor.0.lock().unwrap().registers.insert(0, 0x14);
+        assert!(sensor.streaming());
+        enable(&mut receiver, &mut host);
+        host.now = 12 * PERIOD;
+        receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        host.now = 12 * PERIOD + ACTIVE;
+        receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        assert_eq!(timing(&sensor), 15);
+        assert_eq!(sensor.0.lock().unwrap().frames[0], 1);
     }
     /// An enabled input buffer completes a statistics frame at the end of every frame of the
     /// frame clock, a timing-only frame too (link stopped, sensor in standby, generator

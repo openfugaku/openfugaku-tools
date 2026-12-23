@@ -32,6 +32,33 @@ try {
     await changing;
     fixture.log.length = 0;
   });
+  await test('an absent camera nobody holds leaves the owner registry', async () => {
+    const [device] = await usb.discover(usb.DeviceFilter.Diagnostic);
+    const id = device.id;
+    const states = device.watch();
+    fixture.presence(false);
+    let state = await states.next();
+    while (state?.present) state = await states.next();
+    // Release every handle: only the registry still holds the absent owner.
+    states.close();
+    states.free();
+    device.free();
+    fixture.presence(true);
+    const [returned] = await usb.discover(usb.DeviceFilter.Diagnostic);
+    // A held owner resumes with its id (the test above); an unheld one is
+    // gone, so the returning camera gets a fresh owner.
+    assert.notEqual(returned.id, id);
+    // Leave no owner for the tests below: unplugged and unheld, it is forgotten.
+    const leaving = returned.watch();
+    fixture.presence(false);
+    state = await leaving.next();
+    while (state?.present) state = await leaving.next();
+    leaving.close();
+    leaving.free();
+    returned.free();
+    fixture.presence(true);
+    fixture.log.length = 0;
+  });
   await test('one Rust owner serves local and remote sessions through share start and stop', async () => {
     const [device] = await usb.discover(usb.DeviceFilter.Diagnostic);
     const events = device.watch();
@@ -234,6 +261,37 @@ try {
     remote.free();
     device.free();
     rediscovered.free();
+    selection.free();
+    options.free();
+    limits.free();
+  });
+  await test('a camera replugged while a session held it opens for the next session', async () => {
+    const [device] = await usb.discover(usb.DeviceFilter.Diagnostic);
+    await device.open();
+    const selection = new usb.InterfaceSelection(1, 2, 3),
+      limits = new usb.FirmwareLimits(256, 256, 256, 256),
+      options = new usb.TransferOptions(1000, 4096);
+    const held = await device.acquireSession(selection, limits, options);
+    const states = device.watch();
+    fixture.presence(false);
+    let state = await states.next();
+    while (state?.present) state = await states.next();
+    fixture.presence(true);
+    while (!state?.present) state = await states.next();
+    // The held session keeps the owner from reopening as the camera returns.
+    await assert.rejects(device.open(), /still holds/);
+    held.free();
+    // Reconnecting reset the camera: nothing from before it stays fenced.
+    assert.equal(device.status.fenced, false);
+    const session = await device.acquireSession(selection, limits, options);
+    assert.equal((await session.deviceInfo(usb.InfoSelector.Product)).text, 'SYNTHETIC');
+    assert.deepEqual(await session.close(), Uint8Array.of(0xaa, 0xbb));
+    assert.equal(device.status.open, true);
+    session.free();
+    states.close();
+    states.free();
+    await device.close();
+    device.free();
     selection.free();
     options.free();
     limits.free();

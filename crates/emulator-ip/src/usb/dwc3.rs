@@ -358,7 +358,10 @@ impl Dwc3 {
             return Ok(Reply::Nak);
         }
         let kind = w[3] >> 4 & 63;
-        if !(1..=5).contains(&kind) || w[3] & 4 != 0 || w[3] & 2 == 0 || (kind == 2) != setup {
+        // Bulk OUT may be chained (CHN set, LST clear): the bus data continues in the
+        // next TRB in memory, and only the last one completes the transfer.
+        let chained = ep >= 2 && out.is_some() && w[3] & 6 == 4;
+        if !(1..=5).contains(&kind) || !chained && w[3] & 6 != 2 || (kind == 2) != setup {
             return Err("Unsupported DWC3 TRB type, chain or setup phase".into());
         }
         if (kind == 1) != (ep >= 2)
@@ -377,6 +380,9 @@ impl Dwc3 {
             .ok_or("DWC3 TRB cursor exceeds its transfer length")?;
         let maximum = u32::from(endpoint.max_packet);
         let events = endpoint.events;
+        if chained && !(w[2] & 0xffffff).is_multiple_of(maximum.max(1)) {
+            return Err("DWC3 chained OUT TRB must cover whole packets".into());
+        }
         // An OUT data TRB covers whole packets (databook: OUT transfer sizes
         // are multiples of MaxPacketSize), so it may exceed wLength.
         let expected = u32::from(self.state.control.remaining);
@@ -435,9 +441,18 @@ impl Dwc3 {
         } else if matches!(kind, 3 | 4) {
             self.state.control = Control::default();
         }
+        if chained && short {
+            return Err("Unsupported short packet inside a chained DWC3 transfer".into());
+        }
         if complete {
             cx.ram_write(trb + 8, &((w[2] & !0xffffff) | left).to_le_bytes())?;
             cx.ram_write(trb + 12, &(w[3] & !1).to_le_bytes())?;
+        }
+        if complete && chained {
+            self.state.endpoints[ep].trb =
+                Some(trb.checked_add(16).ok_or("DWC3 TRB address overflow")?);
+            self.state.endpoints[ep].cursor = 0;
+        } else if complete {
             self.state.endpoints[ep].trb = None;
             self.state.endpoints[ep].cursor = 0;
             let status = (if short { 2 } else { 0 })

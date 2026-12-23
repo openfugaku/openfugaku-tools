@@ -360,7 +360,7 @@ pub struct Xt20TouchPanelInput {
     pub input_ready_irq: u64,
 }
 
-/// A byte I2C controller present on the body, with at most one peer on its bus.
+/// A byte I2C controller present on the body and the peers on its bus.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -368,13 +368,14 @@ pub struct Xt20TouchPanelInput {
 pub struct ByteI2cInput {
     /// Declared basis.
     pub basis: String,
-    /// Touch chip answering on this bus. At most one of `touch_chip` and `register_chip` is
+    /// Touch chip answering on this bus. At most one of `touch_chip` and `register_chips` is
     /// declared; the bus has no peer when both are absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub touch_chip: Option<TouchChipInput>,
-    /// Register-file chip answering on this bus.
+    /// Register-file chips on this bus, one to eight at distinct addresses, each answering
+    /// its own address. A bus with one chip lists one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub register_chip: Option<RegisterChipInput>,
+    pub register_chips: Option<Vec<RegisterChipInput>>,
 }
 
 /// A chip with one-byte register addresses: the first byte of a write selects a register,
@@ -390,8 +391,24 @@ pub struct RegisterChipInput {
     pub address: u8,
     /// Register values at power-on, as register and value pairs.
     pub registers: Vec<(u8, u8)>,
+    /// The chip takes a command byte (TAOS/AMS light and proximity sensors) instead of a
+    /// plain register address: bit 7 set, bits 6:5 the transaction type (0 repeated byte,
+    /// 1 auto-increment, 3 special function) and bits 4:0 the register.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_byte: Option<CommandByteInput>,
     /// Declared basis.
     pub basis: String,
+}
+
+/// The special functions of a command-byte register chip.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetCommandByteInput"))]
+pub struct CommandByteInput {
+    /// Special-function command bytes, each with the register whose bits it clears and
+    /// those bits: command byte, register, bit mask.
+    pub clears: Vec<(u8, u8, u8)>,
 }
 
 /// A touch chip with 16-bit register addresses and an input-ready interrupt.
@@ -602,6 +619,10 @@ pub struct CountdownDial {
     pub phase_ticks: u64,
     /// Gray-code phase at rest (A in bit 1, B in bit 0).
     pub rest_phase: u8,
+    /// Whether the dial's increase step counts the channel down; it counts up
+    /// when absent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub increase_counts_down: bool,
 }
 
 /// Frame period of the imaging pipeline: the frame sync, the statistics
@@ -822,6 +843,11 @@ pub struct SensorInput {
     pub frame_active_ticks: u64,
     /// Declared frame period ticks.
     pub frame_period_ticks: u64,
+    /// Output pad through which the firmware holds the sensor's read-out:
+    /// while it is a GPIO with its output latch high, frames end with no
+    /// end-of-frame timing line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readout_hold: Option<GpioPad>,
     /// Accept the sensor command block's single-read DMA descriptor.
     #[serde(default, skip_serializing_if = "is_false")]
     pub single_read_descriptor: bool,
@@ -2205,6 +2231,11 @@ mod tests {
         let sensor: SensorInput = serde_json::from_value(sensor_opt_in.clone()).unwrap();
         assert!(sensor.single_read_descriptor);
         assert_eq!(serde_json::to_value(sensor).unwrap(), sensor_opt_in);
+        let mut sensor_hold = sensor_opt_in;
+        sensor_hold["readout_hold"] = serde_json::json!({"port": 4, "pin": 5});
+        let sensor: SensorInput = serde_json::from_value(sensor_hold.clone()).unwrap();
+        assert_eq!(sensor.readout_hold, Some(GpioPad { pin: 5, port: 4 }));
+        assert_eq!(serde_json::to_value(sensor).unwrap(), sensor_hold);
 
         let dotlcd = |basis: &str, transfer_bytes, delay_ticks| Xp4DotLcd {
             basis: basis.into(),

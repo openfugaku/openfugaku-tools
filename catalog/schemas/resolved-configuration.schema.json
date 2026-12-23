@@ -22827,6 +22827,15 @@
         "mode": {
           "$ref": "#/$defs/NativeImageInputInputsClockMode"
         },
+        "raw_delay_lines": {
+          "description": "A RAW transfer ends this many sensor lines after the last line of its\ninput window, instead of after `raw_dma_ticks`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "secondary": {
           "type": "boolean"
         },
@@ -27819,22 +27828,21 @@
     },
     "ResetByteI2cInput": {
       "additionalProperties": false,
-      "description": "A byte I2C controller present on the body, with at most one peer on its bus.",
+      "description": "A byte I2C controller present on the body and the peers on its bus.",
       "properties": {
         "basis": {
           "description": "Declared basis.",
           "type": "string"
         },
-        "register_chip": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetRegisterChipInput"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Register-file chip answering on this bus."
+        "register_chips": {
+          "description": "Register-file chips on this bus, one to eight at distinct addresses, each answering\nits own address. A bus with one chip lists one.",
+          "items": {
+            "$ref": "#/$defs/ResetRegisterChipInput"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "touch_chip": {
           "anyOf": [
@@ -27845,7 +27853,7 @@
               "type": "null"
             }
           ],
-          "description": "Touch chip answering on this bus. At most one of `touch_chip` and `register_chip` is\ndeclared; the bus has no peer when both are absent."
+          "description": "Touch chip answering on this bus. At most one of `touch_chip` and `register_chips` is\ndeclared; the bus has no peer when both are absent."
         }
       },
       "required": [
@@ -27989,6 +27997,45 @@
       ],
       "type": "object"
     },
+    "ResetCommandByteInput": {
+      "additionalProperties": false,
+      "description": "The special functions of a command-byte register chip.",
+      "properties": {
+        "clears": {
+          "description": "Special-function command bytes, each with the register whose bits it clears and\nthose bits: command byte, register, bit mask.",
+          "items": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "clears"
+      ],
+      "type": "object"
+    },
     "ResetControlOverride": {
       "additionalProperties": false,
       "description": "Explicit electrical predicates selected for a named control during a rehearsal.",
@@ -28022,6 +28069,10 @@
         "control": {
           "description": "Physical control id the host turns.",
           "type": "string"
+        },
+        "increase_counts_down": {
+          "description": "Whether the dial's increase step counts the channel down; it counts up\nwhen absent.",
+          "type": "boolean"
         },
         "phase_ticks": {
           "description": "Ticks between successive edges of one turn.",
@@ -29781,6 +29832,17 @@
           "description": "Declared basis.",
           "type": "string"
         },
+        "command_byte": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetCommandByteInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The chip takes a command byte (TAOS/AMS light and proximity sensors) instead of a\nplain register address: bit 7 set, bits 6:5 the transaction type (0 repeated byte,\n1 auto-increment, 3 special function) and bits 4:0 the register."
+        },
         "registers": {
           "description": "Register values at power-on, as register and value pairs.",
           "items": {
@@ -30154,6 +30216,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "readout_hold": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetGpioPad"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Output pad through which the firmware holds the sensor's read-out:\nwhile it is a GPIO with its output latch high, frames end with no\nend-of-frame timing line."
         },
         "single_read_descriptor": {
           "description": "Accept the sensor command block's single-read DMA descriptor.",
@@ -32501,7 +32574,7 @@
           "type": "string"
         },
         "bus_limit_bytes": {
-          "description": "Exclusive extent of the DRAM that bus masters address, when the\nmemory plan places their buffers above `limit_bytes`. Between the two,\nthe processors see other hardware; DMA reaches DRAM wherever no device\nor on-chip memory decodes the address.",
+          "description": "Exclusive extent of the DRAM that bus masters address, when the\nmemory plan places their buffers above `limit_bytes`. Between the two,\nthe processors see other hardware; DMA reaches DRAM wherever no\non-chip memory decodes the address, under the processors' device\nwindows too.",
           "format": "uint64",
           "minimum": 0,
           "type": [

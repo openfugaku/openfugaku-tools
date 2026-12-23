@@ -93,6 +93,7 @@ pub(crate) fn build(
         imaging,
         imaging_frame_start_pulse,
         imaging_unit_irq,
+        imaging_readout_hold,
         imaging_frame_timing,
         sensor_single_read_descriptor,
         imaging_still_scene,
@@ -542,6 +543,9 @@ pub(crate) fn build(
     if imaging_unit_irq.is_some() && imaging.is_none() {
         return Err("An imaging unit completion interrupt requires the imaging wiring".into());
     }
+    if imaging_readout_hold.is_some() && (imaging.is_none() || gpio.is_none()) {
+        return Err("An imaging read-out hold requires the imaging and GPIO wiring".into());
+    }
     if imaging_frame_timing.is_some() && imaging.is_none() {
         return Err("Imaging frame timing requires the imaging wiring".into());
     }
@@ -617,6 +621,11 @@ pub(crate) fn build(
         )?;
     } else if !gpio_interrupts.is_empty() || gpio_pad_readback.is_some() {
         return Err("GPIO interrupts or pad readback require GPIO wiring".into());
+    }
+    if let Some((port, pin)) = imaging_readout_hold {
+        devices
+            .get_or_insert_with(devices::Devices::empty)
+            .imaging_readout_hold(port.into(), pin.into())?;
     }
     if let Some(keys) = xpp_key_lines {
         let lines = external_lines

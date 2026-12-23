@@ -21,6 +21,8 @@ const EVENT_CHANNEL_PRIVILEGE: u8 = 0x18;
 /// WHISR bits 0-2 (TX, RX0 and RX1 done) clear when read in the default
 /// register mode.
 const READ_CLEAR_MASK: u32 = 0x7;
+/// WHISR bit 2: RX1 holds a packet the host has not been told about.
+const RX1_DONE: u32 = 4;
 
 /// X70 board ticks per millisecond (the run configuration's 12 MHz clock).
 const TICKS_PER_MILLISECOND: u64 = 12_000;
@@ -204,13 +206,20 @@ pub enum Change {
     Control(u32),
     InterruptEnable(u32),
     LowPower(u32),
-    ClearInterrupt(u32),
+    /// Clear WHISR bits, by reading them or by writing ones. The transfer
+    /// takes bus time: `received_frames` is the chip's count when it started,
+    /// so a frame that arrives meanwhile keeps its interrupt.
+    ClearInterrupt {
+        mask: u32,
+        received_frames: u64,
+    },
     ClearTx(usize),
     /// The 0x58-byte request-flag window: WHISR bits clear when read unless
     /// WHCR bit 1 selects write-one-to-clear, and both TX credit counters are
     /// drained by the read.
     RequestFlags {
         interrupt_mask: u32,
+        received_frames: u64,
         drain_tx: bool,
     },
     /// A FIFO read that removed this many queued packets from the named
@@ -316,6 +325,24 @@ impl Endpoint {
         self.interrupt_output && self.interrupt_status & self.interrupt_enable != 0
     }
 
+    fn clear_interrupt(&self, mask: u32) -> Change {
+        Change::ClearInterrupt {
+            mask,
+            received_frames: self.received_frames,
+        }
+    }
+
+    /// Clear the bits of `mask` except RX1's when a frame arrived after the
+    /// clearing transfer started, with the count then at `received_frames`.
+    fn end_interrupt_clear(&mut self, mask: u32, received_frames: u64) {
+        let raised = if self.received_frames == received_frames {
+            0
+        } else {
+            RX1_DONE
+        };
+        self.interrupt_status &= !mask | raised;
+    }
+
     pub fn low_power(&self, value: u32) -> Result<Change, String> {
         if value & !0x303 != 0 {
             return Err(format!("MT5931 unsupported WHLPCR bits {value:#x}"));
@@ -377,6 +404,7 @@ impl Endpoint {
             };
             let change = Some(Change::RequestFlags {
                 interrupt_mask,
+                received_frames: self.received_frames,
                 drain_tx: true,
             });
             return Ok((block, change));
@@ -392,7 +420,7 @@ impl Endpoint {
                 4 => self.low_power(value)?,
                 0xc if value & !6 == 0 => Change::Control(value),
                 0x14 => Change::InterruptEnable(value),
-                0x10 if self.control & 2 != 0 => Change::ClearInterrupt(value),
+                0x10 if self.control & 2 != 0 => self.clear_interrupt(value),
                 _ => {
                     return Err(format!(
                         "MT5931 unsupported register write {address:#x}={value:#x}"
@@ -414,9 +442,8 @@ impl Endpoint {
             0x14 => (self.interrupt_enable, None),
             0x10 => (
                 self.interrupt_status,
-                (self.control & 2 == 0).then_some(Change::ClearInterrupt(
-                    self.interrupt_status & READ_CLEAR_MASK,
-                )),
+                (self.control & 2 == 0)
+                    .then(|| self.clear_interrupt(self.interrupt_status & READ_CLEAR_MASK)),
             ),
             0x20 | 0x24 => {
                 let index = (address - 0x20) as usize;
@@ -543,7 +570,7 @@ impl Endpoint {
         packet.resize(padded + 4, 0);
         self.rx1.push_back(packet);
         self.received_frames += 1;
-        self.interrupt_status |= 4;
+        self.interrupt_status |= RX1_DONE;
     }
 
     fn push_event(&mut self, event: Vec<u8>) {
@@ -552,7 +579,7 @@ impl Endpoint {
             let padded = packet.len().div_ceil(4) * 4;
             packet.resize(padded + 4, 0);
             self.rx1.push_back(packet);
-            self.interrupt_status |= 4;
+            self.interrupt_status |= RX1_DONE;
         }
     }
 
@@ -1150,13 +1177,17 @@ impl Endpoint {
                     self.interrupt_output = false;
                 }
             }
-            Change::ClearInterrupt(mask) => self.interrupt_status &= !mask,
+            Change::ClearInterrupt {
+                mask,
+                received_frames,
+            } => self.end_interrupt_clear(mask, received_frames),
             Change::ClearTx(index) => self.tx_released[index..index + 4].fill(0),
             Change::RequestFlags {
                 interrupt_mask,
+                received_frames,
                 drain_tx,
             } => {
-                self.interrupt_status &= !interrupt_mask;
+                self.end_interrupt_clear(interrupt_mask, received_frames);
                 if drain_tx {
                     self.tx_released.fill(0);
                 }
@@ -1404,6 +1435,40 @@ mod tests {
         let packet = command(cid, true, sequence, body);
         transfer(e, 0x2c, true, &packet, packet.len());
         read_rx1(e);
+    }
+
+    /// Read or clear the interrupt status with `transfer` and let a frame
+    /// arrive while that transfer is on the bus.
+    fn frame_arrives_during(control: u32, address: u32, write: &[u8], quantity: usize) {
+        let mut e = endpoint();
+        e.commit(Change::InterruptEnable(0xffff_ff0f));
+        e.commit(Change::LowPower(1));
+        e.commit(Change::Control(control));
+        e.push_frame(0, &[0; 60]);
+        let (listed, change) = e
+            .transfer(address, !write.is_empty(), write, quantity)
+            .unwrap();
+        if quantity == 0x58 {
+            assert_eq!(listed[0x0e], 1, "the listing holds the first frame only");
+        }
+        e.push_frame(0, &[0; 80]);
+        e.commit(change.unwrap());
+        assert_eq!(e.rx1.len(), 2);
+        assert!(e.interrupt(), "the unlisted frame keeps its interrupt");
+
+        // Without a new frame the same transfer clears the interrupt.
+        let (_, change) = e
+            .transfer(address, !write.is_empty(), write, quantity)
+            .unwrap();
+        e.commit(change.unwrap());
+        assert!(!e.interrupt());
+    }
+
+    #[test]
+    fn frame_arriving_during_an_interrupt_status_transfer_keeps_its_interrupt() {
+        frame_arrives_during(0, 0x10, &[], 0x58);
+        frame_arrives_during(0, 0x10, &[], 4);
+        frame_arrives_during(2, 0x10, &4u32.to_le_bytes(), 4);
     }
 
     #[test]

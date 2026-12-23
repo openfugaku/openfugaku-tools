@@ -6,6 +6,26 @@
   "dram_bytes": 1610612736,
   "hardware": {
     "board": {
+      "block_overrides": [
+        {
+          "block_id": "display1",
+          "device": {
+            "model": "display",
+            "picture_layout": null,
+            "video_layout": null,
+            "converted_osd": "abgr8888_premultiplied",
+            "basis": "The stock 960x640 UI layer read from an X-S20 3.30 camera over USB on 2026-12-22 holds premultiplied pixels: on the shooting screen and Q menu clear pixels are black and no translucent color exceeds its alpha by more than 1"
+          }
+        },
+        {
+          "block_id": "renderer",
+          "device": {
+            "model": "renderer",
+            "basis": "On an X-S20 3.30 camera each pixel of the stock 960x640 UI layer is stored as A, B, G, R bytes (read over USB on 2026-12-22)",
+            "preserve_rgba8_pixmap_words": true
+          }
+        }
+      ],
       "dram_basis": "The firmware memory map and the supplied Linux device tree (identical to X-T5 4.31's, SHA-256 9cb8691a..., mem=256M) end at 1.5 GiB; installed capacity is unmeasured.",
       "limits": []
     },

@@ -779,6 +779,12 @@ impl Graph {
         }
         Ok(())
     }
+    /// Whether a processor maps part of the physical range.
+    fn processors_map(&self, physical: u64, size: usize) -> bool {
+        self.mappings.iter().any(|map| {
+            map.physical < physical + size as u64 && physical < map.physical + map.size as u64
+        })
+    }
     pub fn validate(&self) -> Result<(), String> {
         let dynarmic = || {
             self.processors
@@ -867,8 +873,12 @@ impl Graph {
             }) {
                 return Err("overlapping peripheral mappings".into());
             }
+            // A bus-only mapping, memory the bus masters address but no
+            // processor maps, may lie under a processor's device window.
             if self.dma_mappings.iter().any(|m| {
-                p.physical < m.address + m.size as u64 && m.address < p.physical + p.size as u64
+                p.physical < m.address + m.size as u64
+                    && m.address < p.physical + p.size as u64
+                    && self.processors_map(m.physical, m.size)
             }) {
                 return Err("peripheral physical range overlaps RAM".into());
             }
@@ -1267,6 +1277,28 @@ mod peripheral_page_tests {
                 },
             ],
         }
+    }
+    /// Memory the bus masters address but no processor maps may lie under a
+    /// processor's device window; memory a processor maps may not.
+    #[test]
+    fn only_bus_only_memory_lies_under_a_device_window() {
+        let mut graph = graph();
+        graph.ram.push(Ram {
+            base: 0x40000,
+            size: 0x1000,
+        });
+        graph.dma_mappings.push(super::super::memory::BusMapping {
+            address: 0x20000,
+            physical: 0x40000,
+            size: 0x1000,
+            permissions: 3,
+        });
+        graph.validate().unwrap();
+        graph.dma_mappings[0].physical = 0x10000;
+        assert_eq!(
+            graph.validate().unwrap_err(),
+            "peripheral physical range overlaps RAM"
+        );
     }
     #[test]
     fn sparse_registers_share_a_native_page() {

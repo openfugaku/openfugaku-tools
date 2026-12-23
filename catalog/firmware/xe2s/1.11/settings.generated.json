@@ -105,6 +105,51 @@
       "basis": "Explicit synthetic proximity-controller configuration using the fallback byte column of the checked 27-row stock table 0xb1e104. Getter 0x96aa2c normally reads these configuration offsets. Includes the supported E5 command; zeros are not valid command bytes. These are declared external inputs, not an executed defaults routine."
     },
     {
+      "offset": 38722,
+      "bytes": [
+        70,
+        85,
+        74,
+        73,
+        70,
+        73,
+        76,
+        77,
+        45,
+        88,
+        45,
+        69,
+        50,
+        83,
+        45,
+        48,
+        48,
+        48,
+        49,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "basis": "Declared synthetic wireless network name; a camera leaves the factory with its own, and stock power_profiles_initialize 0x9475a8 copies these 32 bytes into the user profile."
+    },
+    {
+      "offset": 38755,
+      "bytes": [
+        19
+      ],
+      "basis": "Length of the declared wireless network name, the low five bits stock 0x9475a8 copies."
+    },
+    {
       "offset": 38929,
       "bytes": [
         1
@@ -297,7 +342,30 @@
           }
         ]
       }
-    }
+    },
+    "derived_fields": [
+      {
+        "store": "main",
+        "offset": 285,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_bits",
+          "offset": 38755,
+          "mask": 31
+        },
+        "basis": "power_profiles_initialize copies the low five bits of the bank wireless-name length into profile +0x29."
+      },
+      {
+        "store": "main",
+        "offset": 410,
+        "bytes": 32,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 38722
+        },
+        "basis": "power_profiles_initialize copies the bank wireless name into profile +0xa6. Without it the camera serves no network to a phone."
+      }
+    ]
   },
   "settings": {
     "debug": {

@@ -1289,6 +1289,8 @@ fn statistics_dma_uses_its_selected_latency_instead_of_the_scene_frame_period() 
 
 #[path = "tests/output_timing.rs"]
 mod output_timing;
+#[path = "tests/trace_symbols.rs"]
+mod trace_symbols;
 
 #[test]
 fn exr2_recipes_use_the_calibrated_gpu_without_a_run_profile() {
@@ -1497,6 +1499,32 @@ fn exr2_construction_connects_the_x100t_leaf_shutter_sensor() {
         kind("external-frames")["model"]["radiometric"]["frames"],
         sensor
     );
+}
+
+#[test]
+fn exr2_construction_connects_the_x30_register_record_sensor() {
+    let prepared = prepare("x30-103", &[]).unwrap();
+    let sensor = exr2::SENSOR_FRAMES;
+    assert_eq!(prepared.scene["sensors"][sensor]["pixels"], "rgb24");
+    let nodes = prepared.devices_value["nodes"].as_array().unwrap();
+    let kind = |kind: &str| {
+        nodes
+            .iter()
+            .find(|node| node["model"]["kind"] == kind)
+            .unwrap()
+    };
+    let input = &kind("image-input")["model"];
+    assert_eq!(input["options"]["command"], "packed_words");
+    assert_eq!(input["options"]["clock"]["source"]["kind"], "sensor");
+    assert_eq!(input["sensor"]["frames"], sensor);
+    assert_eq!(input["sensor"]["controls"]["kind"], "register-records");
+    // The readout timing and raster are the body's own declared capture facts.
+    assert_eq!(input["options"]["sensor_period_ticks"], 1_200_000);
+    assert_eq!(input["options"]["raw_dma_ticks"], 1000);
+    assert_eq!(input["sensor"]["options"]["width"], 4224);
+    assert_eq!(input["sensor"]["options"]["height"], 3132);
+    // Live view keeps its declared frame source: no radiometry is declared.
+    assert!(kind("external-frames")["model"]["radiometric"].is_null());
 }
 
 #[test]
@@ -1759,14 +1787,14 @@ fn exr2_construction_keeps_a_declared_duplex_microphone_input() {
 }
 
 #[test]
-fn xe2s_still_raw_transfer_lasts_its_readout() {
-    // X-E2S kit 65: a single still's RAW, latched at its phase-0 edge,
-    // completed 13 ms after it. Stock enables the RAW interrupt about 10.8 ms
-    // after that edge, so a shorter transfer completes unseen.
+fn xe2s_raw_readout_is_timed_by_sensor_lines() {
+    // X-E2S kit 65 and cards 62/63: the RAW interrupt follows the input
+    // window's last line by three lines, at both the burst's and the single
+    // still's line period.
     let prepared = prepared(ResolvedConfiguration::bundled("xe2s-111").unwrap()).unwrap();
     assert_eq!(
-        model(&prepared, "peripheral_13_image_input")["options"]["raw_dma_ticks"],
-        153_600
+        model(&prepared, "peripheral_13_image_input")["options"]["clock"]["raw_delay_lines"],
+        3
     );
 }
 

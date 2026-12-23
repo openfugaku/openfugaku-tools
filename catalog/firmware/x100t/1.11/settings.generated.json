@@ -70,6 +70,51 @@
         86
       ],
       "basis": "Internal version."
+    },
+    {
+      "offset": 33090,
+      "bytes": [
+        70,
+        85,
+        74,
+        73,
+        70,
+        73,
+        76,
+        77,
+        45,
+        88,
+        49,
+        48,
+        48,
+        84,
+        45,
+        48,
+        48,
+        48,
+        49,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "basis": "Declared synthetic wireless network name; a camera leaves the factory with its own, and stock power_profiles_initialize 0x94b164 copies these 32 bytes into the user profile."
+    },
+    {
+      "offset": 33123,
+      "bytes": [
+        19
+      ],
+      "basis": "Length of the declared wireless network name, the byte stock 0x94b164 copies."
     }
   ],
   "profile": {
@@ -257,7 +302,29 @@
           }
         ]
       }
-    }
+    },
+    "derived_fields": [
+      {
+        "store": "main",
+        "offset": 563,
+        "bytes": 1,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 33123
+        },
+        "basis": "power_profiles_initialize copies the bank wireless-name length into profile +0x13f."
+      },
+      {
+        "store": "main",
+        "offset": 772,
+        "bytes": 32,
+        "source": {
+          "kind": "bank_copy",
+          "offset": 33090
+        },
+        "basis": "power_profiles_initialize copies the bank wireless name into profile +0x210. Without it the camera serves no network to a phone."
+      }
+    ]
   },
   "settings": {
     "debug": {
