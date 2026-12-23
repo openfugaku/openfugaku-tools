@@ -208,16 +208,29 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
     assert_eq!(stock.transfer_clock_divider, Some(4));
     assert!(stock.ram_edits.iter().all(|e| !e.what.is_empty()));
     assert!(stock.cleared.iter().all(|c| !c.what.is_empty()));
-    // No other bundled recipe names one, except the X-H2 5.30's and 5.33's (their SD card starts
-    // also run the stock setup, card-handoff.toml), the GFX100RF 1.14's (the same startup on a
-    // reset stage that decodes section 6 in a shared routine), the X-S20 3.30's, and the
-    // GFX100 II 2.50's (which booted a real body with this stock-selector startup), and the
-    // X100VI 1.31's (beside its card-resident setup).
+    // X-T5 4.32's reset stage and stock setup are the 4.31 bytes, so its startup is the same.
+    let later = Recipe::bundled("xt5-432").unwrap().unwrap();
+    let later = later.xp5.as_ref().unwrap().stock_selector.as_ref().unwrap();
+    let later_edits: Vec<_> = later
+        .ram_edits
+        .iter()
+        .map(|e| (e.address, e.old, e.new))
+        .collect();
+    assert_eq!(later_edits, edits);
+    let later_cleared: Vec<_> = later.cleared.iter().map(|c| (c.address, c.size)).collect();
+    assert_eq!(later_cleared, cleared);
+    assert_eq!(later.transfer_clock_divider, stock.transfer_clock_divider);
+    // No other bundled recipe names one, except the X-T5 4.32's above, the X-H2 5.30's and 5.33's
+    // (their SD card starts also run the stock setup, card-handoff.toml), the GFX100RF 1.14's (the
+    // same startup on a reset stage that decodes section 6 in a shared routine), the X-S20 3.30's,
+    // and the GFX100 II 2.50's (which booted a real body with this stock-selector startup), and
+    // the X100VI 1.31's (beside its card-resident setup).
     let catalog = fujimod_catalog::ReferenceCatalog::bundled().unwrap();
     for id in catalog.firmware_ids().filter(|id| {
         !matches!(
             *id,
             "xt5-431"
+                | "xt5-432"
                 | "xh2-530"
                 | "xh2-533"
                 | "gfx100rf-114"
