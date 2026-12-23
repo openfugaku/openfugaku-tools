@@ -29,6 +29,7 @@
       "fujimod-emulator-gpu",
       "fujimod-emulator-graphics",
       "fujimod-emulator-image-codecs",
+      "fujimod-emulator-image-exr",
       "fujimod-emulator-image-formation",
       "fujimod-emulator-image-processing",
       "fujimod-emulator-ip",
