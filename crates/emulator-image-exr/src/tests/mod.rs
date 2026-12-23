@@ -1,1 +1,2 @@
 mod resizer;
+mod still;

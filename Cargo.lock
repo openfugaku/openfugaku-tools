@@ -3154,7 +3154,9 @@ name = "fujimod-emulator-image-exr"
 version = "0.1.0"
 dependencies = [
  "fujimod-emulator-devices",
+ "fujimod-emulator-exr2-images",
  "fujimod-emulator-exr2-plan",
+ "fujimod-emulator-imaging",
  "fujimod-workspace-hack",
  "serde",
  "serde_json",

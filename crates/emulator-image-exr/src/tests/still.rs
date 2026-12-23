@@ -1,4 +1,4 @@
-use crate::exr_still::{ExrStillEngine, Options};
+use crate::still::{ExrStillEngine, Options};
 use fujimod_emulator_devices::test_host::*;
 use serde_json::json;
 

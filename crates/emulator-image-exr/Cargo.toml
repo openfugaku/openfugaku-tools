@@ -1,6 +1,6 @@
 [package]
 name = "fujimod-emulator-image-exr"
-description = "First-generation EXR image resizer"
+description = "First-generation EXR still engines and image resizer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,9 @@ doctest = false
 
 [dependencies]
 fujimod-emulator-exr2-plan.workspace = true
+fujimod-emulator-exr2-images.workspace = true
 fujimod-emulator-devices.workspace = true
+fujimod-emulator-imaging.workspace = true
 serde_json = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 fujimod-workspace-hack.workspace = true

@@ -11,7 +11,6 @@ pub fn register(constructors: &mut Constructors) {
     constructors.add("output-channel", output_channel);
     constructors.add("still-processor", still_processor);
     constructors.add("scaler", scaler);
-    constructors.add("exr-still-engine", exr_still_engine);
     constructors.add("warp", warp);
     constructors.add("avc-codec", avc_codec);
     constructors.add("image-transfer", image_transfer);
@@ -104,39 +103,6 @@ fn scaler(_builder: Builder<'_>, model: Model) -> Result<Built, String> {
         options,
         route(irq)?,
     )?)))
-}
-
-fn exr_still_engine(builder: Builder<'_>, model: Model) -> Result<Built, String> {
-    let Builder {
-        id,
-        resources,
-        windows,
-        ..
-    } = builder;
-    let Model::ExrStillEngine {
-        options,
-        white_balance,
-    } = model
-    else {
-        return Err("constructor called for another model kind".into());
-    };
-    let options: crate::exr_still::Options = decode(options)?;
-    let declared: Vec<_> = windows.iter().map(|w| (w.base, w.size)).collect();
-    if declared
-        != [
-            (options.registers.base, options.registers.size),
-            (options.parameters, 0x1000),
-        ]
-    {
-        return Err("EXR still engine requires its register and parameter pages".into());
-    }
-    let mut engine = crate::ExrStillEngine::new(options)?;
-    if let Some(name) = white_balance {
-        engine.attach_white_balance(fujimod_emulator_exr2_images::image_wire!(
-            resources, id, name, Parameters
-        ));
-    }
-    Ok(Built::Device(Box::new(engine)))
 }
 
 fn warp(builder: Builder<'_>, model: Model) -> Result<Built, String> {
