@@ -1790,6 +1790,22 @@ impl Board {
             .map_err(error)?;
         Ok(PyBytes::new(py, &bytes))
     }
+    #[pyo3(signature = (name, path, offset, length, revision=None))]
+    fn card_read_range<'py>(
+        &self,
+        py: Python<'py>,
+        name: &str,
+        path: &str,
+        offset: u64,
+        length: usize,
+        revision: Option<u64>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let bytes = self
+            .session()?
+            .card_read_range(name, path, revision, offset, length)
+            .map_err(error)?;
+        Ok(PyBytes::new(py, &bytes))
+    }
     fn card_format(
         &mut self,
         name: &str,

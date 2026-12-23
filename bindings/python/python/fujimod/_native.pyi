@@ -201,6 +201,15 @@ class emulator:
             revision: SupportsIndex | None = None,
             max_bytes: SupportsIndex = 67108864,
         ) -> bytes: ...
+        def card_read_range(
+            self,
+            /,
+            name: str,
+            path: str,
+            offset: SupportsIndex,
+            length: SupportsIndex,
+            revision: SupportsIndex | None = None,
+        ) -> bytes: ...
         def card_retain(
             self,
             /,
@@ -511,6 +520,9 @@ class emulator:
         ) -> emulator.CardMedium: ...
         def geometry(self, /) -> str: ...
         def read(self, /, path: str, max_bytes: SupportsIndex = 67108864) -> bytes: ...
+        def read_range(
+            self, /, path: str, offset: SupportsIndex, length: SupportsIndex
+        ) -> bytes: ...
         @staticmethod
         def restored(bytes: bytes) -> emulator.CardMedium: ...
         @property
