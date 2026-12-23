@@ -35,6 +35,11 @@
 //!
 //! A port may instead be declared idle, with nothing attached: the receive
 //! line stays high, so the word read back from +0x60 after each send is 0xff.
+//!
+//! A register-file peer may declare status registers the outside world
+//! drives, such as a switch the sub-CPU reports. A status input sets bits of
+//! such a register and holds them: a later peer write keeps the held bits and
+//! replaces only the others.
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -274,6 +279,10 @@ pub struct DiscoveryPort {
     frames: Option<FramePeer>,
     idle: bool,
     replies: BTreeMap<u32, u32>,
+    /// Register-file registers the outside world drives.
+    status: Vec<u8>,
+    /// Bits of each status register a status input holds.
+    held: BTreeMap<u8, u8>,
 }
 impl DiscoveryPort {
     pub fn new(base: u64) -> Result<Self, String> {
@@ -288,6 +297,8 @@ impl DiscoveryPort {
             frames: None,
             idle: false,
             replies: BTreeMap::new(),
+            status: Vec::new(),
+            held: BTreeMap::new(),
         })
     }
     /// A port with its declared peer.
@@ -343,6 +354,33 @@ impl DiscoveryPort {
             since: Some(0),
             clock,
         });
+        Ok(self)
+    }
+    /// Let status inputs drive these register-file registers. A clock's
+    /// registers are its own, so declare the clock first.
+    pub fn with_status(mut self, registers: Vec<u8>) -> Result<Self, String> {
+        if registers.is_empty() {
+            return Ok(self);
+        }
+        if self.peer.is_none() {
+            return Err("X-Processor Pro serial status registers need a register-file peer".into());
+        }
+        let clocked = |register: u8| {
+            self.clock.as_ref().is_some_and(|c| {
+                register == c.clock.hold || register.wrapping_sub(c.clock.first) < 4
+            })
+        };
+        for (n, &register) in registers.iter().enumerate() {
+            if usize::from(register) >= PEER_REGISTERS
+                || registers[..n].contains(&register)
+                || clocked(register)
+            {
+                return Err(format!(
+                    "Invalid X-Processor Pro serial status register {register:#x}"
+                ));
+            }
+        }
+        self.status = registers;
         Ok(self)
     }
     /// A port whose peer exchanges byte frames with these even-numbered
@@ -419,7 +457,8 @@ impl Device for DiscoveryPort {
                         let register = ((word >> 8) & 0x7f) as usize;
                         let write = (word & PEER_WRITE != 0).then_some(word as u8);
                         if let Some(value) = write {
-                            peer[register] = value;
+                            let held = self.held.get(&(register as u8)).copied().unwrap_or(0);
+                            peer[register] = (value & !held) | (peer[register] & held);
                         }
                         let counted = self
                             .clock
@@ -438,8 +477,24 @@ impl Device for DiscoveryPort {
     fn pollable(&self, address: u64, _size: u8) -> bool {
         address - self.base == 0x28
     }
+    fn serial_status(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::SerialStatus + 'static)> {
+        (!self.status.is_empty()).then_some(self as _)
+    }
+    fn serial_status_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::SerialStatus + 'static)> {
+        if self.status.is_empty() {
+            return None;
+        }
+        Some(self)
+    }
     fn save(&self) -> Value {
         let mut state = json!({ "registers": self.registers, "peer": self.peer });
+        if !self.held.is_empty() {
+            state["held"] = json!(self.held);
+        }
         if let Some(frames) = &self.frames {
             state["frames"] = json!(frames);
         }
@@ -468,6 +523,7 @@ impl Device for DiscoveryPort {
             frames: field(value, "frames")?,
             clock: field(value, "clock")?,
             idle: value.get("idle").and_then(Value::as_bool).unwrap_or(false),
+            held: field(value, "held")?.unwrap_or_default(),
         };
         self.check(&state)?;
         self.apply(state);
@@ -508,6 +564,9 @@ struct PortState {
     frames: Option<FramePeer>,
     clock: Option<ClockState>,
     idle: bool,
+    /// Held status bits; absent when no status input has run.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    held: BTreeMap<u8, u8>,
 }
 impl DiscoveryPort {
     fn state(&self) -> PortState {
@@ -517,6 +576,7 @@ impl DiscoveryPort {
             frames: self.frames.clone(),
             clock: self.clock.clone(),
             idle: self.idle,
+            held: self.held.clone(),
         }
     }
     fn check(&self, state: &PortState) -> Result<(), String> {
@@ -535,6 +595,11 @@ impl DiscoveryPort {
         {
             return Err("X-Processor Pro serial checkpoint size differs".into());
         }
+        if state.held.keys().any(|r| !self.status.contains(r)) {
+            return Err(
+                "X-Processor Pro serial checkpoint holds an undeclared status register".into(),
+            );
+        }
         Ok(())
     }
     fn apply(&mut self, state: PortState) {
@@ -542,6 +607,48 @@ impl DiscoveryPort {
         self.peer = state.peer;
         self.clock = state.clock;
         self.frames = state.frames;
+        self.held = state.held;
+    }
+}
+
+/// The register-file peer's declared status registers, on route 0.
+impl fujimod_emulator_devices::capability::SerialStatus for DiscoveryPort {
+    fn status_value(&self, route: usize, register: u8) -> Result<u16, String> {
+        if route != 0 {
+            return Err("X-Processor Pro serial port has one status route".into());
+        }
+        if !self.status.contains(&register) {
+            return Err("serial input requires a declared external status register".into());
+        }
+        let peer = self
+            .peer
+            .as_ref()
+            .ok_or("X-Processor Pro serial status registers need a register-file peer")?;
+        Ok(peer[usize::from(register)].into())
+    }
+    fn status_input(&mut self, route: usize, register: u8, value: u16) -> Result<(), String> {
+        self.status_input_bits(route, register, 0xff, value)
+    }
+    fn status_input_bits(
+        &mut self,
+        route: usize,
+        register: u8,
+        mask: u16,
+        value: u16,
+    ) -> Result<(), String> {
+        self.status_value(route, register)?;
+        let (Ok(mask), Ok(value)) = (u8::try_from(mask), u8::try_from(value)) else {
+            return Err("X-Processor Pro serial peer registers hold 8 bits".into());
+        };
+        if value & !mask != 0 {
+            return Err("serial status input value lies outside its mask".into());
+        }
+        *self.held.entry(register).or_default() |= mask;
+        if let Some(peer) = &mut self.peer {
+            let byte = &mut peer[usize::from(register)];
+            *byte = (*byte & !mask) | value;
+        }
+        Ok(())
     }
 }
 
@@ -651,6 +758,60 @@ mod tests {
         write(&mut port, &mut h, base + 0x60, 0x5c00);
         assert_eq!(read(&mut port, &mut h, base + 0x60), 0x12);
         assert!(DiscoveryPort::new(base).unwrap().restore(&saved).is_err());
+    }
+
+    #[test]
+    fn status_input_holds_its_bits_against_peer_writes() {
+        use fujimod_emulator_devices::capability::SerialStatus;
+        let base = 0xfff2a000;
+        let mut registers = vec![0; PEER_REGISTERS];
+        registers[0x60] = 0x10;
+        let peer = || DiscoveryPort::with_peer(base, registers.clone()).unwrap();
+        assert!(peer().serial_status().is_none());
+        assert!(
+            DiscoveryPort::new(base)
+                .unwrap()
+                .with_status(vec![0x60])
+                .is_err()
+        );
+        assert!(peer().with_status(vec![0x60, 0x60]).is_err());
+        assert!(peer().with_status(vec![0x80]).is_err());
+        let clock = Clock {
+            first: 0x41,
+            hold: 0x45,
+            seconds: 0,
+            ticks_per_second: 1,
+        };
+        for clocked in [0x41, 0x44, 0x45] {
+            let clocked_port = peer().with_clock(clock.clone()).unwrap();
+            assert!(clocked_port.with_status(vec![clocked]).is_err());
+        }
+        let mut port = peer().with_status(vec![0x60]).unwrap();
+        assert!(port.serial_status().is_some());
+        assert!(port.status_value(1, 0x60).is_err());
+        assert!(port.status_value(0, 0x61).is_err());
+        assert!(port.status_input_bits(0, 0x60, 1, 2).is_err());
+        assert!(port.status_input_bits(0, 0x60, 0x100, 0).is_err());
+        assert_eq!(port.status_value(0, 0x60), Ok(0x10));
+        port.status_input_bits(0, 0x60, 1, 1).unwrap();
+        assert_eq!(port.status_value(0, 0x60), Ok(0x11));
+        let mut h = TestHost::new();
+        write(&mut port, &mut h, base + 0x60, 0x6000);
+        assert_eq!(read(&mut port, &mut h, base + 0x60), 0x11);
+        // A peer write replaces the other bits and keeps the held one.
+        write(&mut port, &mut h, base + 0x60, 0xe0f0);
+        assert_eq!(read(&mut port, &mut h, base + 0x60), 0xf1);
+        let saved = port.checkpoint().unwrap();
+        port.status_input_bits(0, 0x60, 1, 0).unwrap();
+        write(&mut port, &mut h, base + 0x60, 0xe0f5);
+        assert_eq!(read(&mut port, &mut h, base + 0x60), 0xf4);
+        port.restore_checkpoint(&saved).unwrap();
+        write(&mut port, &mut h, base + 0x60, 0xe000);
+        assert_eq!(read(&mut port, &mut h, base + 0x60), 0x01);
+        assert!(peer().restore_checkpoint(&saved).is_err());
+        // A port no status input has driven saves as before.
+        let fresh = peer().with_status(vec![0x60]).unwrap();
+        assert!(fresh.save().get("held").is_none());
     }
 
     #[test]

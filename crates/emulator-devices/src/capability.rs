@@ -268,6 +268,13 @@ pub trait FlashStore {
     fn committed(&self) -> Result<crate::checkpoint::Checkpoint, String>;
     fn validate_committed(&self, saved: &crate::checkpoint::Checkpoint) -> Result<(), String>;
     fn retain_committed(&mut self, saved: &crate::checkpoint::Checkpoint) -> Result<(), String>;
+    /// `len` bytes at medium offset `offset` as the array holds them now,
+    /// read by the host without counting as a guest read. A medium that
+    /// cannot answer refuses.
+    fn installed(&self, offset: u64, len: usize) -> Result<Vec<u8>, String> {
+        let _ = (offset, len);
+        Err("this flash medium does not offer host reads".into())
+    }
 }
 
 impl Capability for dyn FlashStore {

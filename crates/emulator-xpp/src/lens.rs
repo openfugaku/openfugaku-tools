@@ -267,6 +267,14 @@ impl LensPort {
             lines,
         })
     }
+    /// A board epoch that begins at `tick`: the first sample is the first
+    /// poll period multiple after it.
+    pub fn starting_after(mut self, tick: u64) -> Result<Self, String> {
+        self.line.poll_at = (tick / self.timing.poll + 1)
+            .checked_mul(self.timing.poll)
+            .ok_or("Lens poll deadline overflow")?;
+        Ok(self)
+    }
     fn set_ready(&mut self, cx: &mut Cx<'_>, high: bool) {
         let (port, pin) = self.wiring.ready;
         self.pins.lock().unwrap().set_input(port, pin, high);

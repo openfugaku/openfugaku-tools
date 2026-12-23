@@ -355,25 +355,54 @@ pub fn parse_settings(spec: &str) -> Result<Vec<PositionChange>, String> {
     Ok(changes)
 }
 
+/// A position change due at a guest tick for a control the connected panel
+/// does not offer yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AwaitedPosition {
+    pub at: u64,
+    pub control: String,
+    pub position: String,
+}
+
 /// Schedule physical positions on a session's own contact driver.
+///
+/// A start that has not loaded its configuration yet gets the provisional
+/// panel, which omits the calibrated controls (ADC dials). Changes naming a
+/// control the connected panel lacks come back, in time order, for
+/// [`apply_awaited_positions`] once the firmware has loaded its configuration.
 pub fn schedule_positions(
     session: &mut Session,
     selection: &fujimod_catalog::reference::ResolvedSelection,
     ticks_per_second: u64,
     settings: &[String],
-) -> Result<(), String> {
+) -> Result<Vec<AwaitedPosition>, String> {
     if settings.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     use fujimod_emulator_session::contact_driver::Scheduled;
     let changes = parse_settings(&settings.join(","))?;
     fujimod_emulator_controls::connect_provisional(session, selection, ticks_per_second)?;
     let start = session.board.now();
+    let mut awaited = Vec::new();
     for change in changes {
         let at = start.saturating_add(duration_ticks(
             Duration::from_millis(change.at_ms),
             ticks_per_second,
         ));
+        let offered = session
+            .contact_driver
+            .as_ref()
+            .ok_or("physical input automation is not configured")?
+            .hold_control(&change.control)
+            .is_ok();
+        if !offered && is_calibrated(selection, &change.control)? {
+            awaited.push(AwaitedPosition {
+                at,
+                control: change.control,
+                position: change.position,
+            });
+            continue;
+        }
         session.schedule_input(
             at,
             Scheduled::Position {
@@ -382,7 +411,117 @@ pub fn schedule_positions(
             },
         )?;
     }
-    Ok(())
+    Ok(awaited)
+}
+
+/// Whether the body declares `control` and the panel compiles it from the
+/// firmware's calibration bands.
+fn is_calibrated(
+    selection: &fujimod_catalog::reference::ResolvedSelection,
+    control: &str,
+) -> Result<bool, String> {
+    let located = fujimod_catalog_wiring::locate(selection)?;
+    Ok(located.calibration.is_some()
+        && located
+            .controls
+            .iter()
+            .any(|located| located.id == control && located.unavailable.is_none()))
+}
+
+/// Position changes waiting for the panel the firmware's loaded
+/// configuration calibrates.
+#[derive(Debug, Default)]
+pub struct AwaitedPositions {
+    queue: std::collections::VecDeque<AwaitedPosition>,
+    /// Where the firmware keeps the configuration the panel is calibrated from.
+    location: Option<fujimod_catalog_controls::facts::ConfigurationLocation>,
+    calibrated: bool,
+    refused: Option<String>,
+}
+
+impl AwaitedPositions {
+    pub fn new(
+        awaited: Vec<AwaitedPosition>,
+        selection: &fujimod_catalog::reference::ResolvedSelection,
+    ) -> Result<Self, String> {
+        let location = if awaited.is_empty() {
+            None
+        } else {
+            fujimod_catalog_wiring::locate(selection)?.calibration
+        };
+        Ok(Self {
+            queue: awaited.into(),
+            location,
+            ..Self::default()
+        })
+    }
+
+    /// Apply the changes due by the guest's current tick. The first one
+    /// replaces the provisional panel with the calibrated one; until the
+    /// firmware has loaded its configuration they keep waiting. Returns the
+    /// tick to call again at.
+    pub fn apply(
+        &mut self,
+        session: &mut Session,
+        selection: &fujimod_catalog::reference::ResolvedSelection,
+        ticks_per_second: u64,
+    ) -> Result<Option<u64>, String> {
+        use fujimod_emulator_session::contact_driver::Scheduled;
+        let now = session.board.now();
+        let retry = now.saturating_add((ticks_per_second / 100).max(1));
+        while let Some(change) = self.queue.front() {
+            if change.at > now {
+                return Ok(Some(change.at));
+            }
+            if !self.calibrated {
+                // Compiling the panel is costly: wait on the configuration
+                // pointer, and on any host input still being applied.
+                let waiting = if session.powered_off() {
+                    Some("the camera is powered off".to_owned())
+                } else if let Some(location) = self.location {
+                    fujimod_emulator_controls::LiveCalibration::new(session, location)
+                        .err()
+                        .or_else(|| {
+                            session
+                                .contact_driver
+                                .as_ref()
+                                .is_some_and(|driver| driver.in_transition())
+                                .then(|| "a host input is being applied".to_owned())
+                        })
+                } else {
+                    Some("the body locates no calibrated configuration".to_owned())
+                };
+                if let Some(reason) = waiting {
+                    self.refused = Some(reason);
+                    return Ok(Some(retry));
+                }
+                fujimod_emulator_controls::connect_replacing(session, selection, ticks_per_second)?;
+                self.calibrated = true;
+                self.refused = None;
+            }
+            let change = self.queue.pop_front().expect("checked above");
+            session.schedule_input(
+                now,
+                Scheduled::Position {
+                    id: change.control,
+                    position: change.position,
+                },
+            )?;
+        }
+        Ok(None)
+    }
+
+    /// Refuse a run that ended with a due change still waiting for the
+    /// calibrated panel. Changes due after the run's end are not refused.
+    pub fn finish(&self) -> Result<(), String> {
+        match (self.queue.front(), &self.refused) {
+            (Some(change), Some(refused)) => Err(format!(
+                "{} never reached {}: the calibrated panel was not connected: {refused}",
+                change.control, change.position
+            )),
+            _ => Ok(()),
+        }
+    }
 }
 
 pub fn parse_gpio(spec: &str) -> Result<(u8, u8, bool), String> {
@@ -504,6 +643,38 @@ mod power_input_tests {
 #[cfg(test)]
 mod poke_tests {
     use super::*;
+
+    #[test]
+    fn only_calibrated_dials_wait_for_the_loaded_configuration() {
+        let resolved =
+            fujimod_catalog_resolution::ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let selection = &resolved.reference;
+        for dial in [
+            "shutter_speed_dial",
+            "sensitivity_dial",
+            "exposure_compensation_dial",
+        ] {
+            assert!(is_calibrated(selection, dial).unwrap(), "{dial}");
+        }
+        assert!(!is_calibrated(selection, "no_such_dial").unwrap());
+        let mut awaited = AwaitedPositions::new(
+            vec![AwaitedPosition {
+                at: 7,
+                control: "shutter_speed_dial".into(),
+                position: "250".into(),
+            }],
+            selection,
+        )
+        .unwrap();
+        assert!(awaited.location.is_some());
+        assert!(awaited.finish().is_ok());
+        awaited.refused = Some("the firmware has not loaded its configuration yet".into());
+        assert_eq!(
+            awaited.finish().unwrap_err(),
+            "shutter_speed_dial never reached 250: the calibrated panel was not connected: \
+             the firmware has not loaded its configuration yet"
+        );
+    }
 
     #[test]
     fn position_settings_take_an_optional_time() {

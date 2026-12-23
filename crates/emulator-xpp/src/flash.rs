@@ -211,6 +211,20 @@ impl Aperture {
             .record(start, start + len as u64)?;
         Ok(out)
     }
+    /// Bytes at a medium offset for the host, outside the read audit.
+    pub fn installed(&self, start: u64, len: usize) -> Result<Vec<u8>, String> {
+        if start
+            .checked_add(len as u64)
+            .is_none_or(|end| end > self.size)
+        {
+            return Err("Flash read outside the aperture".into());
+        }
+        let contents = self
+            .contents
+            .lock()
+            .map_err(|_| "X-Processor Pro NOR lock poisoned")?;
+        Ok(self.bytes(&contents, start, len as u64))
+    }
     /// Collects a store for the armed page program; refuses otherwise.
     pub fn store(&self, address: u64, bytes: &[u8]) -> Result<(), String> {
         let mut contents = self.contents.lock().unwrap();
@@ -768,6 +782,10 @@ impl FlashStore for FlashController {
 
     fn validate_committed(&self, saved: &Checkpoint) -> Result<(), String> {
         self.committed_contents(saved).map(|_| ())
+    }
+
+    fn installed(&self, offset: u64, len: usize) -> Result<Vec<u8>, String> {
+        self.aperture.installed(offset, len)
     }
 
     fn retain_committed(&mut self, saved: &Checkpoint) -> Result<(), String> {

@@ -107,6 +107,14 @@ pub enum WireKind {
         terms: Vec<(u8, AdcInterval)>,
         expected_result: u32,
     },
+    /// Active when the minuend ladder's band index minus the subtrahend
+    /// ladder's, modulo their common band count, equals `difference`.
+    AdcIndexDifference {
+        minuend: (u8, Vec<AdcInterval>),
+        subtrahend: (u8, Vec<AdcInterval>),
+        difference: u32,
+        expected_result: u32,
+    },
     SerialStatus {
         /// Base address of the serial controller block.
         base: u64,
@@ -167,6 +175,14 @@ impl WireKind {
             Self::AdcConjunction { terms, .. } => terms
                 .iter()
                 .map(|(channel, interval)| (*channel, interval))
+                .collect(),
+            Self::AdcIndexDifference {
+                minuend,
+                subtrahend,
+                ..
+            } => [minuend, subtrahend]
+                .into_iter()
+                .flat_map(|(channel, bands)| bands.iter().map(|band| (*channel, band)))
                 .collect(),
             _ => Vec::new(),
         }
@@ -774,6 +790,24 @@ impl Resolver<'_> {
                     .collect::<Result<_, String>>()?,
                 expected_result: *expected_result,
             },
+            ElectricalInput::AdcIndexDifference {
+                minuend,
+                subtrahend,
+                difference,
+                expected_result,
+                ..
+            } => WireKind::AdcIndexDifference {
+                minuend: (
+                    self.one_adc_channel(&minuend.connection_id)?,
+                    minuend.bands.clone(),
+                ),
+                subtrahend: (
+                    self.one_adc_channel(&subtrahend.connection_id)?,
+                    subtrahend.bands.clone(),
+                ),
+                difference: *difference,
+                expected_result: *expected_result,
+            },
             ElectricalInput::AdcTransition {
                 connection_id,
                 phase_map,
@@ -1141,6 +1175,10 @@ pub fn digital_key(
 pub struct ContactPattern {
     /// `(port, pin, level)` of each contact.
     pub contacts: Vec<(u8, u8, bool)>,
+    /// Levels the contacts return to when a momentary control (a pad, a
+    /// button or a momentary lever) is released: the body's declared
+    /// power-on levels. A switch position stays where it is set.
+    pub released: Option<Vec<(u8, u8, bool)>>,
 }
 
 /// The contact levels a debug key name stands for, when its firmware input
@@ -1156,23 +1194,46 @@ pub fn contact_pattern(
         .map(|ids| decode::<FirmwareControlIds>(ids, "firmware control IDs"))
         .transpose()?;
     let found = ids.iter().flat_map(|ids| &ids.inputs).find_map(|input| {
+        let InputTarget::Control { control_id } = &input.target else {
+            return None;
+        };
         let named = input
             .debug_key
             .as_ref()
-            .is_some_and(|key| key.eq_ignore_ascii_case(name))
-            && matches!(input.target, InputTarget::Control { .. });
+            .is_some_and(|key| key.eq_ignore_ascii_case(name));
         match &input.electrical {
             Some(ElectricalInput::GpioContacts {
                 connection_id,
                 expected_levels,
                 ..
-            }) if named => Some((connection_id.clone(), expected_levels.clone())),
+            }) if named => Some((
+                control_id.clone(),
+                connection_id.clone(),
+                expected_levels.clone(),
+            )),
             _ => None,
         }
     });
-    let Some((connection_id, levels)) = found else {
+    let Some((control_id, connection_id, levels)) = found else {
         return Ok(None);
     };
+    let physical: Option<PhysicalControls> = selection
+        .physical_controls
+        .as_ref()
+        .map(|controls| decode(controls, "physical controls"))
+        .transpose()?;
+    let base = control_id.split('.').next().unwrap_or_default();
+    let momentary = physical
+        .as_ref()
+        .and_then(|physical| physical.controls.get(base))
+        .and_then(|control| control.behavior.as_ref())
+        .is_some_and(|behavior| match behavior {
+            ControlBehavior::Pad { .. }
+            | ControlBehavior::Button { .. }
+            | ControlBehavior::Shutter { .. } => true,
+            ControlBehavior::Lever { momentary, .. } => *momentary == Some(true),
+            _ => false,
+        });
     let connection = selection
         .body
         .connections
@@ -1194,12 +1255,38 @@ pub fn contact_pattern(
             pins.len()
         ));
     }
+    let resting = selection
+        .body
+        .hardware
+        .as_ref()
+        .and_then(|hardware| hardware.reset_inputs.as_ref())
+        .and_then(|inputs| inputs.gpio_input.as_ref())
+        .map(|input| &input.levels);
+    let released = match (momentary, resting) {
+        (false, _) => None,
+        (true, Some(words)) => Some(
+            pins.iter()
+                .map(|&(port, pin)| {
+                    let word = words.get(usize::from(port)).copied().ok_or_else(|| {
+                        format!("{name} reads GPIO bank {port}, which has no declared level")
+                    })?;
+                    Ok((port, pin, (word >> pin) & 1 == 1))
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+        ),
+        (true, None) => {
+            return Err(format!(
+                "{name} is momentary, but the body declares no GPIO levels to release it to"
+            ));
+        }
+    };
     Ok(Some(ContactPattern {
         contacts: pins
             .into_iter()
             .zip(levels)
             .map(|((port, pin), level)| (port, pin, level))
             .collect(),
+        released,
     }))
 }
 
@@ -1314,8 +1401,15 @@ pub fn analog_key(selection: &ResolvedSelection, name: &str) -> Result<Option<An
     else {
         return Ok(None);
     };
+    // A band that needs other scanner rows released holds for a press of
+    // this key alone, which is what a named key drives.
     let (band, shifted) = match intervals.as_slice() {
-        [band] if band.condition().is_none() && band.exclusions().is_empty() => {
+        [band]
+            if matches!(
+                band.condition(),
+                None | Some(AdcCondition::RowsInactive { .. })
+            ) && band.exclusions().is_empty() =>
+        {
             (band.clone(), Vec::new())
         }
         _ => match shifted_bands(intervals) {
@@ -1350,8 +1444,92 @@ pub struct DialStep {
     pub control: String,
     /// What counts the dial's quadrature phases.
     pub counter: DialCounter,
-    /// 1 for the dial's increase step, -1 for its decrease step.
+    /// The sign of the native step that posts the key: on an encoder whose
+    /// quadrature decoder the catalog locates, the sign of the encoder cycle
+    /// that decoder turns into the key's event; otherwise 1 for the dial's
+    /// increase step and -1 for its decrease step.
     pub direction: i8,
+}
+
+/// The decoder events one native encoder cycle posts through a quadrature
+/// decoder's permutation, transition and reset tables, as `[positive,
+/// negative]`. The positive cycle is phases 00, 01, 11, 10, 00 and the
+/// negative one its reverse; which of them a firmware calls an increase is
+/// the decoder's, never assumed.
+pub fn quadrature_cycle_events(
+    phase_map: &[u8; 4],
+    transitions: &[u8; 16],
+    reset: &[u32; 4],
+) -> Result<[Vec<u32>; 2], String> {
+    let index = |phase: u8| {
+        phase_map
+            .iter()
+            .position(|value| *value == phase)
+            .ok_or_else(|| "Decoder phase map is not a permutation".to_owned())
+    };
+    let emitted = |phases: [u8; 4]| -> Result<Vec<u32>, String> {
+        let mut old = index(0)?;
+        let mut latched = false;
+        let mut events = Vec::new();
+        for phase in phases {
+            let sample = index(phase)?;
+            if reset[sample] == 1 {
+                latched = false;
+            }
+            let event = u32::from(transitions[sample * 4 + old]);
+            if event != 0 && !latched {
+                events.push(event);
+                latched = true;
+            }
+            old = sample;
+        }
+        Ok(events)
+    };
+    Ok([emitted([1, 3, 2, 0])?, emitted([2, 3, 1, 0])?])
+}
+
+/// The encoder cycle sign that posts `name` through the quadrature decoder
+/// the catalog locates for it on `control`, when it locates one.
+fn decoded_cycle(
+    selection: &ResolvedSelection,
+    control: &str,
+    name: &str,
+) -> Result<Option<i8>, String> {
+    let located = locate(selection)?;
+    let Some(row) = located.controls.iter().find(|row| row.id == control) else {
+        return Ok(None);
+    };
+    let wires = row
+        .input
+        .iter()
+        .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+        .flat_map(|(_, wires)| wires);
+    let mut decoders = wires.filter_map(|wire| match &wire.kind {
+        WireKind::GpioQuadrature {
+            phase_map,
+            transitions,
+            reset,
+            event,
+            ..
+        } => Some((phase_map, transitions, reset, *event)),
+        _ => None,
+    });
+    let Some((phase_map, transitions, reset, event)) = decoders.next() else {
+        return Ok(None);
+    };
+    if decoders.next().is_some() {
+        return Err(format!("{name} has several quadrature decoders"));
+    }
+    let [positive, negative] = quadrature_cycle_events(phase_map, transitions, reset)?;
+    if positive == [event] && negative != [event] {
+        Ok(Some(1))
+    } else if negative == [event] && positive != [event] {
+        Ok(Some(-1))
+    } else {
+        Err(format!(
+            "{name}'s quadrature decoder posts it on no single encoder cycle"
+        ))
+    }
 }
 
 /// What counts a command dial's quadrature phases.
@@ -1438,6 +1616,11 @@ pub fn dial_step(selection: &ResolvedSelection, name: &str) -> Result<Option<Dia
                     }
                 }
             }
+        };
+        // A located decoder says which way the encoder turns for the key.
+        let direction = match &counter {
+            DialCounter::Encoder(_) => decoded_cycle(selection, id, name)?.unwrap_or(direction),
+            DialCounter::Countdown(_) => direction,
         };
         return Ok(Some(DialStep {
             control: id.clone(),
@@ -1586,6 +1769,51 @@ mod tests {
     }
 
     #[test]
+    fn xpro2_command_dial_steps_turn_the_way_their_decoders_post_them() {
+        // Both dials' decoders post event 2 on phase 0 to 1 and event 1 on
+        // phase 1 to 0, latched until pin A reads high.
+        let tables = (
+            [0, 1, 2, 3],
+            [0, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 1, 1],
+        );
+        assert_eq!(
+            super::quadrature_cycle_events(&tables.0, &tables.1, &tables.2).unwrap(),
+            [vec![2], vec![1]]
+        );
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xpro2-511")
+            .unwrap();
+        let step = |name| super::dial_step(&selection, name).unwrap();
+        let expect = |control: &str, encoder: &str, direction| {
+            Some(super::DialStep {
+                control: control.into(),
+                counter: super::DialCounter::Encoder(encoder.into()),
+                direction,
+            })
+        };
+        // The rear dial posts CMD_RIGHT on event 2, the positive cycle.
+        assert_eq!(
+            step("CMD_RIGHT"),
+            expect("rear_command_dial", "controls-encoder-rear", 1)
+        );
+        assert_eq!(
+            step("CMD_LEFT"),
+            expect("rear_command_dial", "controls-encoder-rear", -1)
+        );
+        // The front dial posts CMD2_R on event 1, the negative cycle.
+        assert_eq!(
+            step("CMD2_R"),
+            expect("front_command_dial", "controls-encoder-front", -1)
+        );
+        assert_eq!(
+            step("CMD2_L"),
+            expect("front_command_dial", "controls-encoder-front", 1)
+        );
+    }
+
+    #[test]
     fn xt20_channel_4_keys_resolve_one_band_and_rest_per_auto_lever_position() {
         use fujimod_catalog_controls::AdcInterval;
         let selection = ReferenceCatalog::bundled()
@@ -1676,6 +1904,67 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// The X-Pro2's focus stick and focus mode selector are contact patterns
+    /// over GPIO banks 13 and 10, and its shutter speed dial is an ADC band.
+    #[test]
+    fn xpro2_focus_stick_focus_mode_and_shutter_dial_keys_resolve() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xpro2-511")
+            .unwrap();
+        let pattern = |name| {
+            super::contact_pattern(&selection, name)
+                .unwrap()
+                .unwrap_or_else(|| panic!("{name} has no contact pattern"))
+                .contacts
+        };
+        for (name, levels) in [
+            ("8DIR_U", [false, true, true, true]),
+            ("8DIR_D", [true, false, true, true]),
+            ("8DIR_R", [true, true, false, true]),
+            ("8DIR_L", [true, true, true, false]),
+        ] {
+            let expected: Vec<_> = (3..=6)
+                .zip(levels)
+                .map(|(pin, level)| (13, pin, level))
+                .collect();
+            assert_eq!(pattern(name), expected, "{name}");
+            // The stick springs back to its declared resting levels.
+            let released = super::contact_pattern(&selection, name)
+                .unwrap()
+                .unwrap()
+                .released;
+            assert_eq!(
+                released,
+                Some((3..=6).map(|pin| (13, pin, true)).collect()),
+                "{name}"
+            );
+        }
+        for (name, levels) in [
+            ("MF_AF_A", [true, false]),
+            ("MF_AF_C", [true, true]),
+            ("MF_AF_M", [false, true]),
+        ] {
+            assert_eq!(
+                pattern(name),
+                vec![(10, 9, levels[0]), (10, 10, levels[1])],
+                "{name}"
+            );
+            // A selector position stays where it is set.
+            let released = super::contact_pattern(&selection, name)
+                .unwrap()
+                .unwrap()
+                .released;
+            assert_eq!(released, None, "{name}");
+        }
+        let dial = super::analog_key(&selection, "S-1/250").unwrap().unwrap();
+        assert_eq!(dial.channel, 6);
+        // The stick's press is a band of the selector's ladder that counts
+        // only while no direction row is pressed.
+        let press = super::analog_key(&selection, "8DIR_PUSH").unwrap().unwrap();
+        assert_eq!(press.channel, 3);
     }
 
     #[test]

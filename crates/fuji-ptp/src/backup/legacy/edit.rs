@@ -84,6 +84,13 @@ impl Inspector<'_> {
         edits: &[SlotEdit],
         names: &[NameEdit],
     ) -> Result<EditPlan, String> {
+        // The X-Pro2 payload starts with a word that may be an integrity check
+        // no rule here reproduces, so no candidate file is produced for it.
+        if self.layout == Layout::XPro2 {
+            return Err(
+                "X-Pro2 backups are inspection only: their integrity rule is unknown".into(),
+            );
+        }
         if self.checksum().is_some_and(|c| !c.matches) {
             return Err("X-T3 source checksum does not match published layout".into());
         }

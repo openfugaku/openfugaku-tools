@@ -279,6 +279,28 @@
         }
       ]
     },
+    "AdcLadder": {
+      "additionalProperties": false,
+      "description": "One ADC connection read as the index of the first of ordered bands that\nholds its sample.",
+      "properties": {
+        "bands": {
+          "description": "Unconditional bands in index order.",
+          "items": {
+            "$ref": "#/$defs/AdcInterval"
+          },
+          "type": "array"
+        },
+        "connection_id": {
+          "description": "Body connection carrying this sample.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "connection_id",
+        "bands"
+      ],
+      "type": "object"
+    },
     "AdcTerm": {
       "additionalProperties": false,
       "description": "One ADC connection and the band required by a compound callback.",
@@ -2605,6 +2627,17 @@
               "description": "Declared basis.",
               "type": "string"
             },
+            "cleaning": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BlockSensorCleaning"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Sensor cleaning unit law, when declared."
+            },
             "model": {
               "const": "imaging_control",
               "type": "string"
@@ -4517,6 +4550,27 @@
       },
       "required": [
         "start",
+        "ticks"
+      ],
+      "type": "object"
+    },
+    "BlockSensorCleaning": {
+      "additionalProperties": false,
+      "description": "Sensor cleaning unit law, with its interrupt line on the block.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "ticks": {
+          "description": "Device ticks a cleaning takes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
         "ticks"
       ],
       "type": "object"
@@ -13444,6 +13498,51 @@
             "register",
             "mask",
             "active_value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A callback comparing the difference of two ADC band indices with one\nvalue, such as the X-Pro2's ISO ring read against its shutter speed\ndial. Each ladder's index is its first band holding the sample; with\nno such band on either ladder the callback returns zero.",
+          "properties": {
+            "callback": {
+              "description": "Located callback evaluating the difference.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "difference": {
+              "description": "The callback returns one when the minuend index minus the\nsubtrahend index, modulo the common band count, equals this.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "expected_result": {
+              "description": "Callback result interpreted as an active input.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "adc_index_difference",
+              "type": "string"
+            },
+            "minuend": {
+              "$ref": "#/$defs/AdcLadder",
+              "description": "The ladder whose index is the minuend."
+            },
+            "subtrahend": {
+              "$ref": "#/$defs/AdcLadder",
+              "description": "The ladder whose index is subtracted."
+            }
+          },
+          "required": [
+            "kind",
+            "minuend",
+            "subtrahend",
+            "difference",
+            "callback",
+            "expected_result"
           ],
           "type": "object"
         }
@@ -29886,6 +29985,41 @@
       ],
       "type": "object"
     },
+    "ResetSdCardDetect": {
+      "additionalProperties": false,
+      "description": "A slot's card-detect switch on one GPIO input pin.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "pin": {
+          "description": "Pin within the bank.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "description": "GPIO bank.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "present_level": {
+          "description": "The pin's level while a card is in the slot.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "basis",
+        "port",
+        "pin",
+        "present_level"
+      ],
+      "type": "object"
+    },
     "ResetSdCardFormat": {
       "additionalProperties": false,
       "description": "Declared sd card format facts.",
@@ -29964,6 +30098,17 @@
         "card": {
           "$ref": "#/$defs/ResetSdCardInput",
           "description": "The card."
+        },
+        "detect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetSdCardDetect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The GPIO input the firmware reads as the slot's card-detect switch,\nwhen the body declares one. The board drives it from `present`."
         },
         "host_base": {
           "description": "Base of the SD host whose slot holds the card.",
