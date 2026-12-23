@@ -1283,7 +1283,17 @@ mod tests {
     const PORT: u64 = 0x8000;
 
     fn fixed_window_board(bus: Bus) -> Board {
-        use factory::{Graph, MemoryMap, Options, Peripheral, Processor, Ram};
+        window_board(
+            bus,
+            factory::Options::new(RunEngine::Unicorn)
+                .with_translation_cache_size_bytes(1 << 20)
+                .with_parallel_windows(100)
+                .unwrap(),
+        )
+    }
+
+    fn window_board(bus: Bus, options: factory::Options) -> Board {
+        use factory::{Graph, MemoryMap, Peripheral, Processor, Ram};
         let mut board = Graph {
             processors: (0..2)
                 .map(|_| Processor {
@@ -1319,14 +1329,7 @@ mod tests {
             decoders: vec![],
             instructions_per_tick: fujimod_emulator_cpu::timeline::Ratio::new(1, 1).unwrap(),
         }
-        .build(
-            Options::new(RunEngine::Unicorn)
-                .with_translation_cache_size_bytes(1 << 20)
-                .with_parallel_windows(100)
-                .unwrap(),
-            bus,
-            None,
-        )
+        .build(options, bus, None)
         .unwrap();
         board
             .set_execution_policy(ExecutionPolicy::Interactive)
@@ -1400,6 +1403,117 @@ mod tests {
         let mut seen: Vec<_> = notes.iter().map(|n| (n.core, n.address, n.size)).collect();
         seen.sort_unstable();
         assert_eq!(seen, [(0, 0x5000, 4), (1, 0x5004, 4)]);
+    }
+
+    /// Two Dynarmic A64 processors in fixed windows. Each stores W0 to [X1], loads it back and
+    /// stores it to [X1, #16]: processor 0 at 0x5000, processor 1 at 0x5100.
+    fn dynarmic_a64_store_board() -> Option<Board> {
+        if !factory::dynarmic_a64_available() {
+            return None;
+        }
+        let board = window_board(
+            Bus::new(bus::Mode::Strict),
+            factory::Options::new(RunEngine::Unicorn)
+                .with_translation_cache_size_bytes(1 << 20)
+                .with_parallel_windows(100)
+                .unwrap()
+                .with_dynarmic_a64()
+                .unwrap(),
+        );
+        for (core, address, data) in [(0, 0x4000, 0x5000), (1, 0x4100, 0x5100)] {
+            // str w0,[x1]; ldr w2,[x1]; str w0,[x1,#16]; wfi
+            let bytes: Vec<_> = [0xb900_0020u32, 0xb940_0022, 0xb900_1020, 0xd503_207f]
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .collect();
+            board.write_physical(address, &bytes).unwrap();
+            set(
+                board.cpu(core).unwrap(),
+                Register::X(0),
+                0x1234_5600 + core as u64,
+            )
+            .unwrap();
+            set(board.cpu(core).unwrap(), Register::X(1), data).unwrap();
+        }
+        Some(board)
+    }
+
+    /// What a watch must leave alone: guest time, instruction counts, registers and RAM.
+    fn store_board_outcome(board: &Board) -> (u64, Vec<u64>, Vec<u64>, Vec<u8>) {
+        let registers = (0..2)
+            .flat_map(|core| {
+                let cpu = board.cpu(core).unwrap();
+                [Register::X(0), Register::X(1), Register::X(2), Register::Pc]
+                    .map(|register| super::super::scalar(cpu, register).unwrap())
+            })
+            .collect();
+        let mut ram = vec![0; 0x4000];
+        board.read_physical(0x4000, &mut ram).unwrap();
+        (board.now(), board.instruction_counts(), registers, ram)
+    }
+
+    #[test]
+    fn dynarmic_a64_write_watch_records_stores_without_changing_the_run() {
+        let Some(mut plain) = dynarmic_a64_store_board() else {
+            return;
+        };
+        plain.run_until(100, 8).unwrap();
+        let mut watched = dynarmic_a64_store_board().unwrap();
+        let mut watch = watched
+            .memory_write_watch_begin(vec![(0x5000, 0x5004)], 16, watched.mappings().to_vec())
+            .unwrap();
+        watched.run_until(100, 8).unwrap();
+        let state = watch.records.borrow().state();
+        assert_eq!(state["violation"], serde_json::Value::Null, "{state}");
+        let records = state["records"].as_array().unwrap();
+        // The stores at 0x5010 and by processor 1 are outside the range.
+        assert_eq!(records.len(), 1, "{state}");
+        let record = &records[0];
+        assert_eq!(record["source"], "cpu-write");
+        assert_eq!(
+            [
+                &record["core"],
+                &record["pc"],
+                &record["physical"],
+                &record["size"],
+                &record["value"]
+            ]
+            .map(|value| value.as_u64().unwrap()),
+            [0, 0x4000, 0x5000, 4, 0x1234_5600]
+        );
+        assert_eq!(record["before"], serde_json::json!([0, 0, 0, 0]));
+        assert!(record["tick"].as_u64().unwrap() <= watched.now());
+        watched.memory_watch_end(&mut watch).unwrap();
+        // The watched board still ran its processors in a fixed window.
+        assert_eq!(
+            (
+                plain.interactive_window_count(),
+                watched.interactive_window_count()
+            ),
+            (1, 1)
+        );
+        assert_eq!(store_board_outcome(&plain), store_board_outcome(&watched));
+    }
+
+    #[test]
+    fn dynarmic_a64_read_watch_records_loads_without_changing_guest_results() {
+        let Some(mut plain) = dynarmic_a64_store_board() else {
+            return;
+        };
+        plain.run_until(100, 8).unwrap();
+        let mut watched = dynarmic_a64_store_board().unwrap();
+        watched.watch_reads(&[(0x5100, 4)]).unwrap();
+        watched.run_until(100, 8).unwrap();
+        let (notes, dropped) = watched.take_read_notes();
+        assert_eq!(dropped, 0);
+        assert_eq!(
+            notes
+                .iter()
+                .map(|n| (n.core, n.pc, n.address, n.physical, n.size))
+                .collect::<Vec<_>>(),
+            [(1, Some(0x4104), 0x5100, Some(0x5100), 4)]
+        );
+        assert_eq!(store_board_outcome(&plain), store_board_outcome(&watched));
     }
 
     #[test]
