@@ -55,15 +55,26 @@ pub struct CatalogControls {
 
 impl CatalogControls {
     pub fn connect(&self, session: &mut Session) -> Result<(), String> {
-        let provisional = session.controls.take();
-        let driver = session.contact_driver.take();
-        match fujimod_emulator_controls::connect(session, &self.selection, self.ticks_per_second) {
-            Ok(_) => Ok(()),
-            Err(error) => {
-                session.controls = provisional;
-                session.contact_driver = driver;
-                Err(error)
-            }
+        connect_live(session, &self.selection, self.ticks_per_second).map(|_| ())
+    }
+}
+
+/// Replace the session's panel with the body's calibrated panel, compiled
+/// from the firmware's loaded configuration. A failure restores the panel
+/// that was installed before.
+pub fn connect_live(
+    session: &mut Session,
+    selection: &fujimod_catalog::reference::ResolvedSelection,
+    ticks_per_second: u64,
+) -> Result<Vec<fujimod_emulator_controls::Problem>, String> {
+    let provisional = session.controls.take();
+    let driver = session.contact_driver.take();
+    match fujimod_emulator_controls::connect(session, selection, ticks_per_second) {
+        Ok(problems) => Ok(problems),
+        Err(error) => {
+            session.controls = provisional;
+            session.contact_driver = driver;
+            Err(error)
         }
     }
 }

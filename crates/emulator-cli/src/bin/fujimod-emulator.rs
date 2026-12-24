@@ -1404,12 +1404,10 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
         snapshot.restore(session)?;
     }
     session.board.set_execution_policy(policy)?;
-    boot::host::schedule_positions(
-        session,
-        &resolved.reference,
-        started.ticks_per_second,
-        &options.actions.positions,
-    )?;
+    let mut positions = {
+        let now = session.board.now();
+        boot::host::PendingPositions::new(now, started.ticks_per_second, &options.actions.positions)?
+    };
     session.board.install_discovery_callee_stubs(&stubs)?;
     let trace = trace_output
         .as_ref()
@@ -1480,6 +1478,10 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             adc_events.pop_front();
         }
         let next_patch = patches.advance(&board.board, now, start, board.ticks_per_second)?;
+        let next_position = {
+            let boot::application::Board::Shared(session) = &mut board.board;
+            positions.advance(session, &resolved.reference, board.ticks_per_second, now)?
+        };
         if let Some(loaded) = &mut loaded_mod {
             loaded.advance(&board.board, now, &stubbed)?;
         }
@@ -1511,12 +1513,14 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             .into_iter()
             .chain(next_frame)
             .chain(next_patch)
+            .chain(next_position)
             .chain(next_key)
             .chain(next_power)
             .chain(next_picture)
             .chain(next_adc)
             .min())
     })?;
+    positions.finish()?;
     if let Some(directory) = &output {
         frames.capture(directory, started.display_frames(), &mut sequences)?;
         frames.finish()?;

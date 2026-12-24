@@ -385,6 +385,131 @@ pub fn schedule_positions(
     Ok(())
 }
 
+/// Host positions that wait for their control. A calibrated dial's ADC bands
+/// are configuration bounds the firmware loads after power-on, so a body's
+/// provisional panel may not expose the dial yet. Such a change compiles the
+/// calibrated panel once the bands can be read, and is retried until then.
+#[cfg(feature = "application-startup")]
+#[derive(Default)]
+pub struct PendingPositions {
+    queue: std::collections::VecDeque<(u64, PositionChange)>,
+    last_error: Option<String>,
+}
+
+/// How long a waiting change sleeps before its panel is tried again.
+#[cfg(feature = "application-startup")]
+const POSITION_RETRY_SECONDS: u64 = 1;
+
+#[cfg(feature = "application-startup")]
+impl PendingPositions {
+    /// Parse the settings and time them from `start`, the session's guest tick.
+    pub fn new(start: u64, ticks_per_second: u64, settings: &[String]) -> Result<Self, String> {
+        if settings.is_empty() {
+            return Ok(Self::default());
+        }
+        let changes = parse_settings(&settings.join(","))?;
+        Ok(Self {
+            queue: changes
+                .into_iter()
+                .map(|change| {
+                    let at = start.saturating_add(duration_ticks(
+                        Duration::from_millis(change.at_ms),
+                        ticks_per_second,
+                    ));
+                    (at, change)
+                })
+                .collect(),
+            last_error: None,
+        })
+    }
+
+    /// Schedule every change due at `now` on the session's contact driver.
+    /// Returns the tick the next wait ends, if any change is still waiting.
+    pub fn advance(
+        &mut self,
+        session: &mut Session,
+        selection: &fujimod_catalog::reference::ResolvedSelection,
+        ticks_per_second: u64,
+        now: u64,
+    ) -> Result<Option<u64>, String> {
+        use fujimod_emulator_session::contact_driver::Scheduled;
+        if !self.queue.is_empty() {
+            // The provisional panel comes first, as before; it is a no-op when
+            // the session already has one.
+            fujimod_emulator_controls::connect_provisional(session, selection, ticks_per_second)?;
+        }
+        while let Some((at, change)) = self.queue.front() {
+            if *at > now {
+                return Ok(Some(*at));
+            }
+            if !panel_exposes(session, &change.control) {
+                let connected = crate::application::connect_live(session, selection, ticks_per_second)
+                    .and_then(|problems| {
+                        if panel_exposes(session, &change.control) {
+                            Ok(())
+                        } else {
+                            let mut reasons: Vec<String> = problems
+                                .iter()
+                                .filter(|problem| problem.control == change.control)
+                                .map(|problem| problem.reason.clone())
+                                .collect();
+                            if reasons.is_empty() {
+                                reasons = problems
+                                    .iter()
+                                    .map(|problem| format!("{}: {}", problem.control, problem.reason))
+                                    .collect();
+                            }
+                            Err(format!(
+                                "{} is not on the connected panel: {}",
+                                change.control,
+                                if reasons.is_empty() { "no problem reported".into() } else { reasons.join("; ") }
+                            ))
+                        }
+                    });
+                if let Err(error) = connected {
+                    self.last_error = Some(format!("{}: {error}", change.control));
+                    return Ok(Some(now.saturating_add(ticks_per_second * POSITION_RETRY_SECONDS)));
+                }
+            }
+            session.schedule_input(
+                *at,
+                Scheduled::Position {
+                    id: change.control.clone(),
+                    position: change.position.clone(),
+                },
+            )?;
+            self.queue.pop_front();
+        }
+        Ok(None)
+    }
+
+    /// Fail when a change never found its control before the run ended.
+    pub fn finish(&self) -> Result<(), String> {
+        match (self.queue.front(), &self.last_error) {
+            (Some((_, change)), Some(error)) => Err(format!(
+                "--set {}={}: never applied: {error}",
+                change.control, change.position
+            )),
+            (Some((_, change)), None) => Err(format!(
+                "--set {}={}: never applied before the run ended",
+                change.control, change.position
+            )),
+            (None, _) => Ok(()),
+        }
+    }
+}
+
+#[cfg(feature = "application-startup")]
+fn panel_exposes(session: &Session, id: &str) -> bool {
+    session.controls.as_ref().is_some_and(|panel| {
+        panel
+            .spec()
+            .controls
+            .iter()
+            .any(|control| control.id == id)
+    })
+}
+
 pub fn parse_gpio(spec: &str) -> Result<(u8, u8, bool), String> {
     let (pin, level) = spec.split_once('=').ok_or("--gpio needs PORT:PIN=0|1")?;
     let (port, pin) = pin.split_once(':').ok_or("--gpio needs PORT:PIN=0|1")?;
@@ -661,5 +786,24 @@ mod tests {
         let session = Slow::new();
         let limits = Limits::new(&session, None, None, 1_000_000_000).unwrap();
         assert_eq!(limits.stop_reason(&session), None);
+    }
+}
+
+#[cfg(all(test, feature = "application-startup"))]
+mod pending_position_tests {
+    use super::*;
+
+    #[test]
+    fn pending_positions_time_settings_and_report_leftovers() {
+        let pending =
+            PendingPositions::new(100, 1000, &["drive_dial=CH@2000".to_owned()]).unwrap();
+        // 2000 ms at 1000 ticks per second is 2000 ticks after the start tick.
+        assert_eq!(pending.queue.len(), 1);
+        assert_eq!(pending.queue[0].0, 2100);
+        assert!(pending.finish().is_err());
+
+        let empty = PendingPositions::new(0, 1000, &[]).unwrap();
+        assert!(empty.finish().is_ok());
+        assert!(PendingPositions::new(0, 1000, &["drive_dial=".to_owned()]).is_err());
     }
 }

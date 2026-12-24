@@ -205,7 +205,7 @@
       "location": "top",
       "manual_page": 6,
       "short_name": "DRIVE",
-      "assignable": false,
+      "connection_ids": ["controls-adc-1"], "assignable": false,
       "pushable": false,
       "positions": [
         {
@@ -251,28 +251,68 @@
           "kind": "positions",
           "positions": [
             {
-              "id": "movie"
+              "id": "movie",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-MOV"
+              },
+              "asserted": true
             },
             {
-              "id": "BKT"
+              "id": "BKT",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-BKT"
+              },
+              "asserted": true
             },
             {
-              "id": "CH"
+              "id": "CH",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-C_H"
+              },
+              "asserted": true
             },
             {
-              "id": "CM"
+              "id": "CM",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-C_M"
+              },
+              "asserted": true
             },
             {
-              "id": "CL"
+              "id": "CL",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-C_L"
+              },
+              "asserted": true
             },
             {
-              "id": "S"
+              "id": "S",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-ONE"
+              },
+              "asserted": true
             },
             {
-              "id": "ADV."
+              "id": "ADV.",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-ADV"
+              },
+              "asserted": true
             },
             {
-              "id": "panorama"
+              "id": "panorama",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-PANO"
+              },
+              "asserted": true
             }
           ]
         }
@@ -522,7 +562,7 @@
       "location": "top",
       "manual_page": 79,
       "short_name": "METER",
-      "assignable": false,
+      "connection_ids": ["controls-adc-2"], "assignable": false,
       "pushable": false,
       "positions": [
         {
@@ -554,16 +594,36 @@
           "kind": "positions",
           "positions": [
             {
-              "id": "spot"
+              "id": "spot",
+              "key": {
+                "kind": "debug_key",
+                "name": "MET_SP"
+              },
+              "asserted": true
             },
             {
-              "id": "center_weighted"
+              "id": "center_weighted",
+              "key": {
+                "kind": "debug_key",
+                "name": "MET_CN"
+              },
+              "asserted": true
             },
             {
-              "id": "multi"
+              "id": "multi",
+              "key": {
+                "kind": "debug_key",
+                "name": "MET_MU"
+              },
+              "asserted": true
             },
             {
-              "id": "average"
+              "id": "average",
+              "key": {
+                "kind": "debug_key",
+                "name": "MET_AV"
+              },
+              "asserted": true
             }
           ]
         }
@@ -778,7 +838,7 @@
       "location": "top",
       "manual_page": 77,
       "short_name": "ISO",
-      "assignable": false,
+      "connection_ids": ["controls-adc-5"], "assignable": false,
       "pushable": false,
       "positions": [
         {
@@ -830,34 +890,84 @@
           "kind": "positions",
           "positions": [
             {
-              "id": "L"
+              "id": "L",
+              "key": {
+                "kind": "debug_key",
+                "name": "ISO_L"
+              },
+              "asserted": true
             },
             {
-              "id": "200"
+              "id": "200",
+              "key": {
+                "kind": "debug_key",
+                "name": "I200"
+              },
+              "asserted": true
             },
             {
-              "id": "400"
+              "id": "400",
+              "key": {
+                "kind": "debug_key",
+                "name": "I400"
+              },
+              "asserted": true
             },
             {
-              "id": "800"
+              "id": "800",
+              "key": {
+                "kind": "debug_key",
+                "name": "I800"
+              },
+              "asserted": true
             },
             {
-              "id": "1600"
+              "id": "1600",
+              "key": {
+                "kind": "debug_key",
+                "name": "I1600"
+              },
+              "asserted": true
             },
             {
-              "id": "3200"
+              "id": "3200",
+              "key": {
+                "kind": "debug_key",
+                "name": "I3200"
+              },
+              "asserted": true
             },
             {
-              "id": "6400"
+              "id": "6400",
+              "key": {
+                "kind": "debug_key",
+                "name": "I6400"
+              },
+              "asserted": true
             },
             {
-              "id": "12800"
+              "id": "12800",
+              "key": {
+                "kind": "debug_key",
+                "name": "I12800"
+              },
+              "asserted": true
             },
             {
-              "id": "A"
+              "id": "A",
+              "key": {
+                "kind": "debug_key",
+                "name": "ISO_A"
+              },
+              "asserted": true
             },
             {
-              "id": "H"
+              "id": "H",
+              "key": {
+                "kind": "debug_key",
+                "name": "ISO_H1"
+              },
+              "asserted": true
             }
           ]
         }
@@ -912,7 +1022,7 @@
       "location": "top",
       "manual_page": 5,
       "short_name": "SPEED",
-      "assignable": false,
+      "connection_ids": ["controls-adc-6"], "assignable": false,
       "pushable": false,
       "positions": [
         {
@@ -992,55 +1102,140 @@
           "kind": "positions",
           "positions": [
             {
-              "id": "A"
+              "id": "A",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-A"
+              },
+              "asserted": true
             },
             {
-              "id": "1"
+              "id": "1",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/1"
+              },
+              "asserted": true
             },
             {
-              "id": "2"
+              "id": "2",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/2"
+              },
+              "asserted": true
             },
             {
-              "id": "4"
+              "id": "4",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/4"
+              },
+              "asserted": true
             },
             {
-              "id": "8"
+              "id": "8",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/8"
+              },
+              "asserted": true
             },
             {
-              "id": "15"
+              "id": "15",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/15"
+              },
+              "asserted": true
             },
             {
-              "id": "30"
+              "id": "30",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/30"
+              },
+              "asserted": true
             },
             {
-              "id": "60"
+              "id": "60",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/60"
+              },
+              "asserted": true
             },
             {
-              "id": "125"
+              "id": "125",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/125"
+              },
+              "asserted": true
             },
             {
-              "id": "250"
+              "id": "250",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/250"
+              },
+              "asserted": true
             },
             {
-              "id": "500"
+              "id": "500",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/500"
+              },
+              "asserted": true
             },
             {
-              "id": "1000"
+              "id": "1000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/1000"
+              },
+              "asserted": true
             },
             {
-              "id": "2000"
+              "id": "2000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/2000"
+              },
+              "asserted": true
             },
             {
-              "id": "4000"
+              "id": "4000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/4000"
+              },
+              "asserted": true
             },
             {
-              "id": "8000"
+              "id": "8000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/8000"
+              },
+              "asserted": true
             },
             {
-              "id": "T"
+              "id": "T",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-T"
+              },
+              "asserted": true
             },
             {
-              "id": "B"
+              "id": "B",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-B"
+              },
+              "asserted": true
             }
           ]
         }
