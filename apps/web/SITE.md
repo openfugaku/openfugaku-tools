@@ -124,7 +124,7 @@ and another tap returns.
   published last first. `/community/@<GitHub username>` is a person's page and
   `/community/@<GitHub username>/<branch>` their latest build, with the short
   commit added for an exact one. Builds come from `openfugaku/community-builds`
-  and pages from `community/`; the Worker reads both
+  and pages from [community/](../../community/README.md); the Worker reads both
   from GitHub, so neither needs a site release.
   `FUJIMOD_COMMUNITY_DIR=<folder>` makes the local servers read `builds/` and
   `profiles/` from a folder instead.
