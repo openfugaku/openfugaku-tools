@@ -5,6 +5,7 @@ import { cameraIconsRoot, componentHref, isFluidKit } from './docs/sdk-routes';
 import { focalComponents } from './docs/sdk-data';
 import { isManualPath } from './docs/manual-routes';
 import { textPagePath, textPages } from './text/routes';
+import { communityRoute } from './community/routes';
 import { siteOrigin } from './site-origin';
 
 // The head is rendered on the server. Keep the manual data out of the shared client entry.
@@ -57,6 +58,11 @@ const pages = {
     description:
       'Record button, dial, and switch changes over USB to help Fujimod identify your camera’s controls.',
   },
+  '/community/': {
+    title: 'Community · Fujimod',
+    description:
+      'People making and testing their own Fujimod builds. Not reviewed or supported by Fujimod.',
+  },
   '/bug/': {
     title: 'Report a camera bug · Fujimod',
     description:
@@ -96,6 +102,15 @@ export function pageMetadata(path: string) {
       description: 'Release notes for Fujimod ' + tag + '.',
       canonical: siteOrigin + releasePath(tag),
     };
+  const community = communityRoute(path);
+  if (community?.kind === 'page' && community.page.kind !== 'people') {
+    const { page } = community;
+    return {
+      title: `${page.kind === 'build' ? `${page.slug} by ` : ''}@${page.login} · Fujimod community`,
+      description: pages['/community/'].description,
+      canonical: siteOrigin + normalized,
+    };
+  }
   const body = bodyAt(normalized);
   if (body)
     return {

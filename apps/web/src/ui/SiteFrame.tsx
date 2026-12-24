@@ -2,6 +2,7 @@ import { getRequestEvent, type JSX } from '@solidjs/web';
 import { createSignal, For } from 'solid-js';
 import { isDevToolsPath } from '../dev-tools/routes';
 import { isManualPath, manualRoot } from '../docs/manual-routes';
+import { communityPath, isCommunityPath } from '../community/routes';
 import './site-frame.css';
 
 export function SiteFrame(props: {
@@ -14,6 +15,7 @@ export function SiteFrame(props: {
   const primary = [
     { label: 'Cameras', href: '/#camera-table', current: path.startsWith('/bodies/') },
     { label: 'Releases', href: '/releases', current: /^\/releases(?:\/|$)/.test(path) },
+    { label: 'Community', href: communityPath, current: isCommunityPath(path) },
     { label: 'Manual', href: manualRoot, current: isManualPath(path) },
     {
       label: 'Emulator',

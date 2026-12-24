@@ -408,6 +408,7 @@ try {
         assert.deepEqual(await header.locator('nav a').allTextContents(), [
           'Cameras',
           'Releases',
+          'Community',
           'Manual',
           'Emulator',
           'Safety',

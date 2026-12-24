@@ -17,6 +17,8 @@ export interface PatchFirmware {
   downloads: ReleaseDownloads;
   id: string;
   model: string;
+  /** The camera's processor, which its SD boot files are shared by. */
+  processor?: string;
   version: string;
   sha256: string;
   bytes: number;
@@ -173,6 +175,7 @@ export function validateIndex(value: unknown): PatchIndex {
       ) ||
       !Array.isArray(entry.mods) ||
       !entry.mods.every((name) => typeof name === 'string' && name.length > 0) ||
+      (entry.processor !== undefined && typeof entry.processor !== 'string') ||
       ![entry.id, entry.model, entry.version].every((v) => typeof v === 'string' && v.length) ||
       new URL(entry.download_url).protocol !== 'https:'
     )

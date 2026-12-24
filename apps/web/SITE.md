@@ -120,6 +120,14 @@ and another tap returns.
   a photograph opens in a lightbox) and Open Source (generated from a CycloneDX SBOM of everything the
   camera image, website and emulator ship, with each license's full text and
   a link to the source at the shipped version).
+- `/community`: people who publish unofficial builds of their branches, whoever
+  published last first. `/community/@<GitHub username>` is a person's page and
+  `/community/@<GitHub username>/<branch>` their latest build, with the short
+  commit added for an exact one. Builds come from `openfugaku/community-builds`
+  and pages from `community/`; the Worker reads both
+  from GitHub, so neither needs a site release.
+  `FUJIMOD_COMMUNITY_DIR=<folder>` makes the local servers read `builds/` and
+  `profiles/` from a folder instead.
 - `/releases`: release notes from the built release data, refreshed from
   `/releases/list` in the browser.
 

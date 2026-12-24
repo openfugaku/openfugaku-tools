@@ -31,6 +31,8 @@ export function SdBootV2Download(props: {
     releaseBases?: Record<string, string>;
   };
   catalog: readonly Firmware[];
+  /** Names a community build's download, which the release counter leaves out. */
+  communityBuild?: string;
 }) {
   const card = () => props.release?.sd_card_files ?? [];
   const cameras = createMemo(() =>
@@ -136,8 +138,9 @@ export function SdBootV2Download(props: {
         releaseBases: release.releaseBases,
         progress: (done, total) => setProgress(`${formatBytes(done)} of ${formatBytes(total)}`),
       });
-      downloadBlob(zip, `fujimod-sd-card-${release.release}.zip`);
-      reportDownload({ release: release.release, kind: 'sd-card', cameras: chosen().length });
+      downloadBlob(zip, `fujimod-sd-card-${props.communityBuild ?? release.release}.zip`);
+      if (!props.communityBuild)
+        reportDownload({ release: release.release, kind: 'sd-card', cameras: chosen().length });
     } catch (reason) {
       setError(shownError(reason));
     } finally {

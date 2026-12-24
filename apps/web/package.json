@@ -44,6 +44,7 @@
     "fujimod": "workspace:*",
     "lightbox3": "1.4.0",
     "minisearch": "7.2.0",
+    "smol-toml": "^1.9.1",
     "solid-js": "2.0.0-rc.20"
   },
   "devDependencies": {

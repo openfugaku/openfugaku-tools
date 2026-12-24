@@ -7,10 +7,12 @@ import { getRequestEvent, type JSX } from '@solidjs/web';
 import { isDevToolsPath } from './dev-tools/routes';
 import { cameraIconsRoot, fluidKitRoot } from './docs/sdk-routes';
 import { isManualPath } from './docs/manual-routes';
+import { communityRoute } from './community/routes';
 import { textPagePath } from './text/routes';
 import { CrashPage, ErrorPage } from './error-pages/ErrorPage';
 import { servedErrorStatus } from './error-pages/routes';
 const ReleasePage = lazy(() => import('./releases/Page'));
+const Community = lazy(() => import('./community/Page'));
 const Body = lazy(() => import('./bodies/Page'));
 const Home = lazy(() => import('./home/Page'));
 const DevTools = lazy(() => import('./dev-tools/Page'));
@@ -54,6 +56,9 @@ export default function App() {
   if (error) return <ErrorPage status={error} />;
   const tag = releasePageTag(path);
   if (tag) return <Guarded page={() => <ReleasePage tag={tag} />} />;
+  const community = communityRoute(path);
+  if (community?.kind === 'page')
+    return <Guarded page={() => <Community page={community.page} />} />;
   const body = bodyAt(path);
   if (body) return <Guarded page={() => <Body body={body} />} />;
   const textRoute = textPagePath(path);

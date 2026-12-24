@@ -26,6 +26,7 @@ export function siteRoutes(client: string) {
     '/bug/',
     '/recovery/',
     '/releases/latest/',
+    '/community/',
     '/device/',
     ...Object.keys(textPages),
     ...manualRoutes(),
@@ -84,6 +85,7 @@ export async function prerender(output = 'dist') {
                   : {
                       '/': 'id="workspace"',
                       '/dev-tools/': 'Dev Tools',
+                      '/community/': 'community-page"',
                       '/bug/': 'class="shell bug-report"',
                       '/recovery/': 'class="shell recovery"',
                       '/device/': 'class="shell device"',

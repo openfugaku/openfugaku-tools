@@ -12,6 +12,7 @@ import { previewLicenseFiles, sbomInputs } from './scripts/sbom/vite';
 import { wasmProofRoute } from './scripts/wasm-proof-route';
 import { loadReleaseData } from './scripts/release-data.ts';
 import { localReleases } from './scripts/local-releases.ts';
+import { localCommunity } from './scripts/local-community.ts';
 import { localMedia, siteFeatureMedia } from './scripts/local-media.ts';
 import { localReviewFiles } from './scripts/local-review-files.ts';
 import { simulatorReports } from './scripts/local-reports.ts';
@@ -315,6 +316,7 @@ export default defineConfig(({ mode, command }) => ({
       notes: loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_RELEASE_NOTES,
       card: loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_CARD_FILES,
     }),
+    localCommunity(loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_COMMUNITY_DIR),
     watchWorkspacePackages(),
     tailwindcss(),
     solid({

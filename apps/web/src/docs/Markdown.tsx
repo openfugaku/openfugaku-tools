@@ -51,6 +51,8 @@ const TOKEN =
   /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|^[ \t]*#[^\n]*|\b(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b|\b[A-Za-z_]\w*\b/gm;
 
 type TypeHref = (name: string) => string | undefined;
+/** The address of an image the text may show; without one its Markdown stays text. */
+type ImageHref = (path: string) => string | undefined;
 
 function linkedWords(text: string, typeHref?: TypeHref): JSX.Element {
   if (!typeHref) return text;
@@ -105,7 +107,12 @@ export function highlightC(source: string, typeHref?: TypeHref): JSX.Element[] {
   return output;
 }
 
-function Inline(props: { text: string; depth?: number; typeHref?: TypeHref }) {
+function Inline(props: {
+  text: string;
+  depth?: number;
+  typeHref?: TypeHref;
+  imageHref?: ImageHref;
+}) {
   const parts = () =>
     (props.depth ?? 0) > 8
       ? [props.text]
@@ -137,6 +144,9 @@ function Inline(props: { text: string; depth?: number; typeHref?: TypeHref }) {
               />
             </em>
           );
+        const image = /^!\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
+        const source = image && props.imageHref?.(image[2]);
+        if (image && source) return <img src={source} alt={image[1]} loading="lazy" />;
         const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
         if (link && /^(https?:\/\/|\/|#)/i.test(link[2]))
           return (
@@ -227,7 +237,12 @@ function Code(props: { text: string; lang?: string; typeHref?: TypeHref }) {
 }
 
 /** The subset of Markdown the component comments use. */
-export function Markdown(props: { text: string; inline?: boolean; typeHref?: TypeHref }) {
+export function Markdown(props: {
+  text: string;
+  inline?: boolean;
+  typeHref?: TypeHref;
+  imageHref?: ImageHref;
+}) {
   if (props.inline) return <Inline typeHref={props.typeHref} text={props.text} />;
   return (
     <div class="sdk-markdown">
@@ -243,7 +258,7 @@ export function Markdown(props: { text: string; inline?: boolean; typeHref?: Typ
             case 'paragraph':
               return (
                 <p>
-                  <Inline typeHref={props.typeHref} text={block.text} />
+                  <Inline typeHref={props.typeHref} imageHref={props.imageHref} text={block.text} />
                 </p>
               );
             case 'code':

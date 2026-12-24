@@ -11,6 +11,8 @@ import { serveDeviceToken, serveGoogleToken, type ProviderTokenApi } from './src
 import { serveDownloadEvent } from './src/downloads/routes.ts';
 import { byteRange, otaRoute } from './src/ota/routes.ts';
 import { siteRelease, sortReleases, type SiteRelease } from './src/site-releases.ts';
+import { communityRoute, isCommunityPath } from './src/community/routes.ts';
+import { serveCommunity } from './src/community/worker.ts';
 import { errorPages, errorPageStatus } from './src/error-pages/routes.ts';
 
 const repository = 'openfugaku/openfugaku-tools';
@@ -710,6 +712,21 @@ async function route(
       fetch,
       env.GITHUB_TOKEN,
     );
+  if (isCommunityPath(url.pathname)) {
+    if (communityRoute(url.pathname)?.kind === 'page') {
+      // One prerendered shell reads the person or build from the address.
+      url.pathname = '/community/';
+      return env.ASSETS.fetch(new Request(url, request));
+    }
+    return serveCommunity(
+      request,
+      await caches.open('fujimod-community'),
+      env.RELEASES,
+      context,
+      fetch,
+      env.GITHUB_TOKEN,
+    );
+  }
   const tag = releasePageTag(url.pathname);
   if (tag) {
     const page = await env.ASSETS.fetch(request);

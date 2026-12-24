@@ -1,0 +1,182 @@
+import { communityLogin } from './routes.ts';
+
+export interface CommunityCamera {
+  firmware: string;
+  model: string;
+  version: string;
+  /** The author installed this build on this camera. */
+  tested: boolean;
+}
+export interface CommunityBuild {
+  user: string;
+  branch: string;
+  slug: string;
+  sha: string;
+  tag: string;
+  version: string;
+  published_at: string;
+  /** `past`: its pull request was merged or closed, or a newer build replaced it. */
+  status: 'current' | 'past' | 'withdrawn';
+  ahead: number;
+  behind: number;
+  autoloader: boolean;
+  cameras: CommunityCamera[];
+  new: string[];
+  test: string[];
+  problems: string[];
+}
+export interface CommunityProfile {
+  login: string;
+  intro?: string;
+  testers?: string;
+  cameras: string[];
+  filament?: string;
+  discord?: string;
+  website?: string;
+  /** The branch shown first. */
+  pinned?: string;
+  /** Whether the folder has a `page.md`. */
+  page: boolean;
+}
+export interface CommunityData {
+  /** Newest first. */
+  builds: CommunityBuild[];
+  profiles: CommunityProfile[];
+}
+export interface CommunityPerson {
+  login: string;
+  profile?: CommunityProfile;
+  /** One per branch, newest first, the pinned branch before the others. */
+  current: CommunityBuild[];
+  /** The last build of each branch that has no current one. */
+  past: CommunityBuild[];
+}
+
+const text = (value: unknown, limit: number): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= limit;
+const texts = (value: unknown, count: number, limit: number): value is string[] =>
+  Array.isArray(value) && value.length <= count && value.every((item) => text(item, limit));
+const count = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && Number(value) >= 0;
+
+function validBuild(value: unknown): value is CommunityBuild {
+  const build = value as CommunityBuild | null;
+  return (
+    !!build &&
+    typeof build === 'object' &&
+    text(build.user, 39) &&
+    communityLogin.test(build.user) &&
+    text(build.branch, 250) &&
+    text(build.slug, 60) &&
+    /^[0-9a-f]{40}$/.test(build.sha) &&
+    build.tag === `${build.user}_${build.slug}_${build.sha.slice(0, 7)}` &&
+    text(build.version, 127) &&
+    !Number.isNaN(Date.parse(build.published_at)) &&
+    ['current', 'past', 'withdrawn'].includes(build.status) &&
+    count(build.ahead) &&
+    count(build.behind) &&
+    typeof build.autoloader === 'boolean' &&
+    Array.isArray(build.cameras) &&
+    build.cameras.length > 0 &&
+    build.cameras.every(
+      (camera) =>
+        text(camera?.firmware, 40) &&
+        text(camera.model, 40) &&
+        text(camera.version, 20) &&
+        typeof camera.tested === 'boolean',
+    ) &&
+    [build.new, build.test, build.problems].every((list) => texts(list, 20, 500))
+  );
+}
+
+/** The builds of the storage repository's `index.json`. */
+export function validateBuilds(value: unknown): CommunityBuild[] {
+  const index = value as { schema?: unknown; builds?: unknown } | null;
+  if (index?.schema !== 1 || !Array.isArray(index.builds) || !index.builds.every(validBuild))
+    throw Error('The community build list is invalid.');
+  return [...index.builds].sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
+}
+
+const fields = {
+  intro: 300,
+  testers: 300,
+  filament: 200,
+  discord: 100,
+  website: 200,
+  pinned: 250,
+} as const;
+
+/** One person's `profile.toml`, already parsed; throws what the author should fix. */
+export function validateProfile(login: string, value: unknown, page: boolean): CommunityProfile {
+  if (!communityLogin.test(login)) throw Error(`${login} is not a GitHub username.`);
+  const profile: CommunityProfile = { login, cameras: [], page };
+  for (const [name, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (name === 'cameras') {
+      if (!texts(entry, 40, 40)) throw Error('cameras must be a list of camera names.');
+      profile.cameras = entry;
+    } else if (Object.hasOwn(fields, name)) {
+      const field = name as keyof typeof fields;
+      if (!text(entry, fields[field]))
+        throw Error(`${field} must be text of at most ${fields[field]} characters.`);
+      profile[field] = entry;
+    } else throw Error(`Unknown field: ${name}`);
+  }
+  if (profile.website && !/^https:\/\/[^\s]+$/.test(profile.website))
+    throw Error('website must start with https://');
+  return profile;
+}
+
+/** Everyone, whoever published last first; people without a build come after. */
+export function communityPeople(data: CommunityData): CommunityPerson[] {
+  const people = new Map<string, CommunityPerson>();
+  const find = (login: string) => {
+    const key = login.toLowerCase();
+    let person = people.get(key);
+    if (!person) people.set(key, (person = { login, current: [], past: [] }));
+    return person;
+  };
+  for (const build of data.builds) {
+    if (build.status === 'withdrawn') continue;
+    const person = find(build.user);
+    // Newest first, so a branch's first build here is the one to show.
+    if ([...person.current, ...person.past].some((shown) => shown.slug === build.slug)) continue;
+    (build.status === 'current' ? person.current : person.past).push(build);
+  }
+  for (const profile of [...data.profiles].sort((a, b) => a.login.localeCompare(b.login))) {
+    const person = find(profile.login);
+    person.profile = profile;
+    person.current.sort(
+      (a, b) => Number(b.branch === profile.pinned) - Number(a.branch === profile.pinned),
+    );
+  }
+  return [...people.values()];
+}
+
+export function buildsOf(data: CommunityData, login: string, slug: string) {
+  const user = login.toLowerCase();
+  return data.builds.filter((build) => build.user.toLowerCase() === user && build.slug === slug);
+}
+
+/** The models that have a current build, for the list's filter. */
+export function builtModels(data: CommunityData) {
+  const models = data.builds
+    .filter((build) => build.status === 'current')
+    .flatMap((build) => build.cameras.map((camera) => camera.model));
+  return [...new Set(models)].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+}
+
+const day = 86_400_000;
+export function age(published: string, now = Date.now()): { text: string; old: boolean } {
+  const days = Math.max(0, Math.floor((now - Date.parse(published)) / day));
+  const [amount, unit] =
+    days < 14
+      ? [days, 'day']
+      : days < 60
+        ? [Math.floor(days / 7), 'week']
+        : [Math.floor(days / 30), 'month'];
+  return {
+    text: days ? `${amount} ${unit}${amount === 1 ? '' : 's'}` : 'Under a day',
+    old: days >= 30,
+  };
+}
+export const farBehind = (build: CommunityBuild) => build.behind >= 500;
