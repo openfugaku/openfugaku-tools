@@ -47,8 +47,9 @@ const REQUEST_BYTES: u64 = 16;
 const DESTINATION: u64 = 128;
 /// Bytes of the borrowed diagnostic buffer.
 const BORROWED_BYTES: u64 = DESTINATION + CHUNK_CAPACITY;
-/// Final window bytes read through the CPU aperture.
-pub(super) const TAIL_BYTES: u64 = 0x1000;
+/// Final window bytes read through the CPU aperture: the last aligned unit, the
+/// only one whose request would end at the window end.
+pub(super) const TAIL_BYTES: u64 = READ_ALIGNMENT;
 /// Bytes before the tail read both ways and compared.
 const OVERLAP_BYTES: u64 = 256;
 /// RAM configuration byte that opens debug memory access, borrowed as 1.
