@@ -6,6 +6,33 @@
   "body_id": "x100v",
   "firmware_id": "x100v-301",
   "execution": null,
+  "scene": {
+    "kind": "xp4",
+    "frames": [
+      {
+        "block_ids": ["movdc0", "movdc1"],
+        "period_ticks": 900900,
+        "active_ticks": null,
+        "luma": 128
+      },
+      {
+        "block_ids": ["imaging-receiver"],
+        "period_ticks": 900900,
+        "active_ticks": 450450,
+        "luma": null
+      }
+    ],
+    "statistics": [
+      {
+        "block_id": "input-buffer",
+        "luma": 2048,
+        "samples_per_cell": 1024,
+        "black_level": 1024,
+        "signal_shift": 2
+      }
+    ],
+    "command_images": []
+  },
   "overlays": [],
   "preset": {
     "factory_options": {}

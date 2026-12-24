@@ -1486,14 +1486,19 @@ mod tests {
         configurations
     }
 
+    /// SPI3 is a fixed-low startup input. SPI2 carries the leaf-shutter driver
+    /// instead of one, and neither controller may lose its input.
     #[test]
-    fn x100v_handoff_requires_both_fixed_spi_inputs() {
+    fn x100v_handoff_requires_its_spi2_and_spi3_inputs() {
         let resolved = ResolvedConfiguration::bundled("x100v-301-handoff").unwrap();
         let catalog = Catalog::new(&resolved).unwrap();
         let fields = catalog.body_fields().unwrap();
         let pins = fields["spi_inputs"].as_array().unwrap();
-        for (port, base) in [("2", 0xfff3_4000u64), ("3", 0xfff3_5000u64)] {
-            assert!(pins.contains(&json!([base, false])), "SPI{port}");
+        assert!(pins.contains(&json!([0xfff3_5000u64, false])));
+        assert!(!pins.iter().any(|pin| pin[0] == json!(0xfff3_4000u64)));
+        let drivers = fields["motor_drivers"].as_array().unwrap();
+        assert!(drivers.iter().any(|d| d["base"] == json!(0xfff3_4000u64)));
+        for port in ["2", "3"] {
             let mut missing = Catalog::new(&resolved).unwrap();
             missing.board["spi_inputs"]
                 .as_object_mut()
@@ -1501,7 +1506,8 @@ mod tests {
                 .remove(port);
             assert_eq!(
                 missing.body_fields().unwrap_err(),
-                "XP4 SPI controller and explicit MISO input must be selected together"
+                "XP4 SPI controller and explicit MISO input must be selected together",
+                "SPI{port}"
             );
         }
     }

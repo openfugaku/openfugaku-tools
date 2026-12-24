@@ -6,45 +6,55 @@
   "dram_bytes": 536870912,
   "hardware": {
     "board": {
+      "block_overrides": [
+        {
+          "block_id": "spi0",
+          "device": {
+            "model": "spi",
+            "parent_clock_ticks": 1,
+            "basis": "X100V 3.01 drives its focus and iris stepper-driver IC through this controller (driver 0x11e0eb0..0x11e1198: 16-bit frames, register address in the top bits). Other XP4 bodies use it for the X-mount lens link."
+          }
+        }
+      ],
       "dram_basis": "The captured X100V 3.01 stock address window contains distinct readable data through 0x3fffffff; this declares a 512 MiB execution bound and does not assert physical DRAM density."
     },
     "reset_inputs": {
       "adc_input": {
-        "basis": "Declared virtual XP4 startup samples; physical X100V idle samples are unmeasured.",
+        "basis": "Measured on a real X100V 3.01 on 2026-10-21: the firmware's ADC sample array at 0x1579320 (channels 0..11) in a RAM capture taken in service mode, with no key pressed in the firmware's key scanner. Channels 0, 10 and 11 are the thermistors (thermal monitor 0x1139a04): one camera's readings, not calibrated temperatures. The key ladders on channels 2, 3 and 8 rest above every key's band. The aperture ring (channel 4) is at A (band 0x52..0x11d), the sensitivity ring (channel 5, bands from configuration offset 0x3748) at its third position, shown as ISO AUTO, the shutter-speed dial (channel 6) at its sixteenth position, A, and the exposure compensation dial (channel 7) at 0 (band 0x784..0x83f). The bands in that camera's configuration (base *0x159edb4) equal the update's. The signal on channel 9 is not identified.",
         "samples": [
-          2048,
-          2048,
-          4095,
-          4095,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          2048,
-          2048
+          2397,
+          2095,
+          4090,
+          3801,
+          196,
+          492,
+          3749,
+          2017,
+          4062,
+          17,
+          2264,
+          2059
         ]
       },
       "gpio_input": {
-        "basis": "Declared virtual XP4 startup levels; physical X100V idle levels are unmeasured.",
+        "basis": "X100V 3.01 GPIO keys (0x108f6ec) are active low with pull-ups; every pad rests high with no control held. Pad 10.9 rests low and 10.8 high: the focus position photo-interrupter outputs (external interrupts 0xf, falling, GIC 177 and 0xe, rising, GIC 161) read as at home, so the focus home search (0x11e047c) finds it at once. Physical idle levels and pins are unmeasured. Pad 9.8 rests low: the imaging start handler 0x20f0294 reads it through pin-table index 1 (0x11a8bc8(1), table 0x14b8180 entry 0x90008) and initializes the imaging receiver driver (0x2126e7c) only while it reads low; with it high, REC start after first-start setup left imgdc waiting for a receiver callback that was never registered. The X-S10, X-T4, X-T30 and X-E4 records also declare pad 9.8 low. Its signal is not identified.",
         "levels": [
-          8,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          20,
-          6,
-          0,
-          0,
-          0,
-          3
+          65535,
+          65535,
+          65535,
+          65535,
+          65535,
+          65535,
+          65535,
+          65535,
+          65535,
+          65279,
+          65023,
+          65535,
+          65535,
+          65535,
+          65535,
+          65535
         ]
       },
       "kernel_unit": "kernel",
@@ -90,62 +100,142 @@
         },
         "jedec_id": 2145056
       },
+      "gpio_interrupts": {
+        "basis": "X100V 3.01 external interrupt table 0x14b80e0 (3 bytes: line, polarity 1 falling / 2 rising, GPIO bank) and GIC descriptors 0x1400214. Banks and polarities are the firmware's; pins are declared (unmeasured): shutter done 12.8 -> GIC 179, focus step 7.8 -> GIC 174, focus position 10.8 -> GIC 161 (high) and 10.9 -> GIC 177 (low). Iris step (external interrupt 0x14, GIC 172) names no bank; pad 7.9 is its declared stand-in.",
+        "routes": [
+          {
+            "port": 12,
+            "pin": 8,
+            "line": 179,
+            "active_high": false
+          },
+          {
+            "port": 7,
+            "pin": 8,
+            "line": 174,
+            "active_high": false
+          },
+          {
+            "port": 7,
+            "pin": 9,
+            "line": 172,
+            "active_high": false
+          },
+          {
+            "port": 10,
+            "pin": 8,
+            "line": 161,
+            "active_high": true
+          },
+          {
+            "port": 10,
+            "pin": 9,
+            "line": 177,
+            "active_high": false
+          }
+        ]
+      },
+      "countdown_dials": {
+        "basis": "Command dials of X100V 3.01, as on the X-T3: the dial table holds the rear dial (CMD_LEFT/CMD_RIGHT) and the front dial (CMD2_L/CMD2_R), read from countdown channels 2 and 4 (in a separate QEMU model of the board running 3.01, turning either channel posts those keys in the firmware log). Edges per detent, counting direction and edge pacing are not measured: one firmware step is one edge, 1 ms apart.",
+        "dials": [
+          {
+            "control": "rear_command_dial",
+            "channel": 2,
+            "phase_ticks": 54000,
+            "rest_phase": 0
+          },
+          {
+            "control": "front_command_dial",
+            "channel": 4,
+            "phase_ticks": 54000,
+            "rest_phase": 0
+          }
+        ]
+      },
       "spi_inputs": {
-        "1": {
-          "basis": "Declared virtual XP4 startup inputs; physical X100V SPI levels and power-controller values are unmeasured.",
+        "0": {
+          "basis": "Focus and iris stepper driver of X100V 3.01 (same driver family as the shutter IC; tasks focus 0x4a and iris 0x4b). The firmware enables channels with 0x2cXX words and counts step-block interrupts: external interrupt 0x10 (port 7, falling, GIC 174) for focus and 0x14 (GIC 172) for iris. Each task registers its interrupt only while it moves, so both step clocks run freely from the first channel enable. The IC returns no data.",
           "level": "low",
-          "power_checksum_registers": {
-            "basis": "Declared virtual values follow the checked XP4 ROM-start harness. Register 16 supplies cold-boot reason 4 and register 25 reports USB power status 0x10; physical X100V values are unmeasured.",
+          "motor_driver": {
+            "basis": "Declared step-block clocks: 1 ms period, 10 us active-low pulses on pads 7.8 (focus) and 7.9 (iris). Pads, period and width are not measured.",
+            "clocks": [
+              {
+                "count_mask": 511,
+                "mask": 65024,
+                "pad": {
+                  "active_high": false,
+                  "pin": 8,
+                  "port": 7
+                },
+                "period_ticks": 54000,
+                "pulse_ticks": 540,
+                "value": 11264
+              },
+              {
+                "count_mask": 511,
+                "mask": 65024,
+                "pad": {
+                  "active_high": false,
+                  "pin": 9,
+                  "port": 7
+                },
+                "period_ticks": 54000,
+                "pulse_ticks": 540,
+                "value": 11264
+              }
+            ]
+          }
+        },
+        "1": {
+          "basis": "Declared virtual X100V startup input; the physical SPI level is unmeasured.",
+          "level": "low",
+          "power_registers": {
+            "ambient_celsius": 25,
+            "basis": "The X100V 3.01 power driver (0x10bead0, SPI device 0x11) clocks 24-bit frames, reg << 2 | bank << 1 | write, then 16 data bits, as the X-T3 power controller. Register 0 bit 15 is the ready flag polled after power-up (0x10bfb24); register 3 is the battery thermistor and register 4 the battery voltage (above 0x3eb counts as external power, 0x10bfea4). Registers 0, 3 and 4 are a real X100V 3.01's, from the driver's copies at 0x157dc14, 0x157dc1a and 0x157dc1c in a RAM capture taken in service mode with the power switch ON and a charged battery (register 0 bit 11 differs between two copies). The other inputs are declared. Register 24 is the accessory status word read after the 0x0400 request to register 23 (key driver 0x10d0dec); 0 declares nothing attached. Power-off (emulated, power switch OFF: register 0 bit 10 set): the firmware writes the profile words 48..55 (55 ends 0xaa) and then register 18 = 0x10ff, the hold release the X-S10 writes as 0x97; the body's power supply drops there and retains 48..55. At power-on the loader places those eight words in its boot-information block at +0x148: the kernel keeps its copy at 0x82afc, adjusts it (bytes 0x154..0x157, byte 15 the negated byte sum) and writes it back to registers 48..55 through 0x10c00dc; with a zero header the cold start repeats first-start setup.",
             "chip_select": {
               "active_high": true,
               "pin": 5,
               "port": 12
             },
-            "disable_writes": [
-              {
-                "register": 25,
-                "value": 0
-              }
-            ],
             "inputs": {
-              "0": 64511,
-              "14": 0,
-              "16": 4,
+              "0": 39082,
+              "1": 0,
+              "16": 0,
               "2": 0,
-              "25": 16,
-              "29": 65535,
-              "3": 520,
-              "30": 65535,
+              "21": 1,
+              "24": 0,
+              "27": 0,
+              "3": 451,
+              "32": 0,
               "34": 0,
               "35": 0,
-              "36": 41472,
-              "37": 0,
-              "38": 0,
-              "4": 640,
-              "42": 0,
-              "43": 0,
-              "44": 0,
-              "45": 0
+              "4": 735,
+              "5": 2,
+              "6": 0
             },
-            "retained_registers": [
-              2,
-              14,
-              18,
-              29,
-              30,
-              36,
-              37,
-              38,
-              42,
-              43,
-              44,
-              45
-            ]
+            "rtc_basis": "Explicit unset RTC as the X-T3 declaration: control 32 = 0 (stopped), seconds 34/35 = 0; the counter advances from guest ticks at the declared 54 MHz timebase once started.",
+            "rtc_ticks_per_second": 54000000
           }
         },
         "2": {
-          "basis": "Virtual X100V startup input with MISO held low. The physical SPI level is unmeasured.",
-          "level": "low"
+          "basis": "Leaf-shutter stepper driver of X100V 3.01 (driver 0x11e0eb0..0x11e1198, task fshut). The 0xa000 word holds bit 11 direction, bit 10 and bits 9..0 the step count; a non-zero count starts a move, and when it ends the driver signals external interrupt 0x1b (table 0x14b80e0: port 12, falling), GIC 179, whose handler 0x11e7728 sends fshut message 0x1771. The IC returns no data. The pad pin and the 100 us per count are declared, not measured.",
+          "level": "low",
+          "motor_driver": {
+            "basis": "Declared shutter move timing (100 us per count, 10 us done pulse on pad 12.8, active low).",
+            "moves": [
+              {
+                "count_mask": 1023,
+                "done": {
+                  "active_high": false,
+                  "pin": 8,
+                  "port": 12
+                },
+                "pulse_ticks": 540,
+                "register": 10,
+                "ticks_per_count": 5400
+              }
+            ]
+          }
         },
         "3": {
           "basis": "Virtual X100V startup input with MISO held low. The physical SPI level is unmeasured.",
@@ -231,6 +321,128 @@
       "evidence": {
         "kind": "stand-in"
       }
+    },
+    {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-13",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 13,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 14,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 2
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-4",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 4
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-7",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 7
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-8",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 8
+        }
+      ]
+    },
+    {
+      "id": "x100v-rear-dial-count",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "countdown_timer",
+          "block_id": "countdown-timer-control",
+          "channel": 2,
+          "rest_phase": 0
+        }
+      ]
+    },
+    {
+      "id": "x100v-front-dial-count",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "countdown_timer",
+          "block_id": "countdown-timer-control",
+          "channel": 4,
+          "rest_phase": 0
+        }
+      ]
     }
   ],
   "parts": [
