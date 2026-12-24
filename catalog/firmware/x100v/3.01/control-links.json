@@ -380,6 +380,22 @@
       "basis": "A kind_5 scanner row whose callback (0x10d06c8) reads GPIO 0.13 (0x108fa00(0xd)) and reports the press when it reads low, unless the dial is disabled (0x10d3820(1))."
     },
     {
+      "id": "row-23",
+      "target": {
+        "kind": "control",
+        "control_id": "power_switch"
+      },
+      "electrical": {
+        "kind": "serial_status",
+        "connection_id": "power-switch-status",
+        "endpoint": 1,
+        "register": 0,
+        "mask": 1024,
+        "active_value": 0
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfd78) is the inverse of bit 2 of byte 1 of the power status word 0x10bf89c(0) reads into 0x150fcb0: bit 10 of power register 0 on SPI1, clear while the switch is ON. The declared word 0xfbff has it clear, as the X-S10's switch contact (register 0, mask 0x400, active 0)."
+    },
+    {
       "id": "row-24",
       "target": {
         "kind": "control",

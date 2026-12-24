@@ -14,7 +14,21 @@ use crate::{rtc::Counter, spi::Input};
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_ip::socionext::gpio::SharedPins;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+
+use fujimod_emulator_devices::power_supply::{PowerSupply, SerialHold, Supply, SwitchSupply};
+
+/// Checkpoint kind of the retained words a declared supply keeps while the camera is off.
+const BACKED_WORDS: &str = "xp4-spi-power-backed";
+
+/// The retained register words, in the supply's declared order, and the
+/// battery-backed clock, which keeps counting while the camera is off.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct BackedWords {
+    words: Vec<u16>,
+    clock: Rtc,
+}
 /// Accessory status command selector; the only observed payload is below.
 const ACCESSORY_COMMAND_REGISTER: u8 = 23;
 /// Accessory status word selector; read-only and declared by the profile.
@@ -107,6 +121,12 @@ pub struct PowerSerial {
     rtc: Rtc,
     command_output: Option<ExactCommandOutput>,
     accepted_output: Option<AcceptedOutput>,
+    /// The body's switched supply, when it declares one: the hold write that releases it
+    /// and the registers it retains while off (X100V 3.01: register 18 = 0x10ff after the
+    /// profile words 48..55).
+    supply: Option<(SerialHold, Arc<Mutex<SwitchSupply>>)>,
+    /// The guest has written the supply's release value.
+    powered_off: bool,
 }
 impl PowerSerial {
     pub fn new(
@@ -154,6 +174,8 @@ impl PowerSerial {
         Ok(Self {
             command_output,
             accepted_output: None,
+            supply: None,
+            powered_off: false,
             pins,
             port,
             pin,
@@ -275,9 +297,44 @@ struct PowerState {
     response: u16,
     edge: u64,
     rtc: Rtc,
+    #[serde(default)]
+    powered_off: bool,
 }
 
 impl PowerSerial {
+    fn supply_words(&self) -> Option<Vec<u16>> {
+        let (wiring, _) = self.supply.as_ref()?;
+        Some(
+            wiring
+                .retained_registers
+                .iter()
+                .map(|&register| {
+                    self.registers
+                        .get(&(false, register))
+                        .or_else(|| self.inputs.get(&register))
+                        .copied()
+                        .unwrap_or_default()
+                })
+                .collect(),
+        )
+    }
+    fn sync_supply(&self) -> Result<(), String> {
+        if let Some((_, supply)) = &self.supply {
+            let words = self.supply_words().unwrap_or_default();
+            let backed = BackedWords {
+                words,
+                clock: self.rtc.clone(),
+            };
+            let retained = Checkpoint::encode(BACKED_WORDS, &backed)?.to_bytes()?;
+            let state = if self.powered_off {
+                Supply::Off
+            } else {
+                Supply::On
+            };
+            supply.lock().unwrap().restore(state, retained);
+        }
+        Ok(())
+    }
     fn capture(&self) -> PowerState {
         PowerState {
             kind: "power-registers".into(),
@@ -306,6 +363,7 @@ impl PowerSerial {
             response: self.response,
             edge: self.edge,
             rtc: self.rtc.clone(),
+            powered_off: self.powered_off,
         }
     }
 
@@ -342,6 +400,7 @@ impl PowerSerial {
                 .any(|(&register, &value)| !self.movable(register, value))
             || state.rtc.0.ticks_per_second != self.rtc.0.ticks_per_second
             || state.phase > 2
+            || state.powered_off && self.supply.is_none()
             || registers.len() != state.registers.len()
             || registers
                 .keys()
@@ -363,7 +422,8 @@ impl PowerSerial {
         self.response = state.response;
         self.edge = state.edge;
         self.rtc = state.rtc;
-        Ok(())
+        self.powered_off = state.powered_off;
+        self.sync_supply()
     }
 }
 
@@ -469,8 +529,18 @@ impl Input for PowerSerial {
                         if register == 38 && value & 0x8000 != 0 && !self.eye_commit {
                             return Err("Power RTC alarm interrupt is not modeled".into());
                         }
-                        self.registers
-                            .insert((self.header & 2 != 0, register), value);
+                        let bank = self.header & 2 != 0;
+                        self.registers.insert((bank, register), value);
+                        if let Some((wiring, _)) = &self.supply
+                            && !bank
+                        {
+                            let off = (register, value) == (wiring.register, wiring.off_value);
+                            self.powered_off |= off;
+                            if off || wiring.retained_registers.contains(&register) {
+                                self.phase = 0;
+                                self.sync_supply()?;
+                            }
+                        }
                     }
                 }
                 self.phase = 0;
@@ -485,7 +555,8 @@ impl Input for PowerSerial {
         "eye_commit":self.eye_commit,"moved":self.moved,
         "registers":self.registers.iter().map(|(&(b,r),&v)|(b,r,v)).collect::<Vec<_>>(),
         "command_output":self.command_output,"accepted_output":self.accepted_output,
-        "phase":self.phase,"header":self.header,"high":self.high,"response":self.response,"edge":self.edge,"rtc":self.rtc})
+        "phase":self.phase,"header":self.header,"high":self.high,"response":self.response,"edge":self.edge,"rtc":self.rtc,
+        "powered_off":self.powered_off})
     }
     fn checkpoint(&self) -> Result<Checkpoint, String> {
         Checkpoint::encode("xp4-spi-power", &self.capture())
@@ -499,6 +570,47 @@ impl Input for PowerSerial {
     }
     fn restore(&mut self, value: &Value) -> Result<(), String> {
         self.apply(serde_json::from_value(value.clone()).map_err(|error| error.to_string())?)
+    }
+    /// X100V 3.01 writes the profile words 48..55, then register 18 = 0x10ff after the power
+    /// switch opens (register 0 bit 10 set); that write releases the declared supply, which
+    /// keeps the retained words and the clock for the next power-on.
+    fn connect_supply(
+        &mut self,
+        wiring: SerialHold,
+        retained: Option<&[u8]>,
+    ) -> Result<Arc<Mutex<SwitchSupply>>, String> {
+        let words = &wiring.retained_registers;
+        if self.supply.is_some()
+            || !Self::writable(wiring.register)
+            || words.iter().collect::<BTreeSet<_>>().len() != words.len()
+            || words.iter().any(|&register| !(48..=55).contains(&register))
+        {
+            return Err("Invalid power SPI supply or retained words".into());
+        }
+        if let Some(bytes) = retained {
+            let backed: BackedWords = Checkpoint::from_bytes(bytes)?.decode(BACKED_WORDS)?;
+            if backed.words.len() != words.len()
+                || backed.clock.0.ticks_per_second != self.rtc.0.ticks_per_second
+            {
+                return Err("Power SPI backed register count or clock differs".into());
+            }
+            self.rtc = backed.clock;
+            for (&register, word) in words.iter().zip(backed.words) {
+                self.registers.insert((false, register), word);
+            }
+        }
+        let supply = Arc::new(Mutex::new(SwitchSupply::default()));
+        self.supply = Some((wiring, supply.clone()));
+        self.sync_supply()?;
+        Ok(supply)
+    }
+    fn supply_is_off(&self) -> bool {
+        self.supply
+            .as_ref()
+            .is_some_and(|(_, supply)| supply.lock().unwrap().supply() == Supply::Off)
+    }
+    fn retained_words(&self) -> Option<Vec<u16>> {
+        self.supply_words()
     }
     /// X-T3 5.11: word 0 is key group 0, and bit 10 the power switch (`0x8080` on, `0x8480` off).
     fn set_input(&mut self, register: u8, value: u16) -> Result<bool, String> {
@@ -542,6 +654,86 @@ mod tests {
         }
         fn record(&mut self, _: Record) {}
     }
+    /// X100V 3.01: profile words 48..55, then register 18 = 0x10ff releases the supply;
+    /// the next epoch's peer starts from the retained words and the running clock.
+    #[test]
+    fn supply_releases_on_the_hold_write_and_keeps_profile_words_and_clock() {
+        let pins = Pins::new([0; 16]);
+        let mut gpio = Gpio::new(BASE, pins.clone()).unwrap();
+        gpio.write(
+            &mut Cx::new(&mut Clock, 0, 0, 0),
+            BASE + 12 * 64,
+            4,
+            (1 << 21) | (1 << 5),
+        );
+        let make = || {
+            PowerSerial::new(
+                pins.clone(),
+                12,
+                5,
+                true,
+                false,
+                [(0, 0), (1, 0), (2, 0), (3, 0), (32, 0), (34, 0), (35, 0)].into(),
+                54_000_000,
+                None,
+            )
+            .unwrap()
+        };
+        let hold = || SerialHold {
+            register: 18,
+            off_value: 0x10ff,
+            retained_registers: (48..=55).collect(),
+        };
+        let write = |peer: &mut PowerSerial, register: u8, value: u16, tick: u64| {
+            peer.exchange(8, u16::from(register) << 2 | 1, tick)
+                .unwrap();
+            peer.exchange(8, value >> 8, tick).unwrap();
+            peer.exchange(8, value & 255, tick).unwrap();
+        };
+        let read = |peer: &mut PowerSerial, register: u8, tick: u64| {
+            peer.exchange(8, u16::from(register) << 2, tick).unwrap();
+            let high = peer.exchange(8, 0, tick).unwrap();
+            high << 8 | peer.exchange(8, 0, tick).unwrap()
+        };
+        let mut peer = make();
+        assert!(peer.connect_supply(hold(), None).is_ok());
+        assert!(peer.connect_supply(hold(), None).is_err());
+        let supply = peer.supply.as_ref().unwrap().1.clone();
+        write(&mut peer, 34, 100, 0);
+        write(&mut peer, 32, 0x8000, 0);
+        write(&mut peer, 48, 0x1234, 0);
+        write(&mut peer, 55, 0x03aa, 0);
+        assert_eq!(
+            peer.retained_words(),
+            Some(vec![0x1234, 0, 0, 0, 0, 0, 0, 0x03aa])
+        );
+        write(&mut peer, 18, 0x1000, 0);
+        assert!(!peer.supply_is_off());
+        write(&mut peer, 18, 0x10ff, 0);
+        assert!(peer.supply_is_off());
+        let retained = supply.lock().unwrap().retained().unwrap();
+
+        let mut next = make();
+        next.connect_supply(hold(), Some(&retained)).unwrap();
+        assert!(!next.supply_is_off());
+        assert_eq!(next.retained_words(), peer.retained_words());
+        assert_eq!(
+            read(&mut next, 34, 5 * 54_000_000),
+            105,
+            "the clock kept running"
+        );
+        let words = SerialHold {
+            retained_registers: vec![48],
+            ..hold()
+        };
+        assert!(make().connect_supply(words, Some(&retained)).is_err());
+        let outside = SerialHold {
+            retained_registers: vec![3],
+            ..hold()
+        };
+        assert!(make().connect_supply(outside, None).is_err());
+    }
+
     #[test]
     fn exact_output_is_opt_in_full_frame_only_and_has_no_register_effects() {
         let pins = Pins::new([0; 16]);

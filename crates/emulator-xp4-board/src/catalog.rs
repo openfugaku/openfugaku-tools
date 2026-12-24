@@ -2185,6 +2185,24 @@ mod tests {
         assert!(xt3().board["xp4_still_develop"]["sensor_exposure"].is_null());
     }
 
+    /// The X100V power switch drops a supply whose profile words come back through
+    /// the loader handoff, so settings survive OFF/ON.
+    #[test]
+    fn x100v_power_supply_retains_profile_words_for_the_loader() {
+        let resolved = ResolvedConfiguration::bundled("x100v-301-handoff").unwrap();
+        let body = &resolved.reference.body;
+        let supply = body.power_supply.as_ref().unwrap();
+        let hold = supply.serial_hold.as_ref().unwrap();
+        assert_eq!(
+            (hold.controller.as_str(), hold.register, hold.off_value),
+            ("spi1", 18, 0x10ff)
+        );
+        assert_eq!(hold.retained_registers, (48..=55).collect::<Vec<u8>>());
+        assert_eq!(hold.loader_offset, Some(0x148));
+        assert_eq!(supply.switch.as_ref().unwrap().control, "power_switch");
+        assert_eq!(body.durable_media.len(), 2);
+    }
+
     /// X-T3 5.11 movie recording expects one 1001/30000 s frame, 1801800
     /// ticks at 54 MHz, and the MOVDC outputs keep the sensor's period.
     #[test]

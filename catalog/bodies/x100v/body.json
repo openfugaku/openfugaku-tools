@@ -838,10 +838,43 @@
       }
     }
   },
+  "power_supply": {
+    "resource": "power-controller",
+    "serial_hold": {
+      "controller": "spi1",
+      "register": 18,
+      "off_value": 4351,
+      "retained_registers": [
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55
+      ],
+      "loader_offset": 328
+    },
+    "switch": {
+      "control": "power_switch",
+      "on": "ON"
+    }
+  },
   "storage_slots": [
     {
       "id": "sd_card",
       "basis": "X100V specifications: one SD card slot (UHS-I)."
+    }
+  ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "xp4-sd"
+    },
+    {
+      "kind": "flash",
+      "resource": "xp4-serial-flash"
     }
   ],
   "connections": [
@@ -1031,6 +1064,18 @@
           "port": 6,
           "pin": 2,
           "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "power-switch-status",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "serial_status",
+          "block_id": "spi1",
+          "register": 0,
+          "mask": 1024
         }
       ]
     }

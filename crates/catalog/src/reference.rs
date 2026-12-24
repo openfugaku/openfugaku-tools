@@ -1653,6 +1653,7 @@ impl Body {
                     || serial.register >= 0x80
                     || registers.iter().any(|&register| register >= 0x80)
                     || distinct.len() != registers.len()
+                    || serial.loader_offset.is_some() && registers.is_empty()
                 {
                     return Err(format!(
                         "body {} has an invalid serial supply hold",
@@ -1837,6 +1838,11 @@ pub struct SerialSupplyHold {
     /// Register words kept by the external power-controller part.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retained_registers: Vec<u8>,
+    /// Byte offset in the loader handoff block where the boot loader places the
+    /// retained registers, as little-endian words in declared order, at power-on.
+    /// An application start has no loader, so the emulator copies them there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loader_offset: Option<u64>,
 }
 
 /// The physical control and position connected to the supply's wake input.
