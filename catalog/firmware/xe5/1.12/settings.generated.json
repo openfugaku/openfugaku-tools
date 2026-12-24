@@ -952,6 +952,15 @@
           1
         ]
       }
+    },
+    "auto_power_off": {
+      "store": "settings",
+      "values": {
+        "off": [
+          5
+        ]
+      },
+      "offset": 1581
     }
   },
   "sections": []
