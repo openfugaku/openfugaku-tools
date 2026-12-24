@@ -396,6 +396,342 @@
       "basis": "A kind_2 scanner row reading GPIO 0.14 (source 0x0000000e); active low with a pull-up."
     },
     {
+      "id": "row-25",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13986,
+            "upper": 13984
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 1: ADC channel 6 inside the configuration band at offsets 0x36a2/0x36a0 (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-26",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13990,
+            "upper": 13988
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 2: ADC channel 6 inside the configuration band at offsets 0x36a6/0x36a4 (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-27",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13994,
+            "upper": 13992
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 3: ADC channel 6 inside the configuration band at offsets 0x36aa/0x36a8 (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-28",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13998,
+            "upper": 13996
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 4: ADC channel 6 inside the configuration band at offsets 0x36ae/0x36ac (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-29",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14002,
+            "upper": 14000
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 5: ADC channel 6 inside the configuration band at offsets 0x36b2/0x36b0 (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-30",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14006,
+            "upper": 14004
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 6: ADC channel 6 inside the configuration band at offsets 0x36b6/0x36b4 (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-31",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14010,
+            "upper": 14008
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 7: ADC channel 6 inside the configuration band at offsets 0x36ba/0x36b8 (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-32",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14014,
+            "upper": 14012
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 8: ADC channel 6 inside the configuration band at offsets 0x36be/0x36bc (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-33",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14018,
+            "upper": 14016
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 9: ADC channel 6 inside the configuration band at offsets 0x36c2/0x36c0 (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-34",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14022,
+            "upper": 14020
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 10: ADC channel 6 inside the configuration band at offsets 0x36c6/0x36c4 (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-35",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14026,
+            "upper": 14024
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 11: ADC channel 6 inside the configuration band at offsets 0x36ca/0x36c8 (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-36",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14030,
+            "upper": 14028
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 12: ADC channel 6 inside the configuration band at offsets 0x36ce/0x36cc (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-37",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14034,
+            "upper": 14032
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 13: ADC channel 6 inside the configuration band at offsets 0x36d2/0x36d0 (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-38",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14038,
+            "upper": 14036
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 14: ADC channel 6 inside the configuration band at offsets 0x36d6/0x36d4 (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-39",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14042,
+            "upper": 14040
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 15: ADC channel 6 inside the configuration band at offsets 0x36da/0x36d8 (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
+      "id": "row-40",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14046,
+            "upper": 14044
+          }
+        ],
+        "callback": 17628844,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfeac) holds while the dial position 0x10d1284 decodes (word 0x150fcac) is 16: ADC channel 6 inside the configuration band at offsets 0x36de/0x36dc (the X-T3's shutter-dial bands), and the position's byte in table 0x141b77c is this row's key."
+    },
+    {
       "id": "row-63",
       "target": {
         "kind": "control",
@@ -776,6 +1112,38 @@
       "basis": "A kind_1 scanner row on ADC channel 7: selected while the sample lies inside the band whose bounds the scanner reads from the loaded configuration at the row's offsets (0x1127aa4)."
     },
     {
+      "id": "row-85",
+      "target": {
+        "kind": "control",
+        "control_id": "viewfinder_selector"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-6-1",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 (direct) scanner row on GPIO 6.1, active low with a pull-up (lower 1, upper 0, as the FUNCTION row on 0.14); the pad rests high at reset."
+    },
+    {
+      "id": "row-86",
+      "target": {
+        "kind": "control",
+        "control_id": "viewfinder_selector"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-6-2",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 (direct) scanner row on GPIO 6.2, active low with a pull-up (lower 1, upper 0, as the FUNCTION row on 0.14); the pad rests high at reset."
+    },
+    {
       "id": "row-87",
       "target": {
         "kind": "control",
@@ -1154,6 +1522,57 @@
         ]
       },
       "basis": "A kind_1 scanner row on ADC channel 4: selected while the sample lies inside the band whose bounds the scanner reads from the loaded configuration at the row's offsets (0x1127aa4)."
+    },
+    {
+      "id": "row-107",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_mode_selector"
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-15-2-15-3",
+        "expected_levels": [
+          false,
+          true
+        ],
+        "callback": 17628396
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfcec) compares the pad levels 0x10d1284 samples from GPIO 15.2 and 15.3 (0x108fa00(0xf0002), (0xf0003)) into bytes 0x157e948[0] and [1]: MF_AF_A is 15.2 low, 15.3 high. Both pads rest high at reset, AF-C, as the REC screen shows."
+    },
+    {
+      "id": "row-108",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_mode_selector"
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-15-2-15-3",
+        "expected_levels": [
+          true,
+          true
+        ],
+        "callback": 17628264
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfc68) compares the pad levels 0x10d1284 samples from GPIO 15.2 and 15.3 (0x108fa00(0xf0002), (0xf0003)) into bytes 0x157e948[0] and [1]: MF_AF_C is 15.2 high, 15.3 high. Both pads rest high at reset, AF-C, as the REC screen shows."
+    },
+    {
+      "id": "row-109",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_mode_selector"
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-15-2-15-3",
+        "expected_levels": [
+          true,
+          false
+        ],
+        "callback": 17628336
+      },
+      "basis": "A kind_5 scanner row whose callback (0x10cfcb0) compares the pad levels 0x10d1284 samples from GPIO 15.2 and 15.3 (0x108fa00(0xf0002), (0xf0003)) into bytes 0x157e948[0] and [1]: MF_AF_M is 15.2 high, 15.3 low. Both pads rest high at reset, AF-C, as the REC screen shows."
     }
   ]
 }

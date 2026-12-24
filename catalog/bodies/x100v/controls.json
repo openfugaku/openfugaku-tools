@@ -525,6 +525,9 @@
       "location": "lens",
       "manual_page": 66,
       "short_name": "FOCUS",
+      "connection_ids": [
+        "controls-contacts-15-2-15-3"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -547,13 +550,25 @@
         "kind": "switch",
         "positions": [
           {
-            "id": "S"
+            "id": "S",
+            "key": {
+              "kind": "scanner_row",
+              "row": "row-107"
+            }
           },
           {
-            "id": "C"
+            "id": "C",
+            "key": {
+              "kind": "scanner_row",
+              "row": "row-108"
+            }
           },
           {
-            "id": "M"
+            "id": "M",
+            "key": {
+              "kind": "scanner_row",
+              "row": "row-109"
+            }
           }
         ]
       }
@@ -858,6 +873,9 @@
       "location": "top",
       "manual_page": 7,
       "short_name": "SPEED",
+      "connection_ids": [
+        "controls-adc-6"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -934,52 +952,132 @@
           "kind": "positions",
           "positions": [
             {
-              "id": "A"
+              "id": "A",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-40"
+              },
+              "asserted": true
             },
             {
-              "id": "1/4000"
+              "id": "1/4000",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-39"
+              },
+              "asserted": true
             },
             {
-              "id": "1/2000"
+              "id": "1/2000",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-38"
+              },
+              "asserted": true
             },
             {
-              "id": "1/1000"
+              "id": "1/1000",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-37"
+              },
+              "asserted": true
             },
             {
-              "id": "1/500"
+              "id": "1/500",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-36"
+              },
+              "asserted": true
             },
             {
-              "id": "1/250"
+              "id": "1/250",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-35"
+              },
+              "asserted": true
             },
             {
-              "id": "1/125"
+              "id": "1/125",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-34"
+              },
+              "asserted": true
             },
             {
-              "id": "1/60"
+              "id": "1/60",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-33"
+              },
+              "asserted": true
             },
             {
-              "id": "1/30"
+              "id": "1/30",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-32"
+              },
+              "asserted": true
             },
             {
-              "id": "1/15"
+              "id": "1/15",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-31"
+              },
+              "asserted": true
             },
             {
-              "id": "1/8"
+              "id": "1/8",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-30"
+              },
+              "asserted": true
             },
             {
-              "id": "1/4"
+              "id": "1/4",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-29"
+              },
+              "asserted": true
             },
             {
-              "id": "1/2"
+              "id": "1/2",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-28"
+              },
+              "asserted": true
             },
             {
-              "id": "1 s"
+              "id": "1 s",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-27"
+              },
+              "asserted": true
             },
             {
-              "id": "T"
+              "id": "T",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-26"
+              },
+              "asserted": true
             },
             {
-              "id": "B"
+              "id": "B",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-25"
+              },
+              "asserted": true
             }
           ]
         }
@@ -990,6 +1088,10 @@
       "location": "front",
       "manual_page": 4,
       "short_name": "VIEW",
+      "connection_ids": [
+        "controls-gpio-6-1",
+        "controls-gpio-6-2"
+      ],
       "assignable": true,
       "pushable": false,
       "positions": [
@@ -1005,15 +1107,15 @@
       "default_function": "Switch between the electronic (EVF) and optical (OVF) viewfinders; pull while OVF is displayed to toggle the ERF window. Rotate and hold for ND FILTER by default; this role can be reassigned.",
       "mechanical": false,
       "behavior": {
-        "kind": "lever",
-        "positions": [
-          {
-            "id": "EVF"
-          },
-          {
-            "id": "OVF"
-          }
-        ]
+        "kind": "rocker",
+        "decrease": {
+          "kind": "scanner_row",
+          "row": "row-85"
+        },
+        "increase": {
+          "kind": "scanner_row",
+          "row": "row-86"
+        }
       }
     }
   }
