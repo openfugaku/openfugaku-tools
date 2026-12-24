@@ -45,6 +45,10 @@ fn program() -> Vec<u8> {
 const SPI: u64 = 0xfff8_4000;
 
 fn serial(rate: u32) -> DeviceGraph {
+    wired(rate).0
+}
+
+fn wired(rate: u32) -> (DeviceGraph, Gpio) {
     let select = PinLevel {
         pin: Pin { port: 11, pin: 2 },
         high: false,
@@ -84,7 +88,7 @@ fn serial(rate: u32) -> DeviceGraph {
             graph.attach(device);
         }
     }
-    graph
+    (graph, gpio)
 }
 
 fn exchange() -> Vec<(u64, u64)> {
@@ -143,6 +147,11 @@ fn guest_must_arm_before_the_first_edge() {
     let mut host = Ram::new(4096);
     assert!(
         peer.advance(&mut host.cx(), 0)
+            .unwrap_err()
+            .contains("not armed")
+    );
+    assert!(
+        peer.advance(&mut host.cx(), 13)
             .unwrap_err()
             .contains("not armed")
     );
@@ -262,4 +271,91 @@ fn arm_polls_spi0_while_the_rv32_guest_accumulates_bytes() {
     let mut reply = [0; 4];
     cpu.read_register(arm::CORE[3], &mut reply).unwrap();
     assert_eq!(u32::from_le_bytes(reply), 0x45);
+}
+
+// These budgets count model ticks. The GPIO fixture and four-tick shifter
+// deliberately have no conversion to wall time or a particular divider.
+#[test]
+fn bounded_shift_releases_selection_and_recovers_after_timeout() {
+    use fujimod_emulator_devices::{Device, parts::pins::Pins};
+
+    const SELECT: Pin = Pin { port: 11, pin: 2 };
+    let (mut graph, mut gpio) = wired(1);
+    let mut pads = gpio.pads();
+    let mut host = Ram::new(4096);
+    let index = graph.at(SPI).unwrap();
+
+    let mut shift = |now: u64, budget: u64, command: u64, present: bool| {
+        host.now = now;
+        let mut cx = host.cx();
+        pads.input(&mut cx, SELECT, !present).unwrap();
+        gpio.write(&mut cx, 0xfff8_92c0, 4, 0x40000);
+        let device = &mut graph.nodes[index].device;
+        for (offset, value) in [(0, 0xc0), (4, 0x30), (8, 0), (0x1c, command)] {
+            device.write(&mut cx, SPI + offset, 4, value);
+        }
+        let refusal = cx.take_refusal();
+        let mut result = Err("timeout".to_string());
+        if let Some(message) = refusal {
+            result = Err(message);
+        } else {
+            for _ in 0..budget {
+                host.now += 1;
+                for node in &mut graph.nodes {
+                    let mut cx = host.cx();
+                    node.device.advance(&mut cx);
+                    assert_eq!(cx.take_refusal(), None);
+                }
+                let mut cx = host.cx();
+                let device = &mut graph.nodes[index].device;
+                if device.read(&mut cx, SPI + 0x10, 4) & 31 != 0 {
+                    result = Ok(device.read(&mut cx, SPI + 0x18, 4));
+                    assert_eq!(cx.take_refusal(), None);
+                    break;
+                }
+            }
+        }
+        let mut cx = host.cx();
+        let device = &mut graph.nodes[index].device;
+        if result.is_err() {
+            // Exercise the modeled controller's existing cancel semantics.
+            device.write(&mut cx, SPI + 8, 4, 1 << 28);
+            device.write(&mut cx, SPI + 8, 4, 0);
+        }
+        device.write(&mut cx, SPI, 4, 0x40);
+        gpio.write(&mut cx, 0xfff8_92c0, 4, 0x40004);
+        assert_eq!(pads.output_level(SELECT).unwrap(), Some(true));
+        assert_eq!(cx.take_refusal(), None);
+        // Walk past the old deadline, checking for a stale completion.
+        host.now += 6;
+        for node in &mut graph.nodes {
+            let mut cx = host.cx();
+            node.device.advance(&mut cx);
+            assert_eq!(cx.take_refusal(), None);
+        }
+        let mut cx = host.cx();
+        let device = &mut graph.nodes[index].device;
+        assert_eq!(device.read(&mut cx, SPI, 4), 0x40);
+        assert_eq!(device.read(&mut cx, SPI + 0x10, 4) & 31, 0);
+        assert_eq!(cx.take_refusal(), None);
+        result
+    };
+
+    assert!(shift(0, 4, 1, false).unwrap_err().contains("presence"));
+    assert!(shift(8, 4, 2, true).unwrap_err().contains("not armed"));
+    assert_eq!(shift(20, 3, 4, true), Err("timeout".into()));
+    assert_eq!(shift(40, 4, 0x12, true), Ok(0));
+    assert_eq!(shift(72, 4, 0x34, true), Ok(0x12));
+    assert_eq!(shift(104, 4, 0, true), Ok(0x46));
+}
+
+#[test]
+fn guest_does_not_retire_past_a_bus_edge() {
+    use fujimod_emulator_esp32c5::machine::Machine;
+
+    let mut guest = Machine::bare(&program()).unwrap();
+    for edge in 1..=32 {
+        guest.run_instructions(1).unwrap();
+        assert_eq!(guest.cpu().retired(), edge);
+    }
 }

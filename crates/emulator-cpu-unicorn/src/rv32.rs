@@ -423,6 +423,19 @@ impl<B: Bus> Cpu<B> {
     /// Run until `limit` instructions have retired since reset. The run ends
     /// at the first block boundary at or past the limit.
     pub fn run_until(&mut self, limit: u64) -> Result<Exit, String> {
+        self.run_budget(limit, 0)
+    }
+
+    /// Bound execution at an individual instruction when an external bus
+    /// edge can fall inside a translated block. The counter hook costs more
+    /// than the block deadline used by normal full-system execution.
+    pub fn run_until_exact(&mut self, limit: u64) -> Result<Exit, String> {
+        let count = usize::try_from(limit.saturating_sub(self.retired()))
+            .map_err(|_| "RV32 instruction count exceeds host range")?;
+        self.run_budget(limit, count)
+    }
+
+    fn run_budget(&mut self, limit: u64, count: usize) -> Result<Exit, String> {
         // SAFETY: no call into Unicorn is active while checking the state.
         if let Some(reason) = &unsafe { self.shared.as_ref() }.fault {
             return Err(reason.clone());
@@ -433,7 +446,7 @@ impl<B: Bus> Cpu<B> {
         // SAFETY: exclusive engine access.
         let status = unsafe {
             ffi::uc_embedder_set_retired_limit(self.uc, limit);
-            (self.api.uc_emu_start)(self.uc, self.pc.into(), u64::MAX, 0, 0)
+            (self.api.uc_emu_start)(self.uc, self.pc.into(), u64::MAX, 0, count)
         };
         // UC_RISCV_REG_PC = 190 in riscv.h.
         let pc = self.register(190)?;

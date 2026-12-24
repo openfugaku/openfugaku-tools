@@ -165,10 +165,14 @@ impl Machine {
 
     /// Run a bare image for `count` retired instructions.
     pub fn run_instructions(&mut self, count: u64) -> Result<(), String> {
-        let limit = self.cpu.retired() + count;
+        let limit = self
+            .cpu
+            .retired()
+            .checked_add(count)
+            .ok_or("RV32 instruction deadline overflow")?;
         while self.cpu.retired() < limit {
             self.settle()?;
-            if self.cpu.run_until(limit)? == Exit::Halted {
+            if self.cpu.run_until_exact(limit)? == Exit::Halted {
                 return Err("a bare image must not wait for interrupts".into());
             }
         }
