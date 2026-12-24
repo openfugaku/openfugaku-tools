@@ -65,11 +65,15 @@ before approving.
 
 ## Compiler cache
 
-Each build runs sccache with a 1 GiB local disk cache. Linux x64 builds restore
-one archive keyed on `Cargo.lock` and `mise.toml`. An older archive can seed a
-new key because sccache checks each compilation's inputs locally. Only the
-Rust test build on `main` saves a missing archive. Other platforms start with
-an empty disk cache. A cold build can finish without the compiler cache.
+Mise wraps Cargo with mbx. Run `mise exec -- cargo build --locked` in an
+unactivated shell. Cargo keeps its workspace target directory. Set
+`MBX_DISABLE=1` to bypass mbx for a command.
+
+CI limits the local store to 1 GiB. GitHub-hosted Linux x64 builds import
+compiled objects keyed on `Cargo.lock` and `mise.toml`. An older bundle can
+seed a new key because mbx checks each compilation's inputs locally. Only the
+Rust test build on `main` exports a missing bundle. Self-hosted runners use
+their local store directly and can point `MBX_CACHE_DIR` at persistent storage.
 
 This keeps per-compilation requests off GitHub's cache service. Downloaded
 crates, mise tools, and uv and pnpm packages have separate caches. GitHub

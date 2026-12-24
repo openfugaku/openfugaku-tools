@@ -3,10 +3,11 @@ node = "26.12.0"
 pnpm = "12.18.0"
 python = "3.14.8"
 uv = "0.13.1"
+mr-boxington = "2.5.1"
 # The pinned nightly supplies rust-src for the Wasm build and is the one
 # toolchain for native builds, formatting and Clippy.
 rust = [
-  { version = "nightly-2026-10-10", profile = "minimal", components = [
+  { version = "nightly-2026-10-10", profile = "minimal", mr_boxington = true, components = [
     "rust-src",
     "rustfmt",
     "clippy",
@@ -27,6 +28,11 @@ ninja = "1.13.2"
 "cargo:cargo-hakari" = "0.9.39"
 "cargo:cargo-sweep" = "0.8.0"
 "github:nextest-rs/nextest" = { version = "cargo-nextest-0.9.152", bin = "cargo-nextest" }
+
+[env]
+# Keep Cargo outputs in the workspace and leave native compiler selection to CMake.
+MBX_TARGET_VIEWS = "0"
+MBX_CC = "0"
 
 [tasks.commit]
 description = "Commit chosen paths or hunks to the checked-out branch and push"
