@@ -75,3 +75,25 @@ a matched idle window and include an independent host delivery timer.
 Verification and USB dump happen afterward. This finite buffer measures
 bursts. A sustained claim also needs a continuous run with buffer reuse,
 sequence checks and no logging pauses.
+
+## Continuous mode
+
+After passing isolated bursts, reset the peer and send uppercase `S`
+instead of `!`. Start the host from the `STREAM` line using the same
+timing, sequence and patterns. The default is 131,072 exchanges with a
+60-byte payload per direction, or 7,864,320 planned payload bytes each.
+Change `HOTLINK_STREAM_COUNT` for longer trials. Include both the count
+and actual duration in results. Exceeding 30 minutes fails the run to
+bound the 32-bit idle counter interval.
+
+The task verifies every received frame before recycling its descriptor
+and generates the next transmit frame in the same slot. The measured time
+includes this work. There are no per-frame prints. `STREAM_END` gives
+the number of mismatching frames, the first failing zero-based index
+(count if none) and the longest interval between completion interrupts.
+The interval includes transmission time. Record both clocks and CS to
+separate bus stalls from frame duration. No result is valid after FAIL.
+
+Continuous mode retains only counters. Do not feed its output to the
+burst importer. Independently check the receiving X70 sequence and bytes
+and match both endpoints to the analyzer before reporting delivery rates.

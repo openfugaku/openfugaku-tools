@@ -11,6 +11,10 @@ config HOTLINK_COUNT
     int "Number of exchanges (maximum total 65536 bytes per direction)"
     range 2 8192
     default 256
+config HOTLINK_STREAM_COUNT
+    int "Continuous exchanges with buffer reuse"
+    range 8 16777216
+    default 131072
 config HOTLINK_DMA
     bool "Use SPI DMA"
     default y
