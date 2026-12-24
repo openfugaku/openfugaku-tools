@@ -149,12 +149,19 @@
       "location": "rear",
       "manual_page": 48,
       "icon": "delete",
+      "connection_ids": [
+        "controls-gpio-13-6"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Delete pictures during playback.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DELETE"
+        }
       }
     },
     "diopter_adjustment_control": {
@@ -296,12 +303,19 @@
       "location": "front",
       "manual_page": 216,
       "face": "Fn2",
+      "connection_ids": [
+        "controls-gpio-2-4"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Drive settings.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "FUNCTION2"
+        }
       }
     },
     "focus_mode_selector": {
@@ -365,6 +379,10 @@
       "location": "rear",
       "manual_page": 192,
       "short_name": "FOCUS",
+      "connection_ids": [
+        "controls-adc-9",
+        "controls-adc-3"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Focus-point control; the manual describes LOCK (OFF), PUSH n TO UNLOCK, and ON behavior but does not identify the factory setting.",
@@ -372,10 +390,26 @@
       "behavior": {
         "kind": "pad",
         "directions": {
-          "up": null,
-          "down": null,
-          "left": null,
-          "right": null
+          "up": {
+            "kind": "debug_key",
+            "name": "8DIR_U"
+          },
+          "down": {
+            "kind": "debug_key",
+            "name": "8DIR_D"
+          },
+          "left": {
+            "kind": "debug_key",
+            "name": "8DIR_L"
+          },
+          "right": {
+            "kind": "debug_key",
+            "name": "8DIR_R"
+          }
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "8DIR_PUSH"
         }
       }
     },

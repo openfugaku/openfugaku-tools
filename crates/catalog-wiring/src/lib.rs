@@ -1419,6 +1419,74 @@ pub fn analog_key(selection: &ResolvedSelection, name: &str) -> Result<Option<An
     }))
 }
 
+/// The ADC bands a key reads when the key is a conjunction of unconditional
+/// ADC bands on several channels: one band per term, each to be presented on
+/// its own channel while the others keep their levels. `None` when the key is
+/// not such a conjunction; an error when a term is a GPIO contact or a
+/// conditional band, which a single press cannot present.
+pub fn conjunction_keys(
+    selection: &ResolvedSelection,
+    name: &str,
+) -> Result<Option<Vec<AnalogKey>>, String> {
+    let located = locate(selection)?;
+    let kinds = |control: &LocatedControl| {
+        control
+            .input
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+            .flat_map(|(_, wires)| wires)
+            .map(|wire| wire.kind.clone())
+            .collect::<Vec<_>>()
+    };
+    let Some(kinds) = located
+        .controls
+        .iter()
+        .map(kinds)
+        .find(|kinds| !kinds.is_empty())
+    else {
+        return Ok(None);
+    };
+    let [WireKind::AdcConjunction { terms, .. }] = kinds.as_slice() else {
+        return Ok(None);
+    };
+    let mut keys = Vec::with_capacity(terms.len());
+    for term in terms {
+        let (channel, band) = match term {
+            ConjunctionTerm::Adc { channel, interval } => (*channel, interval),
+            ConjunctionTerm::Gpio { .. } => {
+                return Err(format!(
+                    "{name} reads a GPIO contact in its conjunction, which a press cannot present"
+                ));
+            }
+        };
+        if band.condition().is_some() || !band.exclusions().is_empty() {
+            return Err(format!(
+                "{name} reads a conditional band on channel {channel}, which a press cannot present"
+            ));
+        }
+        let others = located
+            .controls
+            .iter()
+            .flat_map(|control| &control.input)
+            .filter(|(key, _)| !key.eq_ignore_ascii_case(name))
+            .flat_map(|(_, wires)| wires)
+            .flat_map(|wire| wire.kind.analog_terms())
+            .filter(|(other, _)| *other == channel)
+            .map(|(_, interval)| interval.clone())
+            .collect();
+        keys.push(AnalogKey {
+            channel,
+            band: band.clone(),
+            also: Vec::new(),
+            others,
+            calibration: located.calibration,
+            analog_levels: located.analog_levels,
+            shifted: Vec::new(),
+        });
+    }
+    Ok(Some(keys))
+}
+
 /// One step of a command dial.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DialStep {
@@ -2108,6 +2176,116 @@ mod tests {
             .unwrap()
             .expect("row-25 has a located direct GPIO contact");
         assert_eq!((key.port, key.pin, key.active), (0, 14, false));
+    }
+
+    #[test]
+    fn xh1_focus_stick_directions_and_push_are_located_keys() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xh1-215")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        let stick = located
+            .controls
+            .iter()
+            .find(|row| row.id == "focus_stick")
+            .unwrap();
+        assert_eq!(stick.unavailable, None);
+        for (action, key) in [
+            ("up", "8DIR_U"),
+            ("down", "8DIR_D"),
+            ("left", "8DIR_L"),
+            ("right", "8DIR_R"),
+            ("press", "8DIR_PUSH"),
+        ] {
+            assert_eq!(
+                stick.action(action),
+                Some(&[key.to_owned()][..]),
+                "{action}"
+            );
+            assert!(stick.input.contains_key(key), "{key} has no wire");
+        }
+        // The push is the stick centred on channel 9 while channel 3 reads the
+        // push band: a conjunction of those two ADC terms.
+        let [wire] = stick.input["8DIR_PUSH"].as_slice() else {
+            panic!("expected one wire for the push");
+        };
+        let super::WireKind::AdcConjunction {
+            terms,
+            expected_result,
+        } = &wire.kind
+        else {
+            panic!("expected AdcConjunction for the push, got {:?}", wire.kind);
+        };
+        assert_eq!(*expected_result, 1);
+        assert!(
+            matches!(terms[0], super::ConjunctionTerm::Adc { channel: 9, .. }),
+            "{:?}",
+            terms[0]
+        );
+        assert!(
+            matches!(terms[1], super::ConjunctionTerm::Adc { channel: 3, .. }),
+            "{:?}",
+            terms[1]
+        );
+    }
+
+    #[test]
+    fn xh1_focus_push_presents_one_band_per_channel_and_directions_stay_single() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xh1-215")
+            .unwrap();
+        let keys = super::conjunction_keys(&selection, "8DIR_PUSH")
+            .unwrap()
+            .expect("the push is a conjunction");
+        let channels: Vec<u8> = keys.iter().map(|key| key.channel).collect();
+        assert_eq!(channels, vec![9, 3]);
+        assert_eq!(super::conjunction_keys(&selection, "8DIR_U").unwrap(), None);
+        assert!(super::analog_key(&selection, "8DIR_U").unwrap().is_some());
+    }
+
+    #[test]
+    fn xh1_delete_and_fn2_buttons_press_their_direct_gpio_contacts() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xh1-215")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        for (control, key, port, pin) in [
+            ("delete_button", "DELETE", 13, 6),
+            ("fn2_button", "FUNCTION2", 2, 4),
+        ] {
+            let row = located
+                .controls
+                .iter()
+                .find(|row| row.id == control)
+                .unwrap_or_else(|| panic!("{control} is not located"));
+            assert_eq!(row.unavailable, None, "{control}");
+            assert_eq!(
+                row.action("press"),
+                Some(&[key.to_owned()][..]),
+                "{control}"
+            );
+            assert_eq!(
+                row.input[key][0].kind,
+                super::WireKind::Gpio {
+                    port,
+                    pin,
+                    active_level: 0,
+                },
+                "{key}"
+            );
+            assert_eq!(
+                super::digital_key(&selection, key).unwrap(),
+                Some(super::DigitalKey {
+                    port,
+                    pin,
+                    active: false
+                }),
+                "{key}"
+            );
+        }
     }
 
     #[test]
