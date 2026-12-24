@@ -1,0 +1,38 @@
+{
+  "$schema": "https://fujimod.com/schemas/rec-readiness.generated.schema.json",
+  "schema": 1,
+  "id": "xt5-432-rec-readiness",
+  "firmware_id": "xt5-432",
+  "firmware_sha256": "99b8b71607b5cc94435447b704427c780669b94758e8cc8ffbc136f0ced885f9",
+  "ui_mode": {
+    "address": 39800600,
+    "bytes": 4
+  },
+  "pending_mode": {
+    "address": 39800612,
+    "bytes": 4
+  },
+  "system_mode": {
+    "address": 40290960,
+    "bytes": 4
+  },
+  "menu_active": {
+    "address": 37405136,
+    "bytes": 4
+  },
+  "rec_ui_mode": 3,
+  "rec_system_mode": 1,
+  "settle_milliseconds": 2000,
+  "identity_checks": [
+    {
+      "address": 21581572,
+      "size": 36,
+      "sha256": "63ad7263b3474bb0912251a0470e52d2e3f5a2a1067cb9a2741b352380f4a9db"
+    },
+    {
+      "address": 48047384,
+      "size": 180,
+      "sha256": "b9b2b2bf3a8e3c5a3cea38ee9a67d98915f176c383fbd23e71b8eab62657239f"
+    }
+  ]
+}

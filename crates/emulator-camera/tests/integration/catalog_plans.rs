@@ -79,7 +79,7 @@ const EXPECTED: &[(&str, Expected)] = &[
     ("xt30ii-204", Gap(NO_START)),
     ("xt4-212", Started(Application)),
     ("xt5-431", Rec(Xp5)),
-    ("xt5-432", Started(Xp5)),
+    ("xt5-432", Rec(Xp5)),
 ];
 
 /// What one firmware's plan reaches, or its refusal.
