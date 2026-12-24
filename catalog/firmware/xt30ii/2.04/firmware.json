@@ -4,6 +4,13 @@
   "id": "xt30ii-204",
   "body_id": "xt30ii",
   "version": "2.04",
+  "start": {
+    "kind": "loader"
+  },
+  "dram_address_space": {
+    "limit_bytes": 2147483648,
+    "basis": "Six X-T30 II 2.04 memory-plan tables between 0x025b4818 and 0x025c0240 hold rows of kind, type, address and size. Their highest buffers, 0x7f98c000 of 0x674000 bytes and 0x7fa00000 of 0x600000 bytes, end at 0x80000000, and no row of these tables ends above it. The software-visible DRAM space is therefore declared as 2 GiB, as for the X-T30 2.01. It is read from these tables only; the installed capacity is not measured."
+  },
   "update": {
     "size": 50087164,
     "sha256": "723220a2c3781fa10585b1ed173a4df89aefe6208880f96fca97527bf398862c"
