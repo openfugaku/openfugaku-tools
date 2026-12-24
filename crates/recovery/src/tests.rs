@@ -360,6 +360,43 @@ fn recipes_declare_a_stock_stack_exactly_when_it_lies_inside_the_copied_setup() 
     );
 }
 
+/// Three things an X-T1 needed before a card built here started it.
+#[test]
+fn xt1_card_reads_at_default_speed_and_starts_from_a_battery_insert() {
+    let recipe = Recipe::bundled("xt1-552").unwrap().unwrap();
+    // The ROM writes header +0x33c bits 15:8 to SD0's clock control: clock = 47.3 MHz / 2N, or 47.3 MHz for 0.
+    // It never switches the card to high speed, so the card allows 25 MHz.
+    let divider = recipe
+        .packaging
+        .unwrap()
+        .edits
+        .into_iter()
+        .find(|e| e.address == 0x33c)
+        .unwrap();
+    assert_eq!((divider.old, divider.new), (0x8000_0000, 0x8000_0200));
+    assert!(47_300_000 / (2 * (divider.new >> 8 & 0xff)) <= 25_000_000);
+    let status = availability("xt1-552").unwrap();
+    assert_eq!(
+        status.output_filenames,
+        ["ffsys.bin", "ffboot.bin", "ffmain.bin", "FWUP0005.DAT"]
+    );
+    // The OS powers off unless its start reason (0x87c434, checked at 0x86f560) is the power switch.
+    let edits = recipe.plan.unwrap().edits;
+    assert_eq!(
+        edits
+            .iter()
+            .filter(|e| [0x87c434, 0x86f7f0].contains(&e.address))
+            .count(),
+        2
+    );
+    // The kernel clears its trace ring (0xf26a0..0x112694) at startup: nothing the OS calls later may live there.
+    assert!(
+        edits
+            .iter()
+            .all(|e| !(0xf26a0..0x112694).contains(&e.address))
+    );
+}
+
 #[test]
 fn xm5_has_a_bundled_startup_recipe() {
     let recipe = Recipe::bundled("xm5-130").unwrap().unwrap();

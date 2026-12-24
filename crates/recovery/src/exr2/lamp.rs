@@ -1,8 +1,11 @@
-//! SD startup indication with checked stock handlers and GPIO bindings.
+//! SD startup indication: lights the LED at RAM entry, then runs the stock reset code.
+//!
+//! The program sits in the kernel's trace ring (`0x000f26a0..0x00112694` on X-T1 5.52),
+//! which the kernel clears when it starts. Nothing may enter it after that, so its
+//! completion and GPIO writer entry points stay unused.
 use crate::{
     Proof,
     image::{self, Edit, Plan, Result, extent, put, require, word},
-    rom_sd::call,
 };
 use serde::{Deserialize, Serialize};
 
@@ -17,8 +20,6 @@ pub struct StartupLamp {
     pub descriptor: Proof,
     pub writer: Proof,
     pub ready: [Proof; 2],
-    pub ready_slots: [usize; 2],
-    pub writes: Vec<usize>,
     pub gpio_edits: Vec<Edit>,
 }
 
@@ -54,9 +55,8 @@ impl StartupLamp {
         require(
             self.pin < 16
                 && (0xfff89000..0xfff89400).contains(&self.gpio)
-                && (self.gpio - 0xfff89000).is_multiple_of(0x40)
-                && !self.writes.is_empty(),
-            "Invalid startup lamp GPIO or writer calls",
+                && (self.gpio - 0xfff89000).is_multiple_of(0x40),
+            "Invalid startup lamp GPIO",
         )?;
         for proof in [
             &self.reset,
@@ -98,18 +98,6 @@ impl StartupLamp {
             word(ram, self.reset_vector)? as usize == self.reset.address,
             "Startup lamp reset vector differs",
         )?;
-        for (slot, ready) in self.ready_slots.iter().zip(&self.ready) {
-            require(
-                word(ram, *slot)? as usize == ready.address,
-                "Startup completion handler differs",
-            )?;
-        }
-        for site in &self.writes {
-            require(
-                call(ram, *site)? == self.writer.address,
-                "Startup lamp writer call differs",
-            )?;
-        }
         for edit in &self.gpio_edits {
             require(
                 word(ram, edit.address)? == edit.old,
@@ -138,17 +126,6 @@ impl StartupLamp {
             self.reset_vector,
             (layout.address + layout.entry) as u32,
         )?;
-        for (slot, offset) in self.ready_slots.iter().zip([layout.poll, layout.complete]) {
-            put(ram, *slot, (layout.address + offset) as u32)?;
-        }
-        for site in &self.writes {
-            let delta = (layout.address + layout.writer) as i64 - *site as i64 - 8;
-            require(
-                delta % 4 == 0 && (-0x2000000..0x2000000).contains(&delta),
-                "Startup lamp BL exceeds ARM range",
-            )?;
-            put(ram, *site, 0xeb000000 | ((delta >> 2) as u32 & 0xffffff))?;
-        }
         for edit in &self.gpio_edits {
             put(ram, edit.address, edit.new)?;
         }
@@ -187,8 +164,6 @@ mod tests {
             descriptor: proof(0x200100, 28),
             writer: proof(0x200000, 4),
             ready: [proof(0x200300, 4), proof(0x200400, 4)],
-            ready_slots: [0x200500, 0x200504],
-            writes: vec![0x200080],
             gpio_edits: vec![Edit {
                 address: 0x1900,
                 old: 0xffff0004,
@@ -223,12 +198,14 @@ mod tests {
         let mut installed = ram.clone();
         lamp.install(&plan, &mut installed).unwrap();
         assert_ne!(word(&installed, 0x20).unwrap(), 0x1800);
-        assert_ne!(word(&installed, 0x200500).unwrap(), 0x200300);
+        // The kernel erases the program: the stock writer call and completion handlers must stay.
+        for at in [0x200080, 0x200500, 0x200504] {
+            assert_eq!(word(&installed, at).unwrap(), word(&ram, at).unwrap());
+        }
         assert_eq!(&installed[0x200000..0x200004], &ram[0x200000..0x200004]);
         assert_eq!(word(&installed, 0x1900).unwrap(), 0xffff0000);
         for at in [
-            0x20, 0x1800, 0x1900, 0x200000, 0x200080, 0x200104, 0x200300, 0x200400, 0x200500,
-            0x101000,
+            0x20, 0x1800, 0x1900, 0x200000, 0x200104, 0x200300, 0x200400, 0x101000,
         ] {
             let mut changed = ram.clone();
             changed[at] ^= 1;

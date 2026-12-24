@@ -19952,6 +19952,18 @@
           "old": 3942646075,
           "new": 3818913792,
           "what": "section4 stream/decompress 0x2278 -> mov r0,#0 (success)"
+        },
+        {
+          "address": 8897588,
+          "old": 3851620544,
+          "new": 3818917892,
+          "what": "start reason: report the power switch; an SD start begins with a battery insertion"
+        },
+        {
+          "address": 8845296,
+          "old": 436207625,
+          "new": 3810586624,
+          "what": "start reason: do not power off when the power MCU still reports the switch off"
         }
       ]
     },
@@ -19991,6 +20003,12 @@
           "old": 768,
           "new": 769,
           "what": "hold power while the ROM loads ffboot.bin"
+        },
+        {
+          "address": 828,
+          "old": 2147483648,
+          "new": 2147484160,
+          "what": "SD0 clock divider after the header: base / 4 (11.8 MHz) instead of 47.3 MHz"
         }
       ],
       "header_filename": "ffsys.bin",
@@ -20013,7 +20031,13 @@
         }
       ]
     },
-    "firmware_update": null,
+    "firmware_update": {
+      "hold": [
+        {
+          "id": "disp_back_button"
+        }
+      ]
+    },
     "updater": {
       "public_version": [
         5,
@@ -20117,44 +20141,6 @@
           "sha256": "c5710ecf4effe4180c2dd967fe5464aa5f928d6f69a04c83a7fc91152ea43347"
         }
       ],
-      "ready_slots": [
-        11387624,
-        11387632
-      ],
-      "writes": [
-        8893264,
-        8893660,
-        8893688,
-        8893700,
-        8893720,
-        8893732,
-        8893756,
-        8893772,
-        8894060,
-        8894104,
-        8894444,
-        8894700,
-        8894900,
-        8894920,
-        8894968,
-        8894988,
-        8895036,
-        8895056,
-        8895260,
-        8895312,
-        8895348,
-        8895396,
-        8895416,
-        8895492,
-        8895540,
-        8895576,
-        8895656,
-        8895712,
-        8895748,
-        8895952,
-        8896036,
-        8896072
-      ],
       "gpio_edits": [
         {
           "address": 7336,
@@ -20163,7 +20149,8 @@
           "what": "Keep the green LED low during loader GPIO initialization"
         }
       ]
-    }
+    },
+    "xt1_first_stage": true
   },
   {
     "firmware_id": "xt10-131",

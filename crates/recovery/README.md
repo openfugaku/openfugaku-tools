@@ -38,6 +38,7 @@ File names follow the Fujifilm service manuals' SD_BOOT packages:
 | ----------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | EXR, EXR Pro            | `ffsys.bin`, `ffboot.bin`, `ffuser.bin`                  | ROM settings header; small loader (the ROM reads only 16 bits of its length); OS image |
 | EXR II, X-Processor Pro | `ffsys.bin`, `ffboot.bin`                                | ROM settings header; OS image                                                          |
+| X-T1 5.52 (EXR II)      | `ffsys.bin`, `ffboot.bin`, `ffmain.bin`                  | ROM settings header; retrying first stage; OS image                                    |
 | X-Processor 4           | `ffinit.bin`, `ffboot.bin`, and `ffdata.bin` when needed | ROM-run first stage, OS image, and optional separately read firmware data              |
 | X-Processor 5           | `marble_init.bin`, `ffboot.bin`                          | ROM-run first stage that sets up DRAM; OS image                                        |
 
@@ -82,11 +83,15 @@ always load the recipe's bank and font, so the card's interface uses that
 language. The stock indexed reader and per-camera storage calls retain their
 original code.
 
-X-T1 5.52 cards light the green status LED at entry to the SD-loaded image,
-before the stock loader starts. Checked GPIO defaults and endpoint-call hooks
-keep it enabled until stock system initialization reports completion in the
-normal or update mode. The marker then turns green off and releases control
-to the stock LED driver. ROM loading precedes this marker.
+The X-T1 5.52 card has booted a real camera, wired to its Wi-Fi connector. The
+[X-T1 SD boot recovery guide](X-T1-WIFI-FPC-SD.md) has the pinout, wiring and
+steps. This card differs from the other EXR II cards in three ways. It reads at
+11.8 MHz, because the stock header selects 47.3 MHz and the ROM never switches the
+card to high speed. It reports the power switch as the start reason, because the
+firmware powers off after a battery insertion, which is how an SD boot starts.
+And its `ffboot.bin` is a small loader that reads the image from `ffmain.bin`,
+retries failed blocks and checks the CRC-32
+([source](loaders/xt1-first-stage)).
 
 XP4 recovery cards (`Recipe::build`) contain `ffinit.bin`, one full RAM image
 in `ffboot.bin` and the update file. This is the layout that has booted X-S10,
@@ -525,8 +530,9 @@ signals remain available.
 The ARM entry preserves registers, flags and the incoming stack. The stock
 loader's green GPIO latch default stays asserted. Application GPIO setup and
 ordinary LED writes then take control without an interrupt, timer or persistent
-LED override. Recipes with completion-controlled startup indication retain that
-handoff instead. Terminal LED cards continue to hold green without booting the
+LED override. On X-T1 5.52, RAM at `0x000f26a0..0x00112694` is the kernel's
+trace ring, cleared at kernel start: only code that runs before the kernel may
+use it. Terminal LED cards continue to hold green without booting the
 system.
 
 ## EXR II release startup

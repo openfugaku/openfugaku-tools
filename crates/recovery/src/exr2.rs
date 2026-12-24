@@ -14,6 +14,7 @@ pub mod defaults;
 pub mod footer;
 pub mod lamp;
 pub mod startup_reads;
+pub mod xt1_first_stage;
 /// `mov r0, #0`: the read call's success status.
 const SUCCESS: u32 = 0xe3a00000;
 

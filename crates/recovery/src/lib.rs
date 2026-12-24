@@ -196,6 +196,9 @@ pub struct Recipe {
     pub generation: Generation,
     pub plan: Option<Plan>,
     pub packaging: Option<Packaging>,
+    /// X-T1 only: `ffboot.bin` is the retrying first stage and `ffmain.bin` the image.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub xt1_first_stage: bool,
     pub exr: Option<Exr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub startup_lamp: Option<StartupLamp>,
@@ -738,7 +741,12 @@ impl Recipe {
                     if self.startup_lamp.is_none() {
                         early_led::image(self, source, &mut ram)?;
                     }
-                    packaging.package_bytes(&inverted, plan.entry, ram)?
+                    let files = packaging.package_bytes(&inverted, plan.entry, ram)?;
+                    if self.xt1_first_stage {
+                        exr2::xt1_first_stage::package(files)?
+                    } else {
+                        files
+                    }
                 }
                 Generation::Xp4 => {
                     let cold = self
@@ -864,6 +872,8 @@ impl Recipe {
         if let Some(contract) = &self.updater {
             let ram_filename = if matches!(self.generation, Generation::Exr | Generation::ExrPro) {
                 "ffuser.bin"
+            } else if self.xt1_first_stage {
+                exr2::xt1_first_stage::IMAGE_FILENAME
             } else {
                 "ffboot.bin"
             };
@@ -937,6 +947,9 @@ pub fn availability(firmware_id: &str) -> Result<Availability> {
                 }
                 if matches!(recipe.generation, Generation::Exr | Generation::ExrPro) {
                     output_filenames.push("ffuser.bin".into());
+                }
+                if recipe.xt1_first_stage {
+                    output_filenames.push(exr2::xt1_first_stage::IMAGE_FILENAME.into());
                 }
             }
             Generation::Xp4 => output_filenames.extend(["ffinit.bin".into(), "ffboot.bin".into()]),
