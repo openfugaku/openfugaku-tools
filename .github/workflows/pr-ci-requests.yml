@@ -3,6 +3,9 @@ name: PR CI requests
 # Runs main's copy for every pull request into main and never checks out the
 # pull request's code. It posts the pending CI required status and removes the
 # ci:run label; PR CI runs the checks and PR CI result posts the outcome.
+# A pull request that only changes community pages gets a short check here
+# instead: main's script reads the files through the API, and a change to the
+# author's own folder lands without an approval (community/README.md).
 on:
   pull_request_target:
     types: [opened, ready_for_review, synchronize, labeled]
@@ -18,8 +21,11 @@ jobs:
     permissions:
       pull-requests: write
       statuses: write
+    outputs:
+      page: ${{ steps.request.outputs.page }}
     steps:
-      - env:
+      - id: request
+        env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           ACTION: ${{ github.event.action }}
@@ -44,3 +50,84 @@ jobs:
               status pending 'Running'
             fi
           fi
+          if [ "$DRAFT" != true ]; then
+            pages=$(gh api "repos/$REPO/pulls/$NUMBER/files?per_page=100" \
+              --jq 'length > 0 and length < 100 and all(.[]; .filename | test("^community/[^/]+/."))')
+            echo "page=$pages" >> "$GITHUB_OUTPUT"
+          fi
+
+  page:
+    name: Check the community page
+    needs: request
+    if: needs.request.outputs.page == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: write
+    outputs:
+      result: ${{ steps.check.outputs.result }}
+    steps:
+      # main, never the pull request.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.12.0'
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter fujimod-web
+      - id: check
+        working-directory: apps/web
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-community-page.ts >> "$GITHUB_OUTPUT"
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          RESULT: ${{ steps.check.outputs.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$RESULT" in
+            passed) state=success description='Community page passed' ;;
+            failed) state=failure description='The community page needs changes: see the run' ;;
+            *) state=failure description='The community page check did not finish: see the run' ;;
+          esac
+          gh api -X POST "repos/$REPO/statuses/$SHA" -f context='CI required' \
+            -f state="$state" -f description="$description" -f target_url="$RUN_URL" > /dev/null
+
+  land:
+    name: Land the community page
+    needs: page
+    if: needs.page.outputs.result == 'passed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The merge key PR CI result uses; only main may deploy here.
+    environment: pr-ci-merge
+    permissions: {}
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.PR_CI_MERGE_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        # The checked commit only: GitHub refuses the merge after a push.
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if error=$(gh api -X PUT "repos/$REPO/pulls/$NUMBER/merge" -f merge_method=rebase -f sha="$SHA" 2>&1 > /dev/null); then
+              exit 0
+            fi
+            echo "$error" >&2
+            case "$error" in
+              *"Base branch was modified"*) sleep $((attempt * 10)) ;;
+              *) exit 1 ;;
+            esac
+          done
+          exit 1

@@ -44,6 +44,14 @@ it changes `.github/`. The repository variable `PR_CI_TRUSTED_AUTHORS` lists
 trusted authors' GitHub logins, separated by spaces or commas.
 Admins may bypass both rules when merging by hand.
 
+A pull request that only changes files in `community/<name>/` skips PR CI.
+PR CI requests checks it with `main`'s
+[script](apps/web/scripts/check-community-page.ts), which reads the files through
+the API: the folder must be the author's own GitHub username and hold only a
+valid `profile.toml`, `page.md` and images. A passing page
+lands right away with no approval, from a fork too. See
+[Community pages](community/README.md).
+
 Three workflows keep a pull request's code away from write access:
 
 - [PR CI](.github/workflows/pr-ci.yml) runs the checks as a `pull_request` run
@@ -52,7 +60,7 @@ Three workflows keep a pull request's code away from write access:
   reads `main`'s caches. GitHub asks an admin to approve a first-time
   contributor's run.
 - [PR CI requests](.github/workflows/pr-ci-requests.yml) runs `main`'s copy on
-  `pull_request_target` without checking out any code: it posts the pending
+  `pull_request_target` without checking out the pull request's code: it posts the pending
   status and removes the `ci:run` label. GitHub blocks `pull_request_target` in
   public repositories unless an Actions policy allows it, so the repository's
   Actions policy allows the event for this workflow file alone.

@@ -13,6 +13,8 @@ on:
   pull_request:
     types: [opened, ready_for_review, synchronize, labeled]
     branches: [main]
+    # PR CI requests checks a pull request that only changes community pages.
+    paths-ignore: ['community/*/**']
 
 permissions: {}
 
