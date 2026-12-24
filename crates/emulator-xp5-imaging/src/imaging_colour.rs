@@ -146,8 +146,13 @@
 //!   RAM and decodes it with the two Q10 matrices; a failed or all-zero read falls back to the
 //!   firmware-stored table at `0x1d1dd88 + type * 0xb640`. Trace: film-9 -> table 2, film-11 ->
 //!   table 1, REALA ACE -> table 3, film-1/4/12 -> no table (film-12 writes the matrices but
-//!   enable/pointer 0). The shadow map, extra-colour block, detail/NR and demosaic remain
-//!   unmodelled.
+//!   enable/pointer 0). The shadow map, extra-colour block and detail/NR remain unmodelled.
+//! * **Bilinear demosaic (Session 45b).** The gated profile also develops with an opt-in
+//!   radius-2 distance-weighted same-colour average ([`xtrans::Raw::sites_bilinear`],
+//!   [`ColourPath::with_bilinear`]) instead of the shared nearest-site law: each colour is the
+//!   weighted average of the linearised levels of its same-colour sites within two sites,
+//!   weighted by inverse squared distance and normalised to sum one. Opt-in, so every other
+//!   profile and the declared law keep nearest.
 use fujimod_emulator_imaging::xtrans;
 use std::sync::{Arc, Mutex};
 
@@ -586,6 +591,9 @@ pub struct ColourPath {
     pub lut: Option<Box<FilmLut>>,
     /// Opt-in XP5 40-u16 gain row (`0xffd06004..0xffd06054`).
     gain_row: Option<GainRow>,
+    /// Opt-in radius-2 bilinear same-colour demosaic of the RAW samples (X-T50 card-RAW
+    /// profile); `false` keeps the shared nearest-site law.
+    pub bilinear: bool,
 }
 
 /// A 13-bit signed field.
@@ -694,7 +702,14 @@ impl ColourPath {
             luma_bands: bands,
             lut: None,
             gain_row: None,
+            bilinear: false,
         }
+    }
+    /// Demosaic the RAW samples with the radius-2 bilinear same-colour average
+    /// ([`xtrans::Raw::sites_bilinear`]) instead of the shared nearest-site law.
+    pub fn with_bilinear(mut self) -> Self {
+        self.bilinear = true;
+        self
     }
     /// Enable the XP5 40-u16 gain row from `word` offsets (from `0xffd02000`); an absent or
     /// unity (`0x0200`) row leaves the stage off.
@@ -718,6 +733,7 @@ impl ColourPath {
             && self.luma_bands.is_none()
             && self.lut.is_none()
             && self.gain_row.is_none()
+            && !self.bilinear
     }
     /// Y, Cb and Cr (not clamped) of linear 14-bit red, green and blue (see the module notes).
     pub fn ycbcr(&self, linear: [u16; 3]) -> [i32; 3] {
@@ -784,6 +800,9 @@ impl ColourPath {
         if self.lut.is_some() {
             parts.push("film 3D LUT".into());
         }
+        if self.bilinear {
+            parts.push("bilinear demosaic".into());
+        }
         match &self.ycbcr {
             Some(ycbcr) if *ycbcr != BT601 => parts.push(format!("YCbCr matrix {ycbcr:?}")),
             Some(_) => parts.push("YCbCr matrix BT.601 full range".into()),
@@ -822,7 +841,9 @@ pub fn linear_levels(response: &xtrans::Response) -> Box<[Vec<u16>; 3]> {
 
 /// One packed 4:2:2 line (Y0 Y1 Cb Cr) of `width` pixels (rounded up to a pair; an odd last
 /// pixel repeats) developed from line `y` of `raw` through `path`: pixel `x` takes the nearest
-/// site of each colour of sample `column(x)`, linearised by `levels` ([`linear_levels`]).
+/// site of each colour of sample `column(x)`, linearised by `levels` ([`linear_levels`]); with
+/// [`ColourPath::with_bilinear`] it takes instead the weighted average of the linearised
+/// levels of the radius-2 bilinear stencil's same-colour sites (`Raw::sites_bilinear`).
 pub fn develop_422_line(
     raw: &xtrans::Raw<'_>,
     path: &ColourPath,
@@ -837,8 +858,17 @@ pub fn develop_422_line(
     for pair in 0..pairs {
         let [a, b] = [0, 1].map(|i| {
             let x = (2 * pair + i).min(width - 1);
-            let sites = raw.sites(column(x), y);
-            path.ycbcr(std::array::from_fn(|c| levels[c][usize::from(sites[c])]))
+            let sample = column(x);
+            let linear: [u16; 3] = if path.bilinear {
+                raw.sites_bilinear(sample, y, |c, sample| {
+                    f64::from(levels[c][usize::from(sample)])
+                })
+                .map(|level| level.round().clamp(0., f64::from(FULL)) as u16)
+            } else {
+                let sites = raw.sites(sample, y);
+                std::array::from_fn(|c| levels[c][usize::from(sites[c])])
+            };
+            path.ycbcr(linear)
         });
         line.extend_from_slice(&[
             byte(a[0]),
@@ -1427,5 +1457,85 @@ mod tests {
         .expect("zero pointer table fallback");
         assert_eq!(fallback, decoded);
         assert!(first_set_lut(get, |_, _| None).is_none());
+    }
+
+    #[test]
+    fn bilinear_develop_is_opt_in_and_matches_the_nearest_law_on_a_flat_patch() {
+        let (width, lines, pitch) = (24, 12, 64);
+        let flat = [200u8, 100, 30].repeat(width);
+        let mut bytes = vec![0u8; pitch * lines];
+        for y in 0..lines {
+            xtrans::mosaic_line(&flat, y, &mut bytes[y * pitch..y * pitch + 2 * width]);
+        }
+        let raw = xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0)).unwrap();
+        let levels = linear_levels(&xtrans::Response::NEUTRAL);
+        let plain = path(&stock());
+        let bilinear = plain.clone().with_bilinear();
+        assert!(!plain.bilinear);
+        assert!(bilinear.bilinear);
+        assert!(plain.is_declared());
+        assert!(!bilinear.is_declared());
+        assert!(bilinear.describe().contains("bilinear demosaic"));
+        assert!(!plain.describe().contains("bilinear"));
+        // A flat colour interpolates to itself exactly: both samplers agree.
+        assert_eq!(
+            develop_422_line(&raw, &plain, &levels, 5, 8, |x| x),
+            develop_422_line(&raw, &bilinear, &levels, 5, 8, |x| x)
+        );
+    }
+
+    #[test]
+    fn bilinear_develop_mixes_the_same_colour_sites_across_a_vertical_edge() {
+        let (width, lines, pitch) = (24, 12, 64);
+        let (left, right) = ([200u8, 100, 30], [20u8, 240, 110]);
+        let mut picture = vec![0u8; 3 * width];
+        for x in 0..width {
+            let colour = if x < 12 { left } else { right };
+            picture[3 * x..3 * x + 3].copy_from_slice(&colour);
+        }
+        let mut bytes = vec![0u8; pitch * lines];
+        for y in 0..lines {
+            xtrans::mosaic_line(&picture, y, &mut bytes[y * pitch..y * pitch + 2 * width]);
+        }
+        let raw = xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0)).unwrap();
+        let levels = linear_levels(&xtrans::Response::NEUTRAL);
+        let plain = path(&stock());
+        let bilinear = plain.clone().with_bilinear();
+        let nearest = develop_422_line(&raw, &plain, &levels, 5, 16, |x| x);
+        let sampled = develop_422_line(&raw, &bilinear, &levels, 5, 16, |x| x);
+
+        // Pixels 10..13 straddle the edge at 12; the frames away from it (pixels 0..9 and
+        // 14..15) develop to their own colour through both samplers.
+        assert_eq!(nearest[0..4], sampled[0..4], "left frame");
+        assert_eq!(nearest[28..32], sampled[28..32], "right frame");
+        assert_ne!(nearest[20..28], sampled[20..28], "the edge pairs mix");
+
+        // The bilinear line is exactly the colour path of the weighted linear levels of the
+        // stencil's same-colour sites.
+        let byte = |v: i32| v.clamp(0, 255) as u8;
+        let linear = |x: usize, c: usize| -> u16 {
+            let sum: f64 = xtrans::bilinear_stencil((0, 0), x, 5, c)
+                .iter()
+                .map(|&(dy, dx, w)| {
+                    let sample = raw.sample_at((x as i64 + dx) as usize, (5i64 + dy) as usize);
+                    w * f64::from(levels[c][usize::from(sample)])
+                })
+                .sum();
+            sum.round().clamp(0., f64::from(FULL)) as u16
+        };
+        let expected: Vec<u8> = (0..8)
+            .flat_map(|pair| {
+                let [a, b] =
+                    [0, 1].map(|i| plain.ycbcr(std::array::from_fn(|c| linear(2 * pair + i, c))));
+                [
+                    byte(a[0]),
+                    byte(b[0]),
+                    byte((a[1] + b[1] + 1) >> 1),
+                    byte((a[2] + b[2] + 1) >> 1),
+                ]
+            })
+            .collect();
+        assert_eq!(sampled, expected);
+        assert!(sampled.iter().any(|v| *v != 0));
     }
 }

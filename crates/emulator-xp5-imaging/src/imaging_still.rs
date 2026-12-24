@@ -49,8 +49,9 @@
 //! left at 0xbb10d140, and each mode 0x10002002 run that follows reads that picture from
 //! 0xbb200000. The gated `xt50-132` card-RAW profile (`card_raw_gain_row`) develops that card
 //! RAW (the `raw.is_none()` RAW-input branch only) with the calibrated E, the opt-in 40-u16 gain
-//! row and the first-set 3D table selector (see `super::colour`'s module notes); every other
-//! run keeps the Session 41 path and the static `0xff960000` LUT.
+//! row, the first-set 3D table selector and the opt-in bilinear X-Trans demosaic (see
+//! `super::colour`'s module notes); every other run keeps the Session 41 path, the shared
+//! nearest-site demosaic and the static `0xff960000` LUT.
 //!
 //! Either way output pixel (x, y) takes input (crop x + x * crop width / output width, crop y +
 //! y * crop lines / output lines), nearest neighbour. Every run, banded or not, is handled on
@@ -1413,7 +1414,7 @@ fn rifp_lines(
             let lut = super::colour::first_set_lut(word, |address, size| {
                 cx.ram_bytes(address, size).ok()
             });
-            path.with_gain_row(word).with_lut(lut)
+            path.with_gain_row(word).with_lut(lut).with_bilinear()
         } else {
             path.with_lut(
                 film_lut.and_then(|mem| super::colour::FilmLut::from_words(|o| mem.word(o))),
@@ -3716,12 +3717,13 @@ mod tests {
         bytes
     }
 
-    fn xt50_develop(
+    fn xt50_develop_line(
         template: &[u8],
         words: &std::collections::BTreeMap<u64, u32>,
         table: Option<&[u8]>,
         card_raw_gain_row: bool,
-    ) -> [u8; 4] {
+        line_bytes: usize,
+    ) -> Vec<u8> {
         let mut ram = template.to_vec();
         if let Some(table) = table {
             ram[0x2000..0x2000 + table.len()].copy_from_slice(table);
@@ -3734,12 +3736,17 @@ mod tests {
         let word = |o: u64| words.get(&o).copied().unwrap_or(0);
         let mut cx = Cx::new(&mut host, 0, 0, 0);
         rifp_run_with_lut(&mut cx, word, None, None, card_raw_gain_row).unwrap();
-        [
-            host.ram[0x1000],
-            host.ram[0x1001],
-            host.ram[0x1002],
-            host.ram[0x1003],
-        ]
+        host.ram[0x1000..0x1000 + line_bytes].to_vec()
+    }
+
+    fn xt50_develop(
+        template: &[u8],
+        words: &std::collections::BTreeMap<u64, u32>,
+        table: Option<&[u8]>,
+        card_raw_gain_row: bool,
+    ) -> [u8; 4] {
+        let line = xt50_develop_line(template, words, table, card_raw_gain_row, 4);
+        [line[0], line[1], line[2], line[3]]
     }
 
     /// The gated X-T50 card-RAW profile applies the calibrated E, the film-1 gain row and the
@@ -3798,5 +3805,76 @@ mod tests {
             xt50_develop(&template, &words, Some(&identity), true),
             [216, 216, 138, 156]
         );
+    }
+
+    /// The gated X-T50 card-RAW profile demosaics with the bilinear same-colour average: a
+    /// vertical RAW step develops to intermediate levels at the step, matching the manual
+    /// bilinear develop, while the same profile without bilinear jumps.
+    #[test]
+    fn the_gated_xt50_card_raw_profile_demosaics_a_step_with_bilinear() {
+        let (width, lines, pitch) = (32usize, 12usize, 64usize);
+        let step = |left: u16, right: u16| {
+            let mut template = vec![0u8; 0x10000];
+            for y in 0..lines {
+                for x in 0..width {
+                    let value = if (x as usize) < width / 2 {
+                        left
+                    } else {
+                        right
+                    };
+                    let i = y * pitch + 2 * x;
+                    template[i..i + 2].copy_from_slice(&value.to_le_bytes());
+                }
+            }
+            template
+        };
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, pitch as u32),
+            (0x20, (lines as u32) << 16 | width as u32),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 2 * width as u32),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        let line_bytes = 4 * width / 2;
+
+        let flat_left = xt50_develop_line(&step(4096, 4096), &words, None, true, line_bytes);
+        let flat_right = xt50_develop_line(&step(8192, 8192), &words, None, true, line_bytes);
+        let gated = xt50_develop_line(&step(4096, 8192), &words, None, true, line_bytes);
+        assert!(flat_left[0] < flat_right[0]);
+        // Pixels whose bilinear stencil stays inside one side (0..13 and 18..31) develop to
+        // that side's flat colour; the two pairs at the step (pixels 14..17) mix both sides,
+        // so they differ from both flat lines.
+        assert_eq!(gated[..28], flat_left[..28], "left of the step");
+        assert_eq!(gated[36..], flat_right[36..], "right of the step");
+        assert_ne!(gated[28..36], flat_left[28..36], "step pair mixes");
+        assert_ne!(gated[28..36], flat_right[28..36], "step pair mixes");
+
+        // The same gated run without the bilinear option (the nearest-site law on the same
+        // gain row, E and table) differs at the step: the interpolation is the profile's doing.
+        let word = |o: u64| words.get(&o).copied().unwrap_or(0);
+        let template = step(4096, 8192);
+        let raw = xtrans::Raw::new(&template, pitch, width, lines, (0, 0)).unwrap();
+        let levels = crate::imaging::colour::linear_levels(&xtrans::Response::xt5(
+            crate::imaging::colour::XT50_CARD_RAW_EXPOSURE,
+        ));
+        let path = crate::imaging::colour::ColourPath::from_words(word).with_gain_row(word);
+        let nearest =
+            crate::imaging::colour::develop_422_line(&raw, &path, &levels, 0, width, |x| x);
+        let bilinear = crate::imaging::colour::develop_422_line(
+            &raw,
+            &path.with_bilinear(),
+            &levels,
+            0,
+            width,
+            |x| x,
+        );
+        assert_eq!(gated, bilinear);
+        assert_ne!(gated, nearest);
     }
 }
