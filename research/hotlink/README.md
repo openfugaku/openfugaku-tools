@@ -1,0 +1,77 @@
+# Hotlink SPI2 measurement peer
+
+This ESP-IDF app targets an isolated ESP32-C5. Use it **only on a verified
+four-wire SPI bus**. The X70 contact map, voltage levels, output enables
+and separate receive path must be established first. In particular, do
+not tie MISO and MOSI together. A shared line requires a separate design
+with explicit turnaround and output gating.
+
+## Build
+
+Use [ESP-IDF v5.5.2](https://docs.espressif.com/projects/esp-idf/en/v5.5.2/esp32c5/get-started/linux-macos-setup.html)
+with the esp32c5 tools installed. From this directory, after exporting
+the IDF environment, run `idf.py build`. Use `idf.py menuconfig` under
+**Hotlink bench** to change the mode, frame length, count, DMA or queue
+depth. Set the mode from a capture. The defaults exercise 256 exchanges
+of 64 bytes, mode 0, two descriptors and DMA. They are bench parameters.
+The product of count and length must fit 65,536 bytes. Use multiples of
+four. Without DMA the maximum frame length is 64 bytes.
+
+The peer uses SPI2 IO_MUX assignments from the ESP32-C5 header
+`soc/spi_pins.h`. These are chip GPIO numbers, independent of the
+specific development board. Check the board schematic first.
+
+| Signal | GPIO | Direction on C5 |
+| --- | ---: | --- |
+| CS0 | 10 | In |
+| SCLK | 6 | In |
+| MOSI | 7 | In |
+| MISO | 2 | Out |
+
+Use a common reference and a separate power supply. Keep the output
+physically isolated until the host input and voltage compatibility are
+known. There is no accessory detection, sync control or wireless stack
+in this test. The [SPI slave documentation](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c5/api-reference/peripherals/spi_slave.html)
+gives a device design limit of 60 MHz with symmetric clock. At eight
+clocks per byte this would be 7,500,000 raw B/s per lane. It is a
+peripheral specification. Host clocks, wiring, framing and service time
+can all impose lower limits.
+
+## One trial
+
+1. Start the console logger on USB Serial/JTAG and arm the analyzer.
+   Reset the peer between runs. SPI pins remain unconfigured by the
+   app until it receives a literal `!`.
+2. Send `!`. After the BEGIN line the peer waits 100 ms, then submits
+   its first descriptors. For an initial slow trial, wait 250 ms from
+   BEGIN to the first active-low CS. The first transfer must complete
+   within the 5 s receive timeout. Keep one CS assertion per frame, with
+   enough idle time for the next descriptor to be armed. Verify lengths
+   with an analyzer since the hardware can clip an overlong frame.
+3. Send the configured number of frames, MSB first within each byte.
+   Both directions begin every frame with its little-endian uint32
+   sequence starting at zero. For each payload initialize a uint32 to
+   sequence XOR 0x70000000 on the host or XOR 0xc5000000 on the peer.
+   For each byte update x = (1664525 * x + 1013904223) modulo 2^32
+   and send the high byte. No automatic retries.
+4. Stop the host clocks on completion or failure. Save the raw console
+   output. T and R are the actual transmit and receive buffers with byte
+   offsets. A missing END, FAIL, missing block or length mismatch rejects
+   the run. The peer keeps pending DMA storage alive on timeout. Isolate
+   and reset it before retrying.
+5. In the matching x70view branch, run
+   `python -m tools.hotlink.c5 console.log peer`. Compare the results
+   with the independent camera and analyzer files using
+   `tools.hotlink.throughput`. The wire and endpoint files include
+   sequence numbers. Known payload files exclude them.
+
+Elapsed time runs from first queue submission to the last result,
+including the host's initial wait. Armed time starts at the first setup
+callback and ends at the final completion interrupt. Idle is the FreeRTOS
+idle task counter delta across the queue/result window in microseconds.
+Elapsed minus idle measures system non-idle time including other tasks.
+It cannot isolate interrupt cost or measure X70 CPU use. Compare against
+a matched idle window and include an independent host delivery timer.
+Verification and USB dump happen afterward. This finite buffer measures
+bursts. A sustained claim also needs a continuous run with buffer reuse,
+sequence checks and no logging pauses.
