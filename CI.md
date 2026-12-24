@@ -69,7 +69,9 @@ Mise wraps Cargo with mbx. Run `mise exec -- cargo build --locked` in an
 unactivated shell. Cargo keeps its workspace target directory. Set
 `MBX_DISABLE=1` to bypass mbx for a command.
 
-CI limits the local store to 1 GiB. GitHub-hosted Linux x64 builds import
+GitHub-hosted jobs keep compiler results until the runner is discarded.
+Evicting an action before export would leave an incomplete bundle.
+GitHub-hosted Linux x64 builds import
 compiled objects keyed on `Cargo.lock` and `mise.toml`. An older bundle can
 seed a new key because mbx checks each compilation's inputs locally. Only the
 Rust test build on `main` exports a missing bundle. Self-hosted runners use

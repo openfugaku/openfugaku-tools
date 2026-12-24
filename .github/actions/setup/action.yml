@@ -63,7 +63,11 @@ runs:
       run: |
         {
           echo CARGO_INCREMENTAL=0
-          echo MBX_GC_MAX_TOTAL_SIZE=1GiB
+          echo MBX_LEARNED_INCREMENTAL=0
+          # Keep the entire export group alive until the disposable job ends.
+          if [[ "${{ runner.environment }}" == github-hosted ]]; then
+            echo MBX_GC_AUTO=0
+          fi
         } >> "$GITHUB_ENV"
     - name: Restore compiler cache bundle
       id: compiler-cache
