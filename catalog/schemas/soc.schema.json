@@ -1849,6 +1849,41 @@
         },
         {
           "additionalProperties": false,
+          "description": "Imaging engine whose block carries the `KB_` trace tags.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "evidence": {
+              "description": "Evidence for the declared timing, when it is a stand-in.",
+              "items": {
+                "$ref": "#/$defs/Evidence"
+              },
+              "type": "array"
+            },
+            "model": {
+              "const": "kb_engine",
+              "type": "string"
+            },
+            "run_ticks": {
+              "description": "Ticks for one run.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "run_ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Still DSP host interface.",
           "properties": {
             "basis": {
@@ -3724,6 +3759,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "timing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataCacheTiming"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What line traffic costs the processor. A run that times its data\ncache charges these to virtual time; without them it cannot."
+        },
         "ways": {
           "description": "Associativity.",
           "format": "uint32",
@@ -3735,6 +3781,35 @@
         "line_bytes",
         "sets",
         "ways"
+      ],
+      "type": "object"
+    },
+    "DataCacheTiming": {
+      "additionalProperties": false,
+      "description": "Processor cycles of L1 data-cache line traffic, as camera measurements\nfit them.",
+      "properties": {
+        "fill_cycles": {
+          "description": "Cycles a load or an allocating store waits for a line fill.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "preload_fills": {
+          "description": "Preload (PLD) linefills the processor keeps in flight at once; a\npreload fills its line without stalling, and every fill takes the one\nmemory port in turn. Zero, the default, treats PLD as a no-op.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "write_back_cycles": {
+          "description": "Cycles a dirty victim's write-back costs.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fill_cycles",
+        "write_back_cycles"
       ],
       "type": "object"
     },
@@ -4503,6 +4578,26 @@
             "kind"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The selected body's declared DRAM capacity after its first `bytes`,\nwhich the SoC maps separately.",
+          "properties": {
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "body_dram_after",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "bytes"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -4795,6 +4890,13 @@
       "additionalProperties": false,
       "description": "One interrupt output raised by a SoC block.",
       "properties": {
+        "asserted_level": {
+          "description": "Pad level that asserts a pin output's line; absent when the line follows the active\nlevel of the body signal wired to the pad.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "core": {
           "description": "Processor core receiving a fixed route; absent when the controller selects it.",
           "type": [

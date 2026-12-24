@@ -21,7 +21,8 @@ own ``origin`` copy, each commit not on ``origin/main`` is replayed onto it
 with ``git merge-tree`` (nothing touches the working tree until every commit
 applies), the working tree moves to the result carrying uncommitted edits the
 same three-way way, and the branch is pushed with ``--force-with-lease``. A
-commit that does not apply cleanly stops the rebase with nothing changed. Commits
+commit that does not apply cleanly is held for a person with nothing changed
+(``rebase_progress``); ``rebase.py`` continues or gives up from there. Commits
 of a base that was itself rebased since the topic forked from it are left
 behind, found through the base's remote-tracking reflog as ``git rebase`` does.
 
@@ -41,10 +42,12 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
-from repository import Failure, Repository
+import rebase_progress
+from rebase_progress import Progress, Resolution
+from repository import GITLINK, Failure, Repository, blob, entry, hash_blob
 
-GITLINK = "160000"
 CONFLICTS = "fujimod-sync-conflicts.json"
 LOCK = "fujimod-sync.lock"
 
@@ -110,16 +113,6 @@ def resolve(repository: Repository, paths: list[str]) -> None:
 NULL_MODE = "000000"
 
 
-def entry(repository: Repository, tree: str, path: str) -> tuple[str, str] | None:
-    """(mode, object) of a path in a commit, or None when absent."""
-    line = repository.output("ls-tree", "-z", tree, "--", path).rstrip("\0")
-    if not line:
-        return None
-    meta, _ = line.split("\t", 1)
-    mode, _, obj = meta.split()
-    return mode, obj
-
-
 def diff_entries(
     repository: Repository, old_tree: str, new_tree: str
 ) -> dict[str, tuple[tuple[str, str] | None, tuple[str, str] | None]]:
@@ -152,15 +145,6 @@ def diff_entries(
     return out
 
 
-def blob(repository: Repository, obj: str) -> bytes:
-    return subprocess.run(
-        ["git", "cat-file", "blob", obj],
-        cwd=repository.root,
-        capture_output=True,
-        check=True,
-    ).stdout
-
-
 def is_text(repository: Repository, path: str, *contents: bytes) -> bool:
     attribute = repository.output("check-attr", "filter", "--", path)
     if attribute.endswith(": lfs"):
@@ -182,21 +166,6 @@ def merge(base: bytes, ours: bytes, theirs: bytes) -> bytes | None:
     if result.returncode < 0 or result.returncode > 127:
         raise Failure(f"git merge-file failed: {result.stderr.decode().strip()}")
     return None if result.returncode else result.stdout
-
-
-def hash_blob(repository: Repository, content: bytes) -> str:
-    return (
-        subprocess
-        .run(
-            ["git", "hash-object", "-w", "--stdin"],
-            cwd=repository.root,
-            input=content,
-            capture_output=True,
-            check=True,
-        )
-        .stdout.decode()
-        .strip()
-    )
 
 
 def ancestor(repository: Repository, older: str, newer: str) -> bool:
@@ -250,6 +219,15 @@ def update(repository: Repository) -> Result:
     if remote == current or ancestor(repository, remote, current):
         return Result(current)
     if not ancestor(repository, current, remote):
+        progress = rebase_progress.load(repository, name)
+        if (
+            progress
+            and progress.moved_from
+            and ancestor(repository, progress.head, current)
+        ):
+            raise Failure(
+                f"{name} was rebased here but not pushed; finish it with `mise run rebase`"
+            )
         raise Failure(
             f"local {name} {current[:10]} and origin {remote[:10]} have diverged; "
             "resolve that before syncing"
@@ -269,66 +247,58 @@ class Rebased:
 
 def replay(
     repository: Repository,
-    onto: str,
+    progress: Progress,
     commits: list[str],
-    pin_maps: dict[str, dict[str, str]] | None = None,
-    replayed: dict[str, str] | None = None,
-) -> tuple[str, int, int]:
-    """Copy ``commits`` (oldest first) onto ``onto`` without touching any checkout.
+    resolution: Resolution | None = None,
+) -> None:
+    """Copy ``commits`` (oldest first) onto ``progress.head`` without touching any checkout.
 
-    A commit whose change ``onto`` already has, such as a stacked base's commit
-    that landed on main by rebase, is dropped. ``pin_maps`` names a submodule
-    path and its old-to-new commits from the submodule's own rebase; ``replayed``
-    receives the mapping this replay produced. Returns the new head and the
-    numbers of commits kept and dropped.
+    A commit whose change the base already has, such as a stacked base's commit
+    that landed on main by rebase, is dropped. ``progress`` records each commit's
+    copy, so a submodule's superproject can follow its pins. ``resolution`` applies
+    to the commit that waits. The next one that does not apply is held with
+    ``rebase_progress.hold`` and raises.
     """
-    head = onto
-    kept = dropped = 0
+    if progress.waiting and resolution is None:
+        rebase_progress.write_folder(repository, progress)
+        raise Failure(rebase_progress.instructions(repository, progress))
+    parents: dict[str, str] = {}
+    for commit in commits:
+        found = repository.output("rev-list", "--parents", "-n", "1", commit).split()
+        if len(found) != 2:
+            raise Failure(f"{commit[:10]} is a merge; rebase it by hand")
+        parents[commit] = found[1]
+    if progress.waiting and resolution is not None:
+        rebase_progress.write_folder(repository, progress)
+        waiting = progress.waiting
+        tree = rebase_progress.resolved_tree(repository, progress, resolution)
+        rebase_progress.add_commit(repository, progress, waiting.commit, tree)
+        progress.waiting = None
+        rebase_progress.save(repository, progress)
+        rebase_progress.remove_folder(Path(waiting.folder))
     cache: dict[tuple[str, str], str | None] = {}
     for commit in commits:
-        parents = repository.output("rev-list", "--parents", "-n", "1", commit).split()[
-            1:
-        ]
-        if len(parents) != 1:
-            raise Failure(f"{commit[:10]} is a merge; rebase it by hand")
-        moved = moved_pins(repository, commit, parents[0], cache, pin_maps)
-        merged = repository.git(
-            "merge-tree",
-            "--write-tree",
-            "--name-only",
-            "--no-messages",
-            f"--merge-base={parents[0]}",
-            head,
-            commit,
-            check=False,
-        )
-        lines = merged.stdout.strip().splitlines()
-        if merged.returncode:
-            tree = resolve_pinned_submodules(
-                repository, onto, commit, parents[0], lines, cache, pin_maps
-            )
-        else:
-            tree = tree_with_pins(repository, lines[0], moved) if moved else lines[0]
-        if tree == repository.output("rev-parse", f"{head}^{{tree}}"):
-            dropped += 1
+        if commit in progress.done:
             continue
-        kept += 1
-        fields = repository.output(
-            "log", "-1", "--format=%an%x00%ae%x00%ad", "--date=raw", commit
-        ).split("\0")
-        env = dict(
-            os.environ,
-            GIT_AUTHOR_NAME=fields[0],
-            GIT_AUTHOR_EMAIL=fields[1],
-            GIT_AUTHOR_DATE=fields[2],
+        parent = parents[commit]
+        pins = moved_pins(repository, commit, parent, cache, progress.pin_maps)
+        tree, conflicts, messages = rebase_progress.merge_commit(
+            repository, progress.head, commit, parent
         )
-        message = repository.git("log", "-1", "--format=%B", commit).stdout
-        head = repository.git(
-            "commit-tree", tree, "-p", head, env=env, input=message
-        ).stdout.strip()
-        if replayed is not None:
-            replayed[commit] = head
-    return head, kept, dropped
+        unresolved = []
+        for path in conflicts:
+            pinned = resolved_pin(repository, progress, commit, parent, path, cache)
+            if pinned is None:
+                unresolved.append(path)
+            else:
+                pins[path] = pinned
+        tree = tree_with_pins(repository, tree, pins)
+        if unresolved:
+            rebase_progress.hold(
+                repository, progress, commit, tree, unresolved, messages
+            )
+            raise Failure(rebase_progress.instructions(repository, progress))
+        rebase_progress.add_commit(repository, progress, commit, tree)
 
 
 def patch_id(repository: Repository, commit: str) -> str | None:
@@ -453,152 +423,276 @@ def moved_pins(
 
 
 def tree_with_pins(repository: Repository, tree: str, pins: dict[str, str]) -> str:
-    """``tree`` with submodule gitlinks replaced, edited in a private index."""
-    with tempfile.TemporaryDirectory(prefix="fujimod-rebase-index-") as scratch:
-        env = dict(os.environ, GIT_INDEX_FILE=str(Path(scratch, "index")))
-        repository.git("read-tree", tree, env=env)
-        for path, pinned in pins.items():
-            repository.git(
-                "update-index",
-                "--add",
-                "--cacheinfo",
-                f"{GITLINK},{pinned},{path}",
-                env=env,
-            )
-        return repository.git("write-tree", env=env).stdout.strip()
+    """``tree`` with submodule gitlinks replaced."""
+    return rebase_progress.tree_with(
+        repository, tree, {path: (GITLINK, pinned) for path, pinned in pins.items()}
+    )
 
 
-def resolve_pinned_submodules(
+def resolved_pin(
     repository: Repository,
-    onto: str,
+    progress: Progress,
     commit: str,
     parent: str,
-    merged: list[str],
+    path: str,
     cache: dict[tuple[str, str], str | None],
-    pin_maps: dict[str, dict[str, str]] | None = None,
-) -> str:
-    """The merged tree of a commit whose only conflicts are submodule pins.
+) -> str | None:
+    """The pin a conflicted ``path`` gets without asking, or None when a person decides.
 
     A pin the commit moves is mapped to the rebased submodule commit with the
-    same patch id; a pin it leaves alone keeps the new base's value. Anything
-    else is a conflict someone has to resolve.
+    same patch id; a pin it leaves alone keeps the new base's value.
     """
-    subject = repository.output("log", "-1", "--format=%s", commit)
-    tree = merged[0] if merged else ""
-    conflicts = merged[1:]
-    if not conflicts:
-        raise Failure(
-            f"{commit[:10]} {subject!r} does not apply onto {onto[:10]}; nothing was "
-            "changed. Conflicting files: (unknown)"
-        )
-    resolved: dict[str, str] = {}
-    for path in conflicts:
-        old = entry(repository, parent, path)
-        new = entry(repository, commit, path)
-        if old is None or old[0] != GITLINK or (new is not None and new[0] != GITLINK):
-            raise Failure(
-                f"{commit[:10]} {subject!r} does not apply onto {onto[:10]}; nothing was "
-                "changed. Conflicting files: " + ", ".join(conflicts)
-            )
-        if new is None:
-            raise Failure(
-                f"{commit[:10]} deletes the pin {path}; rebase that change by hand"
-            )
-        if new[1] == old[1]:
-            # The commit leaves this pin alone, so the new base's pin stands.
-            continue
-        submodule = Repository(Path(repository.root, path))
-        target = rebased_pin(submodule, new[1], cache, (pin_maps or {}).get(path))
-        if target is None:
-            raise Failure(
-                f"{commit[:10]} pins {path} at {new[1]}, but no commit on its branch "
-                "has the same patch id; rebase the submodule first, then this branch"
-            )
-        resolved[path] = target
-    if not tree:
-        raise Failure(
-            f"{commit[:10]} {subject!r} does not apply onto {onto[:10]}; nothing was "
-            "changed. Conflicting files: " + ", ".join(conflicts)
-        )
-    return tree_with_pins(repository, tree, resolved)
+    old = entry(repository, parent, path)
+    new = entry(repository, commit, path)
+    if old is None or new is None or old[0] != GITLINK or new[0] != GITLINK:
+        return None
+    if new[1] == old[1]:
+        onto = entry(repository, progress.head, path)
+        return onto[1] if onto and onto[0] == GITLINK else None
+    root = Path(repository.root, path)
+    if not Path(root, ".git").exists():
+        return None
+    return rebased_pin(Repository(root), new[1], cache, progress.pin_maps.get(path))
+
+
+def start_rebase(
+    repository: Repository,
+    name: str,
+    base: str,
+    pin_maps: dict[str, dict[str, str]] | None,
+) -> Progress:
+    """A rebase of the checked-out branch onto origin's ``base`` as it is now."""
+    onto = fetch(repository, base)
+    if onto is None:
+        raise Failure(f"origin has no {base}")
+    current = repository.output("rev-parse", "HEAD")
+    # A base rewritten since the topic forked from it (itself rebased)
+    # leaves its old commits under the topic. The remote-tracking ref's
+    # reflog still names the commit the topic forked from, as
+    # `git rebase` finds it; everything up to it belongs to the base.
+    fork = repository.git(
+        "merge-base",
+        "--fork-point",
+        f"refs/remotes/origin/{base}",
+        current,
+        check=False,
+    ).stdout.strip()
+    return Progress(name, base, onto, fork, current, onto, pin_maps=pin_maps or {})
 
 
 def rebase(
     repository: Repository,
-    base: str,
+    base: str | None,
     pin_maps: dict[str, dict[str, str]] | None = None,
+    resolution: Resolution | None = None,
 ) -> Rebased:
     """Rebase the checked-out topic branch onto origin's ``base`` and push it.
 
     ``pin_maps`` passes each submodule's own rebase mapping (path to old-to-new
-    commits) into ``replay`` so its pins follow the replayed commits.
+    commits) into ``replay`` so its pins follow the replayed commits. A rebase
+    that stopped, on a conflict or because its process died, goes on from its
+    saved progress and the base commit it started with; ``resolution`` says the
+    conflict it waits on is resolved.
     """
     ref = repository.branch()
     name = ref.removeprefix("refs/heads/")
-    if name == base:
-        raise Failure(f"{name} is the base branch; check out a topic branch to rebase")
     with locked(repository):
+        progress = rebase_progress.load(repository, name)
+        if progress is None:
+            if resolution is not None:
+                raise Failure(f"no rebase of {name} is waiting")
+            if base is None:
+                raise Failure("name the branch to rebase onto")
+            if name == base:
+                raise Failure(
+                    f"{name} is the base branch; check out a topic branch to rebase"
+                )
+        elif base not in (None, progress.base):
+            raise Failure(
+                f"{name} is already being rebased onto {progress.base}; finish that "
+                f"with `mise run rebase`, or give it up with `{rebase_progress.ABORT}`"
+            )
+        current = repository.output("rev-parse", "HEAD")
+        if (
+            progress
+            and progress.moved_from
+            and ancestor(repository, progress.head, current)
+        ):
+            # The branch moved, but the process died before origin had it, and
+            # maybe before the index followed.
+            repository.reset_index()
+            pushed = push_rebased(repository, progress, current)
+            return finished(repository, progress, current, pushed, None)
         update(repository)
         pushed_before = fetch(repository, name)
-        onto = fetch(repository, base)
-        if onto is None:
-            raise Failure(f"origin has no {base}")
         current = repository.output("rev-parse", "HEAD")
-        # A base rewritten since the topic forked from it (itself rebased)
-        # leaves its old commits under the topic. The remote-tracking ref's
-        # reflog still names the commit the topic forked from, as
-        # `git rebase` finds it; everything up to it belongs to the base.
-        fork = repository.git(
-            "merge-base",
-            "--fork-point",
-            f"refs/remotes/origin/{base}",
-            current,
-            check=False,
-        ).stdout.strip()
-        excluded = [f"^{fork}"] if fork else []
-        commits = repository.output(
-            "rev-list", "--reverse", "--topo-order", f"{onto}..{current}", *excluded
-        ).split()
-        old_base = (
-            int(repository.output("rev-list", "--count", f"{onto}..{fork}"))
-            if fork
-            else 0
-        )
-        # A commit whose patch already landed under another ID, such as a
-        # stacked base merged by rebase, is dropped before replaying: replaying
-        # an early commit of a landed series onto its final state conflicts.
-        landed = {
-            line.split()[1]
-            for line in repository.output("cherry", onto, current).splitlines()
-            if line.startswith("- ")
-        }
+        if progress is None:
+            progress = start_rebase(repository, name, cast(str, base), pin_maps)
+        else:
+            if not ancestor(repository, progress.start, current):
+                raise Failure(
+                    f"{name} was rewritten since its rebase stopped; give that up with "
+                    f"`{rebase_progress.ABORT}`, then rebase again"
+                )
+            progress.start = current
+            for path, commits in (pin_maps or {}).items():
+                progress.pin_maps.setdefault(path, {}).update(commits)
         moved = None
-        head = current
-        kept = dropped = 0
-        commits_mapped: dict[str, str] = {}
-        if not ancestor(repository, onto, current):
-            head, kept, dropped = replay(
+        if ancestor(repository, progress.onto, current):
+            if progress.waiting:
+                raise Failure(
+                    f"{name} already has {progress.onto[:10]} of {progress.base}; give "
+                    f"the stopped rebase up with `{rebase_progress.ABORT}`"
+                )
+            progress.head = current
+        else:
+            replay(
                 repository,
-                onto,
-                [commit for commit in commits if commit not in landed],
-                pin_maps,
-                commits_mapped,
+                progress,
+                commits_to_replay(repository, progress),
+                resolution,
             )
-            dropped += sum(commit in landed for commit in commits) + old_base
-            moved = advance(repository, ref, current, head)
-        if pushed_before == head:
-            return Rebased(head, kept, False, moved, dropped, commits_mapped)
-        lease = f"--force-with-lease=refs/heads/{name}:{pushed_before or ''}"
-        pushed = repository.git(
-            "push", "-q", lease, "origin", f"{head}:refs/heads/{name}", check=False
+            if not progress.moved_from:
+                progress.conflicts = load_conflicts(repository)
+            progress.moved_from = current
+        progress.pushed = pushed_before or ""
+        if progress.moved_from:
+            rebase_progress.save(repository, progress)
+            moved = advance(repository, ref, current, progress.head)
+        pushed = push_rebased(repository, progress, progress.head)
+        return finished(repository, progress, progress.head, pushed, moved)
+
+
+def landed_commits(repository: Repository, progress: Progress) -> set[str]:
+    """Topic commits whose patch the base already has under another ID.
+
+    Such as a stacked base merged by rebase. They are dropped before replaying:
+    replaying an early commit of a landed series onto its final state conflicts.
+    """
+    return {
+        line.split()[1]
+        for line in repository.output(
+            "cherry", progress.onto, progress.start
+        ).splitlines()
+        if line.startswith("- ")
+    }
+
+
+def topic_commits(repository: Repository, progress: Progress) -> list[str]:
+    excluded = [f"^{progress.fork}"] if progress.fork else []
+    return repository.output(
+        "rev-list",
+        "--reverse",
+        "--topo-order",
+        f"{progress.onto}..{progress.start}",
+        *excluded,
+    ).split()
+
+
+def commits_to_replay(repository: Repository, progress: Progress) -> list[str]:
+    landed = landed_commits(repository, progress)
+    return [
+        commit for commit in topic_commits(repository, progress) if commit not in landed
+    ]
+
+
+def finished(
+    repository: Repository,
+    progress: Progress,
+    head: str,
+    pushed: bool,
+    moved: Result | None,
+) -> Rebased:
+    """Clear the progress of a rebase origin has, and count what it did."""
+    rebase_progress.clear(repository, progress)
+    copies = {old: new for old, new in progress.done.items() if new}
+    dropped = 0
+    if progress.moved_from:
+        landed = landed_commits(repository, progress)
+        dropped = len(progress.done) - len(copies)
+        dropped += sum(
+            commit in landed for commit in topic_commits(repository, progress)
         )
-        if pushed.returncode:
-            raise Failure(
-                f"rebased {name} locally to {head[:10]} but the push failed (origin "
-                "moved or refused); run the sync again:\n" + pushed.stderr.strip()
+        if progress.fork:
+            dropped += int(
+                repository.output(
+                    "rev-list", "--count", f"{progress.onto}..{progress.fork}"
+                )
             )
-        repository.git("update-ref", f"refs/remotes/origin/{name}", head)
-        return Rebased(head, kept, True, moved, dropped, commits_mapped)
+    return Rebased(head, len(copies), pushed, moved, dropped, copies)
+
+
+def push_rebased(repository: Repository, progress: Progress, head: str) -> bool:
+    """Push ``head`` over the copy origin had when the branch moved; False when it has it."""
+    name = progress.branch
+    remote = fetch(repository, name) or ""
+    if remote == head:
+        return False
+    if remote != progress.pushed and not (
+        remote and ancestor(repository, remote, head)
+    ):
+        raise Failure(
+            f"origin's {name} moved to {remote[:10] or 'nothing'} during the rebase, so "
+            f"it was not pushed. `{rebase_progress.ABORT}` puts the branch back; then "
+            "rebase again"
+        )
+    pushed = repository.git(
+        "push",
+        "-q",
+        f"--force-with-lease=refs/heads/{name}:{remote}",
+        "origin",
+        f"{head}:refs/heads/{name}",
+        check=False,
+    )
+    if pushed.returncode:
+        raise Failure(
+            f"rebased {name} locally to {head[:10]} but the push failed; once it can "
+            "succeed, `mise run rebase` pushes it:\n" + pushed.stderr.strip()
+        )
+    repository.git("update-ref", f"refs/remotes/origin/{name}", head)
+    return True
+
+
+def abort_rebase(repository: Repository) -> str:
+    """Give up the branch's stopped rebase; the branch and edits are as before it.
+
+    Returns what was done. A branch that already moved, but was not pushed,
+    moves back, carrying uncommitted edits as every move does.
+    """
+    ref = repository.branch()
+    name = ref.removeprefix("refs/heads/")
+    with locked(repository):
+        progress = rebase_progress.load(repository, name)
+        if progress is None:
+            raise Failure(f"no rebase of {name} is waiting")
+        done = f"gave up the rebase of {name} onto {progress.base}"
+        if progress.moved_from:
+            current = repository.output("rev-parse", "HEAD")
+            remote = fetch(repository, name)
+            if remote and ancestor(repository, progress.head, remote):
+                done = f"the rebase of {name} was already pushed; nothing to give up"
+            elif current not in (progress.moved_from, progress.head):
+                raise Failure(
+                    f"{name} has commits on top of the rebase; finish it with "
+                    "`mise run rebase`"
+                )
+            else:
+                recorded = load_conflicts(repository).keys()
+                # Files may have moved already even when the branch has not.
+                if current == progress.moved_from:
+                    advance(repository, ref, current, progress.head)
+                advance(repository, ref, progress.head, progress.moved_from)
+                # Edits are back on the version they were made against.
+                save_conflicts(
+                    repository,
+                    {
+                        path: conflict
+                        for path, conflict in progress.conflicts.items()
+                        if path in recorded
+                    },
+                )
+        rebase_progress.clear(repository, progress)
+        return done
 
 
 def advance(repository: Repository, ref: str, current: str, remote: str) -> Result:
@@ -647,6 +741,9 @@ def advance(repository: Repository, ref: str, current: str, remote: str) -> Resu
         )
     for path in clean_deleted:
         Path(repository.root, path).unlink(missing_ok=True)
+    # Recorded before the branch moves: an unrecorded one could be committed over
+    # origin's change if this process died in between.
+    save_conflicts(repository, conflicts)
     if repository.git("update-ref", ref, remote, current, check=False).returncode:
         raise Failure(
             f"{ref} moved during sync; files were updated to {remote[:10]} but the "
@@ -706,11 +803,9 @@ def merge_path(
     file = Path(repository.root, path)
     if old is None or new is None or not file.is_file():
         # Added or deleted on one side: someone has to decide, unless both agree.
-        return (
-            new is not None
-            and file.is_file()
-            and repository.file_object(path) == new[1]
-        )
+        if new is None:
+            return not os.path.lexists(file)
+        return file.is_file() and repository.file_object(path) == new[1]
     base, theirs = blob(repository, old[1]), blob(repository, new[1])
     ours = file.read_bytes()
     if not is_text(repository, path, base, theirs, ours):
@@ -817,8 +912,9 @@ def rebase_and_report(
     repository: Repository,
     base: str,
     pin_maps: dict[str, dict[str, str]] | None = None,
+    resolution: Resolution | None = None,
 ) -> Rebased:
-    rebased = rebase(repository, base, pin_maps)
+    rebased = rebase(repository, base, pin_maps, resolution)
     report(rebased.moved)
     if rebased.replayed or rebased.dropped:
         dropped = (

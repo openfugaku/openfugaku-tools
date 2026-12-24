@@ -63,6 +63,17 @@ size = 0x1a0000
 base = 0xff800000
 size = 0x40000
 
+# Memory only the imaging blocks reach, at the addresses the firmware gives them. Its buffer
+# records at 0x371a5d8 and 0x371a608 hold still picture buffers 0xf777c000+0x3435000 and
+# 0xfbbbe000+0x3435000; the first runs through the flash window and the companion SRAM. The RAW
+# save (0x30f972c) treats 0xf0000000..0xffffffff apart: it copies such a buffer through the image
+# transform before it saves it. What the hardware has at these addresses is not proven, only a
+# read on a camera could show it; this models what the records and that detour require, nothing
+# more. Every other bus master and the processors keep the flash copy, the SRAM and the holes.
+[imaging_ram]
+base = 0xf0000000
+size = 0x10000000
+
 # Cold component descriptor table. Header +0 points to the rows at 0x13e0050 and +8 to
 # the lazy-image descriptor at 0x13e02f8; rows give kernel 0x40000/0x1e340 (flash
 # 0x60000), OS 0x1421000/0xb76000 (flash 0x300000), app 0x2cca000/0xe28000 (flash

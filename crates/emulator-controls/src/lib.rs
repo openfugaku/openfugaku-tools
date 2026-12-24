@@ -117,11 +117,16 @@ struct Checks<'a> {
     sources: BTreeMap<u64, &'a fujimod_catalog_wiring::Wire>,
 }
 
-fn configuration_offsets(interval: &AdcInterval) -> Option<[u32; 2]> {
-    match interval {
-        AdcInterval::ConfigurationU16 { lower, upper, .. } => Some([*lower, *upper]),
-        AdcInterval::Literal { .. } => None,
+fn configuration_offsets(interval: &AdcInterval) -> Vec<u32> {
+    let mut offsets = Vec::new();
+    if let AdcInterval::ConfigurationU16 { lower, upper, .. } = interval {
+        offsets.push(*lower);
+        offsets.push(*upper);
     }
+    for excluded in interval.exclusions() {
+        offsets.extend(configuration_offsets(excluded));
+    }
+    offsets
 }
 
 impl Checks<'_> {
@@ -227,6 +232,7 @@ fn supported(id: &str, label: &str, kind: &str) -> ControlInput {
         unavailable: None,
         positions: None,
         initial: None,
+        power_on_position: None,
         relative: None,
         width: None,
         height: None,
@@ -323,9 +329,7 @@ fn compile_with(
         if let Some(wire) = sources.get(address) {
             for (channel, interval) in wire.kind.analog_terms() {
                 let tags = channel_tags.entry(channel).or_default();
-                if let Some(offsets) = configuration_offsets(interval) {
-                    tags.extend(offsets);
-                }
+                tags.extend(configuration_offsets(interval));
             }
         }
     }
@@ -533,7 +537,10 @@ pub fn adc_levels_from(
     for interval in &key.others {
         others = others.union(&mask(interval)?);
     }
-    let band = mask(&key.band)?;
+    let mut band = mask(&key.band)?;
+    for interval in &key.also {
+        band = band.union(&mask(interval)?);
+    }
     let pressed = band
         .difference(&others)
         .level(limit, limit)
@@ -764,6 +771,7 @@ mod tests {
         let mut key = fujimod_catalog_wiring::AnalogKey {
             channel: 2,
             band: literal(100, 199),
+            also: Vec::new(),
             others: vec![literal(300, 399)],
             calibration: None,
             analog_levels: 1024,
@@ -781,6 +789,21 @@ mod tests {
     }
 
     #[test]
+    fn a_key_read_from_several_bands_presses_where_only_it_reads() {
+        // A ladder lists combination readings for every key in them.
+        let key = fujimod_catalog_wiring::AnalogKey {
+            channel: 7,
+            band: literal(100, 199),
+            also: vec![literal(300, 399)],
+            others: vec![literal(100, 199)],
+            calibration: None,
+            analog_levels: 1024,
+            shifted: Vec::new(),
+        };
+        assert_eq!(super::adc_levels(&key, None), Ok((349, 1023)));
+    }
+
+    #[test]
     fn a_shifted_ladder_keeps_the_shift_the_channel_reads() {
         let literal = |lower, upper| AdcInterval::Literal {
             lower,
@@ -792,6 +815,7 @@ mod tests {
         let key = fujimod_catalog_wiring::AnalogKey {
             channel: 4,
             band: literal(100, 120),
+            also: Vec::new(),
             // The shifting control's own wide bands enclose the key's bands.
             others: vec![literal(0, 120), literal(500, 620)],
             calibration: None,
@@ -842,6 +866,7 @@ mod tests {
         let key = fujimod_catalog_wiring::AnalogKey {
             channel: 3,
             band: configuration(0x14, 0x16),
+            also: Vec::new(),
             others: vec![configuration(0x10, 0x12), configuration(0x18, 0x1a)],
             calibration: None,
             analog_levels: 4096,
@@ -855,5 +880,146 @@ mod tests {
             ..key
         };
         assert!(super::adc_levels(&outside, Some(calibration)).is_err());
+    }
+
+    #[test]
+    fn gfx100s_focus_stick_conjunction_drives_adc_and_gpio_together() {
+        use fujimod_catalog::ReferenceCatalog;
+        use fujimod_emulator_devices::parts::pins::Pin;
+
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("gfx100s-213")
+            .unwrap();
+        let located = fujimod_catalog_wiring::locate(&selection).unwrap();
+
+        // Populate the eight GFX100S 2.13 focus-stick calibration bands (0x36a4..0x36c2)
+        // plus ADC ch 3 button bands (0x374c..0x3762) so every calibrated control compiles.
+        let mut image = vec![0u8; 0x3800];
+        let mut put = |offset: usize, value: u16| {
+            image[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        };
+        for (upper_off, upper, lower_off, lower) in [
+            (13988, 3041, 13990, 2606), // 8DIR_D
+            (13992, 3719, 13994, 3042), // 8DIR_L
+            (13996, 2605, 13998, 2220), // 8DIR_L_D
+            (14000, 1688, 14002, 1448), // 8DIR_R
+            (14004, 1447, 14006, 1231), // 8DIR_R_D
+            (14008, 2219, 14010, 1930), // 8DIR_U
+            (14012, 1929, 14014, 1689), // 8DIR_L_U
+            (14016, 1230, 14018, 100),  // 8DIR_R_U
+            // ADC ch 3 ladder (K_Q / EXE_M / AE-LOCK)
+            (14156, 3600, 14158, 3200),
+            (14160, 3100, 14162, 2700),
+            (14164, 2600, 14166, 2200),
+            (14168, 2100, 14170, 1700),
+            (14172, 1600, 14174, 1200),
+            (14176, 1100, 14178, 700),
+        ] {
+            put(upper_off, upper);
+            put(lower_off, lower);
+        }
+        let mut gpio_levels = vec![0u32; 16];
+        gpio_levels[0] = 26643;
+        gpio_levels[6] = 6;
+        gpio_levels[7] = 608; // bit 9 (GPIO 7.9) high at rest
+        gpio_levels[9] = 96;
+        gpio_levels[10] = 256;
+        let definition = json!({
+            "devices": {"nodes": [
+                {"name": "gpio", "model": {"kind": "gpio", "options": {"input_levels": gpio_levels}}},
+                {"name": "adc", "model": {"kind": "adc", "options": {
+                    "samples": [2048, 2048, 2048, 4095, 2048, 3200, 4095, 2048, 2048, 4095, 2048, 2048]
+                }}},
+            ]},
+            "execution": {"mappings": [], "ram": [{"base": 0, "size": 0x0400_0000}]},
+        });
+        let calibration: &dyn super::Calibration = &image;
+        let controls =
+            super::compile(&located, &definition, Some(calibration), 54_000_000).unwrap();
+        assert!(
+            !controls
+                .problems
+                .iter()
+                .any(|p| p.control.starts_with("focus_stick")),
+            "focus_stick problems: {:?}",
+            controls.problems
+        );
+        let stick = controls
+            .wiring
+            .circuits
+            .iter()
+            .find(|c| c.controls.iter().any(|id| id == "focus_stick.up"))
+            .expect("focus_stick circuit");
+        assert_eq!(
+            stick.controls,
+            [
+                "focus_stick.down",
+                "focus_stick.left",
+                "focus_stick.press",
+                "focus_stick.right",
+                "focus_stick.up",
+            ]
+        );
+        let signals_for = |pressed: Option<&str>| -> (u16, bool) {
+            let pose: Vec<&str> = stick
+                .controls
+                .iter()
+                .map(|id| {
+                    if pressed == Some(id.as_str()) {
+                        "pressed"
+                    } else {
+                        "released"
+                    }
+                })
+                .collect();
+            let case = stick
+                .cases
+                .iter()
+                .find(|case| case.positions == pose)
+                .unwrap_or_else(|| panic!("missing case for {pose:?}"));
+            let adc = case
+                .signals
+                .iter()
+                .find_map(|s| match s {
+                    Signal::Analog {
+                        channel: 9, value, ..
+                    } => Some(*value),
+                    _ => None,
+                })
+                .expect("ADC ch 9 signal");
+            let gpio = case
+                .signals
+                .iter()
+                .find_map(|s| match s {
+                    Signal::Gpio {
+                        pin: Pin { port: 7, pin: 9 },
+                        high,
+                        ..
+                    } => Some(*high),
+                    _ => None,
+                })
+                .expect("GPIO 7.9 signal");
+            (adc, gpio)
+        };
+
+        // Rest: ADC ch 9 at 4095, GPIO 7.9 high.
+        assert_eq!(signals_for(None), (4095, true));
+        // Each direction drives its calibrated ADC ch 9 band AND pulls GPIO 7.9 low.
+        for (id, low, high) in [
+            ("focus_stick.down", 2606u16, 3041u16),
+            ("focus_stick.left", 3042, 3719),
+            ("focus_stick.right", 1448, 1688),
+            ("focus_stick.up", 1930, 2219),
+        ] {
+            let (adc, gpio) = signals_for(Some(id));
+            assert!(
+                (low..=high).contains(&adc),
+                "{id}: ADC {adc} outside [{low}, {high}]"
+            );
+            assert!(!gpio, "{id}: GPIO 7.9 must be low when pressed");
+        }
+        // Center push (8DIR_PUSH): ADC ch 9 stays at rest (4095, outside all 8 bands) and GPIO 7.9 pulls low.
+        assert_eq!(signals_for(Some("focus_stick.press")), (4095, false));
     }
 }

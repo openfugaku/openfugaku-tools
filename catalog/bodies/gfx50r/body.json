@@ -116,7 +116,8 @@
             "register": 76,
             "value": 2989
           }
-        ]
+        ],
+        "frame_bytes": null
       },
       "flash_aperture": {
         "basis": "Declared discovery input: the update image from its flash offset; bytes past it read erased. No flash capture exists.",

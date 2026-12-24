@@ -1893,11 +1893,11 @@
           "max_copy_bytes": 67108864,
           "max_clear_bytes": 67108864,
           "bytes_per_tick": 16,
-          "copy_bytes_per_tick": 25,
-          "gles_base_ticks": 2544,
-          "gles_draw_ticks": 312,
+          "copy_bytes_per_tick": 61,
+          "gles_base_ticks": 340,
+          "gles_draw_ticks": 23,
           "gles_filled_pixel_microticks": 158400,
-          "gles_blended_pixel_microticks": 114000,
+          "gles_blended_pixel_microticks": 121153,
           "max_command_capture_bytes": 524288,
           "copy_profile": "vg-32bpp-untile-unrotated",
           "clear_profile": "declared-vg-ui-primitives-unmeasured"
@@ -2712,6 +2712,16 @@
     {
       "id": "sd_card",
       "basis": "X-M1 specifications: one SD card slot."
+    }
+  ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "sd"
+    },
+    {
+      "kind": "nand",
+      "resource": "nand"
     }
   ],
   "control_bus_chips": [

@@ -7,22 +7,6 @@
     "board": {
       "block_overrides": [
         {
-          "block_id": "register-fff300a0",
-          "device": {
-            "model": "register_block",
-            "idle_bits": [],
-            "basis": "The software reads and writes a channel mask word. Zero initial state is a declared stand-in; IRQ routing and transfer behavior are not modeled."
-          }
-        },
-        {
-          "block_id": "register-fff310a0",
-          "device": {
-            "model": "register_block",
-            "idle_bits": [],
-            "basis": "The software reads and writes a channel mask word. Zero initial state is a declared stand-in; IRQ routing and transfer behavior are not modeled."
-          }
-        },
-        {
           "block_id": "bank-command-fff49c10",
           "device": {
             "model": "bank_command",
@@ -45,7 +29,493 @@
         }
       ],
       "dram_basis": "Installed DRAM capacity is unknown; this profile makes no body-level capacity claim."
-    }
+    },
+    "reset_inputs": {
+      "adc_input": {
+        "basis": "Twelve simulated GFX100S startup samples from the modeled Program comparison. Physical levels are unknown.",
+        "samples": [
+          2048,
+          2048,
+          2048,
+          4095,
+          2048,
+          3200,
+          4095,
+          2048,
+          2048,
+          4095,
+          2048,
+          2048
+        ]
+      },
+      "gpio_input": {
+        "basis": "Initial simulated GFX100S port levels and pad readback mask. Port 0 bit 4 (stabilizer ready) rests high while unpowered or in reset; port 6 bits 1 (DRIVE) and 2 (DELETE) rest high (released); port 10 bit 4 (Slot 1 card-detect, active low) is low for the declared Slot 1 SD card while bit 8 (Slot 2) stays high (empty). pad_readback[10] keeps both card-detect bits (0x110) so runtime card insertion and removal are reflected in the GPIO data register.",
+        "levels": [
+          26643,
+          0,
+          8192,
+          0,
+          0,
+          0,
+          6,
+          608,
+          0,
+          96,
+          256,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "pad_readback": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          272,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Declared, not measured: an empty 8 GiB SDHC card with high speed in Slot 1 (sd-host-0, 0xfffc4000), formatted as one FAT32 partition from sector 8192 with 32 KiB clusters, matching the X-T4 and X-S10.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294721536
+        }
+      ],
+      "kernel_unit": "kernel",
+      "loader_handoff": {
+        "address": 66668,
+        "basis": "Modeled GFX100S Program loader handoff words and section table.",
+        "fill": 0,
+        "size": 1492,
+        "words": [
+          {
+            "name": "Observed word at +0x000",
+            "offset": 0,
+            "value": 26627
+          },
+          {
+            "name": "Observed word at +0x008",
+            "offset": 8,
+            "value": 8192
+          },
+          {
+            "name": "Observed word at +0x018",
+            "offset": 24,
+            "value": 2
+          },
+          {
+            "name": "Observed word at +0x01c",
+            "offset": 28,
+            "value": 608
+          },
+          {
+            "name": "Observed word at +0x024",
+            "offset": 36,
+            "value": 96
+          },
+          {
+            "name": "Observed word at +0x028",
+            "offset": 40,
+            "value": 272
+          },
+          {
+            "name": "Observed word at +0x040",
+            "offset": 64,
+            "value": 16777216
+          },
+          {
+            "name": "Observed word at +0x044",
+            "offset": 68,
+            "value": 76
+          },
+          {
+            "name": "Observed word at +0x048",
+            "offset": 72,
+            "value": 285212672
+          },
+          {
+            "name": "Observed word at +0x04c",
+            "offset": 76,
+            "value": 77689
+          },
+          {
+            "name": "Observed word at +0x050",
+            "offset": 80,
+            "value": 16777728
+          },
+          {
+            "name": "Observed word at +0x054",
+            "offset": 84,
+            "value": 77816
+          },
+          {
+            "name": "Observed word at +0x058",
+            "offset": 88,
+            "value": 285213184
+          },
+          {
+            "name": "Observed word at +0x05c",
+            "offset": 92,
+            "value": 586473
+          },
+          {
+            "name": "Observed word at +0x060",
+            "offset": 96,
+            "value": 1398031684
+          },
+          {
+            "name": "Observed word at +0x0c0",
+            "offset": 192,
+            "value": 16777984
+          },
+          {
+            "name": "Observed word at +0x0c4",
+            "offset": 196,
+            "value": 74631
+          },
+          {
+            "name": "Observed word at +0x0c8",
+            "offset": 200,
+            "value": 16778240
+          },
+          {
+            "name": "Observed word at +0x0cc",
+            "offset": 204,
+            "value": 550798
+          },
+          {
+            "name": "Observed word at +0x0d0",
+            "offset": 208,
+            "value": 285213696
+          },
+          {
+            "name": "Observed word at +0x0d4",
+            "offset": 212,
+            "value": 551670
+          },
+          {
+            "name": "Observed word at +0x0d8",
+            "offset": 216,
+            "value": 285213440
+          },
+          {
+            "name": "Observed word at +0x0dc",
+            "offset": 220,
+            "value": 551758
+          },
+          {
+            "name": "Observed word at +0x0e0",
+            "offset": 224,
+            "value": 1398031684
+          },
+          {
+            "name": "Observed word at +0x140",
+            "offset": 320,
+            "value": 16
+          },
+          {
+            "name": "Observed word at +0x144",
+            "offset": 324,
+            "value": 1
+          },
+          {
+            "name": "Observed word at +0x14c",
+            "offset": 332,
+            "value": 950665246
+          },
+          {
+            "name": "Observed word at +0x188",
+            "offset": 392,
+            "value": 2048
+          },
+          {
+            "name": "Observed word at +0x18c",
+            "offset": 396,
+            "value": 2048
+          },
+          {
+            "name": "Observed word at +0x190",
+            "offset": 400,
+            "value": 2048
+          },
+          {
+            "name": "Observed word at +0x194",
+            "offset": 404,
+            "value": 4095
+          },
+          {
+            "name": "Observed word at +0x198",
+            "offset": 408,
+            "value": 2048
+          },
+          {
+            "name": "Observed word at +0x19c",
+            "offset": 412,
+            "value": 3200
+          },
+          {
+            "name": "Observed word at +0x1a0",
+            "offset": 416,
+            "value": 4095
+          },
+          {
+            "name": "Observed word at +0x1a4",
+            "offset": 420,
+            "value": 2048
+          },
+          {
+            "name": "Observed word at +0x1a8",
+            "offset": 424,
+            "value": 2048
+          },
+          {
+            "name": "Observed word at +0x1ac",
+            "offset": 428,
+            "value": 4095
+          },
+          {
+            "name": "Observed word at +0x1c4",
+            "offset": 452,
+            "value": 98304
+          },
+          {
+            "name": "Observed word at +0x5c0",
+            "offset": 1472,
+            "value": 1
+          },
+          {
+            "name": "Observed word at +0x5c4",
+            "offset": 1476,
+            "value": 62
+          },
+          {
+            "name": "Observed word at +0x5cc",
+            "offset": 1484,
+            "value": 261
+          },
+          {
+            "name": "Observed word at +0x5d0",
+            "offset": 1488,
+            "value": 32
+          }
+        ],
+        "section_table": true
+      },
+      "processed_frame_input": {
+        "basis": "Modeled black processed frame from the Program comparison.",
+        "frame_period_ticks": 1000000,
+        "luma": 16
+      },
+      "sensor_input": {
+        "basis": "Modeled sensor timing, single-read descriptor, and flat-gray statistics scene from the Program comparison.",
+        "frame_active_ticks": 450000,
+        "frame_period_ticks": 900000,
+        "single_read_descriptor": true,
+        "statistics_scene": {
+          "black_level": 1024,
+          "luma": 2048,
+          "name": "flat gray",
+          "samples_per_cell": 1024,
+          "signal_shift": 2
+        }
+      },
+      "serial_flash": {
+        "basis": "Modeled SPI NOR flash using the registered firmware image and observed erase/program geometry.",
+        "contents": "registered-update",
+        "geometry": {
+          "basis": "Erase/program geometry and virtual timing from the GFX100S Program comparison.",
+          "erase_bytes": 131072,
+          "erase_ticks": 4096,
+          "page_bytes": 256,
+          "page_ticks": 512
+        },
+        "jedec_id": 32
+      },
+      "xp4_dotlcd": {
+        "basis": "Modeled top-plate sub-monitor dot-LCD DMA timing and transfer size.",
+        "transfer_bytes": 19488,
+        "delay_ticks": 64
+      },
+      "gpio_interrupts": {
+        "basis": "Stabilizer ready pad 0.4 drives active-low GIC 171 and active-high GIC 155; shutter button scanner rows 4 (S1, GPIO 0.0) and 5 (S2, GPIO 0.1) are kind-4 active-low interrupt contacts on GIC 167 and GIC 168, matching the X-T4 and X-S10.",
+        "routes": [
+          {
+            "port": 0,
+            "pin": 4,
+            "line": 171,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 4,
+            "line": 155,
+            "active_high": true
+          },
+          {
+            "port": 0,
+            "pin": 0,
+            "line": 167,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 1,
+            "line": 168,
+            "active_high": false
+          }
+        ]
+      },
+      "spi_inputs": {
+        "1": {
+          "basis": "Modeled GFX100S power and RTC checksum-serial controller on SPI1.",
+          "level": "low",
+          "power_checksum_registers": {
+            "basis": "Startup register values, retained words, charged battery capacity stand-ins (registers 47..49 = 2200, matching X-T4/X-S10), and RTC commit group from the GFX100S Program comparison.",
+            "chip_select": {
+              "active_high": true,
+              "pin": 5,
+              "port": 12
+            },
+            "disable_writes": [],
+            "inputs": {
+              "0": 32768,
+              "14": 1,
+              "16": 16,
+              "2": 0,
+              "3": 700,
+              "31": 0,
+              "32": 0,
+              "33": 30,
+              "34": 14506,
+              "37": 0,
+              "38": 0,
+              "47": 2200,
+              "48": 2200,
+              "49": 2200,
+              "50": 2982
+            },
+            "retained_registers": [
+              17,
+              18,
+              2,
+              31,
+              32,
+              33,
+              34
+            ],
+            "rtc": {
+              "commit_value": 514,
+              "control": 39,
+              "initial_control": 0,
+              "initial_seconds": 0,
+              "read_high": 36,
+              "read_low": 35,
+              "retained_valid_mask": 1,
+              "stage_high": 30,
+              "stage_low": 29,
+              "strobe": {
+                "clear_from_ticks": 110000,
+                "mask": 512,
+                "set_through_ticks": 1000
+              },
+              "ticks_per_second": 1000000,
+              "valid_mask": 2,
+              "retained_commit_group": [
+                31,
+                32,
+                33,
+                34
+              ],
+              "stage_readback": true,
+              "idempotent_retained_commit": true
+            }
+          }
+        },
+        "2": {
+          "basis": "In-body stabilizer controller on SPI2.",
+          "level": "low",
+          "stabilizer_link": {
+            "basis": "GFX100S 2.13 BIS stabilizer on SPI2: startup routine 0x01237888 powers GPIO 3.4 and 3.5, releases reset on GPIO 12.2, selects chip select GPIO 12.1 active low, and waits on ready pad GPIO 0.4. Status command 0x29 (41) replies 0x0200 (512, initialized flag bit 9). Boot delay 40000 ticks at 54 MHz is declared, not measured on hardware.",
+            "boot_ticks": 40000,
+            "power": [
+              {
+                "pin": 4,
+                "port": 3
+              },
+              {
+                "pin": 5,
+                "port": 3
+              }
+            ],
+            "ready": {
+              "pin": 4,
+              "port": 0
+            },
+            "replies": {
+              "41": 512
+            },
+            "reset": {
+              "pin": 2,
+              "port": 12
+            },
+            "select": {
+              "active_high": false,
+              "pin": 1,
+              "port": 12
+            }
+          }
+        },
+        "3": {
+          "basis": "Unmodeled SPI3 external peer.",
+          "unknown_peer": true
+        },
+        "4": {
+          "basis": "Idle modeled SPI4 MISO input.",
+          "level": "low"
+        },
+        "5": {
+          "basis": "Idle modeled SPI5 MISO input.",
+          "level": "low"
+        }
+      },
+      "temperature_input": {
+        "basis": "Nominal simulated ambient temperature for GFX100S startup.",
+        "millicelsius": 25000
+      }
+    },
+    "card_slots": [
+      {
+        "controller_id": "sd-host-0",
+        "detect_connection_id": "sd-card-detect"
+      },
+      {
+        "controller_id": "sd-host-1",
+        "detect_connection_id": "sd-card-2-detect"
+      }
+    ]
   },
   "storage_slots": [
     {
@@ -58,5 +528,204 @@
       "label": "2",
       "basis": "GFX100S specifications: two SD card slots (UHS-II)."
     }
+  ],
+  "connections": [
+    {
+      "id": "controls-gpio-9-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 9,
+          "pin": 5,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-9-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 9,
+          "pin": 6,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-6-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 6,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-6-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 6,
+          "pin": 2,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-7-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 7,
+          "pin": 9,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "controls-adc-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 9
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "sd-card-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 4,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    },
+    {
+      "id": "sd-card-2-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 8,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100s-213"
+        ]
+      }
+    }
+  ],
+  "parts": [
+    "gfx100s-modeled-sensor"
   ]
 }

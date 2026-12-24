@@ -74,6 +74,20 @@ pub struct StagedConfig {
     /// Allow a repeated retained commit when no retained words were rewritten.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub idempotent_retained_commit: bool,
+    /// A clock the backup cell kept running while the camera was off, for a
+    /// board the host builds as the one an earlier run powered off (a wake on
+    /// the alarm). Absent, the clock starts unset as at first insertion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<KeptClock>,
+}
+
+/// The running clock a powered-off camera keeps: its seconds at tick 0 of the
+/// new board and the retained control value (valid and retained-valid set).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeptClock {
+    pub seconds: u32,
+    pub control: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +118,10 @@ impl StagedConfig {
             || self.strobe.set_through_ticks >= self.strobe.clear_from_ticks
             || self.initial_control != 0
             || self.initial_seconds != 0
+            || self
+                .kept
+                .as_ref()
+                .is_some_and(|kept| kept.control != self.valid_mask | self.retained_valid_mask)
         {
             return Err("Unsupported staged RTC register law or initial state".into());
         }
@@ -131,17 +149,45 @@ pub struct StagedClock {
     committed: bool,
     control_written: u16,
 }
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BackedClock {
+    counter: Counter,
+    control: u16,
+}
+
 impl StagedClock {
+    pub(crate) fn backed(&self) -> BackedClock {
+        BackedClock {
+            counter: self.counter.clone(),
+            control: self.control_written,
+        }
+    }
+
+    pub(crate) fn restore_backed(&mut self, backed: BackedClock) -> Result<(), String> {
+        let mut clock = Self::new(self.config.clone())?;
+        clock.committed = backed.counter.running;
+        clock.counter = backed.counter;
+        clock.control_written = backed.control;
+        clock.validate_restore(self)?;
+        *self = clock;
+        Ok(())
+    }
+
     pub fn new(config: StagedConfig) -> Result<Self, String> {
         config.validate()?;
-        let control_written = config.initial_control;
+        let (seconds, running, control_written) = match &config.kept {
+            Some(kept) => (kept.seconds, true, kept.control),
+            None => (config.initial_seconds, false, config.initial_control),
+        };
         let initial_word = u32::from(config.initial_staged_word.unwrap_or_default());
         Ok(Self {
-            counter: Counter::new(config.initial_seconds, false, config.ticks_per_second)?,
+            counter: Counter::new(seconds, running, config.ticks_per_second)?,
             config,
             staged: initial_word | (initial_word << 16),
             halves: 0,
-            committed: false,
+            committed: running,
             control_written,
         })
     }
@@ -267,6 +313,7 @@ mod tests {
             retained_commit_group: None,
             stage_readback: false,
             idempotent_retained_commit: false,
+            kept: None,
         }
     }
     #[test]
@@ -379,5 +426,21 @@ mod tests {
         let mut invalid = config();
         invalid.strobe.clear_from_ticks = invalid.strobe.set_through_ticks;
         assert!(invalid.validate().is_err());
+    }
+
+    #[test]
+    fn a_kept_clock_runs_from_its_seconds_and_accepts_the_retained_commit_again() {
+        let mut kept = config();
+        kept.kept = Some(KeptClock {
+            seconds: 1000,
+            control: 3,
+        });
+        let mut clock = StagedClock::new(kept.clone()).unwrap();
+        assert_eq!(clock.read(100, 0).unwrap(), 3);
+        assert_eq!(clock.read(101, 25).unwrap(), 1002);
+        assert!(clock.retained_committed());
+        clock.commit_retained(3, 5).unwrap();
+        kept.kept.as_mut().unwrap().control = 2;
+        assert!(kept.validate().is_err());
     }
 }

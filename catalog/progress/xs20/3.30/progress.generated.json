@@ -38,22 +38,22 @@
         {
           "id": "bulk-source",
           "title": "Bulk read source located",
-          "result": "pass"
+          "result": "stale"
         },
         {
           "id": "flash-reader",
           "title": "Flash reader located",
-          "result": "pass"
+          "result": "stale"
         },
         {
           "id": "state-regions",
           "title": "State-dump regions located",
-          "result": "pass"
+          "result": "stale"
         },
         {
           "id": "restart-facts",
           "title": "USB restart request located",
-          "result": "pass"
+          "result": "stale"
         },
         {
           "id": "card-files",
@@ -63,7 +63,7 @@
         {
           "id": "controls",
           "title": "Physical controls mapped to firmware inputs",
-          "result": "pass"
+          "result": "stale"
         },
         {
           "id": "settings-layout",
@@ -124,39 +124,43 @@
           "stage": "service-facts",
           "result": "pass",
           "passed": 1,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "bulk-source",
           "label": "Bulk read source located",
           "stage": "bulk-source",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "flash-reader",
           "label": "Flash reader located",
           "stage": "flash-reader",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "state-regions",
           "label": "State-dump regions located",
           "stage": "state-regions",
-          "result": "pass",
-          "passed": 1,
-          "total": 1
+          "result": "stale",
+          "passed": 0,
+          "total": 0
         },
         {
           "id": "restart-facts",
           "label": "USB restart request located",
           "stage": "restart-facts",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "card-files",
@@ -170,7 +174,7 @@
           "id": "controls",
           "label": "Physical controls mapped to firmware inputs",
           "stage": "controls",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -302,8 +306,9 @@
           "label": "Record movie",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/control-input",
@@ -318,9 +323,11 @@
           "id": "stock/control-layout",
           "label": "Control layout",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
+          "result": "partial",
+          "passed": 18,
+          "total": 24,
+          "detail": "18 of 24",
+          "milestone": true
         },
         {
           "id": "menu",
@@ -336,16 +343,19 @@
           "label": "Focus",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/lens",
           "label": "Lens",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 2,
+          "total": 3,
+          "milestone": true,
+          "detail": "2 of 3"
         },
         {
           "id": "stock/film-simulations",
@@ -353,7 +363,8 @@
           "stage": "stock",
           "result": "stale",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/playback-picture",
@@ -369,24 +380,27 @@
           "label": "Playback movie",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/develop-raw",
           "label": "Develop RAW",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/ibis",
           "label": "IBIS",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/sd",
@@ -499,7 +513,8 @@
           "stage": "camera-identity",
           "result": "pass",
           "passed": 1,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "camera-read-gate",
@@ -606,7 +621,8 @@
           "stage": "camera-mods",
           "result": "not-run",
           "passed": 0,
-          "total": 0
+          "total": 0,
+          "milestone": true
         }
       ]
     },
@@ -896,6 +912,14 @@
           "total": 1
         },
         {
+          "id": "walkthroughs/tone-effects",
+          "label": "tone-effects",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
           "id": "walkthroughs/film-borders",
           "label": "film-borders",
           "stage": "walkthroughs",
@@ -1050,6 +1074,14 @@
         {
           "id": "walkthroughs/snap-focus",
           "label": "snap-focus",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
+          "id": "walkthroughs/lens-compatibility",
+          "label": "lens-compatibility",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1505,6 +1537,15 @@
           "milestone": true
         },
         {
+          "id": "mod-build/tone-effects",
+          "label": "tone-effects links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
           "id": "mod-build/film-borders",
           "label": "film-borders links",
           "stage": "mod-build",
@@ -1678,6 +1719,15 @@
         {
           "id": "mod-build/snap-focus",
           "label": "snap-focus links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
+          "id": "mod-build/lens-compatibility",
+          "label": "lens-compatibility links",
           "stage": "mod-build",
           "result": "not-run",
           "passed": 0,
@@ -2115,7 +2165,9 @@
       "total": 2
     },
     "control-layout": {
-      "result": "not-run"
+      "result": "partial",
+      "passed": 18,
+      "total": 24
     }
   },
   "mods": {
@@ -2140,6 +2192,7 @@
     "color-space": "not-run",
     "halation": "not-run",
     "light-leaks": "not-run",
+    "tone-effects": "not-run",
     "film-borders": "not-run",
     "clarity": "not-run",
     "smooth-skin": "not-run",
@@ -2161,6 +2214,7 @@
     "recipe-qr-export": "not-run",
     "recipe-qr-import": "not-run",
     "snap-focus": "not-run",
+    "lens-compatibility": "not-run",
     "recipe-exif": "not-run",
     "hide-films": "not-run",
     "disposable": "not-run",

@@ -22,6 +22,7 @@ use fujimod_emulator::board::{
 };
 use fujimod_emulator_cpu::{Register, arm64};
 use fujimod_emulator_devices::{
+    BusView,
     gic::SecurityStates,
     graph::{DeviceGraph, DeviceWindow},
     parts::gpio::Feedback,
@@ -59,10 +60,18 @@ fn insert_start_register(
             }
             Register::X(index)
         }
-        _ => Register::Arm64System(arm64::system_register(name)?),
+        _ => arm64::register(name)?,
     };
     registers.push((register, value));
     Ok(())
+}
+
+fn gic_encoding(name: &str) -> Result<Option<u16>, String> {
+    let Register::Arm64System(system) = arm64::register(name)? else {
+        return Ok(None);
+    };
+    let encoding = system.encoding()?;
+    Ok(is_gic_system_register(encoding).then_some(encoding))
 }
 
 fn is_gic_system_register(register: u16) -> bool {
@@ -128,8 +137,7 @@ pub fn startup_from_profile(
                 .as_object()
                 .ok_or("firmware sysreg record is not an object")?
             {
-                let register = arm64::system_register(name)?.encoding()?;
-                if !is_gic_system_register(register) {
+                if gic_encoding(name)?.is_none() {
                     insert_start_register(
                         &mut registers,
                         name,
@@ -197,8 +205,7 @@ pub fn startup_from_profile(
                         .as_object()
                         .ok_or("firmware sysreg record is not an object")?
                     {
-                        let register = arm64::system_register(name)?.encoding()?;
-                        if is_gic_system_register(register) {
+                        if let Some(register) = gic_encoding(name)? {
                             gic.system(
                                 core,
                                 register,
@@ -520,6 +527,58 @@ impl RunMemory {
     pub fn in_ram(&self, base: u64, size: u64) -> bool {
         Self::within(&self.ram, base, size)
     }
+}
+
+/// Give the imaging blocks RAM of their own at `base..base + size`, where the other bus masters
+/// and the processors keep what the board has there. The RAM lies above all other memory, no
+/// processor maps it, and the returned view leads to it.
+///
+/// What the hardware has at such addresses is not proven; only a read on a camera could show it.
+/// This models what a firmware's own buffer records require of the imaging blocks, nothing more.
+pub fn add_imaging_ram(
+    graph: &mut factory::Graph,
+    memory: &RunMemory,
+    base: u64,
+    size: u64,
+) -> Result<BusView, String> {
+    const ALIGNMENT: u64 = 0x1000_0000;
+    let end = base
+        .checked_add(size)
+        .filter(|_| size != 0 && base.is_multiple_of(0x1000) && size.is_multiple_of(0x1000))
+        .ok_or_else(|| format!("invalid imaging RAM {base:#x}+{size:#x}"))?;
+    // DRAM is one memory for every bus master.
+    if memory
+        .dram()
+        .iter()
+        .any(|&(start, stop)| start < end && base < stop)
+    {
+        return Err(format!("imaging RAM {base:#x}..{end:#x} overlaps DRAM"));
+    }
+    let backing = graph
+        .ram
+        .iter()
+        .map(|ram| ram.base.saturating_add(ram.size as u64))
+        .chain(
+            graph
+                .dma_mappings
+                .iter()
+                .map(|map| map.address.saturating_add(map.size as u64)),
+        )
+        .fold(end, u64::max)
+        .checked_next_multiple_of(ALIGNMENT)
+        .ok_or("no bus address is left for imaging RAM")?;
+    let view = BusView::new(base, size, backing)?;
+    let size = usize::try_from(size).map_err(|_| "imaging RAM exceeds host address space")?;
+    graph.ram.push(factory::Ram {
+        base: backing,
+        size,
+    });
+    graph
+        .dma_mappings
+        .push(fujimod_emulator::board::memory::BusMapping::ram(
+            backing, size,
+        ));
+    Ok(view)
 }
 
 /// The run's XP5 device windows, given the RAM the run declares.
@@ -1642,8 +1701,9 @@ fn block_window(
                     ]),
                 );
             }
-            // A pin's interrupt is wired when the body connects something to that pin; the
-            // companion core (core4) takes its pins on its own controller.
+            // A pin's interrupt is wired when the body connects something to that pin; the line
+            // is asserted at the block's declared pad level, otherwise at the signal's active
+            // level. The companion core (core4) takes its pins on its own controller.
             let mut irqs = [
                 ("input_irqs", Vec::new()),
                 ("companion_input_irqs", Vec::new()),
@@ -1683,7 +1743,10 @@ fn block_window(
                     ("port", integer(u64::from(port))),
                     ("pin", integer(u64::from(pin))),
                     ("line", integer(u64::from(interrupt.line))),
-                    ("active_high", toml::Value::Boolean(active)),
+                    (
+                        "active_high",
+                        toml::Value::Boolean(interrupt.asserted_level.unwrap_or(active)),
+                    ),
                 ]));
             }
             for (key, rows) in irqs {
@@ -2075,10 +2138,24 @@ fn block_window(
             "input-capture"
         }
         BlockDevice::Pl011 { .. } => {
-            options.insert("irq".into(), integer(u64::from(irq("irq").unwrap_or(0))));
-            let mut rl78 = toml::Table::new();
-            rl78.insert("flash_bytes".into(), integer(49152));
-            options.insert("rl78".into(), toml::Value::Table(rl78));
+            if block.interrupts.len() == 1
+                && let Some(line) = irq("irq")
+            {
+                options.insert("irq".into(), integer(u64::from(line)));
+            } else if !block.interrupts.is_empty() {
+                let lines = block
+                    .interrupts
+                    .iter()
+                    .map(|row| (row.output.clone(), integer(u64::from(row.line))))
+                    .collect();
+                options.insert("split_irqs".into(), toml::Value::Table(lines));
+            }
+            // Only port 0 is wired to the RL78 programming target.
+            if block.id == "uart" {
+                let mut rl78 = toml::Table::new();
+                rl78.insert("flash_bytes".into(), integer(49152));
+                options.insert("rl78".into(), toml::Value::Table(rl78));
+            }
             "pl011"
         }
         BlockDevice::Pl022 { source_hz, .. } if panel_select(selection, block)?.is_some() => {
@@ -2362,14 +2439,20 @@ fn block_window(
                                 standby_gate,
                                 fast_readout,
                                 generator_timing,
+                                still_optical_black,
                                 ..
                             },
-                    } => Some((read_gate, standby_gate, fast_readout, generator_timing)),
+                    } => Some((
+                        read_gate,
+                        standby_gate,
+                        fast_readout,
+                        generator_timing,
+                        still_optical_black,
+                    )),
                     _ => None,
                 })
                 .collect();
-            let [(read_gate, standby_gate, fast_readout, generator_timing)] = sensors.as_slice()
-            else {
+            let [sensor_facts] = sensors.as_slice() else {
                 return Err(format!(
                     "block {}: body {} installs {} image-sensor parts; the sensor command \
                      interface needs exactly one",
@@ -2378,6 +2461,17 @@ fn block_window(
                     sensors.len()
                 ));
             };
+            let (read_gate, standby_gate, fast_readout, generator_timing, still_optical_black) =
+                sensor_facts;
+            if let Some([samples, lines]) = still_optical_black {
+                options.insert(
+                    "still_optical_black".into(),
+                    toml::Value::Array(vec![
+                        integer(u64::from(*samples)),
+                        integer(u64::from(*lines)),
+                    ]),
+                );
+            }
             for (key, gate) in [("read_gate", read_gate), ("standby_gate", standby_gate)] {
                 if let Some(gate) = gate {
                     let mut row = toml::Table::new();
@@ -2704,11 +2798,12 @@ pub fn assemble_devices(
     resources: xp5_board::Resources,
     mode: Mode,
 ) -> Result<DeviceAssembly, String> {
-    assemble_devices_with_domains(windows, dials, resources, mode, true)
+    assemble_devices_with_domains(windows, None, dials, resources, mode, true)
 }
 
 fn assemble_devices_with_domains(
     windows: Vec<DeviceWindow>,
+    imaging_view: Option<BusView>,
     dials: Dials,
     mut resources: xp5_board::Resources,
     mode: Mode,
@@ -2729,6 +2824,9 @@ fn assemble_devices_with_domains(
     xp5_board::register_all(&mut graph, &windows, &mut resources, &mut unknown)?;
     if domains {
         assign_window_domains(&mut graph, &windows)?;
+    }
+    if let Some(view) = imaging_view {
+        xp5_board::imaging::assign_bus_view(&mut graph, &windows, view)?;
     }
     xp5_board::sd::require_hosts(&resources.sd)?;
     if !resources.displays.is_empty() {
@@ -2876,6 +2974,8 @@ pub struct OpenOptions {
     pub mode: Mode,
     pub processors: factory::Graph,
     pub windows: Vec<DeviceWindow>,
+    /// The imaging blocks' own view of the bus ([`add_imaging_ram`]).
+    pub imaging_view: Option<BusView>,
     /// The encoders of the body's quadrature command dials.
     pub dials: Dials,
     pub resources: xp5_board::Resources,
@@ -2943,16 +3043,28 @@ pub fn companion_backend(configured: Option<RunCpuBackend>) -> RunCpuBackend {
 /// (`factory::dynarmic_a64_available`), or as
 /// `FUJIMOD_XP5_DYNARMIC_A64` (1 or 0) says. Dynarmic A64 runs guest EL0 and
 /// EL1 only, as the Hypervisor engine does.
-pub fn dynarmic_a64_selected(engine: RunEngine) -> bool {
-    match std::env::var("FUJIMOD_XP5_DYNARMIC_A64").as_deref() {
-        Ok("1") => true,
-        Ok("0") => false,
-        _ => {
-            cfg!(target_os = "linux")
-                && engine != RunEngine::Hypervisor
-                && factory::dynarmic_a64_available()
-        }
-    }
+///
+/// A board with clock gates (`clock_gated`) keeps its devices to itself in a
+/// window (`Bus::try_lend_worker_devices`), so a device interrupt reaches the
+/// M4 only when the window ends. Its firmware can queue a second SPI message
+/// in that time, so the default leaves such a board in order on Unicorn.
+pub fn dynarmic_a64_selected(engine: RunEngine, clock_gated: bool) -> bool {
+    let asked = match std::env::var("FUJIMOD_XP5_DYNARMIC_A64").as_deref() {
+        Ok("1") => Some(true),
+        Ok("0") => Some(false),
+        _ => None,
+    };
+    dynarmic_a64_choice(asked, engine, clock_gated)
+}
+
+/// `dynarmic_a64_selected` for an explicit choice (`asked`), or the default.
+fn dynarmic_a64_choice(asked: Option<bool>, engine: RunEngine, clock_gated: bool) -> bool {
+    asked.unwrap_or_else(|| {
+        cfg!(target_os = "linux")
+            && engine != RunEngine::Hypervisor
+            && !clock_gated
+            && factory::dynarmic_a64_available()
+    })
 }
 
 /// Whether an XP5 board runs in fixed scheduler windows: in strict interactive
@@ -2986,9 +3098,11 @@ pub fn a53_el1_only(
     mode: Mode,
     policy: fujimod_emulator_cpu::ExecutionPolicy,
     supported: bool,
+    clock_gated: bool,
 ) -> bool {
     engine == RunEngine::Hypervisor
-        || (dynarmic_a64_selected(engine) && fixed_windows(false, true, mode, policy, supported))
+        || (dynarmic_a64_selected(engine, clock_gated)
+            && fixed_windows(false, true, mode, policy, supported))
 }
 
 /// Open a caller-described XP5 board using FujiMod's standard bus, CPU factory
@@ -3002,7 +3116,11 @@ pub fn open(
     let hvf = options.engine == RunEngine::Hypervisor;
     // A handover source keeps its A53 cores off Dynarmic A64; its M4 still
     // follows `companion_backend`.
-    let a64 = options.windows_as.is_none() && dynarmic_a64_selected(options.engine);
+    let clock_gated = options
+        .windows
+        .iter()
+        .any(|window| window.options.contains_key("clock_block"));
+    let a64 = options.windows_as.is_none() && dynarmic_a64_selected(options.engine, clock_gated);
     let supported = options.processors.supports_parallel_windows();
     let windows_for =
         |hvf: bool, a64: bool| fixed_windows(hvf, a64, options.mode, policy, supported);
@@ -3014,7 +3132,7 @@ pub fn open(
     let device_domains = !options.windows_as.map_or(parallel_windows, |engine| {
         windows_for(
             engine == RunEngine::Hypervisor,
-            dynarmic_a64_selected(engine),
+            dynarmic_a64_selected(engine, clock_gated),
         )
     });
     if parallel_windows {
@@ -3048,8 +3166,14 @@ pub fn open(
     }
     validate_images(&options.processors, &options.images)?;
     options.processors.validate()?;
+    let supply = options
+        .resources
+        .power_resource
+        .clone()
+        .zip(options.resources.power.as_ref().map(|rail| rail.supply()));
     let assembly = assemble_devices_with_domains(
         options.windows,
+        options.imaging_view,
         options.dials,
         options.resources,
         options.mode,
@@ -3102,7 +3226,7 @@ pub fn open(
     if let Some(scene) = options.scene.as_ref() {
         board.set_scene(scene)?;
     }
-    let session = fujimod_emulator_session::Session {
+    let mut session = fujimod_emulator_session::Session {
         definition: options.definition,
         board,
         controls: None,
@@ -3115,7 +3239,164 @@ pub fn open(
         window_action: None,
         recording_frames: Default::default(),
     };
+    if let Some((name, supply)) = supply {
+        session.resources.register_power_supply(name, supply)?;
+    }
     Ok((session, inputs))
+}
+
+#[cfg(test)]
+mod imaging_ram_tests {
+    use super::{RunMemory, RunRam, add_imaging_ram};
+    use fujimod_catalog_configuration::RunEngine;
+    use fujimod_emulator::board::bus::{Bus, Mode};
+    use fujimod_emulator::board::{factory, memory::BusMapping};
+    use fujimod_emulator_cpu::timeline::Ratio;
+    use fujimod_emulator_devices::{Cx, Device, graph::DeviceGraph};
+
+    const DRAM: u64 = 0x10000;
+    const FLASH: u64 = 0xf777_c000;
+    const COMPANION_SRAM: u64 = 0xfa20_0000;
+    const SECOND_BUFFER: u64 = 0xfbbb_e000;
+
+    struct Master;
+    impl Device for Master {
+        fn name(&self) -> &'static str {
+            "test-bus-master"
+        }
+        fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+            0
+        }
+        fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {}
+    }
+
+    fn memory() -> RunMemory {
+        RunMemory::new([RunRam {
+            base: DRAM,
+            size: 0x4000,
+            dram: true,
+        }])
+        .unwrap()
+    }
+
+    /// DRAM, a page of the read-only flash copy and a page of the companion SRAM.
+    fn processors() -> factory::Graph {
+        let bases = [DRAM, FLASH, COMPANION_SRAM];
+        factory::Graph {
+            processors: vec![factory::Processor {
+                cpu_backend: Default::default(),
+                model: fujimod_emulator_cpu::Model::ArmV8A,
+                registers: vec![],
+                released: true,
+                parked_until_sgi: false,
+                mprofile: None,
+                rprofile: None,
+            }],
+            ram: bases
+                .iter()
+                .map(|&base| factory::Ram { base, size: 0x4000 })
+                .collect(),
+            dma_mappings: bases
+                .iter()
+                .map(|&base| BusMapping {
+                    permissions: if base == FLASH { 1 } else { 3 },
+                    ..BusMapping::ram(base, 0x4000)
+                })
+                .collect(),
+            decoders: vec![],
+            mappings: bases
+                .iter()
+                .map(|&base| factory::MemoryMap {
+                    core: 0,
+                    address: base,
+                    physical: base,
+                    size: 0x4000,
+                    permissions: 5,
+                })
+                .collect(),
+            peripherals: vec![],
+            instructions_per_tick: Ratio::new(1, 1).unwrap(),
+        }
+    }
+
+    #[test]
+    fn only_a_master_with_the_view_reaches_the_imaging_ram() {
+        let mut processors = processors();
+        let view = add_imaging_ram(&mut processors, &memory(), 0xf000_0000, 0x1000_0000).unwrap();
+        processors.validate().unwrap();
+        let mut graph = DeviceGraph::new();
+        let imaging = graph.attach(Box::new(Master));
+        let other = graph.attach(Box::new(Master));
+        graph.assign_bus_view(imaging, view).unwrap();
+        let mut board = processors
+            .build(
+                factory::Options::new(RunEngine::Unicorn)
+                    .with_translation_cache_size_bytes(1 << 20),
+                Bus::from_graph_one_bus(Mode::Strict, graph).unwrap(),
+                None,
+            )
+            .unwrap();
+        for base in [FLASH, COMPANION_SRAM] {
+            board.write_physical(base, &[0x11; 4]).unwrap();
+        }
+        let buffers = [FLASH, COMPANION_SRAM, SECOND_BUFFER];
+        board
+            .device_input::<Master, _>(imaging, |_, cx| {
+                for (value, &address) in (1u8..).zip(&buffers) {
+                    cx.ram_write(address, &[value; 4])?;
+                    assert_eq!(cx.ram_bytes(address, 4)?, [value; 4]);
+                }
+                cx.ram_write(DRAM, &[9; 4])
+            })
+            .unwrap();
+        board
+            .device_input::<Master, _>(other, |_, cx| {
+                // Flash copy and companion SRAM are untouched, flash stays read-only and
+                // nothing lies at the second buffer.
+                assert_eq!(cx.ram_bytes(FLASH, 4)?, [0x11; 4]);
+                assert_eq!(cx.ram_bytes(COMPANION_SRAM, 4)?, [0x11; 4]);
+                assert!(cx.ram_write(FLASH, &[0; 4]).is_err());
+                assert!(cx.ram_bytes(SECOND_BUFFER, 4).is_err());
+                // DRAM is the same memory for both.
+                assert_eq!(cx.ram_bytes(DRAM, 4)?, [9; 4]);
+                cx.ram_write(COMPANION_SRAM, &[0x22; 4])
+            })
+            .unwrap();
+        let mut seen = [0; 4];
+        for (address, expected) in [(FLASH, 0x11), (COMPANION_SRAM, 0x22)] {
+            board.read_memory(0, address, &mut seen).unwrap();
+            assert_eq!(seen, [expected; 4]);
+        }
+        board
+            .device_input::<Master, _>(imaging, |_, cx| {
+                assert_eq!(cx.ram_bytes(COMPANION_SRAM, 4)?, [2; 4]);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn imaging_ram_lies_above_all_other_memory_and_never_over_dram() {
+        let mut graph = processors();
+        graph.ram.push(factory::Ram {
+            base: 0x1_0000_0000,
+            size: 0x5000,
+        });
+        let view = add_imaging_ram(&mut graph, &memory(), 0xf000_0000, 0x1000_0000).unwrap();
+        assert_eq!(view.translate(FLASH, 4), Ok(0x1_1777_c000));
+        let ram = graph.ram.last().unwrap();
+        assert_eq!((ram.base, ram.size), (0x1_1000_0000, 0x1000_0000));
+        assert!(graph.mappings.iter().all(|map| map.physical < ram.base));
+        for (base, size) in [
+            (0, 0x20000),
+            (0xf000_0000, 0),
+            (0xf000_0800, 0x1000),
+            (0xf000_0000, 0x800),
+            (u64::MAX - 0xfff, 0x1000),
+        ] {
+            assert!(add_imaging_ram(&mut processors(), &memory(), base, size).is_err());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3150,6 +3431,10 @@ mod domain_selection_tests {
                 channel: Default::default(),
             }),
             storage: None,
+            serial_hold: None,
+            film_lut: Default::default(),
+            alarm_controller: None,
+            power_resource: None,
             displays: Default::default(),
             pwm: Default::default(),
             power: None,
@@ -3175,7 +3460,8 @@ mod domain_selection_tests {
                 RunEngine::Hypervisor,
                 Mode::Strict,
                 Exact,
-                supported
+                supported,
+                false
             ));
         }
         // Unicorn leaves the A53 cores to Dynarmic A64 only in strict
@@ -3184,24 +3470,87 @@ mod domain_selection_tests {
             RunEngine::Unicorn,
             Mode::Strict,
             Exact,
-            true
+            true,
+            false
         ));
         assert!(!super::a53_el1_only(
             RunEngine::Unicorn,
             Mode::Discovery,
             Interactive,
-            true
+            true,
+            false
         ));
         assert!(!super::a53_el1_only(
             RunEngine::Unicorn,
             Mode::Strict,
             Interactive,
+            false,
             false
         ));
-        assert_eq!(
-            super::a53_el1_only(RunEngine::Unicorn, Mode::Strict, Interactive, true),
-            super::dynarmic_a64_selected(RunEngine::Unicorn)
-        );
+        for clock_gated in [false, true] {
+            assert_eq!(
+                super::a53_el1_only(
+                    RunEngine::Unicorn,
+                    Mode::Strict,
+                    Interactive,
+                    true,
+                    clock_gated
+                ),
+                super::dynarmic_a64_selected(RunEngine::Unicorn, clock_gated)
+            );
+        }
+        // Clock gates keep a board in order unless A64 is asked for.
+        let choice = super::dynarmic_a64_choice;
+        assert!(!choice(None, RunEngine::Unicorn, true));
+        for clock_gated in [false, true] {
+            assert!(choice(Some(true), RunEngine::Unicorn, clock_gated));
+            assert!(!choice(Some(false), RunEngine::Unicorn, clock_gated));
+        }
+    }
+
+    #[test]
+    fn the_lens_detect_interrupt_is_asserted_while_no_lens_is_fitted() {
+        // The body declares the contact active low (a fitted lens pulls it down); the block
+        // asserts INTID 111 at the high level, so the removal handler sees an empty mount.
+        let resolved = ResolvedConfiguration::bundled("xm5-130").unwrap();
+        let windows = device_windows(&resolved, &super::catalog_dram(&resolved)).unwrap();
+        let gpio = windows
+            .iter()
+            .find(|window| window.kind == "gpio" && window.base == 0xff90_7000)
+            .unwrap();
+        let irqs = gpio.options["input_irqs"].as_array().unwrap();
+        let route = |port: i64, pin: i64| {
+            irqs.iter()
+                .find(|irq| {
+                    irq["port"].as_integer() == Some(port) && irq["pin"].as_integer() == Some(pin)
+                })
+                .unwrap()
+        };
+        let detect = route(0, 11);
+        assert_eq!(detect["line"].as_integer(), Some(111));
+        assert_eq!(detect["active_high"].as_bool(), Some(true));
+        assert_eq!(route(0, 0)["line"].as_integer(), Some(116));
+    }
+
+    #[test]
+    fn xh2s_shutter_routes_both_active_low_interrupts() {
+        let resolved = ResolvedConfiguration::bundled("xh2s-730").unwrap();
+        let windows = device_windows(&resolved, &super::catalog_dram(&resolved)).unwrap();
+        let gpio = windows
+            .iter()
+            .find(|window| window.kind == "gpio" && window.base == 0xff90_7000)
+            .unwrap();
+        let irqs = gpio.options["input_irqs"].as_array().unwrap();
+        for (pin, line) in [(0, 116), (1, 117)] {
+            let irq = irqs
+                .iter()
+                .find(|irq| {
+                    irq["port"].as_integer() == Some(0) && irq["pin"].as_integer() == Some(pin)
+                })
+                .unwrap();
+            assert_eq!(irq["line"].as_integer(), Some(line));
+            assert_eq!(irq["active_high"].as_bool(), Some(false));
+        }
     }
 
     #[test]
@@ -3366,6 +3715,7 @@ mod dram_tests {
     fn catalog_selects_premultiplied_osd_for_the_shared_panel_bank() {
         for (id, panel_format) in [
             ("xh2s-730", Some("abgr8888_premultiplied")),
+            ("xs20-330", Some("abgr8888_premultiplied")),
             ("xt5-431", None),
         ] {
             let resolved = ResolvedConfiguration::bundled(id).unwrap();
@@ -3537,8 +3887,11 @@ mod image_sensor_tests {
         for firmware in ["xt5-431", "xh2-530", "xe5-112", "x100vi-131"] {
             let options = sensor(&ResolvedConfiguration::bundled(firmware).unwrap()).unwrap();
             assert_eq!(options.get("read_gate"), Some(&gate(0x59, 4)), "{firmware}");
-            // The X-H2's part has no standby gate (x-trans-5-hr-image-sensor-xh2).
-            let standby = (!firmware.starts_with("xh2")).then(|| gate(0, 1));
+            // The X-H2 and X-E5 parts have no standby gate (x-trans-5-hr-image-sensor-xh2 and
+            // x-trans-5-hr-image-sensor-xe5): both write register 0 bit 0 in the EVF mode and
+            // keep expecting frames.
+            let gated = !firmware.starts_with("xh2") && !firmware.starts_with("xe5");
+            let standby = gated.then(|| gate(0, 1));
             assert_eq!(options.get("standby_gate"), standby.as_ref(), "{firmware}");
             assert_eq!(
                 (
@@ -3577,6 +3930,32 @@ mod image_sensor_tests {
             ),
             (Some(17), Some(24), Some(72_000_000))
         );
+    }
+
+    #[test]
+    fn only_declared_bodies_stop_movdc_at_the_frame_end() {
+        // `frame_end_stop_blocks` of the body: the X-H2 and X-E5 declare movdc0..2.
+        for (firmware, stops) in [
+            ("xh2-530", true),
+            ("xe5-112", true),
+            ("xt5-431", false),
+            ("x100vi-131", false),
+            ("xh2s-730", false),
+            ("xm5-130", false),
+            ("xs20-330", false),
+        ] {
+            let resolved = ResolvedConfiguration::bundled(firmware).unwrap();
+            let windows = device_windows(&resolved, &super::catalog_dram(&resolved)).unwrap();
+            let movdc: Vec<_> = windows.iter().filter(|w| w.kind == "movdc").collect();
+            assert_eq!(movdc.len(), 3, "{firmware}");
+            for window in movdc {
+                assert_eq!(
+                    window.options.get("stop_at_frame_end"),
+                    stops.then_some(&toml::Value::Boolean(true)),
+                    "{firmware}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -3776,6 +4155,15 @@ mod gpio_feedback_tests {
                 "flash_bytes": 0x1_0000,
             }])
         );
+        // X-M5 1.30 0x14eaf50 raises GPIO 8.1 before it programs the power
+        // controller's 64 KiB image (update header words 0x95/0x96).
+        assert_eq!(
+            power_programmer(&resolved("xm5-130")).unwrap(),
+            serde_json::json!([{
+                "mode": {"port": 8, "pin": 1, "active_high": true},
+                "flash_bytes": 0x1_0000,
+            }])
+        );
         assert_eq!(
             power_programmer(&resolved("xt5-431")).unwrap(),
             serde_json::json!([])
@@ -3822,6 +4210,22 @@ mod firmware_entry_tests {
     };
     use fujimod_emulator_cpu::{Register, timeline::Ratio};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn architectural_counter_matches_the_linux_timer_independently_of_the_pmu() {
+        // Fujifilm linux-marble patch 0015 and the arm,armv8-timer node
+        // in the X-T5 4.31 device tree at inverted DAT offset 0x3c40274.
+        let resolved = ResolvedConfiguration::bundled("xt5-431").unwrap();
+        let layouts = resolved.reference.firmware.layouts.as_ref().unwrap();
+        let profile = &layouts.profiles["xt5-431"];
+        let startup = startup_from_profile(&resolved, profile, 1_000_000_000).unwrap();
+        assert_eq!(startup.aprofile.len(), 4);
+        for (_, config) in startup.aprofile {
+            assert_eq!(config.clock.count(999_999).unwrap(), 9_659);
+            assert_eq!(config.clock.count(1_000_000).unwrap(), 9_660);
+            assert_eq!(config.pmu_hz, 1_000_000_000);
+        }
+    }
 
     #[test]
     fn el3t_catalog_entry_initializes_native_cpu_and_refuses_wrong_mode() {

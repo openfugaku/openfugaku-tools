@@ -88,6 +88,8 @@ pub enum Register {
     Fpsr,
     V(u8),
     Arm64System(arm::SystemRegister),
+    /// Inactive monitor stack bank. SP_EL3 has no MRS/MSR encoding.
+    SpEl3,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MemoryRegion {
@@ -997,6 +999,11 @@ pub struct Features {
     /// Thumb precharged blocks publish exact span metadata for recovery.
     pub thumb_block_recovery: bool,
     pub watched_stores: bool,
+    /// Store addresses in Hook::Memory have already passed the CPU MMU.
+    /// Board mappings (such as a companion memory alias) still apply.
+    pub physical_store_hooks: bool,
+    /// Supports post-instruction `Hook::CompletedStore` notifications.
+    pub completed_store_hooks: bool,
     pub backing_observation: bool,
     pub store_pc_control: bool,
     /// The backend reports each store that covers translated bytes
@@ -1033,6 +1040,36 @@ pub struct GuestBlockCount {
     pub entries: u64,
     pub idle_instructions: u64,
     pub key_instructions: u64,
+}
+/// Where one processor's L1 data cache filled and wrote back lines, and the
+/// time that cost. Counters are observations: reading or resetting them never
+/// changes execution.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DataCacheProfile {
+    /// Cached loads and stores the model followed.
+    pub accesses: u64,
+    /// Lines filled from memory.
+    pub fills: u64,
+    /// Dirty lines written back to memory, by eviction or a clean.
+    pub write_backs: u64,
+    /// Fills that preload (PLD) instructions started; `fills` includes them.
+    #[serde(default)]
+    pub preloads: u64,
+    /// Instruction entries the fills and write-backs cost: the waits that
+    /// preloads did not hide.
+    pub stall_entries: u64,
+    /// Bytes of physical address space each granule covers.
+    pub granule_bytes: u64,
+    /// Every granule with a fill or a write-back, in address order.
+    pub granules: Vec<DataCacheGranule>,
+}
+/// Fills and write-backs of the lines in one granule of physical memory.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DataCacheGranule {
+    /// Physical address of the granule's first byte.
+    pub address: u64,
+    pub fills: u64,
+    pub write_backs: u64,
 }
 /// General registers x0..x7 captured when a watched address was entered.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
@@ -1190,6 +1227,29 @@ pub struct BackingObserver {
     pub summary: Option<NonNull<AtomicU64>>,
 }
 
+/// One contiguous guest view of board-owned RAM. Aliases must return the
+/// same canonical physical address and pointer for each underlying byte.
+#[derive(Clone, Copy, Debug)]
+pub struct RamMapping {
+    pub address: u64,
+    pub physical: u64,
+    pub bytes: usize,
+    pub permissions: u32,
+    pub backing: NonNull<u8>,
+}
+
+/// Resolve only declared physical RAM. A missing view leaves an unmapped
+/// access to the normal fault path. Implementations run on the CPU owner.
+pub trait RamPager {
+    fn resolve(&self, address: u64) -> Result<Option<RamMapping>, String>;
+    /// Return the next view made resident by another CPU or host operation.
+    /// Drain each processor's pending views before translation, since hardware
+    /// page-table reads bypass guest data-access fault hooks.
+    fn next_resident(&self) -> Option<u64> {
+        None
+    }
+}
+
 pub trait Cpu {
     fn identity(&self) -> Identity;
     /// Start optional per-block guest instruction profiling. Backends without
@@ -1214,6 +1274,15 @@ pub trait Cpu {
     /// Finish an active guest profile and return its per-block totals.
     fn finish_guest_profile(&self) -> Result<Option<Vec<GuestBlockCount>>, String> {
         Ok(None)
+    }
+    /// The data-cache profile since the processor started or its last reset,
+    /// when the processor times its data cache.
+    fn data_cache_profile(&self) -> Result<Option<DataCacheProfile>, String> {
+        Ok(None)
+    }
+    /// Start a new data-cache profile. Execution and the cache are unchanged.
+    fn reset_data_cache_profile(&self) -> Result<(), String> {
+        Ok(())
     }
     /// ARMv7-A exception entries the backend performed itself, if it enters
     /// any (a counted backend takes IRQs at block entry and engine aborts).
@@ -1457,6 +1526,14 @@ pub trait Cpu {
     /// Translate using this CPU's architectural MMU and access permissions.
     /// Host inspection refuses device accesses, including page-table reads.
     fn translate(&self, address: u64, access: Access) -> Result<u64, String>;
+    /// Resolve a store callback to the CPU's physical address exactly once.
+    fn store_hook_address(&self, address: u64) -> Result<u64, String> {
+        if self.features().physical_store_hooks {
+            Ok(address)
+        } else {
+            self.translate(address, Access::Write)
+        }
+    }
     /// Read through the architectural MMU with the specified access rights.
     /// This is observational: a range touching MMIO returns an error.
     fn read_virtual(&self, address: u64, access: Access, bytes: &mut [u8]) -> Result<(), String>;
@@ -1517,6 +1594,16 @@ pub trait Cpu {
         _backing: NonNull<u8>,
     ) -> Result<(), String> {
         Err("backend does not support frozen backing mappings".into())
+    }
+    /// Resolve missing physical RAM on first use, before retrying the access.
+    /// A pager may be installed once, before execution.
+    ///
+    /// # Safety
+    /// Every mapping returned by the pager must satisfy the lifetime, alias
+    /// identity, and serialization requirements of map_physical. Resolution
+    /// must not reenter CPU execution or alter existing mappings.
+    unsafe fn install_ram_pager(&self, _pager: std::rc::Rc<dyn RamPager>) -> Result<(), String> {
+        Err("backend does not support on-demand physical RAM".into())
     }
     /// Map backing with its canonical physical RAM identity. Address aliases
     /// must preserve that identity for code writes and exclusive reservations.
@@ -1764,6 +1851,16 @@ pub trait Cpu {
     }
     fn set_interrupt(&self, _line: Interrupt, _asserted: bool) -> Result<(), String> {
         Err("this backend does not expose architectural interrupt inputs".into())
+    }
+    /// The SCR_EL3.NS input to an AArch64 CPU interface. A backend with
+    /// only a Non-secure virtual processor supplies that state directly.
+    fn aarch64_scr_ns(&self) -> Result<bool, String> {
+        let mut bytes = [0; 8];
+        self.read_register(
+            Register::Arm64System(arm::SystemRegister::from_encoding(0xf088)),
+            &mut bytes,
+        )?;
+        Ok(u64::from_le_bytes(bytes) & 1 != 0)
     }
     /// Stop each run before the first block entered after the processor
     /// enters or leaves EL3, ahead of interrupt delivery, so the owner can

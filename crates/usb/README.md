@@ -12,8 +12,36 @@ stock SDK supports create/truncate. Paths are restricted to the SD0 `A:` drive.
 
 Python sessions expose `card_list`, `card_read`, `card_write` and `card_delete`.
 Pass a capability JSON document from `fujimod.catalog.card_profiles()`;
-`card_read` additionally requires an explicit maximum byte count.
-This first implementation provides nusb discovery and explicit interface
+`card_read` additionally requires an explicit maximum byte count; an optional
+`expected_bytes` (1..=maximum) reads exactly that many bytes without the
+end-of-file probe and errors if the file is shorter. `card_directory` lists the
+files and subfolders of one folder.
+
+These calls work on any firmware with a card capability. A connection proves the
+camera's identity and stock code once, and the diagnostic query slot stays borrowed
+for the whole operation. Large transfers go faster where the catalog has the facts:
+
+- With `heap` in the capability, a transfer of more than two pool blocks takes one
+  large block from the firmware's own heap and gives it back at the end. When the heap
+  has no room or its code differs, the 64 KiB pool block does the same work.
+- With `upload` in the bulk facts, file bytes go up over the stock E0 pipe instead of
+  small memory writes. The first, middle and last bytes are compared before the card
+  gets them, and before an existing file is replaced. When the stock upload code differs
+  or the camera refuses the upload, memory writes do the same work.
+
+`card_read_many`, `card_write_many` and `card_delete_many` handle many small files in
+one operation and need the stock SDK mechanism. A file larger than the buffer is moved
+by itself, in more calls. A group write reads every file back. A group delete lists the
+files first, deletes only files it has just seen, and lists again: a file that is still
+there, or another file that disappeared, is an error.
+`card_receipt` tells what the last operation did.
+
+A client that disappears during an operation leaves the query slot borrowed. The next
+card operation recognizes exactly that state and restores the stock callback. Its
+buffers stay allocated until the camera restarts, because a card transfer into them may
+still be running.
+
+The library provides nusb discovery and explicit interface
 selection, C0/C2/C4 session lifecycle, D0/D1 command exchanges, information
 selectors, configuration commands, debug events and console polling, log reads,
 diagnostic queries, capabilities metadata, E0/E1/E8 data transfers and composed memory and diagnostic-data range operations.
@@ -294,7 +322,7 @@ further requests or implicit close. No polling, retry or cleanup is added.
 Run the read-only catalog inspector with an explicit identity:
 
 ```sh
-cargo run -p fujimod-usb --example service_catalog -- definition.json firmware-id SHA256
+cargo run -p fujimod-usb-app80 --example service_catalog -- definition.json firmware-id SHA256
 ```
 
 It prints metadata and performs no USB discovery. The native
@@ -607,6 +635,61 @@ Native Python exposes `Connection.open`, `reclaim_session`, `begin_session`,
 `synchronize(CommandSequence)`. The invocation uses the supplied
 `FirmwareLimits`. The returned value is reply bytes or `None`.
 
-These mechanisms are adapted with permission from Tal Shiri's
-[X-Turbo](https://github.com/tals/X-Turbo), `src/fuji/usb.py` and
-`src/fuji/reset.py` at `c0bbde42be9f6396ac60d24e837f37c028cb0f67`.
+These mechanisms were adapted from Tal Shiri's work with permission.
+
+## Native stock-camera PTP endpoints
+
+On native targets, `connection::Connection::into_ptp()` returns
+`connection::PtpPipes { bulk, events }`. Wrap `bulk` in
+`fujimod_ptp::UsbTransport` and open a PTP session. `events` is an optional
+`fujimod_ptp::UsbEventReader<connection::InterruptPipe>`. Import
+`fujimod_ptp::EventSource` to call `next_event` independently of command transfers.
+The adapter opens the single interrupt-IN endpoint advertised on the already
+selected interface. No endpoint means `None`. Multiple candidates fail rather
+than selecting arbitrarily. Discovery does not send camera protocol commands.
+Proxy and emulated connections retain bulk support and return `events: None`.
+The native split API is not exposed on WebAssembly.
+
+The event reader has its own native endpoint and retains the same interface
+claim. For owned devices, the exclusive logical lease stays alive until both
+halves are dropped. Close the PTP session, then close its underlying `BulkPipe`.
+Drop the event reader when done. A successful bulk close is remembered while
+an event reader remains alive, so dropping that reader afterward releases the
+logical claim cleanly. Dropping an unclosed or poisoned bulk pipe retains the
+existing owned-device fencing behavior. No asynchronous camera close runs in
+Drop. FF80 continues using its existing session and endpoint path.
+
+Interrupt transfers allocate a whole number of endpoint packets, bounded to
+1024 bytes, but accept only 12–24 actual event bytes. Oversized or short events
+are rejected, not truncated. A timeout, transfer failure or canceled read
+poisons the interrupt pipe. Cancellation of its future requests native transfer
+cancellation immediately. Do not recreate a reader around that pipe. Close or drop
+it. `events.into_inner().close().await` cancels and drains outstanding native
+completions with a deadline. Dropping it also cancels via nusb's endpoint
+lifetime. Idle reads use the configured transfer timeout, so applications should
+choose it for their event scheduling policy rather than treating timeout as an
+empty event. The current portable event contract requires a complete container
+per transfer. Fragmented events are rejected explicitly.
+
+Raw `BulkPipe` transfers now mark completion uncertain before awaiting I/O.
+Errors or cancellation make `is_usable()` false and all later reads/writes
+refuse before submitting another transfer. Drop the pipe and reconnect. A
+poisoned `close` returns `CompletionUnknown` and drops resources without marking
+the owned claim clean. A canceled wait can leave native work pending until pipe
+destruction. It cannot be retried or silently consumed by another raw request.
+Normal successful transfers leave the pipe usable. This guard is above the
+backend and does not change FF80 framing, remote transfer encoding or WebUSB
+transfer behavior.
+
+`UsbPipe::packet_size()` reports the OUT endpoint packet size.
+`input_packet_size()` reports the native/proxy IN size independently.
+`max_buffered_payload()` carries `TransferOptions.max_reply_bytes` into the
+portable PTP transport. Streaming payload bounds remain the PTP caller's policy.
+
+This implementation uses the [nusb endpoint API](https://docs.rs/nusb/0.2.9/nusb/struct.Endpoint.html)
+for separate bulk/interrupt queues and explicit cancellation. Protocol framing
+and event interpretation remain in `fujimod-ptp`. Synthetic tests exercise the
+same interrupt reader with scripted completions, buffer alignment, malformed
+lengths, timeouts and canceled futures. Raw-pipe tests verify that failed or
+canceled operations cannot resubmit. No hardware behavior is claimed by those
+tests.

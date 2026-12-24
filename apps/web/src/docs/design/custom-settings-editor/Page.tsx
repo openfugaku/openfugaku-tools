@@ -3,6 +3,8 @@ import { createSignal } from 'solid-js';
 import { DesignFrame } from '../../../design/looks';
 import { States } from '../../../design/screen';
 import { SiteFrame } from '../../../ui/SiteFrame';
+
+import { LayerCamera, type LayerExample } from './layer-camera';
 import { CustomSettingsApp } from './app';
 import {
   SPLIT,
@@ -38,15 +40,6 @@ const REVIEW_STATES: { id: string; title: string; state: UnifiedState }[] = [
       collapsed: { ...ALL_OPEN, film: true },
       recipe: { ...createInitialState().recipe, shadow: 4 },
       focus: { kind: 'recipe', item: 'save' },
-    }),
-  },
-  {
-    id: 'setting-control',
-    title: "Setting control: the camera's menu as a sheet from the right",
-    state: createInitialState({
-      collapsed: { ...ALL_OPEN, film: true },
-      focus: { kind: 'recipe', item: 'control' },
-      control: { at: 2 },
     }),
   },
   {
@@ -136,6 +129,36 @@ function DesignBrief() {
   return (
     <article class="mx-auto mt-[28px] max-w-[720px] space-y-[20px] text-[15px] leading-[1.6] text-white/80">
       <section class="space-y-[8px]">
+        <h2 class="text-[18px] font-semibold tracking-tight text-white">
+          One picture, several recipes
+        </h2>
+        <p>
+          The Shooting Menu shows which custom settings contribute to each setting. The filled badge
+          shows which recipe wins. Outlined badges and matching stripes show the other contributors.
+        </p>
+        <p>
+          Swipe a setting or press Left or Right on its row to adjust it. With Auto Update off, a
+          dot marks the setting and its recipe until you save or revert the edit. Hold a row or
+          press Fn to choose which recipes include that setting.
+        </p>
+        <p>
+          Edit/Save Custom Setting includes Current, Favorites, Library, Setting Control and author
+          information. Browse Library by name, film simulation or author, or filter for color,
+          monochrome and custom films. Open a recipe to work on it alone. Move handles, removal
+          controls, Add Slot and New Layer are always available in the list. Press Right to select a
+          move handle, then OK to pick up the row. Move it with Up and Down, including across
+          layers. OK drops it and Back cancels the move.
+        </p>
+        <p>
+          In the vertical Custom Settings sidebar, move up or down to select a layer. Left and Right
+          switch slots. Press OK to browse the full list against the picture. OK applies the
+          highlighted slot and Back keeps the original. Compare without a layer to see its
+          contribution on the split preview. Solo lets you adjust a lower layer even when another
+          recipe overrides it. Show stack restores the combined preview. Save combined as new makes
+          a separate Library recipe from the whole stack.
+        </p>
+      </section>
+      <section class="space-y-[8px]">
         <h2 class="text-[18px] font-semibold tracking-tight text-white">Why one unified editor</h2>
         <p>
           Photographers do not think of custom settings, custom film simulations, and in-camera RAW
@@ -222,10 +245,33 @@ export default function CustomSettingsEditorPage() {
   return (
     <SiteFrame class="design-page">
       <DesignFrame title="Custom settings editor">
-        <CustomSettingsApp />
+        <CustomSettingsApp layered />
         <DesignBrief />
+        <States<LayerExample>
+          title="Layers on the camera"
+          states={[
+            { id: 'shooting-edits', title: 'An unsaved COLOR edit in C21', state: 'pending' },
+            {
+              id: 'library-slots',
+              title: 'Library recipes and active favorites',
+              state: 'library',
+            },
+            { id: 'root-list', title: 'Edit/Save Custom Setting', state: 'favorites' },
+            { id: 'one-recipe', title: 'Editing a Library recipe', state: 'recipe' },
+            { id: 'as-shot', title: 'Playback with presets off', state: 'raw' },
+            { id: 'layer-color', title: 'Color from three active recipes', state: 'edited' },
+            {
+              id: 'layer-compare',
+              title: 'Full stack and the same image without C21',
+              state: 'compare',
+            },
+            { id: 'layer-q', title: 'One Q tile per layer', state: 'quick' },
+            { id: 'layer-controls', title: 'Buttons, dials and switches', state: 'controls' },
+          ]}
+          render={(example) => <LayerCamera example={example} />}
+        />
         <States
-          title="Review states"
+          title="Editor tools"
           states={REVIEW_STATES}
           render={(state) => <ReviewScreen start={state} />}
         />

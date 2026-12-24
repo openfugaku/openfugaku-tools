@@ -15,6 +15,7 @@ pub use fujimod_catalog_card::{FirmwareCard, Mechanism};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeSet,
     num::NonZeroU32,
     time::{Duration, Instant},
 };
@@ -89,6 +90,9 @@ pub enum Request {
     Read {
         path: String,
         max_bytes: u32,
+        /// The caller knows the exact size: read exactly this many bytes, with no
+        /// end-of-file probe. Fewer bytes arriving is an error. `None` reads through EOF.
+        expected_bytes: Option<u32>,
     },
     Write {
         path: String,
@@ -118,8 +122,36 @@ pub enum Request {
         path: String,
         size: u32,
     },
+    /// Whole files, each with the most bytes it may have, in as few transfers as they fit.
+    ReadMany {
+        files: Vec<(String, u32)>,
+    },
+    /// Whole files, each read back from the card and compared; any failure stops.
+    WriteMany {
+        files: Vec<(String, Vec<u8>)>,
+    },
+    /// Single files by exact name, in order; a missing one counts as deleted. Stops at
+    /// the first one the camera refuses. All that went are looked for once more.
+    DeleteMany {
+        paths: Vec<String>,
+    },
+}
+/// One file of `Request::ReadMany`; the stock status when the camera refused it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BatchFile {
+    Bytes(Vec<u8>),
+    NotOpened(u32),
+    NotRead(u32),
+    /// Larger than its limit or than the buffer.
+    TooLarge,
 }
 pub enum Response {
+    Files(Vec<BatchFile>),
+    /// The first `gone` paths are off the card; the stock status of the next one, if any.
+    Deleted {
+        gone: usize,
+        refused: Option<u32>,
+    },
     Entries(Vec<Entry>),
     Bytes(Vec<u8>),
     Done,
@@ -143,8 +175,19 @@ fn validate_request(request: &Request) -> Result<()> {
         | Request::WriteAt { path: p, .. }
         | Request::Create { path: p }
         | Request::Shrink { path: p, .. } => path(p, false),
+        Request::ReadMany { files } => files.iter().try_for_each(|(p, _)| path(p, false)),
+        Request::WriteMany { files } => files.iter().try_for_each(|(p, _)| path(p, false)),
+        Request::DeleteMany { paths } => paths.iter().try_for_each(|p| path(p, false)),
     }?;
     match request {
+        Request::Read {
+            max_bytes,
+            expected_bytes: Some(expected),
+            ..
+        } => require(
+            (1..=*max_bytes).contains(expected),
+            "Expected size must be between 1 and the read limit",
+        ),
         Request::Shrink { size, .. } => require(*size != 0, "Use Create to truncate to zero"),
         Request::ReadAt { offset, size, .. } => require(
             *size <= MAX_REQUEST_BYTES && offset.checked_add(*size).is_some(),
@@ -155,6 +198,10 @@ fn validate_request(request: &Request) -> Result<()> {
                 && u64::from(*offset) + data.len() as u64 <= u64::from(u32::MAX),
             "Invalid bounded card write",
         ),
+        Request::WriteMany { files } => {
+            let names: BTreeSet<_> = files.iter().map(|(p, _)| p.to_ascii_uppercase()).collect();
+            require(names.len() == files.len(), "The same card file twice")
+        }
         _ => Ok(()),
     }
 }
@@ -202,14 +249,58 @@ pub fn is_short_name_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || b".$%'-_@~`!(){}^#&".contains(&byte)
 }
 
+/// What one operation did and where its time went (host clock).
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Receipt {
+    /// Large transfers used a block from the stock heap, not only the small pool block.
+    pub heap: bool,
+    /// The heap handed out a block that could not be identified. It stays allocated
+    /// until the camera restarts, and later operations use the pool block.
+    pub heap_lost: bool,
+    /// File bytes per stock call, at the end of the operation.
+    pub buffer_bytes: u32,
+    pub file_calls: u32,
+    pub polls: u32,
+    /// File bytes sent by the caller's `BufferIo`, and by plain memory writes.
+    pub uploaded: u64,
+    pub cpu_written: u64,
+    pub e1_transfers: u32,
+    /// Stock file calls, from the request to the seen completion.
+    pub file_us: u64,
+    /// Directory scans, all steps with their host reads.
+    pub scan_us: u64,
+    pub upload_us: u64,
+    pub e1_us: u64,
+    pub total_us: u64,
+}
+
 struct Host<'a> {
     session: &'a mut Session,
     limits: DebugMemoryLimits,
     io: Option<&'a mut dyn BufferIo>,
+    /// Stock calls through a held query slot overwrite the source pair an E1 reader
+    /// publishes, so reads go through the CPU until the slot is given back.
+    held: bool,
 }
-impl Host<'_> {
+impl<'a> Host<'a> {
+    fn new(
+        session: &'a mut Session,
+        limits: DebugMemoryLimits,
+        io: Option<&'a mut dyn BufferIo>,
+    ) -> Self {
+        Self {
+            session,
+            limits,
+            io,
+            held: false,
+        }
+    }
     async fn read(&mut self, address: u32, size: u32) -> Result<Vec<u8>> {
-        if let Some(reader) = self.io.as_mut().filter(|r| r.admits(address, size)) {
+        if let Some(reader) = self
+            .io
+            .as_mut()
+            .filter(|r| !self.held && r.admits(address, size))
+        {
             return reader.read(self.session, address, size).await;
         }
         read_range(self.session, range(address, size)?, self.limits).await
@@ -217,16 +308,84 @@ impl Host<'_> {
     async fn write(&mut self, address: u32, raw: &[u8]) -> Result<()> {
         write_range(self.session, Address(address), raw, self.limits).await
     }
-    async fn write_owned(&mut self, address: u32, raw: &[u8], capacity: u32) -> Result<()> {
+    /// True when the caller's transport sent the bytes, false after CPU writes.
+    async fn write_owned(&mut self, address: u32, raw: &[u8], capacity: u32) -> Result<bool> {
         if let Some(io) = self
             .io
             .as_mut()
             .filter(|io| io.admits_write(address, raw.len() as u32, capacity))
-            && io.write_owned(self.session, address, raw, capacity).await?
         {
-            return Ok(());
+            match io.write_owned(self.session, address, raw, capacity).await {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                // The camera refused the upload, and the transport has put its
+                // destination back: memory writes for the rest of this operation.
+                Err(Error::DeviceStatus { .. })
+                    if self.session.state() == crate::ff80::SessionState::Ready =>
+                {
+                    self.io = None;
+                }
+                Err(error) => return Err(error),
+            }
         }
-        self.write(address, raw).await
+        self.write(address, raw).await?;
+        Ok(false)
+    }
+    /// Reads small cells, sharing one read among cells that lie within one packet of
+    /// each other. Reads only; the result follows the order of `cells` (address, size).
+    async fn read_cells(&mut self, cells: &[(u32, u32)]) -> Result<Vec<Vec<u8>>> {
+        let cap = u64::from(
+            self.limits
+                .read
+                .get()
+                .min(self.session.info().advertised_packet_bytes.get()),
+        );
+        let mut order: Vec<usize> = (0..cells.len()).collect();
+        order.sort_by_key(|&i| cells[i].0);
+        let mut out = vec![Vec::new(); cells.len()];
+        let mut i = 0;
+        while i < order.len() {
+            let start = u64::from(cells[order[i]].0);
+            let mut end = start + u64::from(cells[order[i]].1);
+            let mut j = i + 1;
+            while j < order.len() {
+                let e = u64::from(cells[order[j]].0) + u64::from(cells[order[j]].1);
+                if e.max(end) - start > cap {
+                    break;
+                }
+                end = end.max(e);
+                j += 1;
+            }
+            let raw = self
+                .read(
+                    u32::try_from(start).map_err(|_| Error::AddressOverflow)?,
+                    u32::try_from(end - start).map_err(|_| Error::InvalidLength)?,
+                )
+                .await?;
+            for &k in &order[i..j] {
+                let at = (u64::from(cells[k].0) - start) as usize;
+                out[k] = raw[at..at + cells[k].1 as usize].to_vec();
+            }
+            i = j;
+        }
+        Ok(out)
+    }
+    /// Verifies several cells with as few reads as `read_cells` needs.
+    async fn check_cells(&mut self, cells: &[(u32, &[u8])]) -> Result<()> {
+        let sizes: Vec<(u32, u32)> = cells
+            .iter()
+            .map(|(a, raw)| {
+                Ok((
+                    *a,
+                    u32::try_from(raw.len()).map_err(|_| Error::InvalidLength)?,
+                ))
+            })
+            .collect::<Result<_>>()?;
+        let now = self.read_cells(&sizes).await?;
+        require(
+            now.iter().zip(cells).all(|(got, (_, raw))| got == raw),
+            "Borrowed RAM changed",
+        )
     }
     async fn word(&mut self, address: u32) -> Result<u32> {
         Ok(u32_at(&self.read(address, 4).await?, 0))
@@ -253,64 +412,124 @@ pub async fn execute(
     session: &mut Session,
     limits: DebugMemoryLimits,
     capability: &FirmwareCard,
+    io: Option<&mut dyn BufferIo>,
     request: Request,
 ) -> Result<Response> {
-    capability.validate().map_err(fail)?;
-    require(
-        capability.schema == 1 && capability.schema_uri == fujimod_catalog_card::SCHEMA_URI,
-        "Unsupported card capability",
-    )?;
+    execute_with_receipt(session, limits, capability, io, request)
+        .await
+        .map(|(response, _)| response)
+}
+
+/// `execute`, with counts and times of what it did.
+pub async fn execute_with_receipt(
+    session: &mut Session,
+    limits: DebugMemoryLimits,
+    capability: &FirmwareCard,
+    io: Option<&mut dyn BufferIo>,
+    request: Request,
+) -> Result<(Response, Receipt)> {
+    let began = Instant::now();
     validate_request(&request)?;
+    let expected_read = match &request {
+        Request::Read {
+            expected_bytes: Some(n),
+            ..
+        } => Some(*n as usize),
+        _ => None,
+    };
+    let mut receipt = Receipt::default();
+    let io = io.map(|io| io as &mut dyn BufferIo);
+    let mut host = Host::new(&mut *session, limits, io);
+    let result = async {
+        verify(&mut host, capability).await?;
+        match &capability.mechanism {
+            Mechanism::Mailbox {
+                search_address,
+                search_bytes,
+                address_alias,
+                build,
+            } => {
+                mailbox::execute(
+                    host,
+                    *search_address,
+                    *search_bytes,
+                    *address_alias,
+                    *build,
+                    request,
+                )
+                .await
+            }
+            Mechanism::StockSdk(profile) => {
+                sdk::execute(host, profile, request, &mut receipt).await
+            }
+        }
+    }
+    .await;
+    // The known-size hint makes the SDK path stop at that size; the mailbox path reads
+    // through EOF, so a file of another size is refused there.
+    let result = result.and_then(|response| match (&response, expected_read) {
+        (Response::Bytes(data), Some(n)) if data.len() != n => {
+            Err(fail(format!("File has {} bytes, expected {n}", data.len())))
+        }
+        _ => Ok(response),
+    });
+    if result.is_err() {
+        session.forget_proofs();
+    }
+    receipt.total_us = began.elapsed().as_micros() as u64;
+    result.map(|response| (response, receipt))
+}
+
+fn digest(checks: &impl std::fmt::Debug) -> [u8; 32] {
+    Sha256::digest(format!("{checks:?}")).into()
+}
+
+/// The camera is the capability's firmware and its stock code is unchanged: read once
+/// per connection, and again after a failed operation.
+async fn verify(host: &mut Host<'_>, capability: &FirmwareCard) -> Result<()> {
+    capability.validate().map_err(fail)?;
+    let proof = digest(capability);
+    if host.session.proof(&proof) == Some(true) {
+        return Ok(());
+    }
     require(
-        session
+        host.session
             .device_info(InfoSelector::Product)
             .await?
             .text
             .trim()
             == capability.product
-            && session
+            && host
+                .session
                 .device_info(InfoSelector::InternalVersion)
                 .await?
                 .text
                 == capability.internal_version,
         "Card capability identifies another firmware",
     )?;
-    let mut host = Host {
-        session,
-        limits,
-        io: None,
-    };
-    for c in &capability.code_checks {
-        let bytes = host
-            .read(
-                c.address.try_into().map_err(|_| Error::AddressOverflow)?,
-                c.size.try_into().map_err(|_| Error::InvalidLength)?,
+    let checks = capability
+        .code_checks
+        .iter()
+        .map(|check| {
+            super::checks::Sha256Check::from_hex(
+                check
+                    .address
+                    .try_into()
+                    .map_err(|_| Error::AddressOverflow)?,
+                check.size.try_into().map_err(|_| Error::InvalidLength)?,
+                &check.sha256,
             )
-            .await?;
-        require(
-            format!("{:x}", Sha256::digest(bytes)) == c.sha256,
-            "Stock card instructions differ",
-        )?;
-    }
-    match &capability.mechanism {
-        Mechanism::Mailbox {
-            search_address,
-            search_bytes,
-            address_alias,
-            build,
-        } => {
-            mailbox::execute(
-                host,
-                *search_address,
-                *search_bytes,
-                *address_alias,
-                *build,
-                request,
-            )
-            .await
-        }
-        Mechanism::StockSdk(profile) => sdk::execute(host, profile, request).await,
-    }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    super::checks::verify_sha256(
+        host.session,
+        host.limits,
+        &checks,
+        host.io.as_mut().map(|io| &mut **io as &mut dyn BufferIo),
+    )
+    .await?;
+    host.session.set_proof(proof, true);
+    Ok(())
 }
 
 fn decode_entries(raw: &[u8]) -> Result<Vec<Entry>> {

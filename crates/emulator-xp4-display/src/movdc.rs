@@ -10,12 +10,20 @@ struct State {
     regs: Vec<u32>,
     reset_deadline: Option<u64>,
     frame_deadline: Option<u64>,
+    /// The end of the source frame the output took first when it was started between two source
+    /// frames, until its first frame completes ([`Movdc::first_frame`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_source_end: Option<u64>,
     pending: bool,
     frames: u64,
 }
-/// The frames a MOVDC output follows: given a tick, the end of the first source frame after it,
-/// or `None` while the source has no such clock (then the output keeps its stand-in period).
+/// The frames a MOVDC output follows: given a tick, the end of the first source frame that ends
+/// after it, or `None` while the source has no frame clock (then the output keeps its stand-in
+/// period).
 pub type FrameSource = std::sync::Arc<dyn Fn(u64) -> Option<u64> + Send + Sync>;
+/// Given a tick, the start of the last source frame that started at or before it, or `None`
+/// while the source has no frame clock ([`Movdc::with_frame_start`]).
+pub type FrameStart = std::sync::Arc<dyn Fn(u64) -> Option<u64> + Send + Sync>;
 pub struct Movdc {
     base: u64,
     irq: u32,
@@ -26,6 +34,8 @@ pub struct Movdc {
     packed10: bool,
     /// See [`Movdc::with_frame_source`]; construction input, not state.
     frame_source: Option<FrameSource>,
+    /// See [`Movdc::with_frame_start`]; construction input, not state.
+    frame_start: Option<FrameStart>,
     state: State,
 }
 impl Movdc {
@@ -52,6 +62,7 @@ impl Movdc {
             luma,
             packed10: false,
             frame_source: None,
+            frame_start: None,
             state: State {
                 regs: vec![0; 0x10c / 4],
                 ..State::default()
@@ -79,11 +90,55 @@ impl Movdc {
             None => after.checked_add(self.period_ticks),
         }
     }
+    /// The tick the first frame of an output started at `now` completes. The source frame being
+    /// read out at `now` began before the output ran, so the output's first frame is the source
+    /// frame after it: it completes one tick after the second source frame end after `now`.
+    /// X-S10 3.11 camera, movie standby at 59.94P: the 3A task, which starts MOVDC1 within a
+    /// sensor frame, counts two sensor end-of-frame interrupts (GIC 100, 0x031c156c = 2) before
+    /// the first MOVDC1 completion reaches its frame callback (0x031c1570 = 1).
+    ///
+    /// The same delay holds for an output started between two source frames. X-T4 2.12 movie
+    /// playback restarts the output between two frames, and it plays only when the first
+    /// completion comes after the second frame end.
+    fn first_frame(&self, now: u64) -> Option<u64> {
+        match self.frame_source.as_ref().and_then(|source| source(now)) {
+            Some(end) => self.next_frame(end),
+            None => now.checked_add(self.period_ticks),
+        }
+    }
+    /// Whether the source frame that ends at `end` had started by `now`. Without the source's
+    /// frame starts every frame counts as started.
+    fn started_by(&self, end: u64, now: u64) -> bool {
+        self.frame_start
+            .as_ref()
+            .is_none_or(|start| start(end).is_none_or(|start| start <= now))
+    }
+    /// Whether a stop at `now` leaves the pending frame to complete: with the source's frame
+    /// starts, the output took its run bit at the start of the source frame it processes. An
+    /// output started between two source frames took it at the first of them, one frame before
+    /// its first frame completes.
+    fn frame_in_progress(&self, now: u64) -> bool {
+        self.frame_start.is_some()
+            && self.state.reset_deadline.is_none()
+            && self
+                .state
+                .frame_deadline
+                .and_then(|deadline| deadline.checked_sub(1))
+                .is_some_and(|end| self.started_by(self.state.first_source_end.unwrap_or(end), now))
+    }
     fn arm(&mut self, cx: &mut Cx<'_>) {
         if !self.active() {
-            self.state.frame_deadline = None;
+            if !self.frame_in_progress(cx.now()) {
+                self.state.frame_deadline = None;
+                self.state.first_source_end = None;
+            }
         } else if self.state.frame_deadline.is_none() {
-            self.state.frame_deadline = self.next_frame(cx.now());
+            self.state.frame_deadline = self.first_frame(cx.now());
+            self.state.first_source_end = self
+                .frame_source
+                .as_ref()
+                .and_then(|source| source(cx.now()))
+                .filter(|&end| !self.started_by(end, cx.now()));
             if self.state.frame_deadline.is_none() {
                 cx.fail("XP4 MOVDC deadline overflow");
             }
@@ -110,13 +165,21 @@ impl Movdc {
         // pixel format 0x80402 (code 1 in 01e74404): 10-bit 4:2:2 lines of
         // 8n/3 bytes for n pixels (011563bc), six pixels to 16 bytes; it is
         // accepted only with `accept_packed10`.
+        // Format 3 (0x103, X-T4 2.12 4K movie live view 1920x1080, exp 5,
+        // stride 0x2400) is 10-bit 4:2:0 Y0L2 in line pairs: `width * 4`
+        // bytes per 2-line pitch row, single plane, divisor factor 4.
         let exponent = (self.r(0xd4) >> 16) & 7;
         let selector = [3, 3, 3, 2, 1, 0].get(exponent as usize);
         let width = (self.r(0x18) & 0x7ff) + 1;
         let d8 = self.r(0xd8);
         let packed10 = self.packed10 && self.r(8) == 0x101;
-        let factor = if packed10 { 6 } else { 8 };
-        if !(self.r(8) == 0x100 || packed10)
+        let y0l2 = self.r(8) == 0x103;
+        let factor = match self.r(8) {
+            0x101 if packed10 => 6,
+            0x103 => 4,
+            _ => 8,
+        };
+        if !(self.r(8) == 0x100 || packed10 || y0l2)
             || selector.is_none_or(|selector| d8 & !0xf != 0x10000000 | selector << 16)
             || !matches!(d8 & 0xf, 2..=4)
             || self.r(0xd4) & !0x10070000 != 0
@@ -135,6 +198,9 @@ impl Movdc {
         }
         if packed10 {
             return self.packed10_rows(cx, address, width, (size >> 16) + 1);
+        }
+        if y0l2 {
+            return self.y0l2_rows(cx, address, width, (size >> 16) + 1);
         }
         if !frame::paint_scene(
             cx,
@@ -171,25 +237,60 @@ impl Movdc {
         width: u32,
         height: u32,
     ) -> Result<(), String> {
+        let (y, c) = (u32::from(self.luma) << 2, 512);
+        let word = |a: u32, b: u32, d: u32| (a | b << 10 | d << 20).to_le_bytes();
+        let group = [word(c, y, c), word(y, c, y), word(c, y, c), word(y, c, y)].concat();
+        self.write_yuv_rows(cx, address, width, height, height, width / 6 * 16, || {
+            group.repeat(width as usize / 6)
+        })
+    }
+    /// Format 3 output (`0x103`): the declared luma (widened to 10 bits) with
+    /// neutral chroma (512), as 10-bit 4:2:0 Y0L2 in line pairs (`width * 4`
+    /// bytes per 2-line pitch row, `ceil(height / 2)` pitch rows).
+    fn y0l2_rows(
+        &mut self,
+        cx: &mut Cx<'_>,
+        address: u64,
+        width: u32,
+        height: u32,
+    ) -> Result<(), String> {
+        let y = u16::from(self.luma) << 2;
+        let block = frame::y0l2_block([y; 4], 512, 512).to_le_bytes();
+        self.write_yuv_rows(
+            cx,
+            address,
+            width,
+            height,
+            height.div_ceil(2),
+            width * 4,
+            || block.repeat(width as usize / 2),
+        )
+    }
+    fn write_yuv_rows(
+        &mut self,
+        cx: &mut Cx<'_>,
+        address: u64,
+        width: u32,
+        height: u32,
+        rows: u32,
+        line: u32,
+        row: impl FnOnce() -> Vec<u8>,
+    ) -> Result<(), String> {
         let stride = self.r(0xd0);
-        let line = width / 6 * 16;
         if width > 4096
             || height > 4096
             || stride < line
             || stride & 3 != 0
-            || u64::from(stride) * u64::from(height) > 32 * 1024 * 1024
+            || u64::from(stride) * u64::from(rows) > 32 * 1024 * 1024
         {
             return Err("YUV picture geometry exceeds modeled bounds".into());
         }
         address
-            .checked_add(u64::from(stride) * u64::from(height))
+            .checked_add(u64::from(stride) * u64::from(rows))
             .ok_or("YUV DMA address overflow")?;
-        let (y, c) = (u32::from(self.luma) << 2, 512);
-        let word = |a: u32, b: u32, d: u32| (a | b << 10 | d << 20).to_le_bytes();
-        let group = [word(c, y, c), word(y, c, y), word(c, y, c), word(y, c, y)].concat();
-        let row = group.repeat(width as usize / 6);
-        for y in 0..u64::from(height) {
-            cx.ram_write(address + y * u64::from(stride), &row)?;
+        let row = row();
+        for r in 0..u64::from(rows) {
+            cx.ram_write(address + r * u64::from(stride), &row)?;
         }
         self.state.frames += 1;
         self.state.pending = true;
@@ -198,7 +299,8 @@ impl Movdc {
     }
     /// Complete each frame just after a frame of `source` ends instead of on the stand-in
     /// clock, while the source has a frame clock. The output processes the source's frames,
-    /// so none completes before the source frame it holds has been read out. X-T4 2.12 4K
+    /// so none completes before the source frame it holds has been read out, and an output
+    /// started within a source frame takes the next one ([`Movdc::first_frame`]). X-T4 2.12 4K
     /// recording relies on that order: after the record start (frame state 0xd) the first
     /// MOVDC1 completion arms a callback whose message moves the state on (0xe), and the
     /// sensor's first end-of-frame interrupt in that state must come before it, or the sound
@@ -206,6 +308,22 @@ impl Movdc {
     /// camera. How long processing takes is not modelled (one tick).
     pub fn with_frame_source(mut self, source: FrameSource) -> Self {
         self.frame_source = Some(source);
+        self
+    }
+    /// Take the run bit at each source frame's start, given the start of the last source frame
+    /// at or before a tick. A stop (`+04 = 0`) after a taken frame's start lets the pending
+    /// frame complete; no later frame does. An output started between two source frames takes
+    /// the next one, and its first frame completes one frame behind it
+    /// ([`Movdc::first_frame`]). Without it a stop drops the pending frame.
+    ///
+    /// X-S10 3.11, opening the menu: the 3A task starts MOVDC0/1 (0x02303d60, done bits
+    /// 0x200/0x400 at 0x02de1a34) about 100k ticks after a sensor frame's end. The batch at the
+    /// next frame's start pauses every running output (0x023084ac → 0x011b61ec writes
+    /// `+04 = 0`), and the camera stays paused while the menu is open. In that mode the task
+    /// moves on only from the outputs' completion (0x024c43f4 → 0x024c9acc → message 0x160c),
+    /// so that frame completes.
+    pub fn with_frame_start(mut self, start: FrameStart) -> Self {
+        self.frame_start = Some(start);
         self
     }
     /// Also accept output format 1 (`+08 = 0x101`), which X-T3 5.11 programs
@@ -317,6 +435,7 @@ impl Device for Movdc {
                 }
                 self.state.regs[1] = 0;
                 self.state.frame_deadline = None;
+                self.state.first_source_end = None;
                 self.state.pending = false;
                 self.state.reset_deadline = cx.now().checked_add(self.reset_ticks);
                 if self.state.reset_deadline.is_none() {
@@ -348,6 +467,7 @@ impl Device for Movdc {
         }
         while let Some(at) = self.state.frame_deadline.filter(|at| *at <= cx.now()) {
             self.state.frame_deadline = None;
+            self.state.first_source_end = None;
             if let Err(error) = self.produce(cx) {
                 cx.fail(error);
                 return;
@@ -613,12 +733,24 @@ mod tests {
         assert!(h.ram.iter().all(|v| *v == 0xaa));
     }
 
-    /// Output setup: `+08 = format`, `width` x 2 rows, exponent `exponent`.
-    fn output(d: Movdc, format: u64, width: u32, exponent: u32, stride: u32) -> (Movdc, Clock) {
+    /// Output setup: `+08 = format`, `width` x `height`, exponent `exponent`.
+    fn output_size(
+        d: Movdc,
+        format: u64,
+        width: u32,
+        height: u32,
+        exponent: u32,
+        stride: u32,
+    ) -> (Movdc, Clock) {
         let mut d = d;
+        let rows = if format == 0x103 {
+            height.div_ceil(2)
+        } else {
+            height
+        };
         let mut h = Clock {
             now: 10,
-            ram: vec![0xaa; 64 + stride as usize * 2 + 64],
+            ram: vec![0xaa; 64 + stride as usize * rows as usize + 64],
             irqs: vec![],
         };
         put(&mut d, &mut h, 0, 0, 0);
@@ -626,7 +758,7 @@ mod tests {
         d.advance(&mut Cx::new(&mut h, 1, 0, 0));
         for (offset, value) in [
             (8, format),
-            (0x18, 0x10000 | u64::from(width - 1)),
+            (0x18, (u64::from(height - 1) << 16) | u64::from(width - 1)),
             (0xc4, 64),
             (0xd0, u64::from(stride)),
             (
@@ -640,6 +772,10 @@ mod tests {
         }
         h.now = 33;
         (d, h)
+    }
+    /// Output setup: `+08 = format`, `width` x 2 rows, exponent `exponent`.
+    fn output(d: Movdc, format: u64, width: u32, exponent: u32, stride: u32) -> (Movdc, Clock) {
+        output_size(d, format, width, 2, exponent, stride)
     }
     #[test]
     fn format_one_stays_refused_without_the_option() {
@@ -694,7 +830,7 @@ mod tests {
             assert!(d.state.pending);
         }
         // A width the factor 6 does not divide and a pitch shorter than the
-        // line stay refused, as do formats 2 and 3.
+        // line stay refused, as do format 2 and non-0x100 formats.
         for (width, stride) in [(1920 - 64, 0x1800), (1920, 5120 - 4)] {
             let (mut d, mut h) = output(new(), 0x101, width, 5, stride);
             let mut cx = Cx::new(&mut h, 0, 0, 0);
@@ -703,12 +839,105 @@ mod tests {
             assert_eq!(d.state.frames, 0);
             assert!(h.ram.iter().all(|v| *v == 0xaa));
         }
-        for format in [0x102, 0x103, 0x1] {
+        for format in [0x102, 0x1] {
             let (mut d, mut h) = output(new(), format, 192, 5, 200);
             let mut cx = Cx::new(&mut h, 0, 0, 0);
             d.advance(&mut cx);
             assert!(cx.refusal().is_some(), "{format:#x}");
             assert_eq!(d.state.frames, 0);
+        }
+    }
+    #[test]
+    fn format_three_writes_neutral_10_bit_4_2_0_y0l2_line_pairs() {
+        // 1920 = 15 x (4 << 5): X-T4 2.12 4K movie live view output at stride 0x2400
+        // across 540 line-pair pitch rows (1080 / 2).
+        let (mut d, mut h) = output_size(
+            Movdc::new(0xfff72000, 108, 3, 20, 81).unwrap(),
+            0x103,
+            1920,
+            1080,
+            5,
+            0x2400,
+        );
+        let mut cx = Cx::new(&mut h, 0, 0, 0);
+        d.advance(&mut cx);
+        assert_eq!(cx.refusal(), None);
+        let block = frame::y0l2_block([81 << 2; 4], 512, 512).to_le_bytes();
+        assert_eq!(block, [0x44, 0x01, 0x48, 0x14, 0x44, 0x01, 0x48, 0x14]);
+        let expected_row = block.repeat(1920 / 2);
+        assert_eq!(expected_row.len(), 1920 * 4);
+        let rows = 1080usize / 2;
+        let stride = 0x2400usize;
+        for r in 0..rows {
+            let start = 64 + r * stride;
+            assert_eq!(
+                h.ram[start..start + expected_row.len()],
+                expected_row,
+                "row {r}"
+            );
+            assert!(
+                h.ram[start + expected_row.len()..start + stride]
+                    .iter()
+                    .all(|v| *v == 0xaa),
+                "row {r} padding"
+            );
+        }
+        assert!(
+            h.ram[..64]
+                .iter()
+                .chain(&h.ram[64 + rows * stride..])
+                .all(|v| *v == 0xaa)
+        );
+        assert!(h.irqs.contains(&(33, 108, true)));
+        assert_eq!(d.state.frames, 1);
+        assert!(d.state.pending);
+
+        // Odd height rounds pitch row count up to ceil(height / 2).
+        let (mut d, mut h) = output_size(
+            Movdc::new(0xfff72000, 108, 3, 20, 81).unwrap(),
+            0x103,
+            8,
+            3,
+            1,
+            32,
+        );
+        let mut cx = Cx::new(&mut h, 0, 0, 0);
+        d.advance(&mut cx);
+        assert_eq!(cx.refusal(), None);
+        assert_eq!(h.ram[64..96], block.repeat(4));
+        assert_eq!(h.ram[96..128], block.repeat(4));
+        assert!(h.ram[..64].iter().chain(&h.ram[128..]).all(|v| *v == 0xaa));
+    }
+    #[test]
+    fn format_three_refuses_bad_width_stride_or_chroma_plane() {
+        let new = || Movdc::new(0xfff72000, 108, 3, 20, 81).unwrap();
+        // 1920 - 64 = 1856 is a multiple of 64, not of 4 << 5 = 128.
+        for (width, stride) in [
+            (1920 - 64, 0x2400),
+            (1920, 1920 * 4 - 4),
+            (1920, 1920 * 4 + 2),
+        ] {
+            let (mut d, mut h) = output_size(new(), 0x103, width, 1080, 5, stride);
+            let mut cx = Cx::new(&mut h, 0, 0, 0);
+            d.advance(&mut cx);
+            assert!(cx.refusal().is_some(), "{width} {stride}");
+            assert_eq!(d.state.frames, 0);
+            assert!(!d.state.pending);
+            assert!(h.ram.iter().all(|v| *v == 0xaa));
+        }
+        for offset in [0xc8, 0xcc] {
+            let (mut d, mut h) = output_size(new(), 0x103, 1920, 1080, 5, 0x2400);
+            // Set the chroma plane before the frame is due: a register write
+            // first advances the block, so writing it at 33 would emit the frame.
+            h.now = 13;
+            put(&mut d, &mut h, 0, offset, 0x1000);
+            h.now = 33;
+            let mut cx = Cx::new(&mut h, 0, 0, 0);
+            d.advance(&mut cx);
+            assert!(cx.refusal().is_some(), "{offset:#x}");
+            assert_eq!(d.state.frames, 0);
+            assert!(!d.state.pending);
+            assert!(h.ram.iter().all(|v| *v == 0xaa));
         }
     }
     #[test]
@@ -724,9 +953,9 @@ mod tests {
     }
     #[test]
     fn frames_follow_a_source_frame_clock_once_it_has_one() {
-        // A source whose frames end at 40, 80, 120, ... and that has no frame clock before 40.
+        // A source whose frames end at 50, 90, 130, ... and that has no frame clock before 40.
         let source: FrameSource =
-            std::sync::Arc::new(|after: u64| (after >= 40).then(|| (after / 40 + 1) * 40));
+            std::sync::Arc::new(|after: u64| (after >= 40).then(|| (after + 30) / 40 * 40 + 10));
         let (d, mut h) = setup(0x1000, 0x10030002);
         let mut d = d.with_frame_source(source);
         let mut at = |d: &mut Movdc, now: u64| {
@@ -737,9 +966,79 @@ mod tests {
         // No source clock yet: the stand-in period.
         assert_eq!(at(&mut d, 33), Some(53));
         // Then each frame completes one tick after the source frame it processes.
-        assert_eq!(at(&mut d, 53), Some(81));
-        assert_eq!(at(&mut d, 81), Some(121));
+        assert_eq!(at(&mut d, 53), Some(91));
+        assert_eq!(at(&mut d, 91), Some(131));
         assert_eq!(d.state.frames, 3);
+    }
+    #[test]
+    fn an_output_started_within_a_source_frame_takes_the_next_one() {
+        // A source whose frames end at 50, 90, 130, ...
+        let source: FrameSource =
+            std::sync::Arc::new(|after: u64| Some((after + 30) / 40 * 40 + 10));
+        let (d, mut h) = setup(0x1000, 0x10030002);
+        let mut d = d.with_frame_source(source);
+        // Started at 30, within the frame that ends at 50: its first frame is the one ending at
+        // 90, and each later one follows the frame before.
+        h.now = 30;
+        put(&mut d, &mut h, 0x1000, 4, 0);
+        put(&mut d, &mut h, 0x1000, 4, 1);
+        assert_eq!(d.next_deadline(30), Some(91));
+        h.now = 91;
+        d.advance(&mut Cx::new(&mut h, 0, 0x1000, 0));
+        assert_eq!(d.state.frames, 1);
+        assert_eq!(d.next_deadline(91), Some(131));
+        // Stopped and started again within a frame (at 100): the frame ending at 130 is skipped.
+        h.now = 100;
+        put(&mut d, &mut h, 0x1000, 4, 0);
+        put(&mut d, &mut h, 0x1000, 4, 1);
+        assert_eq!(d.next_deadline(100), Some(171));
+    }
+    #[test]
+    fn with_frame_starts_the_run_bit_is_taken_at_each_source_frame_start() {
+        // A source whose frames start at 20, 60, 100, ... and end at 50, 90, 130, ...
+        let ends: FrameSource = std::sync::Arc::new(|after: u64| Some((after + 30) / 40 * 40 + 10));
+        let starts: FrameStart =
+            std::sync::Arc::new(|at: u64| (at >= 20).then(|| (at - 20) / 40 * 40 + 20));
+        let (d, mut h) = setup(0x1000, 0x10030002);
+        let mut d = d.with_frame_source(ends).with_frame_start(starts);
+        h.now = 14;
+        put(&mut d, &mut h, 0x1000, 0, 0);
+        // Started at 30, within the frame from 20 to 50: its first frame ends at 90.
+        h.now = 30;
+        put(&mut d, &mut h, 0x1000, 4, 1);
+        assert_eq!(d.next_deadline(30), Some(91));
+        // Stopped at 55, before that frame starts: the frame is dropped.
+        h.now = 55;
+        put(&mut d, &mut h, 0x1000, 4, 0);
+        assert_eq!(d.next_deadline(55), None);
+        // Started at 55, between two frames: its first frame completes one frame behind, after
+        // the second frame end.
+        put(&mut d, &mut h, 0x1000, 4, 1);
+        assert_eq!(d.next_deadline(55), Some(131));
+        // Stopped at 58, before the next frame starts: nothing was taken.
+        h.now = 58;
+        put(&mut d, &mut h, 0x1000, 4, 0);
+        assert_eq!(d.next_deadline(58), None);
+        put(&mut d, &mut h, 0x1000, 4, 1);
+        assert_eq!(d.next_deadline(58), Some(131));
+        // Stopped at 64, just after the next frame's start: the frame completes, and none after
+        // it.
+        h.now = 64;
+        put(&mut d, &mut h, 0x1000, 4, 0);
+        assert_eq!(d.next_deadline(64), Some(131));
+        h.now = 131;
+        d.advance(&mut Cx::new(&mut h, 0, 0x1000, 0));
+        assert_eq!(d.state.frames, 1);
+        assert!(d.state.pending);
+        assert_eq!(d.next_deadline(131), None);
+        // A reset drops a frame in progress.
+        h.now = 135;
+        put(&mut d, &mut h, 0x1000, 0xdc, 1);
+        put(&mut d, &mut h, 0x1000, 4, 1);
+        assert_eq!(d.next_deadline(135), Some(211));
+        h.now = 144;
+        put(&mut d, &mut h, 0x1000, 0, 0);
+        assert_eq!(d.next_deadline(144), Some(147));
     }
     #[test]
     fn checkpoints_keep_the_format_option() {

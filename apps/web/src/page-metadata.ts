@@ -1,8 +1,11 @@
+import { releasePageTag, releasePath } from './patch/releases';
+import { bodyAt } from './bodies/routes.ts';
 import { fluidKitPageAt, fluidKitPlayground, fluidKitRoot } from './docs/fluid-kit-pages';
-import { componentHref, isFluidKit } from './docs/sdk-routes';
+import { cameraIconsRoot, componentHref, isFluidKit } from './docs/sdk-routes';
 import { focalComponents } from './docs/sdk-data';
 import { isManualPath } from './docs/manual-routes';
 import { textPagePath, textPages } from './text/routes';
+import { communityRoute } from './community/routes';
 import { siteOrigin } from './site-origin';
 
 // The head is rendered on the server. Keep the manual data out of the shared client entry.
@@ -11,6 +14,10 @@ const manualPageTitle = import.meta.env.SSR
   : undefined;
 
 const pages = {
+  [cameraIconsRoot]: {
+    title: 'Camera Icons · SDK · FujiMod',
+    description: 'SVG camera menu icons, palette previews, and drawing guidelines.',
+  },
   '/404/': {
     title: 'Page not found · Fujimod',
     description: 'There is no Fujimod page at this address.',
@@ -51,10 +58,20 @@ const pages = {
     description:
       'Record button, dial, and switch changes over USB to help Fujimod identify your camera’s controls.',
   },
+  '/community/': {
+    title: 'Community · Fujimod',
+    description:
+      'People making and testing their own Fujimod builds. Not reviewed or supported by Fujimod.',
+  },
   '/bug/': {
     title: 'Report a camera bug · Fujimod',
     description:
       'Retrieve a Fujimod bug report from your camera over USB or from its SD card, then download or submit it.',
+  },
+  '/releases/latest/': {
+    title: 'Latest release · Fujimod',
+    description:
+      'Fujimod release notes, SD card downloads and installation instructions for your camera.',
   },
   '/recovery/': {
     title: 'Recover your camera · Fujimod',
@@ -78,6 +95,30 @@ export function pageMetadata(path: string) {
     };
   }
   const normalized = path.endsWith('/') ? path : path + '/';
+  const tag = releasePageTag(path);
+  if (tag && tag !== 'latest')
+    return {
+      title: 'Fujimod ' + tag + ' · Release notes',
+      description: 'Release notes for Fujimod ' + tag + '.',
+      canonical: siteOrigin + releasePath(tag),
+    };
+  const community = communityRoute(path);
+  if (community?.kind === 'page' && community.page.kind !== 'people') {
+    const { page } = community;
+    return {
+      title: `${page.kind === 'build' ? `${page.slug} by ` : ''}@${page.login} · Fujimod community`,
+      description: pages['/community/'].description,
+      canonical: siteOrigin + normalized,
+    };
+  }
+  const body = bodyAt(normalized);
+  if (body)
+    return {
+      title: body.model + ' · Fujimod',
+      description:
+        'Fujimod support, controls and development progress for the Fujifilm ' + body.model + '.',
+      canonical: siteOrigin + normalized,
+    };
   if (manualPageTitle && isManualPath(normalized))
     return {
       title: `${manualPageTitle(normalized)} · Fujimod`,
@@ -101,13 +142,13 @@ export function pageMetadata(path: string) {
   if (normalized === '/docs/design/')
     return {
       title: 'Design · FujiMod',
-      description: 'Prototypes of Fujimod camera screens.',
+      description: 'Interactive camera and companion app prototypes.',
       canonical: siteOrigin + normalized,
     };
   if (normalized === '/docs/design/custom-settings-editor/')
     return {
       title: 'Custom settings editor · Design · FujiMod',
-      description: 'The custom settings editor and film editor prototype.',
+      description: 'Combine recipe layers, edit film and assign controls over live view.',
       canonical: siteOrigin + normalized,
     };
   if (normalized === '/features/custom-settings-editor/')
@@ -121,6 +162,13 @@ export function pageMetadata(path: string) {
       title: 'Fujimod Playback Demo',
       description:
         'An interactive prototype of a modernized playback UI for Fujifilm cameras with grouped bursts, culling, compare, and calendar views.',
+      canonical: siteOrigin + normalized,
+    };
+  if (normalized === '/docs/design/app/')
+    return {
+      title: 'Companion app · Design · FujiMod',
+      description:
+        'Explore the iPhone companion prototype with sample cameras, photos and custom settings.',
       canonical: siteOrigin + normalized,
     };
   if (normalized === '/docs/design/kit/')

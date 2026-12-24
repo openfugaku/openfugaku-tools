@@ -318,6 +318,12 @@ impl SdHost {
     pub fn new(options: Options, wiring: Wiring) -> Result<Self, String> {
         Self::construct(options, wiring.card, wiring.contacts, Some(wiring.irq))
     }
+    /// Pre-initialize SDHCI Power Control (+0x29, i.e., `regs[0x28]` bits 15..8)
+    /// when a hardware reset handoff enters with slot bus power already enabled.
+    pub fn with_initial_power_control(mut self, value: u8) -> Self {
+        self.regs.set(0x28, u16::from(value) << 8);
+        self
+    }
     /// Connect the card supply pad declared by `Options::supply`.
     pub fn with_supply(mut self, history: Arc<dyn OutputLowHistory>) -> Result<Self, String> {
         let Some(supply) = self.options.supply else {
@@ -1589,7 +1595,11 @@ impl SdHost {
             // Bit 12 (Host Version 4 Enable, the X-T5 slot driver writes 0x1100)
             // and bits 4-5 (driver strength select, 0x30 after CMD6) are stored
             // with no effect: they select nothing on the modeled lanes.
-            || offset == 0x3e && value & !0x1130 != 0 && value & !0x1137 != 0
+            // Bit 14 (Asynchronous Interrupt Enable) lets an SDIO card raise
+            // its interrupt while the clock is stopped; X-T3 5.11 sets it on
+            // its third host (0x108a484). A memory card has no card interrupt,
+            // so it is stored with no effect.
+            || offset == 0x3e && value & !0x5130 != 0 && value & !0x5137 != 0
             || offset == 0x3e && value & 7 != 0 && value & 7 != 7
             || offset == 0x100 && value & !7 != 0
             || offset == 0x104 && value != 0
@@ -2060,10 +2070,11 @@ mod tests {
         assert_eq!(read(&mut m, &mut h, 0x2c, 4), 0);
     }
     #[test]
-    fn version_4_enable_and_driver_strength_are_stored_and_other_uhs_bits_refused() {
+    fn version_4_enable_driver_strength_and_async_interrupt_are_stored_and_other_uhs_bits_refused()
+    {
         let mut m = host(Protocol::Sdhc);
         let mut h = Ram::new(0x10000);
-        for value in [0x1100, 0x1130, 0x30] {
+        for value in [0x1100, 0x1130, 0x30, 0x4000, 0x4030] {
             write(&mut m, &mut h, 0x3e, 2, value);
             assert_eq!(read(&mut m, &mut h, 0x3e, 2), value);
         }
@@ -3246,5 +3257,28 @@ mod tests {
         due(&mut m, &mut h);
         assert!(h.effects.contains(&Effect::Write(0x40001000, 512)));
         assert_eq!(&h.bytes[0x1000..0x1200], &[0x7b; 512]);
+    }
+
+    #[test]
+    fn initial_power_control_survives_cmd_dat_reset_and_clears_on_full_reset() {
+        let mut m = host(Protocol::Sdhc).with_initial_power_control(0x0f);
+        let mut h = Ram::new(0x10000);
+        assert_eq!(read(&mut m, &mut h, 0x28, 2), 0x0f00);
+
+        // Handoff loaders reset only CMD and DAT lines while keeping slot bus power.
+        write(&mut m, &mut h, 0x2e, 2, 0x600);
+        assert_eq!(read(&mut m, &mut h, 0x28, 2), 0x0f00);
+
+        write(&mut m, &mut h, 0x2c, 2, 5);
+        due(&mut m, &mut h);
+        write(&mut m, &mut h, 0x34, 2, 0xffff);
+        write(&mut m, &mut h, 0x30, 2, 0xffff);
+        command(&mut m, &mut h, 0, 0);
+        due(&mut m, &mut h);
+        assert_eq!(read(&mut m, &mut h, 0x30, 2) & 0x8001, 1);
+
+        // Software Reset For All clears host/power control.
+        write(&mut m, &mut h, 0x2e, 2, 0x100);
+        assert_eq!(read(&mut m, &mut h, 0x28, 2), 0);
     }
 }

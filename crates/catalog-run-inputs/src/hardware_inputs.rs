@@ -360,7 +360,7 @@ pub struct Xt20TouchPanelInput {
     pub input_ready_irq: u64,
 }
 
-/// A byte I2C controller present on the body, with at most one peer on its bus.
+/// A byte I2C controller present on the body and the peers on its bus.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -368,13 +368,14 @@ pub struct Xt20TouchPanelInput {
 pub struct ByteI2cInput {
     /// Declared basis.
     pub basis: String,
-    /// Touch chip answering on this bus. At most one of `touch_chip` and `register_chip` is
+    /// Touch chip answering on this bus. At most one of `touch_chip` and `register_chips` is
     /// declared; the bus has no peer when both are absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub touch_chip: Option<TouchChipInput>,
-    /// Register-file chip answering on this bus.
+    /// Register-file chips on this bus, one to eight at distinct addresses, each answering
+    /// its own address. A bus with one chip lists one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub register_chip: Option<RegisterChipInput>,
+    pub register_chips: Option<Vec<RegisterChipInput>>,
 }
 
 /// A chip with one-byte register addresses: the first byte of a write selects a register,
@@ -390,8 +391,24 @@ pub struct RegisterChipInput {
     pub address: u8,
     /// Register values at power-on, as register and value pairs.
     pub registers: Vec<(u8, u8)>,
+    /// The chip takes a command byte (TAOS/AMS light and proximity sensors) instead of a
+    /// plain register address: bit 7 set, bits 6:5 the transaction type (0 repeated byte,
+    /// 1 auto-increment, 3 special function) and bits 4:0 the register.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_byte: Option<CommandByteInput>,
     /// Declared basis.
     pub basis: String,
+}
+
+/// The special functions of a command-byte register chip.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetCommandByteInput"))]
+pub struct CommandByteInput {
+    /// Special-function command bytes, each with the register whose bits it clears and
+    /// those bits: command byte, register, bit mask.
+    pub clears: Vec<(u8, u8, u8)>,
 }
 
 /// A touch chip with 16-bit register addresses and an input-ready interrupt.
@@ -602,6 +619,10 @@ pub struct CountdownDial {
     pub phase_ticks: u64,
     /// Gray-code phase at rest (A in bit 1, B in bit 0).
     pub rest_phase: u8,
+    /// Whether the dial's increase step counts the channel down; it counts up
+    /// when absent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub increase_counts_down: bool,
 }
 
 /// Frame period of the imaging pipeline: the frame sync, the statistics
@@ -822,6 +843,11 @@ pub struct SensorInput {
     pub frame_active_ticks: u64,
     /// Declared frame period ticks.
     pub frame_period_ticks: u64,
+    /// Output pad through which the firmware holds the sensor's read-out:
+    /// while it is a GPIO with its output latch high, frames end with no
+    /// end-of-frame timing line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readout_hold: Option<GpioPad>,
     /// Accept the sensor command block's single-read DMA descriptor.
     #[serde(default, skip_serializing_if = "is_false")]
     pub single_read_descriptor: bool,
@@ -1021,6 +1047,10 @@ pub struct PowerPeerRules {
     /// Fixed inputs that accept a write of exactly their declared value.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub echo_input_writes: Vec<u64>,
+    /// Bits an echoed input's write may set or clear, by register (decimal
+    /// keys). The write changes nothing; reads keep the declared input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub echo_write_masks: Option<BTreeMap<String, u64>>,
     /// Plain words outside the retained commit: a write stores, a read returns it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stored_registers: Vec<u64>,
@@ -1043,6 +1073,9 @@ pub struct PowerChecksumRegisters {
     pub disable_writes: Vec<DisableWrites>,
     /// Declared inputs.
     pub inputs: BTreeMap<String, u64>,
+    /// Bits driven by external contacts of the peer.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub input_masks: BTreeMap<String, u16>,
     /// Declared retained registers.
     pub retained_registers: Vec<u64>,
     /// Declared rtc.
@@ -1153,10 +1186,44 @@ pub struct StabilizerLink {
     /// Reply data by decimal command id; an id not listed replies 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replies: Option<BTreeMap<String, u64>>,
+    /// Declared block transfers (a virtual loader peer); without them the
+    /// link has its four-byte frames only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loader: Option<StabilizerLoader>,
     /// Output that holds the controller in reset while high.
     pub reset: GpioPad,
     /// Chip-select output and its active level.
     pub select: Select,
+}
+
+/// Declared block transfers of a virtual in-body stabilizer controller: block
+/// read and write sessions opened by link commands, packets of one block each
+/// (see `fujimod_emulator_xp4_io::stabilizer_link`). The controller side is
+/// not measured.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetStabilizerLoader"))]
+pub struct StabilizerLoader {
+    /// Declared basis.
+    pub basis: String,
+    /// Data bytes of one block packet: a power of two.
+    pub block_bytes: u64,
+    /// Virtual ticks from power applied with the reset output high to the
+    /// ready pad going low (the loader start).
+    pub boot_ticks: u64,
+    /// Virtual ticks the ready pad stays low after a programming step.
+    pub busy_ticks: u64,
+    /// Value of never-written bytes.
+    pub erased: u64,
+    /// Command id that opens a read session; data bits 3..0 select a region.
+    pub read_command: u64,
+    /// Flash address each read selector (decimal) reads from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_regions: Option<BTreeMap<String, u64>>,
+    /// Command ids that open a write session, in order: block count, address
+    /// high half, address low half.
+    pub write_commands: Vec<u64>,
 }
 
 /// Declared temperature input facts.
@@ -1258,6 +1325,21 @@ pub struct SubCpuClock {
     pub ticks_per_second: u64,
 }
 
+/// GPIO output pad that selects a battery gauge sharing a serial port with
+/// other logical devices; the gauge answers only while the pad is active.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetBatteryGaugeSelect"))]
+pub struct GaugeSelect {
+    /// GPIO bank whose data register carries the select.
+    pub port: u64,
+    /// Pin (bit of the data register) the select drives.
+    pub pin: u64,
+    /// The gauge answers while the pin reads high.
+    pub active_high: bool,
+}
+
 /// Declared byte-frame register peer behind one serial port.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1271,6 +1353,12 @@ pub struct BatteryGaugeInputs {
     /// Sixteen-bit registers, named by the even command byte, that do not
     /// read zero after reset.
     pub registers: Vec<SubCpuRegister>,
+    /// Optional chip select the body raises before a gauge transfer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub select: Option<GaugeSelect>,
+    /// Bytes per frame the gauge exchanges: three or four. Omitted means three.
+    #[serde(default)]
+    pub frame_bytes: Option<u8>,
 }
 
 /// Declared serial port with nothing attached.
@@ -1711,6 +1799,38 @@ impl Xp4Video {
     }
 }
 
+/// The XP4 imaging engine whose block carries the `KB_` trace tags: its
+/// register page, the line its completion raises and the run time a start
+/// takes. Read by the board option `kb_engine`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetXp4KbEngine"))]
+pub struct Xp4KbEngine {
+    /// Declared basis.
+    pub basis: String,
+    /// Register window base.
+    pub base: u64,
+    /// Interrupt line of the engine's completion.
+    pub irq: u64,
+    /// Ticks from a start to the engine's completion (a stand-in).
+    pub run_ticks: u64,
+}
+
+impl Xp4KbEngine {
+    /// Refuse an empty basis, an unaligned window and a zero run time.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.basis.trim().is_empty() || !self.base.is_multiple_of(0x1000) || self.run_ticks == 0
+        {
+            return Err(
+                "XP4 KB engine requires a basis, a page-aligned base and a non-zero run time"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+}
+
 /// The XP4 still develop from the sensor: a full-height sensor RAW DMA
 /// frame is the still picture, written from the host scene, and RECC
 /// develops its bands from the picture it recorded through the colour pages
@@ -1865,6 +1985,59 @@ pub struct CaptureInputs {
     pub basis: String,
 }
 
+/// Declared in-body stabilizer controller behind one X-Processor Pro
+/// serial port: its power output, ready pad and external interrupt line,
+/// declared delays and optional command replies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetStabilizer"))]
+pub struct StabilizerInputs {
+    /// Declared basis.
+    pub basis: String,
+    /// Serial port base address.
+    pub port: u64,
+    /// GPIO output the body powers the controller with: bank, register, bit.
+    pub power: (u64, u64, u64),
+    /// Ready input pad the controller drives: bank, pin.
+    pub ready: (u64, u64),
+    /// External interrupt line the ready pad reaches.
+    pub line: u64,
+    /// Guest ticks from power-on until the ready pad goes low.
+    pub ready_ticks: u64,
+    /// Guest ticks after command 0xc0 until the ready pad goes high again.
+    pub release_ticks: u64,
+    /// Guest ticks between power-output samples.
+    pub poll_ticks: u64,
+    /// Reply data as (decimal link command id, 16-bit data) pairs;
+    /// unlisted commands answer 0.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<(u64, u64)>,
+}
+
+impl StabilizerInputs {
+    /// Check the declared pads, line and delays before board construction.
+    pub fn validate(&self) -> Result<(), String> {
+        let (bank, register, bit) = self.power;
+        let (ready_bank, pin) = self.ready;
+        if bank >= 16 || register >= 5 || bit >= 16 || ready_bank >= 16 || pin >= 16 {
+            return Err("stabilizer pad is outside the X-Processor Pro bank range".into());
+        }
+        if self.line >= 16 {
+            return Err("stabilizer line is outside the external interrupt lines".into());
+        }
+        if [self.ready_ticks, self.release_ticks, self.poll_ticks].contains(&0) {
+            return Err("stabilizer delays must be positive".into());
+        }
+        for &(id, data) in &self.replies {
+            if id >= 0x200 || data > u64::from(u16::MAX) {
+                return Err(format!("stabilizer reply {id:#x} is out of range"));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Declared hardware reset facts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1955,6 +2128,9 @@ pub struct HardwareReset {
     /// Declared XP4 video unit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xp4_video: Option<Xp4Video>,
+    /// Declared XP4 imaging engine whose block carries the `KB_` trace tags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xp4_kb_engine: Option<Xp4KbEngine>,
     /// Declared XP4 still develop from the sensor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xp4_still_develop: Option<Xp4StillDevelop>,
@@ -1988,9 +2164,12 @@ pub struct HardwareReset {
     /// Declared spi inputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spi_inputs: Option<BTreeMap<String, SpiInputs>>,
-    /// Declared register-file peer on a serial port.
+    /// Declared sub-CPU register file on a serial port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sub_cpu: Option<SubCpuInputs>,
+    /// Declared in-body stabilizer controller on a XPP serial port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stabilizer: Option<StabilizerInputs>,
     /// Declared USB port: the cable's VBUS pin and the link speed a host
     /// negotiates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2129,6 +2308,11 @@ mod tests {
         let sensor: SensorInput = serde_json::from_value(sensor_opt_in.clone()).unwrap();
         assert!(sensor.single_read_descriptor);
         assert_eq!(serde_json::to_value(sensor).unwrap(), sensor_opt_in);
+        let mut sensor_hold = sensor_opt_in;
+        sensor_hold["readout_hold"] = serde_json::json!({"port": 4, "pin": 5});
+        let sensor: SensorInput = serde_json::from_value(sensor_hold.clone()).unwrap();
+        assert_eq!(sensor.readout_hold, Some(GpioPad { pin: 5, port: 4 }));
+        assert_eq!(serde_json::to_value(sensor).unwrap(), sensor_hold);
 
         let dotlcd = |basis: &str, transfer_bytes, delay_ticks| Xp4DotLcd {
             basis: basis.into(),

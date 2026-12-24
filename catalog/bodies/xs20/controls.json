@@ -480,10 +480,7 @@
       "assignable": false,
       "pushable": false,
       "default_function": "Slide to open or close the battery-chamber cover.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever"
-      }
+      "mechanical": true
     },
     "battery_latch": {
       "name": "Battery latch",
@@ -493,10 +490,7 @@
       "assignable": false,
       "pushable": true,
       "default_function": "Press to the side to release the battery for removal.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever"
-      }
+      "mechanical": true
     },
     "bluetooth_button": {
       "name": "Bluetooth button",
@@ -519,13 +513,7 @@
       "assignable": false,
       "pushable": false,
       "default_function": "Adjust the viewfinder focus until its indicators appear sharp.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "steps"
-        }
-      }
+      "mechanical": true
     },
     "disp_back_button": {
       "name": "DISP (display)/BACK button",
@@ -726,10 +714,7 @@
       "assignable": false,
       "pushable": true,
       "default_function": "Press while rotating the lens to remove it.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "button"
-      }
+      "mechanical": true
     },
     "menu_ok_button": {
       "name": "MENU/OK button",

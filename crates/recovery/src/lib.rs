@@ -18,6 +18,7 @@ pub mod ram_patch;
 mod xp4;
 mod xp5;
 pub mod xpp;
+use fujimod_catalog_sd_boot_v2::FirmwareSdBootV2;
 use image::{File, Packaging, Plan, Result, require};
 use serde::{Deserialize, Serialize};
 pub use xp4::{ColdStart, FileApi, SdCardRead, Setup, sd_card_fast_read::PackedStage};
@@ -212,6 +213,18 @@ pub struct Recipe {
     pub firmware_update: Option<serde_json::Value>,
     pub missing: Vec<String>,
 }
+/// The bundled XP5 SD boot v2 facts of a firmware.
+fn sd_boot_v2_facts(firmware_id: &str) -> Result<FirmwareSdBootV2> {
+    let documents: Vec<FirmwareSdBootV2> = serde_json::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/sd-boot-v2.generated.json"
+    )))
+    .map_err(|e| image::Error::Invalid(e.to_string()))?;
+    documents
+        .into_iter()
+        .find(|facts| facts.firmware_id == firmware_id)
+        .ok_or_else(|| image::Error::Invalid(format!("No SD boot v2 facts for {firmware_id}")))
+}
 impl Recipe {
     pub fn missing_facts(&self) -> Vec<String> {
         let mut missing = self.missing.clone();
@@ -361,6 +374,22 @@ impl Recipe {
             false,
         )
     }
+    /// `marble_init.bin` of XP5 SD boot v2 from the bundled facts of this firmware. The
+    /// startup runs the installed firmware, so no update file is read.
+    pub fn build_sd_boot_v2(&self) -> Result<Vec<image::File>> {
+        let facts = sd_boot_v2_facts(&self.firmware_id)?;
+        require(
+            facts.update_sha256 == self.source_sha256,
+            "The SD boot v2 facts describe another update",
+        )?;
+        let setup = self.xp5.as_ref().ok_or_else(|| {
+            image::Error::Invalid(format!(
+                "Missing XP5 flash/setup bindings: {}",
+                self.missing.join(", ")
+            ))
+        })?;
+        xp5::sd_boot_v2::package(setup, &facts)
+    }
     /// Boot files retain the stock updater and storage drivers. DAT is copied
     /// verbatim to its required root filename, including signed containers.
     /// XP4 recovery cards use the full-image layout that booted X-S10, X100V
@@ -381,6 +410,22 @@ impl Recipe {
             .as_ref()
             .ok_or_else(|| image::Error::Invalid("Missing XP4 file API".into()))?;
         xp4::sd_card_fast_read::bind_packed_stage(ffinit, api.load_address, stage)
+    }
+    /// `ffinit` with the zero-ranges stage placed and FFINIT's RAM entry
+    /// routed through it, so FFINIT zeroes `ranges` (`(start, end)`, at most
+    /// four, 32-byte aligned, ordered, clear of the payload and FFINIT's
+    /// workspace) before it enters RAM. With no ranges `ffinit` is unchanged.
+    /// Bind any packed stage first or after: both routes end at the stage.
+    pub fn bind_sd_card_zero_ranges(&self, ffinit: &mut [u8], ranges: &[(u32, u32)]) -> Result<()> {
+        require(
+            matches!(self.generation, Generation::Xp4),
+            "FFINIT zero ranges require XP4",
+        )?;
+        let api = self
+            .file_api
+            .as_ref()
+            .ok_or_else(|| image::Error::Invalid("Missing XP4 file API".into()))?;
+        xp4::zero_ranges::install(ffinit, api.load_address, ranges)
     }
     /// `build`, with an XP4 SD card's FFBOOT read selected. Other generations
     /// accept only `SdCardRead::Rom`.
@@ -546,10 +591,10 @@ impl Recipe {
             fujimod_firmware::sha256(identity.to_string().as_bytes())
         })
     }
-    /// Build an EXR II card entry that loads stage 1 from NAND, then stage 2.
+    /// Build the EXR II SD card header and stage 1, without a release loader.
     /// The board's memory setup header is verified against the supplied update;
-    /// the packaged loaders are the same for every EXR II body.
-    pub fn build_ota_startup(&self, source: &[u8]) -> Result<Vec<File>> {
+    /// the stage 1 loader is the same for every EXR II body.
+    pub fn build_ota_stage1(&self, source: &[u8]) -> Result<Vec<File>> {
         require(
             matches!(self.generation, Generation::Exr2),
             "OTA startup requires EXR II",
@@ -567,11 +612,18 @@ impl Recipe {
         // One universal stage-1 loader for every EXR II body: no early LED
         // table is staged in, so the same FFBOOT.BIN boots any of them.
         let stage1 = include_bytes!("../assets/sd-boot-v2-stage1-sd-card.generated.bin").to_vec();
-        let mut files = packaging.package_bytes(&inverted, packaging.entry, stage1)?;
-        files.push(File::new(
-            "FM_EXR2.BIN",
-            include_bytes!("../assets/sd-boot-v2-stage2.generated.bin").to_vec(),
-        )?);
+        packaging.package_bytes(&inverted, packaging.entry, stage1)
+    }
+
+    /// Pair the SD card header and stage 1 with the selected release's FM_EXR2.BIN.
+    pub fn build_ota_startup(&self, source: &[u8], stage2: &[u8]) -> Result<Vec<File>> {
+        let mut files = self.build_ota_stage1(source)?;
+        // Leave the final 4 KiB of the staging area for the chain handoff.
+        require(
+            (1..=0x1f000).contains(&stage2.len()),
+            "Invalid FM_EXR2.BIN length",
+        )?;
+        files.push(File::new("FM_EXR2.BIN", stage2.to_vec())?);
         Ok(files)
     }
 

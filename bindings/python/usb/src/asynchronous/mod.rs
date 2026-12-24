@@ -87,6 +87,8 @@ pub struct AsyncSession {
     token: u16,
     packet_bytes: u32,
     mount: Arc<Mutex<Option<MountHarness>>>,
+    /// JSON receipt of the last completed card file operation.
+    card_receipt: Arc<Mutex<Option<String>>>,
 }
 impl AsyncSession {
     /// The firmware's configuration command limit in bytes.
@@ -100,6 +102,7 @@ impl AsyncSession {
             inner: Arc::new(Mutex::new(Slot::Open(Box::new(native)))),
             limits,
             mount: Arc::new(Mutex::new(None)),
+            card_receipt: Arc::new(Mutex::new(None)),
         }
     }
     /// Run a native ff80 operation on the open session.

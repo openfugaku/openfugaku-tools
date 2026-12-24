@@ -30,6 +30,6 @@ pub mod test_host;
 pub mod work;
 pub mod xp5;
 
-pub use bus::{Cx, Device, Host, HostSceneSlot, PostedWrite};
+pub use bus::{BusView, Cx, Device, Host, HostSceneSlot, PostedWrite};
 pub use map::WordMap;
 pub use record::{Action, Record, Unsupported, Value};

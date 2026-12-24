@@ -23,7 +23,7 @@ impl Session {
     /// Session limits bounded by the firmware's located service setup, so a
     /// firmware that accepts fewer bytes per read than a packet holds (X-T1
     /// 5.52: 248) is never asked for more.
-    fn firmware_limits(&self, firmware_id: &str) -> Result<Limits, JsValue> {
+    pub(crate) fn firmware_limits(&self, firmware_id: &str) -> Result<Limits, JsValue> {
         Limits {
             memory: self.limits.memory,
             configuration: self.limits.configuration,
@@ -318,6 +318,15 @@ impl Session {
             limits: self.firmware_limits(firmware_id)?,
         })))
     }
+}
+/// Whether the firmware's flash backup needs `prepareServiceSession` first.
+/// A firmware without flash facts keeps the preparation, as its backup cannot
+/// run and reports the missing facts itself.
+#[wasm_bindgen(js_name=flashBackupRequiresServiceSession)]
+pub fn flash_backup_requires_service_session(firmware_id: &str) -> Result<bool, JsValue> {
+    Ok(crate::reference::resolve(firmware_id)?
+        .flash
+        .is_none_or(|flash| fujimod_workflows::flash::requires_service_session(&flash)))
 }
 pub(crate) struct Restart {
     restart: fujimod_catalog_restart::FirmwareRestart,

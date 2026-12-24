@@ -1,3 +1,4 @@
+import { bodyPages } from '../bodies/routes';
 import { render } from '@solidjs/web';
 import { flush } from 'solid-js';
 import { afterEach, expect, test } from 'vite-plus/test';
@@ -20,6 +21,7 @@ function homepageTable() {
     () => (
       <CameraTable
         columns={generations}
+        allBodies
         progress={cameraProgress}
         nextRelease={new Set(releaseBodies)}
       />
@@ -72,10 +74,13 @@ test('GFX bodies are grouped by their catalog processor', () => {
   expect(group('X-Processor 5').models).toContain('GFX100RF');
 });
 
-test('every started model has a processor group', () => {
-  const listed = new Set(generations.flat().flatMap((group) => group.models));
+test('every started model is listed, under its processor group or Other cameras', () => {
+  const host = homepageTable();
   for (const document of Object.values(cameraProgress).filter(started))
-    expect(listed, document.model).toContain(document.model);
+    expect(
+      host.querySelector(`[aria-label^="${document.model} progress"]`),
+      document.model,
+    ).not.toBeNull();
 });
 
 test('every body the next release ships is outlined in the homepage table', () => {
@@ -88,4 +93,25 @@ test('every body the next release ships is outlined in the homepage table', () =
     (name) => name.textContent,
   );
   expect(outlined.sort()).toEqual(shipped.map((document) => document.model).sort());
+});
+
+test('every listed camera gets its own decorative drawing, including models with spaces', () => {
+  const host = homepageTable();
+  for (const model of generations.flat().flatMap((group) => group.models)) {
+    const filename = model.replaceAll(' ', '-') + '.generated.svg';
+    const image = host.querySelector<HTMLImageElement>(`img[src*="/${filename}"]`);
+    expect(image?.getAttribute('alt'), model).toBe('');
+    expect(image?.closest('a')?.getAttribute('href'), model).toBe(
+      '/bodies/' + model.toLowerCase().replaceAll(' ', '-') + '/',
+    );
+    expect(image?.closest('.progress-row, .rest span')?.textContent, model).toContain(model);
+  }
+});
+
+test('all illustrated bodies are discoverable from the homepage including ungrouped models', () => {
+  const host = homepageTable();
+  const links = [...host.querySelectorAll('a.camera-illustration')].map(
+    (a) => a.getAttribute('href') ?? '',
+  );
+  expect(links.sort()).toEqual(bodyPages.map((b) => b.path).sort());
 });

@@ -23,6 +23,11 @@
 //! master's NACK of a received byte). The interrupt line follows INT and INTE.
 //! Clearing MSS sends a STOP, which takes effect when written.
 //!
+//! Targets with outputs of their own (an interrupt line, a conversion clock)
+//! are updated after each completed data byte and after a STOP, at their own
+//! scheduled events, and at the deadline they name for an external input or an
+//! output that a START changed.
+//!
 //! An address with no attached target is not acknowledged. Targets acknowledge
 //! every data byte; a write or read the target does not model refuses. Slave
 //! mode, the slave address register (`0x0c`), general calls, arbitration loss,
@@ -220,6 +225,7 @@ impl<B: Bus> Controller<B> {
                 s.bsr = 0;
                 s.received = false;
                 self.bus.stop();
+                self.bus.update_targets(cx, false);
             }
             return Ok(());
         }
@@ -329,6 +335,7 @@ impl<B: Bus> Controller<B> {
             }
             Operation::Read { ack } => {
                 s.dar = self.bus.read()?;
+                self.bus.update_targets(cx, false);
                 s.received = true;
                 s.bsr = BSR_BB | if ack { 0 } else { BSR_LRB };
             }
@@ -407,6 +414,28 @@ impl<B: Bus> Device for Controller<B> {
         &mut self,
     ) -> Option<&mut (dyn fujimod_emulator_devices::capability::ProximityInput + 'static)> {
         self.bus.proximity_input_mut()
+    }
+    fn touch_panel(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::TouchPanel + 'static)> {
+        self.bus.touch_panel()
+    }
+    fn touch_panel_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::TouchPanel + 'static)> {
+        self.bus.touch_panel_mut()
+    }
+    fn advance(&mut self, cx: &mut Cx<'_>) {
+        if self
+            .bus
+            .next_deadline(cx.now())
+            .is_some_and(|at| at <= cx.now())
+        {
+            self.bus.update_targets(cx, false);
+        }
+    }
+    fn next_deadline(&self, now: u64) -> Option<u64> {
+        self.bus.next_deadline(now)
     }
     fn event(&mut self, cx: &mut Cx<'_>, token: u64) {
         if token == TARGET_EVENT {

@@ -56,6 +56,34 @@ pub fn build(
 /// Build a session with caller-owned SPI peers. A peer's base must not also
 /// be declared by the definition. The ordinary SPI and DMA paths own it.
 pub fn build_with_spi_inputs(
+    graph: factory::Graph,
+    definition: Definition,
+    storage_image: Option<Vec<u8>>,
+    card_files: Vec<(String, Vec<u8>)>,
+    card_media: Vec<(usize, fujimod_emulator_devices::parts::sd_card::Card)>,
+    mode: Mode,
+    engine: RunEngine,
+    record: serde_json::Value,
+    device_space: DeviceSpace,
+    spi_inputs: OwnedSpiInputs,
+) -> Result<(fujimod_emulator_session::Session, Inputs), String> {
+    build_at_epoch(
+        graph,
+        definition,
+        storage_image,
+        card_files,
+        card_media,
+        mode,
+        engine,
+        record,
+        device_space,
+        spi_inputs,
+        None,
+    )
+}
+
+/// Recreate the same application board at an existing session timeline boundary.
+pub fn build_at_epoch(
     mut graph: factory::Graph,
     mut definition: Definition,
     storage_image: Option<Vec<u8>>,
@@ -66,6 +94,7 @@ pub fn build_with_spi_inputs(
     record: serde_json::Value,
     device_space: DeviceSpace,
     spi_inputs: OwnedSpiInputs,
+    epoch: Option<(u64, Vec<u64>)>,
 ) -> Result<(fujimod_emulator_session::Session, Inputs), String> {
     let cores = graph.processors.len();
     if cores != definition.cores || !(1..=4).contains(&cores) {
@@ -326,18 +355,20 @@ pub fn build_with_spi_inputs(
     }
     windows.extend(fixed);
     // DRAM the bus masters address above the processors' DRAM space, where
-    // the physical map holds no device or memory. No processor maps it. One
-    // backing holds every span; it sits above the bus limit, so it does not
-    // alias the on-chip memories that share these bus addresses.
+    // the physical map holds no memory. No processor maps it. The processors'
+    // device windows do not hide it: bus masters reach memory only, and the
+    // X-T4's FILM SIMULATION BKT buffer runs from 0xf8d10000 across the still
+    // DSP's windows. One backing holds every span; it sits above the bus
+    // limit, so it does not alias the on-chip memories that share these bus
+    // addresses.
     let bus_spans = match bus_dram {
         Some((start, limit)) => {
-            let occupied: Vec<(u64, u64)> = graph
+            let memories: Vec<(u64, u64)> = graph
                 .ram
                 .iter()
                 .map(|ram| (ram.base, ram.base + ram.size as u64))
-                .chain(windows.iter().copied())
                 .collect();
-            let spans = bus_dram_spans(start, limit, &occupied)?;
+            let spans = bus_dram_spans(start, limit, &memories)?;
             let mut physical = limit;
             for &(address, end) in &spans {
                 let size =
@@ -442,6 +473,9 @@ pub fn build_with_spi_inputs(
         },
     };
     let mut factory_options = factory::Options::new(engine).with_coherent_ranges(coherence);
+    if let Some((tick, instructions)) = epoch {
+        factory_options = factory_options.with_epoch(tick, instructions);
+    }
     if let Some(ticks) = parallel_windows
         && graph.supports_parallel_windows()
     {
@@ -845,6 +879,62 @@ fn serial_flash(session: &fujimod_emulator_session::Session) -> Result<usize, St
         .map_err(|_| "Board has no XP4 NOR".to_string())
 }
 
+pub fn spi_node_name(base: u64) -> &'static str {
+    fujimod_emulator_xp4_io::spi::Spi::device_name(base)
+}
+
+/// Attach the body-declared supply to the serial controller's peer before execution.
+pub fn attach_power_supply(
+    session: &mut fujimod_emulator_session::Session,
+    name: String,
+    controller: u64,
+    wiring: fujimod_emulator_devices::power_supply::SerialHold,
+    retained: Option<&[u8]>,
+) -> Result<(), String> {
+    let node = session.node(spi_node_name(controller))?;
+    let supply = session
+        .board
+        .edit_device::<Connected<fujimod_emulator_xp4_io::spi::Spi>, _>(node, |spi| {
+            spi.0
+                .lock()
+                .map_err(|_| "XP4 SPI lock poisoned")?
+                .connect_supply(wiring, retained)
+        })?;
+    session.resources.register_power_supply(name, supply)
+}
+
+/// Change a declared register of the register-file chip at seven-bit `address`
+/// on the XP4 byte I2C bus `node`, mid-run, as the chip's own sensing would (a
+/// proximity sample, a status bit). The firmware sees the value only through
+/// its normal bus transfers. A node that is not a byte I2C bus, an address the
+/// bus does not declare, or an undeclared register refuses.
+pub fn byte_i2c_register_input(
+    session: &mut fujimod_emulator_session::Session,
+    node: &str,
+    address: u8,
+    register: u16,
+    value: u8,
+) -> Result<(), String> {
+    use fujimod_emulator_xp4_io::i2c::ByteI2c;
+    let id = session.node(node)?;
+    session
+        .board
+        .with_device::<ByteI2c, _>(id, |_| ())
+        .map_err(|_| format!("session node {node} is not an XP4 byte I2C bus"))?;
+    let moved = session
+        .board
+        .with_device_inputs::<ByteI2c, _>(id, |i2c, _| {
+            i2c.set_register_input(address, register, value)
+        })?;
+    if moved {
+        Ok(())
+    } else {
+        Err(format!(
+            "byte I2C bus {node} declares no register chip at {address:#x}"
+        ))
+    }
+}
+
 /// Completed NOR contents, without controller or processor state.
 pub fn nor_medium(session: &fujimod_emulator_session::Session) -> Result<Vec<u8>, String> {
     session
@@ -1093,14 +1183,14 @@ mod tests {
     use fujimod_emulator_devices::test_host::{TestHost, write};
 
     /// The X-T4's DRAM above its 0xf0000000 processor space reaches the bus
-    /// around the flash window, the device pages and the on-chip memories;
-    /// partly covered pages stay with the device.
+    /// around the memories that share its addresses; partly covered pages
+    /// stay with the memory.
     #[test]
-    fn bus_dram_spans_skip_every_device_and_memory_page() {
+    fn bus_dram_spans_skip_every_memory_page() {
         let occupied = [
             (0, 0xf000_0000),
             (0xf000_0000, 0xf800_0000),
-            (0xfa00_0010, 0xfa00_0020),
+            (0xfe00_0010, 0xfe00_0020),
             (0xff50_0000, 0xff50_5000),
             (0xffff_1000, 0xffff_3000),
             (0x1_2000_0000, 0x1_3000_0000),
@@ -1109,8 +1199,8 @@ mod tests {
         assert_eq!(
             spans,
             [
-                (0xf800_0000, 0xfa00_0000),
-                (0xfa00_1000, 0xff50_0000),
+                (0xf800_0000, 0xfe00_0000),
+                (0xfe00_1000, 0xff50_0000),
                 (0xff50_5000, 0xffff_1000),
                 (0xffff_3000, 0x1_0000_0000),
             ]

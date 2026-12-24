@@ -41,7 +41,8 @@ struct Program {
 pub(crate) struct SerialState {
     options: Options,
     gpio: Pads,
-    input: Option<FixedInput>,
+    input: Option<Box<dyn Endpoint>>,
+    external: bool,
     registers: WordMap,
     shifter: Shifter,
     dma: PeripheralDma,
@@ -60,11 +61,9 @@ impl SerialState {
             input.presence.pin.validate()?;
             if input.presence.pin.port >= 16 || input.required[0] & 1 != 0 || input.required[2] != 0
             {
-                return Err(
-                    "fixed SPI0 input requires a physical input pad and polled transport".into(),
-                );
+                return Err("SPI0 input requires a physical input pad and polled transport".into());
             }
-            Some(FixedInput::new(FixedOptions { bits: 8, word: 0 })?)
+            Some(Box::new(FixedInput::new(FixedOptions { bits: 8, word: 0 })?) as Box<dyn Endpoint>)
         } else {
             None
         };
@@ -72,6 +71,7 @@ impl SerialState {
             options,
             gpio: wiring.gpio,
             input,
+            external: false,
             registers: WordMap::default(),
             shifter: Shifter::default(),
             dma: PeripheralDma::default(),
@@ -139,7 +139,7 @@ impl SerialState {
             return Err("SPI0 endpoint requires its physical chip select".into());
         }
         if self.gpio.input_level(input.presence.pin)? != input.presence.high {
-            return Err("SPI0 fixed input contradicts its physical presence pad".into());
+            return Err("SPI0 input contradicts its physical presence pad".into());
         }
         self.input.as_ref().unwrap().validate(Shift {
             word: command as u16,
@@ -160,6 +160,10 @@ impl SerialState {
             .now()
             .checked_add(self.options.transfer_ticks)
             .ok_or("SPI0 deadline overflow")?;
+        if !transport_only && self.external {
+            let now = cx.now();
+            self.input.as_mut().unwrap().advance(cx, now)?;
+        }
         let order = self.order()?;
         self.put(SPI + 0x1c, command);
         self.shifter.busy = true;
@@ -501,6 +505,23 @@ impl BootSerialBlocks {
             core: Arc::new(Mutex::new(SerialState::new(options, wiring)?)),
         })
     }
+    /// Attach a cold-start peer. Each admitted byte is one exchange.
+    /// The peer advances to the first edge and receives the final edge deadline.
+    pub fn with_spi0(
+        options: Options,
+        wiring: Wiring,
+        peer: Box<dyn Endpoint>,
+    ) -> Result<Self, String> {
+        let mut state = SerialState::new(options, wiring)?;
+        if state.input.is_none() {
+            return Err("SPI0 peer requires a configured connection".into());
+        }
+        state.input = Some(peer);
+        state.external = true;
+        Ok(Self {
+            core: Arc::new(Mutex::new(state)),
+        })
+    }
     /// Consumes the blocks into mapped register devices and an unmapped event coordinator.
     pub fn devices(self) -> Vec<(Option<Mapping>, Box<dyn Device>)> {
         [
@@ -547,11 +568,23 @@ impl BootSerialBlocks {
         .collect()
     }
 }
+impl SerialDevice {
+    fn require_local_state(&self) -> Result<(), String> {
+        if self.core.lock().unwrap().external {
+            return Err(
+                "external SPI0 peer requires a cold start and has no snapshot or fingerprint"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+}
 impl Device for SerialDevice {
     fn name(&self) -> &'static str {
         self.block.name()
     }
     fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+        self.require_local_state()?;
         fujimod_emulator_devices::checkpoint::Checkpoint::encode(
             self.name(),
             &self.core.lock().unwrap().snapshot(),
@@ -561,6 +594,7 @@ impl Device for SerialDevice {
         &self,
         saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
     ) -> Result<(), String> {
+        self.require_local_state()?;
         let _: SerialSnapshot = saved.decode(self.name())?;
         Ok(())
     }
@@ -568,11 +602,13 @@ impl Device for SerialDevice {
         &mut self,
         saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
     ) -> Result<(), String> {
+        self.require_local_state()?;
         let snapshot = saved.decode(self.name())?;
         self.core.lock().unwrap().restore(snapshot);
         Ok(())
     }
     fn fingerprint(&self) -> Result<serde_json::Value, String> {
+        self.require_local_state()?;
         Ok(self.core.lock().unwrap().save())
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {

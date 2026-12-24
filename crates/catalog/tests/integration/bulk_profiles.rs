@@ -1,7 +1,7 @@
 use fujimod_catalog::ReferenceCatalog;
 
 #[test]
-fn located_bulk_profiles_validate_with_only_xe4_resolved() {
+fn located_bulk_profiles_validate_with_or_without_a_firmware_record() {
     let catalog = ReferenceCatalog::bundled().unwrap();
     for (id, product, internal) in [
         ("xe4-201", "X-E4", "1.43"),
@@ -26,21 +26,25 @@ fn located_bulk_profiles_validate_with_only_xe4_resolved() {
     assert!(xe4.execution.is_none());
     assert!(catalog.execution("xe4-201").is_none());
 
-    // The X-T30 II body record declares only its storage slots; no firmware
-    // record resolves on it.
+    // The X-T30 II body record declares only its storage slots; its firmware
+    // record resolves on it without an execution profile.
     assert!(
         catalog
             .body("xt30ii")
             .is_some_and(|body| body.hardware.is_none() && !body.storage_slots.is_empty())
     );
+    let xt30ii = catalog
+        .resolve_firmware("xt30ii-204")
+        .expect("the registered X-T30 II firmware and body should resolve");
+    assert_eq!(xt30ii.body.id, "xt30ii");
+    assert_eq!(xt30ii.soc.id, "xp4");
+    assert!(xt30ii.execution.is_none());
     // The GFX100RF body is registered with firmware 1.12; 1.13 has only its bulk profile.
     assert!(catalog.body("gfx100rf").is_some());
     assert!(catalog.firmware("gfx100rf-112").is_some());
-    for id in ["xt30ii-204", "gfx100rf-113"] {
-        assert!(catalog.firmware(id).is_none());
-        assert!(catalog.execution(id).is_none());
-        assert!(catalog.resolve_firmware(id).is_err());
-    }
+    assert!(catalog.firmware("gfx100rf-113").is_none());
+    assert!(catalog.execution("gfx100rf-113").is_none());
+    assert!(catalog.resolve_firmware("gfx100rf-113").is_err());
 
     assert!(catalog.bulk("unreported-100").is_none());
 }

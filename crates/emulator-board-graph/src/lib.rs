@@ -38,6 +38,9 @@ fn extent(size: RegionSize, dram_bytes: u64, label: &str) -> Result<usize, Strin
     let bytes = match size {
         RegionSize::Bytes { bytes } => bytes,
         RegionSize::BodyDram => dram_bytes,
+        RegionSize::BodyDramAfter { bytes } => dram_bytes
+            .checked_sub(bytes)
+            .ok_or_else(|| format!("{label} starts beyond the body's DRAM"))?,
     };
     usize::try_from(bytes).map_err(|_| format!("{label} extent exceeds host address space"))
 }
@@ -196,6 +199,7 @@ fn build_processor(
                         sets: cache.sets,
                         ways: cache.ways,
                         checked: Vec::new(),
+                        timing: None,
                     }
                 }),
                 ..Default::default()
@@ -329,6 +333,55 @@ pub fn check_data_cache(graph: &mut factory::Graph, ranges: &[(u64, u64)]) -> Re
         return Err(
             "a data-cache check was requested, but no processor of this board has a \
                     data-cache model"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// Charge every processor's data-cache fills and write-backs to its virtual
+/// time, at the cycles its catalog record declares. The caches then follow
+/// every access to RAM, a slow-path callback per load and store, so a run
+/// asks for it. A graph whose processors have no data-cache model, or whose
+/// catalog record declares no timing, is refused. The model needs the
+/// Unicorn backend; Dynarmic cannot run it and the board build says so.
+pub fn time_data_cache(
+    graph: &mut factory::Graph,
+    selection: &ResolvedSelection,
+) -> Result<(), String> {
+    let mut timed = 0;
+    for (index, processor) in graph.processors.iter_mut().enumerate() {
+        let Some(cache) = processor
+            .rprofile
+            .as_mut()
+            .and_then(|rprofile| rprofile.data_cache.as_mut())
+        else {
+            continue;
+        };
+        let timing = selection
+            .soc
+            .processors
+            .get(index)
+            .and_then(|processor| processor.rprofile)
+            .and_then(|profile| profile.data_cache)
+            .and_then(|cache| cache.timing)
+            .ok_or_else(|| {
+                format!(
+                    "processor {index}'s catalog record declares no data-cache timing \
+                     to charge"
+                )
+            })?;
+        cache.timing = Some(fujimod_emulator_cpu_unicorn::rprofile::data_cache::Timing {
+            fill_cycles: timing.fill_cycles,
+            write_back_cycles: timing.write_back_cycles,
+            preload_fills: timing.preload_fills,
+        });
+        timed += 1;
+    }
+    if timed == 0 {
+        return Err(
+            "data-cache timing was requested, but no processor of this board has a \
+             data-cache model"
                 .into(),
         );
     }
@@ -637,6 +690,7 @@ fn processor_register(register: Register) -> Value {
         Register::X(value) => json!({"X": value}),
         Register::Pc => json!("Pc"),
         Register::Sp => json!("Sp"),
+        Register::SpEl3 => json!("SpEl3"),
         Register::Pstate => json!("Pstate"),
         Register::Fpcr => json!("Fpcr"),
         Register::Fpsr => json!("Fpsr"),
@@ -700,13 +754,13 @@ pub fn value(
                 })
             });
             let mut rprofile = rprofile;
-            // The checked ranges are run input, not catalog data: a board
-            // rebuilt from this value must keep following them.
+            // The checked ranges and timing are run input, not catalog data:
+            // a board rebuilt from this value must keep following them.
             if let Some(cache) = processor
                 .rprofile
                 .as_ref()
                 .and_then(|state| state.data_cache.as_ref())
-                .filter(|cache| !cache.checked.is_empty())
+                .filter(|cache| !cache.checked.is_empty() || cache.timing.is_some())
                 && let Some(profile) = rprofile.as_mut()
             {
                 profile["data_cache"] = json!({
@@ -714,6 +768,7 @@ pub fn value(
                     "sets": cache.sets,
                     "ways": cache.ways,
                     "checked": cache.checked,
+                    "timing": cache.timing,
                 });
             }
             let mut value = json!({
@@ -773,6 +828,19 @@ mod tests {
         AddressDecoder, Body, DecoderChoice, Firmware, MemoryKind, RProfileState, SocReset,
         TcmState,
     };
+
+    #[test]
+    fn a_dram_extent_after_a_leading_page_follows_the_body() {
+        let after = RegionSize::BodyDramAfter { bytes: 0x4000 };
+        assert_eq!(extent(after, 0x2000_0000, "view").unwrap(), 0x1fff_c000);
+        assert_eq!(extent(after, 0x3fff_0000, "view").unwrap(), 0x3ffe_c000);
+        assert_eq!(extent(after, 0x4000, "view").unwrap(), 0);
+        assert!(
+            extent(after, 0x3fff, "view")
+                .unwrap_err()
+                .contains("beyond the body's DRAM")
+        );
+    }
 
     #[test]
     fn peripheral_pages_merge_shared_pages_and_preserve_aliases() {
@@ -1066,8 +1134,10 @@ mod tests {
             display: None,
             microcontroller: None,
             power_control: None,
+            power_supply: None,
             card_slot: None,
             storage_slots: Vec::new(),
+            durable_media: Vec::new(),
             control_bus_chips: vec![],
             connections: vec![],
             parts: vec![],

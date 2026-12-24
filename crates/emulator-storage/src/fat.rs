@@ -3,6 +3,7 @@
 //! Supports one MBR partition, mirrored or explicitly active FATs, and 8.3
 //! names and bounded ASCII long names; malformed chains and directory aliases refuse.
 mod edit;
+mod exfat;
 mod long_names;
 pub use edit::merge;
 
@@ -13,10 +14,17 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Bound of one card file read. 96 MiB admits an X-T5 uncompressed 14-bit RAF
 /// (82,569,728 bytes, 7872x5196 sensor data plus the embedded JPEG).
 pub const MAX_BYTES: usize = 96 * 1024 * 1024;
-/// Complete startup cards include both boot images and an official update.
-/// Host file reads retain their separate per-request bound.
-pub const MAX_PRELOAD_BYTES: usize = 512 * 1024 * 1024;
+/// Complete startup cards include both boot images (up to ~1 GiB on XP5 bodies with high
+/// section addresses) and an official update. Host file reads retain their separate per-request bound.
+pub const MAX_PRELOAD_BYTES: usize = 1280 * 1024 * 1024;
 pub const MAX_ENTRIES: usize = 4096;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Filesystem {
+    #[default]
+    Fat32,
+    Exfat,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Options {
@@ -27,6 +35,8 @@ pub struct Options {
     pub label: String,
     #[serde(default)]
     pub read_only_files: Vec<String>,
+    #[serde(default)]
+    pub filesystem: Filesystem,
 }
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -51,6 +61,7 @@ struct DirEntry {
     attributes: u8,
     first: u32,
     size: u32,
+    no_fat_chain: bool,
 }
 fn u16_at(bytes: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap())
@@ -80,6 +91,7 @@ pub struct Reader<'a> {
     active: Option<u32>,
     root: u32,
     reserved: u32,
+    exfat: bool,
 }
 #[derive(Serialize)]
 pub struct Geometry {
@@ -111,10 +123,10 @@ impl<'a> Reader<'a> {
         }
         let parts: Vec<_> = (0..4)
             .map(|i| 446 + i * 16)
-            .filter(|&p| matches!(mbr[p + 4], 0x0b | 0x0c) && u32_at(mbr, p + 12) != 0)
+            .filter(|&p| matches!(mbr[p + 4], 0x07 | 0x0b | 0x0c) && u32_at(mbr, p + 12) != 0)
             .collect();
         if parts.len() != 1 {
-            return err("Expected one FAT32 partition");
+            return err("Expected one FAT32 or exFAT partition");
         }
         let start = u32_at(mbr, parts[0] + 8);
         let count = u32_at(mbr, parts[0] + 12);
@@ -123,7 +135,25 @@ impl<'a> Reader<'a> {
                 .checked_add(count)
                 .is_none_or(|end| end > card.sectors())
         {
-            return err("FAT32 partition exceeds card");
+            return err("Partition exceeds card");
+        }
+        if mbr[parts[0] + 4] == 0x07 {
+            let (fat, data, spc, fat_sectors, clusters, root) =
+                exfat::parse_boot(card, start, count)?;
+            return Ok(Self {
+                card,
+                start,
+                fat,
+                data,
+                spc,
+                fats: 1,
+                fat_sectors,
+                clusters,
+                active: None,
+                root,
+                reserved: fat - start,
+                exfat: true,
+            });
         }
         let boot = card.sector(start)?;
         let spc = boot[13] as u32;
@@ -180,11 +210,12 @@ impl<'a> Reader<'a> {
             active,
             root,
             reserved,
+            exfat: false,
         })
     }
     fn allocation(&self, cluster: u32) -> Result<u32, String> {
         if !(2..self.clusters + 2).contains(&cluster) {
-            return err("FAT32 cluster outside data region");
+            return err("Cluster outside data region");
         }
         let mut previous = None;
         for copy in 0..self.fats {
@@ -194,7 +225,12 @@ impl<'a> Reader<'a> {
             let sector = self
                 .card
                 .sector(self.fat + copy * self.fat_sectors + cluster / 128)?;
-            let value = u32_at(sector, (cluster % 128 * 4) as usize) & 0x0fffffff;
+            let raw_val = u32_at(sector, (cluster % 128 * 4) as usize);
+            let value = if self.exfat {
+                raw_val
+            } else {
+                raw_val & 0x0fffffff
+            };
             if previous.is_some_and(|p| p != value) {
                 return err("Mirrored FAT entries disagree");
             }
@@ -204,7 +240,8 @@ impl<'a> Reader<'a> {
     }
     fn next(&self, cluster: u32) -> Result<Option<u32>, String> {
         let value = self.allocation(cluster)?;
-        if value >= 0x0ffffff8 {
+        let eof = if self.exfat { 0xfffffff8 } else { 0x0ffffff8 };
+        if value >= eof {
             return Ok(None);
         }
         if !(2..self.clusters + 2).contains(&value) {
@@ -226,6 +263,18 @@ impl<'a> Reader<'a> {
         Ok(chain)
     }
     fn directory(&self, first: u32) -> Result<Vec<DirEntry>, String> {
+        if self.exfat {
+            let mut sectors = Vec::new();
+            for cluster in self.chain(first, 64)? {
+                for sector in 0..self.spc {
+                    sectors.push(
+                        self.card
+                            .sector(self.data + (cluster - 2) * self.spc + sector)?,
+                    );
+                }
+            }
+            return exfat::decode_directory_sectors(sectors.into_iter());
+        }
         let mut entries = Vec::new();
         let mut names = BTreeSet::new();
         // Validate the complete directory chain even if its first sector ends early.
@@ -269,6 +318,7 @@ impl<'a> Reader<'a> {
                         attributes: raw[11],
                         first: ((u16_at(raw, 20) as u32) << 16) | u16_at(raw, 26) as u32,
                         size: u32_at(raw, 28),
+                        no_fat_chain: false,
                     });
                     if entries.len() > MAX_ENTRIES {
                         return err("Directory exceeds entry bound");
@@ -278,10 +328,8 @@ impl<'a> Reader<'a> {
         }
         Ok(entries)
     }
-    pub fn read(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
-        if !(1..=MAX_BYTES).contains(&max_bytes) {
-            return err("File read bound must be 1..96 MiB");
-        }
+    /// The directory entry of the file at `path`.
+    fn file(&self, path: &str) -> Result<DirEntry, String> {
         let path = normalize_path(path, true)?;
         let parts: Vec<_> = path.split('/').collect();
         let mut cluster = self.root;
@@ -302,36 +350,107 @@ impl<'a> Reader<'a> {
                 cluster = entry.first;
                 continue;
             }
-            if entry.attributes & 0x10 != 0 || entry.size as usize > max_bytes {
-                return err("Path is a directory or exceeds read bound");
+            if entry.attributes & 0x10 != 0 {
+                return err("Path is a directory");
             }
-            if entry.size == 0 {
-                if entry.first != 0 {
-                    return err("Empty file has an allocated cluster");
-                }
-                return Ok(Vec::new());
-            }
-            let allocation =
-                self.chain(entry.first, max_bytes.div_ceil(self.spc as usize * 512))?;
-            if allocation.len() * (self.spc as usize * 512) < entry.size as usize {
-                return err("FAT chain does not cover file size");
-            }
-            let mut bytes = vec![0; entry.size as usize];
-            let mut used = 0;
-            for cluster in allocation {
-                let size = (self.spc as usize * 512).min(bytes.len() - used);
-                if size == 0 {
-                    break;
-                }
-                self.card.read_bytes(
-                    (self.data + (cluster - 2) * self.spc) as u64 * 512,
-                    &mut bytes[used..used + size],
-                )?;
-                used += size;
-            }
-            return Ok(bytes);
+            return Ok(entry);
         }
         err("Empty card path")
+    }
+    /// The first `clusters` clusters of a file's allocation.
+    fn file_clusters(&self, entry: &DirEntry, clusters: usize) -> Result<Vec<u32>, String> {
+        if entry.no_fat_chain {
+            let count = (entry.size as usize).div_ceil(self.spc as usize * 512);
+            if entry.first < 2 || entry.first as u64 + count as u64 > self.clusters as u64 + 2 {
+                return err("Contiguous exFAT allocation out of bounds");
+            }
+            return Ok((entry.first..entry.first + clusters.min(count) as u32).collect());
+        }
+        let mut chain = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut next = Some(entry.first);
+        while let Some(cluster) = next {
+            if chain.len() == clusters {
+                break;
+            }
+            if !seen.insert(cluster) {
+                return err("FAT chain cycles or exceeds bound");
+            }
+            next = self.next(cluster)?;
+            chain.push(cluster);
+        }
+        Ok(chain)
+    }
+    pub fn read(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+        if !(1..=MAX_BYTES).contains(&max_bytes) {
+            return err("File read bound must be 1..96 MiB");
+        }
+        let entry = self.file(path)?;
+        if entry.size as usize > max_bytes {
+            return err("Path is a directory or exceeds read bound");
+        }
+        if entry.size == 0 {
+            if entry.first != 0 {
+                return err("Empty file has an allocated cluster");
+            }
+            return Ok(Vec::new());
+        }
+        let cluster_bytes = self.spc as usize * 512;
+        let allocation = if entry.no_fat_chain {
+            self.file_clusters(&entry, (entry.size as usize).div_ceil(cluster_bytes))?
+        } else {
+            self.chain(entry.first, max_bytes.div_ceil(cluster_bytes))?
+        };
+        if allocation.len() * cluster_bytes < entry.size as usize {
+            return err("FAT chain does not cover file size");
+        }
+        let mut bytes = vec![0; entry.size as usize];
+        let mut used = 0;
+        for cluster in allocation {
+            let size = cluster_bytes.min(bytes.len() - used);
+            if size == 0 {
+                break;
+            }
+            self.card.read_bytes(
+                (self.data + (cluster - 2) * self.spc) as u64 * 512,
+                &mut bytes[used..used + size],
+            )?;
+            used += size;
+        }
+        Ok(bytes)
+    }
+    /// `length` bytes of the file at `path` from byte `offset`, for a file of
+    /// any size. The range must lie inside the file; `length` is bounded as a
+    /// whole-file read is.
+    pub fn read_range(&self, path: &str, offset: u64, length: usize) -> Result<Vec<u8>, String> {
+        if !(1..=MAX_BYTES).contains(&length) {
+            return err("File read bound must be 1..96 MiB");
+        }
+        let entry = self.file(path)?;
+        let end = offset
+            .checked_add(length as u64)
+            .filter(|end| *end <= entry.size as u64)
+            .ok_or("Range lies outside the file")?;
+        let cluster_bytes = self.spc as u64 * 512;
+        let allocation = self.file_clusters(&entry, end.div_ceil(cluster_bytes) as usize)?;
+        if (allocation.len() as u64) * cluster_bytes < end {
+            return err("FAT chain does not cover file size");
+        }
+        let mut bytes = vec![0; length];
+        let mut used = 0;
+        let mut position = offset;
+        while used < length {
+            let cluster = allocation[(position / cluster_bytes) as usize];
+            let within = position % cluster_bytes;
+            let size = ((cluster_bytes - within) as usize).min(length - used);
+            self.card.read_bytes(
+                (self.data + (cluster - 2) * self.spc) as u64 * 512 + within,
+                &mut bytes[used..used + size],
+            )?;
+            used += size;
+            position += size as u64;
+        }
+        Ok(bytes)
     }
     pub fn tree(&self) -> Result<Vec<CardEntry>, String> {
         self.walk(self.root, "", 0, &mut BTreeSet::new(), &mut 0)
@@ -482,6 +601,19 @@ pub fn format<T: AsRef<[u8]>>(options: &Options, files: &[(String, T)]) -> Resul
         sectors: options.sectors,
         max_dirty_sectors: options.max_dirty_sectors,
     })?;
+    if options.filesystem == Filesystem::Exfat {
+        let normalized = normalize_paths(files)?;
+        let read_only = options
+            .read_only_files
+            .iter()
+            .map(|path| normalize_path(path, false))
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        if read_only.iter().any(|path| !normalized.contains(path)) {
+            return err("Read-only path is absent from the formatted files");
+        }
+        exfat::format(&mut card, options, &normalized, &read_only, files)?;
+        return Ok(card);
+    }
     if !options.sectors_per_cluster.is_power_of_two()
         || options.sectors_per_cluster > 128
         || options.partition_start == 0
@@ -698,6 +830,7 @@ mod tests {
             sectors_per_cluster: 64,
             label: "CAMERA".into(),
             read_only_files: Vec::new(),
+            filesystem: Filesystem::Fat32,
         }
     }
     #[test]
@@ -726,6 +859,66 @@ mod tests {
         assert_eq!(tree.len(), 2);
         assert_eq!(tree[0].kind, CardEntryKind::Directory);
         assert_eq!(tree[0].children[0].children[0].bytes, 70001);
+        assert_eq!(card.revision(), revision);
+    }
+    #[test]
+    fn a_range_of_a_file_reads_across_clusters_and_refuses_outside_it() {
+        for filesystem in [Filesystem::Fat32, Filesystem::Exfat] {
+            range_reads(filesystem);
+        }
+    }
+    fn range_reads(filesystem: Filesystem) {
+        let content: Vec<_> = (0..300001u32).map(|n| (n * 7 + n / 251) as u8).collect();
+        let card = format(
+            &Options {
+                filesystem,
+                ..options()
+            },
+            &[
+                ("DCIM/100_FUJI/DSCF0001.JPG".into(), content.clone()),
+                ("EMPTY.BIN".into(), vec![]),
+            ],
+        )
+        .unwrap();
+        let revision = card.revision();
+        let reader = Reader::new(&card).unwrap();
+        let path = "DCIM/100_FUJI/DSCF0001.JPG";
+        let cluster = reader.spc as usize * 512;
+        assert!(5 * cluster + 22 < content.len());
+        for (offset, length) in [
+            (0, 1),
+            (0, 300001),
+            (1, cluster),
+            (cluster - 1, 2),
+            (cluster, cluster),
+            (3 * cluster + 17, 2 * cluster + 5),
+            (300000, 1),
+        ] {
+            assert_eq!(
+                reader.read_range(path, offset as u64, length).unwrap(),
+                content[offset..offset + length],
+                "{offset} {length}"
+            );
+        }
+        // Joined parts are the whole file.
+        let mut joined = Vec::new();
+        while joined.len() < content.len() {
+            let length = 4099.min(content.len() - joined.len());
+            joined.extend(
+                reader
+                    .read_range(path, joined.len() as u64, length)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(joined, content);
+        assert!(reader.read_range(path, 0, 0).is_err());
+        assert!(reader.read_range(path, 0, 300002).is_err());
+        assert!(reader.read_range(path, 300001, 1).is_err());
+        assert!(reader.read_range(path, u64::MAX, 1).is_err());
+        assert!(reader.read_range(path, 0, MAX_BYTES + 1).is_err());
+        assert!(reader.read_range("EMPTY.BIN", 0, 1).is_err());
+        assert!(reader.read_range("DCIM", 0, 1).is_err());
+        assert!(reader.read_range("MISSING.BIN", 0, 1).is_err());
         assert_eq!(card.revision(), revision);
     }
     #[test]
@@ -790,6 +983,34 @@ mod tests {
         assert_eq!(reader.read("FWUP0008.DAT", 512).unwrap(), vec![0x59; 512]);
         assert!(reader.read("FFBOOT.BIN", MAX_BYTES).is_err());
     }
+    #[test]
+    fn a_range_reads_past_the_whole_file_bound() {
+        let size = MAX_BYTES + 1024 * 1024;
+        let mut content = vec![0; size];
+        for (index, byte) in content[MAX_BYTES - 7..].iter_mut().enumerate() {
+            *byte = (index * 13 + index / 4099) as u8;
+        }
+        let card = format(
+            &options(),
+            &[("BACKUP/BODY_001.IMG".into(), content.clone())],
+        )
+        .unwrap();
+        let reader = Reader::new(&card).unwrap();
+        assert!(reader.read("BACKUP/BODY_001.IMG", MAX_BYTES).is_err());
+        for (offset, length) in [(MAX_BYTES - 9, 70000), (size - 4096, 4096), (size - 1, 1)] {
+            assert_eq!(
+                reader
+                    .read_range("BACKUP/BODY_001.IMG", offset as u64, length)
+                    .unwrap(),
+                content[offset..offset + length]
+            );
+        }
+        assert!(
+            reader
+                .read_range("BACKUP/BODY_001.IMG", size as u64 - 1, 2)
+                .is_err()
+        );
+    }
 }
 
 #[cfg(test)]
@@ -830,6 +1051,7 @@ mod input_tests {
             sectors_per_cluster: 64,
             label: "TEST".into(),
             read_only_files: vec!["/KODACH~1.JSO".into()],
+            filesystem: Filesystem::Fat32,
         };
         let card = format(&options, &[("KODACH~1.JSO".into(), b"recipe".to_vec())]).unwrap();
         let reader = Reader::new(&card).unwrap();
@@ -841,5 +1063,38 @@ mod input_tests {
         );
         assert_eq!(reader.read("/kodach~1.jso", 100).unwrap(), b"recipe");
         assert_eq!(reader.geometry().partition_start, 8192);
+    }
+    #[test]
+    fn exfat_format_and_reader_round_trip() {
+        let mut options = super::tests::options();
+        options.filesystem = Filesystem::Exfat;
+        let payload: Vec<_> = (0..70001).map(|n| (n * 7) as u8).collect();
+        let card = format(
+            &options,
+            &[
+                ("FFBOOT.BIN".into(), payload.clone()),
+                (
+                    "FUJIMOD/FILMS/CINESTILL_800T.JSN".into(),
+                    b"{\"a\":1}".to_vec(),
+                ),
+                ("EMPTY.BIN".into(), vec![]),
+            ],
+        )
+        .unwrap();
+        let reader = Reader::new(&card).unwrap();
+        assert_eq!(reader.read("/ffboot.bin", 200_000).unwrap(), payload);
+        assert_eq!(
+            reader
+                .read("FUJIMOD/FILMS/CINESTILL_800T.JSN", 1024)
+                .unwrap(),
+            b"{\"a\":1}"
+        );
+        assert_eq!(reader.read("EMPTY.BIN", 1024).unwrap(), b"");
+        let tree = reader.tree().unwrap();
+        assert!(
+            tree.iter()
+                .any(|e| e.path == "/FFBOOT.BIN" && e.bytes == 70001)
+        );
+        assert!(tree.iter().any(|e| e.path == "/FUJIMOD"));
     }
 }

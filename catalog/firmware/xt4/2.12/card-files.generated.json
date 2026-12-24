@@ -219,6 +219,57 @@
     "table_sha256": "84e78809bdf104e98b616ac3e963e6855ec0ab39073d6ee8968f198ccb1235d9",
     "query_output": 54325040,
     "bulk_source": 54325040,
+    "heap": {
+      "malloc": 20793264,
+      "free": 20793296,
+      "top_cell": 24331760,
+      "begin": 29421476,
+      "end": 31518628,
+      "code_checks": [
+        {
+          "name": "heap_malloc",
+          "address": 20793264,
+          "size": 32,
+          "sha256": "c7d18b962fa9d9d5fc5e057c45504434cb59f303a016c41a23b5c9f60e99a574"
+        },
+        {
+          "name": "heap_free",
+          "address": 20793296,
+          "size": 32,
+          "sha256": "55b15c43f619bd724542f4f87219941df8526d3e3868cf09d2130ee138a1276b"
+        },
+        {
+          "name": "heap_malloc_r",
+          "address": 20793328,
+          "size": 1872,
+          "sha256": "fa2df716cb0a9c9d06deaefd29a7da53123b859fb9711e91d3c8e6b0f33837f4"
+        },
+        {
+          "name": "heap_free_r",
+          "address": 20800676,
+          "size": 724,
+          "sha256": "f7be548da0b5deb1f648b3b5effef24e4842bdad44d7ab1bfead274a48474efe"
+        },
+        {
+          "name": "heap_lock",
+          "address": 19411732,
+          "size": 104,
+          "sha256": "9ba039219b8ef6ef2e479906369429ccad4791b41ef0989d6f676c14fac014c5"
+        },
+        {
+          "name": "heap_unlock",
+          "address": 19411836,
+          "size": 72,
+          "sha256": "df9be3994954c21a5eda0484865a0e68aa1e447bbe572073f4d8abf77a2afc0a"
+        },
+        {
+          "name": "heap_sbrk",
+          "address": 19411648,
+          "size": 84,
+          "sha256": "4943427026f9173601d453573d9b886ea430d95bcfcddfda82798962293350c5"
+        }
+      ]
+    },
     "dispatcher": 36059360,
     "request": 54277832,
     "completion": 19354596,

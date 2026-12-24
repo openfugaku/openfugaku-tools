@@ -1,5 +1,5 @@
 //! CPU-independent construction of physical device graphs.
-use crate::Device;
+use crate::{BusView, Device};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -39,6 +39,8 @@ pub struct Node {
     /// Device domain served by another bus, when the design assigns one.
     pub domain: Option<String>,
     pub clock_gates: Vec<ClockGate>,
+    /// The node's own view of the bus for its DMA, when the design gives it one.
+    pub bus_view: Option<BusView>,
 }
 #[derive(Default)]
 pub struct DeviceGraph {
@@ -76,6 +78,7 @@ impl DeviceGraph {
             deadline_inputs: None,
             domain: None,
             clock_gates: vec![],
+            bus_view: None,
         });
         id
     }
@@ -102,6 +105,12 @@ impl DeviceGraph {
         if assigned == 0 {
             return Err(format!("no device in domain range {base:#x}..{end:#x}"));
         }
+        Ok(())
+    }
+    /// Give `device`'s DMA its own view of the bus.
+    pub fn assign_bus_view(&mut self, device: usize, view: BusView) -> Result<(), String> {
+        let node = self.nodes.get_mut(device).ok_or("no device for bus view")?;
+        node.bus_view = Some(view);
         Ok(())
     }
     pub fn at(&self, address: u64) -> Result<usize, String> {

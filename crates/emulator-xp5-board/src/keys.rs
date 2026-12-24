@@ -29,6 +29,10 @@ pub enum Key {
     MovieRecord,
     /// ISO button.
     Iso,
+    /// White balance button.
+    WhiteBalance,
+    /// Secondary monitor backlight button.
+    SecondaryMonitorLight,
     /// Quick-menu (Q) button.
     Quick,
     /// Focus-stick tilts and press.
@@ -82,6 +86,8 @@ impl Key {
             "FN3" => Ok(Self::Fn3),
             "REC" | "MOVIE_REC" => Ok(Self::MovieRecord),
             "ISO" => Ok(Self::Iso),
+            "WB" | "WHITE_BALANCE" => Ok(Self::WhiteBalance),
+            "LIGHT" | "SECONDARY_MONITOR_LIGHT" => Ok(Self::SecondaryMonitorLight),
             "Q" | "QUICK" => Ok(Self::Quick),
             "STICK_UP" => Ok(Self::StickUp),
             "STICK_DOWN" => Ok(Self::StickDown),

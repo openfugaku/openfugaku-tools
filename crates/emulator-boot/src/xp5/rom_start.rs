@@ -22,10 +22,31 @@ pub(crate) const CARD_FILE_NAME: &str = "marble_init.bin";
 /// The RAM image the post-DDR loader reads from the card (`loader.c`, exact short name
 /// `FFBOOT  BIN`). With `marble_init.bin` it makes the startup card.
 pub(crate) const STARTUP_FILE_NAME: &str = "ffboot.bin";
-/// The card-name allowlist: exactly these two names, any case, in the root.
+/// The only names the card root may hold: exactly these two, any case.
 const CARD_FILE_NAMES: [&str; 2] = [CARD_FILE_NAME, STARTUP_FILE_NAME];
-/// The merged initial-image bound of the session (512 MiB); a card file is read whole into memory.
-const MAX_CARD_FILE_BYTES: u64 = 512 << 20;
+/// The merged initial-image bound of the session (1 GiB); a card file is read whole into memory.
+const MAX_CARD_FILE_BYTES: u64 = 1024 << 20;
+
+/// Whether `name` is a data file a startup card may carry next to its two boot files: a file
+/// below at least one directory, none of whose path components looks like an update or a boot
+/// file. Each component is checked on its own, in any case, so neither a directory nor a file
+/// may be named `FPUPDATE*`, `FFBOOT*`, `MARBLE_INIT*` or `*.DAT` at any depth. The card root
+/// itself stays closed to everything but the two boot files.
+fn card_data_file(name: &str) -> bool {
+    let components: Vec<&str> = name.split('/').collect();
+    components.len() >= 2
+        && components.iter().all(|component| {
+            let lower = component.to_ascii_lowercase();
+            !component.is_empty()
+                && component
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+                && !component.starts_with('.')
+                && !component.ends_with('.')
+                && !super::card_image::forbidden(component)
+                && !lower.starts_with("marble_init")
+        })
+}
 
 /// AArch64 reset state of a core in the ROM: EL3h, D/A/I/F masked.
 pub(crate) const ROM_PSTATE: u64 = 0x3cd;
@@ -90,9 +111,14 @@ pub(crate) struct SetupHandoff {
     pub length: u64,
     pub sha256: String,
     pub source_straps: u32,
+    /// Optional GIC security configuration at this boot entry.
+    pub gic_security_states: Option<fujimod_catalog::firmware::GicSecurityStates>,
     /// Device windows the stock setup needs beyond the shared ROM-start fragment.
     #[serde(default)]
     pub device: Vec<DeviceWindow>,
+    /// Inherited state on existing devices at the internal-flash setup entry.
+    #[serde(default)]
+    pub window_options: Vec<WindowOptions>,
 }
 
 impl SetupHandoff {
@@ -168,6 +194,12 @@ pub(crate) fn secondary_park(entry: u64) -> Vec<u8> {
 impl Handoff {
     pub fn for_firmware(firmware: &str) -> Option<Result<Self, String>> {
         match firmware {
+            "xe5-112" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/xe5/1.12/xp5-boot/card-handoff.toml"
+                ))
+                .map_err(|error| format!("card-handoff.toml: {error}")),
+            ),
             "xt5-431" => Some(
                 toml::from_str(include_str!(
                     "../../../../catalog/firmware/xt5/4.31/xp5-boot/card-handoff.toml"
@@ -203,6 +235,37 @@ impl Handoff {
     }
 }
 
+/// What a firmware without a card hand-off adds to its mask ROM starts: the same settings as a
+/// [`Handoff`], without the stage entry. Its SD card start runs the boot ROM.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RomSetup {
+    pub power_controller_registers: BTreeMap<String, u16>,
+    /// The body's flash-type strap, `0xff90e000` bit 0: 1 on a page-cache serial-NAND body.
+    /// The boot-source selection (bits 2:1) leaves it as the board wires it, so every ROM and SD
+    /// card start carries it; the stock setup takes its flash-controller path from it.
+    #[serde(default)]
+    pub flash_type_strap: u32,
+    #[serde(default)]
+    pub device: Vec<DeviceWindow>,
+    #[serde(default)]
+    pub window_options: Vec<WindowOptions>,
+}
+
+impl RomSetup {
+    pub fn for_firmware(firmware: &str) -> Option<Result<Self, String>> {
+        match firmware {
+            "xm5-130" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/xm5/1.30/xp5-boot/rom-setup.toml"
+                ))
+                .map_err(|error| format!("rom-setup.toml: {error}")),
+            ),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) struct RomStart {
     pub entry: Entry,
     pub source_straps: u32,
@@ -219,8 +282,8 @@ pub(crate) struct RomStart {
     /// a hand-off (`card-handoff.toml`); they replace the shared fragment's, whose register 0x10
     /// value follows another body's stage-one wake-cause mapping.
     pub reset_registers: Option<BTreeMap<String, u16>>,
-    /// The firmware's own window options for these starts (`card-handoff.toml`
-    /// `[[window_options]]`), applied after the shared fragment's.
+    /// The firmware's own `[[window_options]]` for this entry, applied
+    /// after any applicable options from the shared fragment.
     pub setup_window_options: Vec<WindowOptions>,
     /// True when slot 1 is populated through `loader_card` (internal-flash ROM setup start),
     /// so `rom_boot_state` must not overwrite slot 1's files or presence.
@@ -258,12 +321,14 @@ impl RomStart {
         )
     }
 
-    pub fn from_setup_handoff(handoff: SetupHandoff) -> Result<Self, String> {
+    pub fn from_setup_handoff(mut handoff: SetupHandoff) -> Result<Self, String> {
         let straps = handoff.source_straps;
-        let setup_windows = handoff.device.clone();
+        let setup_windows = std::mem::take(&mut handoff.device);
+        let window_options = std::mem::take(&mut handoff.window_options);
         let mut start = Self::with_media(Entry::SetupHandoff(handoff), false, Vec::new(), false)?;
         start.source_straps = straps;
         start.setup_windows = setup_windows;
+        start.setup_window_options = window_options;
         Ok(start)
     }
 
@@ -280,13 +345,22 @@ impl RomStart {
     }
 
     /// Add the stock-setup windows and the power-controller reset registers `firmware` declares
-    /// for its ROM and SD card starts.
+    /// for its ROM and SD card starts, in its card hand-off or its ROM setup.
     pub fn with_setup_windows_of(mut self, firmware: &str) -> Result<Self, String> {
         if let Some(handoff) = Handoff::for_firmware(firmware) {
             let handoff = handoff?;
             self.setup_windows = handoff.device;
             self.setup_window_options = handoff.window_options;
             self.reset_registers = Some(handoff.power_controller_registers);
+        } else if let Some(setup) = RomSetup::for_firmware(firmware) {
+            let setup = setup?;
+            if setup.flash_type_strap > 1 {
+                return Err("rom-setup.toml: flash_type_strap is one bit".into());
+            }
+            self.source_straps |= setup.flash_type_strap;
+            self.setup_windows = setup.device;
+            self.setup_window_options = setup.window_options;
+            self.reset_registers = Some(setup.power_controller_registers);
         }
         Ok(self)
     }
@@ -299,17 +373,22 @@ impl RomStart {
     ) -> Result<Self, String> {
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         for (name, bytes) in card_files {
-            // The card carries the boot files only: exactly `marble_init.bin` (the ROM's stage
-            // file) and `ffboot.bin` (the loader's RAM image), any case, in the root. Every other
-            // name, with or without a directory, is refused, so this start cannot carry the
-            // update (`FPUPDATE.DAT`, `*.DAT`) and cannot be used to prepare an installable card.
+            // The card root carries the boot files only: exactly `marble_init.bin` (the ROM's
+            // stage file) and `ffboot.bin` (the loader's RAM image), any case. Every other root
+            // name is refused, and so is any name that looks like an update or a boot file at
+            // any depth, so this start cannot carry the update (`FPUPDATE.DAT`, `*.DAT`) and
+            // cannot be used to prepare an installable card. A plain data file below a directory
+            // (`card_data_file`) rides along: the started firmware finds it on the card it
+            // started from, as it would on a camera.
             if !CARD_FILE_NAMES
                 .iter()
                 .any(|allowed| name.eq_ignore_ascii_case(allowed))
+                && !card_data_file(&name)
             {
                 return Err(format!(
                     "card file {name:?} refused: this emulator start carries startup-card files only \
-                     (marble_init.bin, ffboot.bin)"
+                     (marble_init.bin, ffboot.bin in the root; data files below a directory, \
+                     never FPUPDATE*, FFBOOT*, MARBLE_INIT* or *.DAT)"
                 ));
             }
             if files
@@ -428,7 +507,54 @@ mod tests {
             .collect();
         extents.sort_unstable();
         assert!(extents.windows(2).all(|pair| pair[0].1 <= pair[1].0));
-        assert!(Handoff::for_firmware("xe5-112").is_none());
+        assert!(Handoff::for_firmware("nonexistent-firmware").is_none());
+    }
+
+    #[test]
+    fn the_x_m5_rom_starts_take_its_wake_cause_and_its_sd_card_start_runs_the_rom() {
+        let setup = RomSetup::for_firmware("xm5-130").unwrap().unwrap();
+        assert_eq!(setup.power_controller_registers["0"], 0x8202);
+        assert_eq!(setup.power_controller_registers["10"], 2);
+        let rom = start(true, vec![])
+            .unwrap()
+            .with_setup_windows_of("xm5-130")
+            .unwrap();
+        assert_eq!(rom.reset_registers.as_ref().unwrap()["10"], 2);
+        assert!(rom.setup_windows.is_empty());
+        assert_eq!(
+            super::super::boot_rom_use("xm5-130", fujimod_catalog_configuration::RunStart::SdCard),
+            crate::BootRomUse::Required
+        );
+        assert!(RomSetup::for_firmware("xt5-431").is_none());
+    }
+
+    #[test]
+    fn the_x_m5_rom_starts_keep_its_serial_nand_strap() {
+        // Both starts keep the bit the X-M5's setup hand-off declares; the X-E5 (serial NOR) has
+        // it clear.
+        let sd = start(true, vec![])
+            .unwrap()
+            .with_setup_windows_of("xm5-130")
+            .unwrap();
+        assert_eq!(sd.source_straps, STRAPS_SD | 1);
+        assert_eq!(sd.reset_registers.as_ref().unwrap()["10"], 2);
+        let flash = start(false, vec![])
+            .unwrap()
+            .with_setup_windows_of("xm5-130")
+            .unwrap();
+        assert_eq!(flash.source_straps, STRAPS_DIRECT_FLASH | 1);
+        assert_eq!(
+            SetupHandoff::for_firmware("xm5-130")
+                .unwrap()
+                .unwrap()
+                .source_straps,
+            1
+        );
+        let x_e5 = start(true, vec![])
+            .unwrap()
+            .with_setup_windows_of("xe5-112")
+            .unwrap();
+        assert_eq!(x_e5.source_straps, STRAPS_SD);
     }
 
     #[test]
@@ -635,6 +761,68 @@ mod tests {
     }
 
     #[test]
+    fn data_files_below_a_directory_ride_along_with_the_boot_files() {
+        let file = b"abcd".to_vec();
+        let card = |extra: &str| {
+            start(
+                true,
+                vec![
+                    ("marble_init.bin".to_string(), file.clone()),
+                    ("ffboot.bin".to_string(), file.clone()),
+                    (extra.to_string(), file.clone()),
+                ],
+            )
+        };
+        for name in ["DATA/SET.BIN", "data/a/b.txt", "DCIM/100_FUJI/DSCF0001.JPG"] {
+            let start = card(name).unwrap();
+            assert_eq!(start.card_files.len(), 3, "{name}");
+            assert!(start.assets().contains_key(name), "{name}");
+        }
+        // The root stays closed, and an update or boot file name is refused at any depth, as a
+        // file or as a directory, in any case.
+        for name in [
+            "SET.BIN",
+            "data.bin",
+            "DATA/FPUPDATE.DAT",
+            "DATA/fpupdate.bin",
+            "DATA/FWUP0001.DAT",
+            "DATA/x.dat",
+            "DATA/FFBOOT.BIN",
+            "DATA/ffboot2.bin",
+            "DATA/MARBLE_INIT.BIN",
+            "DATA/marble_init.bak",
+            "FPUPDATE/SET.BIN",
+            "ffboot.bin/SET.BIN",
+            "UPDATE.DAT/SET.BIN",
+            "DATA/A/B/FPUPDATE.DAT",
+            "DATA//SET.BIN",
+            "/DATA/SET.BIN",
+            "DATA/SET.BIN/",
+            "DATA/../SET.BIN",
+            "DATA/./SET.BIN",
+            "DATA/.SET",
+            "DATA/SET.",
+            "DATA\\SET.BIN",
+            "DATA/SET.BIN\\FPUPDATE.DAT",
+            "DATA/SET BIN",
+            "A:/DATA/SET.BIN",
+        ] {
+            let error = card(name).err().expect(name);
+            assert!(error.contains("startup-card files only"), "{name}: {error}");
+        }
+        let error = start(
+            true,
+            vec![
+                ("DATA/SET.BIN".to_string(), file.clone()),
+                ("data/set.bin".to_string(), file.clone()),
+            ],
+        )
+        .err()
+        .unwrap();
+        assert!(error.contains("given twice"), "{error}");
+    }
+
+    #[test]
     fn exactly_the_two_boot_files_are_accepted_in_any_case_once_each() {
         let file = b"abcd".to_vec();
         let both = |first: &str, second: &str| {
@@ -676,5 +864,25 @@ mod tests {
             .unwrap();
         assert!(error.contains("not the captured ROM"), "{error}");
         std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn the_xe5_card_handoff_declares_the_stock_setup_it_runs() {
+        let handoff = Handoff::for_firmware("xe5-112").unwrap().unwrap();
+        assert_eq!(
+            (handoff.pc, handoff.sp, handoff.slot),
+            (0xff80_0000, 0xff83_0d00, 0xff9b_0000)
+        );
+        assert_eq!(handoff.secondary_wake_entry, Some(0));
+        assert_eq!(handoff.power_controller_registers["0"], 0x8202);
+        assert_eq!(handoff.power_controller_registers["10"], 2);
+        assert!(handoff.device.is_empty());
+        let card = RomStart::from_card_handoff(handoff, vec![]).unwrap();
+        let gpio = card
+            .setup_window_options
+            .iter()
+            .find(|options| options.base == 0xff90_7000)
+            .unwrap();
+        assert_eq!(gpio.set["pad_model"].as_str(), Some("data-latch"));
     }
 }

@@ -1,7 +1,7 @@
 //! Synthetic ARM programs exercise the declared byte-controller wiring.
 use crate::support;
 use fujimod_emulator_cpu::arm;
-use fujimod_emulator_xp4_board::Definition;
+use fujimod_emulator_xp4_board::{Definition, shared};
 use serde_json::{Value, json};
 const BASE: u32 = 0x3000_0000;
 const CBAR: u32 = 0x2000_0000;
@@ -81,7 +81,7 @@ fn empty_bus_completion_and_interrupt_are_guest_visible() {
 #[test]
 fn declared_register_peer_round_trip_uses_byte_instructions() {
     let mut v = selected();
-    v["byte_i2c"][0]["peer"] = json!({"Register":{"address":48,"registers":{"16":165}}});
+    v["byte_i2c"][0]["peer"] = json!({"Register":[{"address":48,"registers":{"16":165}}]});
     let s = session(v).unwrap();
     wb(&s, 8, 0x20);
     for (data, control) in [(0x60, 0x10), (16, 0x10), (0x5a, 0x10)] {
@@ -149,9 +149,11 @@ fn invalid_definitions_and_all_physical_owner_conflicts_refuse() {
         assert!(session(v).is_err());
     }
     for peer in [
-        json!({"Register":{"address":7,"registers":{"16":1}}}),
-        json!({"Register":{"address":48,"registers":{}}}),
-        json!({"Register":{"address":48,"registers":{"16":1},"extra":0}}),
+        json!({"Register":[{"address":7,"registers":{"16":1}}]}),
+        json!({"Register":[{"address":48,"registers":{}}]}),
+        json!({"Register":[{"address":48,"registers":{"16":1},"extra":0}]}),
+        json!({"Register":{"address":48,"registers":{"16":1}}}),
+        json!({"Register":[]}),
         json!("Unknown"),
     ] {
         let mut v = selected();
@@ -159,7 +161,7 @@ fn invalid_definitions_and_all_physical_owner_conflicts_refuse() {
         assert!(session(v).is_err());
     }
     let mut v = selected();
-    v["byte_i2c"][0]["peer"] = json!({"Register":{"address":48,"registers":(0..129).map(|i|(i.to_string(),json!(0))).collect::<serde_json::Map<_,_>>()}});
+    v["byte_i2c"][0]["peer"] = json!({"Register":[{"address":48,"registers":(0..129).map(|i|(i.to_string(),json!(0))).collect::<serde_json::Map<_,_>>()}]});
     assert!(session(v).is_err());
     for field in ["base", "irq", "profile", "peer"] {
         let mut v = selected();
@@ -208,5 +210,39 @@ fn three_declared_buses_retain_independent_observations() {
         assert_eq!(snapshot["base"], json!(BASE + index * 0x1000));
         assert_eq!(snapshot["state"]["fsr"], json!(index + 1));
     }
+    assert!(s.failure().is_none());
+}
+
+#[test]
+fn the_register_host_input_changes_only_the_named_bus() {
+    // Two buses each with a chip at 0x36: an identical part on separate buses.
+    let mut value = selected();
+    let buses = (0..2)
+        .map(|index| {
+            let mut config = bus();
+            config["base"] = json!(BASE + index * 0x1000);
+            config["irq"] = json!(40 + index);
+            config["peer"] = json!({"Register": [{"address": 0x36, "registers": {"4": 0x60}}]});
+            config
+        })
+        .collect::<Vec<_>>();
+    value["byte_i2c"] = json!(buses);
+    value["control_requests"] = json!([[BASE + 0x10000, 8]]);
+    let s = session(value).unwrap();
+    let register = |name: &str| {
+        s.device_state_json()[name]["state"]["transport"]["peer"]["Register"][0]["registers"]["4"]
+            .clone()
+    };
+    shared::byte_i2c_register_input(&mut s.0.borrow_mut(), "byte-i2c#1", 0x36, 4, 0x12).unwrap();
+    assert_eq!(register("byte-i2c#1"), json!(0x12));
+    assert_eq!(register("byte-i2c#0"), json!(0x60));
+    let refused = |node: &str, address: u8, register: u16| {
+        shared::byte_i2c_register_input(&mut s.0.borrow_mut(), node, address, register, 1)
+            .unwrap_err()
+    };
+    assert!(refused("xp4-control-requests", 0x36, 4).contains("is not an XP4 byte I2C bus"));
+    assert!(refused("byte-i2c#7", 0x36, 4).contains("no such session node"));
+    assert!(refused("byte-i2c#0", 0x39, 4).contains("declares no register chip at 0x39"));
+    assert!(refused("byte-i2c#0", 0x36, 5).contains("Undeclared synthetic register input"));
     assert!(s.failure().is_none());
 }

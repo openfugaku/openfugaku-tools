@@ -3,6 +3,7 @@ import { prepareScenePreviews } from '../../scripts/assets/scene-previews.ts';
 
 import { uiLint } from '../../packages/emulator-ui/lint';
 import { runtimeHeaders } from './src/security';
+import compression from 'compression';
 import { defineConfig } from 'vite-plus';
 import { loadEnv, normalizePath, type Plugin, type Connect } from 'vite';
 import solid from '@solidjs/vite-plugin';
@@ -11,6 +12,7 @@ import { previewLicenseFiles, sbomInputs } from './scripts/sbom/vite';
 import { wasmProofRoute } from './scripts/wasm-proof-route';
 import { loadReleaseData } from './scripts/release-data.ts';
 import { localReleases } from './scripts/local-releases.ts';
+import { localCommunity } from './scripts/local-community.ts';
 import { localMedia, siteFeatureMedia } from './scripts/local-media.ts';
 import { localReviewFiles } from './scripts/local-review-files.ts';
 import { simulatorReports } from './scripts/local-reports.ts';
@@ -20,7 +22,7 @@ import { siteSdkDocs } from './scripts/sdk-docs.ts';
 import { siteFilmEditorDemo } from './scripts/film-editor-demo.ts';
 import { SHARING_WORKER_ORIGIN, SHARING_WORKER_PATHS } from './scripts/sharing-worker.ts';
 import { execFileSync } from 'node:child_process';
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createGzip } from 'node:zlib';
 import { stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
@@ -240,6 +242,7 @@ function siteReleaseData(): Plugin {
       const data = await loadReleaseData({
         preview: command === 'serve' || mode === 'local-preview',
         notesDirectory: env.FUJIMOD_RELEASE_NOTES,
+        artifacts: env.FUJIMOD_PATCHES,
         token: process.env.GH_TOKEN || process.env.GITHUB_TOKEN,
       });
       return { define: { __FUJIMOD_RELEASE_DATA__: JSON.stringify(data) } };
@@ -252,6 +255,7 @@ export default defineConfig(({ mode, command }) => ({
   // Solid's server build consumes the manifest produced by its client build.
   builder: { sharedPlugins: true },
   define: {
+    __USB_WASM_BYTES__: statSync(resolve('../../bindings/javascript/pkg/fujimod_bg.wasm')).size,
     __FUJIMOD_BUILD_SHA__: JSON.stringify(
       execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim().slice(0, 8),
     ),
@@ -281,6 +285,14 @@ export default defineConfig(({ mode, command }) => ({
     ),
   },
   plugins: [
+    {
+      name: 'compress-development-responses',
+      enforce: 'pre',
+      configureServer(server) {
+        // Vite serves transformed modules and /@fs/ WASM outside the media routes.
+        server.middlewares.use(compression({ level: 4 }) as Connect.NextHandleFunction);
+      },
+    },
     siteReleaseData(),
     siteFeatureMedia(
       loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_MEDIA_ROOT,
@@ -304,6 +316,7 @@ export default defineConfig(({ mode, command }) => ({
       notes: loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_RELEASE_NOTES,
       card: loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_CARD_FILES,
     }),
+    localCommunity(loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_COMMUNITY_DIR),
     watchWorkspacePackages(),
     tailwindcss(),
     solid({

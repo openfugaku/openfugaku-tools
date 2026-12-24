@@ -78,15 +78,23 @@ fn xt30_boot_inputs_declare_the_sd_host_slot() {
 }
 
 #[test]
-fn xt3_boot_inputs_declare_both_sd_hosts_with_the_second_slot_empty() {
+fn xt3_boot_inputs_declare_every_sd_host_with_only_the_first_slot_filled() {
     let inputs = resting("xt3");
     let slots: Vec<(u64, bool)> = inputs
         .sd_cards
         .iter()
         .map(|slot| (slot.host_base, slot.present))
         .collect();
-    // sd-host-0 holds the card; sd-host-1 waits for a run's slot 2 card.
-    assert_eq!(slots, [(0xFFFC_4000, true), (0xFFFC_8000, false)]);
+    // sd-host-0 holds the card; sd-host-1 waits for a run's slot 2 card;
+    // sd-host-2, which stock programs for wireless communication, stays empty.
+    assert_eq!(
+        slots,
+        [
+            (0xFFFC_4000, true),
+            (0xFFFC_8000, false),
+            (0xFFFC_C000, false)
+        ]
+    );
     for slot in &inputs.sd_cards {
         assert_eq!(slot.card.sectors, 16_777_216);
         assert_eq!(slot.card.format.filesystem, "fat32");
@@ -94,7 +102,21 @@ fn xt3_boot_inputs_declare_both_sd_hosts_with_the_second_slot_empty() {
 }
 
 #[test]
-fn xt3_boot_wires_the_touch_bus_to_a_declared_byte_i2c_controller() {
+fn xt3_boot_inputs_declare_the_movie_sound_dma_of_the_xt4() {
+    // Stock starts the sound ring whenever the record mode turns to movie, so
+    // the channels are part of the body, as on the X-T4.
+    let sound = |body| {
+        let audio = resting(body)
+            .xp4_storage_dma_audio
+            .expect("declared movie sound DMA");
+        (audio.channels, audio.bytes_per_second, audio.irq_at_end)
+    };
+    assert_eq!(sound("xt3"), (vec![4, 7, 8], 384_000, true));
+    assert_eq!(sound("xt3"), sound("xt4"));
+}
+
+#[test]
+fn xt3_boot_wires_the_fuel_gauge_and_touch_chip_to_declared_byte_i2c_controllers() {
     let soc = fujimod_catalog::ReferenceCatalog::bundled()
         .unwrap()
         .resolve("xt3", "xt3-511")
@@ -102,23 +124,30 @@ fn xt3_boot_wires_the_touch_bus_to_a_declared_byte_i2c_controller() {
         .soc;
     let inputs = resting("xt3");
     let wired = inputs.byte_i2c_inputs.expect("declared byte I2C buses");
-    assert_eq!(wired.keys().collect::<Vec<_>>(), ["2"]);
-    let bus = soc
-        .blocks
-        .iter()
-        .find(|block| block.id == "byte-i2c-2")
-        .expect("declared byte I2C controller 2");
-    let line = bus
-        .interrupts
-        .iter()
-        .find(|row| row.output == "interrupt")
-        .unwrap()
-        .line;
-    assert_eq!((bus.base, line), (0xfff3_f000, 0x43));
-    assert!(matches!(
-        bus.device,
-        Some(fujimod_catalog::soc::BlockDevice::ByteI2c { byte_ticks, .. }) if byte_ticks > 0
-    ));
+    assert_eq!(wired.keys().collect::<Vec<_>>(), ["1", "2"]);
+    let [gauge] = wired["1"].register_chips.as_deref().expect("battery gauge") else {
+        panic!("bus 1 holds the battery gauge alone");
+    };
+    assert_eq!(gauge.address, 0x36);
+    assert!(gauge.registers.contains(&(4, 0x60)));
+    assert_eq!(wired["2"].touch_chip.as_ref().unwrap().address, 0x55);
+    for (id, base, irq) in [
+        ("byte-i2c-1", 0xfff3_e000, 0x42),
+        ("byte-i2c-2", 0xfff3_f000, 0x43),
+    ] {
+        let bus = soc.blocks.iter().find(|block| block.id == id).unwrap();
+        let line = bus
+            .interrupts
+            .iter()
+            .find(|row| row.output == "interrupt")
+            .unwrap()
+            .line;
+        assert_eq!((bus.base, line), (base, irq));
+        assert!(matches!(
+            bus.device,
+            Some(fujimod_catalog::soc::BlockDevice::ByteI2c { byte_ticks, .. }) if byte_ticks > 0
+        ));
+    }
 }
 
 #[test]

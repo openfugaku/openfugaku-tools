@@ -31,7 +31,12 @@
         "data_cache": {
           "line_bytes": 32,
           "sets": 128,
-          "ways": 4
+          "ways": 4,
+          "timing": {
+            "fill_cycles": 56,
+            "write_back_cycles": 0,
+            "preload_fills": 2
+          }
         }
       },
       "evidence": [
@@ -85,7 +90,12 @@
         "data_cache": {
           "line_bytes": 32,
           "sets": 128,
-          "ways": 4
+          "ways": 4,
+          "timing": {
+            "fill_cycles": 56,
+            "write_back_cycles": 0,
+            "preload_fills": 2
+          }
         }
       },
       "evidence": [
@@ -206,8 +216,8 @@
       "address": 16384,
       "physical": 16384,
       "size": {
-        "kind": "bytes",
-        "bytes": 536854528
+        "kind": "body_dram_after",
+        "bytes": 16384
       },
       "permissions": 7
     },
@@ -293,8 +303,8 @@
       "address": 16384,
       "physical": 16384,
       "size": {
-        "kind": "bytes",
-        "bytes": 536854528
+        "kind": "body_dram_after",
+        "bytes": 16384
       },
       "permissions": 7
     },
@@ -413,8 +423,8 @@
       "address": 16384,
       "physical": 16384,
       "size": {
-        "kind": "bytes",
-        "bytes": 536854528
+        "kind": "body_dram_after",
+        "bytes": 16384
       },
       "permissions": 3
     },

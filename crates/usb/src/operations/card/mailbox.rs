@@ -404,7 +404,9 @@ impl Mailbox<'_> {
                 self.command(7, 0).await?;
                 Ok(Response::Done)
             }
-            Request::Read { path, max_bytes } => {
+            Request::Read {
+                path, max_bytes, ..
+            } => {
                 self.path(&path).await?;
                 self.command(1, 0).await?;
                 let mut data = Vec::new();
@@ -448,6 +450,9 @@ impl Mailbox<'_> {
                 }
                 self.command(3, 0).await?;
                 Ok(Response::Done)
+            }
+            Request::ReadMany { .. } | Request::WriteMany { .. } | Request::DeleteMany { .. } => {
+                Err(fail("The installed file service moves one file at a time"))
             }
         }
     }

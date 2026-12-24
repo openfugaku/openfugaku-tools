@@ -22,13 +22,26 @@ export function validateReleaseInfo(value: unknown): ReleaseInfo {
     throw Error('The current release metadata is invalid.');
   return info;
 }
+/** Release documents share a namespace with the metadata endpoints and assets. */
+export function releasePageTag(path: string) {
+  const tag = /^\/releases\/([^/]+)\/?$/.exec(path)?.[1];
+  if (!tag || tag === 'current' || tag === 'list' || tag === 'bodies' || !releaseTag.test(tag))
+    return;
+  return tag;
+}
+export function releasePath(tag: string) {
+  return '/releases/' + encodeURIComponent(tag) + '/';
+}
+
 export type ReleaseRoute =
   | { kind: 'current' }
   | { kind: 'list' }
+  | { kind: 'bodies' }
   | { kind: 'asset'; tag: string; file: string };
 export function releaseRoute(path: string): ReleaseRoute | undefined {
   if (path === '/releases/current') return { kind: 'current' };
   if (path === '/releases/list') return { kind: 'list' };
+  if (path === '/releases/bodies') return { kind: 'bodies' };
   const match = /^\/releases\/([^/]+)\/([^/]+)$/.exec(path);
   if (!match) return;
   try {

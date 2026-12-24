@@ -432,7 +432,10 @@ impl Board {
 
     /// Observe bounded CPU writes to physical memory, without observing reads.
     /// This is supported on AArch64 where a read/write hook would impose
-    /// unnecessary overhead on polling loops.
+    /// unnecessary overhead on polling loops. On Dynarmic A64 a store
+    /// exclusive is recorded before its outcome is known: one that loses its
+    /// reservation to another processor at that moment is recorded without
+    /// writing, and its retry is recorded again.
     pub fn memory_write_watch_begin(
         &self,
         ranges: Vec<Span>,
@@ -591,7 +594,9 @@ impl Board {
                     }
                 }
             }
-            if cpu.model() == Model::CortexA7 {
+            // A fetch is a read: a write-only watch records none, so code
+            // running from a watched range does not fill its record bound.
+            if cpu.model() == Model::CortexA7 && observe_reads {
                 let hook = Hook::Instruction {
                     callback: translated_fetch,
                     data,
@@ -637,16 +642,25 @@ pub struct PcEntries {
 /// Bounded storage shared by instruction observers.
 pub struct PcRecorder {
     limit: usize,
+    skip: u64,
+    skipped: u64,
     records: PcEntries,
 }
 
 impl PcRecorder {
     pub fn new(limit: usize) -> Result<Self, String> {
+        Self::with_skip(limit, 0)
+    }
+
+    /// Record up to `limit` entries after dropping the first `skip`.
+    pub fn with_skip(limit: usize, skip: u64) -> Result<Self, String> {
         if limit == 0 || limit > 10_000_000 {
             return Err("PC trace needs a bound between 1 and 10000000 entries".into());
         }
         Ok(Self {
             limit,
+            skip,
+            skipped: 0,
             records: PcEntries {
                 entries: Vec::new(),
                 omitted: 0,
@@ -655,6 +669,10 @@ impl PcRecorder {
     }
 
     pub fn record(&mut self, core: usize, pc: u64, size: u32) {
+        if self.skipped < self.skip {
+            self.skipped += 1;
+            return;
+        }
         if self.records.entries.len() < self.limit {
             self.records.entries.push(PcEntry { core, pc, size });
         } else {
@@ -722,10 +740,16 @@ impl Drop for PcTrace {
 
 impl Board {
     pub fn trace_pcs(&self, limit: usize) -> Result<PcTrace, String> {
+        self.trace_pcs_skipping(limit, 0)
+    }
+
+    /// Like [`Self::trace_pcs`], but drops the first `skip` instruction
+    /// entries before recording (tail traces of long boots).
+    pub fn trace_pcs_skipping(&self, limit: usize, skip: u64) -> Result<PcTrace, String> {
         if self.execution_policy() != fujimod_emulator_cpu::ExecutionPolicy::Exact {
             return Err("PC tracing requires exact execution policy".into());
         }
-        let records = Rc::new(RefCell::new(PcRecorder::new(limit)?));
+        let records = Rc::new(RefCell::new(PcRecorder::with_skip(limit, skip)?));
         let mut trace = PcTrace {
             records,
             hooks: Vec::new(),
@@ -1136,5 +1160,41 @@ impl Board {
             self.cpus[core].remove_hook(hook)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod recorder_tests {
+    use super::PcRecorder;
+
+    #[test]
+    fn skip_drops_leading_entries_before_recording() {
+        let mut recorder = PcRecorder::with_skip(2, 3).unwrap();
+        for pc in 0..8u64 {
+            recorder.record(0, 0x1000 + pc * 4, 4);
+        }
+        let entries = recorder.take();
+        assert_eq!(
+            entries
+                .entries
+                .iter()
+                .map(|entry| entry.pc)
+                .collect::<Vec<_>>(),
+            vec![0x100c, 0x1010]
+        );
+        assert_eq!(entries.omitted, 3);
+    }
+
+    #[test]
+    fn skipped_entries_do_not_count_as_omitted() {
+        let mut recorder = PcRecorder::with_skip(1, 100).unwrap();
+        for _ in 0..50 {
+            recorder.record(0, 0x1000, 4);
+        }
+        let entries = recorder.take();
+        assert!(entries.entries.is_empty());
+        assert_eq!(entries.omitted, 0);
+        assert!(PcRecorder::new(10).is_ok());
+        assert!(PcRecorder::with_skip(0, 0).is_err());
     }
 }

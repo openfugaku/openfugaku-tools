@@ -1517,6 +1517,21 @@
                 }
               ],
               "description": "Register bits that hold the sensor in standby: it streams once it has been\nprogrammed and these bits are clear. They are set at reset. Absent, the sensor\nstreams once programmed."
+            },
+            "still_optical_black": {
+              "description": "Optical black of the 16-bit still read-out as the firmware crops it: samples on\nthe left of every line, then lines at the top. Absent, 24 samples and 66 lines\n(X-T5 4.31). Read by the modeled still data path.",
+              "items": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
             }
           },
           "required": [
@@ -1921,6 +1936,41 @@
           },
           "required": [
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Two-contact touch panel controller with HID over I2C framing on a control bus: the\nhost reads length-prefixed contact reports from the input register and the part\nraises an interrupt for each.",
+          "properties": {
+            "height": {
+              "description": "Contact coordinate domain, Y in `0..height`.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "hid-touch-panel",
+              "type": "string"
+            },
+            "rotated": {
+              "description": "The panel is mounted turned by 180 degrees: the controller reports a contact at\n(x, y) as (`width` - x, `height` - y).",
+              "type": "boolean"
+            },
+            "width": {
+              "description": "Contact coordinate domain, X in `0..width`.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "width",
+            "height",
+            "rotated"
           ],
           "type": "object"
         },
@@ -3029,6 +3079,17 @@
         "model_code": {
           "type": "string"
         },
+        "protocol": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/XMountLensProtocol"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The link protocol a current lens reports; absent, protocol 1.00."
+        },
         "serial": {
           "type": "string"
         },
@@ -3170,6 +3231,25 @@
         "aperture_ring",
         "stabilizer",
         "closest_focus_cm"
+      ],
+      "type": "object"
+    },
+    "XMountLensProtocol": {
+      "additionalProperties": false,
+      "description": "A current lens's link protocol, as its records carry it.",
+      "properties": {
+        "command_families": {
+          "description": "The 50-byte supported command families bitmap in hex.",
+          "type": "string"
+        },
+        "record_revision": {
+          "description": "Identification record +0x5a..+0x68 in hex, the protocol version at\n+0x62 and +0x63.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "record_revision",
+        "command_families"
       ],
       "type": "object"
     },

@@ -225,6 +225,7 @@ impl Board {
                 None => state.with_host(&self.cpus, |bus, host| {
                     Ok(apply_capability_input::<C, R>(
                         id,
+                        bus.bus_view(slot.device),
                         bus.device_dyn_mut(slot.device)?,
                         host,
                         input,
@@ -232,7 +233,10 @@ impl Board {
                 }),
                 Some(_) => state.with_domain_host(&self.cpus, |host, domain| {
                     domain.with_side_capability(slot.device, host, |device, host| {
-                        Ok(apply_capability_input::<C, R>(id, device, host, input))
+                        // `Bus::from_graph` refuses a domain device with a bus view.
+                        Ok(apply_capability_input::<C, R>(
+                            id, None, device, host, input,
+                        ))
                     })
                 }),
             }
@@ -297,6 +301,7 @@ impl Board {
                 None => state.with_host(&self.cpus, |bus, host| {
                     Ok(apply_device_input::<T, R>(
                         id,
+                        bus.bus_view(slot.device),
                         bus.device_mut::<T>(slot.device)?,
                         host,
                         input,
@@ -304,7 +309,8 @@ impl Board {
                 }),
                 Some(_) => state.with_domain_host(&self.cpus, |host, domain| {
                     domain.with_side_device_inputs::<T, _>(slot.device, host, |device, host| {
-                        Ok(apply_device_input::<T, R>(id, device, host, input))
+                        // `Bus::from_graph` refuses a domain device with a bus view.
+                        Ok(apply_device_input::<T, R>(id, None, device, host, input))
                     })
                 }),
             }
@@ -319,13 +325,14 @@ impl Board {
 /// carries its guest time, DMA and IRQ wires.
 fn apply_capability_input<C: fujimod_emulator_devices::capability::Capability + ?Sized, R>(
     id: usize,
+    bus_view: Option<fujimod_emulator_devices::BusView>,
     device: &mut dyn Device,
     host: &mut dyn fujimod_emulator_devices::Host,
     input: impl FnOnce(&mut C, &mut fujimod_emulator_devices::Cx<'_>) -> Result<R, String>,
 ) -> Result<R, String> {
     let message = missing_capability::<C>(device);
     let capability = C::of_mut(device).ok_or(message)?;
-    let mut cx = fujimod_emulator_devices::Cx::new(host, usize::MAX, 0, id);
+    let mut cx = fujimod_emulator_devices::Cx::new(host, usize::MAX, 0, id).with_bus_view(bus_view);
     let result = input(capability, &mut cx);
     if !cx.take_posted_writes().is_empty() {
         cx.fail("an external device input cannot issue bus-master MMIO writes");
@@ -339,11 +346,12 @@ fn apply_capability_input<C: fujimod_emulator_devices::capability::Capability + 
 /// Run one external device input against a device and its host.
 fn apply_device_input<T: Device, R>(
     id: usize,
+    bus_view: Option<fujimod_emulator_devices::BusView>,
     device: &mut T,
     host: &mut dyn fujimod_emulator_devices::Host,
     input: impl FnOnce(&mut T, &mut fujimod_emulator_devices::Cx<'_>) -> Result<R, String>,
 ) -> Result<R, String> {
-    let mut cx = fujimod_emulator_devices::Cx::new(host, usize::MAX, 0, id);
+    let mut cx = fujimod_emulator_devices::Cx::new(host, usize::MAX, 0, id).with_bus_view(bus_view);
     let result = input(device, &mut cx);
     if !cx.take_posted_writes().is_empty() {
         cx.fail("an external device input cannot issue bus-master MMIO writes");

@@ -93,6 +93,10 @@ pub struct CameraDescription {
     /// options validated by the Wi-Fi model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_point: Option<serde_json::Map<String, serde_json::Value>>,
+    /// A virtual phone that joins the network an MT5931 camera serves, using
+    /// the options validated by the Wi-Fi model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone: Option<serde_json::Map<String, serde_json::Value>>,
     /// Host path of the lens on an EXR II body's X-mount, relative to the
     /// description: a JSON lens description whose identification record and
     /// catalogs are binary files beside it. Omitted, the mount is empty.
@@ -152,6 +156,13 @@ pub struct CameraDescription {
     /// Unicorn CPU backend, boots without the boot cache, and is EXR II only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub data_cache_checked: Vec<DataCacheRange>,
+    /// Charge each processor's data-cache fills and write-backs to its
+    /// virtual time, at the cycles the body's catalog record declares.
+    /// Omitted, false. Every load and store to RAM then takes a slow path;
+    /// a timed camera runs the Unicorn CPU backend, boots without the boot
+    /// cache, and is EXR II only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub data_cache_timing: bool,
     /// Catalog overlays of the firmware's run configuration.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overlays: Vec<String>,
@@ -381,6 +392,12 @@ pub enum ActionInput {
     /// Change where the picture is in focus (the camera description's
     /// `picture_focus`); `none` puts it in focus at every lens position.
     PictureFocus(String),
+    /// After the enumeration, open an ff80 session on the USB port and read
+    /// the device information (no memory access).
+    Ff80Identify(Ff80Identify),
+    /// After the ff80 identification, read a physical memory range over ff80
+    /// and report its SHA-256 (compared with `sha256` when given).
+    Ff80Read(Ff80Read),
 }
 
 /// A key press and its hold.
@@ -476,3 +493,21 @@ pub struct UsbCable {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct UsbEnumerate {}
+
+/// An ff80 identification right after the USB enumeration.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Ff80Identify {}
+
+/// A memory range read over ff80.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Ff80Read {
+    pub address: u32,
+    pub size: u32,
+    /// Expected SHA-256 of the range, lowercase hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}

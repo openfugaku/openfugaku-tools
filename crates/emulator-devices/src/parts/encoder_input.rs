@@ -76,3 +76,50 @@ impl EncoderInput {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(rest_phase: u8) -> EncoderInput {
+        EncoderInput {
+            events: Arc::new(Mutex::new(EncoderQueue {
+                events: VecDeque::new(),
+                final_phase: rest_phase,
+            })),
+            phase_ticks: 10,
+            rest_phase,
+        }
+    }
+
+    #[test]
+    fn one_click_from_the_declared_rest_phase_is_one_step_each_way() {
+        // Rest phase 3 (both pads high). One detent forward lands on phase 2,
+        // one detent back on phase 1: each is a single-pad change from rest.
+        let forward = input(3);
+        forward.queue_edges(0, 1).unwrap();
+        assert_eq!(
+            forward
+                .events
+                .lock()
+                .events
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![(10, 2)]
+        );
+
+        let reverse = input(3);
+        reverse.queue_edges(0, -1).unwrap();
+        assert_eq!(
+            reverse
+                .events
+                .lock()
+                .events
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![(10, 1)]
+        );
+    }
+}

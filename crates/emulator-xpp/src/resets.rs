@@ -41,9 +41,9 @@ use std::sync::{Arc, Mutex};
 
 /// Register window size in bytes.
 pub const WINDOW: u64 = 0x1000;
-const WORDS: [u64; 22] = [
-    0x08, 0x14, 0x1c, 0x20, 0x6c, 0x70, 0x88, 0x8c, 0x9c, 0x100, 0x10c, 0x110, 0x118, 0x11c, 0x200,
-    0x204, 0x208, 0x218, 0x21c, 0x220, 0x224, 0x228,
+const WORDS: [u64; 26] = [
+    0x08, 0x14, 0x1c, 0x20, 0x24, 0x6c, 0x70, 0x88, 0x8c, 0x9c, 0xc4, 0xcc, 0x100, 0x10c, 0x110,
+    0x118, 0x11c, 0x200, 0x204, 0x208, 0x218, 0x21c, 0x220, 0x224, 0x228, 0x2c4,
 ];
 /// X-T2 4.41 (USB 3.0) start-up 0x157d41c also sets +0x11c bit 10 and drives a
 /// request/acknowledge PHY register port: +0x110 bits 25:10 carry a 16-bit
@@ -400,6 +400,33 @@ mod tests {
         assert_eq!(line.count(), 1);
         assert_eq!(read(&mut gates, &mut h, BASE + 0x14), 0x400000);
         assert!(gates.sd_reset(3).is_err());
+    }
+
+    #[test]
+    fn reset_gate_words_found_by_the_strict_boot_read_back_their_last_write() {
+        let mut gates = Gates::new(BASE).unwrap();
+        let mut h = TestHost::new();
+        // Reads of +0xc4 after a write of 0x1001 stopped the strict boot.
+        // The register is only read back; the gate it controls is not modeled.
+        for (offset, value) in [
+            (0x24, 0x1000),
+            (0xc4, 0x1001),
+            (0xcc, 0x1ceb180),
+            (0x2c4, 0x20),
+        ] {
+            write(&mut gates, &mut h, BASE + offset, value);
+            let mut cx = h.cx();
+            assert_eq!(gates.read(&mut cx, BASE + offset, 4), u64::from(value));
+            assert!(!cx.is_unmodeled());
+        }
+        let saved = gates.save();
+        let mut other = Gates::new(BASE).unwrap();
+        other.restore(&saved).unwrap();
+        assert_eq!(read(&mut other, &mut h, BASE + 0xc4), 0x1001);
+        // Other offsets in the window stay unmapped.
+        let mut cx = h.cx();
+        gates.read(&mut cx, BASE + 0xc8, 4);
+        assert!(cx.is_unmodeled());
     }
 
     #[test]

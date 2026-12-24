@@ -96,6 +96,18 @@
       "address": 34229016,
       "size": 144,
       "sha256": "12c178a9039a15833b3352bce1d3936c8e63e373d80f00c2e32625bde10a832a"
+    },
+    {
+      "name": "deferred_timer_start",
+      "address": 19252880,
+      "size": 608,
+      "sha256": "0c0ca91f4b04f59e6e064d012343620bd601de83b1da4ce26972d5c2cdd6b7fe"
+    },
+    {
+      "name": "deferred_timer_cancel",
+      "address": 19253504,
+      "size": 188,
+      "sha256": "9414d01c494e97d33902075c0a6a716d78d766ad471947513a500ede7b328010"
     }
   ],
   "mechanism": {
@@ -183,6 +195,21 @@
     "request_token": {
       "offset": 8,
       "value": 16908289
+    },
+    "deferred_timer": {
+      "kind": "software-timer-callback-v1",
+      "period_unit": "milliseconds",
+      "one_shot_periodic": 0,
+      "periodic_nonzero": true,
+      "callback_arguments": 0,
+      "start": {
+        "address": 19252880,
+        "size": 608
+      },
+      "cancel": {
+        "address": 19253504,
+        "size": 188
+      }
     }
   }
 }

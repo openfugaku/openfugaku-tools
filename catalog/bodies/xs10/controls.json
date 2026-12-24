@@ -239,8 +239,17 @@
       "behavior": {
         "kind": "dial",
         "motion": {
-          "kind": "steps"
-        }
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "CMD2_L"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "CMD2_R"
+          }
+        },
+        "endless": true
       }
     },
     "function_button": {
@@ -248,12 +257,19 @@
       "location": "rear",
       "manual_page": 3,
       "face": "Fn",
+      "connection_ids": [
+        "controls-gpio-0-14"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "WHITE BALANCE",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "FUNCTION"
+        }
       }
     },
     "function_dial": {
@@ -523,6 +539,9 @@
       "location": "top",
       "manual_page": 2,
       "face": "ON/OFF",
+      "connection_ids": [
+        "power-switch-status"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -541,10 +560,20 @@
         "kind": "switch",
         "positions": [
           {
-            "id": "ON"
+            "id": "ON",
+            "key": {
+              "kind": "debug_key",
+              "name": "POWER"
+            },
+            "asserted": true
           },
           {
-            "id": "OFF"
+            "id": "OFF",
+            "key": {
+              "kind": "debug_key",
+              "name": "POWER"
+            },
+            "asserted": false
           }
         ]
       }

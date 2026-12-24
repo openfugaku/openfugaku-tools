@@ -1,7 +1,8 @@
 //! DRAM the bus masters address above the processors' DRAM space
 //! (`bus_dram_limit`): the JPEG encoder reads its source and writes its
-//! stream there, device windows inside the range stay devices, and no
-//! processor maps it.
+//! stream there, the processors' device windows inside the range stay
+//! devices for the processors while the bus masters reach DRAM under them,
+//! and no processor maps it.
 use crate::support;
 use fujimod_emulator_cpu::arm;
 use fujimod_emulator_image_codecs::jpeg::decode;
@@ -121,11 +122,14 @@ fn encoder_run(definition: Value) {
     board.read(STREAM as usize, &mut stream).unwrap();
     let (_, width, height) = decode(&stream, 64, 64).unwrap();
     assert_eq!((width, height), (32, 16));
-    // The encoder's own windows inside the range stay its registers.
-    let mut word = [0; 4];
+    // The encoder's windows inside the range are its registers for the
+    // processor, which just ran it through them; the bus masters reach DRAM
+    // under them.
     for address in [ENCODER, ENCODER + 0xffc, MEMORY_TYPE] {
-        let error = board.read(address as usize, &mut word).unwrap_err();
-        assert!(error.contains("no physical bus memory"), "{error}");
+        board.write(address as usize, &[0xa5; 4]).unwrap();
+        let mut word = [0; 4];
+        board.read(address as usize, &mut word).unwrap();
+        assert_eq!(word, [0xa5; 4], "{address:#x}");
     }
 }
 

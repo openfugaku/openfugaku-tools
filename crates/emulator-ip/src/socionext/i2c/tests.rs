@@ -10,6 +10,9 @@ struct File {
     registers: [u8; 4],
     pointer: Option<u8>,
     log: Vec<String>,
+    /// Calls of `update_targets`, and the deadline the next one serves.
+    updates: usize,
+    deadline: Option<u64>,
 }
 impl Bus for File {
     fn start(&mut self, address: u16, read: bool) -> bool {
@@ -39,6 +42,13 @@ impl Bus for File {
     }
     fn stop(&mut self) {
         self.log.push("stop".into());
+    }
+    fn update_targets(&mut self, _: &mut Cx<'_>, _: bool) {
+        self.updates += 1;
+        self.deadline = None;
+    }
+    fn next_deadline(&self, _: u64) -> Option<u64> {
+        self.deadline
     }
     fn save(&self) -> Value {
         serde_json::to_value(self.registers).unwrap()
@@ -144,6 +154,32 @@ fn a_write_then_read_moves_bytes_and_reports_each_byte_status() {
             "stop"
         ]
     );
+}
+
+#[test]
+fn targets_update_after_each_data_byte_and_stop_and_at_their_own_deadline() {
+    let mut h = TestHost::new();
+    let mut c = controller();
+    start(&mut c, &mut h, 0x1c << 1 | 1);
+    assert_eq!(c.bus().updates, 0, "an address byte moves no data");
+    put(&mut c, &mut h, BCR, 0x52);
+    complete(&mut c, &mut h);
+    assert_eq!(c.bus().updates, 1, "read byte");
+    put(&mut c, &mut h, BCR, 0x42);
+    assert_eq!(c.bus().updates, 2, "stop");
+    put(&mut c, &mut h, BCR, 0x42);
+    assert_eq!(c.bus().updates, 2, "an idle bus has no transaction to stop");
+
+    // A target's external input comes due without any bus access.
+    assert_eq!(c.next_deadline(h.now), None);
+    c.bus.deadline = Some(h.now + 5);
+    assert_eq!(c.next_deadline(h.now), Some(h.now + 5));
+    let due = h.now + 5;
+    fujimod_emulator_devices::test_host::advance(&mut c, &mut h, due - 1);
+    assert_eq!(c.bus().updates, 2);
+    fujimod_emulator_devices::test_host::advance(&mut c, &mut h, due);
+    assert_eq!(c.bus().updates, 3);
+    assert_eq!(c.next_deadline(h.now), None);
 }
 
 #[test]

@@ -2,36 +2,38 @@
 //!
 //! Preparation runs before execution. Host readiness checks only observe RAM;
 //! first-start acceptance drives the ordinary ADC input on the guest timeline.
-#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+#[cfg(feature = "application-startup")]
 pub mod application;
 pub mod firmware_file;
 mod first_start;
 pub mod host;
 mod journal_settings;
-#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+#[cfg(feature = "application-startup")]
 pub mod media;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub mod mod_loader;
-#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+#[cfg(feature = "xp5-loader")]
 pub mod output;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub mod patch;
-#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
-#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+#[cfg(feature = "xp5-loader")]
 mod png_writer;
+pub mod post_mortem;
+pub mod symbols;
 use fujimod_emulator_board_graph as graph;
 mod exr2;
-#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+mod exr2_rom_handoff;
+#[cfg(feature = "application-startup")]
 mod rec_observation;
 mod x70;
-#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+#[cfg(feature = "xp5-loader")]
 pub mod xp5;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub mod xp5_rec;
 pub mod xpp;
 
 pub use firmware_file::FirmwareFile;
-use fujimod_catalog::reference::PartModel;
+use fujimod_catalog::reference::{DurableMedium, PartModel, PowerSupplyBinding};
 use fujimod_catalog_assets::Content;
 use fujimod_catalog_configuration::{
     Exr2RunInputs, RunCpuBackend, RunExecution, RunInputs, RunPurpose, RunScene, RunStart,
@@ -44,7 +46,10 @@ use fujimod_emulator::board::{
 use fujimod_emulator_cpu::arm::Coprocessor;
 use fujimod_emulator_exr2_plan::{MemoryChoices, Plan, RefuseAdapters};
 use fujimod_emulator_preparation as preparation;
-use fujimod_emulator_session::Session;
+use fujimod_emulator_session::{
+    Session, durable,
+    power_cycle::{ColdBoot, ColdEpoch, PowerCycle},
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -72,7 +77,7 @@ pub fn prefer_dynarmic(resolved: &mut ResolvedConfiguration) -> Result<(), Strin
 
 /// The CPU backend selected by the run configuration and host capabilities.
 pub fn cpu_backend(resolved: &ResolvedConfiguration) -> RunCpuBackend {
-    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    #[cfg(feature = "xp5-loader")]
     if resolved.reference.soc.id == "xp5" {
         return fujimod_emulator_xp5_board::boot::companion_backend(
             resolved
@@ -109,7 +114,7 @@ impl std::fmt::Display for CameraSections {
 #[derive(Clone, Debug)]
 pub struct Options {
     pub update: FirmwareFile,
-    pub boot_rom: FirmwareFile,
+    pub boot_rom: Option<FirmwareFile>,
     /// Committed NAND image, or a main-area image: exactly the geometry's main bytes,
     /// optionally followed by a managed-spare trailer (`FJNANDS1`, a big-endian count,
     /// then big-endian page row and 16-byte tag entries) for the spare areas it declares.
@@ -148,6 +153,9 @@ pub struct Options {
     /// stale or dirty line exposed through the uncached alias is refused.
     /// Empty checks nothing. A checked run needs the Unicorn CPU backend.
     pub data_cache_checked: Vec<(u64, u64)>,
+    /// Charge data-cache fills and write-backs to virtual time, at the
+    /// catalog's cycles. A timed run needs the Unicorn CPU backend.
+    pub data_cache_timing: bool,
 }
 
 /// A declared FAT card geometry for a stock SD card.
@@ -311,6 +319,9 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
     }
     match resolved.start {
         RunStart::Rom => (),
+        RunStart::RomFlash => {
+            return Err("native X70 boot does not support flash-strap ROM starts".into());
+        }
         RunStart::Loader => {
             return Err("native X70 boot does not support loader-start configurations".into());
         }
@@ -514,15 +525,7 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
         rec_mode: observation.rec_mode,
         setup_mode: observation.setup_mode,
         scanout: "scanout".into(),
-        readiness: Readiness {
-            category_one: readiness.category_one,
-            category_two: readiness.category_two,
-            // 0 names no located input-pending word, as the remote memory reader reads it.
-            input_pending: (readiness.input_pending != 0).then_some(readiness.input_pending),
-            override_address: readiness.override_address,
-            excluded_mask: u64::from(readiness.excluded_mask),
-            operation_alert_timer: Some(readiness.operation_alert_timer),
-        },
+        readiness: readiness.into(),
     };
     let first_start = first_start(&resolved, inputs)?;
     let flash_offset = usize::try_from(installation.flash_offset)
@@ -816,7 +819,7 @@ pub struct InputBytes {
     /// Complete update container, verified against the prepared update identity.
     pub update: Vec<u8>,
     /// Boot ROM image, verified against the prepared boot-ROM identity.
-    pub boot_rom: Vec<u8>,
+    pub boot_rom: Option<Vec<u8>>,
     /// Committed NAND image, or a main-area image: exactly the geometry's main bytes,
     /// optionally followed by a managed-spare trailer (`FJNANDS1`, a big-endian count,
     /// then big-endian page row and 16-byte tag entries) for the spare areas it declares.
@@ -914,9 +917,9 @@ pub enum StartupInputs {
         options: Options,
         mode: Mode,
     },
-    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    #[cfg(feature = "xp5-loader")]
     Xp5(xp5::Startup),
-    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    #[cfg(feature = "application-startup")]
     Application(application::Startup),
 }
 
@@ -929,14 +932,14 @@ pub struct Camera {
     pub ticks_per_second: u64,
     /// Instructions per scheduler turn.
     pub quantum: usize,
-    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    #[cfg(feature = "xp5-loader")]
     xp5: Option<xp5::RunFacts>,
 }
 
 impl Camera {
     /// Take the handle that publishes the inputs of each board a power cycle
     /// rebuilds, when this camera power cycles.
-    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    #[cfg(feature = "xp5-loader")]
     pub fn take_xp5_latest_inputs(
         &mut self,
     ) -> Option<fujimod_emulator_xp5_board::power_cycle::LatestInputs> {
@@ -945,7 +948,7 @@ impl Camera {
             .and_then(|facts| facts.latest_inputs.take())
     }
     /// Take the XP5 physical input handle when transferring a camera to a binding.
-    #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+    #[cfg(feature = "xp5-loader")]
     pub fn take_xp5_inputs(
         &mut self,
     ) -> Result<fujimod_emulator_xp5_board::session::Inputs, String> {
@@ -953,6 +956,21 @@ impl Camera {
             .as_mut()
             .and_then(|facts| facts.inputs.take())
             .ok_or("camera has no XP5 physical input handle".into())
+    }
+
+    /// Plug or unplug a USB cable from a data host through the input the
+    /// board wires for it: an XP5 board's supply and data lines, or the
+    /// `usb_cable` logic level of the other boards. A board that wires no
+    /// cable refuses.
+    pub fn usb_cable(&mut self, connected: bool) -> Result<(), String> {
+        #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+        if let Some(inputs) = self.xp5.as_ref().and_then(|facts| facts.inputs.as_ref()) {
+            return inputs.usb_cable(&mut self.session, connected);
+        }
+        if self.session.resources.logic_level("usb_cable").is_err() {
+            return Err("this board wires no USB cable input".into());
+        }
+        self.session.logic_input("usb_cable", connected)
     }
 }
 
@@ -1021,26 +1039,48 @@ pub fn startup_path(resolved: &ResolvedConfiguration) -> Result<StartupPath, Str
     }
 }
 
-/// Whether a startup reads the firmware's boot ROM.
+/// Whether a camera needs the firmware's boot ROM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BootRomUse {
-    /// The start runs the boot ROM.
+    /// The startup requires the boot ROM.
     Required,
-    /// The start runs the boot ROM when one is given, and a catalog hand-off
-    /// otherwise.
+    /// An available boot ROM replaces a catalog hand-off or enables a later
+    /// cold boot.
     Optional,
     /// The start does not run the boot ROM and refuses one.
     Unused,
 }
 
-/// Whether a configuration's start reads the boot ROM.
+/// Whether a configuration needs the boot ROM for startup or cold boot.
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 pub fn boot_rom_use(resolved: &ResolvedConfiguration) -> Result<BootRomUse, String> {
     Ok(match startup_path(resolved)? {
-        StartupPath::Exr2 => BootRomUse::Required,
+        StartupPath::Exr2 => exr2_rom_use(resolved)?,
         StartupPath::Application => BootRomUse::Unused,
+        StartupPath::Xp5
+            if resolved.start == RunStart::Loader
+                && resolved
+                    .reference
+                    .body
+                    .power_supply
+                    .as_ref()
+                    .is_some_and(|binding| binding.serial_hold.is_some())
+                && !resolved.reference.body.durable_media.is_empty() =>
+        {
+            BootRomUse::Optional
+        }
         StartupPath::Xp5 => xp5::boot_rom_use(&resolved.configuration.firmware_id, resolved.start),
     })
+}
+
+fn exr2_rom_use(resolved: &ResolvedConfiguration) -> Result<BootRomUse, String> {
+    if resolved.start == RunStart::Rom
+        && let Some(rom) = &resolved.reference.firmware.boot_rom
+        && exr2_rom_handoff::Handoff::bundled()?.rom_sha256 == rom.content.sha256
+    {
+        return Ok(BootRomUse::Optional);
+    }
+    Ok(BootRomUse::Required)
 }
 
 /// The files a host has for a camera. [`open_request`] uses the ones the
@@ -1072,6 +1112,8 @@ pub struct Request {
     /// Physical `[begin, end)` RAM ranges the EXR II data-cache model follows
     /// (see [`Options::data_cache_checked`]).
     pub data_cache_checked: Vec<(u64, u64)>,
+    /// Time the EXR II data caches (see [`Options::data_cache_timing`]).
+    pub data_cache_timing: bool,
     /// Named camera settings the firmware's settings record writes before the
     /// first instruction (XP5 user profile, XP4 journal). EXR II runs take
     /// theirs through the run's power-on settings.
@@ -1082,6 +1124,8 @@ pub struct Request {
     pub scene: Option<std::path::PathBuf>,
     /// A virtual access point attached to the run's MT5931 endpoint.
     pub access_point: Option<Value>,
+    /// A virtual phone that joins the network the run's MT5931 endpoint serves.
+    pub phone: Option<Value>,
     /// The lens part folder or description file on an EXR II body's X-mount connector.
     pub lens: Option<std::path::PathBuf>,
 }
@@ -1105,8 +1149,11 @@ pub fn open_request(
     if request.access_point.is_some() && path != StartupPath::Exr2 {
         return Err("virtual MT5931 access points require an EXR II run".into());
     }
-    if request.lens.is_some() && path != StartupPath::Exr2 {
-        return Err("an attached X-mount lens input requires an EXR II run".into());
+    if request.phone.is_some() && path != StartupPath::Exr2 {
+        return Err("a virtual phone on an MT5931 network requires an EXR II run".into());
+    }
+    if request.lens.is_some() && !matches!(path, StartupPath::Exr2 | StartupPath::Xp5) {
+        return Err("an attached X-mount lens input requires an EXR II or XP5 run".into());
     }
     // EXR II cards are formatted after the board opens; other starts build
     // their loader card from the files.
@@ -1119,6 +1166,9 @@ pub fn open_request(
     }
     if !request.data_cache_checked.is_empty() && path != StartupPath::Exr2 {
         return Err("data-cache checks apply only to EXR II runs".into());
+    }
+    if request.data_cache_timing && path != StartupPath::Exr2 {
+        return Err("data-cache timing applies only to EXR II runs".into());
     }
     let mut cards = request.cards;
     let mut card_after_open = None;
@@ -1143,7 +1193,7 @@ pub fn open_request(
             StartupInputs::Exr2 {
                 options: Options {
                     update: request.update,
-                    boot_rom: request.boot_rom.ok_or("this camera needs its boot ROM")?,
+                    boot_rom: request.boot_rom,
                     nand: request.nand,
                     settings: request.settings,
                     clock_seconds_2000: request.clock_seconds_2000,
@@ -1152,29 +1202,35 @@ pub fn open_request(
                     access_point: request.access_point,
                     lens: request.lens,
                     capability_reply: None,
-                    phone: None,
+                    phone: request.phone,
                     sd_card_transfer_ticks: request.sd_card_transfer_ticks,
                     card_layout: request.card_layout.clone(),
                     card_initialization_fault: request.card_initialization_fault.clone(),
                     data_cache_checked: request.data_cache_checked.clone(),
+                    data_cache_timing: request.data_cache_timing,
                 },
                 mode: discovery_mode(request.discovery),
             }
         }
-        StartupPath::Xp5 => StartupInputs::Xp5(xp5::Startup {
-            update: request.update,
-            manifest: None,
-            boot_rom: request.boot_rom,
-            cards,
-            scene: request.scene,
-            output: None,
-            mode: discovery_mode(request.discovery),
-            execution_policy: request.execution_policy,
-            quantum: None,
-            camera_settings: request.camera_settings,
-            flash_seeds: Vec::new(),
-            handover: None,
-        }),
+        StartupPath::Xp5 => {
+            if let Some(lens) = &request.lens {
+                fit_lens_part(&mut resolved, lens)?;
+            }
+            StartupInputs::Xp5(xp5::Startup {
+                update: request.update,
+                manifest: None,
+                boot_rom: request.boot_rom,
+                cards,
+                scene: request.scene,
+                output: None,
+                mode: discovery_mode(request.discovery),
+                execution_policy: request.execution_policy,
+                quantum: None,
+                camera_settings: request.camera_settings,
+                flash_seeds: Vec::new(),
+                handover: None,
+            })
+        }
         StartupPath::Application => {
             if let Some(slot) = cards.keys().find(|slot| !matches!(slot, 1 | 2)) {
                 return Err(format!(
@@ -1210,6 +1266,46 @@ pub fn open_request(
         media::insert(&mut camera.session, &card)?;
     }
     Ok(camera)
+}
+
+/// Mount the catalog X-mount lens part at `path` (its `part.json` or folder) on the body's
+/// lens mount in place of the body's default lens.
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+fn fit_lens_part(
+    resolved: &mut ResolvedConfiguration,
+    path: &std::path::Path,
+) -> Result<(), String> {
+    use fujimod_catalog::{
+        assembly::PeripheralPart,
+        reference::{Part, PartModel},
+    };
+    let file = if path.is_dir() {
+        path.join("part.json")
+    } else {
+        path.to_path_buf()
+    };
+    let failure = |error: &dyn std::fmt::Display| format!("lens {}: {error}", file.display());
+    let text = std::fs::read_to_string(&file).map_err(|error| failure(&error))?;
+    let part: Part = serde_json::from_str(&text).map_err(|error| failure(&error))?;
+    if !matches!(
+        &part.model,
+        PartModel::Peripheral {
+            interface: PeripheralPart::XMountLens { .. }
+        }
+    ) {
+        return Err(failure(&"not an X-mount lens part"));
+    }
+    let selection = &mut resolved.reference;
+    let mount = selection
+        .body
+        .hardware
+        .as_mut()
+        .and_then(|hardware| hardware.lens_mount.as_mut())
+        .ok_or_else(|| format!("body {} has no X-mount lens mount", selection.body.id))?;
+    mount.lens_part_id = Some(part.id.clone());
+    selection.parts.retain(|other| other.id != part.id);
+    selection.parts.push(part);
+    Ok(())
 }
 
 /// Open an XP5 start. A start that enters above EL1 on a board whose A53
@@ -1251,15 +1347,15 @@ pub fn open(resolved: ResolvedConfiguration, inputs: StartupInputs) -> Result<Ca
                 read_limit,
                 ticks_per_second: exr2_ticks.ok_or("EXR II run declares no board timer rate")?,
                 quantum,
-                #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+                #[cfg(feature = "xp5-loader")]
                 xp5: None,
             })
         }
-        #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+        #[cfg(feature = "xp5-loader")]
         (Some(RunInputs::Xp5(_)), StartupInputs::Xp5(inputs)) => {
             xp5::open_startup(&resolved, inputs)
         }
-        #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+        #[cfg(feature = "application-startup")]
         (Some(RunInputs::Xp4(_)) | None, StartupInputs::Application(inputs))
             if matches!(resolved.reference.soc.id.as_str(), "xp4" | "xpp") =>
         {
@@ -1273,6 +1369,7 @@ pub fn open(resolved: ResolvedConfiguration, inputs: StartupInputs) -> Result<Ca
                 read_limit,
                 ticks_per_second,
                 quantum,
+                #[cfg(feature = "xp5-loader")]
                 xp5: None,
             })
         }
@@ -1294,25 +1391,77 @@ fn is_exr2_run(resolved: &ResolvedConfiguration) -> bool {
 pub struct TraceOutput {
     pub path: PathBuf,
     pub limit: usize,
+    /// Drop this many leading instruction entries before recording (tail traces).
+    pub skip: u64,
+    /// Host-side symbols naming exact instruction addresses, parsed up front.
+    pub symbols: Option<symbols::Symbols>,
 }
 
 impl TraceOutput {
+    /// Build the trace output, reading any symbol file now. A bad symbol file
+    /// fails here, before the boot starts, so a long run cannot end with no
+    /// trace file and no error until the end.
+    pub fn new(
+        path: PathBuf,
+        limit: usize,
+        skip: u64,
+        symbols: Option<&Path>,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            path,
+            limit,
+            skip,
+            symbols: symbols::Symbols::from_path(symbols)?,
+        })
+    }
+
     pub fn begin(
         &self,
         session: &Session,
     ) -> Result<fujimod_emulator::board::observation::PcTrace, String> {
-        session.board.trace_pcs(self.limit)
+        session.board.trace_pcs_skipping(self.limit, self.skip)
     }
 
     pub fn write(
         &self,
         trace: fujimod_emulator::board::observation::PcTrace,
     ) -> Result<(), String> {
-        let entries = trace.take();
+        self.write_entries(trace.take())
+    }
+
+    /// Name and serialize PC entries after a run; separated from the trace
+    /// handle so the output shape can be checked without a board session.
+    pub fn write_entries(
+        &self,
+        entries: fujimod_emulator::board::observation::PcEntries,
+    ) -> Result<(), String> {
         let file = File::create(&self.path)
             .map_err(|error| format!("{}: {error}", self.path.display()))?;
         let mut writer = std::io::BufWriter::new(file);
-        serde_json::to_writer(&mut writer, &entries).map_err(|error| error.to_string())?;
+        if let Some(symbols) = self.symbols.as_ref() {
+            // Naming is presentation of the output file only; the entry type
+            // stays free of host-side symbol data.
+            let rows: Vec<serde_json::Value> = entries
+                .entries
+                .iter()
+                .map(|entry| {
+                    let mut value = serde_json::to_value(entry).unwrap_or(serde_json::Value::Null);
+                    if let (Some(name), Some(object)) =
+                        (symbols.exact(entry.pc), value.as_object_mut())
+                    {
+                        object.insert(
+                            "name".to_owned(),
+                            serde_json::Value::String(name.to_owned()),
+                        );
+                    }
+                    value
+                })
+                .collect();
+            let payload = serde_json::json!({ "entries": rows, "omitted": entries.omitted });
+            serde_json::to_writer(&mut writer, &payload).map_err(|error| error.to_string())?;
+        } else {
+            serde_json::to_writer(&mut writer, &entries).map_err(|error| error.to_string())?;
+        }
         std::io::Write::flush(&mut writer).map_err(|error| error.to_string())
     }
 }
@@ -1426,8 +1575,14 @@ fn open_exr2(
         prepared.set_card_initialization_fault(fault)?;
     }
     prepared.set_data_cache_checked(&options.data_cache_checked)?;
+    if options.data_cache_timing {
+        prepared.time_data_cache()?;
+    }
     let update = checked_update(options.update, &prepared.update)?;
-    let boot_rom = checked_boot_rom(options.boot_rom, &prepared.boot_rom.content)?;
+    let boot_rom = options
+        .boot_rom
+        .map(|rom| checked_boot_rom(rom, &prepared.boot_rom.content))
+        .transpose()?;
     let inputs = InputBytes {
         update,
         boot_rom,
@@ -1461,6 +1616,18 @@ impl Prepared {
         }
         graph::check_data_cache(&mut self.execution, ranges)?;
         // The checked ranges are part of the definition a copy is rebuilt from.
+        self.execution_value = graph::value(
+            &self.resolved.reference,
+            &self.execution,
+            self.execution_policy.instructions_per_tick,
+        );
+        Ok(())
+    }
+
+    /// Charge the processors' data-cache traffic to their virtual time.
+    fn time_data_cache(&mut self) -> Result<(), String> {
+        graph::time_data_cache(&mut self.execution, &self.resolved.reference)?;
+        // The timing is part of the definition a copy is rebuilt from.
         self.execution_value = graph::value(
             &self.resolved.reference,
             &self.execution,
@@ -1639,40 +1806,87 @@ fn camera_sections(
     Ok(sections)
 }
 
-/// The wake alarm wired to the board's clock controller.
-fn clock_supply(
-    session: &Session,
-) -> Result<fujimod_emulator_devices::power_supply::SharedSupply, String> {
-    let alarm = session
-        .resources
-        .clock("clocks")?
-        .power_alarm()?
-        .ok_or("clock has no power controller")?;
-    Ok(alarm)
-}
-
 struct RestartBuilder {
     prepared: Prepared,
     inputs: InputBytes,
     mode: Mode,
 }
-impl fujimod_emulator_session::power_cycle::ColdBoot for RestartBuilder {
+impl ColdBoot for RestartBuilder {
     fn build(
         &mut self,
         tick: u64,
         counts: Vec<u64>,
         retained: Vec<u8>,
-    ) -> Result<fujimod_emulator_session::power_cycle::ColdEpoch, String> {
-        let packet = <[u8; 16]>::try_from(retained).map_err(|_| "power packet is not 16 bytes")?;
+    ) -> Result<ColdEpoch, String> {
+        let name = &self
+            .prepared
+            .resolved
+            .reference
+            .body
+            .power_supply
+            .as_ref()
+            .ok_or("EXR II supply is not declared")?
+            .resource;
         let session = open_prepared_epoch(
             self.prepared.duplicate()?,
             self.inputs.clone(),
             self.mode,
-            Some((tick, counts, packet)),
+            Some((tick, counts, retained)),
         )?;
-        let supply = clock_supply(&session)?;
-        Ok(fujimod_emulator_session::power_cycle::ColdEpoch { session, supply })
+        let supply = session.resources.power_supply(name)?;
+        Ok(ColdEpoch { session, supply })
     }
+
+    fn after_media_restored(&mut self, session: &mut Session) -> Result<(), String> {
+        if self.inputs.boot_rom.is_none() {
+            exr2_rom_handoff::Handoff::bundled()?.apply(session)?;
+        }
+        Ok(())
+    }
+}
+
+fn catalog_media(
+    session: &Session,
+    declared: &[DurableMedium],
+) -> Result<(durable::Spec, Vec<(u64, usize)>), String> {
+    let mut spec = durable::Spec::default();
+    let mut ram = Vec::new();
+    for medium in declared {
+        match medium {
+            DurableMedium::Card { resource } => {
+                if session.contacts.contains_key(resource) {
+                    spec.cards.push(resource.clone());
+                }
+            }
+            DurableMedium::Nand { resource } => spec.nands.push(resource.clone()),
+            DurableMedium::Flash { resource } => spec.flash.push(resource.clone()),
+            DurableMedium::Ram { base, bytes } => {
+                let bytes = usize::try_from(*bytes).map_err(|_| "retained RAM is too large")?;
+                ram.push((*base, bytes));
+            }
+        }
+    }
+    Ok((spec, ram))
+}
+
+fn catalog_power_cycle(
+    session: &Session,
+    supply: PowerSupplyBinding,
+    declared: &[DurableMedium],
+    builder: Box<dyn ColdBoot>,
+) -> Result<PowerCycle, String> {
+    let (spec, ram) = catalog_media(session, declared)?;
+    let mut cycle = PowerCycle::new(
+        session.resources.power_supply(&supply.resource)?,
+        spec,
+        builder,
+    )
+    .with_retained_ram(ram)
+    .with_logic_inputs(supply.logic_inputs);
+    if let Some(switch) = supply.switch {
+        cycle = cycle.with_switch(switch.control, switch.on);
+    }
+    Ok(cycle)
 }
 
 /// Construct an unexecuted strict board from a prepared run and byte inputs.
@@ -1686,30 +1900,23 @@ fn open_prepared_mode(
     inputs: InputBytes,
     mode: Mode,
 ) -> Result<Session, String> {
-    let cycle = if prepared.resolved.reference.firmware.id == "x70-110" {
-        Some(RestartBuilder {
-            prepared: prepared.duplicate()?,
-            inputs: inputs.clone(),
-            mode,
-        })
-    } else {
-        None
+    let body = &prepared.resolved.reference.body;
+    let Some(supply) = body
+        .power_supply
+        .clone()
+        .filter(|_| !body.durable_media.is_empty())
+    else {
+        return open_prepared_epoch(prepared, inputs, mode, None);
+    };
+    let media = body.durable_media.clone();
+    let builder = RestartBuilder {
+        prepared: prepared.duplicate()?,
+        inputs: inputs.clone(),
+        mode,
     };
     let mut session = open_prepared_epoch(prepared, inputs, mode, None)?;
-    if let Some(builder) = cycle {
-        let media = fujimod_emulator_session::durable::Spec {
-            cards: session.contacts.keys().cloned().collect(),
-            nands: vec!["nand".into()],
-        };
-        session.configure_power_cycle(
-            fujimod_emulator_session::power_cycle::PowerCycle::new(
-                clock_supply(&session)?,
-                media,
-                Box::new(builder),
-            )
-            .with_logic_inputs(vec!["usb_cable".into()]),
-        )?;
-    }
+    let cycle = catalog_power_cycle(&session, supply, &media, Box::new(builder))?;
+    session.configure_power_cycle(cycle)?;
     Ok(session)
 }
 
@@ -1721,7 +1928,7 @@ fn open_prepared_epoch(
     prepared: Prepared,
     inputs: InputBytes,
     mode: Mode,
-    epoch: Option<(u64, Vec<u64>, [u8; 16])>,
+    epoch: Option<(u64, Vec<u64>, Vec<u8>)>,
 ) -> Result<Session, String> {
     // A browser allocates Wasm pages as they are first written: filling all of
     // DRAM makes every page resident, past a phone tab's memory. Browser boots
@@ -1734,11 +1941,15 @@ fn open_prepared_epoch(
         .update
         .check(&inputs.update)
         .map_err(|error| format!("update: {error}"))?;
-    prepared
-        .boot_rom
-        .content
-        .check(&inputs.boot_rom)
-        .map_err(|error| format!("boot ROM: {error}"))?;
+    if let Some(rom) = &inputs.boot_rom {
+        prepared
+            .boot_rom
+            .content
+            .check(rom)
+            .map_err(|error| format!("boot ROM: {error}"))?;
+    } else if exr2_rom_use(&prepared.resolved)? == BootRomUse::Required {
+        return Err("this camera needs its boot ROM".into());
+    }
     if inputs
         .nand
         .as_ref()
@@ -1750,6 +1961,7 @@ fn open_prepared_epoch(
     session_definition["mode"] = json!(mode.name());
     session_definition["inputs"]["nand_selected"] = json!(inputs.nand.is_some());
     session_definition["inputs"]["settings_selected"] = json!(inputs.settings.is_some());
+    session_definition["inputs"]["boot_rom_selected"] = json!(inputs.boot_rom.is_some());
     let InputBytes {
         update,
         boot_rom,
@@ -1894,7 +2106,9 @@ fn open_prepared_epoch(
             assets.insert("nand_image".into(), bytes);
         }
     }
-    if let Some((_, _, packet)) = &epoch {
+    if let Some((_, _, packet)) = &epoch
+        && !packet.is_empty()
+    {
         settings_packet(&mut devices, prepared.mcu.as_ref(), packet)?;
     }
     let graph = prepared.execution;
@@ -1927,18 +2141,32 @@ fn open_prepared_epoch(
     let resources = serde_json::from_value::<preparation::Spec>(scene.clone())
         .map_err(|e| e.to_string())?
         .build(&assets)?;
-    let built = plan.build(
+    let mut built = plan.build(
         resources,
         epoch.as_ref().map_or(0, |e| e.0),
         &mut RefuseAdapters,
     )?;
+    if let Some(supply) = &prepared.resolved.reference.body.power_supply
+        && let Some(clock) = &supply.hold_clock
+    {
+        use fujimod_emulator_devices::power_supply::SwitchSupply;
+        use std::sync::{Arc, Mutex};
+
+        let power = Arc::new(Mutex::new(SwitchSupply::default()));
+        built
+            .resources
+            .clock(clock)?
+            .attach_switch_supply(power.clone())?;
+        built
+            .resources
+            .register_power_supply(supply.resource.clone(), power)?;
+    }
     let bus = Bus::from_graph(mode, built.graph)?.shared;
     let mut options = factory::Options::new(prepared.execution_policy.engine);
-    if epoch.is_none()
-        && let Some(byte) = ram_fill
-    {
+    if let Some(byte) = ram_fill {
         options = options.with_ram_fill(byte);
     }
+    let cold_restart = epoch.is_some();
     if let Some((tick, counts, _)) = epoch {
         options = options.with_epoch(tick, counts);
     }
@@ -1951,13 +2179,15 @@ fn open_prepared_epoch(
             Box::new(controller.inputs),
         )?;
     }
-    board.write_physical(prepared.boot_rom.address, &boot_rom)?;
+    if let Some(rom) = &boot_rom {
+        board.write_physical(prepared.boot_rom.address, rom)?;
+    }
     for reset in prepared.reset_coprocessors {
         let cpu = board.cpu(reset.core)?;
         let old = cpu.coprocessor(reset.register, None)?;
         cpu.coprocessor(reset.register, Some(old | reset.set_bits))?;
     }
-    Ok(Session {
+    let mut session = Session {
         definition: session_definition,
         board,
         controls: None,
@@ -1969,7 +2199,19 @@ fn open_prepared_epoch(
         power_cycle: None,
         window_action: None,
         recording_frames: Default::default(),
-    })
+    };
+    if boot_rom.is_none() && !cold_restart {
+        exr2_rom_handoff::Handoff::bundled()?.apply(&mut session)?;
+    }
+    Ok(session)
+}
+
+/// Refresh the staged image after an unexecuted internal-flash start changes NAND media.
+pub fn reload_exr2_internal_flash_stage(session: &mut Session) -> Result<(), String> {
+    if session.definition["inputs"]["boot_rom_selected"] == false {
+        exr2_rom_handoff::load_stage_one(session)?;
+    }
+    Ok(())
 }
 
 /// A stopped, passive boot observation. `rec` also identifies the first-start
@@ -1978,6 +2220,7 @@ fn open_prepared_epoch(
 #[tsify(hashmap_as_object, missing_as_null)]
 pub struct RecReport {
     pub status: String,
+    pub powered_off: bool,
     pub instructions: u64,
     pub virtual_ticks: u64,
     pub ui_mode: u32,
@@ -2000,14 +2243,59 @@ fn word(session: &Session, address: u64) -> Result<u32, String> {
     session.board.read_physical(address, &mut bytes)?;
     Ok(u32::from_le_bytes(bytes))
 }
-fn observe(session: &Session, spec: &Prepared, presses: usize) -> Result<RecReport, String> {
-    let o = &spec.observation;
+impl From<&fujimod_catalog_remote::ReadinessAddresses> for Readiness {
+    fn from(readiness: &fujimod_catalog_remote::ReadinessAddresses) -> Self {
+        Self {
+            category_one: readiness.category_one,
+            category_two: readiness.category_two,
+            // 0 names no located input-pending word, as the remote memory reader reads it.
+            input_pending: (readiness.input_pending != 0).then_some(readiness.input_pending),
+            override_address: readiness.override_address,
+            excluded_mask: u64::from(readiness.excluded_mask),
+            operation_alert_timer: (readiness.operation_alert_timer != 0)
+                .then_some(readiness.operation_alert_timer),
+        }
+    }
+}
+
+/// The application may still be handling the previous input even after the
+/// scanner has released it. Only hosts sending paced commands need this gate.
+pub struct InputReadiness {
+    pending_mode: u64,
+    readiness: Readiness,
+}
+
+impl InputReadiness {
+    pub fn for_camera(resolved: &ResolvedConfiguration) -> Result<Option<Self>, String> {
+        let Some(value) = resolved
+            .reference
+            .firmware
+            .generated_facts
+            .as_ref()
+            .and_then(|facts| facts.observation.as_ref())
+        else {
+            return Ok(None);
+        };
+        let observation: fujimod_catalog_remote::FirmwareObservation =
+            serde_json::from_value(value.clone())
+                .map_err(|error| format!("firmware observation facts: {error}"))?;
+        Ok(Some(Self {
+            pending_mode: observation.pending_mode,
+            readiness: (&observation.readiness).into(),
+        }))
+    }
+
+    pub fn pending(&self, session: &Session) -> Result<bool, String> {
+        Ok(word(session, self.pending_mode)? != 0 || pending(session, &self.readiness)?)
+    }
+}
+
+fn pending(session: &Session, r: &Readiness) -> Result<bool, String> {
     let wide = |address| -> Result<u64, String> {
         let mut bytes = [0; 8];
         session.board.read_physical(address, &mut bytes)?;
         Ok(u64::from_le_bytes(bytes))
     };
-    let r = &o.readiness;
     let one = wide(r.category_one)?;
     let two = wide(r.category_two)?;
     let pending = one & (1 << 9) != 0
@@ -2023,14 +2311,25 @@ fn observe(session: &Session, spec: &Prepared, presses: usize) -> Result<RecRepo
             .transpose()?
             .unwrap_or(0)
             != 0;
-    let scanout_instance = presented_instances(&session.scanout_state(&o.scanout)?)
-        .into_iter()
-        .next();
+    Ok(pending)
+}
+
+fn observe(session: &Session, spec: &Prepared, presses: usize) -> Result<RecReport, String> {
+    let o = &spec.observation;
+    let pending = pending(session, &o.readiness)?;
+    let scanout_instance = if session.powered_off() {
+        None
+    } else {
+        presented_instances(&session.scanout_state(&o.scanout)?)
+            .into_iter()
+            .next()
+    };
     if scanout_instance.is_some() {
         session.board.note_first_frame();
     }
     Ok(RecReport {
         status: "running".into(),
+        powered_off: session.powered_off(),
         instructions: session.board.instruction_counts().iter().sum(),
         virtual_ticks: session.board.now(),
         ui_mode: word(session, o.ui_mode)?,
@@ -2353,8 +2652,18 @@ fn to_rec_inner(
             .into();
             return Ok(report);
         }
-        let presented = report.scanout_instance.is_some();
-        if report.ui_mode == spec.observation.rec_mode
+        let actions_pending = session
+            .contact_driver
+            .as_ref()
+            .is_some_and(|contacts| contacts.busy());
+        if report.powered_off && !actions_pending && limits.tick.is_none() {
+            report.status = "powered-off".into();
+            return Ok(report);
+        }
+        let presented = !report.powered_off && report.scanout_instance.is_some();
+        if !actions_pending
+            && !session.power_switch_is_open()
+            && report.ui_mode == spec.observation.rec_mode
             && matches!(report.system_mode, 1 | 3)
             && report.menu_active == 0
             && report.pending_mode == 0
@@ -2469,7 +2778,9 @@ pub fn status(session: &Session) -> Result<RecReport, String> {
     let spec = session_prepared(session)?;
     let mut report = observe(session, &spec, 0)?;
     let presented = report.scanout_instance.is_some();
-    report.status = if report.ui_mode == spec.observation.rec_mode
+    report.status = if report.powered_off {
+        "powered-off"
+    } else if report.ui_mode == spec.observation.rec_mode
         && matches!(report.system_mode, 1 | 3)
         && report.menu_active == 0
         && report.pending_mode == 0

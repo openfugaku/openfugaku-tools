@@ -22,6 +22,11 @@ class AProfileStateVariant1(TypedDict, total=False):
     virtual_timer_irq: Required[int]
 
 
+class AdcBandTerm(TypedDict, total=False):
+    connection_id: Required[str]
+    interval: Required[AdcInterval]
+
+
 type AdcCondition = AdcConditionVariant0 | AdcConditionVariant1
 
 
@@ -61,9 +66,7 @@ class AdcIntervalVariant1(TypedDict, total=False):
     when: NotRequired[AdcCondition | None]
 
 
-class AdcTerm(TypedDict, total=False):
-    connection_id: Required[str]
-    interval: Required[AdcInterval]
+type AdcTerm = AdcBandTerm | GpioContactTerm
 
 
 class AdditionalUiModes(TypedDict, total=False):
@@ -429,6 +432,7 @@ type BlockDevice = (
     | BlockDeviceVariant96
     | BlockDeviceVariant97
     | BlockDeviceVariant98
+    | BlockDeviceVariant99
 )
 
 
@@ -750,59 +754,61 @@ class BlockDeviceVariant5(TypedDict, total=False):
 
 class BlockDeviceVariant50(TypedDict, total=False):
     basis: NotRequired[str | None]
+    evidence: NotRequired[list[Evidence]]
+    model: Required[Literal["kb_engine"]]
+    run_ticks: Required[int]
+
+
+class BlockDeviceVariant51(TypedDict, total=False):
+    basis: NotRequired[str | None]
     control_block_ids: NotRequired[list[str]]
     evidence: NotRequired[list[Evidence]]
     model: Required[Literal["dsp"]]
     run_ticks: Required[int]
 
 
-class BlockDeviceVariant51(TypedDict, total=False):
+class BlockDeviceVariant52(TypedDict, total=False):
     basis: NotRequired[str | None]
     channels: Required[int]
     counter_block_id: Required[str]
     model: Required[Literal["countdown_timer"]]
 
 
-class BlockDeviceVariant52(TypedDict, total=False):
+class BlockDeviceVariant53(TypedDict, total=False):
     basis: NotRequired[str | None]
     model: Required[Literal["usb_condition"]]
 
 
-class BlockDeviceVariant53(TypedDict, total=False):
+class BlockDeviceVariant54(TypedDict, total=False):
     basis: Required[str]
     focus_capture: Required[bool]
     model: Required[Literal["xp5_timer"]]
 
 
-class BlockDeviceVariant54(TypedDict, total=False):
+class BlockDeviceVariant55(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["xp5_timer_extended"]]
 
 
-class BlockDeviceVariant55(TypedDict, total=False):
+class BlockDeviceVariant56(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["serial_flash_aperture"]]
 
 
-class BlockDeviceVariant56(TypedDict, total=False):
+class BlockDeviceVariant57(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["serial_flash_controller"]]
 
 
-class BlockDeviceVariant57(TypedDict, total=False):
+class BlockDeviceVariant58(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["flash_storage_dma"]]
 
 
-class BlockDeviceVariant58(TypedDict, total=False):
+class BlockDeviceVariant59(TypedDict, total=False):
     basis: Required[str]
     configuration_word: NotRequired[int | None]
     model: Required[Literal["gates"]]
-
-
-class BlockDeviceVariant59(TypedDict, total=False):
-    basis: Required[str]
-    model: Required[Literal["clock_banks"]]
 
 
 class BlockDeviceVariant6(TypedDict, total=False):
@@ -814,24 +820,29 @@ class BlockDeviceVariant6(TypedDict, total=False):
 
 class BlockDeviceVariant60(TypedDict, total=False):
     basis: Required[str]
-    model: Required[Literal["panel_pll"]]
+    model: Required[Literal["clock_banks"]]
 
 
 class BlockDeviceVariant61(TypedDict, total=False):
+    basis: Required[str]
+    model: Required[Literal["panel_pll"]]
+
+
+class BlockDeviceVariant62(TypedDict, total=False):
     a53_irq_base: NotRequired[int | None]
     basis: Required[str]
     companion_irq_base: NotRequired[int | None]
     model: Required[Literal["general_dma"]]
 
 
-class BlockDeviceVariant62(TypedDict, total=False):
+class BlockDeviceVariant63(TypedDict, total=False):
     basis: Required[str]
     bytes_per_tick: Required[int]
     model: Required[Literal["audio_dma"]]
     setup_ticks: Required[int]
 
 
-class BlockDeviceVariant63(TypedDict, total=False):
+class BlockDeviceVariant64(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["xp5_gpio"]]
     pad_model: NotRequired[GpioPadModel | None]
@@ -839,37 +850,31 @@ class BlockDeviceVariant63(TypedDict, total=False):
     power_latch: NotRequired[GpioPin | None]
 
 
-class BlockDeviceVariant64(TypedDict, total=False):
+class BlockDeviceVariant65(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["xp5_adc"]]
 
 
-class BlockDeviceVariant65(TypedDict, total=False):
+class BlockDeviceVariant66(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["temperature"]]
 
 
-class BlockDeviceVariant66(TypedDict, total=False):
+class BlockDeviceVariant67(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["interprocessor_mailbox"]]
 
 
-class BlockDeviceVariant67(TypedDict, total=False):
+class BlockDeviceVariant68(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["audio_serial"]]
     reset_offset: Required[int]
 
 
-class BlockDeviceVariant68(TypedDict, total=False):
+class BlockDeviceVariant69(TypedDict, total=False):
     basis: Required[str]
     commit_ticks: Required[int]
     model: Required[Literal["memory_configuration"]]
-
-
-class BlockDeviceVariant69(TypedDict, total=False):
-    basis: Required[str]
-    hot_plug_block_id: Required[str]
-    model: Required[Literal["hdmi_transmitter"]]
 
 
 class BlockDeviceVariant7(TypedDict, total=False):
@@ -882,55 +887,56 @@ class BlockDeviceVariant7(TypedDict, total=False):
 
 class BlockDeviceVariant70(TypedDict, total=False):
     basis: Required[str]
-    connected_level: Required[int]
-    model: Required[Literal["cable_status"]]
+    hot_plug_block_id: Required[str]
+    model: Required[Literal["hdmi_transmitter"]]
 
 
 class BlockDeviceVariant71(TypedDict, total=False):
     basis: Required[str]
-    model: Required[Literal["ddr_phy"]]
+    connected_level: Required[int]
+    model: Required[Literal["cable_status"]]
 
 
 class BlockDeviceVariant72(TypedDict, total=False):
     basis: Required[str]
-    model: Required[Literal["sd_interface"]]
+    model: Required[Literal["ddr_phy"]]
 
 
 class BlockDeviceVariant73(TypedDict, total=False):
+    basis: Required[str]
+    model: Required[Literal["sd_interface"]]
+
+
+class BlockDeviceVariant74(TypedDict, total=False):
     basis: Required[str]
     clock_ticks: Required[int]
     model: Required[Literal["sdhci_uhs2"]]
 
 
-class BlockDeviceVariant74(TypedDict, total=False):
+class BlockDeviceVariant75(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["display_output_link"]]
 
 
-class BlockDeviceVariant75(TypedDict, total=False):
+class BlockDeviceVariant76(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["renderer"]]
     preserve_rgba8_pixmap_words: NotRequired[bool | None]
 
 
-class BlockDeviceVariant76(TypedDict, total=False):
+class BlockDeviceVariant77(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["imaging_phy"]]
 
 
-class BlockDeviceVariant77(TypedDict, total=False):
+class BlockDeviceVariant78(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["imaging_input"]]
 
 
-class BlockDeviceVariant78(TypedDict, total=False):
-    basis: Required[str]
-    model: Required[Literal["imaging_resize"]]
-
-
 class BlockDeviceVariant79(TypedDict, total=False):
     basis: Required[str]
-    model: Required[Literal["imaging_paf"]]
+    model: Required[Literal["imaging_resize"]]
 
 
 class BlockDeviceVariant8(TypedDict, total=False):
@@ -942,61 +948,61 @@ class BlockDeviceVariant8(TypedDict, total=False):
 
 class BlockDeviceVariant80(TypedDict, total=False):
     basis: Required[str]
-    focus_statistics: NotRequired[bool]
-    model: Required[Literal["imaging_preview"]]
+    model: Required[Literal["imaging_paf"]]
 
 
 class BlockDeviceVariant81(TypedDict, total=False):
     basis: Required[str]
-    model: Required[Literal["imaging_rifp_io"]]
+    focus_statistics: NotRequired[bool]
+    model: Required[Literal["imaging_preview"]]
 
 
 class BlockDeviceVariant82(TypedDict, total=False):
     basis: Required[str]
-    model: Required[Literal["imaging_rifp"]]
+    model: Required[Literal["imaging_rifp_io"]]
 
 
 class BlockDeviceVariant83(TypedDict, total=False):
     basis: Required[str]
-    handshake: NotRequired[CompletionHandshake | None]
-    model: Required[Literal["imaging_tnr"]]
+    model: Required[Literal["imaging_rifp"]]
 
 
 class BlockDeviceVariant84(TypedDict, total=False):
     basis: Required[str]
     handshake: NotRequired[CompletionHandshake | None]
-    model: Required[Literal["imaging_fcnv"]]
+    model: Required[Literal["imaging_tnr"]]
 
 
 class BlockDeviceVariant85(TypedDict, total=False):
     basis: Required[str]
     handshake: NotRequired[CompletionHandshake | None]
-    model: Required[Literal["imaging_filter_scaler"]]
+    model: Required[Literal["imaging_fcnv"]]
 
 
 class BlockDeviceVariant86(TypedDict, total=False):
     basis: Required[str]
     handshake: NotRequired[CompletionHandshake | None]
-    model: Required[Literal["imaging_rzl2"]]
+    model: Required[Literal["imaging_filter_scaler"]]
 
 
 class BlockDeviceVariant87(TypedDict, total=False):
+    basis: Required[str]
+    handshake: NotRequired[CompletionHandshake | None]
+    model: Required[Literal["imaging_rzl2"]]
+
+
+class BlockDeviceVariant88(TypedDict, total=False):
     basis: Required[str]
     handshake: NotRequired[CompletionHandshake | None]
     inline_source: NotRequired[bool]
     model: Required[Literal["imaging_resz"]]
 
 
-class BlockDeviceVariant88(TypedDict, total=False):
+class BlockDeviceVariant89(TypedDict, total=False):
     basis: Required[str]
     channels: Required[int]
     model: Required[Literal["input_capture"]]
     transmit_requests: NotRequired[list[CaptureTransmit]]
-
-
-class BlockDeviceVariant89(TypedDict, total=False):
-    basis: Required[str]
-    model: Required[Literal["pl011"]]
 
 
 class BlockDeviceVariant9(TypedDict, total=False):
@@ -1006,6 +1012,11 @@ class BlockDeviceVariant9(TypedDict, total=False):
 
 class BlockDeviceVariant90(TypedDict, total=False):
     basis: Required[str]
+    model: Required[Literal["pl011"]]
+
+
+class BlockDeviceVariant91(TypedDict, total=False):
+    basis: Required[str]
     companion_irq_line: NotRequired[int | None]
     model: Required[Literal["pl022"]]
     receive_request: NotRequired[int | None]
@@ -1014,7 +1025,7 @@ class BlockDeviceVariant90(TypedDict, total=False):
     transmit_request: NotRequired[int | None]
 
 
-class BlockDeviceVariant91(TypedDict, total=False):
+class BlockDeviceVariant92(TypedDict, total=False):
     ack: NotRequired[CompletionAck | None]
     basis: Required[str]
     completion: NotRequired[list[CompletionWrite]]
@@ -1026,39 +1037,39 @@ class BlockDeviceVariant91(TypedDict, total=False):
     starts: NotRequired[list[CompletionStart]]
 
 
-class BlockDeviceVariant92(TypedDict, total=False):
+class BlockDeviceVariant93(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["video_codec"]]
 
 
-class BlockDeviceVariant93(TypedDict, total=False):
+class BlockDeviceVariant94(TypedDict, total=False):
     basis: Required[str]
     direct_flash_straps: Required[int]
     model: Required[Literal["boot_control"]]
 
 
-class BlockDeviceVariant94(TypedDict, total=False):
+class BlockDeviceVariant95(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["imaging_buffer"]]
 
 
-class BlockDeviceVariant95(TypedDict, total=False):
+class BlockDeviceVariant96(TypedDict, total=False):
     basis: Required[str]
     handshake: NotRequired[CompletionHandshake | None]
     model: Required[Literal["imaging_dsp"]]
 
 
-class BlockDeviceVariant96(TypedDict, total=False):
+class BlockDeviceVariant97(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["bank_command"]]
 
 
-class BlockDeviceVariant97(TypedDict, total=False):
+class BlockDeviceVariant98(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["unmodeled_bus_drain"]]
 
 
-class BlockDeviceVariant98(TypedDict, total=False):
+class BlockDeviceVariant99(TypedDict, total=False):
     basis: Required[str]
     model: Required[Literal["register_storage"]]
 
@@ -1116,6 +1127,7 @@ Body = TypedDict(
         "control_bus_chips": NotRequired["list[ControlBusChip]"],
         "display": NotRequired["DisplayAssembly | None"],
         "dram_bytes": NotRequired["int | None"],
+        "durable_media": NotRequired["list[DurableMedium]"],
         "hardware": NotRequired["BodyHardware | None"],
         "id": Required["str"],
         "lens": NotRequired["LensAssembly | None"],
@@ -1124,6 +1136,7 @@ Body = TypedDict(
         "parts": NotRequired["list[str]"],
         "power_control": NotRequired["PowerControlAssembly | None"],
         "power_on_ram_fill": NotRequired["PowerOnFill | None"],
+        "power_supply": NotRequired["PowerSupplyBinding | None"],
         "ram_regions": NotRequired["list[BodyRamRegion]"],
         "schema": Required["int"],
         "sensor": NotRequired["SensorAssembly | None"],
@@ -1290,6 +1303,12 @@ class BusDrain(TypedDict, total=False):
     address: Required[int]
     basis: Required[str]
     processor_ids: Required[list[str]]
+
+
+class BusyRange(TypedDict, total=False):
+    address: Required[int]
+    name: Required[str]
+    size: Required[int]
 
 
 class CacheGeometry(TypedDict, total=False):
@@ -1970,6 +1989,8 @@ class ConstructionModelVariant40(TypedDict, total=False):
 
 
 class ConstructionModelVariant41(TypedDict, total=False):
+    hardware: NotRequired[ConstructionSataHostHardware | None]
+    irq: NotRequired[ConstructionCore | None]
     kind: Required[Literal["sata-host"]]
 
 
@@ -2099,7 +2120,7 @@ class ConstructionMotors(TypedDict, total=False):
 
 
 class ConstructionMt5931(TypedDict, total=False):
-    capability_reply: Required[list[int]]
+    capability_reply: NotRequired[list[int] | None]
     mac_address: Required[list[int]]
 
 
@@ -2268,6 +2289,15 @@ class ConstructionRoutesOptions(TypedDict, total=False):
     selection: Required[list[ConstructionSelection]]
     transfer_ticks: Required[int]
     transports: Required[list[ConstructionTransports]]
+
+
+class ConstructionSataCardBridge(TypedDict, total=False):
+    command_ticks: Required[int]
+    status_reply_device: Required[int]
+
+
+class ConstructionSataHostHardware(TypedDict, total=False):
+    card_bridge: Required[ConstructionSataCardBridge]
 
 
 class ConstructionSelection(TypedDict, total=False):
@@ -2590,7 +2620,12 @@ class ControlPosition(TypedDict, total=False):
     label: NotRequired[str | None]
 
 
-type ControlRole = Literal["command_control", "movie_record"]
+type ControlRole = Literal[
+    "command_control",
+    "movie_record",
+    "playback_zoom_in",
+    "playback_zoom_out",
+]
 
 
 type ControlSurface = Literal["top", "rear", "front", "bottom", "lens", "left", "right"]
@@ -2643,7 +2678,14 @@ class CursorLayout(TypedDict, total=False):
 class DataCacheGeometry(TypedDict, total=False):
     line_bytes: Required[int]
     sets: Required[int]
+    timing: NotRequired[DataCacheTiming | None]
     ways: Required[int]
+
+
+class DataCacheTiming(TypedDict, total=False):
+    fill_cycles: Required[int]
+    preload_fills: NotRequired[int]
+    write_back_cycles: Required[int]
 
 
 type DeadlineUnit = Literal["epoch-seconds"]
@@ -2783,6 +2825,35 @@ class DmaMapping(TypedDict, total=False):
     permissions: Required[int]
     physical: Required[int]
     size: Required[RegionSize]
+
+
+type DurableMedium = (
+    DurableMediumVariant0
+    | DurableMediumVariant1
+    | DurableMediumVariant2
+    | DurableMediumVariant3
+)
+
+
+class DurableMediumVariant0(TypedDict, total=False):
+    kind: Required[Literal["card"]]
+    resource: Required[str]
+
+
+class DurableMediumVariant1(TypedDict, total=False):
+    kind: Required[Literal["nand"]]
+    resource: Required[str]
+
+
+class DurableMediumVariant2(TypedDict, total=False):
+    kind: Required[Literal["flash"]]
+    resource: Required[str]
+
+
+class DurableMediumVariant3(TypedDict, total=False):
+    base: Required[int]
+    bytes: Required[int]
+    kind: Required[Literal["ram"]]
 
 
 class EarlyBootConstants(TypedDict, total=False):
@@ -3036,6 +3107,7 @@ FirmwareCard = TypedDict(
     "FirmwareCard",
     {
         "$schema": Required["str"],
+        "capture_busy": NotRequired["list[BusyRange]"],
         "code_checks": Required["list[CodeCheck]"],
         "firmware_id": Required["str"],
         "internal_version": Required["str"],
@@ -3701,6 +3773,11 @@ class GlyphResources(TypedDict, total=False):
     registry_address: Required[int]
 
 
+class GpioContactTerm(TypedDict, total=False):
+    connection_id: Required[str]
+    expected_level: Required[bool]
+
+
 class GpioFeedback(TypedDict, total=False):
     input_connection_id: Required[str]
     latch_high: NotRequired[bool]
@@ -4099,12 +4176,14 @@ class HardwareReset(TypedDict, total=False):
     serial_flash: NotRequired[ResetSerialFlash | None]
     shutter: NotRequired[ResetShutterInput | None]
     spi_inputs: NotRequired[dict[str, ResetSpiInputs] | None]
+    stabilizer: NotRequired[ResetStabilizer | None]
     still_development: NotRequired[ResetStillDevelopment | None]
     sub_cpu: NotRequired[ResetSubCpu | None]
     temperature_input: NotRequired[ResetTemperatureInput | None]
     usb_cable: NotRequired[ResetUsbCable | None]
     usb_phy_input: NotRequired[ResetUsbPhy | None]
     xp4_dotlcd: NotRequired[ResetXp4DotLcd | None]
+    xp4_kb_engine: NotRequired[ResetXp4KbEngine | None]
     xp4_sensor_frame_timing: NotRequired[ResetXp4SensorFrameTiming | None]
     xp4_still_develop: NotRequired[ResetXp4StillDevelop | None]
     xp4_storage_dma_audio: NotRequired[ResetXp4StorageDmaAudio | None]
@@ -4482,6 +4561,7 @@ class MechanismVariant1(TypedDict, total=False):
     drive_map: Required[int]
     end_of_directory_status: Required[int]
     error: Required[int]
+    heap: NotRequired[StockHeap | None]
     kind: Required[Literal["stock_sdk"]]
     list_first_code: Required[int]
     list_next_code: Required[int]
@@ -4711,6 +4791,7 @@ class NativeImageInputInputsClock(TypedDict, total=False):
     companion_secondary: Required[bool]
     gate_start_edges: NotRequired[bool]
     mode: Required[NativeImageInputInputsClockMode]
+    raw_delay_lines: NotRequired[int | None]
     secondary: Required[bool]
     source: Required[NativeImageInputInputsClockSource]
 
@@ -5125,6 +5206,7 @@ type PeripheralPart = (
     | PeripheralPartVariant21
     | PeripheralPartVariant22
     | PeripheralPartVariant23
+    | PeripheralPartVariant24
 )
 
 
@@ -5191,20 +5273,27 @@ class PeripheralPartVariant2(TypedDict, total=False):
 
 
 class PeripheralPartVariant20(TypedDict, total=False):
+    height: Required[int]
+    kind: Required[Literal["hid-touch-panel"]]
+    rotated: Required[bool]
+    width: Required[int]
+
+
+class PeripheralPartVariant21(TypedDict, total=False):
     commands: Required[list[StabilizerCommand]]
     kind: Required[Literal["stabilizer"]]
     status: Required[int]
     telemetry: Required[int]
 
 
-class PeripheralPartVariant21(TypedDict, total=False):
+class PeripheralPartVariant22(TypedDict, total=False):
     command_prefix: Required[int]
     data_prefix: Required[int]
     kind: Required[Literal["command-data-output"]]
     payload_bytes: Required[int]
 
 
-class PeripheralPartVariant22(TypedDict, total=False):
+class PeripheralPartVariant23(TypedDict, total=False):
     erase_bytes: NotRequired[int | None]
     jedec_id: NotRequired[int | None]
     kind: Required[Literal["serial-nor-flash"]]
@@ -5212,7 +5301,7 @@ class PeripheralPartVariant22(TypedDict, total=False):
     sampling: NotRequired[NorSampling | None]
 
 
-class PeripheralPartVariant23(TypedDict, total=False):
+class PeripheralPartVariant24(TypedDict, total=False):
     jedec_id: NotRequired[int | None]
     kind: Required[Literal["serial-nand-flash"]]
     page_bytes: NotRequired[int | None]
@@ -5231,6 +5320,7 @@ class PeripheralPartVariant4(TypedDict, total=False):
     kind: Required[Literal["image-sensor"]]
     read_gate: NotRequired[SensorRegisterBits | None]
     standby_gate: NotRequired[SensorRegisterBits | None]
+    still_optical_black: NotRequired[list[int] | None]
 
 
 class PeripheralPartVariant5(TypedDict, total=False):
@@ -5426,6 +5516,7 @@ class PowerOff(TypedDict, total=False):
     power_cut: Required[int]
     request_deadline_offset: NotRequired[int | None]
     rollover_parameter: NotRequired[int | None]
+    wake_configuration: NotRequired[WakeConfiguration | None]
 
 
 class PowerOnFill(TypedDict, total=False):
@@ -5439,6 +5530,21 @@ class PowerPortDetection(TypedDict, total=False):
     request_register: Required[int]
     request_value: Required[int]
     result_register: Required[int]
+
+
+class PowerSupplyBinding(TypedDict, total=False):
+    alarm_controller: NotRequired[str | None]
+    gpio_hold: NotRequired[str | None]
+    hold_clock: NotRequired[str | None]
+    logic_inputs: NotRequired[list[str]]
+    resource: Required[str]
+    serial_hold: NotRequired[SerialSupplyHold | None]
+    switch: NotRequired[PowerSwitchBinding | None]
+
+
+class PowerSwitchBinding(TypedDict, total=False):
+    control: Required[str]
+    on: Required[str]
 
 
 class PowerWakeAlarm(TypedDict, total=False):
@@ -5534,9 +5640,9 @@ class PulseInterface(TypedDict, total=False):
 class QueryService(TypedDict, total=False):
     allocate: Required[int]
     barrier: Required[int]
+    bootstrap: Required[CodeCheck]
     cache_clean: Required[int]
     checks: Required[list[CodeCheck]]
-    configuration_pointer: Required[int]
     functions: Required[list[int]]
     instruction_barrier: Required[int]
     instruction_invalidate: Required[int]
@@ -5595,7 +5701,7 @@ RecReadiness = TypedDict(
 )
 
 
-type RegionSize = RegionSizeVariant0 | RegionSizeVariant1
+type RegionSize = RegionSizeVariant0 | RegionSizeVariant1 | RegionSizeVariant2
 
 
 class RegionSizeVariant0(TypedDict, total=False):
@@ -5605,6 +5711,11 @@ class RegionSizeVariant0(TypedDict, total=False):
 
 class RegionSizeVariant1(TypedDict, total=False):
     kind: Required[Literal["body_dram"]]
+
+
+class RegionSizeVariant2(TypedDict, total=False):
+    bytes: Required[int]
+    kind: Required[Literal["body_dram_after"]]
 
 
 type RegisterAccess = Literal["read-only", "write-only", "read-write"]
@@ -5754,13 +5865,21 @@ class ResetAutofocusObservations(TypedDict, total=False):
 
 class ResetBatteryGauge(TypedDict, total=False):
     basis: Required[str]
+    frame_bytes: NotRequired[int | None]
     port: Required[int]
     registers: Required[list[ResetSubCpuRegister]]
+    select: NotRequired[ResetBatteryGaugeSelect | None]
+
+
+class ResetBatteryGaugeSelect(TypedDict, total=False):
+    active_high: Required[bool]
+    pin: Required[int]
+    port: Required[int]
 
 
 class ResetByteI2cInput(TypedDict, total=False):
     basis: Required[str]
-    register_chip: NotRequired[ResetRegisterChipInput | None]
+    register_chips: NotRequired[list[ResetRegisterChipInput] | None]
     touch_chip: NotRequired[ResetTouchChipInput | None]
 
 
@@ -5791,6 +5910,10 @@ class ResetCodeWindow(TypedDict, total=False):
     sha256: Required[str]
 
 
+class ResetCommandByteInput(TypedDict, total=False):
+    clears: Required[list[tuple[int, int, int]]]
+
+
 class ResetControlOverride(TypedDict, total=False):
     input: Required[dict[str, list[ResetKeyOverride]]]
 
@@ -5798,6 +5921,7 @@ class ResetControlOverride(TypedDict, total=False):
 class ResetCountdownDial(TypedDict, total=False):
     channel: Required[int]
     control: Required[str]
+    increase_counts_down: NotRequired[bool]
     phase_ticks: Required[int]
     rest_phase: Required[int]
 
@@ -6054,6 +6178,7 @@ class ResetPowerChecksumRegisters(TypedDict, total=False):
     basis: Required[str]
     chip_select: Required[ResetSelect]
     disable_writes: Required[list[ResetDisableWrites]]
+    input_masks: NotRequired[dict[str, int]]
     inputs: Required[dict[str, int]]
     retained_registers: Required[list[int]]
     rtc: NotRequired[ResetRtc | None]
@@ -6063,6 +6188,7 @@ class ResetPowerChecksumRegisters(TypedDict, total=False):
 class ResetPowerPeerRules(TypedDict, total=False):
     basis: Required[str]
     echo_input_writes: NotRequired[list[int]]
+    echo_write_masks: NotRequired[dict[str, int] | None]
     stored_registers: NotRequired[list[int]]
 
 
@@ -6084,6 +6210,7 @@ class ResetProcessedFrameInput(TypedDict, total=False):
 class ResetRegisterChipInput(TypedDict, total=False):
     address: Required[int]
     basis: Required[str]
+    command_byte: NotRequired[ResetCommandByteInput | None]
     registers: Required[list[tuple[int, int]]]
 
 
@@ -6150,6 +6277,7 @@ class ResetSensorInput(TypedDict, total=False):
     basis: Required[str]
     frame_active_ticks: Required[int]
     frame_period_ticks: Required[int]
+    readout_hold: NotRequired[ResetGpioPad | None]
     single_read_descriptor: NotRequired[bool]
     statistics_scene: Required[ResetStatisticsScene]
 
@@ -6189,14 +6317,38 @@ class ResetShutterInput(TypedDict, total=False):
 type ResetSpiInputs = ResetFixedSpiInputs | UnknownSpiInput
 
 
+class ResetStabilizer(TypedDict, total=False):
+    basis: Required[str]
+    line: Required[int]
+    poll_ticks: Required[int]
+    port: Required[int]
+    power: Required[tuple[int, int, int]]
+    ready: Required[tuple[int, int]]
+    ready_ticks: Required[int]
+    release_ticks: Required[int]
+    replies: NotRequired[list[tuple[int, int]]]
+
+
 class ResetStabilizerLink(TypedDict, total=False):
     basis: Required[str]
     boot_ticks: Required[int]
+    loader: NotRequired[ResetStabilizerLoader | None]
     power: Required[list[ResetGpioPad]]
     ready: Required[ResetGpioPad]
     replies: NotRequired[dict[str, int] | None]
     reset: Required[ResetGpioPad]
     select: Required[ResetSelect]
+
+
+class ResetStabilizerLoader(TypedDict, total=False):
+    basis: Required[str]
+    block_bytes: Required[int]
+    boot_ticks: Required[int]
+    busy_ticks: Required[int]
+    erased: Required[int]
+    read_command: Required[int]
+    read_regions: NotRequired[dict[str, int] | None]
+    write_commands: Required[list[int]]
 
 
 class ResetStatisticsBuffer(TypedDict, total=False):
@@ -6299,6 +6451,13 @@ class ResetXp4DotLcd(TypedDict, total=False):
     force_error: NotRequired[bool]
     never_complete: NotRequired[bool]
     transfer_bytes: Required[int]
+
+
+class ResetXp4KbEngine(TypedDict, total=False):
+    base: Required[int]
+    basis: Required[str]
+    irq: Required[int]
+    run_ticks: Required[int]
 
 
 class ResetXp4SensorExposure(TypedDict, total=False):
@@ -6657,6 +6816,7 @@ class RunFactoryOptions(TypedDict, total=False):
     settings: NotRequired[RunSettings | None]
     spi0_input_profile: NotRequired[RunSpi0InputProfile | None]
     storage_profile: NotRequired[RunStorageProfile | None]
+    timing_profile: NotRequired[RunTimingProfile | None]
     user_journals: NotRequired[RunUserJournals | None]
     video_encoder_backend: NotRequired[VideoEncoderBackend | None]
     wifi_sdio_profile: NotRequired[RunWifiSdioProfile | None]
@@ -7469,7 +7629,11 @@ type RunSpi0InputProfile = Literal["absent-hot-shoe-flash-fixed-low-miso"]
 
 
 type RunStart = (
-    RunStartVariant0 | RunStartVariant1 | RunStartVariant2 | RunStartVariant3
+    RunStartVariant0
+    | RunStartVariant1
+    | RunStartVariant2
+    | RunStartVariant3
+    | RunStartVariant4
 )
 
 
@@ -7478,14 +7642,18 @@ class RunStartVariant0(TypedDict, total=False):
 
 
 class RunStartVariant1(TypedDict, total=False):
-    kind: Required[Literal["loader"]]
+    kind: Required[Literal["rom_flash"]]
 
 
 class RunStartVariant2(TypedDict, total=False):
-    kind: Required[Literal["sd_card"]]
+    kind: Required[Literal["loader"]]
 
 
 class RunStartVariant3(TypedDict, total=False):
+    kind: Required[Literal["sd_card"]]
+
+
+class RunStartVariant4(TypedDict, total=False):
     kind: Required[Literal["setup"]]
 
 
@@ -7510,6 +7678,13 @@ type RunStorageProfile = Literal[
     "profile",
     "factory",
 ]
+
+
+class RunTimingProfile(TypedDict, total=False):
+    body: Required[str]
+    devices: Required[dict[str, dict[str, int]]]
+    schema: Required[str]
+    source: NotRequired[dict[str, str] | None]
 
 
 class RunUsbInput(TypedDict, total=False):
@@ -7715,6 +7890,13 @@ class SerialRoute(TypedDict, total=False):
     word_bits: Required[int]
 
 
+class SerialSupplyHold(TypedDict, total=False):
+    controller: Required[str]
+    off_value: Required[int]
+    register: Required[int]
+    retained_registers: NotRequired[list[int]]
+
+
 class SettingsBank(TypedDict, total=False):
     blocks: Required[int]
     bytes: Required[int]
@@ -7791,6 +7973,7 @@ class SocBlock(TypedDict, total=False):
 
 
 class SocBlockInterrupt(TypedDict, total=False):
+    asserted_level: NotRequired[bool | None]
     core: NotRequired[str | None]
     line: Required[int]
     output: Required[str]
@@ -7883,6 +8066,15 @@ class StatusRegister(TypedDict, total=False):
 
 
 type StillEngineKind = Literal["iifp", "recc", "resz", "reszl", "retch", "mix"]
+
+
+class StockHeap(TypedDict, total=False):
+    begin: Required[int]
+    code_checks: Required[list[CodeCheck]]
+    end: Required[int]
+    free: Required[int]
+    malloc: Required[int]
+    top_cell: Required[int]
 
 
 class StorageSlot(TypedDict, total=False):
@@ -7989,6 +8181,14 @@ type VideoEncoderBackend = Literal["videotoolbox", "software"]
 type VideoLayout = Literal["yycbcr422"]
 
 
+class WakeConfiguration(TypedDict, total=False):
+    alarm_wake: Required[int]
+    boot_cause: Required[int]
+    keys: Required[list[int]]
+    pointer: Required[int]
+    value: Required[int]
+
+
 type WireSignal = Literal[
     "gpio",
     "adc",
@@ -8034,6 +8234,7 @@ class XMountLensElectrical(TypedDict, total=False):
 class XMountLensIdentity(TypedDict, total=False):
     class_code: Required[str]
     model_code: Required[str]
+    protocol: NotRequired[XMountLensProtocol | None]
     serial: Required[str]
     zoom_steps: NotRequired[int]
 
@@ -8060,6 +8261,11 @@ class XMountLensOptics(TypedDict, total=False):
     smallest_f: Required[int]
     stabilizer: Required[bool]
     widest_f: Required[list[int]]
+
+
+class XMountLensProtocol(TypedDict, total=False):
+    command_families: Required[str]
+    record_revision: Required[str]
 
 
 class XMountLensRecords(TypedDict, total=False):

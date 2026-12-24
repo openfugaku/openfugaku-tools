@@ -1,3 +1,5 @@
+import { communityRoute } from '../community/routes';
+import { siteOrigin } from '../site-origin';
 import { createSignal, For, onSettled, Show } from 'solid-js';
 import { formatBytes } from '@fujimod/emulator-ui/ui/file-list';
 import { shownError } from '@fujimod/emulator-ui/ui/shown-error';
@@ -19,8 +21,13 @@ export function GeneralReport() {
   const [busy, setBusy] = createSignal(false);
   const [ready, setReady] = createSignal(false);
   onSettled(() => {
+    const path = new URLSearchParams(location.search).get('build') ?? '';
+    const route = communityRoute(path);
+    if (route?.kind === 'page' && route.page.kind === 'build' && route.page.sha) setBuild(path);
     setReady(true);
   });
+  /** The community build a report opened from its page is about. */
+  const [build, setBuild] = createSignal<string>();
   const [sdError, setSdError] = createSignal('');
   const [error, setError] = createSignal('');
   const [receipt, setReceipt] = createSignal<ReportReceipt>();
@@ -75,7 +82,11 @@ export function GeneralReport() {
       return;
     }
     body.set('kind', 'general');
-    body.set('description', description);
+    const about = build();
+    body.set(
+      'description',
+      about ? `Community build: ${siteOrigin}${about}\n\n${description}` : description,
+    );
     setError('');
     setBusy(true);
     try {
@@ -116,6 +127,14 @@ export function GeneralReport() {
             }}
           >
             <fieldset disabled={!ready() || busy()}>
+              <Show when={build()}>
+                {(path) => (
+                  <p>
+                    Community build:{' '}
+                    <a href={path()}>{path().split('/').slice(2, 5).join(' › ')}</a>
+                  </p>
+                )}
+              </Show>
               <div class="bug-report-description">
                 <label for="bug-description">What happened?</label>
                 <p id="bug-description-help" class="bug-status">

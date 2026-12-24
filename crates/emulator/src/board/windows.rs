@@ -981,6 +981,17 @@ impl Board {
                 if let Some(local) = local {
                     local.lend(state.mprofile[core].take().unwrap());
                 }
+                // The previous run may have stopped at an access or a return
+                // that made an exception ready. A lent controller checks at
+                // its own entry.
+                if let Some(profile) = state.mprofile[core].as_ref() {
+                    let taken = scalar(cpu, Register::Pc)
+                        .and_then(|pc| profile.lock().take_pending(cpu, pc, false));
+                    if let Err(error) = taken {
+                        failure = Some(error);
+                        continue;
+                    }
+                }
                 drop(state);
                 match self.start_window_processor(
                     core,
@@ -1120,9 +1131,11 @@ impl State {
         if let Some(profile) = self.mprofile[core].as_mut()
             && (0xe000_0000..0xe010_0000).contains(&address)
         {
-            return profile
+            let word = profile
                 .lock()
-                .access(&*cpus[core], address, size, value, tick);
+                .access(&*cpus[core], address, size, value, tick)?;
+            self.stop_for_exception(&*cpus[core], core)?;
+            return Ok(word);
         }
         if let Some(gic) = self.interrupts.as_mut()
             && let Some(result) = gic.access(core, address, size, value)
@@ -1283,7 +1296,17 @@ mod tests {
     const PORT: u64 = 0x8000;
 
     fn fixed_window_board(bus: Bus) -> Board {
-        use factory::{Graph, MemoryMap, Options, Peripheral, Processor, Ram};
+        window_board(
+            bus,
+            factory::Options::new(RunEngine::Unicorn)
+                .with_translation_cache_size_bytes(1 << 20)
+                .with_parallel_windows(100)
+                .unwrap(),
+        )
+    }
+
+    fn window_board(bus: Bus, options: factory::Options) -> Board {
+        use factory::{Graph, MemoryMap, Peripheral, Processor, Ram};
         let mut board = Graph {
             processors: (0..2)
                 .map(|_| Processor {
@@ -1319,14 +1342,7 @@ mod tests {
             decoders: vec![],
             instructions_per_tick: fujimod_emulator_cpu::timeline::Ratio::new(1, 1).unwrap(),
         }
-        .build(
-            Options::new(RunEngine::Unicorn)
-                .with_translation_cache_size_bytes(1 << 20)
-                .with_parallel_windows(100)
-                .unwrap(),
-            bus,
-            None,
-        )
+        .build(options, bus, None)
         .unwrap();
         board
             .set_execution_policy(ExecutionPolicy::Interactive)
@@ -1341,6 +1357,34 @@ mod tests {
         }
         set(board.cpu(0).unwrap(), Register::X(1), PORT).unwrap();
         board
+    }
+
+    #[test]
+    fn a_bus_view_holds_on_the_worker_and_for_board_events() {
+        use fujimod_emulator_devices::{BusView, graph::DeviceGraph};
+
+        let samples = Arc::new(Mutex::new(Vec::new()));
+        let mut graph = DeviceGraph::new();
+        let probe = graph
+            .register(
+                PORT,
+                4096,
+                Box::new(Probe(samples.clone(), std::thread::current().id())),
+            )
+            .unwrap();
+        graph
+            .assign_bus_view(probe, BusView::new(0x5000, 0x1000, 0x6000).unwrap())
+            .unwrap();
+        let bus = Bus::from_graph_one_bus(bus::Mode::Strict, graph).unwrap();
+        let mut board = fixed_window_board(bus);
+        board.run_until(100, 8).unwrap();
+        // The worker's store wrote through the view and both board events read it back there.
+        assert_eq!(samples.lock().unwrap().len(), 5);
+        for (address, expected) in [(0x5000, 0), (0x6000, 7)] {
+            let mut byte = [0xff];
+            board.read_physical(address, &mut byte).unwrap();
+            assert_eq!(byte, [expected]);
+        }
     }
 
     #[test]
@@ -1400,6 +1444,155 @@ mod tests {
         let mut seen: Vec<_> = notes.iter().map(|n| (n.core, n.address, n.size)).collect();
         seen.sort_unstable();
         assert_eq!(seen, [(0, 0x5000, 4), (1, 0x5004, 4)]);
+    }
+
+    /// Two Dynarmic A64 processors in fixed windows. Each stores W0 to [X1], loads it back and
+    /// stores it to [X1, #16]: processor 0 at 0x5000, processor 1 at 0x5100.
+    fn dynarmic_a64_store_board() -> Option<Board> {
+        if !factory::dynarmic_a64_available() {
+            return None;
+        }
+        let board = window_board(
+            Bus::new(bus::Mode::Strict),
+            factory::Options::new(RunEngine::Unicorn)
+                .with_translation_cache_size_bytes(1 << 20)
+                .with_parallel_windows(100)
+                .unwrap()
+                .with_dynarmic_a64()
+                .unwrap(),
+        );
+        for (core, address, data) in [(0, 0x4000, 0x5000), (1, 0x4100, 0x5100)] {
+            // str w0,[x1]; ldr w2,[x1]; str w0,[x1,#16]; wfi
+            let bytes: Vec<_> = [0xb900_0020u32, 0xb940_0022, 0xb900_1020, 0xd503_207f]
+                .iter()
+                .flat_map(|word| word.to_le_bytes())
+                .collect();
+            board.write_physical(address, &bytes).unwrap();
+            set(
+                board.cpu(core).unwrap(),
+                Register::X(0),
+                0x1234_5600 + core as u64,
+            )
+            .unwrap();
+            set(board.cpu(core).unwrap(), Register::X(1), data).unwrap();
+        }
+        Some(board)
+    }
+
+    /// What a watch must leave alone: guest time, instruction counts, registers and RAM.
+    fn store_board_outcome(board: &Board) -> (u64, Vec<u64>, Vec<u64>, Vec<u8>) {
+        let registers = (0..2)
+            .flat_map(|core| {
+                let cpu = board.cpu(core).unwrap();
+                [Register::X(0), Register::X(1), Register::X(2), Register::Pc]
+                    .map(|register| super::super::scalar(cpu, register).unwrap())
+            })
+            .collect();
+        let mut ram = vec![0; 0x4000];
+        board.read_physical(0x4000, &mut ram).unwrap();
+        (board.now(), board.instruction_counts(), registers, ram)
+    }
+
+    #[test]
+    fn dynarmic_a64_write_watch_records_stores_without_changing_the_run() {
+        let Some(mut plain) = dynarmic_a64_store_board() else {
+            return;
+        };
+        plain.run_until(100, 8).unwrap();
+        let mut watched = dynarmic_a64_store_board().unwrap();
+        let mut watch = watched
+            .memory_write_watch_begin(vec![(0x5000, 0x5004)], 16, watched.mappings().to_vec())
+            .unwrap();
+        watched.run_until(100, 8).unwrap();
+        let state = watch.records.borrow().state();
+        assert_eq!(state["violation"], serde_json::Value::Null, "{state}");
+        let records = state["records"].as_array().unwrap();
+        // The stores at 0x5010 and by processor 1 are outside the range.
+        assert_eq!(records.len(), 1, "{state}");
+        let record = &records[0];
+        assert_eq!(record["source"], "cpu-write");
+        assert_eq!(
+            [
+                &record["core"],
+                &record["pc"],
+                &record["physical"],
+                &record["size"],
+                &record["value"]
+            ]
+            .map(|value| value.as_u64().unwrap()),
+            [0, 0x4000, 0x5000, 4, 0x1234_5600]
+        );
+        assert_eq!(record["before"], serde_json::json!([0, 0, 0, 0]));
+        assert!(record["tick"].as_u64().unwrap() <= watched.now());
+        watched.memory_watch_end(&mut watch).unwrap();
+        // The watched board still ran its processors in a fixed window.
+        assert_eq!(
+            (
+                plain.interactive_window_count(),
+                watched.interactive_window_count()
+            ),
+            (1, 1)
+        );
+        assert_eq!(store_board_outcome(&plain), store_board_outcome(&watched));
+    }
+
+    /// `watch_writes` hooks every store of every processor and filters them itself.
+    #[test]
+    fn dynarmic_a64_unbounded_store_hooks_serve_the_write_notes() {
+        use crate::board::write_watch::WriteSource;
+        let Some(mut plain) = dynarmic_a64_store_board() else {
+            return;
+        };
+        plain.run_until(100, 8).unwrap();
+        let mut watched = dynarmic_a64_store_board().unwrap();
+        watched
+            .watch_writes(&[(0x5010, 1), (0x5100, 0x20)])
+            .unwrap();
+        watched.run_until(100, 8).unwrap();
+        let (notes, dropped) = watched.take_write_notes();
+        assert_eq!(dropped, 0);
+        let mut stores: Vec<_> = notes
+            .iter()
+            .map(|n| {
+                assert_eq!(n.old, [0; 4]);
+                (n.source, n.pc, n.address, n.value.clone())
+            })
+            .collect();
+        stores.sort_unstable_by_key(|store| store.2);
+        let store = |core: usize, pc, address| {
+            let value = (0x1234_5600 + core as u32).to_le_bytes().to_vec();
+            (WriteSource::Core(core), Some(pc), address, value)
+        };
+        assert_eq!(
+            stores,
+            [
+                store(0, 0x4008, 0x5010),
+                store(1, 0x4100, 0x5100),
+                store(1, 0x4108, 0x5110),
+            ]
+        );
+        assert_eq!(store_board_outcome(&plain), store_board_outcome(&watched));
+    }
+
+    #[test]
+    fn dynarmic_a64_read_watch_records_loads_without_changing_guest_results() {
+        let Some(mut plain) = dynarmic_a64_store_board() else {
+            return;
+        };
+        plain.run_until(100, 8).unwrap();
+        let mut watched = dynarmic_a64_store_board().unwrap();
+        watched.watch_reads(&[(0x5100, 4)]).unwrap();
+        watched.run_until(100, 8).unwrap();
+        let (notes, dropped) = watched.take_read_notes();
+        assert_eq!(dropped, 0);
+        assert_eq!(
+            notes
+                .iter()
+                .map(|n| (n.core, n.pc, n.address, n.physical, n.size))
+                .collect::<Vec<_>>(),
+            [(1, Some(0x4104), 0x5100, Some(0x5100), 4)]
+        );
+        assert_eq!(store_board_outcome(&plain), store_board_outcome(&watched));
     }
 
     #[test]
@@ -1508,14 +1701,13 @@ mod tests {
         assert!(samples.lock().unwrap().is_empty());
     }
 
+    /// One Cortex-M4 on Dynarmic in fixed windows, with its vector table at 0.
     #[cfg(feature = "dynarmic")]
-    #[test]
-    fn fixed_window_services_nvic_on_its_owning_processor() {
+    fn mprofile_window_board(bus: Bus) -> Board {
         use factory::{Graph, MemoryMap, Options, Peripheral, Processor, Ram};
         use fujimod_catalog_configuration::RunCpuBackend;
-        use fujimod_emulator_cpu::arm::Register as Arm;
 
-        let mut board = Graph {
+        Graph {
             processors: vec![Processor {
                 model: Model::CortexM4,
                 cpu_backend: RunCpuBackend::Dynarmic,
@@ -1554,10 +1746,18 @@ mod tests {
             Options::new(RunEngine::Unicorn)
                 .with_parallel_windows(100)
                 .unwrap(),
-            Bus::new(bus::Mode::Strict),
+            bus,
             None,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[cfg(feature = "dynarmic")]
+    #[test]
+    fn fixed_window_services_nvic_on_its_owning_processor() {
+        use fujimod_emulator_cpu::arm::Register as Arm;
+
+        let mut board = mprofile_window_board(Bus::new(bus::Mode::Strict));
         board
             .write_physical(0, &[0x00, 0x20, 0, 0, 0x01, 0x01, 0, 0])
             .unwrap();
@@ -1630,5 +1830,81 @@ mod tests {
             before,
             "interrupt stacking ran on the owner"
         );
+    }
+
+    /// A bus with a clock gate keeps its devices, so the Cortex-M4's system
+    /// registers are served by the board. A PendSV requested there is taken
+    /// before the next instruction, as on the processor's own thread. The
+    /// sequence is the one an RTOS suspends a thread with: it opens PRIMASK
+    /// for one instruction and relies on the switch having happened after it.
+    #[cfg(feature = "dynarmic")]
+    #[test]
+    fn fixed_window_takes_an_exception_requested_through_the_board() {
+        use fujimod_emulator_cpu::arm::Register as Arm;
+        use fujimod_emulator_devices::graph::{ClockGate, DeviceGraph, Mapping};
+
+        let samples = Arc::new(Mutex::new(Vec::new()));
+        let mut graph = DeviceGraph::new();
+        let target = graph
+            .register(
+                PORT,
+                4096,
+                Box::new(Probe(samples.clone(), std::thread::current().id())),
+            )
+            .unwrap();
+        graph
+            .gate_mmio(
+                target,
+                ClockGate {
+                    block: "test port".into(),
+                    mapping: Mapping {
+                        base: PORT,
+                        size: 4096,
+                    },
+                    stall: true,
+                },
+            )
+            .unwrap();
+        let bus = Bus::from_graph_one_bus(bus::Mode::Strict, graph).unwrap();
+        let mut board = mprofile_window_board(bus);
+        let halfwords =
+            |code: &[u16]| -> Vec<u8> { code.iter().flat_map(|half| half.to_le_bytes()).collect() };
+        board
+            .write_physical(0, &[0x00, 0x20, 0, 0, 0x01, 0x01, 0, 0])
+            .unwrap();
+        board
+            .write_physical(14 * 4, &0x211u32.to_le_bytes())
+            .unwrap();
+        // ldr r3, =0x240; movs r2, #0x55; str r2, [r3]; bx lr
+        let handler = [0x4b01, 0x2255, 0x601a, 0x4770, 0x0240, 0x0000];
+        board.write_physical(0x210, &halfwords(&handler)).unwrap();
+        let code = [
+            0x4807, // ldr r0, =ICSR
+            0x2101, // movs r1, #1
+            0x0709, // lsls r1, r1, #28
+            0x6001, // str r1, [r0], request PendSV
+            0xf3ef, 0x8305, // mrs r3, ipsr
+            0xf3ef, 0x8310, // mrs r3, primask
+            0xb662, // cpsie i
+            0xf383, 0x8810, // msr primask, r3
+            0x4803, // ldr r0, =0x240
+            0x6805, // ldr r5, [r0], must see the handler's write
+            0xbf30, // wfi
+            0xe7fd, // b back to wfi
+            0xbf00, // nop
+            0xed04, 0xe000, // ICSR
+            0x0240, 0x0000, // handler's marker
+        ];
+        board.write_physical(0x100, &halfwords(&code)).unwrap();
+        board
+            .set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        board.run_until(200, 8).unwrap();
+        assert_eq!(*board.mmio_callback_counts.borrow(), [1]);
+        assert_eq!(
+            board.read_register(0, Register::Arm32(Arm::R(5))).unwrap(),
+            0x55
+        );
+        assert!(board.state.borrow().waiting[0]);
     }
 }

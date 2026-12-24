@@ -1,6 +1,6 @@
 //! Held spins on a board of AArch64 processors in ordered slices.
 use super::*;
-use fujimod_catalog_configuration::RunEngine;
+use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 use fujimod_emulator_cpu::Model;
 
 const CODE: u64 = 0x14000;
@@ -12,6 +12,20 @@ const PROGRESS: u64 = 0x11200;
 /// `registers`, plus an unreleased Cortex-M4 companion as on XP5 boards,
 /// whose presence gives the A-profile processors on-demand store hooks.
 fn board(entries: &[u64], registers: impl Fn(usize) -> Vec<(Register, u64)>) -> Board {
+    board_with(
+        factory::Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1024 * 1024),
+        RunCpuBackend::default(),
+        entries,
+        registers,
+    )
+}
+
+fn board_with(
+    options: factory::Options,
+    companion: RunCpuBackend,
+    entries: &[u64],
+    registers: impl Fn(usize) -> Vec<(Register, u64)>,
+) -> Board {
     use factory::*;
     let mut processors: Vec<_> = entries
         .iter()
@@ -31,7 +45,7 @@ fn board(entries: &[u64], registers: impl Fn(usize) -> Vec<(Register, u64)>) -> 
         })
         .collect();
     processors.push(Processor {
-        cpu_backend: Default::default(),
+        cpu_backend: companion,
         model: Model::CortexM4,
         registers: vec![],
         released: false,
@@ -64,11 +78,7 @@ fn board(entries: &[u64], registers: impl Fn(usize) -> Vec<(Register, u64)>) -> 
         instructions_per_tick: Ratio::new(1, 1).unwrap(),
     };
     graph
-        .build(
-            Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1024 * 1024),
-            Bus::new(bus::Mode::Strict),
-            None,
-        )
+        .build(options, Bus::new(bus::Mode::Strict), None)
         .unwrap()
 }
 
@@ -160,6 +170,12 @@ fn flag(enabled: bool) -> Board {
     let board = board(&[CODE + 0x100, CODE + 0x200], |_| {
         vec![(Register::X(19), FLAGS)]
     });
+    load_flag_program(&board);
+    board.set_spin_waits(enabled);
+    board
+}
+
+fn load_flag_program(board: &Board) {
     board
         .write_physical(
             CODE + 0x100,
@@ -184,8 +200,49 @@ fn flag(enabled: bool) -> Board {
             ]),
         )
         .unwrap();
-    board.set_spin_waits(enabled);
+}
+
+/// A read watch keeps a Dynarmic A64 board out of fixed windows, so its
+/// processors run in ordered slices and hold spins there. The peer's store
+/// must reach the held processor through an on-demand store hook.
+#[test]
+fn a_dynarmic_a64_store_wakes_a_spin_held_beside_a_read_watch() {
+    if !factory::dynarmic_a64_available() {
+        return;
+    }
+    let mut board = board_with(
+        factory::Options::new(RunEngine::Unicorn)
+            .with_translation_cache_size_bytes(1024 * 1024)
+            .with_parallel_windows(100)
+            .unwrap()
+            .with_dynarmic_a64()
+            .unwrap(),
+        RunCpuBackend::Dynarmic,
+        &[CODE + 0x100, CODE + 0x200],
+        |_| vec![(Register::X(19), FLAGS)],
+    );
+    load_flag_program(&board);
     board
+        .set_execution_policy(ExecutionPolicy::Interactive)
+        .unwrap();
+    board.watch_reads(&[(FLAGS, 4)]).unwrap();
+    board.run_until(5000, 50).unwrap();
+    assert_eq!(board.interactive_window_count(), 0);
+    let statistics = board.loop_statistics().unwrap();
+    assert_eq!(statistics[0]["loop_spin_holds"], 1);
+    // The store walks processor 0 out of its wait into the final branch to itself.
+    assert_eq!(statistics[0]["loop_spin_rewalks"], 1);
+    assert_eq!(board.store_hook_installs.get(), 1);
+    assert_eq!(scalar(board.cpu(0).unwrap(), Register::X(5)).unwrap(), 0x55);
+    // The loads of the held spin did not execute; those around it did.
+    let (notes, dropped) = board.take_read_notes();
+    assert_eq!(dropped, 0);
+    assert!(!notes.is_empty());
+    assert!(
+        notes
+            .iter()
+            .all(|note| (note.core, note.pc) == (0, Some(CODE + 0x100)))
+    );
 }
 
 #[test]
@@ -204,4 +261,85 @@ fn a_held_spin_leaves_where_running_it_would() {
         }
         assert_eq!(scalar(held.cpu(0).unwrap(), Register::X(5)).unwrap(), 0x55);
     }
+}
+
+/// A run can end while a processor still owes entries from a walk out of a
+/// held spin: its registers are past them, but they are not yet on its
+/// counter. A keyframe carries that debt, so a board that goes back to it
+/// pays the same debt and ends where a board that never left does.
+#[test]
+fn a_keyframe_carries_the_debt_of_a_walk_out_of_a_spin() {
+    let end = 60_000;
+    let mut owed = 0;
+    for tick in (1_000..end).step_by(1_337) {
+        let mut stayed = barrier(true);
+        stayed.run_until(tick, 1000).unwrap();
+        stayed.run_until(end, 1000).unwrap();
+        let mut returned = barrier(true);
+        returned.run_until(tick, 1000).unwrap();
+        let saved = returned.checkpoint(None).unwrap();
+        if returned
+            .state
+            .borrow()
+            .spins
+            .debt
+            .iter()
+            .any(|&debt| debt != 0)
+        {
+            owed += 1;
+        }
+        // Run on, so the board's own debt moves, then go back.
+        returned.run_until(tick + 777, 1000).unwrap();
+        returned.restore_keyframe(&saved).unwrap();
+        returned.run_until(end, 1000).unwrap();
+        let expected = stayed.complete_state().unwrap();
+        if let Some(message) = returned.complete_state().unwrap().diff(&expected) {
+            panic!("restored at tick {tick}: {message}");
+        }
+    }
+    assert!(owed > 0, "some keyframe is taken while a debt is owed");
+}
+
+#[test]
+fn a_board_with_a_held_processor_neither_saves_nor_restores_a_keyframe() {
+    let mut board = flag(true);
+    board.run_until(5, 1000).unwrap();
+    let saved = board.checkpoint(None).unwrap();
+    // Core 0 waits for the flag core 1 has not written yet.
+    board.spin_hold(0, true).unwrap();
+    assert!(board.state.borrow().spins.any_held());
+    let error = board.checkpoint(None).err().unwrap();
+    assert!(error.contains("held in a spin"), "{error}");
+    let error = board.restore_keyframe(&saved).err().unwrap();
+    assert!(error.contains("held in a spin"), "{error}");
+    assert!(board.state.borrow().spins.any_held());
+}
+
+#[test]
+fn a_keyframe_with_the_wrong_number_of_spin_debts_is_refused_before_anything_changes() {
+    let mut board = barrier(true);
+    board
+        .set_execution_policy(ExecutionPolicy::Interactive)
+        .unwrap();
+    board.run_until(5_000, 1000).unwrap();
+    let mut saved = board.checkpoint(None).unwrap();
+    board.set_execution_policy(ExecutionPolicy::Exact).unwrap();
+    board.run_until(6_000, 1000).unwrap();
+    let before = board.complete_state().unwrap();
+    saved.spin_debt_mut().pop();
+    let error = board.restore_keyframe(&saved).err().unwrap();
+    assert!(error.contains("spin debt"), "{error}");
+    assert_eq!(
+        board.state.borrow().execution_policy,
+        ExecutionPolicy::Exact
+    );
+    if let Some(message) = board.complete_state().unwrap().diff(&before) {
+        panic!("a refused keyframe changed the board: {message}");
+    }
+    saved.spin_debt_mut().push(0);
+    board.restore_keyframe(&saved).unwrap();
+    assert_eq!(
+        board.state.borrow().execution_policy,
+        ExecutionPolicy::Interactive
+    );
 }

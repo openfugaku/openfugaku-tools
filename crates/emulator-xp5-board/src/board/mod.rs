@@ -25,6 +25,7 @@ pub mod sd;
 pub mod serial;
 pub mod uart;
 pub mod usb;
+pub mod wifi;
 
 pub struct Companion {
     pub pins: mailbox::Pins,
@@ -44,11 +45,88 @@ pub struct Resources {
     /// Verified and decoded image backing, shared by aperture, controller and DMA.
     pub storage: Option<flash_storage::Medium>,
     pub displays: BTreeMap<u64, display::Config>,
+    pub serial_hold: Option<(u64, fujimod_emulator_devices::power_supply::SerialHold)>,
+    pub alarm_controller: Option<u64>,
+    pub power_resource: Option<String>,
     /// Extended-timer PWM words, read by the IBIS stage model behind input capture.
     pub pwm: fujimod_emulator_xp5_io::timer::PwmOutputs,
     /// The supply rail the power latch releases and the power controller's
     /// wake alarm restores. Without one, releasing the latch fails the run.
     pub power: Option<fujimod_emulator_devices::xp5::power_rail::PowerRail>,
+    /// Shared `0xff960000..0xff96d000` film 3D LUT pages (`bringup-stub` -> `StillPath`).
+    pub film_lut: fujimod_emulator_xp5_imaging::imaging::colour::FilmLutMemory,
+}
+
+struct FilmLutStub {
+    stub: fujimod_emulator_xp5_io::bringup_stub::BringupStub,
+    base: u64,
+    size: u64,
+    mem: fujimod_emulator_xp5_imaging::imaging::colour::FilmLutMemory,
+}
+
+impl fujimod_emulator_devices::Device for FilmLutStub {
+    fn name(&self) -> &'static str {
+        self.stub.name()
+    }
+
+    fn read(&mut self, cx: &mut fujimod_emulator_devices::Cx<'_>, address: u64, size: u8) -> u64 {
+        self.stub.read(cx, address, size)
+    }
+
+    fn write(
+        &mut self,
+        cx: &mut fujimod_emulator_devices::Cx<'_>,
+        address: u64,
+        size: u8,
+        value: u64,
+    ) {
+        self.stub.write(cx, address, size, value);
+        self.mem.write(address, size, value);
+    }
+
+    fn next_deadline(&self, now: u64) -> Option<u64> {
+        self.stub.next_deadline(now)
+    }
+
+    fn advance(&mut self, cx: &mut fujimod_emulator_devices::Cx<'_>) {
+        self.stub.advance(cx);
+    }
+
+    fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+        self.stub.checkpoint()
+    }
+
+    fn validate_checkpoint(
+        &self,
+        checkpoint: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        self.stub.validate_checkpoint(checkpoint)
+    }
+
+    fn restore_checkpoint(
+        &mut self,
+        checkpoint: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        self.stub.restore_checkpoint(checkpoint)?;
+        self.mem
+            .load_page_words(self.base, self.size, self.stub.stored_words());
+        Ok(())
+    }
+
+    fn fingerprint(&self) -> Result<serde_json::Value, String> {
+        self.stub.fingerprint()
+    }
+
+    fn save(&self) -> serde_json::Value {
+        self.stub.save()
+    }
+
+    fn restore(&mut self, value: &serde_json::Value) -> Result<(), String> {
+        self.stub.restore(value)?;
+        self.mem
+            .load_page_words(self.base, self.size, self.stub.stored_words());
+        Ok(())
+    }
 }
 fn register_with_resources(
     bus: &mut DeviceGraph,
@@ -143,6 +221,7 @@ fn register_with_resources(
             )?;
         }
         "sdhci" => sd::register(bus, window, &mut resources.sd, &resources.pins)?,
+        "sdh30-sdio" => wifi::register(bus, window)?,
         "sdhci-uhs2" => sd::register_uhs2(bus, window, &resources.sd)?,
         "boot-control" => {
             if window.base != 0xff90e000 || window.size != 4 {
@@ -412,15 +491,26 @@ fn register_with_resources(
                 toml::Value::Table(window.options.clone())
                     .try_into()
                     .map_err(|e| format!("bring-up stub options: {e}"))?;
-            bus.register(
+            let stub = fujimod_emulator_xp5_io::bringup_stub::BringupStub::new(
                 window.base,
                 window.size,
-                Box::new(fujimod_emulator_xp5_io::bringup_stub::BringupStub::new(
+                options,
+            )?;
+            let is_film_lut_page = matches!(window.base, 0xff96_0000 | 0xff96_1000 | 0xff96_c000);
+            if is_film_lut_page {
+                bus.register(
                     window.base,
                     window.size,
-                    options,
-                )?),
-            )?;
+                    Box::new(FilmLutStub {
+                        stub,
+                        base: window.base,
+                        size: window.size,
+                        mem: resources.film_lut.clone(),
+                    }),
+                )?;
+            } else {
+                bus.register(window.base, window.size, Box::new(stub))?;
+            }
         }
         "completion-stub" => {
             let options: fujimod_emulator_xp5_io::completion_stub::Options =
@@ -833,7 +923,19 @@ fn register_with_resources(
                     resources.pins.clone(),
                     &window.options,
                     resources.counting_dial,
-                    resources.power.as_ref(),
+                    resources.power.as_ref().filter(|_| {
+                        resources.power_resource.is_none()
+                            || resources.alarm_controller == Some(window.base)
+                            || resources
+                                .serial_hold
+                                .as_ref()
+                                .is_some_and(|(base, _)| *base == window.base)
+                    }),
+                    resources
+                        .serial_hold
+                        .as_ref()
+                        .filter(|(base, _)| *base == window.base)
+                        .map(|(_, hold)| hold),
                 )?),
             )?;
         }
@@ -850,7 +952,26 @@ pub fn register_all(
     resources: &mut Resources,
     unknown: &mut dyn FnMut(&DeviceWindow) -> Result<(), String>,
 ) -> Result<(), String> {
-    imaging::register_all(bus, windows, &resources.pins)?;
+    for controller in resources
+        .alarm_controller
+        .into_iter()
+        .chain(resources.serial_hold.as_ref().map(|(base, _)| *base))
+    {
+        if !windows
+            .iter()
+            .any(|window| window.base == controller && window.kind == "spi-controller")
+        {
+            return Err(format!(
+                "power rail has no SPI controller at {controller:#x}"
+            ));
+        }
+    }
+    imaging::register_all(
+        bus,
+        windows,
+        &resources.pins,
+        Some(resources.film_lut.clone()),
+    )?;
     let mut aperture = false;
     for w in windows.iter().filter(|w| w.kind == "flash-storage") {
         if aperture || w.base != flash_storage::BASE || w.size != flash_storage::SIZE {

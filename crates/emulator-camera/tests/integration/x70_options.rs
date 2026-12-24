@@ -1,9 +1,9 @@
 //! X70 tests for opening before REC and for the SD card's model options.
 //!
 //! Set `FUJIMOD_FIRMWARE_LIBRARY` to a directory holding the catalog's X70
-//! update and boot ROM. Without it, the tests return without opening a camera.
+//! update. The held boot also needs the boot ROM.
 use crate::support;
-use support::{Boot, CardSource, library};
+use support::{Boot, CardSource, FIRMWARE, library, rom_library};
 
 use fujimod_emulator_camera::{
     BootCache, CameraDescription, CardLayout, Library, OpenError, Opened, Request,
@@ -79,6 +79,28 @@ fn the_camera_description_configures_the_mt5931_access_point() {
         sdio["model"]["module"]["mt5931"]["access_point"],
         access_point
     );
+}
+
+#[test]
+fn the_camera_description_configures_the_mt5931_phone() {
+    let Some(library) = library() else {
+        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+        return;
+    };
+    let phone = json!({
+        "address": [2, 0, 0, 0, 0, 2],
+        "bridge": [{"host_port": 15740, "camera_port": 55740}]
+    });
+    let camera: CameraDescription = serde_json::from_value(json!({
+        "body": "x70",
+        "firmware": "x70-110",
+        "phone": phone
+    }))
+    .expect("camera description");
+    let request = description::request(&camera, Path::new(".")).expect("phone request");
+    let opened = open_unbooted(&library, request).expect("open with a modeled phone");
+    let sdio = device_node(&opened, "sdio");
+    assert_eq!(sdio["model"]["module"]["mt5931"]["phone"], phone);
 }
 
 #[test]
@@ -254,8 +276,7 @@ fn a_declared_card_layout_formats_the_stock_card() {
 
 #[test]
 fn a_declared_card_layout_formats_a_held_card_boot() {
-    let Some(library) = library() else {
-        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+    let Some(library) = rom_library(FIRMWARE) else {
         return;
     };
     let layout = layout();

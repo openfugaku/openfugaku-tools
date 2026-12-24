@@ -81,6 +81,19 @@ size = 0x1a0000
 base = 0xfb400000
 size = 0x1a0000
 
+# Upper DDR PHY register ranges above the 16 KiB host page of each mailbox (0xfb1a0000 and
+# 0xfb5a0000). A start with the mode dial on Movie switches DRAM channels 2 and 3 on, which reads
+# PHY registers here; the first is the halfword at 0xfb640032 (call at 0x13b0530). Each
+# region runs to the end of its PHY's 4 MiB register file, the extent the shared XP5 ROM start
+# declares. Plain memory: a store reads back, nothing is modeled.
+[[ram]]
+base = 0xfb1a4000
+size = 0x25c000
+
+[[ram]]
+base = 0xfb5a4000
+size = 0x25c000
+
 # Boot SRAM, 256 KiB. The SoC profile maps it only for ROM/SD starts, but the application keeps the AE
 # statistics banks here (0xff800000 and 0xff8075a0, 0x75a0 bytes each; planes at 0xff80eb40; counter
 # 0xff82c008). The statistics model writes its frames into this RAM (the statistics block lies in

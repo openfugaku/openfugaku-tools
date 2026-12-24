@@ -658,6 +658,27 @@ pub struct XMountLensIdentity {
     pub serial: String,
     #[serde(default = "one")]
     pub zoom_steps: u8,
+    /// The link protocol a current lens reports; absent, protocol 1.00.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<XMountLensProtocol>,
+}
+
+/// A current lens's link protocol, as its records carry it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct XMountLensProtocol {
+    /// Identification record +0x5a..+0x68 in hex, the protocol version at
+    /// +0x62 and +0x63.
+    pub record_revision: String,
+    /// The 50-byte supported command families bitmap in hex.
+    pub command_families: String,
 }
 fn one() -> u8 {
     1
@@ -702,6 +723,11 @@ pub enum PeripheralPart {
         /// (+0x194 lines, +0x198 clocks per line), when decoded.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         generator_timing: Option<SensorGeneratorTiming>,
+        /// Optical black of the 16-bit still read-out as the firmware crops it: samples on
+        /// the left of every line, then lines at the top. Absent, 24 samples and 66 lines
+        /// (X-T5 4.31). Read by the modeled still data path.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        still_optical_black: Option<[u16; 2]>,
         /// How these facts were established.
         basis: String,
     },
@@ -785,6 +811,18 @@ pub enum PeripheralPart {
     Tmd2772Proximity,
     /// Control-bus device of unknown function whose registers read back their last write.
     RetainedRegisters,
+    /// Two-contact touch panel controller with HID over I2C framing on a control bus: the
+    /// host reads length-prefixed contact reports from the input register and the part
+    /// raises an interrupt for each.
+    HidTouchPanel {
+        /// Contact coordinate domain, X in `0..width`.
+        width: u16,
+        /// Contact coordinate domain, Y in `0..height`.
+        height: u16,
+        /// The panel is mounted turned by 180 degrees: the controller reports a contact at
+        /// (x, y) as (`width` - x, `height` - y).
+        rotated: bool,
+    },
     /// Lens image-stabilizer command and status protocol.
     Stabilizer {
         /// Supported command encodings.

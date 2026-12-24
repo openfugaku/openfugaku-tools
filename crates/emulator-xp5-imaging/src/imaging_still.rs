@@ -911,11 +911,27 @@ pub fn rifp_run(
     word: impl Fn(u64) -> u32,
     raw: Option<StillRaw>,
 ) -> Result<YcPicture, String> {
+    rifp_run_with_lut(cx, word, raw, None)
+}
+
+/// One RIFP still run with an optional `0xff960000..0xff96d000` film 3D LUT memory.
+pub fn rifp_run_with_lut(
+    cx: &mut Cx<'_>,
+    word: impl Fn(u64) -> u32,
+    raw: Option<StillRaw>,
+    film_lut: Option<&super::colour::FilmLutMemory>,
+) -> Result<YcPicture, String> {
     let output = u64::from(word(0x40)) | (u64::from(word(0x44) & 7) << 32);
     let out_pitch = (word(0x50) & 0xfffff) as usize;
-    let out = rifp_lines(cx, &word, raw, Some(out_pitch), None, |cx, y, line| {
-        cx.ram_write(output + (y * out_pitch) as u64, line)
-    })?;
+    let out = rifp_lines(
+        cx,
+        &word,
+        raw,
+        Some(out_pitch),
+        None,
+        film_lut,
+        |cx, y, line| cx.ram_write(output + (y * out_pitch) as u64, line),
+    )?;
     capture_run(cx, &word, output, out_pitch, out)?;
     Ok(YcPicture {
         address: output,
@@ -1104,6 +1120,17 @@ pub fn rifp_into_resz(
     raw: Option<StillRaw>,
     job: &ReszJob,
 ) -> Result<(), String> {
+    rifp_into_resz_with_lut(cx, word, raw, job, None)
+}
+
+/// [`rifp_into_resz`] with an optional `0xff960000..0xff96d000` film 3D LUT memory.
+pub fn rifp_into_resz_with_lut(
+    cx: &mut Cx<'_>,
+    word: impl Fn(u64) -> u32,
+    raw: Option<StillRaw>,
+    job: &ReszJob,
+    film_lut: Option<&super::colour::FilmLutMemory>,
+) -> Result<(), String> {
     if job.two_plane() {
         let (width, lines) = pixels_lines(word(0x20));
         let p = job.two_plane_plan(TwoPlaneSource::Stream(width, lines))?;
@@ -1114,22 +1141,30 @@ pub fn rifp_into_resz(
             columns: (0..p.out.0).map(|x| p.column(x)).collect(),
         };
         let (mut luma, mut chroma) = (vec![0u8; p.out.0], vec![0u8; p.out.0]);
-        rifp_lines(cx, &word, raw, None, Some(&sampling), |cx, y, line| {
-            for (pair, yc) in line.as_chunks::<4>().0.iter().enumerate() {
-                luma[2 * pair..2 * pair + 2].copy_from_slice(&yc[..2]);
-                chroma[2 * pair..2 * pair + 2].copy_from_slice(&yc[2..]);
-            }
-            cx.ram_write(p.output + (y * p.out_pitch) as u64, &luma)?;
-            if y % 2 == 0 {
-                cx.ram_write(p.out_chroma + (y / 2 * p.out_pitch) as u64, &chroma)?;
-            }
-            Ok(())
-        })?;
+        rifp_lines(
+            cx,
+            &word,
+            raw,
+            None,
+            Some(&sampling),
+            film_lut,
+            |cx, y, line| {
+                for (pair, yc) in line.as_chunks::<4>().0.iter().enumerate() {
+                    luma[2 * pair..2 * pair + 2].copy_from_slice(&yc[..2]);
+                    chroma[2 * pair..2 * pair + 2].copy_from_slice(&yc[2..]);
+                }
+                cx.ram_write(p.output + (y * p.out_pitch) as u64, &luma)?;
+                if y % 2 == 0 {
+                    cx.ram_write(p.out_chroma + (y / 2 * p.out_pitch) as u64, &chroma)?;
+                }
+                Ok(())
+            },
+        )?;
         return Ok(());
     }
     let (_, _, _, out) = rifp_window(&word);
     let mut stream = job.stream(cx, out)?;
-    rifp_lines(cx, &word, raw, None, None, |cx, y, line| {
+    rifp_lines(cx, &word, raw, None, None, film_lut, |cx, y, line| {
         stream.feed(cx, y, line)
     })?;
     stream.finish()
@@ -1181,6 +1216,7 @@ fn rifp_lines(
     raw: Option<StillRaw>,
     out_pitch: Option<usize>,
     sampling: Option<&Sampling>,
+    film_lut: Option<&super::colour::FilmLutMemory>,
     mut emit: impl FnMut(&mut Cx<'_>, usize, &[u8]) -> Result<(), String>,
 ) -> Result<(usize, usize), String> {
     let address = |low, high| u64::from(word(low)) | (u64::from(word(high) & 7) << 32);
@@ -1292,7 +1328,8 @@ fn rifp_lines(
         .with_response(xtrans::Response::xt5(r.exposure));
         // The colour path words of this run (RIFP sub-block pages); a path the firmware left
         // at the declared law keeps the declared development.
-        let path = super::colour::ColourPath::from_words(word);
+        let path = super::colour::ColourPath::from_words(word)
+            .with_lut(film_lut.and_then(|mem| super::colour::FilmLut::from_words(|o| mem.word(o))));
         cx.log(&format!(
             "{} develops {} RAW at site {phase:?}, exposure {:.3} x reference; colour path: {}{}",
             geometry(),
@@ -2073,6 +2110,7 @@ mod tests {
             output: shared.clone(),
             develop,
             movie: true,
+            film_lut: None,
         });
         io.write(cx, 0xffd0104c, 4, 1);
         rifp
@@ -2120,6 +2158,7 @@ mod tests {
             output: output.clone(),
             develop: false,
             movie: true,
+            film_lut: None,
         });
         let mut resz = resz().with_raw_movie_path(output.clone());
         let mut cx = Cx::new(&mut host, 0, 0, 0);
@@ -2348,6 +2387,7 @@ mod tests {
             output: shared.clone(),
             develop: true,
             movie: false,
+            film_lut: None,
         });
         let mut resz = resz();
         resz.rifp = Some(shared.clone());
@@ -2510,6 +2550,54 @@ mod tests {
         assert!(shared.take_deferred().is_none());
     }
 
+    /// An inline still RESZ start (RCIZ, class 1) before a RIFP run with no output address also
+    /// writes nothing and must not refuse when the movie path is active without
+    /// `XT5_STILL_PATH=real`.
+    #[test]
+    fn an_inline_still_resz_start_without_the_still_path_writes_nothing() {
+        use crate::imaging::preview::{Io, Preview, StillPath};
+
+        let (mut host, sensor) = packed_raw_host([40, 180, 90]);
+        let mut io = Io::default().with_queue_completion_ticks(1);
+        let shared = YcOutput::default();
+        let mut rifp = Preview::new(
+            true,
+            io.clone(),
+            &toml::from_str("completion_us=100\nsource_luma=128").unwrap(),
+        )
+        .unwrap()
+        .with_still_path(StillPath {
+            sensor,
+            output: shared.clone(),
+            develop: false,
+            movie: true,
+            film_lut: None,
+        });
+        let mut resz = resz().with_movie_path(shared.clone());
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        io.write(&mut cx, 0xffd0104c, 4, 1);
+        for (o, v) in [
+            (0x14, 11 << 16 | 23),
+            (0x20, 5 << 16 | 11),
+            (0xe8, RAM as u32 + 0x2000),
+            (0xf4, 32),
+            (0x04, 1),
+        ] {
+            resz.write(&mut cx, 0xffd0c000 + o, 4, u64::from(v));
+        }
+        let words = rifp_words(RAM, 0);
+        for o in [0x0c, 0x10, 0x1c, 0x20] {
+            rifp.write(&mut cx, 0xffd02000 + o, 4, u64::from(words(o)));
+        }
+        rifp.write(&mut cx, 0xffd02004, 4, 1);
+        assert!(cx.refusal().is_none());
+        host.now = rifp.next_deadline(0).unwrap();
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        rifp.advance(&mut cx);
+        assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
+        assert!(shared.take_deferred().is_none());
+    }
+
     /// A two-plane start needs a stream at least as large as its source, and a source
     /// address of 0.
     #[test]
@@ -2617,6 +2705,7 @@ mod tests {
             output: shared.clone(),
             develop: true,
             movie: false,
+            film_lut: None,
         });
         let mut resz = resz();
         resz.rifp = Some(shared.clone());

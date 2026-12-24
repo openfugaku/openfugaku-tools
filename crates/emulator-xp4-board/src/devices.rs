@@ -1,6 +1,10 @@
 //! Common Device/Host adapter owned by the Unicorn application CPU profile.
 //! Devices receive physical RAM, guest time and IRQ lines, never CPU state.
-use fujimod_emulator_devices::{Cx, Device, checkpoint::Checkpoint};
+use fujimod_emulator_devices::{
+    Cx, Device,
+    capability::{FlashStore, SerialStatus},
+    checkpoint::Checkpoint,
+};
 use fujimod_emulator_ip::usb::dwc3::{self, Dwc3};
 use fujimod_emulator_xp4_io::adc::Adc;
 use fujimod_emulator_xp4_io::spi::Spi;
@@ -22,6 +26,9 @@ impl SpiLink {
 impl serial_link::SerialPeer for SpiLink {
     fn timed(&self) -> Result<bool, String> {
         Ok(self.spi()?.dma_timed())
+    }
+    fn supply_is_off(&self) -> Result<bool, String> {
+        Ok(self.spi()?.supply_is_off())
     }
     fn verify(&self, progress: serial_link::TransferProgress) -> Result<(), String> {
         self.spi()?.dma_verify(
@@ -57,6 +64,70 @@ impl serial_link::SerialPeer for SpiLink {
 }
 
 pub(crate) struct Connected<T>(pub(crate) Arc<Mutex<T>>);
+
+impl<T: Device> SerialStatus for Connected<T> {
+    fn status_value(&self, route: usize, register: u8) -> Result<u16, String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 serial lock poisoned")?
+            .serial_status()
+            .ok_or("XP4 device has no serial status input")?
+            .status_value(route, register)
+    }
+
+    fn status_input_bits(
+        &mut self,
+        route: usize,
+        register: u8,
+        mask: u16,
+        value: u16,
+    ) -> Result<(), String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 serial lock poisoned")?
+            .serial_status_mut()
+            .ok_or("XP4 device has no serial status input")?
+            .status_input_bits(route, register, mask, value)
+    }
+
+    fn status_input(&mut self, route: usize, register: u8, value: u16) -> Result<(), String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 serial lock poisoned")?
+            .serial_status_mut()
+            .ok_or("XP4 device has no serial status input")?
+            .status_input(route, register, value)
+    }
+}
+
+impl<T: Device> FlashStore for Connected<T> {
+    fn committed(&self) -> Result<Checkpoint, String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 flash lock poisoned")?
+            .flash_store()
+            .ok_or("XP4 device has no flash store")?
+            .committed()
+    }
+
+    fn validate_committed(&self, saved: &Checkpoint) -> Result<(), String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 flash lock poisoned")?
+            .flash_store()
+            .ok_or("XP4 device has no flash store")?
+            .validate_committed(saved)
+    }
+
+    fn retain_committed(&mut self, saved: &Checkpoint) -> Result<(), String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 flash lock poisoned")?
+            .flash_store_mut()
+            .ok_or("XP4 device has no flash store")?
+            .retain_committed(saved)
+    }
+}
 /// The shared model's execute-in-place epoch, read through its lock.
 impl<T: Device> fujimod_emulator_devices::capability::ExecuteInPlace for Connected<T> {
     fn epoch(&self) -> u64 {
@@ -174,6 +245,22 @@ impl<T: Device> fujimod_emulator_devices::capability::UsbPort for Connected<T> {
 impl<T: Device> Device for Connected<T> {
     fn name(&self) -> &'static str {
         self.0.lock().unwrap().name()
+    }
+    fn flash_store(&self) -> Option<&(dyn FlashStore + 'static)> {
+        self.0.lock().ok()?.flash_store()?;
+        Some(self)
+    }
+    fn flash_store_mut(&mut self) -> Option<&mut (dyn FlashStore + 'static)> {
+        self.0.lock().ok()?.flash_store_mut()?;
+        Some(self)
+    }
+    fn serial_status(&self) -> Option<&(dyn SerialStatus + 'static)> {
+        self.0.lock().ok()?.serial_status()?;
+        Some(self)
+    }
+    fn serial_status_mut(&mut self) -> Option<&mut (dyn SerialStatus + 'static)> {
+        self.0.lock().ok()?.serial_status_mut()?;
+        Some(self)
     }
     fn analog_inputs(
         &self,
@@ -334,6 +421,37 @@ pub struct Devices {
     sensor: Option<fujimod_emulator_sensor_input::sensor::Sensor>,
 }
 
+/// Follows the GPIO pad that holds the imaging sensor's read-out (see
+/// [`Devices::imaging_readout_hold`]).
+struct ReadoutHold {
+    sensor: fujimod_emulator_sensor_input::sensor::Sensor,
+    port: usize,
+    pin: usize,
+}
+
+impl ReadoutHold {
+    fn follow(&self, pins: &fujimod_emulator_ip::socionext::gpio::Pins) {
+        let function = pins.register(self.port, 3 + self.pin / 8) >> (self.pin % 8 * 2) & 3;
+        let high = pins.register(self.port, 0) & (1 << self.pin) != 0;
+        self.sensor.set_readout_held(function == 0 && high);
+    }
+}
+
+impl fujimod_emulator_ip::socionext::gpio::OutputWatcher for ReadoutHold {
+    fn output_changed(
+        &mut self,
+        pins: &mut fujimod_emulator_ip::socionext::gpio::Pins,
+        port: usize,
+        _bit: usize,
+        _high: bool,
+        _now: u64,
+    ) {
+        if port == self.port {
+            self.follow(pins);
+        }
+    }
+}
+
 impl Devices {
     pub fn byte_i2c(&mut self, input: super::definition::ByteI2c) -> Result<(), String> {
         if !(32..512).contains(&input.irq)
@@ -404,6 +522,30 @@ impl Devices {
         self.gpio = Some(id);
         Ok(())
     }
+    /// The firmware holds the imaging sensor's read-out through GPIO pad
+    /// `pin` of bank `port`: while the pad is a GPIO (function 0, in the
+    /// two-bit function words +0x0c and +0x10) with its output latch (+0x00)
+    /// high, the sensor's frames end with no end-of-frame timing line (see
+    /// `fujimod_emulator_sensor_input::sensor::Sensor::set_readout_held`).
+    pub fn imaging_readout_hold(&mut self, port: usize, pin: usize) -> Result<(), String> {
+        if port >= 16 || pin >= 16 {
+            return Err("Invalid imaging read-out hold pad".into());
+        }
+        let sensor = self
+            .sensor
+            .clone()
+            .ok_or("An imaging read-out hold requires the imaging wiring")?;
+        let pins = self
+            .pins
+            .clone()
+            .ok_or("An imaging read-out hold requires GPIO wiring")?;
+        let hold = std::sync::Arc::new(std::sync::Mutex::new(ReadoutHold { sensor, port, pin }));
+        let mut pins = pins.lock().unwrap();
+        hold.lock().unwrap().follow(&pins);
+        pins.watch(0, hold.clone());
+        pins.watch(3 + pin / 8, hold);
+        Ok(())
+    }
     pub fn temperature(&mut self, value: i32, ticks: u64) -> Result<(), String> {
         let ranges = [
             (0xfff4700c, 0xfff47010),
@@ -471,6 +613,7 @@ impl Devices {
         retained_registers: Vec<u8>,
         alarm: Option<fujimod_emulator_xp4_io::checksum_power_serial::AlarmConfig>,
         rules: Option<fujimod_emulator_xp4_io::checksum_power_serial::PeerRules>,
+        input_masks: BTreeMap<u8, u16>,
     ) -> Result<(), String> {
         let pins = self
             .pins
@@ -488,7 +631,8 @@ impl Devices {
             rtc,
             retained_registers,
             alarm,
-        )?;
+        )?
+        .with_input_masks(input_masks)?;
         let part = match rules {
             Some(rules) => part.with_rules(rules)?,
             None => part,
@@ -830,6 +974,7 @@ impl Devices {
                 channel: d.channel,
                 phase_ticks: d.phase_ticks,
                 rest_phase: d.rest_phase,
+                increase_counts_down: d.increase_counts_down,
             })
             .collect();
         let model = CountdownTimers::new(base, routes, &wiring)?;
@@ -1068,6 +1213,27 @@ impl Devices {
         self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
+    pub fn kb_engine(&mut self, wiring: &crate::definition::KbEngine) -> Result<(), String> {
+        let model = fujimod_emulator_xp4_io::kb_engine::KbEngine::new(
+            wiring.base,
+            wiring.irq,
+            wiring.run_ticks,
+        )?;
+        let windows = model.windows();
+        if windows
+            .iter()
+            .any(|&(lo, hi)| self.windows.iter().any(|&(a, b, _)| lo < b && a < hi))
+        {
+            return Err("Overlapping XP4 KB engine window".into());
+        }
+        let id = self.models.len();
+        self.windows
+            .extend(windows.into_iter().map(|(lo, hi)| (lo, hi, id)));
+        self.models.push(Some(Box::new(model)));
+        // The running job's completion tick in its own state.
+        self.deadline_inputs.insert(id, Vec::new());
+        Ok(())
+    }
     pub fn mali_v61(
         &mut self,
         options: fujimod_emulator_xp4_video::mali_v61::Options,
@@ -1121,13 +1287,18 @@ impl Devices {
             if packed10 {
                 model = model.accept_packed10();
             }
-            // The output processes the imaging sensor's frames: in a readout whose frame
-            // length is decoded it completes each just after the sensor frame ends.
+            // The output processes the frames the imaging receiver delivers, in any readout.
+            // It takes its run bit at each of their starts.
             if let Some(sensor) = &self.sensor {
-                let sensor = sensor.clone();
-                model = model.with_frame_source(std::sync::Arc::new(move |after| {
-                    sensor.next_frame_end(after)
-                }));
+                let ends = sensor.clone();
+                let starts = sensor.clone();
+                model = model
+                    .with_frame_source(std::sync::Arc::new(move |after| {
+                        ends.next_delivered_frame_end(after)
+                    }))
+                    .with_frame_start(std::sync::Arc::new(move |at| {
+                        starts.delivered_frame_start(at)
+                    }));
             }
             let id = self.models.len();
             self.models.push(Some(Box::new(model)));
@@ -1145,6 +1316,7 @@ impl Devices {
         ibuf: Option<(u64, u32, u64, u64, u64, String)>,
         statistics_in_memory: bool,
         frame_start_pulse: Option<u32>,
+        unit_irq: Option<u32>,
         frame_timing: Option<fujimod_emulator_sensor_input::sensor::GeneratorTiming>,
         still_scene: Option<crate::definition::ImagingStillScene>,
         single_read_descriptor: bool,
@@ -1165,6 +1337,7 @@ impl Devices {
                 .chain(&timing_irqs)
                 .chain(raw_dma)
                 .chain(&frame_start_pulse)
+                .chain(&unit_irq)
                 .any(|i| !(32..512).contains(i))
         {
             return Err("Invalid XP4 imaging map".into());
@@ -1221,6 +1394,9 @@ impl Devices {
         let shared_sensor = sensor.clone();
         let mut command = sensor::Command::new(command_base, sensor.clone(), command_ticks)?
             .with_retained_words_and_channels();
+        if let Some(line) = unit_irq {
+            command = command.with_unit_irq(line);
+        }
         if single_read_descriptor {
             command = command.with_single_read_descriptor();
         }
@@ -1248,7 +1424,7 @@ impl Devices {
         if let Some((base, irq, reset, sram, bank_size, scene)) = ibuf {
             use fujimod_emulator_sensor_input::{
                 input_buffer::{InputBuffer, OpticalBlack, Output, Wiring},
-                statistics::{Planes, Statistics},
+                statistics::{FocusAreas, FocusUnits, Planes, Statistics},
             };
             if base != 0xfff70000
                 || sram != 0xfff10000
@@ -1279,6 +1455,10 @@ impl Devices {
                     &serde_json::from_str(&scene).map_err(|e| format!("statistics scene: {e}"))?,
                 )?;
             }
+            // The focus (contrast AF) planes measure the board's picture, blurred by the
+            // virtual focus of an attached lens, also under the declared uniform scene
+            // (`Statistics::with_focus_scene`). Without a picture they stay zero.
+            let statistics = statistics.with_focus_scene(shared_sensor.exposure());
             let input = InputBuffer::new(
                 Wiring {
                     base,
@@ -1290,17 +1470,104 @@ impl Devices {
                     write_limit: 0x2e4,
                     enables: [0x3ff, 0x3df],
                     causes: [0x100, 0],
-                    outputs: vec![Output {
-                        enable_word: 0,
-                        bit: 0x100,
-                        low: 0x254,
-                        high: 0x258,
-                        high_mask: 3,
-                        columns: 16,
-                        rows: 16,
-                        planes: Planes::Rgb,
-                        window: None,
-                    }],
+                    // Destinations, X-S10 3.11: the bank planes come from 0x02314e68 (bank +
+                    // offset of a plane id) through 0x0231505c, and 0x02192fb4 programs them
+                    // under the same software output bits that 0x011ad810 maps to the enable
+                    // words +0x04 / +0x08 (bit 0x1 -> +0x04 bit 8, 0x4 -> +0x04 bit 6, 0x8 -> +0x04 bit 5,
+                    // 0x10 -> +0x04 bit 7, 0x10000 -> +0x08 bit 4).
+                    outputs: vec![
+                        // Plane 6 (+0x1060): the colour cells the AE and AWB meter.
+                        Output {
+                            enable_word: 0,
+                            bit: 0x100,
+                            low: 0x254,
+                            high: 0x258,
+                            high_mask: 3,
+                            columns: 16,
+                            rows: 16,
+                            planes: Planes::Rgb,
+                            window: None,
+                        },
+                        // Planes 0..3 (+0x0, +0x400, +0x800, +0xc00; destination +0x22c, software
+                        // bit 0x4 -> +0x04 bit 6): the four contrast filters, 13 x 9 cells in rows
+                        // of 0x40 bytes (`statistics::FocusFrame`), as the X-T5 planes 0..3. The
+                        // AF collector's 0x0246ffc0 copies planes 1, 0, 2, 3 into four arrays of
+                        // 117 (the X-T5 0x2fea380 layout), the contrast evaluation 0x02429dec
+                        // keeps them as its series 0..3 (history builder 0x024257a4), and its
+                        // per-area peak test 0x024249d0 reads series 0 and 1 (planes 1 and 0).
+                        Output {
+                            enable_word: 0,
+                            bit: 0x40,
+                            low: 0x22c,
+                            high: 0x230,
+                            high_mask: 3,
+                            columns: 13,
+                            rows: 9,
+                            planes: Planes::FocusFilters,
+                            window: None,
+                        },
+                        // Planes 4 and 5 (+0x1000, +0x1028; destination +0x234): two band-pass
+                        // sums over each of the five AF areas of window words +0x74/+0x78 ..
+                        // +0x94/+0x98 (`statistics::FocusAreas`), which the AF collector
+                        // 0x02472638 reads (PCs 0x02472710..0x02472778).
+                        Output {
+                            enable_word: 0,
+                            bit: 0x20,
+                            low: 0x234,
+                            high: 0x238,
+                            high_mask: 3,
+                            columns: 5,
+                            rows: 1,
+                            planes: Planes::FocusAreas(FocusAreas {
+                                first: (0x74, 0x78),
+                                stride: 8,
+                                count: 5,
+                                units: FocusUnits::XP4,
+                            }),
+                            window: None,
+                        },
+                        // Focus (contrast AF) statistics, 13 x 9 cells (`statistics::FocusFrame`).
+                        // X-S10 3.11's AF collector 0x02472638 reads them in the layout of the
+                        // X-T5's (0x2fec7d8): plane 0x20 (+0x4000, destination +0x23c) as rows of
+                        // 0x200 bytes with eight u32 a cell, copied to eight arrays of 117, and
+                        // planes 0xe (+0x21a0, +0x244) and 0xf (+0x25a0, +0x24c) as rows of 0x40
+                        // bytes with one u32 a cell, 0xe split into its high and low halves. A
+                        // strict emulator half press in AF-S read exactly these cells (PCs
+                        // 0x024727b0/b8, 0x02472890/98, 0x024729dc).
+                        Output {
+                            enable_word: 1,
+                            bit: 0x10,
+                            low: 0x23c,
+                            high: 0x240,
+                            high_mask: 3,
+                            columns: 13,
+                            rows: 9,
+                            planes: Planes::FocusCells,
+                            window: None,
+                        },
+                        Output {
+                            enable_word: 0,
+                            bit: 0x80,
+                            low: 0x244,
+                            high: 0x248,
+                            high_mask: 3,
+                            columns: 13,
+                            rows: 9,
+                            planes: Planes::FocusLevels,
+                            window: None,
+                        },
+                        Output {
+                            enable_word: 0,
+                            bit: 0x80,
+                            low: 0x24c,
+                            high: 0x250,
+                            high_mask: 3,
+                            columns: 13,
+                            rows: 9,
+                            planes: Planes::FocusSums,
+                            window: None,
+                        },
+                    ],
                     reset_ticks: reset,
                     period_ticks: None,
                 },
@@ -1327,13 +1594,14 @@ impl Devices {
                 extra.push((sram, bank_size * 2, Box::new(statistics)));
             }
         }
-        // The command window runs to 0x400: after the command words (..0x240), X-T3 5.11 drives the
+        // After the command words (..0x240), X-T3 5.11 drives the
         // trigger channels 0x280, 0x2c0, 0x300 and 0x340 (setters 0x104d5e0..0x104d8xx: FUN_01dcd514
         // configures a channel, writing 0x40100 to +0x288; FUN_01dcd818 starts and stops it through
-        // +0x284 bit 0; FUN_01dcd9d4 reads it back). The sensor command model owns those channels.
+        // +0x284 bit 0; FUN_01dcd9d4 reads it back). The sensor command model owns those channels
+        // and the unit's stop acknowledgement at +0x400, polled during X-S10 3.11 shutdown.
         let extra_count = extra.len();
         for (base, size, model) in [
-            (command_base, 0x400, Box::new(command) as Box<dyn Device>),
+            (command_base, 0x430, Box::new(command) as Box<dyn Device>),
             (receiver_base, 0x254, Box::new(receiver) as Box<dyn Device>),
         ]
         .into_iter()
@@ -1571,6 +1839,25 @@ impl Devices {
         let base = config.base;
         let lens = fujimod_emulator_xp4_io::lens_link::LensLink::new(pins, config)?;
         lens.set_discovery(discovery)?;
+        if let Some(port) = lens.mounted_lens()? {
+            // Virtual focus (fujimod_emulator_imaging::focus), as on the XP5 X-mount wire: the
+            // focus statistics (`statistics::FocusFrame`) blur the board's picture by the
+            // distance of the lens's focus motor from the picture's focus position, so a stock
+            // contrast scan finds a peak. The lens gives its blur circle in micrometres; the
+            // picture is the width of the APS-C sensor.
+            const SENSOR_WIDTH_UM: f64 = 23_500.;
+            let (min, max) = port.focus_range();
+            let blur = port
+                .defocus_circle_um()
+                .map(|um| f64::from(um) / SENSOR_WIDTH_UM);
+            let motor = port.clone();
+            fujimod_emulator_imaging::focus::attach_lens(
+                move |now| motor.focus(now).0.max(0) as u16,
+                min.max(0) as u16,
+                max.max(0) as u16,
+                blur,
+            );
+        }
         self.pin_peers.push(self.models.len());
         self.spi_input(base, Box::new(lens.clone()))?;
         Ok(lens)
@@ -1903,6 +2190,7 @@ impl Devices {
         peer: fujimod_emulator_xpp::serial::Peer,
         clock: Option<fujimod_emulator_xpp::serial::Clock>,
         replies: BTreeMap<u32, u32>,
+        select: Option<(usize, usize, bool)>,
     ) -> Result<(), String> {
         use fujimod_emulator_xpp::serial::{DiscoveryPort, REGISTERS};
         if self
@@ -1913,6 +2201,14 @@ impl Devices {
             return Err("Overlapping X-Processor Pro serial port".into());
         }
         let mut model = DiscoveryPort::attached(base, peer)?.with_replies(replies)?;
+        if let Some((port, pin, active_high)) = select {
+            let pins = self
+                .pins
+                .as_ref()
+                .ok_or("The serial select requires GPIO wiring")?
+                .clone();
+            model = model.with_select(pins, port, 0, pin, active_high)?;
+        }
         if let Some(clock) = clock {
             model = model.with_clock(clock)?;
         }
@@ -2111,6 +2407,59 @@ impl Devices {
                 ready: lens.ready,
                 line: lens.line,
                 contacts: lens.contacts,
+            },
+            pins,
+            lines,
+        )?;
+        let id = self.models.len();
+        self.models.push(Some(Box::new(model)));
+        self.windows.push((base, base + REGISTERS, id));
+        Ok(())
+    }
+    /// An in-body stabilizer controller on a second serial port, sharing
+    /// `link` with the PL330 as the lens does.
+    pub fn xpp_stabilizer(
+        &mut self,
+        peer: crate::definition::XppStabilizer,
+        link: &fujimod_emulator_xpp::lens::LensLink,
+        lines: fujimod_emulator_xpp::resets::ExternalLines,
+    ) -> Result<(), String> {
+        use fujimod_emulator_xpp::lens::{LensPort, Profile, Timing, Wiring};
+        use fujimod_emulator_xpp::serial::REGISTERS;
+        let base = peer.port;
+        if self
+            .windows
+            .iter()
+            .any(|&(lo, hi, _)| base < hi && lo < base + REGISTERS)
+        {
+            return Err("Overlapping X-Processor Pro stabilizer port".into());
+        }
+        let pins = self
+            .pins
+            .as_ref()
+            .ok_or("The stabilizer requires GPIO wiring")?
+            .clone();
+        self.undeclared_pin_peers = true;
+        let model = LensPort::new(
+            link,
+            Profile {
+                // A read session answers header 0xffff (no pages), so the
+                // information page is never used.
+                page: vec![0],
+                replies: peer.replies.into_iter().collect(),
+            },
+            Timing {
+                ready: peer.ready_ticks,
+                release: peer.release_ticks,
+                drive: peer.ready_ticks,
+                poll: peer.poll_ticks,
+            },
+            Wiring {
+                base,
+                power: peer.power,
+                ready: peer.ready,
+                line: peer.line,
+                contacts: Vec::new(),
             },
             pins,
             lines,
@@ -2527,6 +2876,7 @@ mod imaging_admission_tests {
                         None,
                         None,
                         None,
+                        None,
                         false,
                     )
                     .is_err()
@@ -2542,6 +2892,7 @@ mod imaging_admission_tests {
                     (Some((0x59, 4)), Some((0, 1))),
                     None,
                     false,
+                    None,
                     None,
                     None,
                     None,
@@ -2566,6 +2917,7 @@ mod imaging_admission_tests {
                         Some(line),
                         None,
                         None,
+                        None,
                         false,
                     )
                     .is_err(),
@@ -2588,6 +2940,7 @@ mod imaging_admission_tests {
                 None,
                 false,
                 pulse,
+                None,
                 None,
                 None,
                 false,
@@ -2622,6 +2975,119 @@ mod imaging_admission_tests {
             .map(|(_, level)| *level)
             .collect()
     }
+    /// Rises of the end-of-frame line (timing[1] = 100) and of the frame start
+    /// pulse (101) while the sensor streams three frames, after `writes` to the
+    /// GPIO block (offset, value) set up the read-out hold pad 4.5 (bank 4 at
+    /// +0x100).
+    fn held_frame_lines(writes: &[(u64, u64)]) -> (usize, usize) {
+        use fujimod_emulator_devices::test_host::recording::RecordingHost;
+        let mut devices = Devices::empty();
+        devices
+            .imaging(
+                map(None),
+                (100, 50, 10, 8),
+                (Some((0x59, 4)), Some((0, 1))),
+                None,
+                false,
+                Some(101),
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+        devices.gpio(0xfff41000, [0; 16], vec![], None).unwrap();
+        devices.imaging_readout_hold(4, 5).unwrap();
+        let mut gpio = devices.models[devices.gpio.unwrap()].take().unwrap();
+        let mut command = devices.models[0].take().unwrap();
+        let mut receiver = devices.models[1].take().unwrap();
+        let mut host = RecordingHost {
+            ram: vec![0x81, 0, 0, 0, 0, 0, 0, 0],
+            ram_base: 0x1000,
+            ..Default::default()
+        };
+        for &(offset, value) in writes {
+            gpio.write(
+                &mut Cx::new(&mut host, 0, 0, 0),
+                0xfff41000 + offset,
+                4,
+                value,
+            );
+        }
+        // Both timing lines enabled.
+        command.write(&mut Cx::new(&mut host, 0, 0, 0), 0xfff6c140, 4, 15);
+        for (offset, value) in [(0x210, 0x1000), (0x208, 0x10401), (0x218, 8), (0x204, 1)] {
+            command.write(
+                &mut Cx::new(&mut host, 0, 0, 0),
+                0xfff6c000 + offset,
+                4,
+                value,
+            );
+        }
+        host.now = 10;
+        command.read(&mut Cx::new(&mut host, 0, 0, 0), 0xfff6c204, 4);
+        receiver.write(&mut Cx::new(&mut host, 0, 0, 0), 0xfff69000, 4, 0);
+        for _ in 0..3 {
+            host.now += 100;
+            receiver.read(&mut Cx::new(&mut host, 0, 0, 0), 0xfff69000, 4);
+        }
+        let rises = |line| host.irqs.iter().filter(|&&irq| irq == (line, true)).count();
+        (rises(100), rises(101))
+    }
+    #[test]
+    fn a_held_readout_pad_withholds_the_end_of_frame_line() {
+        let (ends, starts) = held_frame_lines(&[]);
+        assert!(ends > 0 && starts > 0, "{ends} {starts}");
+        // X-T3 5.11 (0x020cf9f0): pad 4.5 a GPIO (bank +0x0c bits 10..11 = 0), latch
+        // (bank +0x00) high.
+        let held = [(0x10c, 0x0c00_0000), (0x100, 0x0020_0020)];
+        assert_eq!(held_frame_lines(&held), (0, starts));
+        // A GPIO with its latch low does not hold.
+        assert_eq!(
+            held_frame_lines(&[(0x10c, 0x0c00_0000), (0x100, 0x0020_0000)]),
+            (ends, starts)
+        );
+        // Released to its function (0x020cfa24: bank +0x0c bits 10..11 = 1), the
+        // latch still high.
+        let released = [held[0], held[1], (0x10c, 0x0c00_0400)];
+        assert_eq!(held_frame_lines(&released), (ends, starts));
+        // The same pad of another bank does not hold.
+        let other = [(0x0cc, 0x0c00_0000), (0x0c0, 0x0020_0020)];
+        assert_eq!(held_frame_lines(&other), (ends, starts));
+        // Held through the latch first, then the function.
+        let latch_first = [
+            (0x100, 0x0020_0020),
+            (0x10c, 0x0c00_0400),
+            (0x10c, 0x0c00_0000),
+        ];
+        assert_eq!(held_frame_lines(&latch_first), (0, starts));
+    }
+    #[test]
+    fn a_readout_hold_needs_the_imaging_and_gpio_wiring() {
+        let mut devices = Devices::empty();
+        devices.gpio(0xfff41000, [0; 16], vec![], None).unwrap();
+        assert!(devices.imaging_readout_hold(4, 5).is_err());
+        let mut devices = Devices::empty();
+        devices
+            .imaging(
+                map(None),
+                (100, 50, 10, 8),
+                (Some((0x59, 4)), Some((0, 1))),
+                None,
+                false,
+                None,
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+        assert!(devices.imaging_readout_hold(4, 5).is_err());
+        devices.gpio(0xfff41000, [0; 16], vec![], None).unwrap();
+        assert!(devices.imaging_readout_hold(16, 5).is_err());
+        assert!(devices.imaging_readout_hold(4, 16).is_err());
+        assert!(devices.imaging_readout_hold(4, 5).is_ok());
+    }
     /// Ticks at which `line` rises while the sensor streams, after the timing
     /// generator is programmed for frames of 20 lines of 10 clocks, one sensor
     /// command list writes `registers` (register 0 = 0 takes it out of
@@ -2640,6 +3106,7 @@ mod imaging_admission_tests {
                 None,
                 false,
                 Some(101),
+                None,
                 timing,
                 None,
                 false,

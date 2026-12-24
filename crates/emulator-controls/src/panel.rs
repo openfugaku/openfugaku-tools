@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fujimod_catalog_controls::AdcInterval;
-use fujimod_catalog_wiring::{LocatedControl, ScannerRecord, WireKind};
+use fujimod_catalog_wiring::{ConjunctionTerm, LocatedControl, ScannerRecord, WireKind};
 use fujimod_emulator_devices::parts::{
     pins::Pin,
     switch_panel::{Case, Circuit, Control, Signal},
@@ -45,7 +45,7 @@ pub enum Target {
         node: String,
         route: usize,
         register: u8,
-        mask: u8,
+        mask: u16,
     },
     LensApertureRing {
         node: String,
@@ -98,8 +98,8 @@ impl Target {
                 node: node.clone(),
                 route: *route,
                 register: *register,
-                mask: u16::from(*mask),
-                value: if value != 0 { u16::from(*mask) } else { 0 },
+                mask: *mask,
+                value: if value != 0 { *mask } else { 0 },
             }],
             Self::LensApertureRing { node } => vec![Signal::LensApertureRing {
                 node: node.clone(),
@@ -292,20 +292,36 @@ fn terms(
         return Err("ADC conjunction is not a checked Boolean predicate".into());
     }
     let mut result = Vec::new();
-    for (channel, interval) in terms {
-        if *channel >= 12 {
-            return Err("ADC conjunction has an invalid term".into());
+    for term in terms {
+        match term {
+            ConjunctionTerm::Adc { channel, interval } => {
+                if *channel >= 12 {
+                    return Err("ADC conjunction has an invalid term".into());
+                }
+                let single = WireKind::Adc {
+                    channel: *channel,
+                    intervals: vec![interval.clone()],
+                    expected_result: Some(1),
+                };
+                result.push(wire_term(&single, calibration, nodes, analog_levels)?);
+            }
+            ConjunctionTerm::Gpio {
+                port,
+                pin,
+                active_level,
+            } => {
+                let single = WireKind::Gpio {
+                    port: *port,
+                    pin: *pin,
+                    active_level: *active_level,
+                };
+                result.push(wire_term(&single, calibration, nodes, analog_levels)?);
+            }
         }
-        let single = WireKind::Adc {
-            channel: *channel,
-            intervals: vec![interval.clone()],
-            expected_result: Some(1),
-        };
-        result.push(wire_term(&single, calibration, nodes, analog_levels)?);
     }
     let targets: BTreeSet<_> = result.iter().map(|(target, _)| target).collect();
     if targets.len() != result.len() {
-        return Err("ADC conjunction repeats a channel".into());
+        return Err("ADC conjunction repeats a target".into());
     }
     Ok((result, *expected_result == 0))
 }

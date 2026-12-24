@@ -17,6 +17,7 @@ test('development routes serve the configured release, observe edits, and refuse
   const server = createServer((request, response) =>
     middleware(request, response, () => {
       response.statusCode = 404;
+      response.setHeader('X-Next', 'yes');
       response.end();
     }),
   );
@@ -53,6 +54,14 @@ test('development routes serve the configured release, observe edits, and refuse
     const address = server.address();
     if (!address || typeof address === 'string') throw Error('Missing test server address');
     const base = `http://127.0.0.1:${address.port}`;
+    for (const path of [
+      '/releases/latest',
+      '/releases/latest/',
+      '/releases/0.2.5/',
+      '/releases/0.2.5',
+    ]) {
+      expect((await fetch(base + path + '?body=x70&body=xe2s')).headers.get('X-Next')).toBe('yes');
+    }
     const current = await fetch(`${base}/releases/current`);
     expect(current.headers.get('cache-control')).toBe('no-store');
     expect(await current.json()).toEqual({
@@ -144,6 +153,30 @@ test('development routes serve the configured release, observe edits, and refuse
     await writeFile(join(directory, 'EEEEEEEE.EEE'), 'unreferenced');
     expect(await (await fetch(`${base}/releases/v2/${manifest}`)).json()).toEqual(ota);
     expect(await (await fetch(`${base}/releases/v2/DDDDDDDD.DDD`)).text()).toBe('data');
+    const bodiesResponse = await fetch(`${base}/releases/bodies`);
+    expect(bodiesResponse.headers.get('cache-control')).toBe('no-store');
+    expect(await bodiesResponse.json()).toEqual({
+      bodies: {
+        'TEST-100': {
+          tag: 'v2',
+          name: 'v2',
+          published_at: index.built_utc,
+          prerelease: false,
+        },
+      },
+      assets: {
+        'patches.json': 'v2',
+        'test.fmpatch': 'v2',
+        'notes.md': 'v2',
+        'FFBOOT.BIN': 'v2',
+        [manifest]: 'v2',
+        'DDDDDDDD.DDD': 'v2',
+      },
+    });
+    expect(await (await fetch(`${base}/ota/TEST-100/latest.json`)).json()).toEqual(ota);
+    expect(await (await fetch(`${base}/ota/store/DDDDDDDD.DDD`)).text()).toBe('data');
+    expect((await fetch(`${base}/ota/TEST-200/latest.json`)).status).toBe(404);
+    expect((await fetch(`${base}/ota/store/EEEEEEEE.EEE`)).status).toBe(404);
     const manifestHead = await fetch(`${base}/releases/v2/${manifest}`, { method: 'HEAD' });
     expect(manifestHead.headers.get('content-type')).toBe('application/json');
     expect(await manifestHead.text()).toBe('');
@@ -153,6 +186,7 @@ test('development routes serve the configured release, observe edits, and refuse
     ota.fs['/firmware.patch'].sha256 = 'e'.repeat(64);
     await writeFile(join(directory, manifest), JSON.stringify(ota));
     expect((await fetch(`${base}/releases/v2/DDDDDDDD.DDD`)).status).toBe(404);
+    expect((await fetch(`${base}/ota/store/DDDDDDDD.DDD`)).status).toBe(404);
     expect(await (await fetch(`${base}/releases/v2/EEEEEEEE.EEE`)).text()).toBe('unreferenced');
     await writeFile(join(directory, manifest), JSON.stringify({ ...ota, firmware: 'OTHER-100' }));
     expect((await fetch(`${base}/releases/v2/EEEEEEEE.EEE`)).status).toBe(500);

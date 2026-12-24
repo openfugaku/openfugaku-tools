@@ -208,16 +208,29 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
     assert_eq!(stock.transfer_clock_divider, Some(4));
     assert!(stock.ram_edits.iter().all(|e| !e.what.is_empty()));
     assert!(stock.cleared.iter().all(|c| !c.what.is_empty()));
-    // No other bundled recipe names one, except the X-H2 5.30's and 5.33's (their SD card starts
-    // also run the stock setup, card-handoff.toml), the GFX100RF 1.14's (the same startup on a
-    // reset stage that decodes section 6 in a shared routine), the X-S20 3.30's, and the
-    // GFX100 II 2.50's (which booted a real body with this stock-selector startup), and the
-    // X100VI 1.31's (beside its card-resident setup).
+    // X-T5 4.32's reset stage and stock setup are the 4.31 bytes, so its startup is the same.
+    let later = Recipe::bundled("xt5-432").unwrap().unwrap();
+    let later = later.xp5.as_ref().unwrap().stock_selector.as_ref().unwrap();
+    let later_edits: Vec<_> = later
+        .ram_edits
+        .iter()
+        .map(|e| (e.address, e.old, e.new))
+        .collect();
+    assert_eq!(later_edits, edits);
+    let later_cleared: Vec<_> = later.cleared.iter().map(|c| (c.address, c.size)).collect();
+    assert_eq!(later_cleared, cleared);
+    assert_eq!(later.transfer_clock_divider, stock.transfer_clock_divider);
+    // No other bundled recipe names one, except the X-T5 4.32's above, the X-H2 5.30's and 5.33's
+    // (their SD card starts also run the stock setup, card-handoff.toml), the GFX100RF 1.14's (the
+    // same startup on a reset stage that decodes section 6 in a shared routine), the X-S20 3.30's,
+    // and the GFX100 II 2.50's (which booted a real body with this stock-selector startup), and
+    // the X100VI 1.31's (beside its card-resident setup).
     let catalog = fujimod_catalog::ReferenceCatalog::bundled().unwrap();
     for id in catalog.firmware_ids().filter(|id| {
         !matches!(
             *id,
             "xt5-431"
+                | "xt5-432"
                 | "xh2-530"
                 | "xh2-533"
                 | "gfx100rf-114"
@@ -268,7 +281,8 @@ fn gfx100ii_250_startup_is_the_stock_selector_startup() {
 
 /// The X100VI 1.31 names a stock-selector startup beside its card-resident setup. Its reset stage
 /// decodes section 6 in a shared routine (as on the GFX100RF 1.14) and the running firmware
-/// decodes section 7 itself, so both decodes go to scratch DRAM and the card's copies stay.
+/// decodes section 7 and section 8 (overlays) itself, so all three decodes go to scratch DRAM
+/// and the card's copies stay.
 #[test]
 fn x100vi_131_names_a_stock_selector_startup_beside_its_card_resident_setup() {
     let recipe = Recipe::bundled("x100vi-131").unwrap().unwrap();
@@ -292,19 +306,18 @@ fn x100vi_131_names_a_stock_selector_startup_beside_its_card_resident_setup() {
         edits,
         [
             (0x2dbc, 0xf940_0660, 0xd2a4_0000),
-            (0x156_a834, 0xf940_0660, 0xd2a4_0000)
+            (0x156_a834, 0xf940_0660, 0xd2a4_0000),
+            (0x156_aaac, 0xf940_06e0, 0xd2a4_0000)
         ]
     );
     assert!(0x2dbc < setup.reset_copy_size && setup.selector == 0x12130);
     let (section7, _) = region("section7");
     let (section6, section6_size) = region("section6");
     assert!(section6 <= 0x156_a834 && 0x156_a834 < section6 + section6_size);
+    assert!(section6 <= 0x156_aaac && 0x156_aaac < section6 + section6_size);
     assert!(section7 > 0x156_a834);
     let cleared: Vec<_> = stock.cleared.iter().map(|c| (c.address, c.size)).collect();
-    assert_eq!(
-        cleared,
-        [region("controller payload cache"), region("overlays")]
-    );
+    assert_eq!(cleared, [region("controller payload cache")]);
     // The loader's own divider 1: the card read on an X100VI 1.32 body at it.
     assert_eq!(stock.transfer_clock_divider, None);
     assert!(stock.ram_edits.iter().all(|e| !e.what.is_empty()));

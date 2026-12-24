@@ -99,7 +99,7 @@
 //! (bits 5..4) format 3, two picture lines per pitch row. 0x1dad1e0 accepts
 //! only formats 0 and 3, and doubles the line length for 3 (<< 2 instead
 //! of << 1). A format 3 side is read or written as
-//! Y0L2 rows ([`fujimod_emulator_xpp::development::Y0L2`]): RECC's 4K output
+//! Y0L2 rows ([`fujimod_emulator_imaging::frame::Y0L2`]): RECC's 4K output
 //! (see below) and the Mali-V61 encoder's 10-bit frame, format 0x121, one
 //! plane (driver 0x109a248). 2636 source lines then fill 1318 rows at
 //! pitch 0x9000 and 2160 output lines exactly the 1080 rows of the encoder
@@ -801,6 +801,10 @@ struct State {
     /// `start..end` is the RAW sample at `address + shift`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     corrected: Option<[u64; 3]>,
+    /// The sensor picture `corrected` was made from
+    /// ([`Sensor::still_written_at`]). A new picture in that buffer ends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    corrected_picture: Option<(u64, u64)>,
 }
 
 /// Y, Cb and Cr of pixel `x` of a format 1 line: 10-bit 4:2:2, six pixels
@@ -1215,10 +1219,25 @@ impl Engine {
             .map(|(&o, &v)| (o - page, v))
             .collect()
     }
+    /// The sensor picture that holds the RAW samples `region` was made from.
+    fn corrected_from(&self, region: Option<[u64; 3]>) -> Option<(u64, u64)> {
+        let [start, _, shift] = region?;
+        self.sensor
+            .as_ref()?
+            .still_written_at(start.wrapping_add(shift))
+    }
+    /// The corrected RAW region, unless the sensor has since written another
+    /// picture over its source: the X-T4 2.12 runs no copy pass after a still
+    /// with a RAW file and takes the next one into the same buffer.
+    fn corrected(&self) -> Option<[u64; 3]> {
+        let region = self.state.corrected;
+        let picture = self.state.corrected_picture;
+        region.filter(|_| picture.is_none() || picture == self.corrected_from(region))
+    }
     /// Where the RAW sample read at `address` came from: in the RAW an
     /// output select 1 pass wrote in place, its source; elsewhere, itself.
     fn origin(&self, address: u64) -> u64 {
-        match self.state.corrected {
+        match self.corrected() {
             Some([start, end, shift]) if (start..end).contains(&address) => {
                 address.wrapping_add(shift)
             }
@@ -1349,7 +1368,7 @@ impl Engine {
             return Err(format!("{name} pass starts at a column"));
         }
         // The RAW region a select 1 pass rewrites, and what the copy clears.
-        let mut corrected = self.state.corrected;
+        let mut corrected = self.corrected();
         let (first, rows) = match self.word(0x008) {
             mode @ (0x0062_0000 | 0x0062_1000) => {
                 let (pitch, band) = (word(0x14), word(0x18));
@@ -1493,6 +1512,7 @@ impl Engine {
             }
             cx.ram_write(output + y as u64 * pitch, row)?;
         }
+        self.state.corrected_picture = self.corrected_from(corrected);
         self.state.corrected = corrected;
         Ok(())
     }
@@ -2666,6 +2686,63 @@ mod tests {
         );
     }
 
+    /// A select 1 output stands for its source only until the sensor writes the
+    /// next picture into the same buffer, also when no copy pass ran between.
+    #[test]
+    fn a_new_sensor_picture_ends_the_select_1_output() {
+        use fujimod_emulator_sensor_input::sensor::{Gates, Sensor, StillRaw};
+        let picture = StillRaw {
+            address: 0x40,
+            pitch: 64,
+            width: 32,
+            lines: 16,
+            phase: (5, 1),
+            ..Default::default()
+        };
+        // Written one line up, so the output starts outside the picture.
+        let select = [
+            (0x08, 0x0062_0001),
+            (0x0c, 0x40),
+            (0x14, 64),
+            (0x18, 8 << 16 | 12),
+            (0x1c, 0),
+            (0x54, 0),
+            (0x70, 0),
+            (0x80, 64),
+        ];
+        let mut words = band(0);
+        words[1] = (0x0c, 0x80 + 4);
+        let fresh = || {
+            let mut h = RecordingHost {
+                ram: vec![0; 0x2000],
+                ..Default::default()
+            };
+            h.ram[0x40..0x40 + 16 * 64].copy_from_slice(&raw_samples());
+            h
+        };
+        let sensor = Sensor::new(None, Gates::default());
+        let engine = || {
+            Engine::new(Kind::Recc, RECC, RECC_IRQ, 20)
+                .unwrap()
+                .developing_from_sensor(sensor.clone())
+                .unwrap()
+        };
+        sensor.record_derived_raw(picture);
+        let mut first = fresh();
+        assert_eq!(recc_pass(&mut engine(), &mut first, &words), None);
+
+        let mut e = engine();
+        assert_eq!(recc_pass(&mut e, &mut fresh(), &select), None);
+        let mut corrected = fresh();
+        assert_eq!(recc_pass(&mut e, &mut corrected, &words), None);
+        assert_ne!(corrected.ram[0x1000..], first.ram[0x1000..]);
+
+        sensor.record_derived_raw(picture);
+        let mut second = fresh();
+        assert_eq!(recc_pass(&mut e, &mut second, &words), None);
+        assert_eq!(second.ram[0x1000..], first.ram[0x1000..]);
+    }
+
     /// RAW conversion (mode 0x621000): bands of a RAW read back from a file,
     /// outside the declared RAW, developed from the declared file site, the
     /// band's first line adding to it.
@@ -2775,7 +2852,7 @@ mod tests {
             for block in 0..4 {
                 let luma = |x: usize, y: usize| (10 * y + x + 1) as u16;
                 let (x, y) = (block * 2, row * 2);
-                let word = fujimod_emulator_xpp::development::y0l2_block(
+                let word = fujimod_emulator_imaging::frame::y0l2_block(
                     [
                         luma(x, y),
                         luma(x + 1, y),

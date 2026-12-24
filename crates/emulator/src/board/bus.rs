@@ -1,7 +1,7 @@
 //! Common device dispatch, discovery ledger and causal wakeups.
 use fujimod_emulator_devices::bus::{FastReadValue, FastReadWord, HostRequest};
 use fujimod_emulator_devices::graph::{ClockGate, Mapping, Node, validate_mappings};
-use fujimod_emulator_devices::{Cx, Device, Host};
+use fujimod_emulator_devices::{BusView, Cx, Device, Host};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -175,6 +175,7 @@ struct Window {
     access_cost: super::run_report::AccessCost,
     native_dependencies: Vec<usize>,
     clock_gates: Vec<ClockGate>,
+    bus_view: Option<BusView>,
 }
 impl Window {
     fn clock_gate(&self, address: u64) -> Option<&ClockGate> {
@@ -297,6 +298,9 @@ pub struct Bus {
     pages: BTreeMap<u64, Box<[Vec<usize>; 256]>>,
     dependents: Vec<Vec<usize>>,
     mode: Mode,
+    // CPU discovery is a construction policy. A later MMIO-only transition
+    // must never relax architectural register handling or allow callee stubs.
+    pub(super) cpu_discovery: bool,
     continue_refusals: bool,
     // One ledger for unsupported accesses and deliberately skipped refusals.
     unknown: BTreeMap<Site, Unknown>,
@@ -651,6 +655,10 @@ impl Bus {
         self.known.forget();
         Ok(&mut *self.windows.get_mut(id).ok_or("no such device")?.device)
     }
+    /// The device's own view of the bus for its DMA, if it has one.
+    pub(super) fn bus_view(&self, id: usize) -> Option<BusView> {
+        self.windows.get(id).and_then(|window| window.bus_view)
+    }
     pub fn device_mut<T: Device>(&mut self, id: usize) -> Result<&mut T, String> {
         self.pass = None;
         self.known.forget();
@@ -717,6 +725,13 @@ impl Bus {
         let mut domains = BTreeMap::new();
         for (domain, indices) in groups {
             let domain = domain.ok_or("graph node without a domain")?;
+            // A domain applies host inputs without its bus, so a view would be lost there.
+            if indices
+                .iter()
+                .any(|&index| nodes[index].as_ref().is_some_and(|n| n.bus_view.is_some()))
+            {
+                return Err("a device domain cannot hold a device with a bus view".into());
+            }
             let bus = Self::from_nodes(
                 mode,
                 &mut nodes,
@@ -774,6 +789,7 @@ impl Bus {
             deadline_inputs[index] = node.deadline_inputs;
             let device = bus.register_windows(node.mappings, node.device)?;
             bus.windows[device].clock_gates = node.clock_gates;
+            bus.windows[device].bus_view = node.bus_view;
             local[index] = Some(device);
             slots[index] = Some(DeviceSlot {
                 domain: domain.clone(),
@@ -808,6 +824,7 @@ impl Bus {
             pages: BTreeMap::new(),
             dependents: vec![],
             mode,
+            cpu_discovery: mode == Mode::Discovery,
             continue_refusals: false,
             pending_pcs: vec![],
             skipped_deadlines: BTreeMap::new(),
@@ -921,6 +938,13 @@ impl Bus {
         ranges.sort_unstable();
         ranges
     }
+    pub(super) fn enable_mmio_discovery(&mut self) -> Result<(), String> {
+        if self.mode != Mode::Strict {
+            return Err("MMIO discovery requires a strict starting point".into());
+        }
+        self.mode = Mode::Discovery;
+        self.continue_refusals(true)
+    }
     pub fn continue_refusals(&mut self, enabled: bool) -> Result<(), String> {
         if enabled && self.mode != Mode::Discovery {
             return Err("continuing modeled refusals requires discovery".into());
@@ -1021,6 +1045,7 @@ impl Bus {
                         mapping: *mapping,
                         id,
                         target: node.device.worker.clone(),
+                        bus_view: node.bus_view,
                     })
             })
             .collect()
@@ -1197,6 +1222,7 @@ impl Bus {
             access_cost: Default::default(),
             native_dependencies: vec![],
             clock_gates: vec![],
+            bus_view: None,
         });
         self.dependents.push(vec![]);
         self.dirty.push(false);
@@ -1661,10 +1687,11 @@ impl Bus {
                 },
             );
             self.touch(id);
+            let bus_view = self.windows[id].bus_view;
             let device = &mut self.windows[id].device;
             let mut phase = "advance";
             let outcome = (|| {
-                let mut cx = Cx::new(host, cpu, pc, id);
+                let mut cx = Cx::new(host, cpu, pc, id).with_bus_view(bus_view);
                 device.advance(&mut cx);
                 let mut supported = false;
                 if Self::outcome(&mut cx)? {
@@ -1690,7 +1717,7 @@ impl Bus {
                 drop(cx);
                 if !supported && self.mode == Mode::Discovery {
                     phase = "continuation";
-                    let mut cx = Cx::new(host, cpu, pc, id);
+                    let mut cx = Cx::new(host, cpu, pc, id).with_bus_view(bus_view);
                     continuation =
                         device.discovery_access(&mut cx, address, size, value.map(|v| v & mask));
                     if !cx.take_posted_writes().is_empty() {
@@ -1809,7 +1836,7 @@ impl Bus {
             },
         );
         let w = &mut self.windows[device];
-        let mut cx = Cx::new(host, usize::MAX, 0, device);
+        let mut cx = Cx::new(host, usize::MAX, 0, device).with_bus_view(w.bus_view);
         if let Some(token) = token {
             w.device.event(&mut cx, token);
         } else if due {
@@ -1906,7 +1933,8 @@ impl Bus {
         }
         let publication = self.publication_before(device);
         self.touch(device);
-        let mut cx = Cx::new(host, usize::MAX, 0, device);
+        let mut cx =
+            Cx::new(host, usize::MAX, 0, device).with_bus_view(self.windows[device].bus_view);
         let result = self.windows[device]
             .device
             .complete_host_request(&mut cx, id, result);
@@ -1947,7 +1975,7 @@ impl Bus {
         self.wake_dependents(host, device)
     }
     fn advance_dependency(&mut self, host: &mut dyn Host, id: usize) -> Result<bool, String> {
-        let mut cx = Cx::new(host, usize::MAX, 0, id);
+        let mut cx = Cx::new(host, usize::MAX, 0, id).with_bus_view(self.windows[id].bus_view);
         let started = fujimod_perf::device(
             self.perf_device_id(id),
             self.windows[id].device.name(),
@@ -2212,6 +2240,30 @@ impl Bus {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn restored_bus_can_enter_mmio_discovery_only_one_way() {
+        let strict = Bus::new(Mode::Strict).checkpoint(None).unwrap();
+        let mut bus = Bus::new(Mode::Strict);
+        bus.restore_checkpoint(&strict).unwrap();
+        assert!(bus.continue_refusals(true).is_err());
+        bus.enable_mmio_discovery().unwrap();
+        assert_eq!(bus.mode(), Mode::Discovery);
+        assert!(!bus.cpu_discovery);
+        assert!(Bus::new(Mode::Discovery).cpu_discovery);
+        assert!(bus.enable_mmio_discovery().is_err());
+        bus.access(&mut Services, 0, 0x44, 0x1000, 4, None).unwrap();
+        let report = bus.observation();
+        assert_eq!(report["continue_refusals"], true);
+        assert_eq!(report["frontier"][0]["address"], 0x1000);
+        bus.capture_frontier_pcs(&[0x44]);
+        let exploratory = bus.checkpoint(None).unwrap();
+        assert!(bus.restore_checkpoint(&strict).is_err());
+        assert!(
+            Bus::new(Mode::Strict)
+                .restore_checkpoint(&exploratory)
+                .is_err()
+        );
+    }
     #[test]
     fn checkpoints_cannot_reclassify_strict_and_discovery_execution() {
         for (mode, saved_mode) in [

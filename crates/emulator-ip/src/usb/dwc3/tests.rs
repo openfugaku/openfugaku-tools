@@ -322,6 +322,72 @@ fn in_transactions_preserve_owned_trbs_until_completion_and_honor_halt() {
     assert!(!d.state.endpoints[3].stalled);
 }
 
+/// Sends one bulk OUT packet and returns the model's reply or refusal.
+fn send(d: &mut Dwc3, b: &mut Board, ep: usize, data: &[u8]) -> Result<Reply, String> {
+    let ident = d
+        .transaction(b.now, ep, false, Some(data.to_vec()))
+        .unwrap();
+    b.now += 4;
+    let pc = b.pc;
+    let mut cx = Cx::new(b, 0, pc, 0);
+    d.event(&mut cx, 0);
+    cx.take_refusal().map_or(Ok(()), Err)?;
+    Ok(d.reply(ident).unwrap().clone())
+}
+fn chained(b: &mut Board, address: usize, buffer: u32, size: u32) {
+    trb(b, address, buffer, size, 1);
+    b.ram[address + 12..address + 16].copy_from_slice(&(1u32 << 4 | 4 | 1).to_le_bytes());
+}
+
+#[test]
+fn chained_out_trbs_continue_in_the_next_one_and_complete_once() {
+    let (mut d, mut b) = ready(0x9988);
+    endpoint(&mut d, &mut b, 2, 8);
+    chained(&mut b, 0x2000, 0x3000, 16);
+    trb(&mut b, 0x2010, 0x4000, 8, 1);
+    start(&mut d, &mut b, 2, 0x2000);
+    for (n, packet) in [b"abcdefgh", b"ijklmnop"].into_iter().enumerate() {
+        assert_eq!(send(&mut d, &mut b, 2, packet), Ok(Reply::Ack));
+        // The first TRB is given back when it is full, without an event.
+        assert_eq!(b.ram[0x200c] & 1, u8::from(n == 0));
+        assert!(!b.irq);
+    }
+    assert_eq!(&b.ram[0x2008..0x200c], &[0; 4]);
+    assert_eq!(send(&mut d, &mut b, 2, b"qrstuvwx"), Ok(Reply::Ack));
+    assert!(b.irq);
+    assert_eq!(b.ram[0x201c] & 1, 0);
+    assert_eq!(&b.ram[0x3000..0x3010], b"abcdefghijklmnop");
+    assert_eq!(&b.ram[0x4000..0x4008], b"qrstuvwx");
+    assert!(d.state.endpoints[2].trb.is_none());
+}
+
+#[test]
+fn chained_trbs_outside_the_modelled_case_are_refused() {
+    // A chained TRB that is not whole packets.
+    let (mut d, mut b) = ready(0x9988);
+    endpoint(&mut d, &mut b, 2, 8);
+    chained(&mut b, 0x2000, 0x3000, 12);
+    start(&mut d, &mut b, 2, 0x2000);
+    assert!(send(&mut d, &mut b, 2, b"abcdefgh").is_err());
+    // A short packet inside the chain.
+    let (mut d, mut b) = ready(0x9988);
+    endpoint(&mut d, &mut b, 2, 8);
+    chained(&mut b, 0x2000, 0x3000, 16);
+    start(&mut d, &mut b, 2, 0x2000);
+    assert!(send(&mut d, &mut b, 2, b"abc").is_err());
+    // Chained IN transfers stay unsupported.
+    let (mut d, mut b) = ready(0x9988);
+    endpoint(&mut d, &mut b, 3, 8);
+    chained(&mut b, 0x2000, 0x3000, 16);
+    start(&mut d, &mut b, 3, 0x2000);
+    d.transaction(b.now, 3, false, None).unwrap();
+    b.now += 4;
+    let pc = b.pc;
+    let mut cx = Cx::new(&mut b, 0, pc, 0);
+    d.event(&mut cx, 0);
+    assert!(cx.take_refusal().is_some());
+}
+
 #[test]
 fn event_ring_wraps_and_irq_remains_high_until_all_bytes_are_acknowledged() {
     let (mut d, mut b) = ready(0x1350);

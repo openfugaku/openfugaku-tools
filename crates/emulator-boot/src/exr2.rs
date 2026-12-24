@@ -142,10 +142,7 @@ pub(super) fn assemble(
             }
         }
     }
-    // A run that declares a virtual card replaces any clock-only node with the
-    // card host. The host owns the SDHCI clock and reset windows.
     if let Some(card) = virtual_card {
-        nodes.retain(|node| node.get("name").and_then(Value::as_str) != Some("sd_clocks"));
         let high_speed = preset.and_then(|preset| preset.factory_options.sd_card_profile.clone())
             == Some(
                 fujimod_catalog_run_inputs::RunSdCardProfile::DeclaredBlankSdhcHighSpeedUnmeasured,
@@ -195,6 +192,11 @@ pub(super) fn assemble(
             return Err("RAW readback requires positive virtual transfer ticks".into());
         }
         node_named(&mut nodes, "image-input", &selection.body.id)?["model"]["options"]["readback_ticks"] =
+            json!(ticks);
+    }
+    if let Some(ticks) = preset.and_then(|preset| preset.factory_options.display_frame_ticks) {
+        // The run's display period replaces the body's declared one, as on the X70.
+        node_named(&mut nodes, "display-timing", &selection.body.id)?["model"]["options"]["frame_ticks"] =
             json!(ticks);
     }
     if let Some(profile) =
@@ -265,6 +267,39 @@ fn connect_sensor(
     let color = imaging
         .and_then(|imaging| imaging.capture_color.as_ref())
         .ok_or_else(|| format!("body {body} declares no capture color"))?;
+    // Bodies whose image input sends packed three-byte register records keep
+    // the store-only register sensor: its readouts carry the scene's declared
+    // linear response, and live view keeps its own external frame source.
+    let packed_words = node_named(nodes, "image-input", body)?["model"]["options"]["command"]
+        == json!("packed_words");
+    if packed_words {
+        let model = &mut node_named(nodes, "image-input", body)?["model"];
+        model["options"]["sensor_period_ticks"] = json!(capture.period_ticks);
+        model["options"]["raw_dma_ticks"] = json!(capture.dma_ticks);
+        if *clock == RunSensorFrameClock::Sensor {
+            model["options"]["clock"]["source"] = json!({"kind": "sensor"});
+        }
+        model["sensor"] = json!({
+            "frames": SENSOR_FRAMES,
+            "options": {
+                "width": capture.width,
+                "height": capture.height,
+                "image_area": color.sensor_image_area,
+                "cfa": color.sensor_cfa,
+                "black": color.black,
+                "full_scale": color.full_scale,
+                "reference_white": color.reference_white,
+            },
+            "controls": {"kind": "register-records"},
+        });
+        return color
+            .initial_rgb
+            .iter()
+            .map(|value| {
+                u8::try_from(*value).map_err(|_| format!("body {body} initial RGB exceeds a byte"))
+            })
+            .collect();
+    }
     let radiometry = color
         .radiometry
         .as_ref()
@@ -441,6 +476,21 @@ fn declare_audio_input(
     profile: &RunAudioInputProfile,
     body: &str,
 ) -> Result<(), String> {
+    // A body whose catalog already declares the duplex channel (the X100T,
+    // with its silent 48 kHz receiver in native_device_inputs) has the input
+    // the run asks for; only a transmit-only body is converted.
+    let kind = |node: &Value, kind: &str| node["model"]["kind"] == kind;
+    if !nodes
+        .iter()
+        .any(|node| kind(node, "serial-audio-transmitter"))
+        && nodes
+            .iter()
+            .filter(|node| kind(node, "serial-audio-duplex"))
+            .count()
+            == 1
+    {
+        return Ok(());
+    }
     let model = &mut node_named(nodes, "serial-audio-transmitter", body)?["model"];
     let transmit = model["options"].clone();
     let sinks: Vec<bool> = model["sinks"]
@@ -497,7 +547,9 @@ fn calibration(
     })
 }
 
-/// The SDHC card host with its virtual card, wired through the body's slot.
+/// The host of the body's card slot with the run's virtual card: the card
+/// bridge on the SATA link when the body declares one, otherwise the SDHC
+/// card host.
 fn card_node(
     selection: &ResolvedSelection,
     card: &RunVirtualCard,
@@ -513,6 +565,72 @@ fn card_node(
     let (protect, protected_high) = card_contact(selection, &slot.write_protect_connection_id)?;
     let present = true;
     let protected = false;
+    let medium = json!({
+        "kind": "formatted",
+        "options": {
+            "sectors": card.sectors,
+            "max_dirty_sectors": 1 << 20,
+            "label": card.label,
+            "partition_start": card.partition_start,
+            "sectors_per_cluster": card.sectors_per_cluster,
+        },
+        "files": "virtual_card_files",
+    });
+    let pins = json!({
+        "gpio": "serial_gpio",
+        "detect": {"port": detect.0, "pin": detect.1},
+        "present_high": present_high,
+        "protect": {"port": protect.0, "pin": protect.1},
+        "protected_high": protected_high,
+    });
+    // A body whose slot sits behind a card bridge on its SATA link serves
+    // the card there. Its SD host stays on the board with an empty slot: the
+    // boot ROM drives the SD host at every power-on, and no card answers it.
+    if let Some(bridge) = nodes.iter_mut().find(|node| {
+        node["model"]["kind"] == "sata-host" && node["model"]["options"]["card_bridge"].is_object()
+    }) {
+        let model = &mut bridge["model"];
+        model["card"] = medium;
+        model["pins"] = pins;
+        model["present"] = json!(present);
+        model["protected"] = json!(protected);
+        let dependencies = bridge["dependencies"]
+            .as_array_mut()
+            .ok_or("the SATA host node declares no dependency list")?;
+        if !dependencies.iter().any(|name| name == "serial_gpio") {
+            dependencies.push(json!("serial_gpio"));
+        }
+        set_contact_level(nodes, detect, present, present_high)?;
+        set_contact_level(nodes, protect, protected, protected_high)?;
+        let empty = json!({
+            "kind": "blank",
+            "options": {"sectors": EMPTY_SD_SLOT_SECTORS, "max_dirty_sectors": 1},
+        });
+        let host = sd_host_node(selection, high_speed, empty, Value::Null, false)?;
+        nodes.retain(|node| node.get("name").and_then(Value::as_str) != Some("sd_clocks"));
+        nodes.push(host);
+        return Ok(());
+    }
+    let host = sd_host_node(selection, high_speed, medium, pins, present)?;
+    set_contact_level(nodes, detect, present, present_high)?;
+    set_contact_level(nodes, protect, protected, protected_high)?;
+    nodes.retain(|node| node.get("name").and_then(Value::as_str) != Some("sd_clocks"));
+    nodes.push(host);
+    Ok(())
+}
+
+/// Sectors of the medium an empty SD host slot holds (2 GiB), never presented.
+const EMPTY_SD_SLOT_SECTORS: u32 = 0x40_0000;
+
+/// The SDHC card host node holding `card` in its slot. It replaces any
+/// clock-only node: it owns the SDHCI clock and reset windows.
+fn sd_host_node(
+    selection: &ResolvedSelection,
+    high_speed: bool,
+    card: Value,
+    pins: Value,
+    present: bool,
+) -> Result<Value, String> {
     let windows = ["sdhci-card-0", "sdhci-card-2", "sdhci-card-1"]
         .iter()
         .map(|id| {
@@ -536,7 +654,7 @@ fn card_node(
         .iter()
         .position(|processor| &processor.id == core)
         .ok_or_else(|| format!("SoC {} has no processor core {core}", selection.soc.id))?;
-    let node = json!({
+    Ok(json!({
         "name": "sd",
         "boot_entries": ["rom", "loader"],
         "windows": windows,
@@ -552,33 +670,13 @@ fn card_node(
                 "ram_bytes": selection.body.dram_bytes,
                 "high_speed": high_speed,
             },
-            "card": {
-                "kind": "formatted",
-                "options": {
-                    "sectors": card.sectors,
-                    "max_dirty_sectors": 1 << 20,
-                    "label": card.label,
-                    "partition_start": card.partition_start,
-                    "sectors_per_cluster": card.sectors_per_cluster,
-                },
-                "files": "virtual_card_files",
-            },
-            "pins": {
-                "gpio": "serial_gpio",
-                "detect": {"port": detect.0, "pin": detect.1},
-                "present_high": present_high,
-                "protect": {"port": protect.0, "pin": protect.1},
-                "protected_high": protected_high,
-            },
+            "card": card,
+            "pins": pins,
             "present": present,
-            "protected": protected,
+            "protected": false,
             "irq": {"Core": {"core": core, "line": interrupt.line}},
         },
-    });
-    set_contact_level(nodes, detect, present, present_high)?;
-    set_contact_level(nodes, protect, protected, protected_high)?;
-    nodes.push(node);
-    Ok(())
+    }))
 }
 
 /// Set one body contact's reset pad level in the constructed GPIO model.

@@ -3,8 +3,12 @@
 //! Native register and deadline laws for the
 //! kernel tick timer (+0x00..0x08), two polled/application channels
 //! (+0x10, +0x20) and the application timer (+0x30). Units are board
-//! virtual ticks; modes and prescalers are software-derived, not hardware
-//! validated. `tick` only advances elapsed-time bookkeeping unless a timer
+//! virtual ticks. X70 REC samples show channel zero counting up with
+//! control 0x23 and reload 30000. A zero write to channel zero's count
+//! takes effect only while the channel is stopped: an X-T1 ignored it at
+//! control 0x23. That it is also ignored at control 0x63 is inferred, as
+//! are the other modes.
+//! `tick` only advances elapsed-time bookkeeping unless a timer
 //! expires, which one later tick reproduces exactly.
 
 use fujimod_emulator_devices::record::{Action, Record, Result, Value};
@@ -47,6 +51,8 @@ pub struct SystemTimer {
     pub targets: Vec<u8>,
     pub reload: u64,
     pub control: u64,
+    // Distinguish elapsed counts from earlier remaining-count snapshots.
+    #[serde(rename = "elapsed_count")]
     pub count: u64,
     pub last_tick: u64,
     pub expirations: u64,
@@ -91,16 +97,7 @@ impl TimerReadSnapshot {
                         ((self.state.count as u128 + counts as u128)
                             % (self.state.reload as u128 + 1)) as u64
                     } else if self.state.control == 0x23 {
-                        let remaining = if self.state.count != 0 {
-                            self.state.count
-                        } else {
-                            self.state.reload
-                        };
-                        if counts < remaining {
-                            remaining - counts
-                        } else {
-                            self.state.reload - ((counts - remaining) % self.state.reload)
-                        }
+                        self.state.count + counts
                     } else {
                         return None;
                     }
@@ -247,17 +244,12 @@ impl SystemTimer {
                 ((self.count as u128 + elapsed as u128) % (self.reload as u128 + 1)) as u64;
             return Ok(());
         }
-        let remaining = if self.count != 0 {
-            self.count
-        } else {
-            self.reload
-        };
-        if elapsed < remaining {
-            self.count = remaining - elapsed;
+        let total = self.count as u128 + elapsed as u128;
+        let expirations = (total / self.reload as u128) as u64;
+        self.count = (total % self.reload as u128) as u64;
+        if expirations == 0 {
             return Ok(());
         }
-        let expirations = 1 + (elapsed - remaining) / self.reload;
-        self.count = self.reload - ((elapsed - remaining) % self.reload);
         self.expirations = self.expirations.saturating_add(expirations);
         for &cpu in &self.targets {
             effects.irq(cpu, 0x20)?;
@@ -292,11 +284,10 @@ impl SystemTimer {
             Ok(())
         };
         if self.control == 0x23 && self.reload != 0 {
-            let remaining = if self.count != 0 {
-                self.count
-            } else {
-                self.reload
-            };
+            if self.count >= self.reload {
+                return Err("periodic timer count outside reload period".into());
+            }
+            let remaining = self.reload - self.count;
             offer(
                 self.last_tick as i128 + remaining as i128 * divider(self.control) as i128
                     - self.phase as i128,
@@ -457,15 +448,16 @@ impl SystemTimer {
                 if value != 0 {
                     return Err(format!("Unmodeled timer counter write {value:#x}").into());
                 }
-                self.count = 0;
-                self.count_written = true;
-                self.phase = 0;
+                // A running channel keeps counting through the write.
+                if self.control == 0 {
+                    self.count = 0;
+                    self.count_written = true;
+                    self.phase = 0;
+                }
             } else if offset == 4 {
                 self.reload = v;
-                if (self.control == 0 && !self.count_written)
-                    || (self.control == 0x23 && self.count == 0)
-                {
-                    self.count = v;
+                if self.control == 0 && !self.count_written {
+                    self.count = 0;
                 }
             } else if offset == 8 {
                 if !matches!(value, 0 | 0x23 | 0x63) {
@@ -902,7 +894,7 @@ mod tests {
     }
 
     #[test]
-    fn clocked_reads_match_up_down_and_divided_counters_before_real_deadlines() {
+    fn clocked_reads_match_divided_counters_before_real_deadlines() {
         let check = |timer: Timers, offset: u64, end: u64| {
             let read = fast_counter(&timer, offset);
             for now in (100..end).step_by(7) {
@@ -985,6 +977,80 @@ mod tests {
         assert_eq!(read(1018), None);
     }
     #[test]
+    fn x70_rec_periodic_counter_increases_and_wraps_at_the_interrupt() {
+        // X70 1.10 REC, 2026-12-16 paired scroll run. Timer samples
+        // increased within each tick at control 0x23, reload 30000.
+        let (mut timer, mut host) = (timers(0), Clock::default());
+        put(&mut timer, &mut host, 4, 30_000);
+        put(&mut timer, &mut host, 8, 0x23);
+        let read = fast_counter(&timer, 0);
+        for (tick, count) in [(0, 0), (4, 1), (12_632, 3158), (119_999, 29_999)] {
+            host.now = tick;
+            assert_eq!(read(tick), Some(count));
+            assert_eq!(get(&mut timer, &mut host, 0), count as u64);
+            assert_eq!(timer.next_deadline(tick), Some(120_000));
+        }
+        assert!(host.irqs.is_empty());
+        assert_eq!(read(120_000), None);
+        host.now = 120_000;
+        assert_eq!(get(&mut timer, &mut host, 0), 0);
+        assert_eq!(host.irqs, [(0, 32), (1, 32)]);
+        host.now = 360_008;
+        assert_eq!(get(&mut timer, &mut host, 0), 2);
+        assert_eq!(timer.state.expirations, 3);
+        assert_eq!(timer.next_deadline(host.now), Some(480_000));
+    }
+
+    #[test]
+    fn x_t1_ignores_a_zero_write_to_the_running_count() {
+        // X-T1 5.52, 2026-12-19, interrupts masked. Ten times, at control 0x23
+        // and reload 30000, the count read 1 to 3 higher right after a zero
+        // write. After control 0 and a reload write it read 0. A loop that
+        // took 4500 counts then took 281 at control 0x63, from 0.
+        let (mut timer, mut host) = (timers(0), Clock::default());
+        put(&mut timer, &mut host, 4, 30_000);
+        put(&mut timer, &mut host, 8, 0x23);
+        let read = fast_counter(&timer, 0);
+        host.now = 4 * 26_950 + 3;
+        assert_eq!(get(&mut timer, &mut host, 0), 26_950);
+        put(&mut timer, &mut host, 0, 0);
+        assert_eq!(get(&mut timer, &mut host, 0), 26_950);
+        assert_eq!(read(host.now + 1), Some(26_951));
+        assert_eq!(timer.next_deadline(host.now), Some(120_000));
+
+        put(&mut timer, &mut host, 8, 0);
+        put(&mut timer, &mut host, 4, 30_000);
+        assert_eq!(get(&mut timer, &mut host, 0), 0);
+        put(&mut timer, &mut host, 0, 0);
+        put(&mut timer, &mut host, 4, u32::MAX);
+        put(&mut timer, &mut host, 8, 0x63);
+        assert_eq!(get(&mut timer, &mut host, 0), 0);
+        host.now += 4 * 4_500;
+        assert_eq!(get(&mut timer, &mut host, 0), 281);
+        // Inferred: the same holds in the boot mode.
+        put(&mut timer, &mut host, 0, 0);
+        assert_eq!(get(&mut timer, &mut host, 0), 281);
+
+        put(&mut timer, &mut host, 8, 0);
+        put(&mut timer, &mut host, 4, 30_000);
+        put(&mut timer, &mut host, 8, 0x23);
+        assert_eq!(get(&mut timer, &mut host, 0), 0);
+        assert_eq!(timer.next_deadline(host.now), Some(host.now + 120_000));
+        assert!(host.irqs.is_empty());
+    }
+
+    #[test]
+    fn boot_mode_still_needs_a_zero_write_while_stopped() {
+        let (mut timer, mut host) = (timers(0), Clock::default());
+        put(&mut timer, &mut host, 4, 30_000);
+        put(&mut timer, &mut host, 8, 0x23);
+        put(&mut timer, &mut host, 0, 0);
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        timer.write(&mut cx, BASE + 8, 4, 0x63);
+        assert!(cx.refusal().unwrap().contains("counter-zero write"));
+    }
+
+    #[test]
     fn periodic_deadline_preserves_fractional_phase_and_early_ticks_are_pure() {
         let (mut timer, mut host) = (timers(0), Clock::default());
         put(&mut timer, &mut host, 4, 3);
@@ -994,7 +1060,7 @@ mod tests {
         host.now = 5;
         timer.advance(&mut Cx::new(&mut host, 0, 0, 0));
         assert_eq!(timer.save(), before);
-        assert_eq!(get(&mut timer, &mut host, 0), 2);
+        assert_eq!(get(&mut timer, &mut host, 0), 1);
         assert_eq!(timer.next_deadline(5), Some(12));
         host.now = 12;
         timer.advance(&mut Cx::new(&mut host, 0, 0, 0));

@@ -35,6 +35,11 @@ pub enum Signal {
         node: String,
         value: u16,
     },
+    /// The zoom step of the lens mounted on `node`, 0 at the short end.
+    LensZoomRing {
+        node: String,
+        step: u8,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -189,6 +194,9 @@ impl SwitchPanel {
                         Signal::LensApertureRing { node, .. } => {
                             vec![format!("lens_aperture_ring:{node}")]
                         }
+                        Signal::LensZoomRing { node, .. } => {
+                            vec![format!("lens_zoom_ring:{node}")]
+                        }
                     };
                     for key in keys {
                         if !pins.insert(key) {
@@ -229,6 +237,30 @@ impl SwitchPanel {
             .map(|c| (c.id.clone(), c.initial.clone()))
             .collect();
         let panel = Self { spec, positions };
+        panel.signals()?;
+        Ok(panel)
+    }
+    /// Start with the current positions of any controls present on this panel.
+    /// Check the combination as a whole, keeping the declared defaults intact.
+    pub fn with_positions(
+        spec: Spec,
+        positions: &BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        let mut panel = Self::new(spec)?;
+        if positions.is_empty() {
+            return Ok(panel);
+        }
+        for control in &panel.spec.controls {
+            if let Some(position) = positions.get(&control.id) {
+                if !control.positions.contains(position) {
+                    return Err(format!(
+                        "initial position {position} is not declared for {}",
+                        control.id
+                    ));
+                }
+                panel.positions.insert(control.id.clone(), position.clone());
+            }
+        }
         panel.signals()?;
         Ok(panel)
     }

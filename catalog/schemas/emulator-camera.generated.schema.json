@@ -373,6 +373,10 @@
       },
       "type": "array"
     },
+    "data_cache_timing": {
+      "description": "Charge each processor's data-cache fills and write-backs to its\nvirtual time, at the cycles the body's catalog record declares.\nOmitted, false. Every load and store to RAM then takes a slow path;\na timed camera runs the Unicorn CPU backend, boots without the boot\ncache, and is EXR II only.",
+      "type": "boolean"
+    },
     "date": {
       "description": "The camera clock at power-on, `YYYY-MM-DDTHH:MM:SS` local time.",
       "type": [
@@ -481,6 +485,14 @@
         "type": "string"
       },
       "type": "array"
+    },
+    "phone": {
+      "additionalProperties": true,
+      "description": "A virtual phone that joins the network an MT5931 camera serves, using\nthe options validated by the Wi-Fi model.",
+      "type": [
+        "object",
+        "null"
+      ]
     },
     "picture": {
       "description": "The picture the camera sees: `bars` for colour bars, `video:…` or\n`fifo:…` for a live source, `none` for the flat stand-in, and otherwise\nthe host path of an uncompressed 24- or 32-bit BMP, relative to the\ndescription. Omitted, the flat stand-in. An unreadable BMP refuses the\nopen. It can be changed while the camera runs.",

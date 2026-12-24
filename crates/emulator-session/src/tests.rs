@@ -2,6 +2,7 @@ use super::*;
 use fujimod_catalog_configuration::RunEngine;
 mod portable;
 mod ram_option;
+mod switch_wake;
 use fujimod_emulator::board::{
     bus::{Bus, Mode},
     factory,
@@ -40,6 +41,17 @@ fn card_session_with_power_alias_and_fill(
     >,
     alias: bool,
     fill: Option<u8>,
+) -> Session {
+    card_session_with_media(epoch, power, alias, fill, None)
+}
+fn card_session_with_media(
+    epoch: Option<(u64, Vec<u64>)>,
+    power: Option<
+        std::sync::Arc<std::sync::Mutex<fujimod_emulator_devices::exr2::wake_alarm::WakeAlarm>>,
+    >,
+    alias: bool,
+    fill: Option<u8>,
+    nand: Option<fujimod_emulator_devices::parts::nand::Nand>,
 ) -> Session {
     let contacts = fujimod_emulator_devices::parts::card_contacts::Contacts::new(true, false);
     let card = fat::format(
@@ -116,7 +128,10 @@ fn card_session_with_power_alias_and_fill(
             (),
         )
         .unwrap();
-        clocks.output().attach_power(power).unwrap();
+        clocks.output().attach_power(power.clone()).unwrap();
+        resources
+            .register_power_supply("clocks".into(), power)
+            .unwrap();
         resources.clocks.insert("clocks".into(), clocks.output());
         bus.register(clock::BASE, 0x100, Box::new(clocks)).unwrap();
     }
@@ -177,6 +192,23 @@ fn card_session_with_power_alias_and_fill(
     if let Some((tick, counts)) = epoch {
         options = options.with_epoch(tick, counts);
     }
+    let mut nodes = BTreeMap::from([("sd".into(), id), ("adc".into(), adc)]);
+    if let Some(medium) = nand {
+        use fujimod_emulator_exr2_storage::nand::{NandController, Options};
+        let base = 0xfff52000;
+        let device = NandController::new(
+            Options {
+                base,
+                erase_ticks: 10,
+            },
+            medium,
+        )
+        .unwrap();
+        nodes.insert(
+            "nand".into(),
+            bus.register(base, 0x1000, Box::new(device)).unwrap(),
+        );
+    }
     let board = graph.build(options, bus, None).unwrap();
     Session {
         definition: serde_json::json!({"fixture":"card-session"}),
@@ -185,7 +217,7 @@ fn card_session_with_power_alias_and_fill(
         contact_driver: None,
         initial_positions: Default::default(),
         resources,
-        nodes: BTreeMap::from([("sd".into(), id), ("adc".into(), adc)]),
+        nodes,
         contacts: BTreeMap::from([("sd".into(), contacts)]),
         power_cycle: None,
         window_action: None,
@@ -200,6 +232,7 @@ fn format() -> fat::Options {
         sectors_per_cluster: 64,
         label: "TEST".into(),
         read_only_files: Vec::new(),
+        filesystem: fat::Filesystem::Fat32,
     }
 }
 
@@ -312,6 +345,17 @@ fn lens_session() -> Session {
         window_action: None,
         recording_frames: Default::default(),
     }
+}
+
+#[test]
+fn a_lens_node_named_twice_is_one_zoom_ring() {
+    // EXR II folds the X-mount lens's node into the DMA controller's, so
+    // every DMA channel's name leads to the one node with the ring.
+    let mut session = lens_session();
+    let lens = session.nodes["lens"];
+    session.nodes.insert("sd_dma".into(), lens);
+    session.set_lens_zoom_step(0).unwrap();
+    assert_eq!(session.lens_zoom_step().unwrap(), 0);
 }
 
 #[test]

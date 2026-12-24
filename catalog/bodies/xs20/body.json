@@ -6,6 +6,26 @@
   "dram_bytes": 1610612736,
   "hardware": {
     "board": {
+      "block_overrides": [
+        {
+          "block_id": "display1",
+          "device": {
+            "model": "display",
+            "picture_layout": null,
+            "video_layout": null,
+            "converted_osd": "abgr8888_premultiplied",
+            "basis": "The stock 960x640 UI layer read from an X-S20 3.30 camera over USB on 2026-12-22 holds premultiplied pixels: on the shooting screen and Q menu clear pixels are black and no translucent color exceeds its alpha by more than 1"
+          }
+        },
+        {
+          "block_id": "renderer",
+          "device": {
+            "model": "renderer",
+            "basis": "On an X-S20 3.30 camera each pixel of the stock 960x640 UI layer is stored as A, B, G, R bytes (read over USB on 2026-12-22)",
+            "preserve_rgba8_pixmap_words": true
+          }
+        }
+      ],
       "dram_basis": "The firmware memory map and the supplied Linux device tree (identical to X-T5 4.31's, SHA-256 9cb8691a..., mem=256M) end at 1.5 GiB; installed capacity is unmeasured.",
       "limits": []
     },
@@ -199,10 +219,29 @@
       }
     ]
   },
+  "power_supply": {
+    "resource": "power-rail",
+    "gpio_hold": "gpio",
+    "alarm_controller": "spi8"
+  },
   "storage_slots": [
     {
       "id": "sd_card",
       "basis": "X-S20 specifications: one SD card slot (UHS-II)."
+    }
+  ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "0xff9b0000"
+    },
+    {
+      "kind": "card",
+      "resource": "0xff9b4000"
+    },
+    {
+      "kind": "flash",
+      "resource": "0xf0000000"
     }
   ],
   "connections": [
@@ -593,6 +632,41 @@
       ]
     },
     {
+      "id": "touch-panel-bus",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "serial",
+          "block_id": "i2c2",
+          "channel": 0,
+          "address": 36
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 102
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xs20-330"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xs20-330",
+            "address": 21068264,
+            "space": "code"
+          },
+          {
+            "firmware_id": "xs20-330",
+            "address": 21067268,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
       "id": "sd-card-detect",
       "kind": "sd-card",
       "signals": [
@@ -637,7 +711,8 @@
     "serial-command-16-read",
     "serial-command-8-read",
     "xt5-stabilizer-stage",
-    "xf18-55-lens"
+    "xf18-55-lens",
+    "xs20-touch-panel"
   ],
   "wiring": [
     {
@@ -649,6 +724,12 @@
       "source_id": "flash",
       "target_id": "xs20-serial-nor",
       "signal": "storage"
+    },
+    {
+      "source_id": "i2c2",
+      "target_id": "xs20-touch-panel",
+      "signal": "serial_data",
+      "address": 36
     }
   ]
 }

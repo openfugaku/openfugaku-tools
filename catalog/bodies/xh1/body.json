@@ -3,6 +3,107 @@
   "schema": 1,
   "id": "xh1",
   "soc_id": "xpp",
+  "dram_bytes": 1073741824,
+  "hardware": {
+    "board": {
+      "block_overrides": [
+        {
+          "block_id": "display",
+          "device": {
+            "model": "display",
+            "picture_layout": null,
+            "video_layout": null,
+            "basis": "Output 1 of the XPP display controller, 0xfff64000-0xfff67000, as word registers that read back their last write. X-H1 2.15 0xce7d78 brings up display output 1 as an exact shape twin of X-T20 2.11 0xc9ea60, except X-T20 waits one tick (dispatch_delay_request(1), then the frame callback in 0xcad290) while X-H1 calls 0xce7854, which loops on 0xcf7154(1, 1, &status) until bit 1 of 0xfff65030 reads 1. 0xcf7154 (shape twin of X-T20 0xcad5ec) reads status +0x30 of the output's register bank (0xfff5a000 for output 0, 0xfff65000 for output 1). Declaring that bit set completes the poll at once, like the block's other status laws; the status bit's real meaning and latency are not measured. Without it core 0 spins from about 106 M instructions, no OSD layer registers are written and the REC stage captures no active display output.",
+            "frame_basis": "Frame interrupts of the display controller, as an interrupt law without its registers. Seg5 source table 0xed4720 rows 73-78 connect lines 112-114 and 117-119 (edge) to handlers that run the callbacks queued by 0xc9dc38 for output 0 or 1 and event 0-2 (0xc9d854, 0xc9d994); the handlers read no controller register. The X-T20 2.11 vglib thread clears bit 16 of 0xfff65000 or 0xfff5a000, queues such a callback and yields at priority 7 until it runs (0xcad290), which starves flashload before section 7 loads. The period is an assumed 60 Hz in 48 MHz timer ticks (the 10 ms system tick reloads 480000); the panel rate is not measured.",
+            "period_ticks": 800000,
+            "set_bits": [
+              {
+                "offset": 0,
+                "mask": 65536
+              },
+              {
+                "offset": 4144,
+                "mask": 2
+              }
+            ],
+            "clear_bits": [
+              {
+                "offset": 8192,
+                "mask": 268435456
+              }
+            ],
+            "scanout": {
+              "output": 0,
+              "period_ticks": 800000
+            },
+            "order": 0
+          }
+        },
+        {
+          "block_id": "h264-encoder",
+          "device": {
+            "model": "register_block",
+            "idle_bits": [
+              {
+                "mask": 1,
+                "offset": 0
+              },
+              {
+                "mask": 65537,
+                "offset": 516
+              }
+            ],
+            "job": {
+              "start": {
+                "mask": 1,
+                "offset": 512
+              },
+              "ticks": 800000
+            },
+            "basis": "X-H1 2.15 writes 0 to +0x0 of the block at 0xfff5c000 when focus check starts and waits for bit 0 to read back set. It then waits for bits 0 and 16 of +0x204, sets bit 0 of +0x200 and continues on the block's interrupt. The driver registers its handler on the block's declared interrupt line. Each start completes after a declared 800000 ticks with one interrupt pulse; the duration is a model choice, not measured. No picture data moves.",
+            "order": 1000
+          }
+        }
+      ],
+      "dram_basis": "X-H1 2.15 service-mode L1 table maps 0x40000000..0x80000000 as 16 MiB supersections onto the same DRAM as 0x0..0x40000000; the uncached-alias probe confirmed DRAM ignores address bit 30, so the installed DRAM extent is 1 GiB. Same X-Processor Pro bodies xt2-441, xt20-211 and gfx50r-311 declare 1 GiB.",
+      "encoders": [
+        {
+          "name": "controls-encoder-front",
+          "options": {
+            "phase_ticks": 240000,
+            "pins": [
+              {
+                "port": 1,
+                "pin": 4
+              },
+              {
+                "port": 1,
+                "pin": 5
+              }
+            ],
+            "rest_phase": 3
+          }
+        },
+        {
+          "name": "controls-encoder-rear",
+          "options": {
+            "phase_ticks": 240000,
+            "pins": [
+              {
+                "port": 1,
+                "pin": 3
+              },
+              {
+                "port": 1,
+                "pin": 2
+              }
+            ],
+            "rest_phase": 3
+          }
+        }
+      ]
+    }
+  },
   "storage_slots": [
     {
       "id": "sd_card",
@@ -13,6 +114,312 @@
       "id": "sd_card_2",
       "label": "2",
       "basis": "X-H1 specifications: two SD card slots (UHS-II)."
+    }
+  ],
+  "connections": [
+    {
+      "id": "xh1-battery-gauge-select",
+      "kind": "power-control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 5,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xh1-215"
+        ]
+      }
+    },
+    {
+      "id": "xh1-stabilizer-ready",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 9,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xh1-215"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-0-11",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-10-4",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 4,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-10-8",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 8,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 9
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-8-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 8,
+          "pin": 2,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-13-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 13,
+          "pin": 6,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 14,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 6
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 5
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 1
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 2
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-7",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 7
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-2-4",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 2,
+          "pin": 4,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-1-12",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 12,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-contacts-0-13",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 13,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "controls-contacts-2-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 2,
+          "pin": 2,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "controls-contacts-8-7-8-8",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 8,
+          "pin": 7,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 8,
+          "pin": 8,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "controls-encoder-rear",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 3,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 2,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "controls-encoder-front",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 4,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 5,
+          "active_level": true
+        }
+      ]
     }
   ]
 }

@@ -4,19 +4,12 @@ use crate::{Operation, Protocol, WifiModule};
 use fujimod_emulator_devices::{Cx, Device, bus::InterruptLine};
 use fujimod_emulator_ip::sdhci::Clocks;
 use fujimod_emulator_ip::sdhci::registers::Registers;
-use fujimod_emulator_ip::sdhci::sdio;
+use fujimod_emulator_ip::sdhci::sdio::{self, State};
 pub use sdio::Options;
 use serde::{Deserialize, Serialize};
 pub struct Wiring {
     pub module: WifiModule,
     pub irq: InterruptLine,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-enum State {
-    Idle,
-    Ready,
-    Standby,
-    Transfer,
 }
 #[derive(Serialize, Deserialize)]
 struct Request {
@@ -111,7 +104,6 @@ impl SdioHost {
     }
     fn plan(&mut self, cx: &mut Cx<'_>, word: u32, arg: u32) -> Result<Request, String> {
         let command = word >> 24 & 63;
-        let rca = (self.options.rca as u32) << 16;
         let mut r = Request {
             state: self.state,
             response: 0,
@@ -131,27 +123,10 @@ impl SdioHost {
             ],
         };
         match command {
-            5 if word == 0x05020000
-                && matches!(self.state, State::Idle | State::Ready)
-                && [0, 0x200000].contains(&arg) =>
-            {
-                r.response = 0x10200000 | if arg != 0 { 0x80000000 } else { 0 };
-                r.state = if arg != 0 { State::Ready } else { State::Idle };
-            }
-            3 if word == 0x031a0000 && self.state == State::Ready && arg == 0 => {
-                r.response = rca;
-                r.state = State::Standby;
-            }
-            7 if word == 0x071b0000
-                && matches!(self.state, State::Standby | State::Transfer)
-                && [0, rca].contains(&arg) =>
-            {
-                r.response = if arg != 0 { 0x900 } else { 0x600 };
-                r.state = if arg != 0 {
-                    State::Transfer
-                } else {
-                    State::Standby
-                };
+            5 | 3 | 7 => {
+                (r.state, r.response) =
+                    self.state
+                        .select(word, arg, 1, 0x20_0000, self.options.rca)?;
             }
             52 if self.state == State::Transfer
                 && word
@@ -168,20 +143,7 @@ impl SdioHost {
             53 if self.state == State::Transfer
                 && self.module.protocol() != Protocol::Enumeration =>
             {
-                let write = arg & 0x80000000 != 0;
-                let function = arg >> 28 & 7;
-                let block = arg & 0x08000000 != 0;
-                let increment = arg & 0x04000000 != 0;
-                let address = arg >> 9 & 0x1ffff;
-                let count = arg & 511;
-                let expected = if block {
-                    if write { 0x353a0023 } else { 0x353a0033 }
-                } else if write {
-                    0x353a0001
-                } else {
-                    0x353a0011
-                };
-                let buffered_io = self.buffered_io && word == expected & !1;
+                let buffered_io = self.buffered_io && word & 1 == 0;
                 let legacy_pio = !self.buffered_io && word == 0x353a0010;
                 let pio = buffered_io || legacy_pio;
                 let block_size = if self.buffered_io {
@@ -189,26 +151,22 @@ impl SdioHost {
                 } else {
                     self.regs.get(4)
                 };
-                let quantity = if block {
-                    count as usize * 512
-                } else if count == 0 {
-                    512
-                } else {
-                    count as usize
-                };
-                if function != 1
-                    || increment
-                    || legacy_pio && (write || block || quantity % 4 != 0)
-                    || !pio && word != expected
-                    || block
-                        && (count == 0
-                            || count as usize > SCRATCH_BLOCKS
-                            || block_size != 512
-                            || self.regs.get(6) as u32 != count
-                            || self.module.block_size() != 512)
-                    || !block
-                        && (block_size as u32 != if count == 0 { 512 } else { count }
-                            || self.regs.get(6) != 0)
+                let transfer = sdio::Transfer::decode(
+                    arg,
+                    block_size,
+                    self.regs.get(6),
+                    self.module.block_size(),
+                    SCRATCH_BYTES,
+                )?;
+                let quantity = transfer.bytes;
+                let address = transfer.address;
+                let write = transfer.write;
+                // PIO uses the same command with the SDMA enable bit cleared.
+                transfer.validate_dma_word(word | u32::from(pio))?;
+                if transfer.function != 1
+                    || transfer.increment
+                    || legacy_pio && (write || transfer.block_mode || quantity % 4 != 0)
+                    || transfer.block_mode && block_size != 512
                 {
                     return Err(format!(
                         "Unsupported Wi-Fi CMD53 grammar word={word:#x} arg={arg:#x} block_size={} blocks={} function_block={}",
@@ -289,6 +247,12 @@ impl SdioHost {
         }
         if self.clocks.read(cx, self.base + 0x2c, 2) & 7 != 7 || self.regs.get(0x2e) & 15 != 14 {
             return Err("SDIO command before clock/timeout setup".into());
+        }
+        // Host Control bit 2 selects high-speed timing. The card changes its
+        // own after the CMD52 that sets CCCR 0x13, so the host follows before
+        // its next command.
+        if self.module.high_speed() && self.regs.get(0x28) & 4 == 0 {
+            return Err("SDIO card drives high-speed timing and the host does not".into());
         }
         let signal = if word >> 24 & 63 == 53
             && if self.buffered_io {
@@ -764,6 +728,51 @@ mod tests {
         m.write(&mut cx, BASE + 12, 4, 0x353a0011);
         assert!(cx.refusal().is_some());
         assert!(m.request.is_none());
+    }
+    #[test]
+    fn host_follows_the_card_into_high_speed_timing() {
+        let mut m = model(Protocol::Enumeration);
+        let mut h = Ram::new(0x10000);
+        setup(&mut m, &mut h);
+        let speed = 0x13 << 9;
+        for (word, arg, response) in [
+            (0x05020000, 0, 0x10200000),
+            (0x05020000, 0x200000, 0x90200000),
+            (0x031a0000, 0, 0x12340000),
+            (0x071b0000, 0x12340000, 0x900),
+            (0x341a0010, speed, 1),
+            (0x341a0000, 0x80000000 | speed | 3, 1),
+        ] {
+            command(&mut m, &mut h, word, arg);
+            due(&mut m, &mut h);
+            assert_eq!(
+                u32::from_le_bytes(m.response[..4].try_into().unwrap()),
+                response
+            );
+        }
+        // The card now drives high-speed timing: the host must before its
+        // next command.
+        write(&mut m, &mut h, 0x30, 0xffff);
+        write(&mut m, &mut h, 8, speed as u64);
+        write(&mut m, &mut h, 10, 0);
+        let mut cx = h.cx();
+        m.write(&mut cx, BASE + 12, 4, 0x341a0010);
+        assert!(
+            cx.refusal()
+                .is_some_and(|reason| reason.contains("high-speed timing"))
+        );
+        assert!(m.request.is_none());
+        write(&mut m, &mut h, 0x28, 4);
+        command(&mut m, &mut h, 0x341a0010, speed);
+        due(&mut m, &mut h);
+        assert_eq!(u32::from_le_bytes(m.response[..4].try_into().unwrap()), 3);
+        // Back to default timing: the card after the command, then the host.
+        command(&mut m, &mut h, 0x341a0000, 0x80000000 | speed);
+        due(&mut m, &mut h);
+        write(&mut m, &mut h, 0x28, 0);
+        command(&mut m, &mut h, 0x341a0010, speed);
+        due(&mut m, &mut h);
+        assert_eq!(u32::from_le_bytes(m.response[..4].try_into().unwrap()), 1);
     }
     #[test]
     fn buffered_io_transfers_radio_registers_without_dma() {

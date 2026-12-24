@@ -95,7 +95,21 @@ pub enum Peer {
     },
     Frames {
         registers: Vec<(u8, u16)>,
+        /// GPIO output that selects this peer while it answers.
+        #[serde(default)]
+        select: Option<FrameSelect>,
+        /// Bytes per frame when not the default three (the X-H1 gauge sends four).
+        #[serde(default)]
+        frame_bytes: Option<u8>,
     },
+}
+/// GPIO output pad that selects a byte-frame serial peer.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrameSelect {
+    pub port: usize,
+    pub pin: usize,
+    pub active_high: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -434,6 +448,19 @@ pub enum Model {
         drive_ticks: u64,
         poll_ticks: u64,
     },
+    /// In-body stabilizer controller on a second serial port. It shares the
+    /// lens's word-frame and read-session link, but has no information page
+    /// or contact levels and its ready pad belongs to another interrupt line.
+    Stabilizer {
+        port: u64,
+        replies: Vec<(u32, u16)>,
+        power: (usize, usize, usize),
+        ready: (usize, usize),
+        line: usize,
+        ready_ticks: u64,
+        release_ticks: u64,
+        poll_ticks: u64,
+    },
     /// LZ decompressor (no OSD plane codec, as on the XP4 board).
     Decompressor {
         base: u64,
@@ -488,10 +515,8 @@ impl Built {
         definition: Value,
     ) -> Result<fujimod_emulator_session::Session, String> {
         use fujimod_emulator_exr2_resources::{Resources, Wire};
-        let mut resources = Resources {
-            encoders: self.encoders,
-            ..Default::default()
-        };
+        let mut resources = Resources::default();
+        resources.encoders = self.encoders;
         for (name, level, node) in self.inputs {
             if resources
                 .wires
@@ -726,6 +751,17 @@ pub fn build(
     mode: Mode,
     engine: RunEngine,
 ) -> Result<Built, String> {
+    build_at_epoch(graph, spec, assets, mode, engine, None)
+}
+
+pub fn build_at_epoch(
+    graph: factory::Graph,
+    spec: Spec,
+    assets: &BTreeMap<String, Vec<u8>>,
+    mode: Mode,
+    engine: RunEngine,
+    epoch: Option<(u64, Vec<u64>)>,
+) -> Result<Built, String> {
     let cores = graph.processors.len();
     if spec.cpus.len() != cores
         || !(1..=4).contains(&cores)
@@ -742,14 +778,17 @@ pub fn build(
     // reset/gate lines for SD and the lens, the lens link for the PL330.
     let mut pins = None;
     let mut gates: Option<(Vec<resets::ResetPulses>, resets::ExternalLines)> = None;
-    let lens_link = spec
+    // Both lens-style ports need a PL330 source for their transmit and
+    // receive registers; each port owns its own link state.
+    let lens_links = spec
         .nodes
         .iter()
-        .find_map(|n| match n.model {
-            Model::Lens { port, .. } => Some(lens::LensLink::new(port)),
+        .filter_map(|n| match n.model {
+            Model::Lens { port, .. } | Model::Stabilizer { port, .. } => Some(port),
             _ => None,
         })
-        .transpose()?;
+        .map(|port| Ok((port, lens::LensLink::new(port)?)))
+        .collect::<Result<BTreeMap<u64, _>, String>>()?;
     // The audio block's words are also a read-only PL330 source, so the movie
     // channel's DMALDP from 0xfff1b020 reads zeros instead of refusing.
     let audio_words = spec
@@ -1035,6 +1074,7 @@ pub fn build(
             )?,
             Model::SerialPort { base, peer } => {
                 let mut clock = None;
+                let mut frame_select = None;
                 let peer = match peer {
                     Peer::None => serial::Peer::None,
                     Peer::Idle => serial::Peer::Idle,
@@ -1059,11 +1099,33 @@ pub fn build(
                             None => serial::Peer::Registers(values),
                         }
                     }
-                    Peer::Frames { registers } => {
-                        serial::Peer::Frames(registers.into_iter().collect())
+                    Peer::Frames {
+                        registers,
+                        select,
+                        frame_bytes,
+                    } => {
+                        frame_select = select;
+                        let registers = registers.into_iter().collect();
+                        match frame_bytes {
+                            None => serial::Peer::Frames(registers),
+                            Some(bytes) => serial::Peer::FramesOf {
+                                registers,
+                                bytes: usize::from(bytes),
+                            },
+                        }
                     }
                 };
                 let mut port = serial::DiscoveryPort::attached(base, peer)?;
+                if let Some(select) = frame_select {
+                    port = port.with_select(
+                        pins.clone()
+                            .ok_or("The serial select follows the GPIO bank")?,
+                        select.port,
+                        0,
+                        select.pin,
+                        select.active_high,
+                    )?;
+                }
                 if let Some(clock) = clock {
                     port = port.with_clock(clock)?;
                 }
@@ -1598,7 +1660,7 @@ pub fn build(
             } => {
                 let (_, lines) = gates.as_ref().ok_or("The lens follows the reset gates")?;
                 let model = lens::LensPort::new(
-                    lens_link.as_ref().ok_or("Missing lens link")?,
+                    lens_links.get(&port).ok_or("Missing lens link")?,
                     lens::Profile {
                         page,
                         replies: replies.into_iter().collect(),
@@ -1617,6 +1679,45 @@ pub fn build(
                         contacts,
                     },
                     pins.clone().ok_or("The lens follows the GPIO bank")?,
+                    lines.clone(),
+                )?;
+                devices.register(port, serial::REGISTERS, Box::new(model))?
+            }
+            Model::Stabilizer {
+                port,
+                replies,
+                power,
+                ready,
+                line,
+                ready_ticks,
+                release_ticks,
+                poll_ticks,
+            } => {
+                let (_, lines) = gates
+                    .as_ref()
+                    .ok_or("The stabilizer follows the reset gates")?;
+                let model = lens::LensPort::new(
+                    lens_links.get(&port).ok_or("Missing stabilizer link")?,
+                    lens::Profile {
+                        // A read session answers header 0xffff (no pages), so
+                        // the information page is never used.
+                        page: vec![0],
+                        replies: replies.into_iter().collect(),
+                    },
+                    lens::Timing {
+                        ready: ready_ticks,
+                        release: release_ticks,
+                        drive: ready_ticks,
+                        poll: poll_ticks,
+                    },
+                    lens::Wiring {
+                        base: port,
+                        power,
+                        ready,
+                        line,
+                        contacts: Vec::new(),
+                    },
+                    pins.clone().ok_or("The stabilizer follows the GPIO bank")?,
                     lines.clone(),
                 )?;
                 devices.register(port, serial::REGISTERS, Box::new(model))?
@@ -1732,8 +1833,8 @@ pub fn build(
                     )?));
                 }
                 sources.extend(
-                    lens_link
-                        .iter()
+                    lens_links
+                        .values()
                         .map(|link| Arc::new(link.clone()) as Arc<dyn pl330::Source>),
                 );
                 let capture_node = if let Some(declared) = &capture {
@@ -1782,8 +1883,12 @@ pub fn build(
             cpu_interface: spec.gic.cpu_interface,
         },
     };
+    let mut options = factory::Options::new(engine);
+    if let Some((tick, instructions)) = epoch {
+        options = options.with_epoch(tick, instructions);
+    }
     let mut board = graph.build(
-        factory::Options::new(engine),
+        options,
         Bus::from_graph(mode, devices)?.shared,
         Some(interrupts),
     )?;
@@ -1838,6 +1943,34 @@ mod tests {
             Mode::Strict,
             RunEngine::Unicorn,
         )
+    }
+
+    #[test]
+    fn an_attached_power_hold_stops_the_shared_board() {
+        use fujimod_emulator_devices::{
+            Device,
+            power_supply::{PowerSupply, Supply},
+        };
+        let mut built = build_nodes(json!([
+            {"name": "power", "model": {"kind": "power", "base": 0xfff10000_u64}}
+        ]))
+        .unwrap();
+        let node = built.nodes["power"];
+        let supply = built
+            .board
+            .edit_device::<power::Control, _>(node, |part| part.connect_supply())
+            .unwrap();
+        assert_eq!(supply.lock().unwrap().supply(), Supply::On);
+        built
+            .board
+            .device_input::<power::Control, _>(node, |part, cx| {
+                part.write(cx, 0xfff10004, 4, 0);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(supply.lock().unwrap().supply(), Supply::Off);
+        assert!(built.board.is_powered_off());
+        assert_eq!(built.board.instruction_counts(), [0]);
     }
 
     #[test]

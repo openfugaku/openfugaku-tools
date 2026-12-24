@@ -24,8 +24,9 @@
 //!   poller reads the count as a signed position. A channel declared as a
 //!   command dial's counter counts that dial's quadrature edges in this
 //!   configuration while running: one count per Gray-code edge, up for the
-//!   increasing direction. The edge count per physical detent and the counting
-//!   direction are not measured. Any other edge field on a dial channel refuses.
+//!   increasing direction unless the dial's wiring declares that its increase
+//!   step counts down. The edge count per physical detent is not measured. Any
+//!   other edge field on a dial channel refuses.
 //!
 //! A running channel counts board ticks: it expires `count + 1` ticks after it
 //! is started or loaded and then every `reload + 1` ticks. The kernel converts
@@ -73,12 +74,15 @@ pub struct DialWiring {
     pub channel: usize,
     pub phase_ticks: u64,
     pub rest_phase: u8,
+    /// The dial's increasing Gray-code order counts the channel down.
+    pub increase_counts_down: bool,
 }
 
 struct Dial {
     channel: usize,
     input: EncoderInput,
     phase: u8,
+    increase_counts_down: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -136,6 +140,7 @@ impl CountdownTimers {
                         rest_phase: d.rest_phase,
                     },
                     phase: d.rest_phase,
+                    increase_counts_down: d.increase_counts_down,
                 })
             })
             .collect::<Result<_, _>>()?;
@@ -167,6 +172,11 @@ impl CountdownTimers {
                     1 => 1,
                     3 => u32::MAX,
                     _ => 0,
+                };
+                let step = if dial.increase_counts_down {
+                    step.wrapping_neg()
+                } else {
+                    step
                 };
                 let c = &mut self.channels[dial.channel];
                 if c.counter.enabled && external_count(c.control) {
@@ -683,6 +693,7 @@ mod tests {
             channel: 2,
             phase_ticks: 10,
             rest_phase: 0,
+            increase_counts_down: false,
         };
         let mut t = CountdownTimers::new(BASE, &[(2, 43)], &[dial]).unwrap();
         let input = t.dial_input(2).unwrap();
@@ -716,6 +727,7 @@ mod tests {
                 channel: 2,
                 phase_ticks: 10,
                 rest_phase: 0,
+                increase_counts_down: false,
             }],
         )
         .unwrap();
@@ -741,7 +753,8 @@ mod tests {
                 &[DialWiring {
                     channel: 16,
                     phase_ticks: 1,
-                    rest_phase: 0
+                    rest_phase: 0,
+                    increase_counts_down: false
                 }]
             )
             .is_err()
@@ -753,7 +766,8 @@ mod tests {
                 &[DialWiring {
                     channel: 2,
                     phase_ticks: 0,
-                    rest_phase: 0
+                    rest_phase: 0,
+                    increase_counts_down: false
                 }]
             )
             .is_err()
@@ -764,6 +778,57 @@ mod tests {
                 .restore(&saved)
                 .is_err()
         );
+    }
+
+    /// The X-T3 front dial reader: channel 4. The same Gray-code edges that
+    /// count a rear dial up count a dial whose increase step counts down the
+    /// other way; the count reads back as the reader polls it.
+    #[test]
+    fn a_dial_whose_increase_counts_down_moves_its_count_the_other_way() {
+        let mut t = CountdownTimers::new(
+            BASE,
+            &[(4, 45)],
+            &[DialWiring {
+                channel: 4,
+                phase_ticks: 10,
+                rest_phase: 0,
+                increase_counts_down: true,
+            }],
+        )
+        .unwrap();
+        let input = t.dial_input(4).unwrap();
+        let mut host = Lines {
+            now: 100,
+            ..Default::default()
+        };
+        write(&mut t, &mut host, 0x20, 0x100d);
+        write(&mut t, &mut host, 0x140, 0x8000_0000);
+        write(&mut t, &mut host, 0x144, 0x8000_0000);
+        write(&mut t, &mut host, 0, 0x100010);
+        input.queue_edges(100, 1).unwrap();
+        host.now = 110;
+        assert_eq!(read(&mut t, &mut host, 0x140), 0x7fff_ffff);
+        input.queue_edges(110, -3).unwrap();
+        host.now = 140;
+        assert_eq!(read(&mut t, &mut host, 0x140), 0x8000_0002);
+        // The direction is wiring, not state: a restored bank built from the
+        // same wiring keeps counting down for the increase step.
+        let saved = t.save();
+        let mut resumed = CountdownTimers::new(
+            BASE,
+            &[(4, 45)],
+            &[DialWiring {
+                channel: 4,
+                phase_ticks: 10,
+                rest_phase: 0,
+                increase_counts_down: true,
+            }],
+        )
+        .unwrap();
+        resumed.restore(&saved).unwrap();
+        resumed.dial_input(4).unwrap().queue_edges(140, 2).unwrap();
+        host.now = 160;
+        assert_eq!(read(&mut resumed, &mut host, 0x140), 0x8000_0000);
     }
 
     #[test]

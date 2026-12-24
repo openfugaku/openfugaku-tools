@@ -2,7 +2,7 @@
 
 `POST /issue-reports` accepts an explicitly selected TAR, its QR descriptor and a
 reporter's description. The browser never sends the URL fragment during page load.
-The description becomes public in `justjake/fujimod`. Issues carry the labels `bug`,
+The description becomes public in `openfugaku/openfugaku-tools`. Issues carry the labels `bug`,
 `from-camera` and the camera's label, such as `x70` ("Fujifilm X70 (EXR
 Processor 2)"). The Worker creates a camera's label with that description the first
 time the camera reports. `camera-labels.generated.json` lists every known
@@ -54,8 +54,8 @@ is the only module that writes the bucket; `bucket.test.ts` fails on any other
 direct write. Query it with the Cloudflare CLI:
 
 ```sh
-cf d1 query 73658419-4432-430f-9ac8-53fa5a87d19b \
-  --sql "SELECT started_at, state, kind, id, summary FROM objects ORDER BY started_at DESC LIMIT 20"
+node ../../scripts/cloudflare/wrangler.ts d1 execute fujimod-reports --remote \
+  --command "SELECT started_at, state, kind, id, summary FROM objects ORDER BY started_at DESC LIMIT 20"
 ```
 
 Schema changes go in `migrations/`; apply them with
@@ -66,7 +66,7 @@ Schema changes go in `migrations/`; apply them with
 Use a Cloudflare credential authorized for this Worker, Durable Objects and R2.
 Create `fujimod-issue-reports` as a private R2 bucket (do not enable r2.dev/public
 access). Configure `GITHUB_ISSUES_TOKEN` with Issues: write access to
-`justjake/fujimod` under the account that should author the issues, then deploy:
+`openfugaku/openfugaku-tools` under the account that should author the issues, then deploy:
 
 ```sh
 pnpm exec wrangler r2 bucket create fujimod-issue-reports
@@ -75,8 +75,8 @@ pnpm run deploy
 ```
 
 Never reuse a developer's local GitHub credential implicitly. The token stays in
-Worker secrets. The Wrangler v2 migration adds the `IssueReports` Durable Object;
-existing USB sharing objects and TURN secrets remain intact.
+Worker secrets. The Wrangler configuration declares the
+`IssueReports` Durable Object and its migration.
 
 Maintainers can retrieve a report with their Cloudflare credentials:
 

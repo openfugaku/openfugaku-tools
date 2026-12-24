@@ -7,9 +7,11 @@
 //! its programmable threshold and persistence logic. Ambient channels are
 //! dark. Timing follows the proximity-only cycle in the TMD2772 datasheet
 //! (ams DS000310, Fig. 22), with quiescent conversions skipped.
-use crate::i2c::Registers;
 use fujimod_emulator_devices::{
-    Cx, capability::ProximityInput, checkpoint::Checkpoint, parts::i2c::TARGET_EVENT,
+    Cx,
+    capability::ProximityInput,
+    checkpoint::Checkpoint,
+    parts::i2c::{Registers, TARGET_EVENT},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

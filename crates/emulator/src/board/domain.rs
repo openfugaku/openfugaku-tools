@@ -1704,6 +1704,18 @@ mod tests {
     }
 
     #[test]
+    fn a_domain_refuses_a_device_with_a_bus_view() {
+        let mut graph = DeviceGraph::new();
+        let device = graph
+            .register(0x1000, 0x10, Box::new(Deadline(50)))
+            .unwrap();
+        graph.assign_domain(0x1000, 0x10, "m4").unwrap();
+        let view = fujimod_emulator_devices::BusView::new(0x1000, 0x1000, 0x4000).unwrap();
+        graph.assign_bus_view(device, view).unwrap();
+        assert!(Bus::from_graph(Mode::Strict, graph).is_err());
+    }
+
+    #[test]
     fn cross_domain_links_drive_wakes_in_both_directions() {
         struct Sink;
         impl Device for Sink {

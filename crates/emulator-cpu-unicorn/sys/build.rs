@@ -107,7 +107,12 @@ fn main() {
         let directory = std::env::var("CAMERA_UNICORN_STATIC_DIR")
             .expect("CAMERA_UNICORN_STATIC_DIR must name the Emscripten Unicorn build");
         println!("cargo:rustc-link-search=native={directory}");
-        for name in ["unicorn", "arm-softmmu", "unicorn-common"] {
+        for name in [
+            "unicorn",
+            "arm-softmmu",
+            "aarch64-softmmu",
+            "unicorn-common",
+        ] {
             println!("cargo:rustc-link-lib=static={name}");
             println!("cargo:rerun-if-changed={directory}/lib{name}.a");
         }
@@ -147,7 +152,7 @@ fn main() {
             "UNICORN_LEGACY_STATIC_ARCHIVE",
             if use_legacy_archive { "ON" } else { "OFF" },
         )
-        .define("UNICORN_ARCH", "arm;aarch64")
+        .define("UNICORN_ARCH", "arm;aarch64;riscv")
         .define("UNICORN_TCG_INTERPRETER", "OFF")
         .define("UNICORN_BUILD_TESTS", "OFF")
         .define("UNICORN_INSTALL", "OFF")
@@ -206,9 +211,9 @@ fn main() {
             line.starts_with("UNICORN_ARCH:")
                 && line
                     .split_once('=')
-                    .is_some_and(|(_, value)| value == "arm;aarch64")
+                    .is_some_and(|(_, value)| value == "arm;aarch64;riscv")
         }),
-        "Unicorn must be configured for ARM and AArch64"
+        "Unicorn must be configured for ARM, AArch64 and RISC-V"
     );
 
     let build_dir = output.join("build");
@@ -223,6 +228,8 @@ fn main() {
         println!("cargo:rustc-link-lib=static=unicorn");
         println!("cargo:rustc-link-lib=static=arm-softmmu");
         println!("cargo:rustc-link-lib=static=aarch64-softmmu");
+        println!("cargo:rustc-link-lib=static=riscv32-softmmu");
+        println!("cargo:rustc-link-lib=static=riscv64-softmmu");
         println!("cargo:rustc-link-lib=static=unicorn-common");
     } else {
         println!("cargo:rustc-link-lib=static=unicorn");

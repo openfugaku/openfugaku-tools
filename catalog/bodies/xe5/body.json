@@ -430,6 +430,11 @@
     "idle_status_blocks": [
       "input"
     ],
+    "frame_end_stop_blocks": [
+      "movdc0",
+      "movdc1",
+      "movdc2"
+    ],
     "serial_attachments": [
       {
         "part_id": "power-controller",
@@ -547,10 +552,38 @@
       "kind": "dram"
     }
   ],
+  "power_supply": {
+    "resource": "power-controller",
+    "serial_hold": {
+      "controller": "spi8",
+      "register": 17,
+      "off_value": 22272,
+      "retained_registers": [
+        31,
+        32,
+        33,
+        34
+      ]
+    },
+    "switch": {
+      "control": "power_switch",
+      "on": "ON"
+    }
+  },
   "storage_slots": [
     {
       "id": "sd_card",
       "basis": "X-E5 specifications: one SD card slot (UHS-I)."
+    }
+  ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "0xff9b0000"
+    },
+    {
+      "kind": "flash",
+      "resource": "0xf0000000"
     }
   ],
   "connections": [
@@ -873,7 +906,7 @@
     "unidentified-serial-device",
     "lsm6ds",
     "xf18-55-lens",
-    "x-trans-5-hr-image-sensor"
+    "x-trans-5-hr-image-sensor-xe5"
   ],
   "wiring": [
     {

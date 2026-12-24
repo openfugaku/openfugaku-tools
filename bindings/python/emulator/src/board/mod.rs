@@ -511,21 +511,43 @@ impl Board {
         }
         Ok(())
     }
-    /// Observe bounded CPU writes, without reads, including on AArch64
-    /// cores. `memory_watch_state` and `memory_watch_end` read and end it.
-    #[pyo3(signature=(ranges,limit=1_000_000))]
-    fn memory_write_watch_begin(&mut self, ranges: Vec<(u64, u64)>, limit: usize) -> PyResult<()> {
+    /// Observe bounded CPU writes, without reads or instruction fetches,
+    /// including on AArch64 cores. `exclude_pcs` drops stores made by code in
+    /// those ranges, as in `memory_watch_begin`. `memory_watch_state` and
+    /// `memory_watch_end` read and end it. A store exclusive on Dynarmic A64
+    /// is recorded before its outcome is known: if another core breaks its
+    /// reservation at that moment, the record's store did not write, and its
+    /// retry is recorded again.
+    #[pyo3(signature=(ranges,limit=1_000_000,exclude_pcs=None))]
+    fn memory_write_watch_begin(
+        &mut self,
+        ranges: Vec<(u64, u64)>,
+        limit: usize,
+        exclude_pcs: Option<Vec<(u64, u64)>>,
+    ) -> PyResult<()> {
         if self.memory_watch.is_some() {
             return Err(error("Another memory watch is active".into()));
         }
-        let maps =
-            serde_json::from_value(self.session()?.definition["execution"]["mappings"].clone())
-                .map_err(|e| error(e.to_string()))?;
+        let maps = self.board()?.mappings().to_vec();
         self.memory_watch = Some(
             self.board()?
                 .memory_write_watch_begin(ranges, limit, maps)
                 .map_err(error)?,
         );
+        if let Some(spans) = exclude_pcs {
+            let excluded = self
+                .memory_watch
+                .as_ref()
+                .unwrap()
+                .records
+                .borrow_mut()
+                .exclude_pcs(spans);
+            if let Err(message) = excluded {
+                let mut watch = self.memory_watch.take().unwrap();
+                self.board()?.memory_watch_end(&mut watch).map_err(error)?;
+                return Err(error(message));
+            }
+        }
         Ok(())
     }
     fn memory_watch_enabled(&self) -> bool {
@@ -553,6 +575,37 @@ impl Board {
             self.board()?.memory_watch_end(&mut watch).map_err(error)?;
         }
         Ok(())
+    }
+    /// Record every processor load that starts in `ranges` (processor address,
+    /// length) on every core, without its value. A board arms one read watch
+    /// and keeps it. While it is armed the board runs one processor at a time,
+    /// which changes how the cores of a board with fixed windows interleave.
+    /// Loads of a spin on RAM that the board proves and skips are not recorded.
+    fn read_watch_begin(&mut self, ranges: Vec<(u64, u64)>) -> PyResult<()> {
+        self.board_mut()?.watch_reads(&ranges).map_err(error)
+    }
+    /// The loads recorded since the last call, oldest first, and how many were
+    /// dropped over the bound.
+    #[pyo3(signature = () -> "dict[str, object]")]
+    fn read_watch_take<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let (notes, dropped) = self.board()?.take_read_notes();
+        let records: Vec<_> = notes
+            .iter()
+            .map(|note| {
+                serde_json::json!({
+                    "core": note.core,
+                    "pc": note.pc,
+                    "lr": note.lr,
+                    "callers": note.callers,
+                    "address": note.address,
+                    "physical": note.physical,
+                    "size": note.size,
+                    "tick": note.tick,
+                })
+            })
+            .collect();
+        let value = serde_json::json!({"records": records, "dropped": dropped}).to_string();
+        py.import("json")?.call_method1("loads", (value,))
     }
     fn instruction_points(&mut self, core: usize, addresses: Vec<u64>) -> PyResult<()> {
         if self.driver.is_some() {
@@ -1082,6 +1135,18 @@ impl Board {
             .set_initial_control_positions(json(spec)?)
             .map_err(error)
     }
+    fn detach_lens(&mut self) -> PyResult<()> {
+        self.session_mut()?.detach_lens().map_err(error)
+    }
+    fn attach_lens(&mut self, part: &str) -> PyResult<()> {
+        self.session_mut()?.attach_lens(&json(part)?).map_err(error)
+    }
+    fn lens_zoom_step(&self) -> PyResult<u8> {
+        self.session()?.lens_zoom_step().map_err(error)
+    }
+    fn set_lens_zoom_step(&mut self, step: u8) -> PyResult<()> {
+        self.session_mut()?.set_lens_zoom_step(step).map_err(error)
+    }
     fn controls_connected(&self) -> PyResult<bool> {
         Ok(self.session()?.controls.is_some())
     }
@@ -1094,7 +1159,7 @@ impl Board {
             .filter(|n| {
                 matches!(
                     n["model"]["kind"].as_str(),
-                    Some("gpio" | "adc" | "encoder" | "i2c" | "spi-controller")
+                    Some("gpio" | "adc" | "encoder" | "i2c" | "spi-controller" | "x-mount-lens")
                 )
             })
             .cloned()
@@ -1578,6 +1643,25 @@ impl Board {
     fn input_level(&mut self, name: &str, high: bool) -> PyResult<()> {
         self.session_mut()?.logic_input(name, high).map_err(error)
     }
+    /// Change a declared register of the register-file chip at seven-bit
+    /// `address` on the X-Processor 4 byte I2C bus `name`. Firmware sees the
+    /// new value only through its normal I2C transactions.
+    fn byte_i2c_register_input(
+        &mut self,
+        name: &str,
+        address: u8,
+        register: u16,
+        value: u8,
+    ) -> PyResult<()> {
+        fujimod_emulator_xp4_board::shared::byte_i2c_register_input(
+            self.session_mut()?,
+            name,
+            address,
+            register,
+            value,
+        )
+        .map_err(error)
+    }
     fn gpio_input(&mut self, name: &str, port: u8, pin: u8, high: bool) -> PyResult<()> {
         self.session_mut()?
             .gpio(name, port, pin, high)
@@ -1615,6 +1699,15 @@ impl Board {
     }
     fn guest_profile(&self) -> PyResult<String> {
         serde_json::to_string(&self.board()?.guest_profile()).map_err(|e| error(e.to_string()))
+    }
+    /// Each processor's data-cache profile as JSON: a list with `null` for a
+    /// processor whose data cache is not timed.
+    fn data_cache_profiles(&self) -> PyResult<String> {
+        serde_json::to_string(&self.board()?.data_cache_profiles().map_err(error)?)
+            .map_err(|e| error(e.to_string()))
+    }
+    fn reset_data_cache_profiles(&self) -> PyResult<()> {
+        self.board()?.reset_data_cache_profiles().map_err(error)
     }
     fn exit_counters(&self) -> PyResult<String> {
         serde_json::to_string(&self.board()?.exit_counters()).map_err(|e| error(e.to_string()))
@@ -1728,6 +1821,22 @@ impl Board {
         let bytes = self
             .session()?
             .card_read(name, path, revision, max_bytes)
+            .map_err(error)?;
+        Ok(PyBytes::new(py, &bytes))
+    }
+    #[pyo3(signature = (name, path, offset, length, revision=None))]
+    fn card_read_range<'py>(
+        &self,
+        py: Python<'py>,
+        name: &str,
+        path: &str,
+        offset: u64,
+        length: usize,
+        revision: Option<u64>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let bytes = self
+            .session()?
+            .card_read_range(name, path, revision, offset, length)
             .map_err(error)?;
         Ok(PyBytes::new(py, &bytes))
     }

@@ -28,7 +28,7 @@ impl Observer {
         session: &Session,
         readiness: &RecReadiness,
     ) -> Result<(), String> {
-        if at_rec(&session.board, readiness)? {
+        if !session.powered_off() && at_rec(&session.board, readiness)? {
             self.held_since.get_or_insert_with(|| session.board.now());
         } else {
             self.held_since = None;
@@ -69,6 +69,7 @@ fn report(
     let menu_active = read(&session.board, readiness.menu_active)?;
     Ok(RecReport {
         status: status.into(),
+        powered_off: session.powered_off(),
         instructions: session.board.instruction_counts().iter().sum(),
         virtual_ticks: session.board.now(),
         ui_mode: read(&session.board, readiness.ui_mode)?,
@@ -83,6 +84,24 @@ fn report(
         failure: None,
         discovery_callee_stubs: session.board.discovery_callee_stubs(),
     })
+}
+
+/// Inspect the current REC words, code identity and latest published image.
+/// This is a single observation. Only a running boot can measure settling.
+pub fn status(session: &Session, readiness: &RecReadiness) -> Result<RecReport, String> {
+    let mut observer = Observer::default();
+    observer.check(session, readiness)?;
+    for frame in session.board.display_frames() {
+        observer.frame(frame.output, &frame.rgba);
+    }
+    let state = if session.powered_off() {
+        "powered-off"
+    } else if observer.note_shooting_screen(session) {
+        "rec"
+    } else {
+        "running"
+    };
+    report(session, readiness, state, observer.drawn_output)
 }
 
 /// Run the session until the firmware's REC state holds with a drawn screen,
@@ -109,8 +128,13 @@ pub fn to_rec(
         if limits.reached(session) {
             return report(session, readiness, "instruction-limit", None);
         }
+        // Discard any pre-REC image before accepting the first drawn frame.
+        // Keep the latest image for passive status, screenshots and checkpoints.
+        if observer.drawn_output.is_none() {
+            session.board.take_frames();
+        }
         let advanced = limits.step(session, quantum, None, Some(now.saturating_add(window)))?;
-        for frame in session.board.take_frames() {
+        for frame in session.board.display_frames() {
             observer.frame(frame.output, &frame.rgba);
         }
         if !advanced {

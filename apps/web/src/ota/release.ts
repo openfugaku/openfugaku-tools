@@ -1,4 +1,4 @@
-/** A camera's OTA release (`/ota/<FIRMWARE>/latest.json`) and its content-addressed store files. */
+/** A camera's OTA release manifest (`<FIRMWARE>-latest.json`) and its content-addressed store files. */
 export interface OtaFile {
   sha256: string;
   size: number;
@@ -24,17 +24,48 @@ export function sdBootV2Firmware(id: string) {
   return id.toUpperCase();
 }
 
+/** The owning release tag for a camera identity, from `firmwareTags` keyed by catalog firmware ID. */
+export function sdBootV2ReleaseTag(
+  firmwareTags: Readonly<Record<string, string>> | undefined,
+  camera: string,
+): string | undefined {
+  if (firmwareTags === undefined) return;
+  const identity = sdBootV2Firmware(camera);
+  return Object.entries(firmwareTags).find(([id]) => sdBootV2Firmware(id) === identity)?.[1];
+}
+
+/** The `/releases/<tag>/` base of a camera's own release, falling back to `assetBase`. */
+export function sdBootV2AssetBase(
+  release: {
+    assetBase: string;
+    firmwareTags?: Readonly<Record<string, string>>;
+    releaseBases?: Readonly<Record<string, string>>;
+  },
+  camera: string,
+): string {
+  const tag = sdBootV2ReleaseTag(release.firmwareTags, camera);
+  const base = tag === undefined ? undefined : release.releaseBases?.[tag];
+  return base ?? release.assetBase;
+}
+
 /**
- * A release's card directory under `FUJIMOD/SYSTEM/`: an 8.3 name, which the
+ * A release's SD card directory under `FUJIMOD/SYSTEM/`: an 8.3 name, which the
  * camera's own file system needs. It is the release identity when that has at
  * most eight characters, otherwise the identity without its hyphens
- * (`X100T-111` uses `X100T111`).
+ * (`X100T-111` uses `X100T111`). Longer names use the model alone
+ * (`X100VI-131` uses `X100VI`) and keep the full identity in each manifest.
  */
-export function sdBootV2SystemFolder(firmware: string) {
+function systemLocation(firmware: string) {
   const folder = firmware.length <= 8 ? firmware : firmware.replaceAll('-', '');
-  if (!folder || folder.length > 8 || folder.includes('.'))
+  if (folder.length > 8 && /^[A-Za-z0-9][A-Za-z0-9_]{5,7}-[0-9]{3}$/.test(firmware))
+    return { folder: firmware.slice(0, -4), firmware };
+  if (folder.length > 8 || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,30}$/.test(firmware))
     throw Error(`The ${firmware} release has no SD card folder name.`);
-  return folder;
+  return { folder };
+}
+
+export function sdBootV2SystemFolder(firmware: string) {
+  return systemLocation(firmware).folder;
 }
 
 /** The 8.3 store name: the first eight SHA-256 hex digits, a dot and the next three, upper case. */
@@ -112,6 +143,7 @@ export async function loadOtaRelease(
 export function sdBootV2FirstInstallManifest(release: SdBootV2Release) {
   return {
     gen: 1,
+    firmware: systemLocation(release.firmware).firmware,
     version: release.version,
     ...(release.date && { date: release.date }),
     ...(release.commit && { commit: release.commit }),

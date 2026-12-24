@@ -1,0 +1,14 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "window-fffe0000",
+  "base": 4294836224,
+  "size": 32,
+  "kind": "address-window",
+  "device": {
+    "model": "register_block",
+    "idle_bits": [],
+    "basis": "Unidentified 32-byte register window at 0xfffe0000 on X-H1 2.15, reached by the same store helper as the reset gates (0xfff0a000). Only writes and reads are observed: 0x0 is written 0, 0x10 is written 0x1ceb180 and 0x14 and 0x18 are written 0x1ce4e00, all as DRAM-range values. No device owner is identified in the catalog and the firmware's caller of the store helper is not traced, so the block's function is not known. Modelled as plain words that read back their last write, so the strict boot does not abort on it. What the words control is not modeled.",
+    "order": 6
+  }
+}

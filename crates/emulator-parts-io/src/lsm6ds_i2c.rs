@@ -9,8 +9,8 @@
 //! The identity, reset values and output layout are datasheet knowledge of the family; that this
 //! X-H2S part is an LSM6DS variant is inferred from the register traffic (the stock level reader
 //! resets through register 0x12 and reads six bytes from 0x28), not from a part marking.
-use crate::i2c::Registers;
 use fujimod_emulator_devices::checkpoint::Checkpoint;
+use fujimod_emulator_devices::parts::i2c::Registers;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

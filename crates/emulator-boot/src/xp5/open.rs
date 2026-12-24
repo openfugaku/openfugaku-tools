@@ -170,7 +170,6 @@ fn devices_and_resources(
     card_images: &[(u64, &fujimod_emulator_devices::parts::sd_card::Card)],
     soc: &Soc,
     companion_core: Option<usize>,
-    power: Option<&super::Power>,
 ) -> Result<(Vec<DeviceWindow>, xp5_board::Resources), String> {
     let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
     let companion = match state
@@ -196,9 +195,13 @@ fn devices_and_resources(
         clocks: panel_clocks::Clocks::new(),
         companion,
         storage: None,
+        serial_hold: None,
+        film_lut: Default::default(),
+        alarm_controller: None,
+        power_resource: None,
         displays: BTreeMap::new(),
         pwm: Default::default(),
-        power: power.map(|power| power.rail.clone()),
+        power: None,
     };
     for &(base, card) in card_images {
         // A raw card image replaces the formatted volume of its slot: `--card-image` in slot 1,
@@ -211,12 +214,6 @@ fn devices_and_resources(
     }
     for window in &mut windows {
         match window.kind.as_str() {
-            "flash-storage" if power.is_some_and(|power| power.flash.borrow().is_some()) => {
-                // A cold epoch keeps what the guest wrote to flash.
-                resources.storage = power.and_then(|power| power.flash.borrow().clone());
-                window.options.remove("dat_origin");
-                window.options.remove("xor");
-            }
             "flash-storage" => {
                 let number = |key: &str| {
                     window
@@ -248,9 +245,6 @@ fn devices_and_resources(
                     ))),
                     other => return Err(format!("unknown flash storage medium {other}")),
                 });
-                if let Some(power) = power {
-                    *power.flash.borrow_mut() = resources.storage.clone();
-                }
                 window.options.remove("dat_origin");
                 window.options.remove("xor");
             }
@@ -570,8 +564,8 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
             Some(handoff.slot)
         }
         Entry::SetupHandoff(_) => {
-            // The setup start runs from internal flash: no SD host options, no card, and the
-            // power controller's registers are the camera's own.
+            // Setup runs from internal flash. Preserve the caller's SD card
+            // configuration and the camera's power controller registers.
             fragment.power_controller_registers.clear();
             fragment.window_options.clear();
             None
@@ -670,6 +664,20 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
     let Some(slot_base) = slot_base else {
         return Ok(state);
     };
+    if matches!(rom.entry, Entry::CardHandoff(_)) {
+        // The mask ROM already enabled SD bus power on `slot_base` while loading the
+        // stage file; the X-E5 loader resets only CMD+DAT and relies on that bus power.
+        if let Some(window) = state
+            .device
+            .iter_mut()
+            .find(|window| window.base == slot_base && window.kind == "sdhci")
+        {
+            window
+                .options
+                .entry("initial_power_control")
+                .or_insert_with(|| toml::Value::Integer(0x0f));
+        }
+    }
     let slot = state
         .sd
         .iter_mut()
@@ -790,7 +798,7 @@ pub(crate) fn open_from(
     profile: Option<&super::profile::Placed>,
     flash_seeds: &[(u64, std::path::PathBuf)],
     handover: Option<super::Handover>,
-    power: Option<&super::Power>,
+    power: Option<&super::Power<'_>>,
 ) -> Result<Opened, String> {
     let mask_rom = rom.is_some_and(|start| matches!(start.entry, Entry::MaskRom(_)));
     let rom_state;
@@ -835,7 +843,14 @@ pub(crate) fn open_from(
     let mut startup = if rom.is_some() {
         // Reset state: the interrupt controller and CPU interfaces start unprogrammed.
         let mut profile = firmware_profile.clone();
-        let setup_start = rom.is_some_and(|rom| matches!(rom.entry, Entry::SetupHandoff(_)));
+        let setup_start = if let Some(Entry::SetupHandoff(setup)) = rom.map(|rom| &rom.entry) {
+            if let Some(states) = setup.gic_security_states {
+                profile.gic_security_states = Some(states);
+            }
+            true
+        } else {
+            false
+        };
         // A card hand-off that stands in for the ROM's park (`secondary_wake_entry`) parks cores
         // 1 to 3 the same way: their redistributors awake, SGI 0 enabled, CPU interfaces on.
         let parks_secondaries = setup_start || card_handoff_parks(rom);
@@ -1278,7 +1293,7 @@ pub(crate) fn open_from(
     xp5_boot::apply_run_scene(resolved, &mut windows, run_scene, ticks_per_second)?;
     let outputs = crate::output::Outputs::default();
     let (card_assets, card_images) = card_media(rom, loader_cards);
-    let (windows, resources) = devices_and_resources(
+    let (mut windows, mut resources) = devices_and_resources(
         state,
         firmware,
         run_directory,
@@ -1292,8 +1307,52 @@ pub(crate) fn open_from(
             .processors
             .iter()
             .position(|processor| processor.model == ProcessorModel::CortexM4),
-        power,
     )?;
+    if let Some(power) = power {
+        let binding = power.binding;
+        let block_base = |id: &str| {
+            reference
+                .soc
+                .blocks
+                .iter()
+                .find(|block| block.id == id)
+                .map(|block| block.base)
+                .ok_or_else(|| format!("unknown power wiring block {id}"))
+        };
+        let gpio = binding.gpio_hold.as_deref().map(block_base).transpose()?;
+        if let Some(base) = gpio
+            && !windows
+                .iter()
+                .any(|window| window.base == base && window.options.contains_key("power_latch"))
+        {
+            return Err(format!("power rail has no GPIO latch at {base:#x}"));
+        }
+        for window in &mut windows {
+            if window.kind == "gpio" && gpio != Some(window.base) {
+                window.options.remove("power_latch");
+            }
+        }
+        if let Some(hold) = &binding.serial_hold {
+            resources.serial_hold = Some((
+                block_base(&hold.controller)?,
+                fujimod_emulator_devices::power_supply::SerialHold {
+                    register: hold.register,
+                    off_value: hold.off_value,
+                    retained_registers: hold.retained_registers.clone(),
+                },
+            ));
+        }
+        resources.alarm_controller = binding
+            .alarm_controller
+            .as_deref()
+            .map(block_base)
+            .transpose()?;
+        if binding.switch.is_some() {
+            power.rail.enable_switch_wake();
+        }
+        resources.power = Some(power.rail.clone());
+        resources.power_resource = Some(binding.resource.clone());
+    }
     if windows.is_empty() {
         return Err("X100VI caller boot manifest has no device windows".into());
     }
@@ -1301,12 +1360,7 @@ pub(crate) fn open_from(
     {
         return Err("flash seeds require a single flash storage device".into());
     }
-    // A cold epoch's flash already holds the seeds and profile of the first.
-    let applied_seeds = if power.is_some_and(|power| power.epoch.is_some()) {
-        Vec::new()
-    } else {
-        seed_flash(resources.storage.as_ref(), profile, flash_seeds)?
-    };
+    let applied_seeds = seed_flash(resources.storage.as_ref(), profile, flash_seeds)?;
     let mut images = initial_images(firmware, state)?;
     if let Some(Entry::MaskRom(bytes)) = rom.map(|rom| &rom.entry) {
         images.push(MemoryImage {
@@ -1393,12 +1447,18 @@ pub(crate) fn open_from(
             ..board::memory::BusMapping::ram(FLASH_APERTURE_BASE, size)
         });
     }
+    let imaging_view = state
+        .imaging_ram
+        .map(|ram| xp5_boot::add_imaging_ram(&mut execution, &memory, ram.base, ram.size))
+        .transpose()?;
     let storage = resources.storage.clone();
-    let read_limit = execution.ram.iter().try_fold(0usize, |bytes, region| {
-        bytes
-            .checked_add(region.size)
-            .ok_or("XP5 RAM extent overflows")
-    })?;
+    // This is the maximum size of one host transfer. Combined guest
+    // regions may exceed the host address space on a paged wasm32 board.
+    let read_limit = execution
+        .ram
+        .iter()
+        .fold(0usize, |bytes, region| bytes.saturating_add(region.size))
+        .min(isize::MAX as usize);
     let gpio_node = windows
         .iter()
         .find(|window| window.kind == "gpio")
@@ -1460,6 +1520,7 @@ pub(crate) fn open_from(
         mode,
         processors: execution,
         windows,
+        imaging_view,
         dials,
         resources,
         engine: run.engine,
@@ -1828,6 +1889,10 @@ transfer_ticks = 1000
 clock_ticks = 1000
 rca = 1
 ram_bytes = 0x80000000
+[[device]]
+base = 0xffa00000
+size = 0x20000
+kind = "clock-banks"
 [[sd]]
 base = 0xff9b0000
 present = false
@@ -1849,6 +1914,25 @@ label = "NO NAME"
         let without_card = rom_boot_state(&state, &rom).unwrap();
         assert!(!without_card.sd[0].present);
         assert!(!without_card.device[0].options.contains_key("irq"));
+        // Setup inherits the declared PLL state without leaking it into
+        // a different entry on the same board.
+        assert!(!state.device[1].options.contains_key("banks"));
+        let g3 = &without_card.device[1].options["banks"][0];
+        assert_eq!(g3["base"].as_integer(), Some(0xffa04000));
+        assert_eq!(g3["n"].as_integer(), Some(18));
+        assert_eq!(g3["dividers"][0].as_integer(), Some(0x106));
+
+        // An explicit blank SD card has neither files nor an image. This
+        // is the same input that the simulated phone uses for a capture.
+        let mut blank = state.clone();
+        let cards = [(1, crate::media::CardInsert::default())].into();
+        let media = super::super::loader_card::insert_media(&mut blank, &cards).unwrap();
+        assert_eq!(media.len(), 1);
+        let blank = rom_boot_state(&blank, &rom).unwrap();
+        assert!(blank.sd[0].present);
+        assert!(!blank.sd[0].protected);
+        assert!(blank.sd[0].files.is_empty());
+        assert_eq!(blank.device[0].options["irq"].as_integer(), Some(262));
 
         let directory = std::env::temp_dir().join(format!("setup-card-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -1879,5 +1963,83 @@ label = "NO NAME"
         let (assets, _) = card_media(Some(&rom), &[]);
         assert_eq!(assets, rom.assets());
         std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn card_handoff_powers_slot_initial_power_control() {
+        let state: BootState = toml::from_str(
+            r#"
+firmware = "xe5-112"
+ram = []
+[[device]]
+base = 0xff907000
+size = 0x1000
+kind = "gpio"
+[[device]]
+base = 0xffa00000
+size = 0x20000
+kind = "clock-banks"
+[[device]]
+base = 0xff9b0000
+size = 0x1e0
+kind = "sdhci"
+[device.options.controller]
+base = 0xff9b0000
+protocol = "sdhc"
+transfer_ticks = 1000
+clock_ticks = 1000
+rca = 1
+ram_bytes = 0x80000000
+[[device]]
+base = 0xff900000
+size = 0x1000
+kind = "spi-controller"
+[[device.options.endpoints]]
+[device.options.endpoints.part]
+kind = "power-controller"
+[[sd]]
+base = 0xff9b0000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+"#,
+        )
+        .unwrap();
+        let handoff = rom_start::Handoff::for_firmware("xe5-112")
+            .unwrap()
+            .unwrap();
+        let rom = RomStart::from_card_handoff(handoff, vec![]).unwrap();
+        let card_state = rom_boot_state(&state, &rom).unwrap();
+
+        let sdhci = card_state
+            .device
+            .iter()
+            .find(|window| window.base == 0xff9b_0000 && window.kind == "sdhci")
+            .unwrap();
+        assert_eq!(
+            sdhci
+                .options
+                .get("initial_power_control")
+                .and_then(toml::Value::as_integer),
+            Some(0x0f)
+        );
+
+        let setup_handoff = rom_start::SetupHandoff::for_firmware("xe5-112")
+            .unwrap()
+            .unwrap();
+        let setup_rom = RomStart::from_setup_handoff(setup_handoff).unwrap();
+        let setup_state = rom_boot_state(&state, &setup_rom).unwrap();
+        let setup_sdhci = setup_state
+            .device
+            .iter()
+            .find(|window| window.base == 0xff9b_0000 && window.kind == "sdhci")
+            .unwrap();
+        assert!(!setup_sdhci.options.contains_key("initial_power_control"));
     }
 }

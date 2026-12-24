@@ -2291,6 +2291,41 @@
         },
         {
           "additionalProperties": false,
+          "description": "Imaging engine whose block carries the `KB_` trace tags.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "evidence": {
+              "description": "Evidence for the declared timing, when it is a stand-in.",
+              "items": {
+                "$ref": "#/$defs/Evidence"
+              },
+              "type": "array"
+            },
+            "model": {
+              "const": "kb_engine",
+              "type": "string"
+            },
+            "run_ticks": {
+              "description": "Ticks for one run.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "run_ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Still DSP host interface.",
           "properties": {
             "basis": {
@@ -4778,8 +4813,8 @@
               "type": "string"
             },
             "mask": {
-              "format": "uint8",
-              "maximum": 255,
+              "format": "uint16",
+              "maximum": 65535,
               "minimum": 0,
               "type": "integer"
             },
@@ -6643,8 +6678,30 @@
         },
         {
           "additionalProperties": false,
-          "description": "SATA host register window.",
+          "description": "SATA host register window, and the device on its link.",
           "properties": {
+            "hardware": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConstructionSataHostHardware"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Device on the link; without one the link has no device."
+            },
+            "irq": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConstructionCore"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Interrupt of the device on the link."
+            },
             "kind": {
               "const": "sata-host",
               "type": "string"
@@ -7118,14 +7175,17 @@
       "description": "MT5931 module replies.",
       "properties": {
         "capability_reply": {
-          "description": "Capability reply bytes.",
+          "description": "Capability reply bytes. Absent when the body's reply is not\nmeasured: the module then refuses the capability query (command\n0x80).",
           "items": {
             "format": "uint8",
             "maximum": 255,
             "minimum": 0,
             "type": "integer"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "mac_address": {
           "description": "MAC address bytes.",
@@ -7139,7 +7199,6 @@
         }
       },
       "required": [
-        "capability_reply",
         "mac_address"
       ],
       "type": "object"
@@ -8031,6 +8090,44 @@
         "selection",
         "transfer_ticks",
         "transports"
+      ],
+      "type": "object"
+    },
+    "ConstructionSataCardBridge": {
+      "additionalProperties": false,
+      "description": "A bridge on a SATA link that serves an SD card through an uploaded program.",
+      "properties": {
+        "command_ticks": {
+          "description": "Ticks the bridge stays busy for each command and each sector.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status_reply_device": {
+          "description": "Device register of the status query's reply (vendor command 0xD1).\nDeclared, not measured.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "command_ticks",
+        "status_reply_device"
+      ],
+      "type": "object"
+    },
+    "ConstructionSataHostHardware": {
+      "additionalProperties": false,
+      "description": "The device on a SATA host's link.",
+      "properties": {
+        "card_bridge": {
+          "$ref": "#/$defs/ConstructionSataCardBridge",
+          "description": "A bridge serving the body's SD card slot."
+        }
+      },
+      "required": [
+        "card_bridge"
       ],
       "type": "object"
     },
@@ -9328,6 +9425,91 @@
         "connection_id"
       ],
       "type": "object"
+    },
+    "DurableMedium": {
+      "description": "A storage resource or RAM range that survives loss of power.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "External card slot. A run may omit its controller.",
+          "properties": {
+            "kind": {
+              "const": "card",
+              "type": "string"
+            },
+            "resource": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "resource"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Internal NAND.",
+          "properties": {
+            "kind": {
+              "const": "nand",
+              "type": "string"
+            },
+            "resource": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "resource"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Internal flash storage exposed through a flash aperture or controller.",
+          "properties": {
+            "kind": {
+              "const": "flash",
+              "type": "string"
+            },
+            "resource": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "resource"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Retained physical RAM range, including any bytes outside CPU mappings.",
+          "properties": {
+            "base": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "ram",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "base",
+            "bytes"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "EncoderLevels": {
       "additionalProperties": false,
@@ -11789,6 +11971,17 @@
             "null"
           ]
         },
+        "stabilizer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetStabilizer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared in-body stabilizer controller on a XPP serial port."
+        },
         "still_development": {
           "anyOf": [
             {
@@ -11809,7 +12002,7 @@
               "type": "null"
             }
           ],
-          "description": "Declared register-file peer on a serial port."
+          "description": "Declared sub-CPU register file on a serial port."
         },
         "temperature_input": {
           "anyOf": [
@@ -11854,6 +12047,17 @@
             }
           ],
           "description": "Declared XP4 channel-1 dot-LCD DMA transport."
+        },
+        "xp4_kb_engine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetXp4KbEngine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared XP4 imaging engine whose block carries the `KB_` trace tags."
         },
         "xp4_sensor_frame_timing": {
           "anyOf": [
@@ -13091,6 +13295,15 @@
         "mode": {
           "$ref": "#/$defs/NativeImageInputInputsClockMode"
         },
+        "raw_delay_lines": {
+          "description": "A RAW transfer ends this many sensor lines after the last line of its\ninput window, instead of after `raw_dma_ticks`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "secondary": {
           "type": "boolean"
         },
@@ -13750,6 +13963,84 @@
       ],
       "type": "object"
     },
+    "PowerSupplyBinding": {
+      "additionalProperties": false,
+      "description": "A constructed supply and the external inputs that cross a cold boot.",
+      "properties": {
+        "alarm_controller": {
+          "description": "SoC serial controller carrying the XP5 wake-alarm part.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gpio_hold": {
+          "description": "SoC GPIO block whose declared latch releases this XP5 rail.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hold_clock": {
+          "description": "Connect a switch-wake supply to this EXR II clock's supply-hold output.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logic_inputs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "resource": {
+          "type": "string"
+        },
+        "serial_hold": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SerialSupplyHold"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Connect the supply to a write on the body's checksum serial controller."
+        },
+        "switch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PowerSwitchBinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "resource"
+      ],
+      "type": "object"
+    },
+    "PowerSwitchBinding": {
+      "additionalProperties": false,
+      "description": "The physical control and position connected to the supply's wake input.",
+      "properties": {
+        "control": {
+          "type": "string"
+        },
+        "on": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "control",
+        "on"
+      ],
+      "type": "object"
+    },
     "PulseInterface": {
       "additionalProperties": false,
       "description": "A pulse interface required by an optical mechanism.",
@@ -14157,6 +14448,17 @@
           "description": "Declared basis.",
           "type": "string"
         },
+        "frame_bytes": {
+          "default": null,
+          "description": "Bytes per frame the gauge exchanges: three or four. Omitted means three.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "port": {
           "description": "Serial port base address.",
           "format": "uint64",
@@ -14169,6 +14471,17 @@
             "$ref": "#/$defs/ResetSubCpuRegister"
           },
           "type": "array"
+        },
+        "select": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetBatteryGaugeSelect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional chip select the body raises before a gauge transfer."
         }
       },
       "required": [
@@ -14178,24 +14491,51 @@
       ],
       "type": "object"
     },
+    "ResetBatteryGaugeSelect": {
+      "additionalProperties": false,
+      "description": "GPIO output pad that selects a battery gauge sharing a serial port with\nother logical devices; the gauge answers only while the pad is active.",
+      "properties": {
+        "active_high": {
+          "description": "The gauge answers while the pin reads high.",
+          "type": "boolean"
+        },
+        "pin": {
+          "description": "Pin (bit of the data register) the select drives.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "description": "GPIO bank whose data register carries the select.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "port",
+        "pin",
+        "active_high"
+      ],
+      "type": "object"
+    },
     "ResetByteI2cInput": {
       "additionalProperties": false,
-      "description": "A byte I2C controller present on the body, with at most one peer on its bus.",
+      "description": "A byte I2C controller present on the body and the peers on its bus.",
       "properties": {
         "basis": {
           "description": "Declared basis.",
           "type": "string"
         },
-        "register_chip": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ResetRegisterChipInput"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Register-file chip answering on this bus."
+        "register_chips": {
+          "description": "Register-file chips on this bus, one to eight at distinct addresses, each answering\nits own address. A bus with one chip lists one.",
+          "items": {
+            "$ref": "#/$defs/ResetRegisterChipInput"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "touch_chip": {
           "anyOf": [
@@ -14206,7 +14546,7 @@
               "type": "null"
             }
           ],
-          "description": "Touch chip answering on this bus. At most one of `touch_chip` and `register_chip` is\ndeclared; the bus has no peer when both are absent."
+          "description": "Touch chip answering on this bus. At most one of `touch_chip` and `register_chips` is\ndeclared; the bus has no peer when both are absent."
         }
       },
       "required": [
@@ -14350,6 +14690,45 @@
       ],
       "type": "object"
     },
+    "ResetCommandByteInput": {
+      "additionalProperties": false,
+      "description": "The special functions of a command-byte register chip.",
+      "properties": {
+        "clears": {
+          "description": "Special-function command bytes, each with the register whose bits it clears and\nthose bits: command byte, register, bit mask.",
+          "items": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "clears"
+      ],
+      "type": "object"
+    },
     "ResetControlOverride": {
       "additionalProperties": false,
       "description": "Explicit electrical predicates selected for a named control during a rehearsal.",
@@ -14383,6 +14762,10 @@
         "control": {
           "description": "Physical control id the host turns.",
           "type": "string"
+        },
+        "increase_counts_down": {
+          "description": "Whether the dial's increase step counts the channel down; it counts up\nwhen absent.",
+          "type": "boolean"
         },
         "phase_ticks": {
           "description": "Ticks between successive edges of one turn.",
@@ -15947,6 +16330,16 @@
           },
           "type": "array"
         },
+        "input_masks": {
+          "additionalProperties": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Bits driven by external contacts of the peer.",
+          "type": "object"
+        },
         "inputs": {
           "additionalProperties": {
             "format": "uint64",
@@ -16013,6 +16406,18 @@
             "type": "integer"
           },
           "type": "array"
+        },
+        "echo_write_masks": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Bits an echoed input's write may set or clear, by register (decimal\nkeys). The write changes nothing; reads keep the declared input.",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "stored_registers": {
           "description": "Plain words outside the retained commit: a write stores, a read returns it.",
@@ -16119,6 +16524,17 @@
         "basis": {
           "description": "Declared basis.",
           "type": "string"
+        },
+        "command_byte": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetCommandByteInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The chip takes a command byte (TAOS/AMS light and proximity sensors) instead of a\nplain register address: bit 7 set, bits 6:5 the transaction type (0 repeated byte,\n1 auto-increment, 3 special function) and bits 4:0 the register."
         },
         "registers": {
           "description": "Register values at power-on, as register and value pairs.",
@@ -16494,6 +16910,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "readout_hold": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetGpioPad"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Output pad through which the firmware holds the sensor's read-out:\nwhile it is a GPIO with its output latch high, frames end with no\nend-of-frame timing line."
+        },
         "single_read_descriptor": {
           "description": "Accept the sensor command block's single-read DMA descriptor.",
           "type": "boolean"
@@ -16731,6 +17158,119 @@
       ],
       "description": "A fixed/protocol SPI input or an explicitly unknown peer."
     },
+    "ResetStabilizer": {
+      "additionalProperties": false,
+      "description": "Declared in-body stabilizer controller behind one X-Processor Pro\nserial port: its power output, ready pad and external interrupt line,\ndeclared delays and optional command replies.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "line": {
+          "description": "External interrupt line the ready pad reaches.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "poll_ticks": {
+          "description": "Guest ticks between power-output samples.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "description": "Serial port base address.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "power": {
+          "description": "GPIO output the body powers the controller with: bank, register, bit.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": "array"
+        },
+        "ready": {
+          "description": "Ready input pad the controller drives: bank, pin.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": "array"
+        },
+        "ready_ticks": {
+          "description": "Guest ticks from power-on until the ready pad goes low.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "release_ticks": {
+          "description": "Guest ticks after command 0xc0 until the ready pad goes high again.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "replies": {
+          "description": "Reply data as (decimal link command id, 16-bit data) pairs;\nunlisted commands answer 0.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis",
+        "port",
+        "power",
+        "ready",
+        "line",
+        "ready_ticks",
+        "release_ticks",
+        "poll_ticks"
+      ],
+      "type": "object"
+    },
     "ResetStabilizerLink": {
       "additionalProperties": false,
       "description": "Declared in-body stabilizer controller behind one SPI port: its GPIO\nwiring, its boot delay and its command replies. The link protocol is\nobserved behavior; the boot delay and reply data are declared.",
@@ -16744,6 +17284,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "loader": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetStabilizerLoader"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared block transfers (a virtual loader peer); without them the\nlink has its four-byte frames only."
         },
         "power": {
           "description": "Outputs that power the controller while all are high.",
@@ -16784,6 +17335,77 @@
         "ready",
         "reset",
         "select"
+      ],
+      "type": "object"
+    },
+    "ResetStabilizerLoader": {
+      "additionalProperties": false,
+      "description": "Declared block transfers of a virtual in-body stabilizer controller: block\nread and write sessions opened by link commands, packets of one block each\n(see `fujimod_emulator_xp4_io::stabilizer_link`). The controller side is\nnot measured.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "block_bytes": {
+          "description": "Data bytes of one block packet: a power of two.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "boot_ticks": {
+          "description": "Virtual ticks from power applied with the reset output high to the\nready pad going low (the loader start).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "busy_ticks": {
+          "description": "Virtual ticks the ready pad stays low after a programming step.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "erased": {
+          "description": "Value of never-written bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "read_command": {
+          "description": "Command id that opens a read session; data bits 3..0 select a region.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "read_regions": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Flash address each read selector (decimal) reads from.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "write_commands": {
+          "description": "Command ids that open a write session, in order: block count, address\nhigh half, address low half.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis",
+        "block_bytes",
+        "boot_ticks",
+        "busy_ticks",
+        "erased",
+        "read_command",
+        "write_commands"
       ],
       "type": "object"
     },
@@ -17360,6 +17982,41 @@
         "basis",
         "transfer_bytes",
         "delay_ticks"
+      ],
+      "type": "object"
+    },
+    "ResetXp4KbEngine": {
+      "additionalProperties": false,
+      "description": "The XP4 imaging engine whose block carries the `KB_` trace tags: its\nregister page, the line its completion raises and the run time a start\ntakes. Read by the board option `kb_engine`.",
+      "properties": {
+        "base": {
+          "description": "Register window base.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "irq": {
+          "description": "Interrupt line of the engine's completion.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "run_ticks": {
+          "description": "Ticks from a start to the engine's completion (a stand-in).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
+        "base",
+        "irq",
+        "run_ticks"
       ],
       "type": "object"
     },
@@ -20171,6 +20828,44 @@
       ],
       "type": "object"
     },
+    "SerialSupplyHold": {
+      "additionalProperties": false,
+      "description": "Checksum power-controller registers that act on the external supply.",
+      "properties": {
+        "controller": {
+          "description": "SoC block carrying the power-controller endpoint.",
+          "type": "string"
+        },
+        "off_value": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "register": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "retained_registers": {
+          "description": "Register words kept by the external power-controller part.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "controller",
+        "register",
+        "off_value"
+      ],
+      "type": "object"
+    },
     "StabilizerMount": {
       "additionalProperties": false,
       "description": "How a sensor-shift stage is wired: its position sensor and its coil drive.",
@@ -20850,6 +21545,13 @@
         "null"
       ]
     },
+    "durable_media": {
+      "description": "Storage resources and physical RAM ranges that survive loss of power.",
+      "items": {
+        "$ref": "#/$defs/DurableMedium"
+      },
+      "type": "array"
+    },
     "hardware": {
       "anyOf": [
         {
@@ -20926,6 +21628,17 @@
         }
       ],
       "description": "The byte this body's DRAM holds at power-on, when a camera measured a\nvalue that differs from its processor's DRAM region."
+    },
+    "power_supply": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PowerSupplyBinding"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The power supply and external inputs used for cold reconstruction."
     },
     "ram_regions": {
       "description": "Body-mapped RAM extents when the board exposes a non-default memory map.",

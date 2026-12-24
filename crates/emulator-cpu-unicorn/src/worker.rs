@@ -76,8 +76,7 @@ pub struct CpuWorker {
     thumb_accounting: Option<NonNull<ThumbBlockAccounting>>,
     thumb_recovery: Option<NonNull<ThumbBlockRecoveryAccounting>>,
     translation_callback: Cell<Option<usize>>,
-    /// Context of the installed code-store observer, kept while it is
-    /// installed: the engine holds its address until the observer is removed.
+    code_store_callback: Cell<Option<usize>>,
     memory: SharedMemory,
     pause_requested: Arc<AtomicU32>,
     callbacks: RefCell<BTreeMap<usize, CallbackEntry>>,
@@ -119,19 +118,14 @@ struct RemoteHook {
     callback: usize,
 }
 
-/// The code-store observer as the engine thread needs it: the callback and the
-/// owner's user pointer, which is all `crate::code_store` reads.
-#[derive(Clone, Copy)]
-struct CodeStoreContext {
-    callback: unsafe fn(*mut c_void, u64, usize),
-    data: *mut c_void,
-}
-unsafe impl Send for CodeStoreContext {}
-
 enum CallbackEntry {
     Mmio(Mmio),
     Hook(Hook),
     Translation(TranslationHooks),
+    CodeStore {
+        callback: unsafe fn(*mut c_void, u64, usize),
+        data: *mut c_void,
+    },
 }
 
 struct RemoteSnapshot {
@@ -492,6 +486,7 @@ fn spawn_engine(
                     .and_then(|p| NonNull::new(p as *mut _)),
                 thumb_recovery: ready.thumb_recovery.and_then(|p| NonNull::new(p as *mut _)),
                 translation_callback: Cell::new(None),
+                code_store_callback: Cell::new(None),
                 callbacks: RefCell::new(BTreeMap::new()),
                 hooks: RefCell::new(BTreeMap::new()),
                 next_callback: Cell::new(1),
@@ -613,6 +608,10 @@ enum CallbackCall {
         word: u32,
     },
     Restart(u64),
+    CodeStore {
+        address: u64,
+        size: usize,
+    },
     Memory {
         access: Access,
         address: u64,
@@ -640,6 +639,7 @@ enum WorkerCallbackCounter {
     Fault,
     Classify,
     Restart,
+    CodeStore,
     MProfile,
 }
 
@@ -656,6 +656,7 @@ impl WorkerCallbackCounter {
         Self::Fault,
         Self::Classify,
         Self::Restart,
+        Self::CodeStore,
         Self::MProfile,
     ];
 
@@ -670,6 +671,7 @@ impl WorkerCallbackCounter {
             CallbackCall::Synchronization => Self::Synchronization,
             CallbackCall::Classify { .. } => Self::Classify,
             CallbackCall::Restart(_) => Self::Restart,
+            CallbackCall::CodeStore { .. } => Self::CodeStore,
             CallbackCall::Memory { .. } => Self::Memory,
             CallbackCall::Fault { .. } => Self::Fault,
         }
@@ -687,6 +689,7 @@ impl WorkerCallbackCounter {
             Self::Fault => "worker_callback_fault",
             Self::Classify => "worker_callback_classify",
             Self::Restart => "worker_callback_restart",
+            Self::CodeStore => "worker_callback_code_store",
             Self::MProfile => "worker_callback_mprofile",
         }
     }
@@ -755,7 +758,7 @@ enum Operation {
     BackingPointer(u64, usize),
     MemoryRestartBoundary(HookRange),
     TranslationHooks(Option<usize>),
-    CodeStore(Option<CodeStoreContext>),
+    CodeStore(Option<usize>),
     RetryBlock(u32),
     Restart,
     StopOnEl3Transitions,
@@ -769,6 +772,13 @@ enum Operation {
     SetWindowSoleProcessor(bool),
     SetDeviceReadAnchor(Option<DeviceReadAnchor>),
     ExceptionEntries,
+    StartGuestProfile,
+    GuestProfilePhase(GuestProfilePhase),
+    WatchGuestEntries(Vec<u64>),
+    TakeGuestEntrySamples,
+    FinishGuestProfile,
+    DataCacheProfile,
+    ResetDataCacheProfile,
     #[cfg(test)]
     CallbackContexts,
 }
@@ -971,7 +981,14 @@ impl Operation {
             | Self::SelectArmv7aAffinityPolicy(_)
             | Self::SetWindowSoleProcessor(_)
             | Self::SetDeviceReadAnchor(_)
-            | Self::ExceptionEntries => return None,
+            | Self::ExceptionEntries
+            | Self::StartGuestProfile
+            | Self::GuestProfilePhase(_)
+            | Self::WatchGuestEntries(_)
+            | Self::TakeGuestEntrySamples
+            | Self::FinishGuestProfile
+            | Self::DataCacheProfile
+            | Self::ResetDataCacheProfile => return None,
             #[cfg(test)]
             Self::CallbackContexts => return None,
         })
@@ -1014,6 +1031,9 @@ enum Value {
     Identity(u32),
     Counters(Vec<(&'static str, u64)>),
     ExceptionEntries(Option<armv7a::Entries>),
+    GuestBlocks(Option<Vec<GuestBlockCount>>),
+    GuestSamples(Vec<GuestEntrySample>),
+    DataCacheProfile(Option<fujimod_emulator_cpu::DataCacheProfile>),
 }
 
 struct CallbackContext {
@@ -1028,9 +1048,7 @@ struct WorkerLoop {
     clock: Cell<Option<Clock>>,
     pause_requested: Arc<AtomicU32>,
     translation_callback: Cell<Option<usize>>,
-    /// Context of the installed code-store observer, kept while it is
-    /// installed: the engine holds its address until the observer is removed.
-    code_store: RefCell<Option<Box<CodeStoreContext>>>,
+    code_store_callback: Cell<Option<usize>>,
     virtual_hooks: RefCell<std::collections::BTreeSet<usize>>,
     snapshots: RefCell<HashMap<u64, Box<dyn Snapshot>>>,
     callback_contexts: RefCell<BTreeMap<usize, Box<CallbackContext>>>,
@@ -1683,6 +1701,14 @@ unsafe fn classify(data: *mut std::ffi::c_void, address: u64, word: u32) -> Tran
     }
 }
 
+unsafe fn code_store(data: *mut std::ffi::c_void, address: u64, size: usize) {
+    let context = unsafe { callback_context(data) };
+    unsafe {
+        callback_loop(data)
+            .wait_callback(context.callback, CallbackCall::CodeStore { address, size });
+    }
+}
+
 unsafe fn restart(data: *mut std::ffi::c_void, pc: u64) {
     let context = unsafe { callback_context(data) };
     unsafe {
@@ -1731,7 +1757,7 @@ fn serve(
         callback_error: RefCell::new(None),
         wakeup: RefCell::new(None),
         shutdown: Cell::new(false),
-        code_store: RefCell::new(None),
+        code_store_callback: Cell::new(None),
         domain: RefCell::new(None),
         domain_responses,
         callback_addresses: RefCell::new(BTreeMap::new()),
@@ -2360,27 +2386,25 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             }
             Value::Unit
         }
-        Operation::CodeStore(installed) => {
-            // The engine keeps the user pointer until the observer is removed,
-            // so the boxed context lives in the loop for exactly that long.
-            let mut held = context.code_store.borrow_mut();
-            // Box first so the pointer handed to the engine is the boxed
-            // context, not a stack copy that dies with this call.
-            *held = installed.map(|context| {
-                Box::new(CodeStoreContext {
-                    callback: context.callback,
-                    data: context.data,
-                })
-            });
-            let (trampoline, user) = match held.as_mut() {
-                Some(context) => (
-                    Some(crate::code_store_trampoline as unsafe fn(*mut c_void, u64, usize)),
-                    (&mut **context as *mut CodeStoreContext).cast::<c_void>(),
-                ),
-                None => (None, std::ptr::null_mut()),
+        Operation::CodeStore(callback) => {
+            // Like every other callback, the observer runs on the owner thread:
+            // the engine thread only waits for it.
+            let data = callback.map(|id| context.callback_context(id));
+            let installed = unsafe {
+                cpu.observe_code_stores(
+                    data.map(|_| code_store as unsafe fn(*mut c_void, u64, usize)),
+                    data.unwrap_or(std::ptr::null_mut()),
+                )
             };
-            unsafe { cpu.observe_code_stores(trampoline, user)? };
-            drop(held);
+            if let Err(error) = installed {
+                if let Some(id) = callback {
+                    context.callback_contexts.borrow_mut().remove(&id);
+                }
+                return Err(error);
+            }
+            if let Some(old) = context.code_store_callback.replace(callback) {
+                context.callback_contexts.borrow_mut().remove(&old);
+            }
             Value::Unit
         }
         Operation::RetryBlock(instructions) => {
@@ -2431,6 +2455,25 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
             Value::Unit
         }
         Operation::ExceptionEntries => Value::ExceptionEntries(cpu.exception_entries()),
+        Operation::StartGuestProfile => {
+            cpu.start_guest_profile()?;
+            Value::Unit
+        }
+        Operation::GuestProfilePhase(phase) => {
+            cpu.guest_profile_phase(phase)?;
+            Value::Unit
+        }
+        Operation::WatchGuestEntries(addresses) => {
+            cpu.watch_guest_entries(&addresses)?;
+            Value::Unit
+        }
+        Operation::TakeGuestEntrySamples => Value::GuestSamples(cpu.take_guest_entry_samples()?),
+        Operation::FinishGuestProfile => Value::GuestBlocks(cpu.finish_guest_profile()?),
+        Operation::DataCacheProfile => Value::DataCacheProfile(cpu.data_cache_profile()?),
+        Operation::ResetDataCacheProfile => {
+            cpu.reset_data_cache_profile()?;
+            Value::Unit
+        }
     };
     Ok(result)
 }
@@ -2510,6 +2553,10 @@ impl CpuWorker {
                 CallbackEntry::Mmio(mmio) => CallbackEntry::Mmio(*mmio),
                 CallbackEntry::Hook(hook) => CallbackEntry::Hook(*hook),
                 CallbackEntry::Translation(hooks) => CallbackEntry::Translation(*hooks),
+                CallbackEntry::CodeStore { callback, data } => CallbackEntry::CodeStore {
+                    callback: *callback,
+                    data: *data,
+                },
             });
         let Some(entry) = entry else {
             return CallbackResult::Error;
@@ -2614,6 +2661,13 @@ impl CpuWorker {
                 }
                 (CallbackEntry::Translation(hooks), CallbackCall::Restart(pc)) => {
                     (hooks.restart)(hooks.data, pc);
+                    CallbackResult::Unit
+                }
+                (
+                    CallbackEntry::CodeStore { callback, data },
+                    CallbackCall::CodeStore { address, size },
+                ) => {
+                    callback(data, address, size);
                     CallbackResult::Unit
                 }
                 _ => CallbackResult::Error,
@@ -2922,6 +2976,36 @@ impl Cpu for CpuWorker {
             *self.external_store_gate.borrow_mut() = Some((domain, active));
         }
         Ok(active)
+    }
+    fn start_guest_profile(&self) -> Result<(), String> {
+        self.unit(Operation::StartGuestProfile)
+    }
+    fn guest_profile_phase(&self, phase: GuestProfilePhase) -> Result<(), String> {
+        self.unit(Operation::GuestProfilePhase(phase))
+    }
+    fn watch_guest_entries(&self, addresses: &[u64]) -> Result<(), String> {
+        self.unit(Operation::WatchGuestEntries(addresses.to_vec()))
+    }
+    fn take_guest_entry_samples(&self) -> Result<Vec<GuestEntrySample>, String> {
+        match self.rpc(Operation::TakeGuestEntrySamples)? {
+            Value::GuestSamples(samples) => Ok(samples),
+            _ => Err("Unicorn CPU worker returned an unexpected reply".into()),
+        }
+    }
+    fn finish_guest_profile(&self) -> Result<Option<Vec<GuestBlockCount>>, String> {
+        match self.rpc(Operation::FinishGuestProfile)? {
+            Value::GuestBlocks(blocks) => Ok(blocks),
+            _ => Err("Unicorn CPU worker returned an unexpected reply".into()),
+        }
+    }
+    fn data_cache_profile(&self) -> Result<Option<fujimod_emulator_cpu::DataCacheProfile>, String> {
+        match self.rpc(Operation::DataCacheProfile)? {
+            Value::DataCacheProfile(profile) => Ok(profile),
+            _ => Err("Unicorn CPU worker returned an unexpected reply".into()),
+        }
+    }
+    fn reset_data_cache_profile(&self) -> Result<(), String> {
+        self.unit(Operation::ResetDataCacheProfile)
     }
     fn exception_entries(&self) -> Option<armv7a::Entries> {
         match self.rpc(Operation::ExceptionEntries).ok()? {
@@ -3679,15 +3763,25 @@ impl Cpu for CpuWorker {
         callback: Option<unsafe fn(*mut c_void, u64, usize)>,
         data: *mut c_void,
     ) -> Result<(), String> {
-        // The engine calls back through `crate::code_store`, which reads the
-        // callback and its user pointer from `InstalledCodeStore` on the engine
-        // thread and then calls that callback. Only those two fields cross the
-        // boundary, so the worker sends them directly instead of holding a box
-        // of this crate's own type; that box would be a different type on the
-        // engine side and `crate::code_store` would read it wrongly.
-        self.unit(Operation::CodeStore(
-            callback.map(|callback| CodeStoreContext { callback, data }),
-        ))
+        let id = callback
+            .map(|callback| {
+                self.next_callback().inspect(|&id| {
+                    self.callbacks
+                        .borrow_mut()
+                        .insert(id, CallbackEntry::CodeStore { callback, data });
+                })
+            })
+            .transpose()?;
+        if let Err(error) = self.unit(Operation::CodeStore(id)) {
+            if let Some(id) = id {
+                self.callbacks.borrow_mut().remove(&id);
+            }
+            return Err(error);
+        }
+        if let Some(old) = self.code_store_callback.replace(id) {
+            self.callbacks.borrow_mut().remove(&old);
+        }
+        Ok(())
     }
     fn retry_block(&self, instructions: u32) -> Result<(), String> {
         self.unit(Operation::RetryBlock(instructions))?;
@@ -3824,12 +3918,74 @@ mod architecture_tests {
     }
 
     #[test]
+    fn a_code_store_observer_runs_on_the_owner_thread() {
+        // The board's observer reads and updates owner-thread state (`Rc`,
+        // `RefCell`), so a worker must call it where every other callback is
+        // called: on the owner thread, while the engine waits.
+        let cpu = spawn_armv7a(0, 1 << 20, SharedMemory::default()).unwrap();
+        cpu.map_zeroed(0, 0x8000, 7).unwrap();
+        cpu.write_register(arm::CPSR, &0xd3u32.to_le_bytes())
+            .unwrap();
+        // 0x2000: ldr r1,[pc,#8]; ldr r2,[pc,#8]; str r1,[r2]; b .
+        let code: [u32; 6] = [
+            0xe59f_1008,
+            0xe59f_2008,
+            0xe582_1000,
+            0xeaff_fffe,
+            0,
+            0x2004,
+        ];
+        let bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
+        cpu.write_memory(0x2000, &bytes).unwrap();
+        unsafe fn record(data: *mut c_void, _: u64, _: usize) {
+            // SAFETY: the test installs a pointer to the cell below and keeps
+            // it alive while the observer is installed.
+            let threads = unsafe { &*data.cast::<std::sync::Mutex<Vec<std::thread::ThreadId>>>() };
+            threads.lock().unwrap().push(std::thread::current().id());
+        }
+        let threads = Box::new(std::sync::Mutex::new(Vec::new()));
+        let data = (&*threads as *const std::sync::Mutex<Vec<std::thread::ThreadId>>)
+            .cast_mut()
+            .cast();
+        unsafe { cpu.observe_code_stores(Some(record), data).unwrap() };
+        let run = cpu
+            .start_run(Run {
+                begin: 0x2000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(1_000_000),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while threads.lock().unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "no code-store notification");
+            match cpu.poll_run(run).unwrap() {
+                RunStatus::Running => std::thread::yield_now(),
+                RunStatus::CallbackPending => cpu.service_pending_callback(run).unwrap(),
+                RunStatus::Complete(result) => {
+                    panic!("worker run ended before any code store: {result:?}")
+                }
+            }
+        }
+        unsafe { cpu.observe_code_stores(None, std::ptr::null_mut()).unwrap() };
+        let _ = cpu.request_pause(run);
+        drop(cpu);
+        let owner = std::thread::current().id();
+        assert!(
+            threads
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|thread| *thread == owner)
+        );
+    }
+
+    #[test]
     fn a_code_store_through_a_worker_reaches_the_installed_observer() {
         // The board installs this observer so a store covering translated bytes
-        // is reported on its own. On a worker the engine calls back on the
-        // engine thread, so the callback and its user pointer must both cross
-        // the boundary; a pointer to the wrong struct there would deliver a
-        // wrong callback with a wrong context.
+        // is reported on its own. On a worker the report crosses to the owner
+        // thread like any other callback, and the owner's user pointer must
+        // reach the callback unchanged.
         //
         // The guest rewrites its own code page: `str r1,[r2]` writes the two
         // bytes at 0x2004, which are translated instructions.

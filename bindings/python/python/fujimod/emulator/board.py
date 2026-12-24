@@ -10,7 +10,8 @@ import weakref
 from collections.abc import Buffer, Mapping, Sequence
 from dataclasses import dataclass
 from os import PathLike, fspath
-from typing import Literal, Protocol, Self, TypedDict, TypeGuard, cast
+from pathlib import Path
+from typing import Literal, Protocol, Self, TypedDict, TypeGuard, cast, get_args
 
 from fujimod._native import emulator as _native
 
@@ -18,7 +19,10 @@ from .. import perf as _perf
 from .definition import Definition, Xp4Definition
 from .processor import Processor
 
-BootStatus = Literal["rec", "running", "instruction-limit", "stopped"]
+BootStatus = Literal[
+    "rec", "running", "instruction-limit", "time-limit", "powered-off", "stopped"
+]
+_BOOT_STATUSES = frozenset(get_args(BootStatus))
 ExecutionPolicy = Literal["exact", "interactive"]
 
 
@@ -105,8 +109,8 @@ class BoardState(dict[str, object]):
 def _boot_report(value: object) -> BootReport:
     report = _json_object(value)
     status = report.get("status")
-    if status not in ("rec", "running", "instruction-limit", "stopped"):
-        raise RuntimeError("Native boot report has an unknown status")
+    if status not in _BOOT_STATUSES:
+        raise RuntimeError(f"Native boot report has an unknown status: {status!r}")
     failure = report.get("failure")
     if failure is not None and not isinstance(failure, str):
         raise RuntimeError("Native boot report failure must be text or None")
@@ -456,6 +460,7 @@ class Board:
         picture_ev: float | None = None,
         picture_focus: str | None = None,
         access_point: Mapping[str, object] | None = None,
+        phone: Mapping[str, object] | None = None,
         lens: str | PathLike[str] | None = None,
         engine: Literal["unicorn", "hypervisor"] | None = None,
         execution_policy: ExecutionPolicy | None = None,
@@ -471,6 +476,7 @@ class Board:
         raw_readback_ticks: int | None = None,
         image_work_data_ticks: int | None = None,
         data_cache_checked: Sequence[Mapping[str, int]] = (),
+        data_cache_timing: bool = False,
         overlays: Sequence[str] = (),
         run_to_rec: bool | None = None,
         boot_cache: bool | None = None,
@@ -495,9 +501,11 @@ class Board:
         focus (`N` lens units or `N%` of the travel); `set_scene_ev` and
         `set_scene_focus` change them later.
         `access_point` configures the virtual network of a modeled MT5931
-        Wi-Fi endpoint, using the same mapping as `from_inputs`.
+        Wi-Fi endpoint, and `phone` a virtual phone that joins the network that
+        endpoint serves, using the same mappings as `from_inputs`.
         `lens` is the path of a lens description for an EXR II body's
-        X-mount; the mount is empty when omitted.
+        X-mount, whose mount is empty when it is omitted, or of a catalog
+        X-mount lens part for an XP5 body, which replaces the body's own lens.
         Each card (`sd_card`, `sd_card_2`, `cfexpress_card`) is a mapping of
         `present`, `write_protected` and one of `files` (card path to
         `{"source": path}` or `{"bytes": data}`), `directory` or `image`,
@@ -512,8 +520,11 @@ class Board:
         ranges (`{"address": ..., "size": ...}`) the processors' data-cache
         model follows, so a stale or dirty line read through the uncached
         alias is refused; it is slow, uses the Unicorn backend and never the
-        boot cache, and applies to EXR II bodies. Relative paths resolve from
-        the current directory.
+        boot cache, and applies to EXR II bodies. `data_cache_timing` charges
+        each processor's data-cache fills and write-backs to its virtual time
+        at the cycles the body's catalog record declares
+        (`data_cache_profiles` shows where they happened); it has the same
+        costs and limits. Relative paths resolve from the current directory.
         """
         request: dict[str, object] = {"body": cls._identifier(body, "body")}
         if firmware is not None:
@@ -531,6 +542,10 @@ class Board:
             if not isinstance(access_point, Mapping):
                 raise TypeError("access_point must be a mapping")
             request["access_point"] = dict(access_point)
+        if phone is not None:
+            if not isinstance(phone, Mapping):
+                raise TypeError("phone must be a mapping")
+            request["phone"] = dict(phone)
         for slot, card in (
             ("sd_card", sd_card),
             ("sd_card_2", sd_card_2),
@@ -617,6 +632,10 @@ class Board:
             ranges.append({"address": item["address"], "size": item["size"]})
         if ranges:
             request["data_cache_checked"] = ranges
+        if type(data_cache_timing) is not bool:
+            raise TypeError("data_cache_timing must be a bool")
+        if data_cache_timing:
+            request["data_cache_timing"] = True
         if isinstance(overlays, (str, bytes)) or not isinstance(overlays, Sequence):
             raise TypeError("overlays must be a sequence of catalog overlay IDs")
         if any(type(overlay) is not str or not overlay for overlay in overlays):
@@ -849,6 +868,26 @@ class Board:
         self._ensure_open()
         return self._native.quiescent
 
+    def data_cache_profiles(self) -> list[dict[str, object] | None]:
+        """Each processor's data-cache profile since it started or the last
+        `reset_data_cache_profiles`: accesses, fills, write-backs, the
+        instruction entries they cost, and fills and write-backs per granule
+        of physical memory. `None` for a processor whose data cache is not
+        timed (open the camera with `data_cache_timing=True`)."""
+        self._ensure_open()
+        profiles = json.loads(self._native.data_cache_profiles())
+        if not isinstance(profiles, list):
+            raise TypeError("Native data-cache profiles must be a JSON array")
+        return [
+            None if profile is None else _json_object(profile) for profile in profiles
+        ]
+
+    def reset_data_cache_profiles(self) -> None:
+        """Start every processor's data-cache profile again, for example
+        before the work to measure. Execution and the caches are unchanged."""
+        self._ensure_open()
+        self._native.reset_data_cache_profiles()
+
     @property
     def failure(self) -> dict[str, object] | None:
         self._ensure_open()
@@ -1036,6 +1075,29 @@ def make_board(
     return Board(definition, assets)
 
 
+def xp4_byte_i2c_definition(
+    soc: Mapping[str, object], board: Mapping[str, object]
+) -> list[dict[str, object]]:
+    """An XP4 definition's ``byte_i2c`` controllers, as FujiMod's XP4 catalog builds them.
+
+    ``soc`` is the processor record (its ``blocks``) and ``board`` the body's board with its
+    ``block_overrides`` and ``byte_i2c_inputs``; both are JSON values. A body declares its
+    ``byte_i2c_inputs`` with the inputs it powers on with (the configuration preset's
+    ``power_on_inputs``, else the hardware's ``reset_inputs``), not in ``hardware.board``: merge
+    those inputs into the board first, or a bare ``hardware.board`` quietly gives an empty list.
+    The list is empty when the board declares no byte I2C inputs. A bus whose ``byte-i2c-<bus>`` block is missing or is no
+    byte I2C controller, a bus with both a touch chip and register chips, or a register declared
+    twice raises ``NativeError``; the board refuses a register bus without one to eight valid
+    chips at distinct addresses when it is built.
+    """
+    result = json.loads(
+        _native.xp4_byte_i2c_definition(json.dumps(soc), json.dumps(board))
+    )
+    if not isinstance(result, list):
+        raise TypeError("Native JSON result must be a list")
+    return [_json_object(row) for row in result]
+
+
 class NativeBoardOwner(Protocol):
     """Any board object that owns one native emulator board."""
 
@@ -1197,6 +1259,22 @@ class Session:
         """Notify a device after a caller-owned external input changes."""
         self._native_board().inputs_changed(self._node(node))
 
+    def byte_i2c_register_input(
+        self, name: str, address: int, register: int, value: int
+    ) -> None:
+        """Change a declared register of the register-file chip at seven-bit
+        `address` on the X-Processor 4 byte I2C bus node `name`, as the chip's
+        own sensing would; firmware sees it only through its normal I2C
+        transactions."""
+        if type(register) is not int or not 0 <= register <= 0xFFFF:
+            raise ValueError("register must be an unsigned 16-bit integer")
+        self._native_board().byte_i2c_register_input(
+            self._node(name),
+            self._byte(address, "address"),
+            register,
+            self._byte(value, "value"),
+        )
+
     def gpio_input(self, name: str, port: int, pin: int, high: bool) -> None:
         """Drive one externally owned GPIO input pad."""
         self._native_board().gpio_input(
@@ -1222,6 +1300,27 @@ class Session:
             self._node(name), self._byte(port, "port"), self._byte(pin, "pin")
         )
         return _json_object(json.loads(state))
+
+    def detach_lens(self) -> None:
+        """Take the lens off the body's mount while the body runs."""
+        self._native_board().detach_lens()
+
+    def attach_lens(self, part: str | PathLike[str]) -> None:
+        """Fit the catalog X-mount lens part at `part` (its folder or part.json) on the
+        empty mount."""
+        path = Path(part)
+        if path.is_dir():
+            path = path / "part.json"
+        self._native_board().attach_lens(path.read_text())
+
+    def lens_zoom_step(self) -> int:
+        """Return the mounted lens's zoom step, 0 at the short end."""
+        return self._native_board().lens_zoom_step()
+
+    def set_lens_zoom_step(self, step: int) -> None:
+        """Turn the mounted lens's zoom ring to `step` of its zoom table, 0 at the
+        short end, while the body runs. A prime has only step 0."""
+        self._native_board().set_lens_zoom_step(step)
 
     def controls_connected(self) -> bool:
         """Return whether physical-control inputs are configured."""

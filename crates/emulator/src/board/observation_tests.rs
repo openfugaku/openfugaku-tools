@@ -733,6 +733,41 @@ fn a53_write_watch_ignores_read_spin_and_bounds_matching_stores() {
 }
 
 #[test]
+fn a_profile_write_watch_records_stores_but_no_fetches_from_a_watched_range() {
+    // mov r1, #0x11; str r1, [r0]: the code itself lies inside the watched range.
+    let mut board = a7_board();
+    words(&board, CODE, &[0xe3a0_1011, 0xe580_1000]);
+    board.write_register(0, arm::CORE[0], CODE + 0x80).unwrap();
+    let mut watch = board
+        .memory_write_watch_begin(vec![(CODE, CODE + 0x100)], 8, board.mappings().to_vec())
+        .unwrap();
+    run(&mut board, 2);
+    let rows = records(&watch);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["source"], "cpu-write");
+    assert_eq!(rows[0]["physical"], CODE + 0x80);
+    assert_eq!(rows[0]["value"], 0x11);
+    board.memory_watch_end(&mut watch).unwrap();
+
+    // The read watch still records both fetches before the store.
+    board.write_register(0, Register::Pc, CODE).unwrap();
+    let mut watch = board
+        .memory_watch_begin(vec![(CODE, CODE + 0x100)], 8, board.mappings().to_vec())
+        .unwrap();
+    run(&mut board, 2);
+    let sources: Vec<_> = records(&watch)
+        .iter()
+        .map(|row| row["source"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        sources,
+        ["cpu-fetch", "cpu-fetch", "cpu-write"],
+        "{sources:?}"
+    );
+    board.memory_watch_end(&mut watch).unwrap();
+}
+
+#[test]
 fn range_digest_reports_the_hash_and_the_nonzero_page_runs_of_bus_memory() {
     use sha2::{Digest, Sha256};
     let board = a7_board();
@@ -1040,4 +1075,29 @@ fn connected_clock_removes_power_at_the_guest_hold_deadline() {
     assert!(board.is_powered_off());
     assert_eq!(power.lock().unwrap().supply(), Supply::Off);
     assert!(board.now() >= clock::POWER_HOLD_RELEASE_LIMIT_TICKS);
+}
+
+#[test]
+fn pc_trace_skipping_records_the_tail_of_execution() {
+    let mut board = a7_board();
+    assert_eq!(board.execution_policy(), ExecutionPolicy::Exact);
+    // Four nops then a self-branch, so execution stays inside the code we wrote.
+    words(
+        &board,
+        CODE,
+        &[0xe1a00000, 0xe1a00000, 0xe1a00000, 0xe1a00000, 0xeafffffc],
+    );
+    let trace = board.trace_pcs_skipping(2, 3).unwrap();
+    run(&mut board, 8);
+    let entries = trace.take();
+    assert_eq!(
+        entries
+            .entries
+            .iter()
+            .map(|entry| entry.pc)
+            .collect::<Vec<_>>(),
+        vec![CODE + 12, CODE + 16]
+    );
+    assert_eq!(entries.omitted, 3);
+    assert!(board.trace_pcs_skipping(0, 0).is_err());
 }

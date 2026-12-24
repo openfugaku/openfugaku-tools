@@ -197,6 +197,50 @@ pub trait Host {
     fn console(&mut self, _line: &str) {}
 }
 
+/// One physical range that a bus master decodes differently from the other
+/// masters: its DMA in `base..base + size` reaches `target` onward instead.
+/// Processors and masters without the view keep the board's bus memory map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BusView {
+    base: u64,
+    size: u64,
+    target: u64,
+}
+impl BusView {
+    pub fn new(base: u64, size: u64, target: u64) -> Result<Self, String> {
+        let end = base.checked_add(size).ok_or("bus view range overflows")?;
+        let target_end = target
+            .checked_add(size)
+            .ok_or("bus view target overflows")?;
+        if size == 0 {
+            return Err("bus view is empty".into());
+        }
+        if base < target_end && target < end {
+            return Err("bus view overlaps its own target".into());
+        }
+        Ok(Self { base, size, target })
+    }
+    /// The bus address a transfer of `bytes` at `address` reaches. A transfer
+    /// that crosses an edge of the view has no single destination.
+    pub fn translate(&self, address: u64, bytes: usize) -> Result<u64, String> {
+        // The memory map refuses a transfer that wraps around.
+        let Some(end) = address.checked_add(bytes as u64) else {
+            return Ok(address);
+        };
+        let view_end = self.base + self.size;
+        if bytes == 0 || end <= self.base || address >= view_end {
+            Ok(address)
+        } else if address >= self.base && end <= view_end {
+            Ok(address - self.base + self.target)
+        } else {
+            Err(format!(
+                "DMA {address:#x}..{end:#x} crosses the edge of the bus view {:#x}..{view_end:#x}",
+                self.base
+            ))
+        }
+    }
+}
+
 /// One device call's context: who accessed it, the host, and the outcome.
 pub struct Cx<'a> {
     /// The accessing core; `usize::MAX` identifies a host event or input.
@@ -210,6 +254,7 @@ pub struct Cx<'a> {
     unmodeled: bool,
     tick_override: Option<u64>,
     posted_writes: Vec<PostedWrite>,
+    bus_view: Option<BusView>,
 }
 
 /// A register write that a bus-master device issues to another device's MMIO window.
@@ -231,6 +276,18 @@ impl<'a> Cx<'a> {
             unmodeled: false,
             tick_override: None,
             posted_writes: Vec::new(),
+            bus_view: None,
+        }
+    }
+    /// Give this call's DMA the device's own view of the bus.
+    pub fn with_bus_view(mut self, view: Option<BusView>) -> Self {
+        self.bus_view = view;
+        self
+    }
+    fn bus_address(&self, address: u64, bytes: usize) -> Result<u64, String> {
+        match &self.bus_view {
+            Some(view) => view.translate(address, bytes),
+            None => Ok(address),
         }
     }
     pub fn now(&self) -> u64 {
@@ -288,12 +345,13 @@ impl<'a> Cx<'a> {
         self.host.select_memory(decoder, choice)
     }
     pub fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
-        self.host.ram_read(address, out)
+        self.host
+            .ram_read(self.bus_address(address, out.len())?, out)
     }
     /// DMA data whose consumer needs an owned buffer.
     pub fn ram_bytes(&self, address: u64, size: usize) -> Result<Vec<u8>, String> {
         let mut bytes = vec![0; size];
-        self.host.ram_read(address, &mut bytes)?;
+        self.ram_read(address, &mut bytes)?;
         Ok(bytes)
     }
     pub fn ram_bytes_if_changed(
@@ -301,10 +359,12 @@ impl<'a> Cx<'a> {
         address: u64,
         previous: &[u8],
     ) -> Result<Option<Vec<u8>>, String> {
-        self.host.ram_bytes_if_changed(address, previous)
+        self.host
+            .ram_bytes_if_changed(self.bus_address(address, previous.len())?, previous)
     }
     pub fn ram_write(&mut self, address: u64, bytes: &[u8]) -> Result<(), String> {
-        self.host.ram_write(address, bytes)
+        self.host
+            .ram_write(self.bus_address(address, bytes.len())?, bytes)
     }
     /// Queue an MMIO write to another device, issued by this device as a bus master
     /// (for example a register-list DMA). The runtime bus performs the queued writes in
@@ -454,9 +514,23 @@ pub trait Device: Send + std::any::Any {
     fn lens_aperture_ring(&self) -> Option<&(dyn crate::capability::LensApertureRing + 'static)> {
         None
     }
+    fn lens_mount(&self) -> Option<&(dyn crate::capability::LensMount + 'static)> {
+        None
+    }
+    fn lens_mount_mut(&mut self) -> Option<&mut (dyn crate::capability::LensMount + 'static)> {
+        None
+    }
     fn lens_aperture_ring_mut(
         &mut self,
     ) -> Option<&mut (dyn crate::capability::LensApertureRing + 'static)> {
+        None
+    }
+    fn lens_zoom_ring(&self) -> Option<&(dyn crate::capability::LensZoomRing + 'static)> {
+        None
+    }
+    fn lens_zoom_ring_mut(
+        &mut self,
+    ) -> Option<&mut (dyn crate::capability::LensZoomRing + 'static)> {
         None
     }
     fn serial_backup_power(&self) -> Option<&(dyn crate::capability::SerialBackupPower + 'static)> {
@@ -489,6 +563,12 @@ pub trait Device: Send + std::any::Any {
         None
     }
     fn nand_store_mut(&mut self) -> Option<&mut (dyn crate::capability::NandStore + 'static)> {
+        None
+    }
+    fn flash_store(&self) -> Option<&(dyn crate::capability::FlashStore + 'static)> {
+        None
+    }
+    fn flash_store_mut(&mut self) -> Option<&mut (dyn crate::capability::FlashStore + 'static)> {
         None
     }
     fn card_slot(&self) -> Option<&(dyn crate::capability::CardSlot + 'static)> {
@@ -694,5 +774,48 @@ pub trait Device: Send + std::any::Any {
     /// The next board time at which this device has work, if any.
     fn next_deadline(&self, _now: u64) -> Option<u64> {
         None
+    }
+}
+
+#[cfg(test)]
+mod bus_view_tests {
+    use super::{BusView, Cx};
+    use crate::test_host::ram::Ram;
+
+    #[test]
+    fn a_view_moves_only_the_transfers_inside_it() {
+        let view = BusView::new(0x1000, 0x1000, 0x8000).unwrap();
+        assert_eq!(view.translate(0x1000, 0x1000), Ok(0x8000));
+        assert_eq!(view.translate(0x1ffc, 4), Ok(0x8ffc));
+        assert_eq!(view.translate(0xffc, 4), Ok(0xffc));
+        assert_eq!(view.translate(0x2000, 4), Ok(0x2000));
+        assert_eq!(view.translate(0x1800, 0), Ok(0x1800));
+        for (address, bytes) in [(0xffe, 4), (0x1ffe, 4), (0x800, 0x2000)] {
+            assert!(
+                view.translate(address, bytes)
+                    .unwrap_err()
+                    .contains("crosses the edge")
+            );
+        }
+        assert!(BusView::new(0x1000, 0, 0x8000).is_err());
+        assert!(BusView::new(u64::MAX, 2, 0).is_err());
+        assert!(BusView::new(0, 2, u64::MAX).is_err());
+        assert!(BusView::new(0x1000, 0x1000, 0x1800).is_err());
+    }
+
+    #[test]
+    fn a_context_with_a_view_reads_back_what_it_wrote_and_others_do_not() {
+        let mut ram = Ram::new(0x3000);
+        let view = BusView::new(0x1000, 0x1000, 0x2000).unwrap();
+        let mut cx = Cx::new(&mut ram, 0, 0, 0).with_bus_view(Some(view));
+        cx.ram_write(0x1010, &[1, 2, 3, 4]).unwrap();
+        assert_eq!(cx.ram_bytes(0x1010, 4).unwrap(), [1, 2, 3, 4]);
+        assert_eq!(cx.ram_bytes_if_changed(0x1010, &[1, 2, 3, 4]), Ok(None));
+        assert!(cx.ram_write(0xffe, &[0; 4]).is_err());
+        assert!(cx.ram_bytes(0x1ffe, 4).is_err());
+        drop(cx);
+        assert_eq!(ram.bytes[0x1010..0x1014], [0; 4]);
+        assert_eq!(ram.bytes[0x2010..0x2014], [1, 2, 3, 4]);
+        assert_eq!(ram.cx().ram_bytes(0x1010, 4).unwrap(), [0; 4]);
     }
 }

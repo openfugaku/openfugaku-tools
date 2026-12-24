@@ -46,9 +46,25 @@ pub struct Names {
     /// The eye sensor control and the control bus node and target address of its proximity
     /// sensor.
     pub eye_sensor: Option<((String, String), (String, u8))>,
+    /// The touch screen control and its panel: the control bus node that carries the touch
+    /// controller, and the panel's width and height.
+    pub touch_screen: Option<((String, String), (String, u16, u16))>,
+    /// The mounted lens's aperture ring, when the catalog binds its positions.
+    pub lens_aperture_ring: Option<LensRing>,
     pub rear_dial: Option<(String, String)>,
     pub front_dial: Option<(String, String)>,
     pub fn_dial: Option<(String, String)>,
+}
+
+/// A ring control whose positions set the mounted lens's aperture ring.
+pub struct LensRing {
+    pub id: String,
+    pub label: String,
+    /// Each position and the F-number in tenths it sets (`0` is A).
+    pub positions: Vec<(String, u16)>,
+    /// The session node whose device carries the mounted lens; `connect`
+    /// resolves it, and the panel has no ring without one.
+    pub node: Option<String>,
 }
 
 /// What a running session reads to start the panel.
@@ -313,6 +329,43 @@ pub fn compile(
         });
         controls.push(control);
     }
+    for dial in &options.coded_dials {
+        let (id, label) = names
+            .positions
+            .get(&dial.name)
+            .ok_or_else(|| format!("dial {} has no catalog control", dial.name))?;
+        let initial = dial
+            .position_at(idle.adc)
+            .ok_or_else(|| format!("{id} reads no position on ADC channels {:?}", dial.channels))?;
+        controls.push(Control {
+            id: id.clone(),
+            label: label.clone(),
+            kind: "dial".into(),
+            positions: dial.positions.iter().map(|p| p.label.clone()).collect(),
+            initial: initial.label.clone(),
+            unavailable: None,
+        });
+        circuits.push(Circuit {
+            controls: vec![id.clone()],
+            cases: dial
+                .positions
+                .iter()
+                .map(|p| Case {
+                    positions: vec![p.label.clone()],
+                    signals: dial
+                        .channels
+                        .iter()
+                        .zip(&p.levels)
+                        .map(|(&channel, &high)| Signal::Analog {
+                            node: nodes.adc.clone(),
+                            channel: usize::from(channel),
+                            value: if high { dial.high } else { dial.low },
+                        })
+                        .collect(),
+                })
+                .collect(),
+        });
+    }
     for switch in &options.switches {
         let (id, label) = names
             .positions
@@ -445,6 +498,40 @@ pub fn compile(
                 .collect(),
         });
     }
+    if let Some(LensRing {
+        id,
+        label,
+        positions,
+        node: Some(node),
+    }) = &names.lens_aperture_ring
+    {
+        // The ring starts at A, as the lens model powers on.
+        let initial = positions
+            .iter()
+            .find(|(_, f_tenths)| *f_tenths == 0)
+            .ok_or_else(|| format!("{id} has no A position"))?;
+        controls.push(Control {
+            id: id.clone(),
+            label: label.clone(),
+            kind: "ring".into(),
+            positions: positions.iter().map(|(p, _)| p.clone()).collect(),
+            initial: initial.0.clone(),
+            unavailable: None,
+        });
+        circuits.push(Circuit {
+            controls: vec![id.clone()],
+            cases: positions
+                .iter()
+                .map(|(position, f_tenths)| Case {
+                    positions: vec![position.clone()],
+                    signals: vec![Signal::LensApertureRing {
+                        node: node.clone(),
+                        value: *f_tenths,
+                    }],
+                })
+                .collect(),
+        });
+    }
     // Firmware scanner records are not located for these controls, so a
     // press holds for a few key scans instead of waiting for an acknowledgment.
     let hold_ticks = (ticks_per_second / 10).max(1);
@@ -469,6 +556,7 @@ pub fn compile(
                     .collect()
             }),
             initial: (!momentary).then(|| control.initial.clone()),
+            power_on_position: None,
             relative: None,
             width: None,
             height: None,
@@ -513,6 +601,7 @@ pub fn compile(
             unavailable: None,
             positions: None,
             initial: None,
+            power_on_position: None,
             relative: Some(true),
             width: None,
             height: None,
@@ -555,6 +644,29 @@ pub fn compile(
     if let Some(dial) = &options.fn_dial {
         rotary(&names.fn_dial, nodes.fn_dial.as_ref(), dial.edges_per_step)?;
     }
+    if let Some(((id, label), (node, width, height))) = &names.touch_screen {
+        catalog.push(ControlInput {
+            id: id.clone(),
+            label: label.clone(),
+            kind: "touch".into(),
+            supported: true,
+            unavailable: None,
+            positions: None,
+            initial: None,
+            power_on_position: None,
+            relative: None,
+            width: Some(*width),
+            height: Some(*height),
+            stages: None,
+        });
+        interfaces.push(Interface::Touch {
+            id: id.clone(),
+            node: node.clone(),
+            width: *width,
+            height: *height,
+            offsets: [0, 0],
+        });
+    }
     Ok(Panel {
         wiring: Spec { controls, circuits },
         confirmation: contact_driver::Spec {
@@ -594,6 +706,20 @@ pub fn connect(
         });
         if !wired {
             names.eye_sensor = None;
+        }
+    }
+    // The aperture ring belongs to the lens mount's device.
+    if let Some(ring) = &mut names.lens_aperture_ring {
+        use fujimod_emulator_devices::capability::LensApertureRing;
+        let mut mounts = session.nodes.iter().filter(|&(_, &node)| {
+            session
+                .board
+                .inspect_capability::<dyn LensApertureRing, _>(node, |ring| ring.aperture_ring())
+                .is_ok()
+        });
+        ring.node = mounts.next().map(|(name, _)| name.clone());
+        if mounts.next().is_some() {
+            return Err("more than one XP5 lens mount offers an aperture ring".into());
         }
     }
     let adc = format!("{:#x}", fujimod_emulator_xp5_io::adc::BASE);
@@ -758,6 +884,8 @@ mod tests {
             ("fn1_button", 12, 2869),
             ("fn2_button", 12, 2230),
             ("fn3_button", 11, 2230),
+            ("wb_button", 12, 3439),
+            ("secondary_monitor_backlight_button", 5, 391),
         ] {
             let pressed = switches.transition(id, "pressed").unwrap();
             assert!(
@@ -783,6 +911,31 @@ mod tests {
             .unwrap();
         assert!(pressed.signals().unwrap().contains(&record_pad(false)));
         assert!(switches.signals().unwrap().contains(&record_pad(true)));
+    }
+
+    #[test]
+    fn xh2s_iso_and_shutter_drive_the_active_low_contacts() {
+        let switches = SwitchPanel::new(xh2s(3774).wiring).unwrap();
+        let gpio = |pin, high| Signal::Gpio {
+            node: "gpio".into(),
+            pin: Pin { port: 0, pin },
+            high,
+        };
+        let iso = switches.transition("iso_button", "pressed").unwrap();
+        assert!(iso.signals().unwrap().contains(&gpio(14, false)));
+        let released = iso.transition("iso_button", "released").unwrap();
+        assert!(released.signals().unwrap().contains(&gpio(14, true)));
+        let mut shutter = released;
+        for (position, half_high, full_high) in [
+            ("half", false, true),
+            ("full", false, false),
+            ("released", true, true),
+        ] {
+            shutter = shutter.transition("shutter_button", position).unwrap();
+            let signals = shutter.signals().unwrap();
+            assert!(signals.contains(&gpio(0, half_high)), "{position}");
+            assert!(signals.contains(&gpio(1, full_high)), "{position}");
+        }
     }
 
     #[test]
@@ -881,8 +1034,62 @@ mod tests {
     }
 
     #[test]
+    fn xm5_aperture_ring_positions_set_the_mounted_lens_ring() {
+        let resolved = ResolvedConfiguration::bundled("xm5-130").unwrap();
+        let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
+        let mut names = crate::ladder_controls::panel_names(&resolved).unwrap();
+        let ring = names.lens_aperture_ring.as_mut().unwrap();
+        assert_eq!(ring.id, "aperture_ring");
+        assert_eq!(ring.positions.len(), 29);
+        let nodes = Nodes {
+            adc: "adc".into(),
+            gpio: "gpio".into(),
+            power: ("spi".into(), 0),
+            rear_dial: None,
+            front_dial: None,
+            fn_dial: None,
+        };
+        // The body's power-on samples: mode dial at its stock position, film dial at PROVIA.
+        let idle = Idle {
+            adc: &[
+                2713, 4095, 4095, 4095, 4095, 0, 0, 4095, 0, 0, 4095, 4095, 4095, 4095, 4095,
+            ],
+            register: &|_| Ok(0),
+        };
+        // Without a lens mount node the body has no ring control.
+        let panel = compile(&options, &names, &nodes, &idle, 1_000_000_000).unwrap();
+        assert!(
+            !panel
+                .wiring
+                .controls
+                .iter()
+                .any(|c| c.id == "aperture_ring")
+        );
+        names.lens_aperture_ring.as_mut().unwrap().node = Some("lens".into());
+        let panel = compile(&options, &names, &nodes, &idle, 1_000_000_000).unwrap();
+        let switches = SwitchPanel::new(panel.wiring.clone()).unwrap();
+        assert_eq!(switches.positions()["aperture_ring"], "A");
+        let stop = switches.transition("aperture_ring", "2.8").unwrap();
+        assert!(stop.signals().unwrap().contains(&Signal::LensApertureRing {
+            node: "lens".into(),
+            value: 28
+        }));
+    }
+
+    #[test]
     fn xh2s_declares_two_eye_sensor_poses() {
         let resolved = ResolvedConfiguration::bundled("xh2s-730").unwrap();
+        let controls = resolved.reference.physical_controls.as_ref().unwrap();
+        let positions = controls["controls"]["eye_sensor"]["positions"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            positions
+                .iter()
+                .map(|pose| pose["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["away", "near"]
+        );
         let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
         let names = crate::ladder_controls::panel_names(&resolved).unwrap();
         let nodes = Nodes {
@@ -1093,8 +1300,9 @@ mod tests {
         );
     }
 
-    /// The X-S20's hand-arranged panel binds only inputs its session offers, so the desktop
-    /// window shows it instead of the default layout.
+    /// The X-S20's hand-arranged panel places every control that is not mechanical, but the
+    /// touch screen, and each one it binds outside the known unwired controls is an input its
+    /// session offers.
     #[test]
     fn xs20_body_panel_binds_session_inputs() {
         let resolved = ResolvedConfiguration::bundled("xs20-330").unwrap();
@@ -1154,12 +1362,81 @@ mod tests {
         for node in layout["layout"].as_array().unwrap() {
             bound(node, &mut ids);
         }
-        assert_eq!(ids.len(), 22);
-        let missing: Vec<_> = ids
+        assert_eq!(ids.len(), 24);
+        // The panel draws these disabled. The aperture ring is offered only once a session
+        // mounts a lens; the Bluetooth key has no located wiring.
+        let unwired = std::collections::BTreeSet::from(["aperture_ring", "bluetooth_button"]);
+        let missing: std::collections::BTreeSet<_> = ids
             .iter()
-            .filter(|id| !offered.contains(id.as_str()))
+            .map(String::as_str)
+            .filter(|id| !offered.contains(id))
             .collect();
-        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(missing, unwired);
+    }
+
+    #[test]
+    fn xs20_touch_screen_is_a_touch_input_on_its_panel_bus() {
+        let resolved = ResolvedConfiguration::bundled("xs20-330").unwrap();
+        let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
+        let names = crate::ladder_controls::panel_names(&resolved).unwrap();
+        assert_eq!(
+            names.touch_screen,
+            Some((
+                ("touch_screen".into(), "Touch screen".into()),
+                ("0xff926000".into(), 960, 640)
+            ))
+        );
+        let mut adc = vec![4095u16; 15];
+        for dial in &options.dials {
+            adc[dial.channel as usize] = dial.positions[0].sample;
+        }
+        let nodes = Nodes {
+            adc: "adc".into(),
+            gpio: "gpio".into(),
+            power: ("spi".into(), 2),
+            rear_dial: None,
+            front_dial: None,
+            fn_dial: None,
+        };
+        let idle = Idle {
+            adc: &adc,
+            register: &|_| Ok(0),
+        };
+        let panel = compile(&options, &names, &nodes, &idle, 1_000_000_000).unwrap();
+        let input = panel
+            .confirmation
+            .catalog
+            .iter()
+            .find(|input| input.id == "touch_screen")
+            .unwrap();
+        assert_eq!(
+            (
+                input.kind.as_str(),
+                input.supported,
+                input.width,
+                input.height
+            ),
+            ("touch", true, Some(960), Some(640))
+        );
+        assert!(
+            panel
+                .confirmation
+                .interfaces
+                .iter()
+                .any(|interface| matches!(
+                    interface,
+                    Interface::Touch { id, node, width: 960, height: 640, offsets: [0, 0] }
+                        if id == "touch_screen" && node == "0xff926000"
+                ))
+        );
+        // A body that wires no touch controller offers no touch input.
+        let other = ResolvedConfiguration::bundled("xh2s-730").unwrap();
+        assert!(
+            crate::ladder_controls::panel_names(&other)
+                .unwrap()
+                .touch_screen
+                .is_none()
+        );
     }
 
     #[test]
@@ -1262,6 +1539,16 @@ mod tests {
         assert!(stick.signals().unwrap().contains(&analog(2, 850)));
         let bt = switches.transition("bluetooth_button", "pressed").unwrap();
         assert!(bt.signals().unwrap().contains(&analog(8, 2584)));
+        assert!(
+            switches
+                .transition("front_command_dial.press", "pressed")
+                .is_ok()
+        );
+        assert!(
+            switches
+                .transition("rear_command_dial.press", "pressed")
+                .is_ok()
+        );
         let grip = switches
             .transition("control_lever.toward_grip", "pressed")
             .unwrap();
@@ -1306,7 +1593,7 @@ mod tests {
             dials,
             [
                 ("rear_command_dial", "spi", 1),
-                ("front_command_dial", "front-dial", 1)
+                ("front_command_dial", "front-dial", 4)
             ]
         );
     }

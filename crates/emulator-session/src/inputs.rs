@@ -14,8 +14,8 @@ pub struct Panel {
     pub confirmation: super::contact_driver::Spec,
 }
 use fujimod_emulator_devices::capability::{
-    AnalogInputs, GpioInputs, GravityInput, LensApertureRing, ProximityInput, SerialStatus,
-    TouchPanel,
+    AnalogInputs, GpioInputs, GravityInput, LensApertureRing, LensMount, LensZoomRing,
+    ProximityInput, SerialStatus, TouchPanel,
 };
 
 /// Host-visible controls and their current positions.
@@ -31,6 +31,64 @@ pub struct ControlState {
 }
 
 impl Session {
+    /// Each board node once. Several names can share a node: EXR II folds
+    /// every DMA channel's node, the X-mount lens's among them, into its
+    /// controller's.
+    fn distinct_nodes(&self) -> std::collections::BTreeSet<usize> {
+        self.nodes.values().copied().collect()
+    }
+    /// The one node whose device is a lens mount.
+    fn lens_mount_node(&self) -> Result<usize, String> {
+        let mut mounts = self.distinct_nodes().into_iter().filter(|&node| {
+            self.board
+                .inspect_capability::<dyn LensMount, _>(node, |_| Ok(()))
+                .is_ok()
+        });
+        let node = mounts.next().ok_or("this body has no lens mount")?;
+        if mounts.next().is_some() {
+            return Err("this body has more than one lens mount".into());
+        }
+        Ok(node)
+    }
+    /// The one node whose device turns a mounted lens's zoom ring.
+    fn lens_zoom_ring_node(&self) -> Result<usize, String> {
+        let mut rings = self.distinct_nodes().into_iter().filter(|&node| {
+            self.board
+                .inspect_capability::<dyn LensZoomRing, _>(node, |_| Ok(()))
+                .is_ok()
+        });
+        let node = rings.next().ok_or("this body has no lens zoom ring")?;
+        if rings.next().is_some() {
+            return Err("this body has more than one lens zoom ring".into());
+        }
+        Ok(node)
+    }
+    /// The mounted lens's zoom step, 0 at the short end.
+    pub fn lens_zoom_step(&self) -> Result<u8, String> {
+        self.board
+            .inspect_capability::<dyn LensZoomRing, _>(self.lens_zoom_ring_node()?, |ring| {
+                ring.zoom_step()
+            })
+    }
+    /// Turn the mounted lens's zoom ring to a step, as a photographer does
+    /// with the body on. A step the lens does not have is refused.
+    pub fn set_lens_zoom_step(&mut self, step: u8) -> Result<(), String> {
+        let node = self.lens_zoom_ring_node()?;
+        self.board
+            .edit_capability::<dyn LensZoomRing, _>(node, |ring| ring.set_zoom_step(step))
+    }
+    /// Take the lens off the body's mount, as a photographer does with the body on.
+    pub fn detach_lens(&mut self) -> Result<(), String> {
+        let node = self.lens_mount_node()?;
+        self.board
+            .edit_capability::<dyn LensMount, _>(node, |mount| mount.detach_lens())
+    }
+    /// Fit the lens a catalog lens part document describes on the empty mount.
+    pub fn attach_lens(&mut self, part: &serde_json::Value) -> Result<(), String> {
+        let node = self.lens_mount_node()?;
+        self.board
+            .edit_capability::<dyn LensMount, _>(node, |mount| mount.attach_lens(part))
+    }
     pub fn adc_samples(&self, node: &str) -> Result<Vec<u16>, String> {
         self.board
             .inspect_capability::<dyn AnalogInputs, _>(self.node(node)?, |adc| {
@@ -70,26 +128,11 @@ impl Session {
         }
         Ok(())
     }
-    pub fn configure_controls(&mut self, mut spec: Spec) -> Result<(), String> {
+    pub fn configure_controls(&mut self, spec: Spec) -> Result<(), String> {
         if self.controls.is_some() {
             return Err("physical controls are already connected".into());
         }
-        for control in &mut spec.controls {
-            if let Some(position) = self.initial_positions.get(&control.id) {
-                if !control
-                    .positions
-                    .iter()
-                    .any(|declared| declared == position)
-                {
-                    return Err(format!(
-                        "initial position {position} is not declared for {}",
-                        control.id
-                    ));
-                }
-                control.initial = position.clone();
-            }
-        }
-        let panel = SwitchPanel::new(spec)?;
+        let panel = SwitchPanel::with_positions(spec, &self.initial_positions)?;
         // Check every compiled position's endpoints, including choices that
         // are not initially selected. No unavailable target can masquerade as
         // a usable control merely because its initial value was harmless.
@@ -199,6 +242,12 @@ impl Session {
                         |ring| ring.aperture_ring().map(|_| ()),
                     )?;
                 }
+                Signal::LensZoomRing { node, .. } => {
+                    self.board
+                        .inspect_capability::<dyn LensZoomRing, _>(self.node(node)?, |ring| {
+                            ring.zoom_step().map(|_| ())
+                        })?;
+                }
             }
         }
         for (node, changes) in pins {
@@ -251,6 +300,12 @@ impl Session {
                             ring.set_aperture_ring(*value)
                         })?;
                 }
+                Signal::LensZoomRing { node, step } => {
+                    self.board
+                        .edit_capability::<dyn LensZoomRing, _>(self.node(node)?, |ring| {
+                            ring.set_zoom_step(*step)
+                        })?;
+                }
             }
         }
         for (node, changes) in pins {
@@ -272,10 +327,14 @@ impl Session {
     }
     pub fn set_position(&mut self, id: &str, position: &str) -> Result<(), String> {
         self.admit_position(id, position)?;
-        self.apply_contact_position(id, position)
+        if self.apply_contact_position(id, position)? {
+            self.advance_power_cycle(Some(self.board.now()))?;
+        }
+        Ok(())
     }
     pub fn admit_position(&self, id: &str, position: &str) -> Result<(), String> {
-        if self.contact_driver.as_ref().is_some_and(|d| d.owns(id)) {
+        let wakes_power = self.powered_off() && self.is_power_switch(id);
+        if !wakes_power && self.contact_driver.as_ref().is_some_and(|d| d.owns(id)) {
             return Err("wait for queued physical transitions before setting this position".into());
         }
         self.controls
@@ -288,22 +347,25 @@ impl Session {
         &mut self,
         id: &str,
         position: &str,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let next = self
             .controls
             .as_ref()
             .ok_or("physical controls are not connected")?
             .transition(id, position)?;
-        self.apply_signals(&next.signals()?)?;
+        if !self.board.is_powered_off() {
+            self.apply_signals(&next.signals()?)?;
+        }
+        let wake = self.forward_power_switch(id, position)?;
         self.controls = Some(next);
-        Ok(())
+        Ok(wake)
     }
     pub fn control_state(&self) -> Result<ControlState, String> {
         let panel = self
             .controls
             .as_ref()
             .ok_or("physical controls are not connected")?;
-        let inputs = self
+        let mut inputs = self
             .contact_driver
             .as_ref()
             .map(|d| d.spec.catalog.clone())
@@ -328,6 +390,7 @@ impl Session {
                                 .collect(),
                         ),
                         initial: Some(c.initial.clone()),
+                        power_on_position: None,
                         relative: None,
                         width: None,
                         height: None,
@@ -335,6 +398,13 @@ impl Session {
                     })
                     .collect()
             });
+        for input in &mut inputs {
+            input.power_on_position = self
+                .power_cycle
+                .as_ref()
+                .and_then(|cycle| cycle.switch_on_position(&input.id))
+                .map(str::to_owned);
+        }
         Ok(ControlState {
             inputs,
             positions: panel.positions().clone(),

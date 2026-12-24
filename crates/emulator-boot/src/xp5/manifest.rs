@@ -25,6 +25,10 @@ pub struct BootState {
     /// companion firmware reaches DRAM the SoC windows do not cover.
     #[serde(default)]
     pub companion_window: Vec<CompanionWindow>,
+    /// Memory only the imaging blocks reach, for a firmware that gives them buffers where the
+    /// other bus masters see the flash copy, the companion SRAM or nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imaging_ram: Option<ImagingRam>,
     /// The run's device windows, built from the catalog (`with_catalog_windows`); a
     /// manifest declares none.
     #[serde(default)]
@@ -77,6 +81,13 @@ pub struct CompanionWindow {
     pub address: u64,
     /// Physical address it reaches.
     pub physical: u64,
+    pub size: u64,
+}
+/// The bus addresses at which the imaging blocks reach memory of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImagingRam {
+    pub base: u64,
     pub size: u64,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -276,6 +287,36 @@ mod tests {
     }
 
     #[test]
+    fn only_the_xh2s_declares_imaging_ram_and_it_holds_both_still_buffers() {
+        for bundled in super::BUNDLED {
+            let state = BootState::for_firmware(bundled.firmware, None).unwrap();
+            assert_eq!(
+                state.imaging_ram.is_some(),
+                bundled.firmware == "xh2s-730",
+                "{}",
+                bundled.firmware
+            );
+            // The serialized manifest is part of a run's identity: a body without the
+            // declaration keeps the one it had.
+            assert_eq!(
+                serde_json::to_value(&state)
+                    .unwrap()
+                    .get("imaging_ram")
+                    .is_some(),
+                state.imaging_ram.is_some()
+            );
+        }
+        let ram = BootState::for_firmware("xh2s-730", None)
+            .unwrap()
+            .imaging_ram
+            .unwrap();
+        // Address and size of the records at 0x371a5d8 and 0x371a608.
+        for (address, size) in [(0xf777_c000u64, 0x343_5000u64), (0xfbbb_e000, 0x343_5000)] {
+            assert!(ram.base <= address && address + size <= ram.base + ram.size);
+        }
+    }
+
+    #[test]
     fn xh2s_viewfinder_writes_use_spi_mode_zero() {
         let windows = xh2s_windows();
         let spi = windows
@@ -311,6 +352,32 @@ mod tests {
         assert_eq!(part(0x39)["kind"].as_str(), Some("tmd2772-proximity"));
         assert_eq!(part(0x39)["interrupt"].as_integer(), Some(122));
         assert!(part(0x36).get("interrupt").is_none());
+    }
+
+    #[test]
+    fn xs20_touch_panel_is_wired_to_i2c2_with_its_body_interrupt() {
+        let state = BootState::for_firmware("xs20-330", None)
+            .unwrap()
+            .with_catalog_windows(
+                &fujimod_catalog_resolution::ResolvedConfiguration::bundled("xs20-330").unwrap(),
+            )
+            .unwrap();
+        let bus = state
+            .device
+            .iter()
+            .find(|device| device.base == 0xff92_6000)
+            .expect("X-S20 I2C port 2");
+        let [target] = bus.options["targets"].as_array().unwrap().as_slice() else {
+            panic!("one target");
+        };
+        assert_eq!(target["address"].as_integer(), Some(0x24));
+        let part = &target["part"];
+        assert_eq!(part["kind"].as_str(), Some("hid-touch-panel"));
+        assert_eq!(part["interrupt"].as_integer(), Some(102));
+        assert_eq!(part["width"].as_integer(), Some(960));
+        assert_eq!(part["height"].as_integer(), Some(640));
+        assert_eq!(part["rotated"].as_bool(), Some(true));
+        fujimod_emulator_xp5_board::board::i2c::build(bus.base, bus.size, &bus.options).unwrap();
     }
 
     #[test]

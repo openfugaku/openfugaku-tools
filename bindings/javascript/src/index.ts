@@ -1,7 +1,15 @@
 import { serviceValues, definitionValues, valueSchemas } from '../pkg/service-values.js';
 export type * from '../pkg/fujimod.js';
 import * as native from '../pkg/fujimod.js';
-export { default as initialize } from '../pkg/fujimod.js';
+// wasm-bindgen caches the instance only after instantiation finishes.
+let startup: ReturnType<typeof native.default> | undefined;
+export function initialize(...args: Parameters<typeof native.default>) {
+  startup ??= native.default(...args).catch((error: unknown) => {
+    startup = undefined;
+    throw error;
+  });
+  return startup;
+}
 export type {
   Session,
   Memory,
@@ -120,6 +128,8 @@ export const catalog = Object.freeze({
   bulkProfiles: native.catalogBulkProfiles,
   /** Table generation outcomes for every attempted firmware. */
   generationResults: native.catalogGenerationResults,
+  /** Whether a firmware's flash backup needs `prepareServiceSession` run before it. */
+  flashBackupRequiresServiceSession: native.flashBackupRequiresServiceSession,
   FirmwareIdentity: native.FirmwareIdentity,
   DefinitionFailureKind: native.DefinitionFailureKind,
   isError: isDefinitionError,

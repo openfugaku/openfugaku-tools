@@ -749,6 +749,7 @@ fn block_register_layouts(
             | BlockDevice::GicV3 { .. }
             | BlockDevice::StillEngine { .. }
             | BlockDevice::FilterEngine { .. }
+            | BlockDevice::KbEngine { .. }
             | BlockDevice::Dsp { .. }
             | BlockDevice::CountdownTimer { .. }
             | BlockDevice::ControlGroup { .. }
@@ -1035,6 +1036,7 @@ fn serial_nodes(
         if reset.sub_cpu.is_some()
             || reset.battery_gauge.is_some()
             || reset.lens.is_some()
+            || reset.stabilizer.is_some()
             || !reset.idle_serial_ports.is_empty()
         {
             return Err("serial peers require the serial port map".into());
@@ -1066,12 +1068,20 @@ fn serial_nodes(
     for idle in &reset.idle_serial_ports {
         claim(idle.port, "idle serial")?;
     }
+    if let Some(stabilizer) = &reset.stabilizer {
+        claim(stabilizer.port, "stabilizer")?;
+    }
     if !extra.is_empty() && reset.sub_cpu.is_none() {
         return Err("sub-CPU registers require a declared sub-CPU".into());
     }
     let mut nodes = Vec::new();
     for (n, &base) in ports.bases.iter().enumerate() {
-        if reset.lens.as_ref().is_some_and(|lens| lens.port == base) {
+        if reset.lens.as_ref().is_some_and(|lens| lens.port == base)
+            || reset
+                .stabilizer
+                .as_ref()
+                .is_some_and(|stabilizer| stabilizer.port == base)
+        {
             continue;
         }
         let gauge_registers = reset
@@ -1085,6 +1095,11 @@ fn serial_nodes(
                     .map(|r| (r.register, r.value))
                     .collect::<Vec<_>>()
             });
+        let gauge_frame_bytes = reset
+            .battery_gauge
+            .as_ref()
+            .filter(|gauge| gauge.port == base)
+            .and_then(|gauge| gauge.frame_bytes);
         let peer = if let Some(sub_cpu) = reset.sub_cpu.as_ref().filter(|s| s.port == base) {
             let mut registers: Vec<Value> = sub_cpu
                 .registers
@@ -1101,14 +1116,29 @@ fn serial_nodes(
                 })),
             });
             if let Some(registers) = gauge_registers {
+                if gauge_frame_bytes.is_some() {
+                    return Err(
+                        "battery gauge frame length is not supported on a sub-CPU port".into(),
+                    );
+                }
                 peer["frames"] = json!(registers);
             }
             peer
         } else if let Some(registers) = gauge_registers {
-            json!({
+            let mut peer = json!({
                 "kind": "frames",
                 "registers": registers,
-            })
+            });
+            if let Some(select) = reset.battery_gauge.as_ref().and_then(|g| g.select.as_ref()) {
+                peer["select"] = json!({
+                    "port": select.port, "pin": select.pin,
+                    "active_high": select.active_high,
+                });
+            }
+            if let Some(bytes) = gauge_frame_bytes {
+                peer["frame_bytes"] = json!(bytes);
+            }
+            peer
         } else if reset.idle_serial_ports.iter().any(|idle| idle.port == base) {
             json!({ "kind": "idle" })
         } else {
@@ -1776,6 +1806,28 @@ fn nodes(
             }),
         );
     }
+    if let Some(stabilizer) = &reset.stabilizer {
+        stabilizer.validate()?;
+        let replies = stabilizer
+            .replies
+            .iter()
+            .map(|&(id, data)| {
+                Ok::<_, String>((
+                    u32::try_from(id).map_err(|error| error.to_string())?,
+                    u16::try_from(data).map_err(|error| error.to_string())?,
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        node(
+            "stabilizer".into(),
+            json!({
+                "kind": "stabilizer", "port": stabilizer.port,
+                "replies": replies, "power": stabilizer.power, "ready": stabilizer.ready,
+                "line": stabilizer.line, "ready_ticks": stabilizer.ready_ticks,
+                "release_ticks": stabilizer.release_ticks, "poll_ticks": stabilizer.poll_ticks,
+            }),
+        );
+    }
     if let Some(shutter) = &reset.shutter {
         node(
             "shutter".into(),
@@ -2182,11 +2234,11 @@ mod tests {
     }
 
     #[test]
-    fn only_the_xt20_body_adds_the_h264_and_playback_registers() {
-        for (configuration, expected) in [
-            ("gfx50r-311", false),
-            ("xt2-441", false),
-            ("xt20-211", true),
+    fn the_h264_registers_are_xt20_only_and_the_playback_display_is_xt20_and_xt2() {
+        for (configuration, expected, playback_display) in [
+            ("gfx50r-311", false, false),
+            ("xt2-441", false, true),
+            ("xt20-211", true, true),
         ] {
             let resolved = ResolvedConfiguration::bundled(configuration).unwrap();
             let maps = block_register_layouts(
@@ -2210,7 +2262,7 @@ mod tests {
                 maps.register_blocks
                     .iter()
                     .any(|block| block.base == 0xfffd_5000),
-                expected,
+                playback_display,
                 "{configuration} playback display block"
             );
         }
@@ -3083,6 +3135,93 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(registers.last().unwrap(), &json!([0x70, 0xa5]));
+    }
+
+    #[test]
+    fn xh1_graph_declares_the_stabilizer_and_a_selected_gauge() {
+        let resolved = ResolvedConfiguration::bundled("xh1-215").unwrap();
+        let maps = block_register_layouts(
+            &resolved.reference.soc,
+            &body_board(&resolved).unwrap().block_overrides,
+        )
+        .unwrap();
+        let reset = resolved.hardware_inputs().unwrap().clone();
+        let serials = super::serial_nodes(&maps, &reset, &[]).unwrap();
+        // Serial4 belongs to the stabilizer, so no serial-port node claims it.
+        assert!(
+            serials
+                .iter()
+                .all(|node| node["model"]["base"] != 4294098944u64)
+        );
+        let gauge = serials
+            .iter()
+            .find(|node| node["model"]["base"] == 4294086656u64)
+            .unwrap();
+        assert_eq!(gauge["model"]["peer"]["kind"], "frames");
+        assert_eq!(
+            gauge["model"]["peer"]["select"],
+            json!({ "port": 12, "pin": 5, "active_high": true })
+        );
+        let starts = starts();
+        let assets = BTreeMap::from([(
+            "xh1-215-statistics-window".to_string(),
+            include_bytes!("../../../configurations/emulator/assets/xh1-215-statistics-window.bin")
+                .to_vec(),
+        )]);
+        let inputs = Inputs {
+            starts: &starts,
+            sub_cpu_registers: &[],
+            assets: &assets,
+            sensor_image: None,
+        };
+        let banks = ram_banks(&resolved.reference.soc.memory_regions);
+        let nodes = super::nodes(
+            &maps,
+            &reset,
+            resolved.dram_address_space_limit_bytes().unwrap(),
+            &banks,
+            &inputs,
+        )
+        .unwrap();
+        let stabilizer = nodes
+            .iter()
+            .find(|node| node["name"] == "stabilizer")
+            .unwrap();
+        assert_eq!(stabilizer["model"]["kind"], "stabilizer");
+        assert_eq!(stabilizer["model"]["port"], 4294098944u64);
+        assert_eq!(stabilizer["model"]["line"], 9);
+        assert_eq!(stabilizer["model"]["ready"], json!([0, 9]));
+        let _: fujimod_emulator_xpp::board::Node =
+            serde_json::from_value(stabilizer.clone()).unwrap();
+    }
+
+    #[test]
+    fn xh1_command_dials_rest_in_phase_three() {
+        // Both X-H1 command dials declare rest phase 3, the state the body
+        // drives at initialization; the X-T20 declaration above is unchanged.
+        let resolved = ResolvedConfiguration::bundled("xh1-215").unwrap();
+        let assets = BTreeMap::from([(
+            "xh1-215-statistics-window".to_string(),
+            include_bytes!("../../../configurations/emulator/assets/xh1-215-statistics-window.bin")
+                .to_vec(),
+        )]);
+        let assembly = assemble(
+            &resolved,
+            &Inputs {
+                starts: &starts(),
+                sub_cpu_registers: &[],
+                assets: &assets,
+                sensor_image: None,
+            },
+        )
+        .unwrap();
+        for name in ["controls-encoder-front", "controls-encoder-rear"] {
+            assert_eq!(
+                node(&assembly.devices, name)["options"]["rest_phase"],
+                json!(3),
+                "{name}"
+            );
+        }
     }
 
     #[test]

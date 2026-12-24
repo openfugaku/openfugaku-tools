@@ -29,7 +29,7 @@
   },
   "x100-211": {
     "name": "x100",
-    "description": "Fujifilm X100"
+    "description": "Fujifilm X100 (EXR Processor)"
   },
   "x100f-212": {
     "name": "x100f",
@@ -81,7 +81,7 @@
   },
   "xa3-222": {
     "name": "x-a3",
-    "description": "Fujifilm X-A3 (EXR Processor 2)"
+    "description": "Fujifilm X-A3 (Milbeaut EV9XES)"
   },
   "xa5-203": {
     "name": "x-a5",
@@ -125,7 +125,7 @@
   },
   "xh1-215": {
     "name": "x-h1",
-    "description": "Fujifilm X-H1"
+    "description": "Fujifilm X-H1 (X-Processor Pro)"
   },
   "xh2-530": {
     "name": "x-h2",
@@ -225,7 +225,7 @@
   },
   "xt30ii-204": {
     "name": "x-t30-ii",
-    "description": "Fujifilm X-T30 II"
+    "description": "Fujifilm X-T30 II (X-Processor 4)"
   },
   "xt30iii-110": {
     "name": "x-t30-iii",

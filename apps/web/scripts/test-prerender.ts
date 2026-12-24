@@ -9,7 +9,7 @@ import { resolve, sep, extname } from 'node:path';
 import { chromium, webkit } from 'playwright';
 import assert from 'node:assert/strict';
 import { siteRoutes } from './prerender.ts';
-import { componentHref, isFluidKit } from '../src/docs/sdk-routes.ts';
+import { cameraIconsRoot, componentHref, isFluidKit } from '../src/docs/sdk-routes.ts';
 import { readSdkDocs, sdkDocsPath } from './sdk-docs.ts';
 import { manualChapters, manualMenuRows, manualPageAt } from '../src/docs/manual-data.ts';
 import { manualMenus, manualPagePath, manualRoot } from '../src/docs/manual-routes.ts';
@@ -113,6 +113,30 @@ try {
       for (const route of routes) {
         const page = await noJs.newPage();
         assert.equal((await page.goto(base + route))?.status(), 200, `Prerender route: ${route}`);
+        if (route === cameraIconsRoot) {
+          const links = page.locator('.camera-icon-grid a[download]');
+          const files = await Promise.all(
+            ['svg', 'controls'].map(async (folder) =>
+              (await readdir(resolve('../../packages/camera-icons', folder)))
+                .filter((name) => name.endsWith('.svg'))
+                .map((name) => name.replace('.generated.svg', '.svg')),
+            ),
+          );
+          assert.deepEqual(
+            (
+              await links.evaluateAll((nodes) =>
+                nodes.map((node) => node.getAttribute('download') ?? ''),
+              )
+            ).sort(),
+            files.flat().sort(),
+          );
+          const film = page.locator('a[download="hide-films.svg"] img');
+          assert.equal(await film.evaluate((img: HTMLImageElement) => img.width), 90);
+          await page.getByLabel('Selected', { exact: true }).check();
+          await page.getByLabel('1×', { exact: true }).check();
+          assert.equal(await film.evaluate((img: HTMLImageElement) => img.width), 45);
+          assert.equal(await film.evaluate((img) => getComputedStyle(img).filter), 'invert(0)');
+        }
         const component = references.get(route);
         if (component) {
           const declarations = await page.locator('.sdk-declaration').evaluateAll((sections) =>
@@ -382,15 +406,31 @@ try {
           );
         }
         assert.deepEqual(await header.locator('nav a').allTextContents(), [
+          'Cameras',
+          'Releases',
+          'Community',
           'Manual',
-          'SDK',
           'Emulator',
           'Safety',
-          'Dev Tools',
           'Recovery',
-          'GitHub',
+          'SDK',
+          'Dev Tools',
+          'Filament',
           'Discord',
+          'GitHub',
         ]);
+        assert.equal(
+          await header.getByRole('link', { name: 'Cameras', exact: true }).getAttribute('href'),
+          '/#camera-table',
+        );
+        assert.equal(
+          await header.getByRole('link', { name: 'Releases', exact: true }).getAttribute('href'),
+          '/releases',
+        );
+        assert.equal(
+          await header.getByRole('link', { name: 'Filament' }).getAttribute('href'),
+          'https://join.filament.dm/#57UEFDJY',
+        );
         assert.equal(
           await header.getByRole('link', { name: 'Discord' }).getAttribute('href'),
           'https://discord.gg/jWvFPakw7X',
@@ -542,10 +582,19 @@ try {
         releaseDates,
         [...releaseDates].sort((a, b) => b.localeCompare(a)),
       );
-      assert.equal(
-        await releases.getByRole('navigation', { name: 'On this page' }).getByRole('link').count(),
-        releaseDates.length,
+      const releaseLinks = releases.locator('main a:has(time)');
+      const versions = await releaseLinks.evaluateAll((links) =>
+        links.map((link) => ({
+          path: link.getAttribute('href')!,
+          title: link.querySelector('strong')!.textContent!,
+        })),
       );
+      assert.equal(new Set(versions.map((v) => v.path)).size, releaseDates.length);
+      for (const { path, title } of versions) {
+        assert.ok(path.startsWith('/releases/') && path !== '/releases/latest/');
+        assert.equal((await releases.goto(base + path))?.status(), 200);
+        assert.equal(await releases.locator('main h1').innerText(), title);
+      }
       await releases.close();
 
       const docs = await noJs.newPage();
@@ -732,6 +781,20 @@ try {
       });
       const touchPage = await touch.newPage();
       await touchPage.goto(base + '/');
+      const community = touchPage.getByRole('navigation', { name: 'Community' });
+      const links = community.getByRole('link');
+      for (const width of [320, 390]) {
+        await touchPage.setViewportSize({ width, height: 844 });
+        const brand = await touchPage.locator('.site-brand').boundingBox();
+        assert.ok(brand);
+        assert.equal(await links.count(), 3);
+        for (const link of await links.all()) {
+          const box = await link.boundingBox();
+          assert.ok(box && box.width >= 44 && box.height >= 44);
+          assert.ok(box.x >= brand.x + brand.width && box.x + box.width <= width);
+          assert.ok(box.y <= brand.y && box.y + box.height >= brand.y + brand.height);
+        }
+      }
       await touchPage.waitForFunction(
         () => performance.getEntriesByName('camera-catalog-ready').length > 0,
       );
@@ -1007,6 +1070,8 @@ try {
       await page.goto(base + '/dev-tools/');
       const connect = page.getByRole('button', { name: 'Connect camera', exact: true });
       await connect.waitFor();
+      // Connect stays disabled while the Dev Tools Wasm loads and checks WebUSB support.
+      await page.locator('.wb-loading, .td-download').waitFor({ state: 'detached' });
       assert.equal(await connect.isEnabled(), await page.evaluate(() => 'usb' in navigator));
       await page.getByRole('button', { name: 'Show instructions', exact: true }).click();
       await page.waitForURL(base + '/dev-tools/service/');

@@ -2,53 +2,21 @@
 //! protocol: after a write START, the first byte selects a register (through
 //! the part's `select`, which decodes command bits and can apply side effects);
 //! later written bytes and read bytes move through consecutive registers. A
-//! read START keeps the pointer. Each target keeps its own pointer.
+//! read START keeps the pointer. Each target keeps its own pointer. A part
+//! that is not a register file (`start`, `stop`) sees the transaction bounds
+//! and keeps its own position.
 //!
 //! An address without a declared target is not acknowledged. A register a part
 //! does not model refuses.
-use fujimod_emulator_devices::parts::i2c::Bus;
-use fujimod_emulator_devices::{Cx, capability::ProximityInput, checkpoint::Checkpoint};
+use fujimod_emulator_devices::parts::i2c::{Bus, Registers};
+use fujimod_emulator_devices::{
+    Cx,
+    capability::{ProximityInput, TouchPanel},
+    checkpoint::Checkpoint,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-
-/// A part's registers as the pointer protocol reaches them.
-pub trait Registers: Send {
-    fn name(&self) -> &'static str;
-    /// The register a pointer byte selects, after any device command it encodes.
-    fn select(&mut self, byte: u8) -> u8 {
-        byte
-    }
-    fn proximity_input(&self) -> Option<&(dyn ProximityInput + 'static)> {
-        None
-    }
-    fn proximity_input_mut(&mut self) -> Option<&mut (dyn ProximityInput + 'static)> {
-        None
-    }
-    fn update(&mut self, _cx: &mut Cx<'_>, _conversion: bool) {}
-    fn write(&mut self, register: u8, value: u8) -> Result<(), String>;
-    fn read(&mut self, register: u8) -> Result<u8, String>;
-    fn checkpoint(&self) -> Result<Checkpoint, String> {
-        Err(format!(
-            "{} has no exact checkpoint implementation",
-            self.name()
-        ))
-    }
-    fn validate_checkpoint(&self, _: &Checkpoint) -> Result<(), String> {
-        Err(format!(
-            "{} has no exact checkpoint implementation",
-            self.name()
-        ))
-    }
-    fn restore_checkpoint(&mut self, _: &Checkpoint) -> Result<(), String> {
-        Err(format!(
-            "{} has no exact checkpoint implementation",
-            self.name()
-        ))
-    }
-    fn save(&self) -> Value;
-    fn restore(&mut self, state: &Value) -> Result<(), String>;
-}
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -120,12 +88,19 @@ impl Targets {
 }
 impl Bus for Targets {
     fn start(&mut self, address: u16, read: bool) -> bool {
-        self.active = self
+        let addressed = self
             .targets
             .iter()
             .position(|t| u16::from(t.address) == address);
-        if let (Some(index), false) = (self.active, read) {
-            self.pointers[index].selected = false;
+        if self.active != addressed {
+            self.stop();
+        }
+        self.active = addressed;
+        if let Some(index) = addressed {
+            if !read {
+                self.pointers[index].selected = false;
+            }
+            self.targets[index].registers.start(read);
         }
         self.active.is_some()
     }
@@ -164,7 +139,25 @@ impl Bus for Targets {
         Ok(value)
     }
     fn stop(&mut self) {
-        self.active = None;
+        if let Some(index) = self.active.take() {
+            self.targets[index].registers.stop();
+        }
+    }
+    fn next_deadline(&self, now: u64) -> Option<u64> {
+        self.targets
+            .iter()
+            .filter_map(|target| target.registers.next_deadline(now))
+            .min()
+    }
+    fn touch_panel(&self) -> Option<&(dyn TouchPanel + 'static)> {
+        self.targets
+            .iter()
+            .find_map(|target| target.registers.touch_panel())
+    }
+    fn touch_panel_mut(&mut self) -> Option<&mut (dyn TouchPanel + 'static)> {
+        self.targets
+            .iter_mut()
+            .find_map(|target| target.registers.touch_panel_mut())
     }
     fn checkpoint(&self) -> Result<Checkpoint, String> {
         let children = self
@@ -313,6 +306,65 @@ mod tests {
         assert!(bus.read().unwrap_err().contains("never written"));
         assert!(bus.start(0x68, true));
         assert!(bus.read().unwrap_err().contains("0x68"));
+    }
+
+    #[test]
+    fn a_part_sees_its_transactions_begin_and_end() {
+        use std::sync::{Arc, Mutex};
+
+        struct Bounds(Arc<Mutex<Vec<&'static str>>>);
+        impl Registers for Bounds {
+            fn name(&self) -> &'static str {
+                "bounds"
+            }
+            fn start(&mut self, read: bool) {
+                let bound = if read { "read" } else { "write" };
+                self.0.lock().unwrap().push(bound);
+            }
+            fn stop(&mut self) {
+                self.0.lock().unwrap().push("end");
+            }
+            fn write(&mut self, _: u8, _: u8) -> Result<(), String> {
+                Ok(())
+            }
+            fn read(&mut self, _: u8) -> Result<u8, String> {
+                Ok(0)
+            }
+            fn save(&self) -> Value {
+                Value::Null
+            }
+            fn restore(&mut self, _: &Value) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let bounds = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = Targets::new(vec![
+            Target {
+                address: 0x24,
+                registers: Box::new(Bounds(bounds.clone())),
+            },
+            Target {
+                address: 0x66,
+                registers: Box::new(RetainedRegisters::default()),
+            },
+        ])
+        .unwrap();
+        let seen = || std::mem::take(&mut *bounds.lock().unwrap());
+        // A repeated START to the same address continues its transaction.
+        assert!(bus.start(0x24, false));
+        assert!(bus.start(0x24, true));
+        bus.stop();
+        bus.stop();
+        assert_eq!(seen(), ["write", "read", "end"]);
+        // One to another address, answered or not, ends it.
+        for other in [0x66, 0x67] {
+            bus.start(0x24, true);
+            bus.start(other, false);
+            assert_eq!(seen(), ["read", "end"]);
+            bus.stop();
+            assert!(seen().is_empty());
+        }
     }
 
     #[test]

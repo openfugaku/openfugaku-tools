@@ -812,10 +812,6 @@
               {
                 "base": 4294246444,
                 "size": 2
-              },
-              {
-                "base": 4294250540,
-                "size": 2
               }
             ],
             "model": {
@@ -824,12 +820,71 @@
                 [
                   4294246444,
                   2
-                ],
-                [
-                  4294250540,
-                  2
                 ]
               ]
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [],
+            "name": "sdio",
+            "windows": [
+              {
+                "base": 4294250496,
+                "size": 64
+              },
+              {
+                "base": 4294250752,
+                "size": 8
+              }
+            ],
+            "model": {
+              "kind": "sdio-host",
+              "irq": {
+                "Core": {
+                  "core": 0,
+                  "line": 79
+                }
+              },
+              "module": {
+                "firmware_bytes": 136640,
+                "mt5931": {
+                  "capability_reply": [
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0
+                  ],
+                  "mac_address": [
+                    2,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                },
+                "protocol": "mt5931"
+              }
             }
           },
           {
@@ -1374,13 +1429,6 @@
                     "mux": 0
                   }
                 ],
-                "reset": {
-                  "pin": {
-                    "pin": 12,
-                    "port": 2
-                  },
-                  "mux": 0
-                },
                 "ready": {
                   "pin": {
                     "pin": 7,
@@ -2350,11 +2398,11 @@
           "max_copy_bytes": 67108864,
           "max_clear_bytes": 67108864,
           "bytes_per_tick": 16,
-          "copy_bytes_per_tick": 25,
-          "gles_base_ticks": 2544,
-          "gles_draw_ticks": 312,
+          "copy_bytes_per_tick": 61,
+          "gles_base_ticks": 340,
+          "gles_draw_ticks": 23,
           "gles_filled_pixel_microticks": 158400,
-          "gles_blended_pixel_microticks": 114000,
+          "gles_blended_pixel_microticks": 121153,
           "max_command_capture_bytes": 524288,
           "copy_profile": "vg-32bpp-untile-unrotated",
           "clear_profile": "declared-vg-ui-primitives-unmeasured"
@@ -2444,7 +2492,8 @@
             },
             "secondary": true,
             "companion_secondary": true,
-            "gate_start_edges": true
+            "gate_start_edges": true,
+            "raw_delay_lines": 3
           },
           "sensor_period_ticks": null,
           "raw_dma_ticks": 1000,
@@ -2646,6 +2695,13 @@
         },
         "sd_clocks": {
           "kind": "sdhci-clocks"
+        },
+        "sdio": {
+          "kind": "sdio-host",
+          "transfer_ticks": 100,
+          "clock_ticks": 2,
+          "rca": 4660,
+          "ram_bytes": 536870912
         },
         "serial_audio_transmitter": {
           "kind": "serial-audio-transmitter",
@@ -3554,7 +3610,7 @@
             0,
             62
           ],
-          "dma_ticks": 1000,
+          "dma_ticks": 153600,
           "height": 3362,
           "period_ticks": 1200000,
           "width": 4992
@@ -3675,6 +3731,14 @@
       "address": 28
     }
   },
+  "power_supply": {
+    "resource": "main_supply",
+    "hold_clock": "clocks",
+    "switch": {
+      "control": "power_switch",
+      "on": "ON"
+    }
+  },
   "card_slot": {
     "part_id": "sd-card",
     "connection_id": "sd-card-slot",
@@ -3685,6 +3749,16 @@
     {
       "id": "sd_card",
       "basis": "X-E2S specifications: one SD card slot (UHS-I)."
+    }
+  ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "sd"
+    },
+    {
+      "kind": "nand",
+      "resource": "nand"
     }
   ],
   "control_bus_chips": [
@@ -3746,6 +3820,18 @@
     }
   ],
   "connections": [
+    {
+      "id": "power",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 5,
+          "active_level": true
+        }
+      ]
+    },
     {
       "id": "sd-card-slot",
       "kind": "sd-card"

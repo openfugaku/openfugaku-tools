@@ -85,6 +85,56 @@ fn confirmed_combinations_load_from_controls() {
         );
         assert_eq!(xs20.boot[&BootMode::Sd].usb, Some(false));
         assert_eq!(xs20.boot[&BootMode::Service].usb, Some(true));
+        let xe5 = catalog
+            .resolve_firmware("xe5-112")
+            .unwrap()
+            .physical_controls
+            .unwrap();
+        let xe5 = fujimod_catalog_controls::PhysicalControls::decode_document(&xe5, "xe5").unwrap();
+        let xe5_service = &xe5.boot[&BootMode::Service];
+        assert_eq!(xe5_service.usb, Some(true));
+        assert_eq!(
+            xe5_service
+                .hold
+                .iter()
+                .map(|input| (input.id.as_str(), input.stage.as_deref()))
+                .collect::<Vec<_>>(),
+            [("focus_stick.up", None), ("shutter_button", Some("full"))]
+        );
+        let xt10 = catalog
+            .resolve_firmware("xt10-131")
+            .unwrap()
+            .physical_controls
+            .unwrap();
+        let xt10 =
+            fujimod_catalog_controls::PhysicalControls::decode_document(&xt10, "xt10").unwrap();
+        let xt10_service = &xt10.boot[&BootMode::Service];
+        assert_eq!(xt10_service.usb, Some(true));
+        assert_eq!(
+            xt10_service
+                .hold
+                .iter()
+                .map(|input| (input.id.as_str(), input.stage.as_deref()))
+                .collect::<Vec<_>>(),
+            [("selector.up", None), ("shutter_button", Some("full"))]
+        );
+        let x100v = catalog
+            .resolve_firmware("x100v-301")
+            .unwrap()
+            .physical_controls
+            .unwrap();
+        let x100v =
+            fujimod_catalog_controls::PhysicalControls::decode_document(&x100v, "x100v").unwrap();
+        let x100v_service = &x100v.boot[&BootMode::Service];
+        assert_eq!(x100v_service.usb, Some(true));
+        assert_eq!(
+            x100v_service
+                .hold
+                .iter()
+                .map(|input| (input.id.as_str(), input.stage.as_deref()))
+                .collect::<Vec<_>>(),
+            [("focus_stick.up", None), ("shutter_button", Some("full"))]
+        );
         let xe3 = catalog.resolve_firmware("xe3-132").unwrap();
         let xe3 = fujimod_catalog_controls::PhysicalControls::decode_document(
             xe3.physical_controls.as_ref().unwrap(),

@@ -1,0 +1,303 @@
+{
+  "$schema": "https://fujimod.com/schemas/control-links.schema.json",
+  "schema": 1,
+  "id": "gfx100s-213-control-links",
+  "firmware_id": "gfx100s-213",
+  "inputs": [
+    {
+      "id": "row-2",
+      "target": {
+        "kind": "connection",
+        "connection_id": "sd-card-detect"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "sd-card-detect",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "GFX100S 2.13 scanner row 2 (CARD, kind_2, source 0x000a0004 = GPIO 10.4, active low) detects Slot 1 SD card insertion."
+    },
+    {
+      "id": "row-3",
+      "target": {
+        "kind": "connection",
+        "connection_id": "sd-card-2-detect"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "sd-card-2-detect",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "GFX100S 2.13 scanner row 3 (kind_2, source 0x000a0008 = GPIO 10.8, active low) detects Slot 2 SD card insertion."
+    },
+    {
+      "id": "row-4",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-0",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 0,
+          "lower": 1,
+          "upper": 1
+        }
+      },
+      "basis": "GFX100S 2.13 scanner row 4 (S1, kind_4, source 0 = GPIO 0.0, active low, GIC 167) is the shutter half-press contact, matching the X-T4 and X-S10 layout."
+    },
+    {
+      "id": "row-5",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-1",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 1,
+          "lower": 1,
+          "upper": 2
+        }
+      },
+      "basis": "GFX100S 2.13 scanner row 5 (S2, kind_4, source 1 = GPIO 0.1, active low, GIC 168) is the shutter full-press contact, matching the X-T4 and X-S10 layout."
+    },
+    {
+      "id": "row-10",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.down"
+      },
+      "electrical": {
+        "kind": "adc_conjunction",
+        "terms": [
+          {
+            "connection_id": "controls-adc-9",
+            "interval": {
+              "kind": "configuration_u16",
+              "lower": 13990,
+              "upper": 13988
+            }
+          },
+          {
+            "connection_id": "controls-gpio-7-9",
+            "expected_level": false
+          }
+        ],
+        "callback": 19120392,
+        "expected_result": 1
+      },
+      "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, table 0x01812760 entry 0, key 73 = 8DIR_D) enters state 2 (callback 0x0123c108 returns 1) when ADC channel 9 lies in configuration u16 bounds [13990, 13988] (0x36a6..0x36a4) and GPIO 7.9 is low."
+    },
+    {
+      "id": "row-11",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.left"
+      },
+      "electrical": {
+        "kind": "adc_conjunction",
+        "terms": [
+          {
+            "connection_id": "controls-adc-9",
+            "interval": {
+              "kind": "configuration_u16",
+              "lower": 13994,
+              "upper": 13992
+            }
+          },
+          {
+            "connection_id": "controls-gpio-7-9",
+            "expected_level": false
+          }
+        ],
+        "callback": 19120392,
+        "expected_result": 1
+      },
+      "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, table 0x01812760 entry 1, key 75 = 8DIR_L) enters state 2 (callback 0x0123c108 returns 1) when ADC channel 9 lies in configuration u16 bounds [13994, 13992] (0x36aa..0x36a8) and GPIO 7.9 is low."
+    },
+    {
+      "id": "row-12",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.right"
+      },
+      "electrical": {
+        "kind": "adc_conjunction",
+        "terms": [
+          {
+            "connection_id": "controls-adc-9",
+            "interval": {
+              "kind": "configuration_u16",
+              "lower": 14002,
+              "upper": 14000
+            }
+          },
+          {
+            "connection_id": "controls-gpio-7-9",
+            "expected_level": false
+          }
+        ],
+        "callback": 19120392,
+        "expected_result": 1
+      },
+      "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, table 0x01812760 entry 3, key 74 = 8DIR_R) enters state 2 (callback 0x0123c108 returns 1) when ADC channel 9 lies in configuration u16 bounds [14002, 14000] (0x36b2..0x36b0) and GPIO 7.9 is low."
+    },
+    {
+      "id": "row-13",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.up"
+      },
+      "electrical": {
+        "kind": "adc_conjunction",
+        "terms": [
+          {
+            "connection_id": "controls-adc-9",
+            "interval": {
+              "kind": "configuration_u16",
+              "lower": 14010,
+              "upper": 14008
+            }
+          },
+          {
+            "connection_id": "controls-gpio-7-9",
+            "expected_level": false
+          }
+        ],
+        "callback": 19120392,
+        "expected_result": 1
+      },
+      "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, table 0x01812760 entry 5, key 72 = 8DIR_U) enters state 2 (callback 0x0123c108 returns 1) when ADC channel 9 lies in configuration u16 bounds [14010, 14008] (0x36ba..0x36b8) and GPIO 7.9 is low."
+    },
+    {
+      "id": "row-18",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick"
+      },
+      "electrical": {
+        "kind": "adc_conjunction",
+        "terms": [
+          {
+            "connection_id": "controls-adc-9",
+            "interval": {
+              "kind": "literal",
+              "lower": 0,
+              "upper": 4095,
+              "unless": [
+                {
+                  "kind": "configuration_u16",
+                  "lower": 13990,
+                  "upper": 13988
+                },
+                {
+                  "kind": "configuration_u16",
+                  "lower": 13994,
+                  "upper": 13992
+                },
+                {
+                  "kind": "configuration_u16",
+                  "lower": 13998,
+                  "upper": 13996
+                },
+                {
+                  "kind": "configuration_u16",
+                  "lower": 14002,
+                  "upper": 14000
+                },
+                {
+                  "kind": "configuration_u16",
+                  "lower": 14006,
+                  "upper": 14004
+                },
+                {
+                  "kind": "configuration_u16",
+                  "lower": 14010,
+                  "upper": 14008
+                },
+                {
+                  "kind": "configuration_u16",
+                  "lower": 14014,
+                  "upper": 14012
+                },
+                {
+                  "kind": "configuration_u16",
+                  "lower": 14018,
+                  "upper": 14016
+                }
+              ]
+            }
+          },
+          {
+            "connection_id": "controls-gpio-7-9",
+            "expected_level": false
+          }
+        ],
+        "callback": 19120392,
+        "expected_result": 1
+      },
+      "basis": "GFX100S 2.13 focus-stick scanner (0x0123d8bc, key 71 = 8DIR_PUSH) enters state 5 (callback 0x0123c108 returns 1) when GPIO 7.9 is low and ADC channel 9 lies outside all eight calibrated direction bands in table 0x01812760."
+    },
+    {
+      "id": "row-20",
+      "target": {
+        "kind": "control",
+        "control_id": "q_button"
+      },
+      "basis": "GFX100S 2.13 scanner row 20 (K_Q, ADC channel 3 callback 0x0123cc88) is the rear Q button."
+    },
+    {
+      "id": "row-22",
+      "target": {
+        "kind": "control",
+        "control_id": "ael_button"
+      },
+      "basis": "GFX100S 2.13 scanner row 22 (AE-LOCK, ADC channel 3 callback 0x0123cb60) is the rear AEL button."
+    },
+    {
+      "id": "row-25",
+      "target": {
+        "kind": "control",
+        "control_id": "delete_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-6-2",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "GFX100S 2.13 scanner row 25 (DELETE, kind_2, source 0x00060002 = GPIO 6.2, active low) is the rear Delete button."
+    },
+    {
+      "id": "row-33",
+      "target": {
+        "kind": "control",
+        "control_id": "drive_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-6-1",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "GFX100S 2.13 scanner row 33 (DRIVE, kind_2, source 0x00060001 = GPIO 6.1, active low) is the rear DRIVE button."
+    }
+  ]
+}

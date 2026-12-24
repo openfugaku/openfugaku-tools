@@ -779,6 +779,12 @@ impl Graph {
         }
         Ok(())
     }
+    /// Whether a processor maps part of the physical range.
+    fn processors_map(&self, physical: u64, size: usize) -> bool {
+        self.mappings.iter().any(|map| {
+            map.physical < physical + size as u64 && physical < map.physical + map.size as u64
+        })
+    }
     pub fn validate(&self) -> Result<(), String> {
         let dynarmic = || {
             self.processors
@@ -867,8 +873,12 @@ impl Graph {
             }) {
                 return Err("overlapping peripheral mappings".into());
             }
+            // A bus-only mapping, memory the bus masters address but no
+            // processor maps, may lie under a processor's device window.
             if self.dma_mappings.iter().any(|m| {
-                p.physical < m.address + m.size as u64 && m.address < p.physical + p.size as u64
+                p.physical < m.address + m.size as u64
+                    && m.address < p.physical + p.size as u64
+                    && self.processors_map(m.physical, m.size)
             }) {
                 return Err("peripheral physical range overlaps RAM".into());
             }
@@ -960,11 +970,30 @@ impl Graph {
         self.validate()?;
         let peripheral_pages = self.peripheral_pages()?;
         let coherence = self.coherence_domain(&options)?;
+        // Keep small boards on contiguous maps. The sum of physical regions
+        // can exceed usize even though each individual region fits wasm32.
+        let constrained = cfg!(target_os = "emscripten")
+            && self.ram.iter().map(|r| r.size as u64).sum::<u64>() >= 1 << 30;
         // Validate maps before creating a process-wide native VM.
         let mut ram = super::memory::Memory::new(
             self.ram
                 .iter()
                 .map(|r| {
+                    // Switchable decoder views require contiguous remapping.
+                    if constrained
+                        && r.size >= 16 << 20
+                        && !self
+                            .decoders
+                            .iter()
+                            .flat_map(|d| &d.choices)
+                            .flat_map(|c| &c.processors)
+                            .any(|a| a.physical >= r.base && a.physical < r.base + r.size as u64)
+                    {
+                        return Ok((
+                            r.base,
+                            Backing::paged(r.size, options.ram_fill.unwrap_or(0))?,
+                        ));
+                    }
                     let backing = Backing::aligned_zeros(r.size, 0x4000)?;
                     if let Some(byte) = options.ram_fill {
                         // The backing is exclusively owned and not yet mapped by a CPU.
@@ -1026,6 +1055,7 @@ impl Graph {
             })
             .collect::<Result<Vec<_>, _>>()?;
         for (core, cpu) in cpus.iter().enumerate() {
+            let mut pager = super::memory::Pager::default();
             for a in self.mappings.iter().filter(|a| a.core == core) {
                 let (base, b) = ram
                     .regions()
@@ -1034,6 +1064,10 @@ impl Graph {
                         a.physical >= *base && a.physical + a.size as u64 <= *base + b.len() as u64
                     })
                     .ok_or("RAM mapping backing disappeared")?;
+                if b.is_paged() {
+                    pager.add(a.clone(), *base, b.clone());
+                    continue;
+                }
                 let pointer = unsafe { b.as_ptr().add((a.physical - base) as usize) };
                 unsafe {
                     cpu.map_physical(
@@ -1047,6 +1081,11 @@ impl Graph {
                         format!("CPU{core} RAM {:#x}+{:#x}: {error}", a.address, a.size)
                     })?;
                 }
+            }
+            if !pager.is_empty() {
+                // The pager retains the same immutable allocations as the bus
+                // for the lifetime of the installed processor mappings.
+                unsafe { cpu.install_ram_pager(std::rc::Rc::new(pager))? };
             }
             for &(r, value) in &self.processors[core].registers {
                 set(&**cpu, r, value)
@@ -1238,6 +1277,28 @@ mod peripheral_page_tests {
                 },
             ],
         }
+    }
+    /// Memory the bus masters address but no processor maps may lie under a
+    /// processor's device window; memory a processor maps may not.
+    #[test]
+    fn only_bus_only_memory_lies_under_a_device_window() {
+        let mut graph = graph();
+        graph.ram.push(Ram {
+            base: 0x40000,
+            size: 0x1000,
+        });
+        graph.dma_mappings.push(super::super::memory::BusMapping {
+            address: 0x20000,
+            physical: 0x40000,
+            size: 0x1000,
+            permissions: 3,
+        });
+        graph.validate().unwrap();
+        graph.dma_mappings[0].physical = 0x10000;
+        assert_eq!(
+            graph.validate().unwrap_err(),
+            "peripheral physical range overlaps RAM"
+        );
     }
     #[test]
     fn sparse_registers_share_a_native_page() {

@@ -223,19 +223,9 @@ unsafe fn entered(pc: u64, _: u32, data: *mut c_void) {
         if let Ok(lr) = super::scalar(cpu, Register::X(30)) {
             backtrace.push(lr);
         }
-        let mut fp = super::scalar(cpu, Register::X(29)).unwrap_or(0);
-        for _ in 0..16 {
-            let mut frame = [0u8; 16];
-            if fp == 0 || fp & 7 != 0 || state.memory.read_host(fp, &mut frame).is_err() {
-                break;
-            }
-            let next = u64::from_le_bytes(frame[..8].try_into().unwrap());
-            backtrace.push(u64::from_le_bytes(frame[8..].try_into().unwrap()));
-            if next <= fp {
-                break;
-            }
-            fp = next;
-        }
+        backtrace.extend(super::read_watch::frame_chain(cpu, 16, |address, bytes| {
+            state.memory.read_host(address, bytes).ok()
+        }));
     }
     let sp = super::scalar(cpu, Register::Sp).unwrap_or(0);
     // Digests are taken on core 0's first entry only: they read all of the requested ranges.
@@ -270,6 +260,10 @@ unsafe fn entered(pc: u64, _: u32, data: *mut c_void) {
         watch.recorded.set(true);
     }
 }
+/// Total instruction entries `watch_pcs` accepts. An X-T20 mod card's
+/// development check watches about 6,300 hook and function entries.
+pub const MAX_WATCHED_PCS: usize = 16384;
+
 impl Board {
     /// Digest of bus-backed physical memory, as in a watched PC's `digests` (host-side, no guest
     /// access or device effect).
@@ -282,8 +276,9 @@ impl Board {
             .map(|w| (w.core, w.addresses.clone()))
             .collect()
     }
-    /// Observe selected instruction entries once per processor. Host inspection
-    /// never installs a replacement instruction or authorizes device effects.
+    /// Observe selected instruction entries once per processor, at most
+    /// `MAX_WATCHED_PCS` in all. Host inspection never installs a replacement
+    /// instruction or authorizes device effects.
     pub fn watch_pcs(&mut self, addresses: &[u64]) -> Result<(), String> {
         if addresses.is_empty() {
             return Ok(());
@@ -293,7 +288,7 @@ impl Board {
             .iter()
             .flat_map(|w| w.addresses.iter().copied())
             .collect();
-        if addresses.len() + existing.len() > 4096
+        if addresses.len() + existing.len() > MAX_WATCHED_PCS
             || addresses.iter().any(|p| existing.contains(p))
             || addresses.windows(2).any(|p| p[0] >= p[1])
             || addresses.iter().any(|p| p & 1 != 0)

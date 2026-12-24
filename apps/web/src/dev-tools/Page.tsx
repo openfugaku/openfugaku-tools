@@ -1,3 +1,4 @@
+import { initializeUsb } from './usb-startup';
 import { getRequestEvent } from '@solidjs/web';
 import { createSignal, onSettled, untrack } from 'solid-js';
 import type { ReportSubmission } from '@fujimod/emulator-ui/engine/report';
@@ -59,7 +60,7 @@ export default function DevTools(props: { model?: CameraModel; supported?: boole
   const model = untrack(() => props.model) ?? pageCameraModel();
   // Server renders have no navigator, so decide once mounted; hydration keeps the
   // server's initial value otherwise.
-  const [usbSupported, setUsbSupported] = createSignal(untrack(() => props.supported) ?? false);
+  const [usbSupported, setUsbSupported] = createSignal(untrack(() => props.supported));
   const [remoteStatus, setRemoteStatus] = createSignal<string>();
   const reports = new LocalReports(
     'dev-tools',
@@ -74,8 +75,15 @@ export default function DevTools(props: { model?: CameraModel; supported?: boole
     (submission) => report(model, submission),
   );
   onSettled(() => {
-    if (untrack(() => props.supported) === undefined)
-      setUsbSupported(isSecureContext && 'usb' in navigator);
+    if (untrack(() => props.supported) === undefined) {
+      if (!isSecureContext || !('usb' in navigator)) setUsbSupported(false);
+      // Keep Connect disabled until the picker can run within the click's user activation.
+      else
+        void initializeUsb().then(
+          () => setUsbSupported(true),
+          (error: unknown) => reports.crash(error),
+        );
+    }
     const unlisten = reports.listen();
     const remoteConnection = new AbortController();
     // A share link opens the shared camera as a remote camera.

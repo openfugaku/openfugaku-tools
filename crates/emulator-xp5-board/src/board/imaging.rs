@@ -1,4 +1,5 @@
 //! Shared imaging session. Register only explicit owner-fragment windows.
+use fujimod_emulator_devices::BusView;
 use fujimod_emulator_devices::graph::DeviceGraph;
 use fujimod_emulator_devices::graph::DeviceWindow;
 use fujimod_emulator_sensor_input::statistics;
@@ -26,6 +27,7 @@ pub fn register_all(
     bus: &mut DeviceGraph,
     windows: &[DeviceWindow],
     pins: &fujimod_emulator_devices::xp5::pins::SharedPins,
+    film_lut: Option<fujimod_emulator_xp5_imaging::imaging::colour::FilmLutMemory>,
 ) -> Result<(), String> {
     for w in windows.iter().filter(|w| {
         matches!(
@@ -109,7 +111,12 @@ pub fn register_all(
             frame_start_pulse: Some(165),
         }),
         gates,
-    );
+    )
+    // INTID 168: the interrupt of timer unit 0x27 (logical 0x81 in the descriptor table at
+    // 0x190a360), which X-S20 3.30 registers (0x303f778, callback 0x303f758) before it sets the
+    // sensor unit run word +0x404 on the REC exit. Its raise condition is INFERRED, see
+    // `Sensor::with_unit_done_interrupt`.
+    .with_unit_done_interrupt(168);
     // Frame timing of the decoded sensor readout (sensor::FrameTiming or sensor::GeneratorTiming).
     let sensor = match sensor_window {
         Some(w) => {
@@ -159,7 +166,10 @@ pub fn register_all(
             channel: 1,
             sixteen_bit_codes: still_raw16_codes()?,
             scene: fujimod_emulator_imaging::frame::still_scene,
-            optical_black: (24, 66),
+            optical_black: match sensor_window {
+                Some(w) => still_optical_black(&w.options)?,
+                None => STILL_OPTICAL_BLACK,
+            },
         })
     } else {
         sensor
@@ -370,6 +380,7 @@ pub fn register_all(
                     output: yc_output.clone(),
                     develop: still_path,
                     movie: movie_path,
+                    film_lut: still_path.then(|| film_lut.clone()).flatten(),
                 })
             } else {
                 device
@@ -544,6 +555,38 @@ pub fn register_all(
     Ok(())
 }
 
+/// Whether the window's block moves still picture data between memory buffers: the RAW writer
+/// (the sensor link's receiver), RIFP, RESZ, RZL2, the advanced-filter scaler and MIX. The input
+/// block (`imaging-preview`) is not one: it writes the statistics banks, which are boot SRAM.
+fn moves_still_pictures(window: &DeviceWindow) -> bool {
+    matches!(
+        window.kind.as_str(),
+        "imaging-receiver"
+            | "imaging-rifp"
+            | "imaging-resz"
+            | "imaging-rzl2"
+            | "imaging-filter-scaler"
+    ) || window.base == fujimod_emulator_xp5_imaging::imaging::mix::MIX_BASE
+}
+
+/// Give the still picture blocks their own view of the bus.
+pub(crate) fn assign_bus_view(
+    graph: &mut DeviceGraph,
+    windows: &[DeviceWindow],
+    view: BusView,
+) -> Result<(), String> {
+    let mut assigned = false;
+    for window in windows.iter().filter(|window| moves_still_pictures(window)) {
+        let device = graph.at(window.base)?;
+        graph.assign_bus_view(device, view)?;
+        assigned = true;
+    }
+    if !assigned {
+        return Err("imaging RAM needs an imaging block".into());
+    }
+    Ok(())
+}
+
 /// The `{register, mask}` table of the imaging-sensor window option `key`, if present.
 fn sensor_gate(options: &toml::Table, key: &str) -> Result<Option<(u16, u8)>, String> {
     let Some(value) = options.get(key) else {
@@ -601,9 +644,35 @@ fn still_raw16_codes() -> Result<u8, String> {
     Ok(codes)
 }
 
+/// The still read-out's optical black (samples, lines) where the body's sensor declares none.
+const STILL_OPTICAL_BLACK: (u32, u32) = (24, 66);
+
+fn still_optical_black(options: &toml::Table) -> Result<(u32, u32), String> {
+    let Some(value) = options.get("still_optical_black") else {
+        return Ok(STILL_OPTICAL_BLACK);
+    };
+    let margins = value.as_array().and_then(|a| match a.as_slice() {
+        [samples, lines] => Some((
+            u32::try_from(samples.as_integer()?).ok()?,
+            u32::try_from(lines.as_integer()?).ok()?,
+        )),
+        _ => None,
+    });
+    margins.ok_or_else(|| "imaging-sensor still_optical_black must be [samples, lines]".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_still_optical_black_follows_the_sensor_option() {
+        let parse = |text: &str| still_optical_black(&toml::from_str(text).unwrap());
+        assert_eq!(parse(""), Ok((24, 66)));
+        assert_eq!(parse("still_optical_black = [24, 36]"), Ok((24, 36)));
+        assert!(parse("still_optical_black = [24]").is_err());
+        assert!(parse("still_optical_black = [-1, 36]").is_err());
+    }
 
     /// The X-T5 4.31 manifest's RESZ and RZL2 windows register as their scaling stubs.
     #[test]
@@ -622,6 +691,7 @@ mod tests {
             &mut bus,
             &windows,
             &fujimod_emulator_devices::xp5::pins::Pins::shared(),
+            None,
         )
         .unwrap();
         let mut moved = windows[1].clone();
@@ -630,10 +700,72 @@ mod tests {
             register_all(
                 &mut DeviceGraph::new(),
                 &[moved],
-                &fujimod_emulator_devices::xp5::pins::Pins::shared()
+                &fujimod_emulator_devices::xp5::pins::Pins::shared(),
+                None,
             )
             .is_err()
         );
+    }
+
+    /// Only the blocks that move still picture data get the view; the input block, whose DMA
+    /// fills the statistics banks in boot SRAM, and the display keep the board's memory map.
+    #[test]
+    fn the_bus_view_goes_to_the_still_picture_blocks_only() {
+        let resolved =
+            fujimod_catalog_resolution::ResolvedConfiguration::bundled("xh2s-730").unwrap();
+        let mut windows =
+            crate::boot::device_windows(&resolved, &crate::boot::catalog_dram(&resolved)).unwrap();
+        let Some(fujimod_catalog_configuration::RunScene::Xp5(scene)) =
+            &resolved.configuration.scene
+        else {
+            panic!("the run has an XP5 scene");
+        };
+        crate::boot::apply_run_scene(&resolved, &mut windows, scene, 1_000_000_000).unwrap();
+        windows.retain(|window| {
+            window.kind.starts_with("imaging-") && window.kind != "imaging-fcnv"
+                || window.kind == "movdc"
+        });
+        let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
+        let mut graph = DeviceGraph::new();
+        register_all(&mut graph, &windows, &pins, None).unwrap();
+        assert!(graph.nodes.iter().all(|node| node.bus_view.is_none()));
+        let view = BusView::new(0xf000_0000, 0x1000_0000, 0x2_0000_0000).unwrap();
+        assign_bus_view(&mut graph, &windows, view).unwrap();
+        let mut bases = graph
+            .nodes
+            .iter()
+            .filter(|node| node.bus_view == Some(view))
+            .map(|node| node.mappings[0].base)
+            .collect::<Vec<_>>();
+        bases.sort_unstable();
+        assert_eq!(
+            bases,
+            [
+                0xff94_0000, // sensor link receivers
+                0xff94_1000,
+                0xff98_3000, // filter scaler
+                0xff98_4000, // RZL2
+                0xffd0_2000, // RIFP
+                0xffd0_c000, // RESZ
+            ]
+        );
+        let preview = graph.at(0xff97_4000).unwrap();
+        assert!(graph.nodes[preview].bus_view.is_none());
+        assert!(assign_bus_view(&mut graph, &[], view).is_err());
+    }
+
+    #[test]
+    fn mix_is_a_still_picture_block_and_other_completion_stubs_are_not() {
+        let resolved =
+            fujimod_catalog_resolution::ResolvedConfiguration::bundled("xh2s-730").unwrap();
+        let windows =
+            crate::boot::device_windows(&resolved, &crate::boot::catalog_dram(&resolved)).unwrap();
+        let stubs = windows
+            .iter()
+            .filter(|window| window.kind == "completion-stub" && moves_still_pictures(window))
+            .map(|window| window.base)
+            .collect::<Vec<_>>();
+        assert_eq!(stubs, [0xffd2_2000]);
     }
 
     /// A statistics window marked `ram` registers no device over the guest's RAM; an unmarked
@@ -644,17 +776,17 @@ mod tests {
         assert_eq!(windows.len(), 1);
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
         let mut graph = DeviceGraph::new();
-        register_all(&mut graph, &windows, &pins).unwrap();
+        register_all(&mut graph, &windows, &pins, None).unwrap();
         assert!(graph.at(STATISTICS_BASE).is_ok());
         let mut ram = windows.clone();
         ram[0]
             .options
             .insert("ram".into(), toml::Value::Boolean(true));
         let mut graph = DeviceGraph::new();
-        register_all(&mut graph, &ram, &pins).unwrap();
+        register_all(&mut graph, &ram, &pins, None).unwrap();
         assert!(graph.at(STATISTICS_BASE).is_err());
         ram[0].options.insert("ram".into(), toml::Value::Integer(1));
-        assert!(register_all(&mut DeviceGraph::new(), &ram, &pins).is_err());
+        assert!(register_all(&mut DeviceGraph::new(), &ram, &pins, None).is_err());
     }
 
     /// The sensor gates come only from `{register, mask}` tables on the window: no option is
@@ -677,7 +809,7 @@ mod tests {
             .options
             .insert("read_gate".into(), toml::Value::Boolean(false));
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
-        assert!(register_all(&mut DeviceGraph::new(), &windows, &pins).is_err());
+        assert!(register_all(&mut DeviceGraph::new(), &windows, &pins, None).is_err());
     }
 
     /// The X-T5 4.31 manifest's 0xff983000 window registers as the advanced-filter scaler, and
@@ -697,9 +829,9 @@ mod tests {
             Some(204)
         );
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
-        register_all(&mut DeviceGraph::new(), &windows, &pins).unwrap();
+        register_all(&mut DeviceGraph::new(), &windows, &pins, None).unwrap();
         let mut moved = windows[0].clone();
         moved.base = 0xff984000;
-        assert!(register_all(&mut DeviceGraph::new(), &[moved], &pins).is_err());
+        assert!(register_all(&mut DeviceGraph::new(), &[moved], &pins, None).is_err());
     }
 }

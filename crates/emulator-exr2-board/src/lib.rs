@@ -57,6 +57,9 @@ fn consolidate_dma(
         if !node.clock_gates.is_empty() {
             return Err("DMA consolidation does not support clock-gated channels".into());
         }
+        if node.bus_view.is_some() {
+            return Err("DMA consolidation does not support channels with a bus view".into());
+        }
         controller_mappings.extend_from_slice(&node.mappings);
     }
     controller_mappings.sort_by_key(|mapping| mapping.base);
@@ -81,6 +84,7 @@ fn consolidate_dma(
                 deadline_inputs: None,
                 domain: None,
                 clock_gates: vec![],
+                bus_view: None,
             });
         } else if selected.contains(&old_id) {
             remap[old_id] = remap[first];

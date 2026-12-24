@@ -151,6 +151,10 @@ pub struct Definition {
     /// `xpp_storage`, `xpp_reset_gates` and the GPIO banks.
     #[serde(default)]
     pub xpp_lens: Option<XppLens>,
+    /// In-body stabilizer controller on a second X-Processor Pro serial
+    /// port, sharing the lens's word-frame and read-session link.
+    #[serde(default)]
+    pub xpp_stabilizer: Option<XppStabilizer>,
     /// Shutter motor and position sensors on the GPIO banks.
     #[serde(default)]
     pub xpp_shutter: Option<XppShutter>,
@@ -288,6 +292,8 @@ pub struct Definition {
         Option<fujimod_emulator_xp4_io::rtc::StagedConfig>,
         Vec<u8>,
     )>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub checksum_power_inputs: BTreeMap<u8, u16>,
     /// Wake alarm of the checksum power SPI peer, absent when the body declares none.
     #[serde(default)]
     pub checksum_power_alarm: Option<fujimod_emulator_xp4_io::checksum_power_serial::AlarmConfig>,
@@ -309,6 +315,16 @@ pub struct Definition {
     /// V_TIMING timer.
     #[serde(default)]
     pub imaging_frame_start_pulse: Option<u32>,
+    /// Completion line of the sensor unit's command at +0x404.
+    #[serde(default)]
+    pub imaging_unit_irq: Option<u32>,
+    /// A GPIO pad (bank, pin) through which the firmware holds the declared
+    /// `imaging` sensor's read-out: while the pad is a GPIO (function 0) with
+    /// its output latch high, frames end with no end-of-frame timing line
+    /// (see `fujimod_emulator_sensor_input::sensor::Sensor::set_readout_held`).
+    /// Absent by default. X-T3 5.11: pad 4.5.
+    #[serde(default)]
+    pub imaging_readout_hold: Option<(u8, u8)>,
     /// The declared `imaging` sensor's frames of one readout last as long as
     /// the sensor command block's timing generator programs (see
     /// `fujimod_emulator_sensor_input::sensor::GeneratorTiming`); absent by
@@ -374,6 +390,9 @@ pub struct Definition {
     /// The filter engine with the XP4 driver's register contract, when declared.
     #[serde(default)]
     pub filter_engine: Option<FilterEngine>,
+    /// The KB engine with its own XP4 driver's register contract, when declared.
+    #[serde(default)]
+    pub kb_engine: Option<KbEngine>,
     /// Arm PL011 UARTs with nothing attached, when declared.
     #[serde(default)]
     pub pl011_uarts: Vec<Pl011Uart>,
@@ -464,7 +483,8 @@ pub struct SensorExposure {
 }
 
 /// A command dial whose quadrature phases drive a countdown timer channel's
-/// count inputs, the host's name for it, and the time between its edges.
+/// count inputs, the host's name for it, the time between its edges, and
+/// whether its increase step counts the channel down.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CountdownDial {
@@ -472,6 +492,8 @@ pub struct CountdownDial {
     pub channel: usize,
     pub phase_ticks: u64,
     pub rest_phase: u8,
+    #[serde(default)]
+    pub increase_counts_down: bool,
 }
 
 /// One command dial read as two ADC channels (phase bit 1 on the first): the
@@ -637,6 +659,15 @@ pub struct FilterEngine {
     pub run_ticks: u64,
 }
 
+/// The XP4 KB engine: register page base, completion interrupt line and run time in ticks.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KbEngine {
+    pub base: u64,
+    pub irq: u32,
+    pub run_ticks: u64,
+}
+
 /// Register layout of the interval timer at `timer_base`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -654,6 +685,10 @@ pub enum TimerLayout {
 pub struct XppBatteryGauge {
     pub port: u64,
     pub registers: Vec<(u8, u16)>,
+    /// Optional chip select as (bank, pin, active high); the gauge answers
+    /// only while that output reads active.
+    #[serde(default)]
+    pub select: Option<(usize, usize, bool)>,
 }
 
 /// Register-file peer on one X-Processor Pro serial port: (register, value)
@@ -685,6 +720,22 @@ pub struct XppLens {
     pub ready_ticks: u64,
     pub release_ticks: u64,
     pub drive_ticks: u64,
+    pub poll_ticks: u64,
+}
+
+/// In-body stabilizer controller behind one X-Processor Pro serial port:
+/// its power output, ready pad, external interrupt line and declared delays.
+/// It shares the lens's word-frame link but has no information page.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct XppStabilizer {
+    pub port: u64,
+    pub replies: Vec<(u32, u16)>,
+    pub power: (usize, usize, usize),
+    pub ready: (usize, usize),
+    pub line: usize,
+    pub ready_ticks: u64,
+    pub release_ticks: u64,
     pub poll_ticks: u64,
 }
 

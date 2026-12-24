@@ -62,7 +62,11 @@ impl Poll {
         tick: u64,
         until: u64,
     ) {
-        if !port.clocked_polls_are_isolated() || self.refused.get() == Some(load) {
+        // A skipped round would hide its load from a hook.
+        if !port.clocked_polls_are_isolated()
+            || state.loads_hooked()
+            || self.refused.get() == Some(load)
+        {
             return;
         }
         let entries = state.count.get();
@@ -124,6 +128,7 @@ impl Poll {
         let state = &cpu.state;
         let isolated = || {
             probe.port.clocked_polls_are_isolated()
+                && !state.loads_hooked()
                 && cpu.turn.borrow().is_none()
                 && cpu.pause.load(Ordering::Acquire) == 0
                 && cpu.pins.levels() == (false, false)

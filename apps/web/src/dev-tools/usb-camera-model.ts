@@ -1,14 +1,8 @@
+import { initializeUsb } from './usb-startup';
 import { createSignal, runWithOwner } from 'solid-js';
 import { shownError } from '@fujimod/emulator-ui/ui/shown-error';
 import type { DevShareOptions } from './dev-share';
-import {
-  initialize,
-  usb,
-  type Device,
-  type DeviceState,
-  type Ff80Exchange,
-  type Session,
-} from 'fujimod';
+import { usb, type Device, type DeviceState, type Ff80Exchange, type Session } from 'fujimod';
 import type { Callbacks, UsbExporter } from '../../../../crates/usb-proxy/web/types.ts';
 import type {
   Camera,
@@ -117,7 +111,7 @@ export interface UsbCameraServices {
   pause(milliseconds: number): Promise<void>;
 }
 const defaults: UsbCameraServices = {
-  initialize,
+  initialize: initializeUsb,
   discover: () => usb.discover(usb.DeviceFilter.Diagnostic),
   requestDevice: () => usb.requestDevice(usb.DeviceFilter.Diagnostic),
   discoverProxy: (link) => usb.discoverProxy(link, '', usb.DeviceFilter.Diagnostic),
@@ -323,8 +317,14 @@ export function createUsbCameraModel(overrides: Partial<UsbCameraServices> = {})
   let countdown: ((camera: string, message: string) => Promise<void>) | undefined;
   const publish = () => {
     if (disposed) return;
-    cameraValues = [...entries.values()].map(({ camera }) => ({
+    cameraValues = [...entries.values()].map(({ camera, identityNeeded, identifying }) => ({
       ...camera,
+      readingIdentity:
+        camera.present &&
+        !camera.uncertain &&
+        !camera.problem &&
+        !camera.identity &&
+        (identifying || (identityNeeded && !camera.session)),
       sharing: camera.sharing && { ...camera.sharing, peers: new Map(camera.sharing.peers) },
     }));
     setCameraVersion(++version);
@@ -609,8 +609,8 @@ export function createUsbCameraModel(overrides: Partial<UsbCameraServices> = {})
         entry.camera.debugMode === undefined
       ) {
         entry.camera.debugMode = 'unknown';
-        publish();
       }
+      if (!entry.removed) publish();
       if (entry.identityNeeded) void identity(entry);
       else {
         for (const done of entry.identified.splice(0)) done();
@@ -1185,7 +1185,10 @@ const page =
 
 /** The browser page owns this instance across component and module hot swaps. */
 export function pageCameraModel(): CameraModel {
-  if (!page) return runWithOwner(null, () => createUsbCameraModel());
+  if (!page)
+    return runWithOwner(null, () =>
+      createUsbCameraModel({ initialize: async () => {}, discover: async () => [] }),
+    );
   if (page.__fujimodCameraModel) return page.__fujimodCameraModel;
   const model = runWithOwner(null, () => createUsbCameraModel());
   page.__fujimodCameraModel = model;

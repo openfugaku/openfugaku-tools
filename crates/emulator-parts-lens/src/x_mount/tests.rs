@@ -21,7 +21,14 @@ fn off() -> Pins {
     Pins::supplied(false)
 }
 fn lens() -> Port {
-    Port::with_timing(Spec::preset("xf18-55").unwrap(), timing(), TPS).unwrap()
+    Port::with_timing(
+        Spec::preset("xf18-55").unwrap(),
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
+        TPS,
+    )
+    .unwrap()
 }
 fn frame(byte: u8) -> Frame {
     Frame {
@@ -80,7 +87,9 @@ fn released(port: &Port, time: &mut u64) {
     assert!(port.ready_high());
 }
 fn started(time: &mut u64) -> Port {
-    let port = lens();
+    started_with(lens(), time)
+}
+fn started_with(port: Port, time: &mut u64) -> Port {
     *time = 0;
     powered(&port, time);
     released(&port, time);
@@ -236,6 +245,8 @@ fn declared_busy_duration_returns_ready_high_and_keeps_serving() {
             busy_ticks: 1_000,
             operation_ticks: 1,
         },
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
         TPS,
     )
     .unwrap();
@@ -260,6 +271,8 @@ fn declared_busy_duration_returns_ready_high_and_keeps_serving() {
             busy_ticks: 1_000,
             operation_ticks: 1,
         },
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
         TPS,
     )
     .unwrap();
@@ -272,6 +285,8 @@ fn declared_busy_duration_returns_ready_high_and_keeps_serving() {
             busy_ticks: 2_000,
             operation_ticks: 1,
         },
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
         TPS,
     )
     .unwrap();
@@ -329,6 +344,8 @@ fn checkpoint_restore_is_atomic_and_resumes_power_deadlines_and_partial_frames()
                 startup_ticks: 0,
                 ..timing()
             },
+            ApertureStateLayout::DriveField,
+            ZoomStateLayout::StepLowByte,
             TPS,
         )
         .is_err()
@@ -418,7 +435,14 @@ fn catalog_fixture() -> Spec {
 #[test]
 fn catalog_reads_use_declared_banks_and_continue_a_partial_block_after_restore() {
     let config = catalog_fixture();
-    let mut port = Port::with_timing(config.clone(), timing(), TPS).unwrap();
+    let mut port = Port::with_timing(
+        config.clone(),
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
+        TPS,
+    )
+    .unwrap();
     let mut time = 0;
     powered(&port, &mut time);
     for catalog in &config.catalogs {
@@ -441,7 +465,14 @@ fn catalog_reads_use_declared_banks_and_continue_a_partial_block_after_restore()
             request.push(0x5a);
             let first = bytes(&mut port, &request[..37], &mut time);
             let saved = port.checkpoint().unwrap();
-            let mut restored = Port::with_timing(config.clone(), timing(), TPS).unwrap();
+            let mut restored = Port::with_timing(
+                config.clone(),
+                timing(),
+                ApertureStateLayout::DriveField,
+                ZoomStateLayout::StepLowByte,
+                TPS,
+            )
+            .unwrap();
             restored.restore_checkpoint(&saved).unwrap();
             let mut other_time = time;
             let suffix = bytes(&mut port, &request[37..], &mut time);
@@ -496,11 +527,29 @@ fn catalog_configuration_rejects_unknown_geometry_metadata_and_duplicate_selecto
     ] {
         let mut spec = Spec::preset("xf18-55").unwrap();
         spec.catalogs = vec![catalog];
-        assert!(Port::with_timing(spec, timing(), TPS).is_err());
+        assert!(
+            Port::with_timing(
+                spec,
+                timing(),
+                ApertureStateLayout::DriveField,
+                ZoomStateLayout::StepLowByte,
+                TPS
+            )
+            .is_err()
+        );
     }
     let mut spec = Spec::preset("xf18-55").unwrap();
     spec.catalogs = vec![bank.clone(), bank];
-    assert!(Port::with_timing(spec, timing(), TPS).is_err());
+    assert!(
+        Port::with_timing(
+            spec,
+            timing(),
+            ApertureStateLayout::DriveField,
+            ZoomStateLayout::StepLowByte,
+            TPS
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -511,11 +560,14 @@ fn bounded_control20_writes_echo_and_latch_only_at_an_acknowledged_sync() {
     for (family, value) in [
         (family::CONTROL20, 1),
         (family::SYNC, 0),
+        (family::CONTROL20, 2),
+        (family::SYNC, 0),
         (family::CONTROL20, 0),
         (family::STATUS, 0),
         (family::SYNC, 0),
     ] {
         let before = port.save()["state"]["control20"].clone();
+        let staged = port.save()["state"]["staged_control20"].clone();
         assert_eq!(
             request(&mut port, family, value, &mut time).unwrap(),
             if family == family::STATUS {
@@ -528,25 +580,18 @@ fn bounded_control20_writes_echo_and_latch_only_at_an_acknowledged_sync() {
             assert_eq!(port.save()["state"]["control20"], before);
             assert_eq!(port.save()["state"]["staged_control20"], value);
         } else if family == family::SYNC {
-            assert_eq!(
-                port.save()["state"]["control20"],
-                if before.is_null() {
-                    serde_json::json!(1)
-                } else {
-                    serde_json::json!(0)
-                }
-            );
+            assert_eq!(port.save()["state"]["control20"], staged);
             assert_eq!(
                 port.save()["state"]["staged_control20"],
                 serde_json::Value::Null
             );
         }
     }
-    assert!(request(&mut port, family::CONTROL20, 2, &mut time).is_err());
+    assert!(request(&mut port, family::CONTROL20, 3, &mut time).is_err());
     let saved = port.save();
     for field in ["control20", "staged_control20"] {
         let mut bad = saved.clone();
-        bad["state"][field] = serde_json::json!(2);
+        bad["state"][field] = serde_json::json!(3);
         assert!(port.restore(&bad).is_err());
         assert_eq!(port.save(), saved);
     }
@@ -557,7 +602,14 @@ fn status_reads_use_external_data_and_normal_queue_counters() {
     for status in [0x04c1, 0x0080, 0x0010] {
         let mut spec = Spec::preset("xf18-55").unwrap();
         spec.link.status = status;
-        let mut port = Port::with_timing(spec, timing(), TPS).unwrap();
+        let mut port = Port::with_timing(
+            spec,
+            timing(),
+            ApertureStateLayout::DriveField,
+            ZoomStateLayout::StepLowByte,
+            TPS,
+        )
+        .unwrap();
         let mut time = 0;
         powered(&port, &mut time);
         for _ in 0..18 {
@@ -573,7 +625,14 @@ fn status_reads_use_external_data_and_normal_queue_counters() {
 fn aperture_ring_changes_raise_status_until_the_ring_is_read() {
     let mut spec = Spec::preset("xf23").unwrap();
     spec.link.status = 0;
-    let mut port = Port::with_timing(spec.clone(), timing(), TPS).unwrap();
+    let mut port = Port::with_timing(
+        spec.clone(),
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
+        TPS,
+    )
+    .unwrap();
     let mut time = 0;
     powered(&port, &mut time);
     assert_eq!(
@@ -599,16 +658,81 @@ fn aperture_ring_changes_raise_status_until_the_ring_is_read() {
         0
     );
     let saved = port.checkpoint().unwrap();
-    let mut restored = Port::with_timing(spec, timing(), TPS).unwrap();
+    let mut restored = Port::with_timing(
+        spec,
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
+        TPS,
+    )
+    .unwrap();
     restored.restore_checkpoint(&saved).unwrap();
     assert_eq!(restored.aperture_ring(), 7);
+}
+
+#[test]
+fn a_lens_without_a_ring_reads_a_and_refuses_every_stop() {
+    let mut spec = Spec::preset("xf18-55").unwrap();
+    spec.optics.aperture_ring = false;
+    assert!(spec.ring_stops().is_empty());
+    let mut port = Port::with_timing(
+        spec,
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
+        TPS,
+    )
+    .unwrap();
+    let mut time = 0;
+    powered(&port, &mut time);
+    port.set_aperture_ring(0).unwrap();
+    assert_eq!(
+        port.set_aperture_ring(56).unwrap_err(),
+        "lens XF18-55mmF2.8-4 R LM OIS has no aperture ring"
+    );
+    assert_eq!(
+        request(&mut port, family::APERTURE_RING, 0, &mut time).unwrap(),
+        0
+    );
+    assert_eq!(
+        request(&mut port, family::STATUS, 0, &mut time).unwrap() & 0x10,
+        0
+    );
+}
+
+#[test]
+fn the_identification_record_says_whether_the_body_sets_the_aperture() {
+    for name in ["xf18-55", "prime", "xf23", "xf16-80"] {
+        assert_eq!(Spec::preset(name).unwrap().identification[0x64] & 0x02, 0);
+    }
+    let mut description = Description::preset("xf18-55").unwrap();
+    description.optics.aperture_ring = false;
+    let ringless = Spec::invented(&description).unwrap();
+    assert_eq!(ringless.identification[0x64] & 0x02, 0x02);
+    let captured = Spec::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/parts/xf23mmf1.4-r-lens"),
+    )
+    .unwrap();
+    assert_eq!(captured.identification[0x64] & 0x02, 0);
+    let xc =
+        Spec::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/parts/xc16-50-lens"))
+            .unwrap();
+    assert!(xc.ring_stops().is_empty());
+    assert_eq!(xc.identification[0x64] & 0x02, 0x02);
 }
 
 #[test]
 fn configured_part_data_and_message_order_determine_replies() {
     let mut spec = Spec::preset("xf18-55").unwrap();
     spec.link.parameters = 0x1234;
-    let mut port = Port::with_timing(spec, timing(), TPS).unwrap();
+    let mut port = Port::with_timing(
+        spec,
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
+        TPS,
+    )
+    .unwrap();
     let mut time = 0;
     powered(&port, &mut time);
     for _ in 0..10 {
@@ -767,7 +891,14 @@ fn typed_checkpoint_restores_partial_headers_and_validates_pending_tokens() {
             .is_err()
     );
     assert_eq!(port.save(), before);
-    let other = Port::with_timing(Spec::preset("prime").unwrap(), timing(), TPS).unwrap();
+    let other = Port::with_timing(
+        Spec::preset("prime").unwrap(),
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
+        TPS,
+    )
+    .unwrap();
     assert!(other.validate_checkpoint(&saved).is_err());
     let token = (1u64 << 32) | json["state"]["link"]["frames"].as_u64().unwrap();
     port.validate_pending(&saved, token, frame(0)).unwrap();
@@ -781,7 +912,14 @@ fn declared_fixed_replies_answer_their_family_for_any_payload_and_nothing_else()
         family: 0x11,
         payload: 0x1234,
     }];
-    let mut port = Port::with_timing(spec.clone(), timing(), TPS).unwrap();
+    let mut port = Port::with_timing(
+        spec.clone(),
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
+        TPS,
+    )
+    .unwrap();
     let mut time = 0;
     powered(&port, &mut time);
     for payload in [0, 1, 0x7fff, 0xffff] {
@@ -795,13 +933,29 @@ fn declared_fixed_replies_answer_their_family_for_any_payload_and_nothing_else()
         family: family::FEEDBACK,
         payload: 1,
     }];
-    assert!(Port::with_timing(spec, timing(), TPS).is_err());
+    assert!(
+        Port::with_timing(
+            spec,
+            timing(),
+            ApertureStateLayout::DriveField,
+            ZoomStateLayout::StepLowByte,
+            TPS
+        )
+        .is_err()
+    );
     let base = Spec::preset("prime").unwrap();
     for family in [0, family::STATUS, family::SYNC, 0x200] {
         let mut bad = base.clone();
         bad.link.replies = vec![FixedReply { family, payload: 0 }];
         assert!(
-            Port::with_timing(bad, timing(), TPS).is_err(),
+            Port::with_timing(
+                bad,
+                timing(),
+                ApertureStateLayout::DriveField,
+                ZoomStateLayout::StepLowByte,
+                TPS
+            )
+            .is_err(),
             "{family:#x}"
         );
     }
@@ -816,7 +970,16 @@ fn declared_fixed_replies_answer_their_family_for_any_payload_and_nothing_else()
             payload: 1,
         },
     ];
-    assert!(Port::with_timing(duplicate, timing(), TPS).is_err());
+    assert!(
+        Port::with_timing(
+            duplicate,
+            timing(),
+            ApertureStateLayout::DriveField,
+            ZoomStateLayout::StepLowByte,
+            TPS
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -836,12 +999,30 @@ fn a_focus_drive_refuses_bad_limits_and_fixed_replies_for_its_families() {
     ] {
         let mut spec = base.clone();
         spec.motion.focus = axis;
-        assert!(Port::with_timing(spec, timing(), TPS).is_err());
+        assert!(
+            Port::with_timing(
+                spec,
+                timing(),
+                ApertureStateLayout::DriveField,
+                ZoomStateLayout::StepLowByte,
+                TPS
+            )
+            .is_err()
+        );
     }
     for family in [family::FEEDBACK, family::FOCUS_TARGET, family::FOCUS_SPEED] {
         let mut spec = base.clone();
         spec.link.replies = vec![FixedReply { family, payload: 0 }];
-        assert!(Port::with_timing(spec, timing(), TPS).is_err());
+        assert!(
+            Port::with_timing(
+                spec,
+                timing(),
+                ApertureStateLayout::DriveField,
+                ZoomStateLayout::StepLowByte,
+                TPS
+            )
+            .is_err()
+        );
     }
 }
 
@@ -930,6 +1111,44 @@ fn a_focus_stop_holds_the_position_the_sweep_reached() {
 }
 
 #[test]
+fn aperture_state_uses_the_body_declared_layout() {
+    // The X-E2 4.11 reads the stop in the drive field; XP5 bodies (X-M5 1.30
+    // 0x01685c48) read it from the high byte.
+    for (layout, expected) in [
+        (ApertureStateLayout::DriveField, 10 << 6),
+        (ApertureStateLayout::StopByte, 10 << 8),
+    ] {
+        let mut time = 0;
+        let mut port = started_with(
+            Port::with_timing(
+                Spec::preset("xf18-55").unwrap(),
+                timing(),
+                layout,
+                ZoomStateLayout::StepLowByte,
+                TPS,
+            )
+            .unwrap(),
+            &mut time,
+        );
+        time = 22 * MS;
+        request(
+            &mut port,
+            family::APERTURE_DRIVE,
+            0x7000 | 10 << 6,
+            &mut time,
+        )
+        .unwrap();
+        time += 20 * MS;
+        assert_eq!(port.aperture(time).1, 10);
+        assert_eq!(
+            request(&mut port, family::APERTURE_STATE, 1, &mut time).unwrap(),
+            expected,
+            "{layout:?}"
+        );
+    }
+}
+
+#[test]
 fn aperture_setpoint_moves_the_index() {
     let mut port = started(&mut 0);
     let mut time = 22 * MS;
@@ -955,6 +1174,27 @@ fn aperture_setpoint_moves_the_index() {
 }
 
 #[test]
+fn a_zero_aperture_step_leaves_ready_high_until_the_drive() {
+    let mut port = started(&mut 0);
+    let mut time = 22 * MS;
+    request(&mut port, family::APERTURE_DRIVE, 6 << 6, &mut time).unwrap();
+    time += 20 * MS;
+    port.tick(time, pins());
+    assert!(port.ready_high());
+    request(&mut port, family::APERTURE_STEP, 0, &mut time).unwrap();
+    port.tick(time, pins());
+    assert!(port.ready_high(), "a zero step starts no operation");
+    assert_eq!(port.aperture(time), (6, 6));
+    time += 2 * MS;
+    request(&mut port, family::APERTURE_DRIVE, 0, &mut time).unwrap();
+    port.tick(time, pins());
+    assert!(
+        !port.ready_high(),
+        "the drive holds ready low while the iris moves"
+    );
+}
+
+#[test]
 fn state_request_echoes_and_holds_ready_low_for_one_operation() {
     let mut port = started(&mut 0);
     let mut time = 22 * MS;
@@ -976,7 +1216,14 @@ fn state_request_echoes_and_holds_ready_low_for_one_operation() {
     )
     .unwrap();
     let saved = port.checkpoint().unwrap();
-    let mut restored = Port::with_timing(Spec::preset("xf18-55").unwrap(), timing(), TPS).unwrap();
+    let mut restored = Port::with_timing(
+        Spec::preset("xf18-55").unwrap(),
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
+        TPS,
+    )
+    .unwrap();
     restored.restore_checkpoint(&saved).unwrap();
     assert_eq!(restored.save(), port.save());
 }
@@ -1054,7 +1301,14 @@ fn checkpoints_restore_link_motion_and_power_exactly() {
         transfer(&mut copy, rest, &mut tb).unwrap()
     );
     assert_eq!(port.save(), copy.save());
-    let other = Port::with_timing(Spec::preset("prime").unwrap(), timing(), TPS).unwrap();
+    let other = Port::with_timing(
+        Spec::preset("prime").unwrap(),
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
+        TPS,
+    )
+    .unwrap();
     assert!(other.validate_checkpoint(&saved).is_err());
     let mut json_copy = lens();
     json_copy.restore(&json).unwrap();
@@ -1163,7 +1417,8 @@ fn the_lens_data_gives_the_x_t5_focal_length_and_f_number_tables() {
     let read = configuration(&spec);
     assert_eq!((read(0x720f80), read(0x720f82)), (1, 16));
     assert_eq!(u16_at(&read, 0x722134), 230);
-    assert_eq!(u16_at(&read, 0x7221fd), 230);
+    // The 35 mm-equivalent table, as a captured XF23mm F1.4 R record gives it.
+    assert_eq!(u16_at(&read, 0x7221fd), 350);
     assert_eq!((read(0x7222c8), read(0x72232d)), (0, 15));
     let f = |z: u32, c: u32| u16_at(&read, 0x722530 + 2 * read(0x734600 + 31 * z + c) as u32);
     assert_eq!(f(0, 0), 280);
@@ -1177,10 +1432,221 @@ fn the_lens_data_gives_the_x_t5_focal_length_and_f_number_tables() {
     assert_eq!((read(0x720f80), read(0x720f82)), (8, 19));
     assert_eq!(u16_at(&read, 0x722134), 180);
     assert_eq!(u16_at(&read, 0x722134 + 2 * 7), 550);
+    assert_eq!(u16_at(&read, 0x7221fd), 270);
+    assert_eq!(u16_at(&read, 0x7221fd + 2 * 7), 830);
     let f = |z: u32, c: u32| u16_at(&read, 0x722530 + 2 * read(0x734600 + 31 * z + c) as u32);
     assert_eq!(f(0, read(0x7222c8) as u32), 280);
     assert_eq!(f(7, read(0x7222c8 + 7) as u32), 400);
     assert_eq!(f(7, read(0x72232d + 7) as u32), 2200);
+}
+
+#[test]
+fn a_generated_lens_gives_its_35mm_equivalent_focal_length_beside_the_optical_one() {
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/parts/xf50mmf1.0-r-wr-lens");
+    let document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(directory.join("part.json")).unwrap()).unwrap();
+    let spec = Spec::invented(&description_from_document(document).unwrap()).unwrap();
+    let read = configuration(&spec);
+    assert_eq!(u16_at(&read, 0x722134), 500);
+    assert_eq!(u16_at(&read, 0x7221fd), 750);
+}
+
+#[test]
+fn a_lens_declaring_a_current_protocol_reports_it_as_a_captured_lens_does() {
+    // An X-E2S 1.11 (0x00966ed4) compares record +0x62/+0x63 with its own
+    // protocol, 2.50: a 1.00 lens draws THE NEW LENS FIRMWARE IS AVAILABLE,
+    // 2.30 (the captured XF23mmF1.4 R) does not.
+    let part = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../catalog/parts")
+            .join(name)
+    };
+    let document: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(part("xf50mmf1.0-r-wr-lens").join("part.json")).unwrap(),
+    )
+    .unwrap();
+    let invented = Spec::invented(&description_from_document(document).unwrap()).unwrap();
+    let captured = Spec::load(&part("xf23mmf1.4-r-lens")).unwrap();
+    let record = &invented.identification;
+    assert_eq!(record[0x5a..0x68], captured.identification[0x5a..0x68]);
+    assert_eq!((record[0x62], record[0x63]), (2, 0x30));
+    assert_eq!(&record[0x10..0x1f], b"XF50mmF1.0 R WR");
+    assert_eq!(
+        record.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte)),
+        0
+    );
+    let families = |spec: &Spec| {
+        (0..50)
+            .map(|at| configuration(spec)(0x7200bf + at))
+            .collect::<Vec<u8>>()
+    };
+    assert_eq!(families(&invented), families(&captured));
+    assert!(families(&invented).iter().any(|byte| *byte != 0));
+}
+
+#[test]
+fn a_captured_lens_holds_the_35mm_equivalent_table_the_generator_writes() {
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/parts/xf23mmf1.4-r-lens");
+    let spec = Spec::load(&directory).unwrap();
+    let read = configuration(&spec);
+    assert_eq!(u16_at(&read, 0x722134), 230);
+    assert_eq!(u16_at(&read, 0x7221fd), 350);
+}
+
+#[test]
+fn zoom_state_answers_the_zoom_ring_step_in_the_low_byte() {
+    // XP5 and XP4 bodies load the reply payload as a little-endian halfword:
+    // X-M5 1.30 0x01685c48 takes the aperture stop from its high byte (reply
+    // +5) and the fraction from its low byte (+4). The zoom getter takes the
+    // integer step from +4 and the signed fraction from +5, so the step is the
+    // low byte and the fraction, zero on a resting ring, the high byte.
+    let mut time = 0;
+    let mut port = started(&mut time);
+    time = 22 * MS;
+    assert_eq!(port.zoom_steps(), 8);
+    assert_eq!(
+        request(&mut port, family::ZOOM_STATE, 0, &mut time).unwrap(),
+        0
+    );
+    port.set_zoom_step(5).unwrap();
+    assert_eq!(
+        request(&mut port, family::ZOOM_STATE, 0, &mut time).unwrap(),
+        5
+    );
+    port.set_zoom_step(7).unwrap();
+    assert!(port.set_zoom_step(8).is_err());
+    assert_eq!(port.zoom_step(), 7);
+    assert_eq!(
+        request(&mut port, family::ZOOM_STATE, 0, &mut time).unwrap(),
+        7
+    );
+}
+
+#[test]
+fn zoom_state_uses_the_body_declared_layout() {
+    // XP5 and XP4 bodies take the step from the reply's low byte; the X-E2S
+    // 1.11 takes it from the high byte and keeps step 0 when the step is in
+    // the low byte.
+    for (layout, expected) in [
+        (ZoomStateLayout::StepLowByte, 5),
+        (ZoomStateLayout::StepHighByte, 5 << 8),
+    ] {
+        let mut time = 0;
+        let mut port = started_with(
+            Port::with_timing(
+                Spec::preset("xf18-55").unwrap(),
+                timing(),
+                ApertureStateLayout::DriveField,
+                layout,
+                TPS,
+            )
+            .unwrap(),
+            &mut time,
+        );
+        time = 22 * MS;
+        port.set_zoom_step(5).unwrap();
+        assert_eq!(
+            request(&mut port, family::ZOOM_STATE, 0, &mut time).unwrap(),
+            expected,
+            "{layout:?}"
+        );
+    }
+}
+
+#[test]
+fn zoom_ring_changes_raise_status_until_zoom_state_is_read() {
+    // The X-E2S 1.11 reads ZOOM_STATE only after STATUS bit 0x20 is set; with
+    // the bit clear it never takes a new step.
+    let mut spec = Spec::preset("xf18-55").unwrap();
+    spec.link.status = 0;
+    let mut port = Port::with_timing(
+        spec,
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepHighByte,
+        TPS,
+    )
+    .unwrap();
+    let mut time = 0;
+    powered(&port, &mut time);
+    let status =
+        |port: &mut Port, time: &mut u64| request(port, family::STATUS, 0, time).unwrap() & 0x20;
+    assert_eq!(status(&mut port, &mut time), 0);
+    port.set_zoom_step(0).unwrap();
+    assert_eq!(status(&mut port, &mut time), 0, "the ring did not move");
+    port.set_zoom_step(6).unwrap();
+    assert_eq!(status(&mut port, &mut time), 0x20);
+    assert_eq!(
+        status(&mut port, &mut time),
+        0x20,
+        "STATUS does not clear it"
+    );
+    time += MS;
+    port.tick(time, off());
+    powered(&port, &mut time);
+    assert_eq!(
+        status(&mut port, &mut time),
+        0x20,
+        "kept through power loss"
+    );
+    assert_eq!(
+        request(&mut port, family::ZOOM_STATE, 0, &mut time).unwrap(),
+        6 << 8
+    );
+    assert_eq!(status(&mut port, &mut time), 0);
+}
+
+#[test]
+fn the_zoom_ring_survives_power_loss_and_checkpoints() {
+    let mut time = 0;
+    let port = started(&mut time);
+    port.set_zoom_step(3).unwrap();
+    time += MS;
+    port.tick(time, off());
+    assert_eq!(port.zoom_step(), 3);
+    powered(&port, &mut time);
+    assert_eq!(port.zoom_step(), 3);
+    let saved = port.checkpoint().unwrap();
+    let mut restored = lens();
+    restored.restore_checkpoint(&saved).unwrap();
+    assert_eq!(restored.zoom_step(), 3);
+    let mut json = port.save();
+    let mut from_json = lens();
+    from_json.restore(&json).unwrap();
+    assert_eq!(from_json.zoom_step(), 3);
+    // A state saved before the zoom ring was modeled rests at the short end.
+    json["state"].as_object_mut().unwrap().remove("zoom_step");
+    from_json.restore(&json).unwrap();
+    assert_eq!(from_json.zoom_step(), 0);
+    // A step the lens does not have is refused.
+    json["state"]["zoom_step"] = 8.into();
+    assert!(from_json.restore(&json).is_err());
+}
+
+#[test]
+fn a_prime_has_only_zoom_step_zero() {
+    let mut time = 0;
+    let mut port = started_with(
+        Port::with_timing(
+            Spec::preset("xf23").unwrap(),
+            timing(),
+            ApertureStateLayout::StopByte,
+            ZoomStateLayout::StepLowByte,
+            TPS,
+        )
+        .unwrap(),
+        &mut time,
+    );
+    time = 22 * MS;
+    assert_eq!(port.zoom_steps(), 1);
+    port.set_zoom_step(0).unwrap();
+    assert!(port.set_zoom_step(1).is_err());
+    assert_eq!(
+        request(&mut port, family::ZOOM_STATE, 0, &mut time).unwrap(),
+        0
+    );
 }
 
 #[test]
@@ -1227,6 +1693,30 @@ fn the_lens_data_focus_sensitivity_makes_a_depth_of_focus_a_short_distance() {
         1848 / (u32::from(u16_at(&read, 0x722640)) * u32::from(u16_at(&read, 0x731b00)) / 1000),
         54
     );
+}
+
+#[test]
+fn the_lens_data_distance_table_falls_to_the_closest_focus_at_every_zoom_step() {
+    for name in ["xf18-55", "prime", "xf23"] {
+        let spec = Spec::preset(name).unwrap();
+        let read = configuration(&spec);
+        let steps = u32::from(read(0x720f80));
+        let closest_mm = u32::from(spec.optics.closest_focus_cm) * 10;
+        for zoom in 0..steps {
+            let distances: Vec<u16> = (0..19)
+                .map(|k| u16_at(&read, 0x72b100 + 38 * zoom + 2 * k))
+                .collect();
+            assert!(
+                distances.windows(2).all(|pair| pair[0] > pair[1]),
+                "{name} zoom {zoom}: {distances:?}"
+            );
+            let near = u32::from(distances[18]);
+            assert!(
+                near >= closest_mm && near < 65_535,
+                "{name} zoom {zoom}: {distances:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1395,6 +1885,8 @@ fn catalog_lenses_load_and_invented_records_match_the_generator() {
             && description.id != "xf35mmf2-r-wr-lens"
             && description.id != "xf23mmf2.8-r-wr-lens"
             && description.id != "xf23mmf1.4-r-lens"
+            && description.id != "xf50mmf1.0-r-wr-lens"
+            && description.id != "xc16-50-lens"
         {
             continue;
         }
@@ -1405,7 +1897,6 @@ fn catalog_lenses_load_and_invented_records_match_the_generator() {
                 description.identity.as_ref().unwrap(),
                 &description.optics,
                 &description.motion,
-                &description.id,
                 &description.name,
             )
             .unwrap();
@@ -1437,7 +1928,232 @@ fn catalog_lenses_load_and_invented_records_match_the_generator() {
             }
         }
     }
-    assert_eq!(seen, 5);
+    assert_eq!(seen, 7);
+}
+
+fn synthetic_page(seed: u8) -> Vec<u8> {
+    (0..IDENTIFICATION_BYTES)
+        .map(|i| seed.wrapping_add((i as u8).wrapping_mul(7)).wrapping_add(3))
+        .collect()
+}
+fn body_page_request(block: u16, page: &[u8], corrupt_checksum: bool) -> Vec<u8> {
+    assert_eq!(page.len(), IDENTIFICATION_BYTES);
+    let mut request = block.to_be_bytes().to_vec();
+    request.extend_from_slice(page);
+    let mut checksum = request
+        .iter()
+        .fold(0u8, |sum, byte| sum.wrapping_add(*byte));
+    if corrupt_checksum {
+        checksum = checksum.wrapping_add(1);
+    }
+    request.push(checksum);
+    request
+}
+/// Observed body transmit side of the closing transfer: the same page
+/// resent under `0xffff`, with the wrapping sum over header and page.
+/// (`0xff00` is the lens header for this transfer, not a body header.)
+fn body_closing_request(page: &[u8]) -> Vec<u8> {
+    body_page_request(0xffff, page, false)
+}
+fn body_write_reply(port: &mut Port, time: &mut u64) -> u16 {
+    let request = Packet::encode(0, family::BODY_IDENTIFICATION, false).0;
+    exchange(port, request, time).unwrap();
+    let reply = exchange(port, 0, time).unwrap();
+    assert_eq!(Packet(reply).family(), family::BODY_IDENTIFICATION);
+    Packet(reply).payload()
+}
+/// Inferred lens receive side for a write transfer: its header, then
+/// zeroes with the `0x5a` dummy in place of a checksum.
+fn expected_body_write_reply(header: u16) -> Vec<u8> {
+    let mut reply = header.to_be_bytes().to_vec();
+    reply.resize(IDENTIFICATION_BYTES + 2, 0);
+    reply.push(0x5a);
+    reply
+}
+fn finish_body_write(port: &mut Port, time: &mut u64, page: &[u8]) {
+    assert_eq!(
+        bytes(port, &body_closing_request(page), time),
+        expected_body_write_reply(0xff00)
+    );
+    assert_eq!(
+        port.save()["state"]["link"]["phase"],
+        serde_json::json!({"kind": "header"})
+    );
+}
+
+#[test]
+fn body_identification_write_stores_the_page_and_returns_to_the_header_phase() {
+    let mut port = started(&mut 0);
+    let mut time = 22 * MS;
+    let page = synthetic_page(0x40);
+    assert_eq!(body_write_reply(&mut port, &mut time), 0);
+    assert_eq!(
+        port.save()["state"]["link"]["phase"],
+        serde_json::json!({"kind": "bulk-write", "next": 0xffff, "stored": false})
+    );
+    let page_request = body_page_request(0, &page, false);
+    let first = bytes(&mut port, &page_request[..37], &mut time);
+    let saved = port.checkpoint().unwrap();
+    let mut restored = lens();
+    restored.restore_checkpoint(&saved).unwrap();
+    let mut other_time = time;
+    let suffix = bytes(&mut port, &page_request[37..], &mut time);
+    assert_eq!(
+        bytes(&mut restored, &page_request[37..], &mut other_time),
+        suffix
+    );
+    assert_eq!(restored.save(), port.save());
+    let mut reply = first;
+    reply.extend(suffix);
+    assert_eq!(reply, expected_body_write_reply(0xffff));
+    assert_eq!(port.body_identification(), Some(page.clone()));
+    assert_eq!(port.body_identification_writes(), 0);
+    assert_eq!(
+        port.save()["state"]["link"]["phase"],
+        serde_json::json!({"kind": "bulk-write", "next": 0xff00, "stored": true})
+    );
+    let before = port.save();
+    for bad in [
+        {
+            let mut value = before.clone();
+            value["state"]["link"]["phase"]["next"] = serde_json::json!(0);
+            value
+        },
+        {
+            let mut value = before.clone();
+            value["state"]["link"]["body_identification"] = serde_json::json!([1, 2]);
+            value
+        },
+    ] {
+        assert!(port.restore(&bad).is_err());
+        assert_eq!(port.save(), before);
+    }
+    finish_body_write(&mut port, &mut time, &page);
+    assert_eq!(port.body_identification_writes(), 1);
+    assert_eq!(port.body_identification(), Some(page));
+    assert_eq!(
+        request(&mut port, family::STATUS, 0, &mut time).unwrap(),
+        0x04c0
+    );
+    // An identification read still follows the write.
+    let identification = Packet::encode(0, family::IDENTIFICATION, false).0;
+    exchange(&mut port, identification, &mut time).unwrap();
+    assert_eq!(exchange(&mut port, 0, &mut time).unwrap(), identification);
+    let mut read = vec![0xff, 0xff];
+    read.extend([0; IDENTIFICATION_BYTES]);
+    read.push(0x5a);
+    let spec = Spec::preset("xf18-55").unwrap();
+    let out = bytes(&mut port, &read, &mut time);
+    assert_eq!(&out[..2], &[0, 0]);
+    assert_eq!(&out[2..130], spec.identification.as_slice());
+    let mut finish = vec![0xff, 0x00];
+    finish.extend([0; IDENTIFICATION_BYTES]);
+    finish.push(0x5a);
+    bytes(&mut port, &finish, &mut time);
+    assert_eq!(port.identification_reads(), 1);
+}
+
+#[test]
+fn malformed_body_identification_writes_are_refused_but_the_session_closes() {
+    for (block, corrupt) in [(0, true), (1, false)] {
+        let mut port = started(&mut 0);
+        let mut time = 22 * MS;
+        port.take_logs();
+        let page = synthetic_page(0x11);
+        assert_eq!(body_write_reply(&mut port, &mut time), 0);
+        assert_eq!(
+            bytes(
+                &mut port,
+                &body_page_request(block, &page, corrupt),
+                &mut time
+            ),
+            expected_body_write_reply(0xffff)
+        );
+        assert!(
+            port.take_logs()
+                .iter()
+                .any(|line| line.contains("body identification page refused")),
+            "block {block} corrupt {corrupt}"
+        );
+        finish_body_write(&mut port, &mut time, &page);
+        assert_eq!(port.body_identification(), None);
+        assert_eq!(port.body_identification_writes(), 0);
+        assert_eq!(
+            request(&mut port, family::STATUS, 0, &mut time).unwrap(),
+            0x04c0
+        );
+    }
+}
+
+#[test]
+fn body_identification_reply_keeps_the_declared_payload_and_undeclared_refuses() {
+    let page = synthetic_page(0x22);
+    let mut spec = Spec::preset("xf18-55").unwrap();
+    for reply in &mut spec.link.replies {
+        if reply.family == family::BODY_IDENTIFICATION {
+            reply.payload = 0x1234;
+        }
+    }
+    let port = Port::with_timing(
+        spec.clone(),
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
+        TPS,
+    )
+    .unwrap();
+    let mut time = 0;
+    let mut port = started_with(port, &mut time);
+    time = 22 * MS;
+    assert_eq!(body_write_reply(&mut port, &mut time), 0x1234);
+    assert_eq!(
+        bytes(&mut port, &body_page_request(0, &page, false), &mut time),
+        expected_body_write_reply(0xffff)
+    );
+    finish_body_write(&mut port, &mut time, &page);
+    assert_eq!(port.body_identification_writes(), 1);
+
+    let mut undeclared = spec;
+    undeclared
+        .link
+        .replies
+        .retain(|reply| reply.family != family::BODY_IDENTIFICATION);
+    let port = Port::with_timing(
+        undeclared.clone(),
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
+        TPS,
+    )
+    .unwrap();
+    let mut time = 0;
+    let mut port = started_with(port, &mut time);
+    time = 22 * MS;
+    assert!(request(&mut port, family::BODY_IDENTIFICATION, 0, &mut time).is_err());
+
+    let discovery = Port::with_timing(
+        undeclared,
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
+        TPS,
+    )
+    .unwrap();
+    discovery.set_discovery(true);
+    let mut time = 0;
+    let mut discovery = started_with(discovery, &mut time);
+    time = 22 * MS;
+    assert_eq!(body_write_reply(&mut discovery, &mut time), 0);
+    assert_eq!(
+        bytes(
+            &mut discovery,
+            &body_page_request(0, &page, false),
+            &mut time
+        ),
+        expected_body_write_reply(0xffff)
+    );
+    finish_body_write(&mut discovery, &mut time, &page);
+    assert_eq!(discovery.body_identification_writes(), 1);
 }
 
 #[test]
@@ -1447,7 +2163,14 @@ fn a_captured_lens_without_an_extended_record_refuses_family_96() {
     let spec = Spec::load(&directory).unwrap();
     assert_eq!(spec.id, "xf23mmf1.4-r-lens");
     assert!(spec.extended.is_none());
-    let mut port = Port::with_timing(spec, timing(), TPS).unwrap();
+    let mut port = Port::with_timing(
+        spec,
+        timing(),
+        ApertureStateLayout::DriveField,
+        ZoomStateLayout::StepLowByte,
+        TPS,
+    )
+    .unwrap();
     let mut time = 0;
     powered(&port, &mut time);
     assert!(request(&mut port, family::EXTENDED_IDENTIFICATION, 0, &mut time).is_err());

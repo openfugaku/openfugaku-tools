@@ -53,6 +53,145 @@ impl<'a> Block<'a> {
     }
 }
 
+/// Each processor block with the device the body selects for it: the processor's own, or the
+/// one a `block_overrides` row of the board names.
+fn selected_rows(soc: &Value, board: &Value) -> Result<Vec<(Value, Value)>, String> {
+    let mut replacements = Map::new();
+    for row in board["block_overrides"].as_array().into_iter().flatten() {
+        let id = row["block_id"]
+            .as_str()
+            .ok_or("a block override names no block")?;
+        replacements.insert(id.into(), row["device"].clone());
+    }
+    let blocks = soc["blocks"]
+        .as_array()
+        .ok_or("the processor record has no blocks")?;
+    for id in replacements.keys() {
+        if !blocks.iter().any(|row| row["id"] == id.as_str()) {
+            return Err(format!(
+                "body override names an absent processor block: {id}"
+            ));
+        }
+    }
+    Ok(blocks
+        .iter()
+        .map(|row| {
+            let id = row["id"].as_str().unwrap_or_default();
+            let device = replacements
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| row["device"].clone());
+            (row.clone(), device)
+        })
+        .collect())
+}
+
+/// The one block of `rows` with `id`.
+fn find_block<'a>(rows: &'a [(Value, Value)], id: &str) -> Result<Block<'a>, String> {
+    let mut matches = rows
+        .iter()
+        .map(|(raw, device)| Block { raw, device })
+        .filter(|b| b.id() == id);
+    match (matches.next(), matches.next()) {
+        (Some(block), None) => Ok(block),
+        _ => Err(format!(
+            "the processor must declare block {id} exactly once"
+        )),
+    }
+}
+
+/// The board definition's byte I2C controllers for a processor record and a body's board: each
+/// bus of the board's `byte_i2c_inputs` on its `byte-i2c-<bus>` block (with the board's
+/// `block_overrides`) and the bus's declared peer. Empty when the board declares no byte I2C
+/// inputs. A body declares its `byte_i2c_inputs` with its power-on or reset inputs, not in the
+/// hardware's board: callers merge those inputs into the board first. These are the entries
+/// [`Catalog::body_fields`] gives as `byte_i2c`.
+pub fn byte_i2c_definition(soc: &Value, board: &Value) -> Result<Vec<Value>, String> {
+    let Some(buses) = board["byte_i2c_inputs"].as_object() else {
+        return Ok(Vec::new());
+    };
+    let rows = selected_rows(soc, board)?;
+    byte_i2c_controllers(|id| find_block(&rows, id), buses)
+}
+
+/// Each declared byte I2C bus's controller entry, its block found through `block`.
+fn byte_i2c_controllers<'a>(
+    block: impl Fn(&str) -> Result<Block<'a>, String>,
+    buses: &Map<String, Value>,
+) -> Result<Vec<Value>, String> {
+    buses
+        .iter()
+        .map(|(bus, input)| {
+            let block = block(&format!("byte-i2c-{bus}"))?;
+            if block.device["model"] != "byte_i2c" {
+                return Err(format!("{} is not a byte I2C controller", block.id()));
+            }
+            let irq = block
+                .interrupt(None)
+                .ok_or_else(|| format!("{} has no interrupt line", block.id()))?;
+            let register_peer = |chip: &serde_json::Map<String, Value>| -> Result<Value, String> {
+                let mut registers = serde_json::Map::new();
+                for pair in chip["registers"].as_array().into_iter().flatten() {
+                    let register = pair[0].as_u64().ok_or_else(|| {
+                        format!("byte I2C bus {bus} register chip has a bad register")
+                    })?;
+                    if registers
+                        .insert(register.to_string(), pair[1].clone())
+                        .is_some()
+                    {
+                        return Err(format!(
+                            "byte I2C bus {bus} register chip declares register {register:#x} twice"
+                        ));
+                    }
+                }
+                let mut peer = json!({"address": chip["address"], "registers": registers});
+                if let Some(command) = chip.get("command_byte") {
+                    peer["command_byte"] = json!({"clears": command["clears"]});
+                }
+                Ok(peer)
+            };
+            let peer = match (
+                input["touch_chip"].as_object(),
+                input["register_chips"].as_array(),
+            ) {
+                (Some(_), Some(_)) => {
+                    return Err(format!(
+                        "byte I2C bus {bus} declares both touch_chip and register_chips"
+                    ));
+                }
+                (Some(touch), None) => {
+                    let mut profile = touch.clone();
+                    profile.remove("basis");
+                    json!({"Touch": profile})
+                }
+                (None, Some(chips)) => {
+                    let chips = chips
+                        .iter()
+                        .map(|chip| {
+                            chip.as_object()
+                                .ok_or_else(|| {
+                                    format!("byte I2C bus {bus} has a bad register chip")
+                                })
+                                .and_then(register_peer)
+                        })
+                        .collect::<Result<Vec<_>, String>>()?;
+                    json!({"Register": chips})
+                }
+                (None, None) => json!("Empty"),
+            };
+            Ok(json!({
+                "base": block.base(),
+                "irq": irq,
+                "profile": {
+                    "reset": {"ccr": 0, "adr": 0, "csr": 0, "fsr": 0},
+                    "byte_ticks": block.number("byte_ticks")?,
+                },
+                "peer": peer,
+            }))
+        })
+        .collect()
+}
+
 /// The processor's blocks, the body profile and the processor record.
 pub struct Catalog {
     soc: Value,
@@ -91,34 +230,7 @@ impl Catalog {
                 board.extend(reset.clone());
             }
         }
-        let mut replacements = Map::new();
-        for row in board["block_overrides"].as_array().into_iter().flatten() {
-            let id = row["block_id"]
-                .as_str()
-                .ok_or("a block override names no block")?;
-            replacements.insert(id.into(), row["device"].clone());
-        }
-        let blocks = soc["blocks"]
-            .as_array()
-            .ok_or("the processor record has no blocks")?;
-        for id in replacements.keys() {
-            if !blocks.iter().any(|row| row["id"] == id.as_str()) {
-                return Err(format!(
-                    "body override names an absent processor block: {id}"
-                ));
-            }
-        }
-        let rows: Vec<(Value, Value)> = blocks
-            .iter()
-            .map(|row| {
-                let id = row["id"].as_str().unwrap_or_default();
-                let device = replacements
-                    .get(id)
-                    .cloned()
-                    .unwrap_or_else(|| row["device"].clone());
-                (row.clone(), device)
-            })
-            .collect();
+        let rows = selected_rows(&soc, &board)?;
         let reference = fujimod_catalog::reference::ReferenceCatalog::bundled()?;
         let mut ips = Map::new();
         for (row, _) in &rows {
@@ -180,13 +292,7 @@ impl Catalog {
         self.with_device(model).into_iter().next()
     }
     pub fn block(&self, id: &str) -> Result<Block<'_>, String> {
-        let mut matches = self.blocks().filter(|b| b.id() == id);
-        match (matches.next(), matches.next()) {
-            (Some(block), None) => Ok(block),
-            _ => Err(format!(
-                "the processor must declare block {id} exactly once"
-            )),
-        }
+        find_block(&self.rows, id)
     }
     pub fn soc(&self) -> &Value {
         &self.soc
@@ -380,57 +486,7 @@ impl Catalog {
             out.insert("xpp_shutter".into(), Value::Object(wiring));
         }
         if let Some(buses) = board["byte_i2c_inputs"].as_object() {
-            let controllers = buses
-                .iter()
-                .map(|(bus, input)| {
-                    let block = self.block(&format!("byte-i2c-{bus}"))?;
-                    if block.device["model"] != "byte_i2c" {
-                        return Err(format!("{} is not a byte I2C controller", block.id()));
-                    }
-                    let irq = block
-                        .interrupt(None)
-                        .ok_or_else(|| format!("{} has no interrupt line", block.id()))?;
-                    let peer = match (input["touch_chip"].as_object(), input["register_chip"].as_object()) {
-                        (Some(_), Some(_)) => {
-                            return Err(format!(
-                                "byte I2C bus {bus} declares both a touch chip and a register chip"
-                            ));
-                        }
-                        (Some(touch), None) => {
-                            let mut profile = touch.clone();
-                            profile.remove("basis");
-                            json!({"Touch": profile})
-                        }
-                        (None, Some(chip)) => {
-                            let mut registers = serde_json::Map::new();
-                            for pair in chip["registers"].as_array().into_iter().flatten() {
-                                let register = pair[0].as_u64().ok_or_else(|| {
-                                    format!("byte I2C bus {bus} register chip has a bad register")
-                                })?;
-                                if registers
-                                    .insert(register.to_string(), pair[1].clone())
-                                    .is_some()
-                                {
-                                    return Err(format!(
-                                        "byte I2C bus {bus} register chip declares register {register:#x} twice"
-                                    ));
-                                }
-                            }
-                            json!({"Register": {"address": chip["address"], "registers": registers}})
-                        }
-                        (None, None) => json!("Empty"),
-                    };
-                    Ok(json!({
-                        "base": block.base(),
-                        "irq": irq,
-                        "profile": {
-                            "reset": {"ccr": 0, "adr": 0, "csr": 0, "fsr": 0},
-                            "byte_ticks": block.number("byte_ticks")?,
-                        },
-                        "peer": peer,
-                    }))
-                })
-                .collect::<Result<Vec<_>, String>>()?;
+            let controllers = byte_i2c_controllers(|id| self.block(id), buses)?;
             out.insert("byte_i2c".into(), json!(controllers));
         }
         if let Some(lens) = &self.xp4_lens_link {
@@ -466,7 +522,29 @@ impl Catalog {
                 continue;
             }
             let high = crate::spi_selection::fixed_spi_level(pin)?;
-            if let Some(power) = pin.get("power_registers") {
+            if let Some(link) = pin.get("stabilizer_link") {
+                if pin.get("power_registers").is_some()
+                    || pin.get("power_checksum_registers").is_some()
+                {
+                    return Err("XP4 SPI port selects both power and stabilizer peers".into());
+                }
+                let mut peer = link
+                    .as_object()
+                    .ok_or("invalid XP4 stabilizer link")?
+                    .clone();
+                peer.remove("basis");
+                if let Some(loader) = peer.get_mut("loader").and_then(Value::as_object_mut) {
+                    loader.remove("basis");
+                }
+                peer.insert("base".into(), json!(block.base()));
+                peer.insert("idle".into(), json!(high));
+                if out
+                    .insert("stabilizer_link".into(), Value::Object(peer))
+                    .is_some()
+                {
+                    return Err("XP4 board selects more than one stabilizer link".into());
+                }
+            } else if let Some(power) = pin.get("power_registers") {
                 let cs = &power["chip_select"];
                 out.insert(
                     "power_spi".into(),
@@ -502,6 +580,9 @@ impl Catalog {
                         power["retained_registers"]
                     ]),
                 );
+                if let Some(masks) = power.get("input_masks") {
+                    out.insert("checksum_power_inputs".into(), masks.clone());
+                }
                 if let Some(alarm) = power.get("alarm") {
                     out.insert(
                         "checksum_power_alarm".into(),
@@ -618,6 +699,13 @@ impl Catalog {
             if sensor["single_read_descriptor"] == true {
                 out.insert("sensor_single_read_descriptor".into(), json!(true));
             }
+            // The pad through which the firmware holds the sensor's read-out.
+            if let Some(pad) = sensor.get("readout_hold") {
+                out.insert(
+                    "imaging_readout_hold".into(),
+                    json!([pad["port"], pad["pin"]]),
+                );
+            }
             // The sensor pulses its frame start line at every frame start,
             // with no enable or status word.
             match lines(command, "frame-start").as_slice() {
@@ -631,6 +719,9 @@ impl Catalog {
                         more.len()
                     ));
                 }
+            }
+            if let Some(line) = command.interrupt(Some("unit-complete")) {
+                out.insert("imaging_unit_irq".into(), json!(line));
             }
         }
         let usb_input = &board["usb_input"];
@@ -700,7 +791,8 @@ impl Catalog {
         }
         if let Some(dials) = board["countdown_dials"]["dials"].as_array() {
             out.insert("countdown_dials".into(), json!(dials.iter().map(|d| json!({"name": d["control"],
-                "channel": d["channel"], "phase_ticks": d["phase_ticks"], "rest_phase": d["rest_phase"]}))
+                "channel": d["channel"], "phase_ticks": d["phase_ticks"], "rest_phase": d["rest_phase"],
+                "increase_counts_down": d["increase_counts_down"].as_bool().unwrap_or(false)}))
                 .collect::<Vec<_>>()));
         }
         if let Some(dials) = board["adc_dials"]["dials"].as_array() {
@@ -1378,6 +1470,43 @@ mod tests {
     }
 
     #[test]
+    fn xt4_spi2_drives_the_stabilizer_instead_of_a_fixed_input() {
+        // In the X-T4 2.12 shooting display a fixed low SPI2 input produces
+        // the power-cycle warning and blocks MENU/OK.
+        let resolved = ResolvedConfiguration::bundled("xt4-212").unwrap();
+        let mut catalog = Catalog::new(&resolved).unwrap();
+        let fields = catalog.body_fields().unwrap();
+        let link: fujimod_emulator_xp4_io::stabilizer_link::Config =
+            serde_json::from_value(fields["stabilizer_link"].clone()).unwrap();
+        assert_eq!(link.base, 0xfff3_4000);
+        assert!(!link.idle);
+        assert_eq!(link.boot_ticks, 540_000);
+        assert_eq!((link.ready.port, link.ready.pin), (0, 4));
+        assert!(
+            fields["spi_inputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|pin| pin[0] != link.base)
+        );
+        assert!(!xt3().body_fields().unwrap().contains_key("stabilizer_link"));
+
+        let ports = &mut catalog.board["spi_inputs"];
+        ports["3"]["stabilizer_link"] = ports["2"]["stabilizer_link"].clone();
+        let error = catalog.body_fields().unwrap_err();
+        assert!(error.contains("more than one stabilizer"));
+
+        let ports = &mut catalog.board["spi_inputs"];
+        ports["3"]
+            .as_object_mut()
+            .unwrap()
+            .remove("stabilizer_link");
+        ports["2"]["power_registers"] = json!({});
+        let error = catalog.body_fields().unwrap_err();
+        assert!(error.contains("both power and stabilizer"));
+    }
+
+    #[test]
     fn selected_unknown_spi_keeps_other_bundled_xt3_inputs() {
         let mut resolved = ResolvedConfiguration::bundled("xt3-511").unwrap();
         let before = Catalog::new(&resolved).unwrap().body_fields().unwrap();
@@ -1445,56 +1574,132 @@ mod tests {
     }
 
     #[test]
-    fn native_board_uses_declared_shutter_and_touch_bus() {
+    fn native_board_uses_declared_shutter_battery_and_touch_buses() {
         let mut catalog = xt3();
         let xt2 = ResolvedConfiguration::bundled("xt2-441").unwrap();
         catalog.board["shutter"] =
             serde_json::to_value(xt2.hardware_inputs().unwrap().shutter.as_ref().unwrap()).unwrap();
         let fields = catalog.body_fields().unwrap();
         assert_eq!(fields["xpp_shutter"]["sensors"], json!([[0, 3], [10, 2]]));
-        assert_eq!(fields["byte_i2c"][0]["base"], json!(0xfff3_f000u64));
-        assert_eq!(fields["byte_i2c"][0]["peer"]["Touch"]["address"], json!(85));
+        let buses = fields["byte_i2c"].as_array().unwrap();
+        assert_eq!(buses.len(), 2);
+        let gauge = &buses[0];
+        assert_eq!(gauge["base"], json!(0xfff3_e000u64));
+        assert_eq!(gauge["irq"], json!(66));
+        assert_eq!(gauge["peer"]["Register"][0]["address"], json!(0x36));
+        assert_eq!(gauge["peer"]["Register"][0]["registers"]["4"], json!(0x60));
+        assert_eq!(gauge["peer"]["Register"][0]["registers"]["5"], json!(0));
+        assert_eq!(buses[1]["base"], json!(0xfff3_f000u64));
+        assert_eq!(buses[1]["peer"]["Touch"]["address"], json!(85));
+        assert!(catalog.builds(catalog.block("byte-i2c-1").unwrap()));
         assert!(catalog.builds(catalog.block("byte-i2c-2").unwrap()));
-        assert_eq!(fields["byte_i2c"].as_array().unwrap().len(), 1);
     }
 
     #[test]
     fn byte_i2c_channel_one_without_a_bus_keeps_register_storage() {
-        // X-T3 5.11 and X-E4 2.01 boot write 0xfff3e018 and declare no bus 1.
-        let held = |id: &str| {
-            let catalog = Catalog::new(&ResolvedConfiguration::bundled(id).unwrap()).unwrap();
+        // X-E4 2.01 boot writes 0xfff3e018 without declaring a bus 1.
+        let held = |catalog: &Catalog| {
             catalog
                 .register_storage()
                 .unwrap()
                 .iter()
                 .any(|&(lo, hi)| lo <= 0xfff3_e018 && hi >= 0xfff3_e01c)
         };
-        assert!(held("xt3-511"));
-        assert!(!held("xs10-311"));
+        let xe4 = ResolvedConfiguration::from_records("xe4-201").unwrap();
+        assert!(held(&Catalog::new(&xe4).unwrap()));
+        assert!(!held(&xt3()));
+        let xs10 = ResolvedConfiguration::bundled("xs10-311").unwrap();
+        assert!(!held(&Catalog::new(&xs10).unwrap()));
     }
 
     #[test]
-    fn declared_register_chip_becomes_a_register_peer() {
+    fn declared_register_chips_share_one_bus() {
         let catalog = Catalog::new(&ResolvedConfiguration::bundled("xs10-311").unwrap()).unwrap();
         let fields = catalog.body_fields().unwrap();
         let bus = &fields["byte_i2c"][0];
         assert_eq!(bus["base"], json!(0xfff3_e000u64));
-        assert_eq!(bus["peer"]["Register"]["address"], json!(0x36));
-        assert_eq!(bus["peer"]["Register"]["registers"]["4"], json!(0x47));
-        assert_eq!(bus["peer"]["Register"]["registers"]["5"], json!(0x33));
+        let chips = bus["peer"]["Register"].as_array().unwrap();
+        assert_eq!(chips[0]["address"], json!(0x36));
+        assert_eq!(chips[0]["registers"]["4"], json!(0x47));
+        assert_eq!(chips[0]["registers"]["5"], json!(0x33));
+        assert!(chips[0].get("command_byte").is_none());
+        assert_eq!(chips[1]["address"], json!(0x39));
+        assert_eq!(
+            chips[1]["command_byte"]["clears"],
+            json!([[0xe5, 0x13, 0x20]])
+        );
         assert!(catalog.builds(catalog.block("byte-i2c-1").unwrap()));
 
         let mut both = Catalog::new(&ResolvedConfiguration::bundled("xs10-311").unwrap()).unwrap();
         both.board["byte_i2c_inputs"]["1"]["touch_chip"] =
             xt3().board["byte_i2c_inputs"]["2"]["touch_chip"].clone();
-        assert!(both.body_fields().unwrap_err().contains("both"));
+        assert!(
+            both.body_fields()
+                .unwrap_err()
+                .contains("both touch_chip and register_chips")
+        );
 
         let mut twice = Catalog::new(&ResolvedConfiguration::bundled("xs10-311").unwrap()).unwrap();
-        twice.board["byte_i2c_inputs"]["1"]["register_chip"]["registers"]
+        twice.board["byte_i2c_inputs"]["1"]["register_chips"][0]["registers"]
             .as_array_mut()
             .unwrap()
             .push(json!([4, 0]));
         assert!(twice.body_fields().unwrap_err().contains("twice"));
+    }
+
+    #[test]
+    fn a_one_chip_bus_is_a_one_entry_register_list() {
+        let fields = xt3().body_fields().unwrap();
+        let buses = fields["byte_i2c"].as_array().unwrap();
+        let chips: Vec<_> = buses
+            .iter()
+            .filter_map(|bus| bus["peer"]["Register"].as_array())
+            .collect();
+        assert_eq!(chips.len(), 1);
+        assert_eq!(chips[0].len(), 1);
+        assert!(chips[0][0].get("command_byte").is_none());
+    }
+
+    #[test]
+    fn byte_i2c_definition_from_a_processor_and_a_board_is_the_catalog_s() {
+        for id in ["xt3-511", "xs10-311"] {
+            let catalog = Catalog::new(&ResolvedConfiguration::bundled(id).unwrap()).unwrap();
+            let fields = catalog.body_fields().unwrap();
+            assert_eq!(
+                json!(byte_i2c_definition(catalog.soc(), &catalog.board).unwrap()),
+                fields["byte_i2c"],
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
+    fn byte_i2c_definition_reads_the_board_s_block_overrides() {
+        let catalog = xt3();
+        let mut board = catalog.board.clone();
+        let mut device = catalog.block("byte-i2c-1").unwrap().device.clone();
+        device["byte_ticks"] = json!(32);
+        board["block_overrides"] = json!([{"block_id": "byte-i2c-1", "device": device}]);
+        let buses = byte_i2c_definition(catalog.soc(), &board).unwrap();
+        assert_eq!(buses[0]["profile"]["byte_ticks"], json!(32));
+        assert_eq!(buses[1]["profile"]["byte_ticks"], json!(16));
+    }
+
+    #[test]
+    fn byte_i2c_definition_without_inputs_is_empty_and_an_undeclared_bus_is_refused() {
+        let catalog = xt3();
+        let mut board = catalog.board.clone();
+        board.as_object_mut().unwrap().remove("byte_i2c_inputs");
+        assert_eq!(
+            byte_i2c_definition(catalog.soc(), &board).unwrap(),
+            Vec::<Value>::new()
+        );
+        board["byte_i2c_inputs"] = json!({"7": {"basis": "no such channel"}});
+        assert!(
+            byte_i2c_definition(catalog.soc(), &board)
+                .unwrap_err()
+                .contains("byte-i2c-7")
+        );
     }
 
     fn xt3() -> Catalog {
@@ -1544,42 +1749,54 @@ mod tests {
     }
 
     #[test]
-    fn gfx_selected_mask_word_uses_only_selected_profile() {
+    fn gfx_dotlcd_windows_are_not_duplicated_by_register_blocks() {
         let resolved = ResolvedConfiguration::bundled("gfx100s-213-cpu-entry").unwrap();
         let catalog = Catalog::new(&resolved).unwrap();
         let blocks = catalog.register_blocks().unwrap();
-        let expected = [0xfff3_00a0u64, 0xfff3_10a0];
-        let mut words: Vec<_> = blocks
-            .iter()
-            .filter(|b| expected.contains(&b["base"].as_u64().unwrap()))
-            .collect();
-        words.sort_by_key(|word| word["base"].as_u64().unwrap());
-        assert_eq!(
-            words
-                .iter()
-                .map(|word| word["base"].as_u64().unwrap())
-                .collect::<Vec<_>>(),
-            expected
-        );
-        for word in &words {
-            assert_eq!(word["size"], 4);
-            assert_eq!(word["idle"], json!([]));
-            assert_eq!(word["fixed"], json!([]));
-            assert_eq!(word["commands"], json!([]));
-            assert!(word["job"].is_null() && word["frames"].is_null());
-        }
-        let other = xt3().register_blocks().unwrap();
+        let dotlcd_words = [0xfff3_00a0u64, 0xfff3_10a0];
         assert!(
-            !other
+            !blocks
                 .iter()
-                .any(|b| expected.contains(&b["base"].as_u64().unwrap()))
+                .any(|b| dotlcd_words.contains(&b["base"].as_u64().unwrap())),
+            "xp4_dotlcd owns 0xfff300a0 and 0xfff310a0; register_blocks must not overlap"
         );
         let fallback = catalog.register_storage().unwrap();
-        for address in expected {
+        for address in dotlcd_words {
             assert!(
                 !fallback
                     .iter()
                     .any(|&(a, b)| a < address + 4 && b > address)
+            );
+        }
+    }
+
+    /// The XP4 engine at 0xfff6e000 (X-S10 3.11 driver 0x011d8924..0x011d9814)
+    /// starts with +0x040 bit 0, raises GIC 105 when done, is acknowledged by
+    /// writing 1 to +0x06c, and reads +0x000 bit 0 set when stopped.
+    #[test]
+    fn every_xp4_body_finishes_the_fff6e000_engine_jobs() {
+        const ENGINE: u64 = 0xfff6_e000;
+        for (id, resolved) in xp4_configurations() {
+            let catalog = Catalog::new(&resolved).unwrap();
+            let blocks = catalog.register_blocks().unwrap();
+            let engine = blocks
+                .iter()
+                .find(|b| b["base"] == ENGINE)
+                .unwrap_or_else(|| panic!("{id}: no register block at {ENGINE:#x}"));
+            assert_eq!(engine["size"], 0x1000, "{id}");
+            assert_eq!(engine["idle"], json!([[0, 1]]), "{id}");
+            assert_eq!(
+                engine["job"],
+                json!({"start": [0x40, 1], "status": [0x6c, 1], "stop": null,
+                       "irq": 105, "ticks": 900_000}),
+                "{id}"
+            );
+            let storage = catalog.register_storage().unwrap();
+            assert!(
+                !storage
+                    .iter()
+                    .any(|&(a, b)| a < ENGINE + 0x1000 && b > ENGINE),
+                "{id}"
             );
         }
     }
@@ -1657,6 +1874,31 @@ mod tests {
         let xt3 = ResolvedConfiguration::bundled("xt3-511").unwrap();
         let fields = Catalog::new(&xt3).unwrap().body_fields().unwrap();
         assert!(fields.contains_key("countdown_dials") && !fields.contains_key("adc_dials"));
+        // The X-T3 dial poller posts the front dial's decrease key for a count
+        // up, so its increase step counts down.
+        assert_eq!(
+            fields["countdown_dials"],
+            json!([
+                {"name": "rear_command_dial", "channel": 2, "phase_ticks": 54000,
+                    "rest_phase": 0, "increase_counts_down": false},
+                {"name": "front_command_dial", "channel": 4, "phase_ticks": 54000,
+                    "rest_phase": 0, "increase_counts_down": true},
+            ])
+        );
+    }
+
+    /// The X-T3 waits on its lens ready pad through the X-T4's two lines: GIC 182
+    /// while the pad is low (the mount's line) and GIC 166 while it is high.
+    #[test]
+    fn xt3_lens_ready_pad_reaches_the_x_t4_interrupt_lines() {
+        let xt3 = ResolvedConfiguration::bundled("xt3-511").unwrap();
+        let fields = Catalog::new(&xt3).unwrap().body_fields().unwrap();
+        assert_eq!(
+            fields["xp4_lens_link"]["ready"],
+            json!({"port": 15, "pin": 1, "active_high": false, "line": 182})
+        );
+        let routes = fields["gpio_interrupts"].as_array().unwrap();
+        assert!(routes.contains(&json!({"port": 15, "pin": 1, "line": 166, "active_high": true})));
     }
 
     /// The X-T4 2.12 memory plan's FINE+RAW buffers lie above its 0xf0000000
@@ -1737,25 +1979,34 @@ mod tests {
         }
     }
 
-    /// Both X-T3 SD hosts are built, each with its own status interrupt; the
-    /// second slot is empty at power-on until a run puts its slot 2 card in.
+    /// Every X-T3 SD host is built. The slot hosts each have their own status
+    /// interrupt, and the second slot is empty at power-on until a run puts its
+    /// slot 2 card in. The third host, which stock programs for wireless
+    /// communication, has no located interrupt and nothing in its slot.
     #[test]
-    fn xt3_builds_both_sd_hosts_with_the_second_slot_empty() {
+    fn xt3_builds_every_sd_host_with_only_the_first_slot_filled() {
         let catalog = xt3();
         let fields = catalog.body_fields().unwrap();
-        let hosts: Vec<(u64, u64, bool)> = fields["sd_hosts"]
+        let hosts: Vec<(u64, Option<u64>, bool)> = fields["sd_hosts"]
             .as_array()
             .unwrap()
             .iter()
             .map(|host| {
                 (
                     host["options"]["base"].as_u64().unwrap(),
-                    host["irq"].as_u64().unwrap(),
+                    host["irq"].as_u64(),
                     host["card_absent"].as_bool().unwrap(),
                 )
             })
             .collect();
-        assert_eq!(hosts, [(0xfffc_4000, 230, false), (0xfffc_8000, 237, true)]);
+        assert_eq!(
+            hosts,
+            [
+                (0xfffc_4000, Some(230), false),
+                (0xfffc_8000, Some(237), true),
+                (0xfffc_c000, None, true)
+            ]
+        );
         let storage = catalog.register_storage().unwrap();
         for (base, ..) in hosts {
             assert!(
@@ -1784,6 +2035,21 @@ mod tests {
                 fields.contains_key("imaging"),
                 "{id}"
             );
+        }
+    }
+
+    /// The X-T3 holds its sensor's read-out through pad 4.5; no other XP4
+    /// body declares a hold pad.
+    #[test]
+    fn xt3_holds_its_sensor_readout_through_pad_4_5() {
+        let fields = xt3().body_fields().unwrap();
+        assert_eq!(fields["imaging_readout_hold"], json!([4, 5]));
+        for (id, resolved) in xp4_configurations() {
+            if id.starts_with("xt3-") {
+                continue;
+            }
+            let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
+            assert!(!fields.contains_key("imaging_readout_hold"), "{id}");
         }
     }
 
@@ -1826,7 +2092,7 @@ mod tests {
         let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
         assert_eq!(
             fields["checksum_power_rules"],
-            json!({"echo_input_writes": [14], "stored_registers": [18]})
+            json!({"echo_input_writes": [14], "echo_write_masks": {"14": 0xc1}, "stored_registers": [18]})
         );
         let peer = &fields["checksum_power_spi"];
         let inputs = peer
@@ -1850,7 +2116,8 @@ mod tests {
             if let Some(peer) = fields.get("checksum_power_spi") {
                 peers += 1;
                 assert_eq!(peer.as_array().unwrap().len(), 9, "{id}");
-                if id != "xe4-201-handoff" {
+                // The X-E4 and the X-S10 declare the wake alarm their restart arms.
+                if id != "xe4-201-handoff" && !id.starts_with("xs10-") {
                     assert!(!fields.contains_key("checksum_power_alarm"), "{id}");
                 }
                 if !id.starts_with("xs10-") {
@@ -1959,5 +2226,42 @@ mod tests {
         let mut invalid = config;
         invalid.retained_commit_group = Some(vec![31, 32, 33, 99]);
         assert!(make(invalid).is_err());
+    }
+
+    #[test]
+    fn gfx100s_reset_inputs_compile_into_valid_xp4_definition() {
+        let resolved = ResolvedConfiguration::bundled("gfx100s-213-cpu-entry").unwrap();
+        let cores = resolved.reference.soc.processors.len();
+        let registers = vec![vec![(fujimod_emulator_cpu::Register::Pc, 0x40000)]; cores];
+        // The production compiler owns the definition-only fields (`boot_sram`
+        // -> `memory_regions`, `discovery`, the imaging scene text) and the
+        // caller-side registers. Parse its unmodified output.
+        let compiled = definition(&resolved, registers, &[]).expect("definition compiles");
+        let parsed: crate::Definition =
+            serde_json::from_value(compiled).expect("definition parses");
+        assert_eq!(parsed.ram_size, 0xf000_0000);
+        assert_eq!(parsed.bus_dram_limit, Some(0x1_0000_0000));
+        assert!(parsed.sensor_single_read_descriptor);
+        // Port 10 bit 4 (Slot 1 card-detect) is low (inserted), while pad_readback keeps both
+        // card-detect bits (0x110) so runtime removal updates the GPIO data register.
+        assert_eq!(parsed.gpio.unwrap()[10], 0x100);
+        assert_eq!(parsed.gpio_pad_readback.unwrap()[10], 0x110);
+        assert_eq!(parsed.xp4_dotlcd.unwrap().transfer_bytes, 19488);
+        assert_eq!(parsed.unknown_spi_inputs, vec![0xfff3_5000]);
+        assert_eq!(parsed.sd_hosts.len(), 1);
+        assert_eq!(parsed.sd_hosts[0].options.base, 0xfffc_4000);
+        let link = parsed.stabilizer_link.expect("SPI2 stabilizer link");
+        assert_eq!(link.base, 0xfff3_4000);
+        assert_eq!(link.replies.get(&41), Some(&512));
+        let irq_lines: Vec<u32> = parsed.gpio_interrupts.iter().map(|r| r.line).collect();
+        assert_eq!(irq_lines, vec![171, 155, 167, 168]);
+        let (_, _, _, _, _, power_inputs, _, rtc, _) = parsed.checksum_power_spi.unwrap();
+        assert_eq!(power_inputs.get(&47), Some(&2200));
+        assert_eq!(power_inputs.get(&48), Some(&2200));
+        assert_eq!(power_inputs.get(&49), Some(&2200));
+        assert_eq!(
+            rtc.unwrap().retained_commit_group.unwrap(),
+            vec![31, 32, 33, 34]
+        );
     }
 }

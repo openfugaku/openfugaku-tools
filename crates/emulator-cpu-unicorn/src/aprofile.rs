@@ -110,9 +110,10 @@ struct Execution {
     // End a run after a successful AArch64 store-exclusive
     // (`Cpu::set_exclusive_store_yield`).
     exclusive_yield: Cell<bool>,
-    // A store-exclusive succeeded under `exclusive_yield`: stop at the next
-    // block entry, where the entry count is settled.
-    yield_pending: Cell<bool>,
+    // A store-exclusive succeeded under `exclusive_yield`: the entry count
+    // at the end of its block, where the run stops at the next block entry
+    // (`Execution::yield_after_block`).
+    yield_at: Cell<Option<u64>>,
     watch_all_stores: Cell<bool>,
     watch_a64_exclusives: Cell<bool>,
     owner_mpidr: Cell<bool>,
@@ -259,7 +260,7 @@ impl Core {
             exclusive_exits: Cell::new(false),
             a64_monitor: Cell::new(None),
             exclusive_yield: Cell::new(false),
-            yield_pending: Cell::new(false),
+            yield_at: Cell::new(None),
             watch_all_stores: Cell::new(watch_all_stores),
             watch_a64_exclusives: Cell::new(false),
             owner_mpidr: Cell::new(false),
@@ -489,6 +490,23 @@ impl Execution {
         self.manual.set(None);
         self.thumb.set(None);
         self.settled_head.set(self.accounting().counters().1);
+    }
+    /// A store-exclusive succeeded under `exclusive_yield`, inside its block.
+    /// The block was debited whole on entry, so the debited entries end the
+    /// block. Moving the unspent budget out of the guards' reach leaves that
+    /// count unchanged and makes the next block guard, natively admitted or
+    /// not, call back to `enter`, which stops the run there.
+    fn yield_after_block(&self) {
+        let record = self.record.as_ptr();
+        let budget = unsafe { (*record).budget };
+        let debited = self.synced.get().saturating_sub(budget);
+        self.synced.set(debited);
+        unsafe { (*record).budget = 0 };
+        let end = self
+            .count
+            .get()
+            .saturating_add(u64::try_from(debited).unwrap_or(0));
+        self.yield_at.set(Some(end));
     }
     fn tail(&self, pc: u64, entered: bool) -> u64 {
         if let Some(address) = self.thumb.get() {
@@ -1012,13 +1030,24 @@ impl Execution {
             self.reset();
             return self.cpu.stop();
         }
-        if self.yield_pending.replace(false) {
+        // A restarted instruction enters as a block of its own only the first
+        // time its translation is made. Nothing that decides where a run
+        // ends may depend on that entry.
+        let restarting = self.restart.get() == Some(b.address);
+        // The yield is due where the store-exclusive's block ends. A restart
+        // inside that block gives its tail back, so the count stays short of
+        // the end until the rest of the block has run.
+        if !restarting
+            && self
+                .yield_at
+                .get()
+                .is_some_and(|end| self.count.get() >= end)
+        {
+            self.yield_at.set(None);
             self.reset();
             return self.cpu.stop();
         }
-        if (self.memory.flush_pending() || self.tracking_pending())
-            && self.restart.get() != Some(b.address)
-        {
+        if (self.memory.flush_pending() || self.tracking_pending()) && !restarting {
             self.reset();
             return self.cpu.stop();
         }
@@ -1026,7 +1055,7 @@ impl Execution {
             self.reset();
             return self.cpu.stop();
         }
-        if self.deliver_interrupt()? {
+        if !restarting && self.deliver_interrupt()? {
             self.reset();
             return self.cpu.stop();
         }
@@ -1039,9 +1068,21 @@ impl Execution {
             return Ok(());
         }
         let mut room = self.cap.get().saturating_sub(self.count.get());
-        if self.restart.get() == Some(b.address) {
-            room = room.min(1);
-            self.restart.set(None)
+        if restarting {
+            self.restart.set(None);
+            // The engine translates the restarted instruction alone. Its
+            // block then leaves the rest of the budget with the block guards,
+            // as the whole block had it, so the next block is not handed
+            // back here for a refill it would not otherwise need.
+            if self.a32 || b.bytes != 4 {
+                room = room.min(1);
+            }
+        }
+        // Until a pending yield, grant only the entries that reach the end of
+        // the store-exclusive's block, so the block guard after it calls
+        // back here whatever the engine translated in between.
+        if let Some(end) = self.yield_at.get() {
+            room = room.min(end.saturating_sub(self.count.get()));
         }
         if room == 0 {
             self.reset();
@@ -1149,7 +1190,12 @@ impl Execution {
             }
         }
         let intercepted = self.stopped.get();
-        if !intercepted && self.scalar(Register::Pc)? == address {
+        // The checks below decode one 4-byte ARM or A64 word. A Thumb
+        // instruction pair can share an ARM framework or exclusive encoding
+        // (`ite ls; rsbls.w` reads as STREXB), and retiring it as ARM would
+        // leave the core in ARM state inside Thumb code.
+        let arm_word = !self.a32 || self.scalar(arm::CPSR)? & 0x20 == 0;
+        if !intercepted && arm_word && self.scalar(Register::Pc)? == address {
             let mut bytes = [0; 4];
             self.cpu.read_virtual(address, Access::Fetch, &mut bytes)?;
             let word = u32::from_le_bytes(bytes);
@@ -1362,11 +1408,9 @@ impl Execution {
         Ok(())
     }
     fn device(&self, address: u64, bytes: usize) -> Result<(), String> {
-        let data = if self.pending_interrupts.is_some() {
-            (self as *const Self).cast_mut().cast()
-        } else {
-            std::ptr::null_mut()
-        };
+        // Every processor publishes the tick of its device reads: coarse
+        // block guards leave the tick of the last block callback arbitrarily
+        // stale, by an amount that depends on how the code was translated.
         let hook = unsafe {
             self.cpu.install_hook(Hook::Memory {
                 range: HookRange::Inclusive {
@@ -1376,7 +1420,7 @@ impl Execution {
                 read: true,
                 write: true,
                 callback: device,
-                data,
+                data: (self as *const Self).cast_mut().cast(),
             })
         }?;
         self.devices.borrow_mut().insert(address, (bytes, hook));
@@ -1427,12 +1471,25 @@ unsafe fn instruction(address: u64, size: u32, data: *mut c_void) {
     let e = unsafe { &*data.cast::<Execution>() };
     e.guarded(|| e.instruction(address, size))
 }
+// Pinned Unicorn target/arm/cpu.h EXCP_SMC. Only AArch64 lower-level
+// monitor calls are handled here. AArch32 exceptions keep their own routing.
+const A64_SMC: arm::Exception = arm::Exception::Unknown(13);
+
+fn a64_call(exception: arm::Exception) -> bool {
+    matches!(exception, A64_SMC | arm::Exception::SupervisorCall)
+}
+
 /// A data abort retires its instruction's entry; a prefetch abort has none.
 unsafe fn exception(exception: arm::Exception, data: *mut c_void) {
     let e = unsafe { &*data.cast::<Execution>() };
     e.guarded(|| {
         let owned = e.owner_aborts.get();
+        // AArch64 enters undefined instructions, SVC and SMC into the guest's
+        // own vectors after the run, as it does aborts.
+        let synchronous =
+            !e.a32 && (exception == arm::Exception::UndefinedInstruction || a64_call(exception));
         if !owned
+            && !synchronous
             && !matches!(
                 exception,
                 arm::Exception::PrefetchAbort | arm::Exception::DataAbort
@@ -1447,7 +1504,10 @@ unsafe fn exception(exception: arm::Exception, data: *mut c_void) {
         e.settle(
             e.tail(
                 e.scalar(Register::Pc)?,
-                exception == arm::Exception::DataAbort,
+                matches!(
+                    exception,
+                    arm::Exception::DataAbort | arm::Exception::UndefinedInstruction
+                ),
             ),
             true,
         )?;
@@ -1481,10 +1541,13 @@ unsafe fn device(access: Access, _: u64, _: i32, _: i64, data: *mut c_void) {
         if access != Access::Read {
             return;
         }
+        // Inside its own access the reading instruction already counts as
+        // entered; a read sees the clock as that instruction began, the
+        // tick a block callback publishes for the block it opens.
         let tick = execution
             .progress()
             .zip(execution.clock.get())
-            .and_then(|(entries, clock)| clock.after(entries).ok())
+            .and_then(|(entries, clock)| clock.after(entries.saturating_sub(1)).ok())
             .map(|clock| clock.now);
         crate::GuestClockTickScope::publish(tick);
     }
@@ -1930,6 +1993,97 @@ mod interactive_tests {
         set(sys(0xe088), (1 << 31) | (1 << 22)); // HCR_EL2.TSW
         cpu.run(request).unwrap();
         assert_eq!(probe.trap.get(), Some(arm::Exception::UndefinedInstruction));
+    }
+
+    /// UDF and SVC enter the guest's EL1 vectors with ESR_EL1, ELR_EL1 and
+    /// SPSR_EL1 set; the handler records them and ERET resumes the guest.
+    fn synchronous_entry(
+        from: u64,
+        main: &[u32],
+        advance: bool,
+        hcr: u64,
+    ) -> Result<[u64; 4], String> {
+        let cpu = core();
+        let sys = |encoding| Register::Arm64System(arm::SystemRegister::from_encoding(encoding));
+        cpu.map_zeroed(0x1000, 0x4000, 7).unwrap();
+        let words = |code: &[u32]| {
+            code.iter()
+                .flat_map(|w| w.to_le_bytes())
+                .collect::<Vec<u8>>()
+        };
+        cpu.write_memory(0x1000, &words(main)).unwrap();
+        // MRS X10, ESR_EL1; MRS X11, ELR_EL1; MRS X12, SPSR_EL1; three STRs.
+        let mut handler = vec![
+            0xd538_520a,
+            0xd538_402b,
+            0xd538_400c,
+            0xf900_002a,
+            0xf900_042b,
+            0xf900_082c,
+        ];
+        if advance {
+            // ADD X11, X11, #4; MSR ELR_EL1, X11.
+            handler.extend([0x9100_116b, 0xd518_402b]);
+        }
+        // ERET.
+        handler.push(0xd69f_03e0);
+        let vector = if from & 0xc == 0 { 0x2400 } else { 0x2200 };
+        cpu.write_memory(vector, &words(&handler)).unwrap();
+        set(&cpu, sys(0xc600), 0x2000);
+        set(&cpu, sys(0xe088), hcr);
+        set(&cpu, Register::X(1), 0x3000);
+        set(&cpu, Register::Pstate, from);
+        let end = 0x1000 + 4 * main.len() as u64;
+        // The entry stops the run; the owner resumes at the vector.
+        let mut begin = 0x1000;
+        for _ in 0..4 {
+            cpu.run(Run {
+                begin,
+                until: Some(end),
+                watchdog_us: 0,
+                instructions: Some(64),
+            })
+            .map_err(|e| e.to_string())?;
+            begin = value(&cpu, Register::Pc);
+            if begin == end {
+                break;
+            }
+        }
+        let mut recorded = [0; 4];
+        for (i, slot) in recorded.iter_mut().take(3).enumerate() {
+            let mut bytes = [0; 8];
+            cpu.read_memory(0x3000 + 8 * i as u64, &mut bytes).unwrap();
+            *slot = u64::from_le_bytes(bytes);
+        }
+        recorded[3] = value(&cpu, Register::X(0));
+        assert_eq!(value(&cpu, Register::Pc), end);
+        Ok(recorded)
+    }
+
+    #[test]
+    fn udf_enters_the_el1_vector_and_eret_resumes_after_it() {
+        // UDF #0; MOV X0, #7; NOP.
+        for from in [0x3c5, 0x3c0] {
+            let got = synchronous_entry(from, &[0, 0xd280_00e0, 0xd503_201f], true, 0).unwrap();
+            assert_eq!(got, [0x0200_0000, 0x1000, from, 7], "from {from:#x}");
+        }
+    }
+
+    #[test]
+    fn svc_enters_the_el1_vector_with_its_immediate_and_returns_to_the_next_instruction() {
+        // SVC #0x12; MOV X0, #7; NOP.
+        for from in [0x3c5, 0x3c0] {
+            let got = synchronous_entry(from, &[0xd400_0241, 0xd280_00e0, 0xd503_201f], false, 0)
+                .unwrap();
+            assert_eq!(got, [0x5600_0012, 0x1004, from, 7], "from {from:#x}");
+        }
+    }
+
+    #[test]
+    fn synchronous_exceptions_routed_to_el2_are_refused() {
+        // HCR_EL2.TSW and TGE route undefined instructions.
+        let error = synchronous_entry(0x3c5, &[0], true, 1 << 22).unwrap_err();
+        assert!(error.contains("routing to EL2"), "{error}");
     }
 
     #[test]
@@ -2520,6 +2674,73 @@ mod interactive_tests {
         assert_eq!(reads.get(), 2);
         assert_eq!(value(&cpu, Register::X(0)), 42);
         assert_eq!(value(&cpu, Register::X(2)), 42);
+    }
+
+    /// Coarse block guards admit most blocks in translated code, so the last
+    /// block callback can be many instructions behind a device read. The
+    /// read still sees the clock of its own instruction.
+    #[test]
+    fn a_clocked_read_after_natively_admitted_blocks_sees_its_own_tick() {
+        const ROUNDS: u64 = 50;
+        let cpu = core();
+        cpu.map_zeroed(0x1000, 0x4000, 7).unwrap();
+        let code = [
+            0x9100_0400u32, // loop: add x0, x0, #1
+            0x1400_0001,    // b . + 4
+            0x9100_0400,    // add x0, x0, #1
+            0x1400_0001,    // b . + 4
+            0xb940_0422,    // ldr w2, [x1, #4]
+            0xf100_0463,    // subs x3, x3, #1
+            0x54ff_ff41,    // b.ne loop
+            0x1400_0000,    // b .
+        ];
+        let bytes: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();
+        cpu.write_memory(0x1000, &bytes).unwrap();
+        set(&cpu, Register::X(1), 0x8000);
+        let reads = Cell::new(0u32);
+        unsafe {
+            cpu.map_mmio_fast(
+                0x8000,
+                0x1000,
+                Mmio {
+                    read,
+                    write,
+                    data: (&raw const reads).cast_mut().cast(),
+                },
+                vec![FastMmioRead::clocked_u32(
+                    4,
+                    Arc::new(|tick| Some((u32::try_from(tick).ok()?, tick + 1))),
+                )],
+            )
+        }
+        .unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        // The first pass translates the code; the second runs it as chained
+        // blocks behind few block callbacks. On the first pass the read
+        // restarts as a block of its own, and a coarse guard's charge for
+        // the rest of the interrupted block is given back only with the
+        // engine's restart tail, so that pass is not checked here.
+        for pass in ["first", "second"] {
+            set(&cpu, Register::X(3), ROUNDS);
+            cpu.set_guest_clock(Clock {
+                now: 100,
+                phase: 0,
+                ratio: timeline::Ratio::new(1, 1).unwrap(),
+            })
+            .unwrap();
+            run(&cpu, 0x1000, 7 * ROUNDS as usize + 10);
+            assert_eq!(reads.get(), 0);
+            if pass == "first" {
+                continue;
+            }
+            // Four instructions of the last round entered before its read.
+            assert_eq!(
+                value(&cpu, Register::X(2)),
+                100 + 7 * (ROUNDS - 1) + 4,
+                "{pass} pass"
+            );
+        }
     }
 
     #[test]

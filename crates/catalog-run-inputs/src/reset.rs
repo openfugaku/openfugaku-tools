@@ -18,8 +18,9 @@ pub struct RunDramAddressSpace {
     pub limit_bytes: u64,
     /// Exclusive extent of the DRAM that bus masters address, when the
     /// memory plan places their buffers above `limit_bytes`. Between the two,
-    /// the processors see other hardware; DMA reaches DRAM wherever no device
-    /// or on-chip memory decodes the address.
+    /// the processors see other hardware; DMA reaches DRAM wherever no
+    /// on-chip memory decodes the address, under the processors' device
+    /// windows too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bus_limit_bytes: Option<u64>,
     /// Source and limits for this modeled mapping extent.
@@ -59,6 +60,9 @@ impl RunDramAddressSpace {
 pub enum RunStart {
     /// Reset through the selected firmware's real boot ROM.
     Rom,
+    /// Reset through the boot ROM with the boot-source straps selecting internal flash: a
+    /// power-on without the SD boot buttons, with whatever card is in the slot.
+    RomFlash,
     /// Enter through the selected firmware's loader entry.
     Loader,
     /// Enter through a removable-card boot entry.

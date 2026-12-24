@@ -10,7 +10,7 @@ use fujimod_emulator_cpu::{
 };
 use fujimod_emulator_cpu_unicorn::memory::{ExclusiveWindow, SharedMemory};
 use fujimod_emulator_devices::{
-    Cx, Device, Host, PostedWrite, Record, gic::InterruptController, graph::Mapping,
+    BusView, Cx, Device, Host, PostedWrite, Record, gic::InterruptController, graph::Mapping,
     graphics::scanout::Frame,
 };
 use std::collections::HashMap;
@@ -87,6 +87,7 @@ pub(super) struct Route {
     pub(super) mapping: Mapping,
     pub(super) id: usize,
     pub(super) target: Arc<DeviceLock<WorkerDevice>>,
+    pub(super) bus_view: Option<BusView>,
 }
 #[derive(Default)]
 pub(super) struct WindowServices {
@@ -539,7 +540,7 @@ impl Port {
                 window,
                 effects: Vec::new(),
             };
-            let mut cx = Cx::new(&mut host, self.core, 0, route.id);
+            let mut cx = Cx::new(&mut host, self.core, 0, route.id).with_bus_view(route.bus_view);
             model.event(&mut cx, token);
             let result = access_outcome(&mut cx);
             let posted = cx.take_posted_writes();
@@ -568,7 +569,7 @@ impl Port {
             window,
             effects: Vec::new(),
         };
-        let mut cx = Cx::new(&mut host, self.core, 0, route.id);
+        let mut cx = Cx::new(&mut host, self.core, 0, route.id).with_bus_view(route.bus_view);
         // Settle the accessed model at its accessor's tick. The barrier
         // still advances board time and delivers effects to other models.
         model.advance(&mut cx);

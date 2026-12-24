@@ -56,6 +56,7 @@
       218
     ]
   },
+  "analog_levels": 1024,
   "boot": {
     "sd": {
       "usb": false,
@@ -82,12 +83,19 @@
       "location": "rear",
       "manual_page": 217,
       "face": "AE-L",
+      "connection_ids": [
+        "controls-adc-7"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "AE lock only.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "AE-LOCK"
+        }
       }
     },
     "af_on_button": {
@@ -95,12 +103,19 @@
       "location": "rear",
       "manual_page": 217,
       "face": "AFON",
+      "connection_ids": [
+        "controls-adc-7"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "AF-ON.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "scanner_row",
+          "row": "row-77"
+        }
       }
     },
     "battery_chamber_cover_latch": {
@@ -163,12 +178,19 @@
       "location": "rear",
       "manual_page": 15,
       "face": "DISP/BACK",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Change the display or return to the previous menu; press and hold to open function-button assignment.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DISP_B"
+        }
       }
     },
     "drive_dial": {
@@ -249,17 +271,24 @@
         }
       }
     },
-    "fn1_exposure_compensation_button": {
+    "fn1_button": {
       "name": "Fn1 button / Exposure compensation button",
       "location": "top",
       "manual_page": 216,
       "face": "Fn1",
+      "connection_ids": [
+        "controls-adc-7"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Exposure compensation; hold while rotating the rear command dial to adjust compensation in the default setting.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "FUNCTION"
+        }
       }
     },
     "fn2_button": {
@@ -280,6 +309,9 @@
       "location": "front",
       "manual_page": 65,
       "short_name": "FOCUS",
+      "connection_ids": [
+        "controls-contacts-8-7-8-8"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [
@@ -302,13 +334,28 @@
         "kind": "switch",
         "positions": [
           {
-            "id": "S"
+            "id": "S",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_A"
+            },
+            "asserted": true
           },
           {
-            "id": "C"
+            "id": "C",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_C"
+            },
+            "asserted": true
           },
           {
-            "id": "M"
+            "id": "M",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_M"
+            },
+            "asserted": true
           }
         ]
       }
@@ -337,6 +384,10 @@
       "location": "front",
       "manual_page": 196,
       "short_name": "FRONT DIAL",
+      "connection_ids": [
+        "controls-contacts-2-2",
+        "controls-encoder-front"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Rotate to select menu tabs or pages, adjust aperture or sensitivity when configured, and view other pictures in playback. Press to switch between aperture and sensitivity; press and hold to choose the command-dial role. Assignments can be changed in setup.",
@@ -344,11 +395,37 @@
       "behavior": {
         "kind": "dial",
         "motion": {
-          "kind": "steps"
-        }
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "CMD2_L"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "CMD2_R"
+          }
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "CMD2_PUSH"
+        },
+        "endless": true
       }
     },
-    "lcd_touch_screen": {
+    "lcd_tilt_lock_release": {
+      "name": "Tilt lock release",
+      "location": "left",
+      "manual_page": 9,
+      "short_name": "TILT",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Release the LCD monitor tilt lock so the monitor can be tilted.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "lcd_touchscreen": {
       "name": "Touch screen",
       "location": "rear",
       "manual_page": 21,
@@ -391,12 +468,19 @@
       "location": "rear",
       "manual_page": 20,
       "face": "MENU/OK",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Display menus and confirm selections.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "EXE_M"
+        }
       }
     },
     "metering_dial": {
@@ -456,12 +540,19 @@
       "location": "rear",
       "manual_page": 47,
       "icon": "playback",
+      "connection_ids": [
+        "controls-gpio-8-2"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "View pictures full frame; press and hold to choose a playback card when two cards are inserted.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_PLAY"
+        }
       }
     },
     "power_switch": {
@@ -500,12 +591,19 @@
       "location": "rear",
       "manual_page": 213,
       "face": "Q",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Display the quick menu.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_Q"
+        }
       }
     },
     "rear_command_dial": {
@@ -513,6 +611,10 @@
       "location": "rear",
       "manual_page": 217,
       "short_name": "REAR DIAL",
+      "connection_ids": [
+        "controls-contacts-0-13",
+        "controls-encoder-rear"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Rotate to highlight menu items and adjust settings in shooting, quick-menu, and playback displays; its center is assigned to focus check by default. Assignments can be changed in setup.",
@@ -520,8 +622,21 @@
       "behavior": {
         "kind": "dial",
         "motion": {
-          "kind": "steps"
-        }
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "CMD_LEFT"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "CMD_RIGHT"
+          }
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "CMD_PUSH"
+        },
+        "endless": true
       }
     },
     "secondary_monitor_backlight_button": {
@@ -529,25 +644,99 @@
       "location": "top",
       "manual_page": 19,
       "short_name": "LIGHT",
+      "connection_ids": [
+        "controls-gpio-0-14"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Turn the secondary monitor backlight on or off.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "scanner_row",
+          "row": "row-25"
+        }
       }
     },
-    "selector_buttons": {
+    "selector_down_button": {
       "name": "Selector buttons",
       "location": "rear",
       "manual_page": 216,
-      "short_name": "SELECTOR",
+      "short_name": "DOWN",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": true,
       "pushable": true,
-      "default_function": "The four directions highlight items; by default up (Fn3) is AF mode, right (Fn4) is film simulation, down (Fn5) is white balance, and left (Fn6) is performance. The setup menu can instead assign them to focus-area positioning.",
+      "default_function": "Fn5 default: White balance; the setup menu can instead assign the selector to focus-area positioning.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DOWN"
+        }
+      }
+    },
+    "selector_left_button": {
+      "name": "Selector buttons",
+      "location": "rear",
+      "manual_page": 216,
+      "short_name": "LEFT",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Fn6 default: Performance; the setup menu can instead assign the selector to focus-area positioning.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "LEFT"
+        }
+      }
+    },
+    "selector_right_button": {
+      "name": "Selector buttons",
+      "location": "rear",
+      "manual_page": 216,
+      "short_name": "RIGHT",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Fn4 default: Film simulation; the setup menu can instead assign the selector to focus-area positioning.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "RIGHT"
+        }
+      }
+    },
+    "selector_up_button": {
+      "name": "Selector buttons",
+      "location": "rear",
+      "manual_page": 216,
+      "short_name": "UP",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Fn3 default: AF mode; the setup menu can instead assign the selector to focus-area positioning.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "UP"
+        }
       }
     },
     "sensitivity_dial": {
@@ -665,8 +854,22 @@
       "behavior": {
         "kind": "shutter",
         "stages": {
-          "full_press": null,
-          "half_press": null
+          "full_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            },
+            {
+              "kind": "debug_key",
+              "name": "S2"
+            }
+          ],
+          "half_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            }
+          ]
         }
       }
     },
@@ -822,30 +1025,24 @@
         "kind": "button"
       }
     },
-    "tilt_lock_release": {
-      "name": "Tilt lock release",
-      "location": "left",
-      "manual_page": 9,
-      "short_name": "TILT",
-      "assignable": false,
-      "pushable": true,
-      "default_function": "Release the LCD monitor tilt lock so the monitor can be tilted.",
-      "mechanical": false,
-      "behavior": {
-        "kind": "button"
-      }
-    },
     "view_mode_button": {
       "name": "VIEW MODE button",
       "location": "rear",
       "manual_page": 14,
       "face": "VIEW/MODE",
+      "connection_ids": [
+        "controls-adc-7"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Cycle through the viewfinder and LCD display modes.",
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "VIEW"
+        }
       }
     }
   }

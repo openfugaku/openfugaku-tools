@@ -15,6 +15,12 @@ members = [
   "crates/runtime-install",
   "crates/usb-proxy",
   "crates/webrtc",
+  "crates/fuji-ptp",
+  "crates/photo-metadata",
+  "crates/qr",
+  "crates/fuji-bluetooth",
+  "crates/ptp",
+  "crates/fuji-wireless",
   "crates/raw-conversion",
   "crates/multishot",
   "crates/sync-protocol",
@@ -24,6 +30,7 @@ members = [
   "crates/catalog-card",
   "crates/catalog-execution",
   "crates/catalog-memory-reservations",
+  "crates/catalog-sd-boot-v2",
   "crates/catalog-restart",
   "crates/catalog-workflows",
   "crates/catalog-firmware-identity",
@@ -60,6 +67,7 @@ members = [
   "crates/emulator-cpu-hvf",
   "crates/emulator-cpu-unicorn",
   "crates/emulator-cpu-unicorn/sys",
+  "crates/emulator-esp32c5",
   "crates/emulator-devices",
   "crates/emulator-models",
   "crates/emulator-exr2-boot-serial",
@@ -69,6 +77,7 @@ members = [
   "crates/emulator-image-processing",
   "crates/emulator-sensor-input",
   "crates/emulator-image-codecs",
+  "crates/swift-runtime-link",
   "crates/emulator-exr2-isp-output",
   "crates/emulator-exr2-image-transfer",
   "crates/emulator-exr2-isp-statistics",
@@ -86,6 +95,10 @@ members = [
   "crates/emulator-xp5-display",
   "crates/emulator-xp5-storage",
   "crates/emulator-xp5-imaging",
+  "crates/emulator-parts-bluetooth",
+  "crates/emulator-parts-cyw43455",
+  "crates/emulator-parts-cyw43455-fullmac",
+  "crates/emulator-parts-cyw43455-wire",
   "crates/emulator-parts-io",
   "crates/emulator-parts-usb",
   "crates/emulator-parts-wifi",
@@ -153,7 +166,7 @@ exclude = ["crates/simulation"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-repository = "https://github.com/justjake/fujimod"
+repository = "https://github.com/openfugaku/openfugaku-tools"
 publish = false
 license = "GPL-2.0-only"
 
@@ -172,6 +185,7 @@ fujimod-catalog = { path = "crates/catalog", version = "0.1.0" }
 fujimod-catalog-bulk = { path = "crates/catalog-bulk", version = "0.1.0" }
 fujimod-catalog-restart = { path = "crates/catalog-restart", version = "0.1.0" }
 fujimod-catalog-memory-reservations = { path = "crates/catalog-memory-reservations", version = "0.1.0" }
+fujimod-catalog-sd-boot-v2 = { path = "crates/catalog-sd-boot-v2", version = "0.1.0" }
 fujimod-catalog-card = { path = "crates/catalog-card", version = "0.1.0" }
 fujimod-catalog-execution = { path = "crates/catalog-execution", version = "0.1.0" }
 fujimod-catalog-workflows = { path = "crates/catalog-workflows", version = "0.1.0" }
@@ -205,6 +219,7 @@ fujimod-emulator-image-processing = { path = "crates/emulator-image-processing",
 fujimod-virtual-scene = { path = "crates/virtual-scene", version = "0.1.0" }
 fujimod-emulator-sensor-input = { path = "crates/emulator-sensor-input", version = "0.1.0" }
 fujimod-emulator-image-codecs = { path = "crates/emulator-image-codecs", version = "0.1.0" }
+fujimod-swift-runtime-link = { path = "crates/swift-runtime-link", version = "0.1.0" }
 fujimod-emulator-exr2-isp-output = { path = "crates/emulator-exr2-isp-output", version = "0.1.0" }
 fujimod-emulator-exr2-image-transfer = { path = "crates/emulator-exr2-image-transfer", version = "0.1.0" }
 fujimod-emulator-exr2-isp-statistics = { path = "crates/emulator-exr2-isp-statistics", version = "0.1.0" }
@@ -222,6 +237,10 @@ fujimod-emulator-xp5-io = { path = "crates/emulator-xp5-io", version = "0.1.0" }
 fujimod-emulator-xp5-display = { path = "crates/emulator-xp5-display", version = "0.1.0" }
 fujimod-emulator-xp5-storage = { path = "crates/emulator-xp5-storage", version = "0.1.0" }
 fujimod-emulator-xp5-imaging = { path = "crates/emulator-xp5-imaging", version = "0.1.0" }
+fujimod-emulator-parts-bluetooth = { path = "crates/emulator-parts-bluetooth", version = "0.1.0" }
+fujimod-emulator-parts-cyw43455 = { path = "crates/emulator-parts-cyw43455", version = "0.1.0" }
+fujimod-emulator-parts-cyw43455-fullmac = { path = "crates/emulator-parts-cyw43455-fullmac", version = "0.1.0" }
+fujimod-emulator-parts-cyw43455-wire = { path = "crates/emulator-parts-cyw43455-wire", version = "0.1.0" }
 fujimod-emulator-parts-io = { path = "crates/emulator-parts-io", version = "0.1.0" }
 fujimod-emulator-parts-usb = { path = "crates/emulator-parts-usb", version = "0.1.0" }
 fujimod-emulator-parts-wifi = { path = "crates/emulator-parts-wifi", version = "0.1.0" }
@@ -282,6 +301,13 @@ smoltcp = { version = "0.12", default-features = false, features = [
   "proto-dns",
   "socket-udp",
 ] }
+fujimod-fuji-ptp = { path = "crates/fuji-ptp", version = "0.1.0" }
+fujimod-raw-conversion = { path = "crates/raw-conversion", version = "0.1.0", default-features = false }
+fujimod-photo-metadata = { path = "crates/photo-metadata", version = "0.1.0" }
+fujimod-qr = { path = "crates/qr", version = "0.1.0" }
+fujimod-fuji-bluetooth = { path = "crates/fuji-bluetooth", version = "0.1.0" }
+fujimod-ptp = { path = "crates/ptp", version = "0.1.0" }
+fujimod-fuji-wireless = { path = "crates/fuji-wireless", version = "0.1.0" }
 fujimod-usb = { path = "crates/usb", version = "0.1.0" }
 fujimod-usb-app80 = { path = "crates/usb-app80", version = "0.1.0" }
 fujimod-usb-app80-types = { path = "crates/usb-app80-types", version = "0.1.0" }
@@ -369,7 +395,7 @@ strip = "none"
 opt-level = 3
 
 [patch.crates-io]
-# justjake/openh264-rs#1 (itsties emscripten-target, d88b8d96): build.rs reads
+# openfugaku/openh264-rs#1 (itsties emscripten-target, d88b8d96): build.rs reads
 # CARGO_CFG_TARGET_FAMILY as a list ("unix,wasm" on wasm32-unknown-emscripten) and
 # builds the emscripten OS as Linux. Replace with the merged or released crate.
-openh264-sys2 = { git = "https://github.com/justjake/openh264-rs", rev = "d88b8d9612d5f445691378535b672180280b2fda" }
+openh264-sys2 = { git = "https://github.com/openfugaku/openh264-rs", rev = "d88b8d9612d5f445691378535b672180280b2fda" }

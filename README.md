@@ -1,18 +1,18 @@
-# FujiMod
+<h1 align="center">
+  <img src="docs/openfugaku.svg" alt="OpenFugaku" width="112" height="112"><br>
+  Fujimod
+</h1>
 
 This repo contains open source tooling that can help developers access camera
 internals and work on mods. We’re gathering on the
 [FujiHack.org Discord](https://discord.gg/UZXDktvAZP) to collaborate.
 
-The FujiMod firmware modification itself is not yet open source, but we’re
-working on it!
-
-If you want to help by testing FujiMod firmware on your camera,
+If you want to help by testing Fujimod firmware on your camera,
 [head to fujimod.com](https://fujimod.com/). Due to copyright, we can’t distribute
-ready-made builds of FujiMod since it’s based on the official firmware. Use the
-search box on the site to find the download link from Fujifilm for your camera.
-Then open it on fujimod.com, which builds the mod for your camera in your
-browser. The firmware file stays on your computer and is never uploaded.
+ready-made builds of Fujimod since it’s based on the official firmware. Use the
+homepage to build a Fujimod SD card in your browser. For the X70, **Launch
+Fujimod** downloads the official firmware and runs it with Fujimod in the
+emulator. The firmware file stays on your computer and is never uploaded.
 
 Camera tools, emulation and firmware mods. The browser application lives in
 [apps/web](apps/web/README.md), including its body definitions, patch
@@ -35,12 +35,21 @@ to `fujimod.com` nightly when it changed, reusing the deployed emulator runtimes
 media; a maintainer deploys new runtimes by hand
 ([apps/web/DEPLOYMENT.md](apps/web/DEPLOYMENT.md)). Merging does not deploy.
 
+## Planned
+
+The Fujimod firmware modification itself is not yet open source, but we’re
+working on it!
+
 ## Rust libraries
+
+Enable `camera-sdk` for [stock Fujifilm camera support](SDK.md) through
+`fujimod::camera`. Start there for PC AUTO SAVE, photo geotagging, gallery
+browsing, camera control, custom settings, backups and RAW conversion.
 
 The root Cargo workspace contains reusable implementation crates under `crates/`.
 The `fujimod` facade exposes components through optional features; enable `usb`
-for `fujimod::usb`. The [mod installation crate](crates/mod-install/README.md)
-provides checked uploads and borrowed callback batches. The [USB crate](crates/usb/README.md) provides the initial
+for `fujimod::usb`. The [workflow crate](crates/workflows/README.md), exposed through
+`fujimod::workflows`, provides checked uploads and camera workflows. The [USB crate](crates/usb/README.md) provides the initial
 asynchronous service/debug protocol implementation.
 The [catalog crates](crates/catalog/README.md) load caller-selected firmware
 data: the reference catalog through `fujimod::catalog`, and the service
@@ -84,7 +93,7 @@ the CPU backend shares one archive per profile.
 
 `cargo nextest run` and `cargo test` build the default debug profile.
 Fast optimized development builds (`--release`, `scripts/python_extension.py`,
-the emulator worker) share `release`, which rebuilds in seconds: FujiMod
+the emulator worker) share `release`, which rebuilds in seconds: Fujimod
 crates at opt-level 2 without LTO, incremental, with dependencies fully
 optimized. `--profile release-web` adds ThinLTO for the web emulator and web wheels; it runs about 5% faster and links for about 40 seconds longer. CI builds its tests with `ci`, which differs from the debug profile only in debug info and incremental state.
 
@@ -124,8 +133,8 @@ the distinction between public tests and firmware-dependent rehearsals.
 
 ## License
 
-FujiMod is distributed under the GNU General Public License, version 2. See
+Fujimod is distributed under the GNU General Public License, version 2. See
 [LICENSE](LICENSE). The emulator runtime links Unicorn Engine, which is GPLv2
 as well; the source and modifications we use are in the
-[`justjake/unicorn`](https://github.com/justjake/unicorn) fork at the commit
+[`openfugaku/unicorn`](https://github.com/openfugaku/unicorn) fork at the commit
 recorded as `unicorn_commit` in the runtime's `build.json`.
