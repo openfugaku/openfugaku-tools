@@ -31693,7 +31693,7 @@
     },
     "ResetXp4SensorExposure": {
       "additionalProperties": false,
-      "description": "How a still develop's sensor registers set its exposure: a frame of a\nknown readout exposes its length less the shutter line, at the analog gain\n4095 / (4095 - code); a frame whose shutter line is 0 or 1 is the still\nread-out, which the mechanical shutter times.",
+      "description": "How a still develop's sensor registers set its exposure: a frame of a\nknown readout exposes its length less the shutter line, at the analog gain\n4095 / (4095 - code); a frame whose shutter line is 0 or 1 (or, with\n`still_frame_length`, whose frame length is the still's) is the still\nread-out, which the mechanical shutter times.",
       "properties": {
         "gain_register": {
           "description": "Register of the 12-bit gain code's bits 7..0 (the next holds bits 11..8).",
@@ -31742,6 +31742,20 @@
           "maximum": 65535,
           "minimum": 0,
           "type": "integer"
+        },
+        "still_frame_length": {
+          "description": "A frame-length selector for bodies whose still read-out keeps a\nnonzero shutter line: [register of the frame length's low byte (the\nnext holds the high byte), still frame length]. While those registers\nhold that length the frame is the still read-out.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "still_permille": {
           "description": "The still read-out's exposure in thousandths of the last live frame's.",

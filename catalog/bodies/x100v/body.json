@@ -37,7 +37,7 @@
         ]
       },
       "gpio_input": {
-        "basis": "X100V 3.01 GPIO keys (0x108f6ec) are active low with pull-ups; every pad rests high with no control held. Pad 10.9 rests low and 10.8 high: the focus position photo-interrupter outputs (external interrupts 0xf, falling, GIC 177 and 0xe, rising, GIC 161) read as at home, so the focus home search (0x11e047c) finds it at once. Physical idle levels and pins are unmeasured. Pad 9.8 rests low: the imaging start handler 0x20f0294 reads it through pin-table index 1 (0x11a8bc8(1), table 0x14b8180 entry 0x90008) and initializes the imaging receiver driver (0x2126e7c) only while it reads low; with it high, REC start after first-start setup left imgdc waiting for a receiver callback that was never registered. The X-S10, X-T4, X-T30 and X-E4 records also declare pad 9.8 low. Its signal is not identified.",
+        "basis": "X100V 3.01 GPIO keys (0x108f6ec) are active low with pull-ups; every pad rests high with no control held. Pad 10.9 rests low and 10.8 high: the focus position photo-interrupter outputs (external interrupts 0xf, falling, GIC 177 and 0xe, rising, GIC 161) read as at home, so the focus home search (0x11e047c) finds it at once. Those two levels are declared: at the power-on of a real X100V the loader's port sample (boot information 0x00..0x3c) held 10.8 low and 10.9 high, before the application drives the lens. The key pads' idle levels agree with a real X100V 3.01, whose key scanner (0x150fcb8) reads no key pressed in a RAM capture. Pad 9.8 rests low, as in that port sample: the imaging start handler 0x20f0294 reads it through pin-table index 1 (0x11a8bc8(1), table 0x14b8180 entry 0x90008) and initializes the imaging receiver driver (0x2126e7c) only while it reads low; with it high, REC start after first-start setup left imgdc waiting for a receiver callback that was never registered. The X-S10, X-T4, X-T30 and X-E4 records also declare pad 9.8 low. Its signal is not identified. Pad 10.4 rests low, also as in that port sample: the key scanner's CARD row (row-0, kind_2, source 0xa0004) reads it as the card-detect switch, active low, the same pad as the X-T4's card-detect; with it low the camera sees the declared card in its slot.",
         "levels": [
           65535,
           65535,
@@ -49,7 +49,7 @@
           65535,
           65535,
           65279,
-          65023,
+          65007,
           65535,
           65535,
           65535,
@@ -57,6 +57,23 @@
           65535
         ]
       },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Declared, not measured: an empty 8 GiB SDHC card with high speed, formatted as one FAT32 partition from sector 8192 with 32 KiB clusters, as on the X-T4, X-T3 and X-E4. The X100V has one SD slot (UHS-I); the slot's host is declared as sd-host-0 (0xfffc4000, GIC 230), the X-T4 slot 1 host.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294721536
+        }
+      ],
       "kernel_unit": "kernel",
       "loader_handoff": {
         "address": 63596,
@@ -104,8 +121,60 @@
         },
         "jedec_id": 2145056
       },
+      "xp4_storage_dma_audio": {
+        "basis": "X100V 3.01 plays the shutter sound on a full press: storage DMA channel 7 sends 0x1680-byte (5760-byte) blocks on a linked descriptor list (+0x24 bit 0) to serial audio port 0 (0xfff4f004), the X-T3 5.11 playback send. Without this declaration the channel refuses its start (Unsupported XP4 DMA extent/repeat) right after S2. Channels 4 and 8 are the X-T3/X-T4 movie sound rings, declared the same way. The byte rate is the X-T3's (48 kHz, two 32-bit slots, 384000 bytes/s) and the end-of-list interrupt its driver's; neither is measured on the X100V.",
+        "channels": [
+          4,
+          7,
+          8
+        ],
+        "bytes_per_second": 384000,
+        "irq_at_end": true
+      },
+      "xp4_still_develop": {
+        "basis": "X100V 3.01 still capture (REC, S1 then S2): sensor RAW DMA channel 0 writes one full frame of 6276 x 4212 16-bit samples (format code 4 at +0x5c) at 0x6397dfd0 with a pitch of 0x31e0, where live view writes 6240 x 346 strips on the same channel: the X-T4 2.12 still frame, from the same 26 MP X-Trans 4 sensor. The optical-black margin (24 samples, 36 lines), file site, daylight levels (the X-T4 RAF's 302 617 486), statistics cell counts and optical-black level are the X-T4's and are not measured on the X100V. Sensor exposure: the X100V programs the X-T4's registers (gain code 0x30 / 0x31, shutter line 0x18 / 0x19, readout 0x48 = 7 in live view) and the live law reproduces its exposure (code 0x608, line 626: 2.957 references). Its still read-out differs: the shutter line stays 256 and the frame length 0x02 / 0x03 goes from 4180 to 4458 (0x116a) for the still frame, so that length selects the still read-out (the leaf shutter times it). Fitted, not decoded: the still exposes 1.3 times the last live frame, the factor at which the PROVIA JPEG of the colour-bar scene renders the white bar at 232 and the grey ramp from 8 to 236, as live view shows them (0.15, the X-T4's focal-plane factor, renders the white bar at 81).",
+        "optical_black": [
+          24,
+          36
+        ],
+        "min_lines": 1024,
+        "file_site": [
+          0,
+          0
+        ],
+        "sensor_daylight": [
+          302,
+          617,
+          486
+        ],
+        "statistics_cell_samples": 756,
+        "still_statistics_cell_samples": 1548,
+        "sensor_exposure": {
+          "gain_register": 48,
+          "shutter_register": 24,
+          "readout_register": 72,
+          "readout_lines": [
+            [
+              7,
+              1547
+            ],
+            [
+              3,
+              1701
+            ]
+          ],
+          "reference_lines": 500,
+          "programmed_register": 2,
+          "still_permille": 1300,
+          "still_frame_length": [
+            2,
+            4458
+          ]
+        },
+        "optical_black_level": 512
+      },
       "gpio_interrupts": {
-        "basis": "X100V 3.01 external interrupt table 0x14b80e0 (3 bytes: line, polarity 1 falling / 2 rising, GPIO bank) and GIC descriptors 0x1400214. Banks and polarities are the firmware's; pins are declared (unmeasured): shutter done 12.8 -> GIC 179, focus step 7.8 -> GIC 174, focus position 10.8 -> GIC 161 (high) and 10.9 -> GIC 177 (low). Iris step (external interrupt 0x14, GIC 172) names no bank; pad 7.9 is its declared stand-in.",
+        "basis": "X100V 3.01 external interrupt table 0x14b80e0 (3 bytes: line, polarity 1 falling / 2 rising, GPIO bank) and GIC descriptors 0x1400214. Banks and polarities are the firmware's; pins are declared (unmeasured): shutter done 12.8 -> GIC 179, focus step 7.8 -> GIC 174, focus position 10.8 -> GIC 161 (high) and 10.9 -> GIC 177 (low). Iris step (external interrupt 0x14, GIC 172) names no bank; pad 7.9 is its declared stand-in. Shutter button: emulated X100V 3.01 enables GIC 167 and 168 on CPU 0 in REC, the X-T3/X-T4/X-S10 shutter lines; scanner rows 2 (S1) and 3 (S2) are the same kind_4 interrupt-kind rows as theirs, so S1 pad 0.0 and S2 pad 0.1 are routed there active low. Without the routes a held S1 reached no key event.",
         "routes": [
           {
             "port": 12,
@@ -135,6 +204,18 @@
             "port": 10,
             "pin": 9,
             "line": 177,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 0,
+            "line": 167,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 1,
+            "line": 168,
             "active_high": false
           }
         ]

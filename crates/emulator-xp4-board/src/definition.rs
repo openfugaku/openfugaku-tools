@@ -504,6 +504,10 @@ pub struct SensorExposure {
     pub reference_lines: u32,
     pub programmed_register: u16,
     pub still_permille: u32,
+    /// Frame-length register and the still read-out's length, when the still
+    /// keeps a nonzero shutter line.
+    #[serde(default)]
+    pub still_frame_length: Option<(u16, u16)>,
 }
 
 /// A command dial whose quadrature phases drive a countdown timer channel's

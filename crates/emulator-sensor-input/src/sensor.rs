@@ -1536,6 +1536,9 @@ pub struct ExposureLaw {
     pub programmed: u16,
     /// A still read-out's exposure over the last live frame's.
     pub still_relative: f64,
+    /// The frame-length register (low byte first) and the still's length, for a sensor whose still
+    /// keeps a nonzero shutter line (X100V 3.01: 0x02 = 4458, 4180 in live view; shutter line 256).
+    pub still_frame_length: Option<(u16, u16)>,
 }
 impl ExposureLaw {
     fn word(registers: &BTreeMap<u16, u8>, low: u16) -> u16 {
@@ -1543,9 +1546,12 @@ impl ExposureLaw {
         r(low) | r(low.wrapping_add(1)) << 8
     }
     /// Whether the registers select the still read-out: the sensor is programmed and the
-    /// exposure starts at line 0 or 1.
+    /// exposure starts at line 0 or 1, or the frame length is the declared still length.
     pub fn still(&self, registers: &BTreeMap<u16, u8>) -> bool {
-        registers.contains_key(&self.programmed) && Self::word(registers, self.shutter) <= 1
+        let word = |low| Self::word(registers, low);
+        let still = |(low, lines)| word(low) == lines;
+        registers.contains_key(&self.programmed)
+            && (word(self.shutter) <= 1 || self.still_frame_length.is_some_and(still))
     }
     /// The exposure of a live frame the registers select.
     pub fn live(&self, registers: &BTreeMap<u16, u8>) -> Exposure {
@@ -2269,6 +2275,7 @@ mod tests {
             reference_lines: 500,
             programmed: 0x02,
             still_relative: 0.15,
+            still_frame_length: None,
         });
         let program = |writes: &[(u16, u8)], remember: bool| {
             let mut state = sensor.0.lock().unwrap();
@@ -2306,6 +2313,39 @@ mod tests {
         *sensor.exposure().lock().unwrap() = Exposure::default();
         let restored = sensor.program_exposure(&mut saved, false);
         assert_eq!(restored, exposure);
+    }
+
+    /// The X100V 3.01 still read-out keeps shutter line 256 and lengthens the frame (0x02 /
+    /// 0x03 from 4180 to 4458): with a declared still frame length that frame is the still,
+    /// and returning to the live length is live again.
+    #[test]
+    fn a_declared_still_frame_length_selects_the_still_readout() {
+        let sensor = Sensor::new(None, Gates::default()).with_exposure_law(ExposureLaw {
+            gain: 0x30,
+            shutter: 0x18,
+            readout: 0x48,
+            readout_lines: vec![(7, 1547)],
+            reference_lines: 500,
+            programmed: 0x02,
+            still_relative: 0.25,
+            still_frame_length: Some((0x02, 4458)),
+        });
+        let program = |writes: &[(u16, u8)]| {
+            let mut state = sensor.0.lock().unwrap();
+            for &(register, value) in writes {
+                state.registers.insert(register, value);
+            }
+            (
+                sensor.program_exposure(&mut state, true),
+                state.still_readout,
+            )
+        };
+        let (live, still) = program(&[(0x02, 0x54), (0x03, 0x10), (0x48, 7), (0x18, 0), (0x19, 1)]);
+        assert!(!still);
+        let (exposure, still) = program(&[(0x02, 0x6a), (0x03, 0x11)]);
+        assert!(still);
+        assert!((exposure.relative() - live.relative() * 0.25).abs() < 1e-12);
+        assert!(!program(&[(0x02, 0x54), (0x03, 0x10)]).1);
     }
 
     /// Three exposures in three buffers (the X-T5 4.31 HDR): a reader finds the picture its

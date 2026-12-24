@@ -2143,6 +2143,48 @@ mod tests {
         );
     }
 
+    /// X100V 3.01 takes a picture onto its card: the slot's card on SD host 0 (card-detect pad
+    /// 10.4 low), the shutter pads 0.0 / 0.1 on the GIC lines 3.01 enables (167 / 168), the
+    /// shutter sound's storage DMA channel 7, and a still read-out selected by its frame length.
+    #[test]
+    fn x100v_declares_its_card_shutter_and_still_read_out() {
+        let x100v =
+            Catalog::new(&ResolvedConfiguration::bundled("x100v-301-handoff").unwrap()).unwrap();
+        let mut fields = x100v.processor_fields().unwrap();
+        fields.extend(x100v.body_fields().unwrap());
+        let hosts = fields["sd_hosts"].as_array().unwrap();
+        assert_eq!(hosts.len(), 1);
+        assert_eq!(hosts[0]["options"]["base"], 0xfffc_4000u64);
+        assert_eq!(hosts[0]["card_absent"], false);
+        let levels = x100v.board["gpio_input"]["levels"][10].as_u64().unwrap();
+        assert_eq!(levels >> 4 & 1, 0, "card-detect pad 10.4 rests low");
+        for (pin, line) in [(0, 167), (1, 168)] {
+            assert!(
+                fields["gpio_interrupts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["port"] == 0
+                        && r["pin"] == pin
+                        && r["line"] == line
+                        && r["active_high"] == false),
+                "S{} pad 0.{pin} routes to GIC {line}",
+                pin + 1
+            );
+        }
+        assert!(
+            fields["storage_dma_audio"]["channels"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(7))
+        );
+        let law: crate::definition::SensorExposure =
+            serde_json::from_value(x100v.board["xp4_still_develop"]["sensor_exposure"].clone())
+                .unwrap();
+        assert_eq!(law.still_frame_length, Some((2, 4458)));
+        assert!(xt3().board["xp4_still_develop"]["sensor_exposure"].is_null());
+    }
+
     /// X-T3 5.11 movie recording expects one 1001/30000 s frame, 1801800
     /// ticks at 54 MHz, and the MOVDC outputs keep the sensor's period.
     #[test]

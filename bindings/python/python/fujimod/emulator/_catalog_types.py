@@ -6509,6 +6509,7 @@ class ResetXp4SensorExposure(TypedDict, total=False):
     readout_register: Required[int]
     reference_lines: Required[int]
     shutter_register: Required[int]
+    still_frame_length: NotRequired[list[int] | None]
     still_permille: Required[int]
 
 

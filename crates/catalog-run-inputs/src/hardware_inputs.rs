@@ -2002,7 +2002,8 @@ pub struct Xp4StillDevelop {
 
 /// How a still develop's sensor registers set its exposure: a frame of a
 /// known readout exposes its length less the shutter line, at the analog gain
-/// 4095 / (4095 - code); a frame whose shutter line is 0 or 1 is the still
+/// 4095 / (4095 - code); a frame whose shutter line is 0 or 1 (or, with
+/// `still_frame_length`, whose frame length is the still's) is the still
 /// read-out, which the mechanical shutter times.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2024,6 +2025,12 @@ pub struct Xp4SensorExposure {
     pub programmed_register: u16,
     /// The still read-out's exposure in thousandths of the last live frame's.
     pub still_permille: u32,
+    /// A frame-length selector for bodies whose still read-out keeps a
+    /// nonzero shutter line: [register of the frame length's low byte (the
+    /// next holds the high byte), still frame length]. While those registers
+    /// hold that length the frame is the still read-out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub still_frame_length: Option<[u32; 2]>,
 }
 
 impl Xp4StillDevelop {
@@ -2055,7 +2062,10 @@ impl Xp4StillDevelop {
                     .iter()
                     .any(|&[mode, lines]| mode > 0xff || lines == 0)
                 || law.reference_lines == 0
-                || law.still_permille == 0)
+                || law.still_permille == 0
+                || law.still_frame_length.is_some_and(|[register, lines]| {
+                    register > 0xffff || lines == 0 || lines > 0xffff
+                }))
         {
             return Err("XP4 sensor exposure needs readouts of 8-bit values and positive lines, reference lines and still exposure".into());
         }

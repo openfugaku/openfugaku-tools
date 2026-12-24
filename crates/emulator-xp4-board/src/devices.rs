@@ -1422,6 +1422,7 @@ impl Devices {
                 reference_lines: law.reference_lines,
                 programmed: law.programmed_register,
                 still_relative: f64::from(law.still_permille) / 1000.,
+                still_frame_length: law.still_frame_length,
             }),
             None => sensor,
         };
