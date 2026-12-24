@@ -169,9 +169,12 @@ pub struct FlashReaderScratch {
     pub size: u64,
 }
 
-/// The driver word holding the active flash part descriptor. The driver's
-/// identification stores one of `descriptors` there, chosen by the part it
-/// finds.
+/// The driver word holding the active flash identification. The driver's
+/// initialization stores one of `descriptors` there. On the later XP4 bodies
+/// (X-T30 2.01, X-E4 2.01, X-T4 2.12, GFX100S 2.13) those are NOR part
+/// descriptors chosen by the part found; on X-T3 5.11 (`+0x4c`) they are the
+/// addresses of the two active command tables (`0x014fbc70`, `0x014fbda4`),
+/// which the stock reader dispatches through rather than a part identification.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -183,7 +186,9 @@ pub struct FlashReaderScratch {
 pub struct FlashReaderPart {
     /// CPU address of the word.
     pub address: u64,
-    /// CPU addresses of the part descriptors the identification stores, ascending.
+    /// CPU addresses of the identification stores the driver can select,
+    /// ascending: NOR part descriptors on later XP4 bodies, active command
+    /// tables on X-T3 5.11.
     pub descriptors: Vec<u64>,
 }
 

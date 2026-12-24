@@ -1643,10 +1643,10 @@ fn gfx100s_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Res
     }
     gfx100s_mode_store(&mapped_words(&locator, GFX100S_MODE_SETTER, 5)?)?;
     if facts.part
-        != Some(json!({
+        != json!({
             "address":GFX100S_STATE+0x58,
             "descriptors":[0x0181_1e40u64,0x0181_1fe4u64,0x0181_2188u64]
-        }))
+        })
         || facts.mode_check
             != json!({"name":"flash read mode","address":GFX100S_STATE+0x5c,"size":1,"value":0})
     {
@@ -1717,7 +1717,15 @@ fn xp4_packet_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> 
             LATER_XP4_STATE,
         ),
         "x100v-301" => (
-            0x01092f90, 0x01093344, 0x01092dd0, 0x010937e0, 0x01094180, 61, 0x01575b84, 0x138,
+            0x01092f90,
+            0x01093344,
+            0x01092dd0,
+            0x010937e0,
+            0x01094180,
+            61,
+            0x01575b84,
+            0x138,
+            LATER_XP4_STATE,
         ),
         "xe4-201" => (
             0x011c79d0,
@@ -1833,17 +1841,13 @@ fn xp4_packet_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> 
         state_layout,
     )?;
     code_ranges.push(facts.copy.span("flash scratch copy"));
-    code_ranges.extend(facts.routines);
     state_checks.push(facts.mode_check);
     let mut reader = json!({
         "symbol":"stock flash reader",
         "alignment":128,
         "scratch":facts.scratch
     });
-    match facts.part {
-        Some(part) => reader["part"] = part,
-        None => reader["geometry"] = json!(facts.geometry),
-    }
+    reader["part"] = facts.part;
     Ok(json!({
         "device":{"kind":"serial-nor"},
         "window":{"address":0xf0000000u64,"size":0x4000000u64},
@@ -1864,12 +1868,16 @@ struct Xp4StateLayout {
     bytes: u64,
 }
 
-/// The X-T3 5.11 driver state: its initializer populates three descriptor
-/// slots before `part`, so the state block is 0x54 bytes and the part word
-/// sits at +0x4c. Camera-verified 2026-12-16/17 on two independent X-T3 5.11
-/// bodies (fujimod PR #859 thread): the words the later-XP4 driver stores a
-/// part descriptor at (+0x58/+0x5c) are absent; +0x4c holds command-table
-/// pointers and +0x50 the read mode byte.
+/// The X-T3 5.11 driver state: its initializer populates three command-table
+/// slots before the active word, so the state block is 0x54 bytes and the
+/// active word sits at +0x4c. Camera-verified 2026-12-16/17 on two
+/// independent X-T3 5.11 bodies (fujimod PR #859 thread): the words the
+/// later-XP4 driver stores a NOR part descriptor at (+0x58/+0x5c) are absent;
+/// +0x4c holds the address of the active command table (`0x014fbc70`,
+/// `0x014fbda4`) and +0x50 the read mode byte. The field keeps the catalog
+/// `part` name because the later-XP4 bodies really do store a part descriptor
+/// there; on X-T3 the published values are command tables, not a
+/// manufacturer identification.
 const XT3_STATE: Xp4StateLayout = Xp4StateLayout {
     part: 0x4c,
     mode: 0x50,
@@ -1887,10 +1895,8 @@ const LATER_XP4_STATE: Xp4StateLayout = Xp4StateLayout {
 struct Xp4StockQueryFacts {
     copy: Routine,
     scratch: Value,
-    part: Option<Value>,
-    geometry: Vec<Value>,
+    part: Value,
     mode_check: Value,
-    routines: Vec<Value>,
 }
 
 /// The driver RAM and state the XP4 stock reader path relies on, located from
@@ -1898,15 +1904,16 @@ struct Xp4StockQueryFacts {
 ///
 /// The reader calls a staging copy that takes its buffer from driver state
 /// `+0x38` and its piece size from `+0x14`, and the initializer stores both.
-/// The part identification stores the active NOR part descriptor at
+/// The initialization stores the driver's active identification word at
 /// `layout.part` (`+0x4c` on X-T3 5.11, `+0x58` on later XP4 bodies), one per
-/// manufacturer it recognizes, and the mode setter stores the read mode byte at
-/// `layout.mode` (`+0x50` on X-T3 5.11, `+0x5c` on later XP4 bodies). Every
-/// routine that writes either word is verified, so the published descriptors
-/// are all the driver can select. A driver built for one part stores no part
-/// descriptor at all: its geometry then comes from the fixed routines its
-/// initializer calls instead (see `xp4_fixed_geometry`). Mode 0 is the polled
-/// path the reader was analyzed for.
+/// manufacturer or command set it recognizes, and the mode setter stores the
+/// read mode byte at `layout.mode` (`+0x50` on X-T3 5.11, `+0x5c` on later
+/// XP4 bodies). On the later XP4 bodies that word is a NOR part descriptor; on
+/// X-T3 5.11 it is the address of the active command table (`0x014fbc70`,
+/// `0x014fbda4`), so the published values are the command tables the stock
+/// reader dispatches through, not a manufacturer identification. Every routine
+/// that writes either word is verified, so the published values are all the
+/// driver can select. Mode 0 is the polled path the reader was analyzed for.
 fn xp4_stock_query_facts<L: Lookup>(
     locator: &Locator<'_, L>,
     reader_words: &[u32],
@@ -1989,8 +1996,9 @@ fn xp4_stock_query_facts<L: Lookup>(
         Ok(writers)
     };
 
-    // Each store of the part word is movw/movt r3 to the word and movw/movt
-    // r2 to a mapped descriptor, then str r2, [r3].
+    // Each store of the active word is movw/movt r3 to the word and movw/movt
+    // r2 to a mapped descriptor (a part descriptor on later XP4 bodies, the
+    // active command table on X-T3 5.11), then str r2, [r3].
     let identified = || -> Result<(Value, Value)> {
         let mut descriptors = BTreeSet::new();
         for site in writers(state_address + layout.part)?
@@ -2041,187 +2049,13 @@ fn xp4_stock_query_facts<L: Lookup>(
             "size":state_address + SIZE
         })
     };
-    match identified() {
-        Ok((part, mode_check)) => Ok(Xp4StockQueryFacts {
-            copy,
-            scratch: scratch(layout.bytes),
-            part: Some(part),
-            geometry: vec![],
-            mode_check,
-            routines: vec![],
-        }),
-        // A driver built for one part identifies none: it sets its geometry
-        // from fixed routines instead.
-        Err(unidentified) => {
-            let fixed =
-                xp4_fixed_geometry(locator, &initializer, initializer_address, state_address)
-                    .map_err(|fixed| format!("{unidentified}; {fixed}"))?;
-            Ok(Xp4StockQueryFacts {
-                copy,
-                scratch: scratch(fixed.state_bytes),
-                part: None,
-                geometry: fixed.geometry,
-                mode_check: fixed.mode_check,
-                routines: fixed.routines,
-            })
-        }
-    }
-}
-
-struct Xp4FixedGeometry {
-    geometry: Vec<Value>,
-    mode_check: Value,
-    routines: Vec<Value>,
-    state_bytes: u64,
-}
-
-/// The geometry and read mode of an XP4 NOR driver built for one part, which
-/// stores no part descriptor.
-///
-/// The initializer calls three routines and stores their results as the page
-/// (`+0x10`), subsector (`+0x14`) and sector (`+0x18`) sizes. Each routine
-/// either returns one immediate or picks one of two immediates on a condition
-/// and returns it through a global. The initializer clears the read mode
-/// byte, then calls the one mode setter, which stores `r0 == 1` there. The
-/// published values are every value those routines can return; the read
-/// mode must be 0, the polled path the reader was analyzed for.
-fn xp4_fixed_geometry<L: Lookup>(
-    locator: &Locator<'_, L>,
-    initializer: &[u32],
-    initializer_address: u64,
-    state_address: u64,
-) -> Result<Xp4FixedGeometry> {
-    const NAMES: [(&str, u32); 3] = [
-        ("page size", 0x10),
-        ("subsector size", 0x14),
-        ("sector size", 0x18),
-    ];
-    let words_at = |address: u64, count: usize| -> Result<Vec<u32>> {
-        Ok(locator
-            .index
-            .read(locator.firmware, &locator.unit, address, count * 4)
-            .map_err(|error| error.to_string())?
-            .ok_or("unmapped XP4 flash geometry code")?
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|bytes| u32::from_le_bytes(*bytes))
-            .collect())
-    };
-    let is_call = |word: u32| word >> 28 == 0xe && word & 0x0f00_0000 == 0x0b00_0000;
-    let at = |index: usize| initializer_address + (index * 4) as u64;
-
-    // bl page; str r0, [r4, #0x10]; bl subsector; str r0, [r4, #0x14];
-    // bl sector; str r0, [r4, #0x18], with r4 the driver state.
-    let mut sites = vec![];
-    for index in 0..initializer.len().saturating_sub(5) {
-        if NAMES.iter().enumerate().all(|(slot, &(_, offset))| {
-            is_call(initializer[index + 2 * slot])
-                && initializer[index + 2 * slot + 1] == 0xe584_0000 | offset
-        }) {
-            sites.push(index);
-        }
-    }
-    let first = one(sites, "XP4 flash fixed geometry stores")?;
-    let state_in_r4 = initializer[..first]
-        .windows(2)
-        .any(|pair| pair_is(pair, 4, state_address));
-    if !state_in_r4 {
-        return Err("XP4 flash geometry is not stored in the driver state".into());
-    }
-    let mut geometry = vec![];
-    let mut routines = vec![];
-    for (slot, &(name, offset)) in NAMES.iter().enumerate() {
-        let target = arm_branch_target(at(first + 2 * slot), initializer[first + 2 * slot])?;
-        let routine = locator.routine(target)?;
-        let [(start, end)] = routine.header.ranges[..] else {
-            return Err(format!("XP4 flash {name} routine is not one range"));
-        };
-        let words = words_at(start, ((end - start) / 4) as usize)?;
-        let values = fixed_returns(&words)
-            .ok_or_else(|| format!("XP4 flash {name} routine does not return fixed values"))?;
-        geometry
-            .push(json!({"name":name,"address":state_address + u64::from(offset),"values":values}));
-        routines.push(routine.span(&format!("flash {name}")));
-    }
-
-    // The mode setter: cmp r0, #1; movw/movt r3 to the driver state;
-    // moveq r2, #1; movne r2, #0; strb r2, [r3, #MODE].
-    let mut setters = vec![];
-    for (index, &word) in initializer.iter().enumerate() {
-        if !is_call(word) {
-            continue;
-        }
-        let target = arm_branch_target(at(index), word)?;
-        let Ok(words) = words_at(target, 8) else {
-            continue;
-        };
-        if words[..3] == [0xe92d_4800, 0xe28d_b004, 0xe350_0001]
-            && pair_is(&words[3..5], 3, state_address)
-            && words[5] == 0x03a0_2001
-            && words[6] == 0x13a0_2000
-            && words[7] & 0xffff_f000 == 0xe5c3_2000
-        {
-            setters.push((target, u64::from(words[7] & 0xfff)));
-        }
-    }
-    let (setter, mode) = one(setters, "XP4 flash read mode setter")?;
-    // The initializer clears the byte before it calls the setter.
-    if !initializer.contains(&(0xe5c4_2000 | mode as u32)) || !(0x3c..0x40).contains(&mode) {
-        return Err("XP4 flash read mode is not cleared by the initializer".into());
-    }
-    routines.push(locator.routine(setter)?.span("flash read mode setter"));
-    Ok(Xp4FixedGeometry {
-        geometry,
-        mode_check: json!({"name":"flash read mode","address":state_address + mode,"size":1,"value":0}),
-        routines,
-        state_bytes: layout_state_bytes(state_address, mode),
+    let (part, mode_check) = identified()?;
+    Ok(Xp4StockQueryFacts {
+        copy,
+        scratch: scratch(layout.bytes),
+        part,
+        mode_check,
     })
-}
-
-/// The state extent a fixed-geometry driver publishes: the mode word and
-/// everything the reader path checks before it, rounded up to a word.
-fn layout_state_bytes(_state_address: u64, mode: u64) -> u64 {
-    let _ = _state_address;
-    // The X-T3 5.11 driver state is 0x54 bytes: the mode word sits at +0x3c
-    // and the last checked word (+0x50, the command-table pointer the driver
-    // stores instead of a part descriptor) ends at +0x54.
-    (mode + 0x18).max(0x54) & !0x3
-}
-
-/// Every value a geometry routine can return: a leaf `mov r0, #imm; bx lr`,
-/// or `moveq r2, #a; movne r2, #b; str r2, [r3]` followed by reloading that
-/// global into r0 and returning.
-fn fixed_returns(words: &[u32]) -> Option<Vec<u64>> {
-    let immediate = |word: u32| u64::from((word & 0xff).rotate_right(((word >> 8) & 0xf) * 2));
-    if words.len() == 6
-        && words[..2] == [0xe52d_b004, 0xe28d_b000]
-        && words[2] & 0xffff_f000 == 0xe3a0_0000
-        && words[3..] == [0xe28b_d000, 0xe49d_b004, 0xe12f_ff1e]
-    {
-        return Some(vec![immediate(words[2])]);
-    }
-    let last = words.len().checked_sub(1)?;
-    if words.len() < 9 || words[..2] != [0xe92d_4800, 0xe28d_b004] || words[last] != 0xe8bd_8800 {
-        return None;
-    }
-    // moveq r2, #a; movne r2, #b; str r2, [r3]; movw/movt r3 again;
-    // ldr r0, [r3]; pop {fp, pc}
-    let choice = last.checked_sub(6)?;
-    let (low, high) = (words[choice], words[choice + 1]);
-    let global = arm_mov_pair_for(words[choice - 2], words[choice - 1], 3).ok()?;
-    if low & 0xffff_f000 != 0x03a0_2000
-        || high & 0xffff_f000 != 0x13a0_2000
-        || words[choice + 2] != 0xe583_2000
-        || !pair_is(&words[choice + 3..choice + 5], 3, global)
-        || words[choice + 5] != 0xe593_0000
-    {
-        return None;
-    }
-    let mut values = vec![immediate(low), immediate(high)];
-    values.sort_unstable();
-    values.dedup();
-    Some(values)
 }
 
 fn verify_xp4_packet_reader(
@@ -3204,9 +3038,8 @@ mod tests {
             assert_eq!(found.copy.header.key.address, 0x1400);
             assert_eq!(
                 found.part,
-                Some(json!({"address":0x2000 + layout.part,"descriptors":[0x2100,0x2200]}))
+                json!({"address":0x2000 + layout.part,"descriptors":[0x2100,0x2200]})
             );
-            assert!(found.geometry.is_empty() && found.routines.is_empty());
             assert_eq!(found.scratch["state"]["size"], layout.bytes);
             assert_eq!(found.scratch["pointer"], 0x2038);
             assert_eq!(found.mode_check["address"], 0x2000 + layout.mode);
@@ -3222,180 +3055,17 @@ mod tests {
                 assert!(facts(&stock_driver(stores, setters, layout), layout).is_err());
             }
         }
-        // No identification and no fixed geometry refuses, naming both gaps.
+        // No identification refuses, naming the gap.
         let error = match facts(
             &stock_driver(&[], &[0x1c00], LATER_XP4_STATE),
             LATER_XP4_STATE,
         ) {
-            Ok(_) => panic!("a driver with neither identification nor geometry is refused"),
+            Ok(_) => panic!("a driver without identification is refused"),
             Err(error) => error,
         };
         assert!(
             error.contains("part identification is not found"),
             "{error}"
         );
-    }
-
-    /// A self-authored A32 driver built for one part: the initializer stores
-    /// three geometry routine results, clears the read mode byte and calls
-    /// the mode setter. `sector` replaces the sector routine's two choices,
-    /// `clears` whether the initializer clears the mode byte.
-    fn fixed_driver(sector: [u32; 2], clears: bool) -> Index {
-        const STATE: u32 = 0x2000;
-        const GLOBAL: u32 = 0x2300;
-        let movw = |rd: u32, value: u32| {
-            0xe300_0000 | ((value & 0xf000) << 4) | (rd << 12) | (value & 0xfff)
-        };
-        let movt = |rd: u32, value: u32| movw(rd, value >> 16) | 0x0040_0000;
-        let branch = |site: u64, target: u64| {
-            0xeb00_0000 | (((target as i64 - site as i64 - 8) / 4) as u32 & 0xff_ffff)
-        };
-        let mut words = vec![0xe1a0_0000u32; 0x500];
-        let at = |address: u64| ((address - 0x1000) / 4) as usize;
-        let copy = at(0x1400);
-        words[copy + 5] = movw(3, STATE);
-        words[copy + 6] = movt(3, STATE);
-        words[copy + 7] = 0xe593_9014;
-        words[copy + 8] = 0xe1a0_7003;
-        words[copy + 17] = 0xe597_0038;
-        let init = at(0x1800);
-        let site = |index: usize| 0x1800 + index as u64 * 4;
-        words[init + 26] = movw(4, STATE);
-        words[init + 27] = movt(4, STATE);
-        if clears {
-            words[init + 36] = 0xe5c4_203c;
-        }
-        for (slot, (routine, offset)) in [(0x1e00, 0x10), (0x1e20, 0x14), (0x1e40, 0x18)]
-            .into_iter()
-            .enumerate()
-        {
-            words[init + 37 + 2 * slot] = branch(site(37 + 2 * slot), routine);
-            words[init + 38 + 2 * slot] = 0xe584_0000 | offset;
-        }
-        words[init + 44] = 0xe584_3038;
-        words[init + 46] = branch(site(46), 0x1c00);
-        let setter = at(0x1c00);
-        words[setter..setter + 8].copy_from_slice(&[
-            0xe92d_4800,
-            0xe28d_b004,
-            0xe350_0001,
-            movw(3, STATE),
-            movt(3, STATE),
-            0x03a0_2001,
-            0x13a0_2000,
-            0xe5c3_203c,
-        ]);
-        let leaf = |value: u32| {
-            [
-                0xe52d_b004,
-                0xe28d_b000,
-                value,
-                0xe28b_d000,
-                0xe49d_b004,
-                0xe12f_ff1e,
-            ]
-        };
-        words[at(0x1e00)..at(0x1e18)].copy_from_slice(&leaf(0xe3a0_0c01));
-        words[at(0x1e20)..at(0x1e38)].copy_from_slice(&leaf(0xe3a0_0a01));
-        words[at(0x1e40)..at(0x1e70)].copy_from_slice(&[
-            0xe92d_4800,
-            0xe28d_b004,
-            0xe350_0010,
-            movw(3, GLOBAL),
-            movt(3, GLOBAL),
-            sector[0],
-            sector[1],
-            0xe583_2000,
-            movw(3, GLOBAL),
-            movt(3, GLOBAL),
-            0xe593_0000,
-            0xe8bd_8800,
-        ]);
-        let function = |address: u64, size: u64| Boundary {
-            address,
-            ranges: vec![(address, address + size)],
-            names: vec![],
-            annotations: vec![],
-            references: vec![],
-        };
-        let mut index = Index::new();
-        index
-            .add_unit(
-                UnitInput {
-                    layout: UnitLayout {
-                        firmware: "test".into(),
-                        unit: "main".into(),
-                        architecture: Architecture::Arm32,
-                        address_ranges: vec![(0x1000, 0x2400)],
-                        address_aliases: vec![],
-                    },
-                    functions: vec![
-                        function(0x1400, 0x48),
-                        function(0x1600, 0x48),
-                        function(0x1c00, 0x34),
-                        function(0x1e00, 0x18),
-                        function(0x1e20, 0x18),
-                        function(0x1e40, 0x30),
-                    ],
-                },
-                vec![Region {
-                    address: 0x1000,
-                    bytes: words.iter().flat_map(|word| word.to_le_bytes()).collect(),
-                }],
-            )
-            .unwrap();
-        index
-    }
-
-    #[test]
-    fn a_driver_without_part_identification_publishes_its_fixed_geometry() {
-        let branch = |site: u64, target: u64| {
-            0xeb00_0000 | (((target as i64 - site as i64 - 8) / 4) as u32 & 0xff_ffff)
-        };
-        let reader = [0, 0, 0, branch(0x100c, 0x1400), 0, branch(0x1014, 0x1600)];
-        let facts = |index: &Index| {
-            let locator = Locator {
-                index,
-                firmware: "test",
-                unit: "main".into(),
-            };
-            xp4_stock_query_facts(&locator, &reader, 0x1000, 0x1800, 0x2000, XT3_STATE)
-        };
-        // moveq r2, #0x10000; movne r2, #0x20000
-        const CHOICE: [u32; 2] = [0x03a0_2801, 0x13a0_2802];
-        let found = facts(&fixed_driver(CHOICE, true)).unwrap();
-        assert_eq!(found.part, None);
-        assert_eq!(
-            json!(found.geometry),
-            json!([
-                {"name":"page size","address":0x2010,"values":[0x100]},
-                {"name":"subsector size","address":0x2014,"values":[0x1000]},
-                {"name":"sector size","address":0x2018,"values":[0x10000,0x20000]}
-            ])
-        );
-        assert_eq!(found.scratch["state"]["size"], 0x54);
-        assert_eq!(found.scratch["size"], 0x2014);
-        assert_eq!(found.mode_check["address"], 0x203c);
-        let routines: Vec<_> = found
-            .routines
-            .iter()
-            .map(|r| r["address"].clone())
-            .collect();
-        assert_eq!(
-            routines,
-            [json!(0x1e00), json!(0x1e20), json!(0x1e40), json!(0x1c00)]
-        );
-
-        // A sector routine that does not choose between two immediates, or
-        // an initializer that leaves the mode byte alone, refuses.
-        let Err(error) = facts(&fixed_driver([0x0593_2000, CHOICE[1]], true)) else {
-            panic!("a sector routine without two choices is refused");
-        };
-        assert!(
-            error.contains("part identification is not found"),
-            "{error}"
-        );
-        assert!(error.contains("sector size routine"), "{error}");
-        assert!(facts(&fixed_driver(CHOICE, false)).is_err());
     }
 }

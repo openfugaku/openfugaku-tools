@@ -17257,7 +17257,7 @@
     },
     "FlashReaderPart": {
       "additionalProperties": false,
-      "description": "The driver word holding the active flash part descriptor. The driver's\nidentification stores one of `descriptors` there, chosen by the part it\nfinds.",
+      "description": "The driver word holding the active flash identification. The driver's\ninitialization stores one of `descriptors` there. On the later XP4 bodies\n(X-T30 2.01, X-E4 2.01, X-T4 2.12, GFX100S 2.13) those are NOR part\ndescriptors chosen by the part found; on X-T3 5.11 (`+0x4c`) they are the\naddresses of the two active command tables (`0x014fbc70`, `0x014fbda4`),\nwhich the stock reader dispatches through rather than a part identification.",
       "properties": {
         "address": {
           "description": "CPU address of the word.",
@@ -17266,7 +17266,7 @@
           "type": "integer"
         },
         "descriptors": {
-          "description": "CPU addresses of the part descriptors the identification stores, ascending.",
+          "description": "CPU addresses of the identification stores the driver can select,\nascending: NOR part descriptors on later XP4 bodies, active command\ntables on X-T3 5.11.",
           "items": {
             "format": "uint64",
             "minimum": 0,
