@@ -97,3 +97,35 @@ separate bus stalls from frame duration. No result is valid after FAIL.
 Continuous mode retains only counters. Do not feed its output to the
 burst importer. Independently check the receiving X70 sequence and bytes
 and match both endpoints to the analyzer before reporting delivery rates.
+
+The continuous log importer in x70view accepts
+`python -m tools.hotlink.c5 console.log peer --continuous`. It emits only
+peer counters. It rejects mixed burst and stream logs, invalid time
+ranges and impossible first-error positions.
+
+## Bench verification, 2026-12-24
+
+Built the app with ESP-IDF v5.5.2 in mode 0 and checked the generated
+`config/sdkconfig.h` for each configuration. All use 131,072 exchanges
+for the continuous run. These are build checks. No physical C5 was present.
+
+| DMA | Frame bytes | Burst count | Depth | hotlink.bin SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| Off | 64 | 256 | 2 | `6c18c23c8e4e827fb3140394d574641f4a01a45da714e4bb7d5ab3b9e444256d` |
+| On | 64 | 256 | 2 | `8d8e5fdd217b8d9772e04e0b85287d65b94bae8dace48ffa1d5d2e07270a8342` |
+| On | 512 | 64 | 4 | `87c8773fa45d5983cad5065142f4142ec3d5a4188e9701723ca575d662f23143` |
+
+Use the first two configurations to isolate DMA. For a size comparison
+with 512 bytes, first reduce both burst counts to 64 and hold depth at
+two. Increase depth only after that comparison. Keep mode, clock,
+wiring, host load and peer firmware source identical.
+
+From the repository root, run
+`cargo test --locked -p fujimod-emulator-esp32c5 --test spi --test interrupts`.
+Seven SPI and two interrupt cases passed. The RAM guest models polled
+CPU transfers. `Framing::EachByte` supplies a separate transaction per
+shift. With `Framing::ChipSelect` the fixture must call `end_transfer`
+at release. The latter test exchanges two 64-byte blocks, checks the
+W0–W15 window, refuses a 65th byte and checks the guest cannot rearm
+before release. The model rejects unsupported behavior. This does not
+exercise a booted ESP-IDF driver, DMA or a physical clock.
