@@ -816,6 +816,20 @@ pub struct ProcessedFrameInput {
     /// law.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_color: Option<LiveColorInput>,
+    /// The movie outputs also write MOVDC output format 1 (`+08 = 0x101`, 10-bit
+    /// 4:2:2 lines), which the firmware programs while it records FHD movies.
+    /// Absent, that format is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub movie_packed10: Option<MoviePacked10Input>,
+}
+
+/// The firmware's FHD movie recording programs the packed 10-bit MOVDC output.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct MoviePacked10Input {
+    /// Declared basis.
+    pub basis: String,
 }
 
 /// A live-view color unit's page.

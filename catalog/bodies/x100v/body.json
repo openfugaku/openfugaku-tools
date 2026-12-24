@@ -95,6 +95,9 @@
         "live_color": {
           "basis": "X100V 3.01 programs the live-view color unit 0xfff68000 (inside the stage words 0xfff60000..0xfff69000) in bursts on menu open, film-simulation preview and menu exit; a PROVIA and a Velvia live view differ in 71 words, 70 of them this page's film matrix (+0x300), tone curves (+0x408/+0x448/+0x488), chroma matrix (+0x534) and luma bands (+0x558), read in the emulated camera with --watch-writes. The page's stages are the still tone and YCbCr pages' at other places (fujimod_emulator_xpp::development::live_view_pages).",
           "base": 4294344704
+        },
+        "movie_packed10": {
+          "basis": "X100V 3.01 records FHD movies (DRIVE > MOVIE, default 1920x1080) through MOVDC 0xfff72000 with +08 = 0x101, +18 = 0x0437077f (1920x1080), +d4 = 0x10050000 and +d8 = 0x10000002, the X-T3 5.11 FHD recording format, read in the emulated camera when recording starts."
         }
       },
       "sensor_input": {
@@ -130,6 +133,14 @@
         ],
         "bytes_per_second": 384000,
         "irq_at_end": true
+      },
+      "xp4_video": {
+        "basis": "X100V 3.01 video unit at 0xffe00000 (the page base is the literal at 0x147f460); without it the first movie recording faults on its reset write to +0x50 (CPU3, unmapped 0xffe00050). Interrupt line 138, queue pages at VPU address 0x10079000, the 1 ms answer delay and the X-T3 message protocol are the X-T4 2.12 declaration's, not located in the X100V driver; with them an emulated FHD recording (DRIVE > MOVIE) wrote DSCF0001.MOV, an X100V 1920x1080 29.97p avc1/lpcm QuickTime file of 30 stand-in frames, which needs the doorbell answers and their interrupt. The encoder is H.264, the stock default movie format.",
+        "base": 4292870144,
+        "irq": 138,
+        "ticks": 54000,
+        "queues": 268931072,
+        "encoder": "h264"
       },
       "xp4_still_develop": {
         "basis": "X100V 3.01 still capture (REC, S1 then S2): sensor RAW DMA channel 0 writes one full frame of 6276 x 4212 16-bit samples (format code 4 at +0x5c) at 0x6397dfd0 with a pitch of 0x31e0, where live view writes 6240 x 346 strips on the same channel: the X-T4 2.12 still frame, from the same 26 MP X-Trans 4 sensor. The optical-black margin (24 samples, 36 lines), file site, daylight levels (the X-T4 RAF's 302 617 486), statistics cell counts and optical-black level are the X-T4's and are not measured on the X100V. Sensor exposure: the X100V programs the X-T4's registers (gain code 0x30 / 0x31, shutter line 0x18 / 0x19, readout 0x48 = 7 in live view) and the live law reproduces its exposure (code 0x608, line 626: 2.957 references). Its still read-out differs: the shutter line stays 256 and the frame length 0x02 / 0x03 goes from 4180 to 4458 (0x116a) for the still frame, so that length selects the still read-out (the leaf shutter times it). Fitted, not decoded: the still exposes 1.3 times the last live frame, the factor at which the PROVIA JPEG of the colour-bar scene renders the white bar at 232 and the grey ramp from 8 to 236, as live view shows them (0.15, the X-T4's focal-plane factor, renders the white bar at 81).",
@@ -172,6 +183,12 @@
           ]
         },
         "optical_black_level": 512
+      },
+      "xp4_sensor_frame_timing": {
+        "basis": "X100V 3.01 FHD 29.97P movie (focus selector M, full press from movie standby). The sensor runs from the sensor command block's timing generator as on the X-T4 2.12: in movie standby and while recording the firmware selects sensor readout 5 (register 0x01 = 5, read from the emulated sensor's registers mid-recording) and writes a frame length of 4566 lines at +0x194 (0x000211d6) and a line length of 526 sensor clocks at +0x198 (0x001b020e), repeated at +0x19c/+0x1a0 (writes at 0x5aa20 from 0x106ac48..0x106add0). At the X-T4's 72 MHz sensor clock that is 33.36 ms a frame, 29.98 frames a second. With the stand-in frame period the movie pipeline took one frame every 74 ms, so each second of recording held about 13.5 frames of the 29.97P file. The still read-out keeps the stand-in period through the X-T4's shutter line register (0x18). The 72 MHz clock is the X-T4 mode table's, not measured on the X100V.",
+        "readout": 5,
+        "shutter_register": 24,
+        "clock_hz": 72000000
       },
       "gpio_interrupts": {
         "basis": "X100V 3.01 external interrupt table 0x14b80e0 (3 bytes: line, polarity 1 falling / 2 rising, GPIO bank) and GIC descriptors 0x1400214. Banks and polarities are the firmware's; pins are declared (unmeasured): shutter done 12.8 -> GIC 179, focus step 7.8 -> GIC 174, focus position 10.8 -> GIC 161 (high) and 10.9 -> GIC 177 (low). Iris step (external interrupt 0x14, GIC 172) names no bank; pad 7.9 is its declared stand-in. Shutter button: emulated X100V 3.01 enables GIC 167 and 168 on CPU 0 in REC, the X-T3/X-T4/X-S10 shutter lines; scanner rows 2 (S1) and 3 (S2) are the same kind_4 interrupt-kind rows as theirs, so S1 pad 0.0 and S2 pad 0.1 are routed there active low. Without the routes a held S1 reached no key event.",

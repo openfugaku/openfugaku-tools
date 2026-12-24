@@ -805,7 +805,8 @@ impl Catalog {
             let mut unit = json!({"base": video["base"], "irq": video["irq"],
                 "ticks": video["ticks"], "queues": video["queues"],
                 "go_state_change": true, "stop_state_change": true});
-            // Stand-in pictures: a 3840 x 2160 level 5.1 H.264 stream, or fixed H.265 NAL units.
+            // Stand-in pictures: a level 5.1 H.264 stream at each frame's size (3840 x 2160 when a
+            // frame gives none), or fixed H.265 NAL units.
             match video["encoder"].as_str() {
                 Some("h264") => unit["h264"] = json!({"width": 3840, "height": 2160, "level": 51}),
                 Some("h265") => unit["h265"] = json!(true),
@@ -1048,6 +1049,9 @@ impl Catalog {
                 .as_u64()
                 .ok_or("the live-view color unit needs a base")?;
             out.insert("live_color".into(), json!(base));
+        }
+        if frames.get("movie_packed10").is_some_and(Value::is_object) {
+            out.insert("movdc_packed10".into(), json!(true));
         }
         // The PHY's reset registers are read from a body, so a body that
         // declares none (the X-T4 2.12) runs without the PHY, as before.
@@ -2006,7 +2010,7 @@ mod tests {
     }
 
     /// The X-T4 declares the frame timing of its movie recording readout
-    /// (sensor register 0x01 = 0): the timing generator's lines, in clocks of
+    /// (sensor register 0x01 = 0), the X100V of its movie readout (5): the timing generator's lines, in clocks of
     /// 72 MHz, outside the still read-out (shutter line in 0x18 / 0x19).
     #[test]
     fn xp4_sensor_frame_timing_reaches_the_board() {
@@ -2018,15 +2022,21 @@ mod tests {
                 "ticks_per_second": 54000000, "display_sync": {"lines": 65500,
                 "display": 0xfffa9000_u64, "frame_ticks": 900900}})
         );
+        // The X100V times its FHD movie readout (register 0x01 = 5) the same way.
+        let x100v = ResolvedConfiguration::bundled("x100v-301-handoff").unwrap();
+        let fields = Catalog::new(&x100v).unwrap().body_fields().unwrap();
+        assert_eq!(fields["imaging_frame_timing"]["readout"], 5);
+        assert_eq!(fields["imaging_frame_timing"]["clock_hz"], 72000000);
         let xt3 = ResolvedConfiguration::bundled("xt3-511").unwrap();
         let fields = Catalog::new(&xt3).unwrap().body_fields().unwrap();
         assert!(fields.get("imaging_frame_timing").is_none());
     }
 
-    /// The X-T4 declares its video unit (page 0xffe00000, line 138, queues at
-    /// VPU address 0x10079000, H.264 stand-in pictures); no other XP4 body does.
+    /// The X-T4 and X100V declare their video unit (page 0xffe00000, line 138,
+    /// queues at VPU address 0x10079000, H.264 stand-in pictures); no other XP4
+    /// body does. Only the X100V lets its outputs write the packed 10-bit movie format.
     #[test]
-    fn xt4_declares_its_video_unit_and_no_other_body_does() {
+    fn xt4_and_x100v_declare_their_video_unit_and_no_other_body_does() {
         let xt4 = ResolvedConfiguration::bundled("xt4-212").unwrap();
         let fields = Catalog::new(&xt4).unwrap().body_fields().unwrap();
         assert_eq!(
@@ -2035,9 +2045,22 @@ mod tests {
                 "h264": {"width": 3840, "height": 2160, "level": 51},
                 "go_state_change": true, "stop_state_change": true})
         );
+        let x100v = ResolvedConfiguration::bundled("x100v-301-handoff").unwrap();
+        let x100v = Catalog::new(&x100v).unwrap();
+        let mut x100v_fields = x100v.processor_fields().unwrap();
+        x100v_fields.extend(x100v.body_fields().unwrap());
+        assert_eq!(x100v_fields["mali_v61"], fields["mali_v61"]);
+        assert_eq!(x100v_fields["movdc_packed10"], true);
         for (id, resolved) in xp4_configurations() {
-            if id != "xt4-212" {
-                let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
+            let catalog = Catalog::new(&resolved).unwrap();
+            let packed10 = catalog
+                .processor_fields()
+                .unwrap()
+                .get("movdc_packed10")
+                .cloned();
+            assert_eq!(packed10.is_some(), id == "x100v-301-handoff", "{id}");
+            if !matches!(id, "xt4-212" | "x100v-301-handoff") {
+                let fields = catalog.body_fields().unwrap();
                 assert!(fields.get("mali_v61").is_none(), "{id}");
             }
         }

@@ -501,6 +501,20 @@
       ],
       "type": "object"
     },
+    "MoviePacked10Input": {
+      "additionalProperties": false,
+      "description": "The firmware's FHD movie recording programs the packed 10-bit MOVDC output.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "basis"
+      ],
+      "type": "object"
+    },
     "ResetAdcDial": {
       "additionalProperties": false,
       "description": "One command dial whose two phase lines are ADC channels.",
@@ -3058,6 +3072,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "movie_packed10": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MoviePacked10Input"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The movie outputs also write MOVDC output format 1 (`+08 = 0x101`, 10-bit\n4:2:2 lines), which the firmware programs while it records FHD movies.\nAbsent, that format is refused."
         }
       },
       "required": [

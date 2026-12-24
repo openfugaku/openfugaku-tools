@@ -4687,6 +4687,10 @@ class MicrocontrollerAssembly(TypedDict, total=False):
     word_bits: Required[int]
 
 
+class MoviePacked10Input(TypedDict, total=False):
+    basis: Required[str]
+
+
 class NamedRange(TypedDict, total=False):
     address: Required[int]
     name: Required[str]
@@ -6241,6 +6245,7 @@ class ResetProcessedFrameInput(TypedDict, total=False):
     frame_period_ticks: Required[int]
     live_color: NotRequired[LiveColorInput | None]
     luma: Required[int]
+    movie_packed10: NotRequired[MoviePacked10Input | None]
 
 
 class ResetRegisterChipInput(TypedDict, total=False):
