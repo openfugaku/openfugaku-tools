@@ -3,10 +3,243 @@
   "schema": 1,
   "id": "xt30ii",
   "soc_id": "xp4",
+  "hardware": {
+    "board": {
+      "dram_basis": "The installed DRAM capacity of the X-T30 II is not known; this record states none."
+    },
+    "reset_inputs": {
+      "adc_input": {
+        "basis": "Declared, not measured on an X-T30 II. The 2.04 scan table reads the drive dial on channel 1 (2400 is in its single-frame band), DISP/BACK, Q and MENU/OK on 5 and the focus stick on 9 (4095 is above their bands: released), the shutter speed dial on 6 (0 is A) and the exposure compensation dial on 7 (0 is C). Channel 11 has two bands in the scan table, 0 to 1593 (event 8224) and 1594 to 4095 (event 8225); which control moves it is not identified. 4095 is in the upper band and is the value of the public X-T30 record. The thermal table at 0x167097c names channels 2, 4 and 10; 2048 is a stand-in, also that of the X-T30 record. Channels 0, 3 and 8 are not identified and read 0.",
+        "samples": [
+          0,
+          2400,
+          2048,
+          0,
+          2048,
+          4095,
+          0,
+          0,
+          0,
+          4095,
+          2048,
+          4095
+        ]
+      },
+      "gpio_input": {
+        "basis": "Declared, not measured on an X-T30 II. Pads 0.0, 0.1, 0.11, 0.14, 8.5 and 8.6 are high because the 2.04 scan table reads them active low: low would be a held button, or a lens on 0.11. Pad 10.2 is a shutter position sensor (see shutter). Pad 10.4 is the card detect, active low (read at 0x11db1b8; also the CARD row of the scan table), and is low for the declared card. The other pads are low: for 8.4 that is released, for the rest the resting level is not known.",
+        "levels": [
+          18435,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          96,
+          0,
+          4,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Declared, not measured on an X-T30 II: the empty virtual 8 GiB card of the public X-T30 record.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294721536
+        }
+      ],
+      "processed_frame_input": {
+        "basis": "Stand-in, not measured on an X-T30 II. The frame period and luma are those of the public X-E4 record, where they are declared.",
+        "frame_period_ticks": 1000000,
+        "luma": 81
+      },
+      "sensor_input": {
+        "basis": "Stand-in, not measured on an X-T30 II. The frame timing and the flat scene are those of the public X-E4 record, where they are declared. The part xt3-image-sensor is a stand-in too: the emulator needs one image-sensor part, and this is the one of the public X-E4 and X-S10 records. That the X-T30 II sensor uses the same registers is not verified.",
+        "frame_active_ticks": 10000,
+        "frame_period_ticks": 4000000,
+        "statistics_scene": {
+          "black_level": 1024,
+          "luma": 4096,
+          "name": "diagnostic-flat-linear-statistics",
+          "samples_per_cell": 1024,
+          "signal_shift": 2
+        }
+      },
+      "serial_flash": {
+        "basis": "Stand-in, not measured on an X-T30 II. The 2.04 driver accepts the manufacturers 0x20, 0xc2 and 0x2c (0x11cb5c0); which one an X-T30 II carries is unknown. The low byte selects 0x20; the other identity bytes are unknown and zero.",
+        "contents": "registered-update",
+        "geometry": {
+          "basis": "The 2.04 driver sets a size of 64 KiB for manufacturer 0x20 (0x11cb5c0), taken here as the erase size. The page size and both times are those of the public X-E4 record, where they are declared; not measured on an X-T30 II.",
+          "erase_bytes": 65536,
+          "erase_ticks": 4096,
+          "page_bytes": 256,
+          "page_ticks": 512
+        },
+        "jedec_id": 32
+      },
+      "shutter": {
+        "basis": "The 2.04 GPIO source table at 0x16925c4 puts the shutter sensors 0x22 and 0x23 on pads 0.3 and 10.2 and the motor outputs 0x1d and 0x1e on pads 1.0 and 1.1; the end check 0x23ab670 can require both sensors high. The two positions, the mode latch, the interrupt line and both times are those of the public X-S10 record, where they are inferred or borrowed; not measured on an X-T30 II. Without a shutter, live view shows a message to turn the camera off and on.",
+        "line": 3,
+        "mode": [
+          1,
+          3
+        ],
+        "motor": [
+          0,
+          1
+        ],
+        "poll_ticks": 48000,
+        "positions": [
+          [
+            false,
+            false
+          ],
+          [
+            true,
+            true
+          ]
+        ],
+        "sensors": [
+          [
+            0,
+            3
+          ],
+          [
+            10,
+            2
+          ]
+        ],
+        "step_ticks": 1440000
+      },
+      "spi_inputs": {
+        "1": {
+          "basis": "Declared, not measured on an X-T30 II. The 2.04 SPI device table at 0x156e01c puts device 16 on bus 1 with the active-high select pad 12.5.",
+          "level": "low",
+          "power_checksum_registers": {
+            "alarm": {
+              "basis": "The 2.04 power-off 0x22379c8 writes register 25 = 0, stores a countdown in register 37 and writes register 25 = 1; start-up 0x129cd90 writes register 25 = 0.",
+              "enable": 25,
+              "seconds": 37
+            },
+            "basis": "Four-byte frames with a check byte (written by 0x11f6920). The register numbers are those 2.04 reads or writes on the way to live view. The values of registers 0, 4 and 16 are those of the public X-E4 record, where they are declared; not measured on an X-T30 II. They are needed: with 0 in register 0 or 16 2.04 draws no picture, and with 0 in register 4 it does not react to buttons. The other registers are 0 because their values are not known, so the battery, clock and USB power state shown in a run say nothing about a camera.",
+            "chip_select": {
+              "active_high": true,
+              "pin": 5,
+              "port": 12
+            },
+            "disable_writes": [],
+            "inputs": {
+              "0": 64511,
+              "14": 0,
+              "16": 4,
+              "2": 0,
+              "25": 0,
+              "29": 0,
+              "3": 0,
+              "30": 0,
+              "34": 0,
+              "35": 0,
+              "36": 0,
+              "37": 0,
+              "38": 0,
+              "4": 640,
+              "42": 0,
+              "43": 0,
+              "44": 0,
+              "45": 0
+            },
+            "retained_registers": [
+              14,
+              18,
+              29,
+              30,
+              36,
+              37,
+              42,
+              43,
+              44,
+              45
+            ]
+          }
+        },
+        "2": {
+          "basis": "What this bus reads is not known; 2.04 does not sample it on the way to live view.",
+          "unknown_peer": true
+        },
+        "3": {
+          "basis": "What this bus reads is not known; 2.04 does not sample it on the way to live view.",
+          "unknown_peer": true
+        },
+        "4": {
+          "basis": "Stand-in, not measured on an X-T30 II: 2.04 samples this line and no peer is identified.",
+          "level": "low"
+        },
+        "5": {
+          "basis": "Stand-in, not measured on an X-T30 II: 2.04 samples this line and no peer is modeled.",
+          "level": "low"
+        }
+      },
+      "temperature_input": {
+        "basis": "Declared room temperature, not measured on an X-T30 II.",
+        "millicelsius": 25000
+      }
+    },
+    "card_slots": [
+      {
+        "controller_id": "sd-host-0",
+        "detect_connection_id": "sd-card-detect"
+      }
+    ]
+  },
   "storage_slots": [
     {
       "id": "sd_card",
       "basis": "X-T30 II specifications: one SD card slot (UHS-I)."
     }
+  ],
+  "connections": [
+    {
+      "id": "sd-card-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 4,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18723256,
+            "space": "code"
+          }
+        ]
+      }
+    }
+  ],
+  "parts": [
+    "xt3-image-sensor"
   ]
 }

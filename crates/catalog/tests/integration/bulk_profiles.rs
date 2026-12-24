@@ -26,12 +26,12 @@ fn located_bulk_profiles_validate_with_or_without_a_firmware_record() {
     assert!(xe4.execution.is_none());
     assert!(catalog.execution("xe4-201").is_none());
 
-    // The X-T30 II body record declares only its storage slots; its firmware
-    // record resolves on it without an execution profile.
+    // The X-T30 II body record describes its board and its storage slot; its
+    // firmware record resolves on it without an execution profile.
     assert!(
         catalog
             .body("xt30ii")
-            .is_some_and(|body| body.hardware.is_none() && !body.storage_slots.is_empty())
+            .is_some_and(|body| body.hardware.is_some() && !body.storage_slots.is_empty())
     );
     let xt30ii = catalog
         .resolve_firmware("xt30ii-204")
