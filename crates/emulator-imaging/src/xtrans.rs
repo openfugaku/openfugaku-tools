@@ -676,6 +676,35 @@ impl<'a> Raw<'a> {
                 .sum()
         })
     }
+    /// For each color (red, green, blue) of the pixel at sample `x` of line `y`, the uniform
+    /// mean of that colour's samples within `radius`: every site of the colour in the
+    /// `(2 radius + 1)` square window, its sample mapped through `value(color, sample)` (not
+    /// rounded). This is the smoothed same-colour average `Cbar` of the X70-law colour ratio
+    /// (`chroma = Y * Cbar / Ybar`), where [`Raw::sites_bilinear`] is the sharp interpolation.
+    pub fn sites_window(
+        &self,
+        x: usize,
+        y: usize,
+        radius: i64,
+        value: impl Fn(usize, u16) -> f64,
+    ) -> [f64; 3] {
+        let (tile_y, tile_x) = (
+            y as i64 + self.phase.0 as i64,
+            x as i64 + self.phase.1 as i64,
+        );
+        let (mut sums, mut counts) = ([0f64; 3], [0usize; 3]);
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                let color = usize::from(
+                    XTRANS[(tile_y + dy).rem_euclid(6) as usize]
+                        [(tile_x + dx).rem_euclid(6) as usize],
+                );
+                sums[color] += value(color, self.sample(y as i64 + dy, x as i64 + dx));
+                counts[color] += 1;
+            }
+        }
+        std::array::from_fn(|c| sums[c] / counts[c] as f64)
+    }
     /// sRGB of the pixel at sample `x` of line `y`, from the nearest site of each color.
     pub fn rgb(&self, x: usize, y: usize) -> [u8; 3] {
         let site = self.nearest_offsets(x, y);

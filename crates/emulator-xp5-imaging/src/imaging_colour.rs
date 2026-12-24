@@ -156,6 +156,36 @@
 //!   weighted average of the linearised levels of its same-colour sites within two sites,
 //!   weighted by inverse squared distance and normalised to sum one. Opt-in, so every other
 //!   profile and the declared law keep nearest.
+//! * **9 x 9 luma low-pass (`0xffd07100` bit 8, `0xffd07214..0xffd07232`; Session 45j).** The
+//!   group-4 header bit 8 enables the 15-tap octant-symmetric Q10 luma kernel, stored as two
+//!   signed 11-bit taps a word (low half first) for the offsets `(i, j)` with `i <= j` in the
+//!   order `(0,0) (0,1) (1,1) (0,2) (1,2) (2,2) .. (4,4)` and applied to the developed 8-bit
+//!   luma after the colour path: `Y' = (sum k * Y + 420) >> 10` (the X70 law's offset,
+//!   `emulator/film_demosaic.py::luma_filter`); the plane edges replicate. The film-12 (ACROS)
+//!   develop pass is the only one that enables it (`0xffd07100` = 0x30115115, kernel
+//!   664,148,33,-103,-23,16,55,12,-9,5,-19,-4,3,-2,1, sum 1024 = the X100VI profile 5); the
+//!   colour films' header (0x30111415, film-9/11 0x30115415) has bit 8 clear and the kernel
+//!   word holds the identity `0x3ff`. Opt-in ([`ColourPath::with_luma_filter`]); the stage is
+//!   inert when bit 8 is clear or the kernel is the identity (or all zero).
+//! * **Colour-ratio chroma refinement (Session 45j/45k).** The X70-law demosaic's colour part
+//!   (`emulator/film_demosaic.py::demosaic_clean`, `chroma = Y * Cbar / Ybar`) on the bilinear
+//!   channels: `Cbar` is the uniform same-colour average of the radius-4 (9 x 9) window
+//!   ([`xtrans::Raw::sites_window`]), `Ybar` its luma `(Cbar_r + 2 Cbar_g + Cbar_b) / 4`, and
+//!   `Y` the pixel's own bilinear luma, so the colour ratio is smoothed while the luminance
+//!   stays the bilinear one. Opt-in on the bilinear path ([`ColourPath::with_chroma_ratio`]).
+//!   Offline (Session 45j/45k) it lowers Cr mean abs error on every colour film (film-1
+//!   3.32 -> 2.41, film-4 1.48 -> 1.07, film-9 3.46 -> 2.55, film-11 1.27 -> 0.99) without the
+//!   X70 luminance filter's Y loss. **Emulator (Session 45k, the five planes on top of the
+//!   9 x 9 luma filter, Y / Cb / Cr mean abs and ident %)**: film-1 2.26 / 2.26 / 2.63 / 20.52
+//!   -> 2.26 / 2.22 / 2.28 / 21.42, film-4 2.09 / 2.49 / 1.09 / 34.38 -> 2.09 / 2.49 / 0.91 /
+//!   35.23, film-9 3.15 / 3.87 / 3.06 / 11.04 -> 3.17 / 3.89 / 2.57 / 11.39, film-11
+//!   2.68 / 1.39 / 0.97 / 26.12 -> 2.68 / 1.34 / 0.88 / 27.57, film-12 2.43 / 0 / 0 / 58.39 ->
+//!   2.42 / 0 / 0 / 58.60. Film-9's Cb mean abs rises by 0.02 (its chroma error is the
+//!   unmodelled extra-colour stage's bias: the model's Cb std 7.61 -> 7.43 against the
+//!   camera's 6.12, so the refinement moves the right way) and its Y by 0.02; a YCbCr hybrid
+//!   (bilinear Y byte, refined chroma) keeps film-9's Y but still has film-9 Cb 3.89 and
+//!   film-4 Y 2.10. **The stage is implemented and tested but NOT wired into the gated
+//!   profile**: add `.with_chroma_ratio()` in `imaging_still.rs` to enable it.
 //! * **Processing group 13 wrapper `0xffd0b500..0xffd0b5f4` (Session 45c/45d).** The 62-word
 //!   "processing group 13" register block is built by the X-T50 packer `0x1462fa0`
 //!   (`processing_parameters_build` `0x31dd2e4`) and is enabled in the **film-1/4 develop
@@ -473,6 +503,32 @@ const GROUP13_STEPS_B: u64 = 0x95a0;
 const GROUP13_CURVE_B: u64 = 0x95a8;
 const GROUP13_ENABLE_B: u64 = 0x95f4;
 
+/// XP5 9 x 9 luma low-pass (`0xffd07100` bit 8 enable, `0xffd07214..0xffd07232` kernel),
+/// offsets from `0xffd02000`.
+const LUMA_FILTER_ENABLE: u64 = 0x5100;
+const LUMA_FILTER_KERNEL: u64 = 0x5214;
+/// The rounding of the luma-filter law `(sum k * Y + LUMA_ROUND) >> 10` (the X70 law's 420;
+/// with it the identity kernel `(0x3ff, 0, ..)` leaves every 8-bit luma unchanged).
+const LUMA_ROUND: i64 = 420;
+/// The octant offsets of the 15 luma-kernel taps, in register order (`i <= j`).
+const LUMA_OCTANT: [(i32, i32); 15] = [
+    (0, 0),
+    (0, 1),
+    (1, 1),
+    (0, 2),
+    (1, 2),
+    (2, 2),
+    (0, 3),
+    (1, 3),
+    (2, 3),
+    (3, 3),
+    (0, 4),
+    (1, 4),
+    (2, 4),
+    (3, 4),
+    (4, 4),
+];
+
 /// XP5 first-set 3D table selector (`0xffd08000..0xffd0803c`), offsets from `0xffd02000`.
 const FIRST_TABLE_ENABLE: u64 = 0x6000;
 const FIRST_TABLE_TO_RGB: u64 = 0x6004;
@@ -721,6 +777,104 @@ impl Group13 {
     }
 }
 
+/// XP5 9 x 9 octant-symmetric luma low-pass (`0xffd07100` bit 8, kernel
+/// `0xffd07214..0xffd07232`): the 15-tap Q10 kernel of the film-12 (ACROS) develop pass
+/// (X100VI profile 5), applied to the developed 8-bit luma after the colour path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LumaFilter {
+    /// The 15 signed 11-bit octant taps, for the offsets `(i, j)` with `i <= j` in the order
+    /// `(0,0) (0,1) (1,1) (0,2) (1,2) (2,2) .. (4,4)`.
+    pub taps: [i32; 15],
+    /// The full 9 x 9 kernel built from `taps`: row `dy + 4`, column `dx + 4`.
+    kernel: [i32; 81],
+}
+
+impl LumaFilter {
+    /// Read the kernel from `word` (offsets from `0xffd02000`). `None` when the enable
+    /// (`0xffd07100` bit 8) is clear or the kernel is all zero or the identity
+    /// `(0x3ff, 0, ..)`: the stage is inert.
+    fn from_words(word: impl Fn(u64) -> u32) -> Option<Self> {
+        if word(LUMA_FILTER_ENABLE) & 1 << 8 == 0 {
+            return None;
+        }
+        let taps: [i32; 15] = std::array::from_fn(|i| {
+            let i = i as u64;
+            let half = word(LUMA_FILTER_KERNEL + i / 2 * 4) >> (i % 2 * 16);
+            (((half & 0x7ff) as i32) << 21) >> 21
+        });
+        let identity = taps[0] == 0x3ff && taps[1..].iter().all(|tap| *tap == 0);
+        if identity || taps.iter().all(|tap| *tap == 0) {
+            return None;
+        }
+        let mut kernel = [0i32; 81];
+        for dy in -4i32..=4 {
+            for dx in -4i32..=4 {
+                let key = (dy.abs().min(dx.abs()), dy.abs().max(dx.abs()));
+                let index = LUMA_OCTANT
+                    .iter()
+                    .position(|octant| *octant == key)
+                    .expect("every 9 x 9 offset is in the octant");
+                kernel[((dy + 4) * 9 + dx + 4) as usize] = taps[index];
+            }
+        }
+        Some(Self { taps, kernel })
+    }
+
+    /// The sum of the 9 x 9 kernel (1024 for the ACROS profile 5).
+    pub fn sum(&self) -> i32 {
+        self.kernel.iter().sum()
+    }
+
+    /// The filtered 8-bit luma of pixel `(x, y)` of the 8-bit plane `plane` (`width` pixels by
+    /// `height` lines, edges replicated): `(sum k * Y + 420) >> 10`.
+    pub fn at(&self, plane: &[u8], width: usize, height: usize, x: usize, y: usize) -> u8 {
+        let row = |dy: i64| (y as i64 + dy).clamp(0, height as i64 - 1) as usize * width;
+        let mut acc = 0i64;
+        for dy in 0..9i64 {
+            let at = row(dy - 4);
+            for dx in 0..9i64 {
+                let k = self.kernel[(dy * 9 + dx) as usize];
+                if k == 0 {
+                    continue;
+                }
+                let sx = (x as i64 + dx - 4).clamp(0, width as i64 - 1) as usize;
+                acc += i64::from(k) * i64::from(plane[at + sx]);
+            }
+        }
+        ((acc + LUMA_ROUND) >> 10).clamp(0, 255) as u8
+    }
+
+    /// The filtered copy of the 8-bit luma plane `plane` (`width` x `height`, edges
+    /// replicated).
+    pub fn plane(&self, plane: &[u8], width: usize, height: usize) -> Vec<u8> {
+        let mut out = vec![0u8; width * height];
+        for y in 0..height {
+            for x in 0..width {
+                out[y * width + x] = self.at(plane, width, height, x, y);
+            }
+        }
+        out
+    }
+}
+
+/// Radius of the uniform same-colour window of the colour-ratio chroma refinement: the X70
+/// law's 9 x 9 window (`demosaic_clean(radius=4)` in `emulator/film_demosaic.py`).
+const CHROMA_RATIO_RADIUS: i64 = 4;
+
+/// The colour-ratio chroma refinement of the X70-law demosaic on the bilinear channels: each
+/// channel becomes `Y * Cbar[c] / Ybar` with `Cbar` the uniform same-colour window mean and
+/// `Ybar = (Cbar[0] + 2 Cbar[1] + Cbar[2]) / 4`, so the pixel keeps the bilinear luma
+/// `Y = (Rbar + 2 Gbar + Bbar) / 4` while its colour ratio is the smoothed one. Rounded and
+/// clamped to 0..[`FULL`]; a black window (`Ybar` 0) keeps the bilinear channels.
+fn chroma_ratio(bilinear: [f64; 3], window: [f64; 3]) -> [f64; 3] {
+    let luma = |rgb: [f64; 3]| (rgb[0] + 2.0 * rgb[1] + rgb[2]) / 4.0;
+    let (y, ybar) = (luma(bilinear), luma(window));
+    if ybar <= 0.0 {
+        return bilinear;
+    }
+    std::array::from_fn(|c| (y * window[c] / ybar).clamp(0.0, f64::from(FULL)))
+}
+
 /// The colour path words of one RIFP run (see the module notes).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ColourPath {
@@ -749,6 +903,13 @@ pub struct ColourPath {
     /// Opt-in radius-2 bilinear same-colour demosaic of the RAW samples (X-T50 card-RAW
     /// profile); `false` keeps the shared nearest-site law.
     pub bilinear: bool,
+    /// Opt-in XP5 9 x 9 luma low-pass (`0xffd07100` bit 8); `None` when the stage was not
+    /// requested, its enable is clear or the kernel is the identity. Applied by the caller to
+    /// the developed luma plane ([`LumaFilter::plane`]).
+    pub luma_filter: Option<LumaFilter>,
+    /// Opt-in colour-ratio chroma refinement of the bilinear channels ([`chroma_ratio`]); only
+    /// meaningful with [`ColourPath::bilinear`].
+    pub chroma_ratio: bool,
 }
 
 /// A 13-bit signed field.
@@ -859,6 +1020,8 @@ impl ColourPath {
             group13: None,
             gain_row: None,
             bilinear: false,
+            luma_filter: None,
+            chroma_ratio: false,
         }
     }
     /// Enable the XP5 processing group 13 wrapper from `word` offsets (from `0xffd02000`); a
@@ -871,6 +1034,19 @@ impl ColourPath {
     /// ([`xtrans::Raw::sites_bilinear`]) instead of the shared nearest-site law.
     pub fn with_bilinear(mut self) -> Self {
         self.bilinear = true;
+        self
+    }
+    /// Refine the bilinear channels with the X70-law colour ratio ([`chroma_ratio`]): the
+    /// pixel keeps its bilinear luma and takes the smoothed radius-4 colour ratio.
+    pub fn with_chroma_ratio(mut self) -> Self {
+        self.chroma_ratio = true;
+        self
+    }
+    /// Enable the XP5 9 x 9 luma low-pass from `word` offsets (from `0xffd02000`); a block
+    /// whose enable (`0xffd07100` bit 8) is clear or whose kernel is the identity leaves the
+    /// stage off.
+    pub fn with_luma_filter(mut self, word: impl Fn(u64) -> u32) -> Self {
+        self.luma_filter = LumaFilter::from_words(word);
         self
     }
     /// Enable the XP5 40-u16 gain row from `word` offsets (from `0xffd02000`); an absent or
@@ -897,6 +1073,8 @@ impl ColourPath {
             && self.gain_row.is_none()
             && self.group13.is_none()
             && !self.bilinear
+            && self.luma_filter.is_none()
+            && !self.chroma_ratio
     }
     /// Y, Cb and Cr (not clamped) of linear 14-bit red, green and blue (see the module notes).
     pub fn ycbcr(&self, linear: [u16; 3]) -> [i32; 3] {
@@ -966,11 +1144,17 @@ impl ColourPath {
         if self.bilinear {
             parts.push("bilinear demosaic".into());
         }
+        if self.chroma_ratio {
+            parts.push("colour-ratio chroma (radius 4)".into());
+        }
         if let Some(group) = &self.group13 {
             parts.push(format!(
                 "group 13 wrapper (enable A {}, enable B {}, pair {:?})",
                 group.enable_a, group.enable_b, group.pair
             ));
+        }
+        if let Some(filter) = &self.luma_filter {
+            parts.push(format!("9x9 luma filter (kernel sum {})", filter.sum()));
         }
         match &self.ycbcr {
             Some(ycbcr) if *ycbcr != BT601 => parts.push(format!("YCbCr matrix {ycbcr:?}")),
@@ -1029,16 +1213,26 @@ pub fn develop_422_line(
         let [a, b] = [0, 1].map(|i| {
             let x = (2 * pair + i).min(width - 1);
             let sample = column(x);
-            let linear: [u16; 3] = if path.bilinear {
-                raw.sites_bilinear(sample, y, |c, sample| {
-                    f64::from(levels[c][usize::from(sample)])
-                })
-                .map(|level| level.round().clamp(0., f64::from(FULL)) as u16)
-            } else {
-                let sites = raw.sites(sample, y);
-                std::array::from_fn(|c| levels[c][usize::from(sites[c])])
+            let round = |rgb: [f64; 3]| -> [u16; 3] {
+                rgb.map(|level| level.round().clamp(0., f64::from(FULL)) as u16)
             };
-            path.ycbcr(linear)
+            if path.bilinear && path.chroma_ratio {
+                let value = |c: usize, sample: u16| f64::from(levels[c][usize::from(sample)]);
+                let bilinear = raw.sites_bilinear(sample, y, &value);
+                let window = raw.sites_window(sample, y, CHROMA_RATIO_RADIUS, &value);
+                path.ycbcr(round(chroma_ratio(bilinear, window)))
+            } else {
+                let linear: [u16; 3] = if path.bilinear {
+                    raw.sites_bilinear(sample, y, |c, sample| {
+                        f64::from(levels[c][usize::from(sample)])
+                    })
+                    .map(|level| level.round().clamp(0., f64::from(FULL)) as u16)
+                } else {
+                    let sites = raw.sites(sample, y);
+                    std::array::from_fn(|c| levels[c][usize::from(sites[c])])
+                };
+                path.ycbcr(linear)
+            }
         });
         // The 4:2:2 pack: the pair shares Cb/Cr. Without the group 13 wrapper the packed
         // chroma is the average of the two pixels' chroma; with it the law runs on the
@@ -1751,6 +1945,250 @@ mod tests {
             .enumerate()
             .map(|(i, value)| (GROUP13_ENABLE_A + 4 * i as u64, *value))
             .collect()
+    }
+
+    #[test]
+    fn chroma_ratio_refines_a_colour_ratio_against_the_bilinear_luma() {
+        // The law itself: the luma is kept, the colour ratio is the window's.
+        let bilinear = [300.0, 200.0, 100.0];
+        let window = [320.0, 210.0, 120.0];
+        let luma = |rgb: [f64; 3]| (rgb[0] + 2.0 * rgb[1] + rgb[2]) / 4.0;
+        let out = chroma_ratio(bilinear, window);
+        assert!((luma(out) - luma(bilinear)).abs() < 1e-9, "luma kept");
+        for c in 0..3 {
+            assert!(
+                (out[c] - luma(bilinear) * window[c] / luma(window)).abs() < 1e-9,
+                "channel {c}"
+            );
+        }
+        assert!(out[0] > out[2], "the window's warm ratio is kept");
+        // A neutral window is neutral at the bilinear luma.
+        let neutral = chroma_ratio([300.0, 200.0, 100.0], [150.0, 150.0, 150.0]);
+        assert_eq!(neutral, [200.0, 200.0, 200.0]);
+        // A black window keeps the bilinear channels (no division by zero).
+        assert_eq!(chroma_ratio(bilinear, [0.0; 3]), bilinear);
+        // Clamped to the 14-bit range: a red window at the bilinear luma of 16383 would be
+        // 16383 * 16383 / 12287.25 = 21843 in red, and 0 in blue.
+        let bright = chroma_ratio([16383.0, 16383.0, 16383.0], [16383.0, 16383.0, 0.0]);
+        assert_eq!(bright, [16383.0, 16383.0, 0.0]);
+
+        // Opt-in: the plain and the bilinear path are untouched.
+        let plain = path(&stock());
+        assert!(!plain.chroma_ratio);
+        assert!(plain.is_declared());
+        let bilinear = plain.clone().with_bilinear();
+        let refined = bilinear.clone().with_chroma_ratio();
+        assert!(refined.chroma_ratio && refined.bilinear);
+        assert!(!bilinear.describe().contains("colour-ratio"));
+        assert!(
+            refined
+                .describe()
+                .contains("colour-ratio chroma (radius 4)")
+        );
+        assert!(!refined.is_declared());
+    }
+
+    #[test]
+    fn chroma_ratio_develop_smooths_the_colour_of_a_red_boarder_and_keeps_its_luma() {
+        // A 24 x 12 RAW: green everywhere except a red block in the middle of the frame.
+        let (width, lines, pitch) = (24usize, 12usize, 64usize);
+        let picture: Vec<u8> = (0..width)
+            .flat_map(|x| {
+                let colour = if (8..16).contains(&x) {
+                    [220u8, 40, 30]
+                } else {
+                    [90u8, 120, 60]
+                };
+                colour
+            })
+            .collect();
+        let mut bytes = vec![0u8; pitch * lines];
+        for y in 0..lines {
+            xtrans::mosaic_line(&picture, y, &mut bytes[y * pitch..y * pitch + 2 * width]);
+        }
+        let raw = xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0)).unwrap();
+        let levels = linear_levels(&xtrans::Response::NEUTRAL);
+        let plain = path(&stock());
+        let bilinear = plain.clone().with_bilinear();
+        let refined = bilinear.clone().with_chroma_ratio();
+        let base = develop_422_line(&raw, &bilinear, &levels, 5, 16, |x| x);
+        let ratio = develop_422_line(&raw, &refined, &levels, 5, 16, |x| x);
+        // The step's chroma is smoothed: the pairs inside the block and just outside it move.
+        assert_ne!(
+            base, ratio,
+            "the colour ratio is smoothed across the block edge"
+        );
+
+        // The expected line: the colour path of the ratio-refined linear channels.
+        let byte = |v: i32| v.clamp(0, 255) as u8;
+        let value = |c: usize, sample: u16| f64::from(levels[c][usize::from(sample)]);
+        let expected: Vec<u8> = (0..8)
+            .flat_map(|pair| {
+                let [a, b] = [0, 1].map(|i| {
+                    let x = 2 * pair + i;
+                    let bilinear = raw.sites_bilinear(x, 5, value);
+                    let window = raw.sites_window(x, 5, CHROMA_RATIO_RADIUS, value);
+                    let rgb: [u16; 3] = chroma_ratio(bilinear, window).map(|v| v.round() as u16);
+                    plain.ycbcr(rgb)
+                });
+                [
+                    byte(a[0]),
+                    byte(b[0]),
+                    byte((a[1] + b[1] + 1) >> 1),
+                    byte((a[2] + b[2] + 1) >> 1),
+                ]
+            })
+            .collect();
+        assert_eq!(ratio, expected);
+        // The default path (nearest) ignores the option.
+        let nearest = develop_422_line(
+            &raw,
+            &plain.clone().with_chroma_ratio(),
+            &levels,
+            5,
+            16,
+            |x| x,
+        );
+        assert_eq!(
+            nearest,
+            develop_422_line(&raw, &plain, &levels, 5, 16, |x| x)
+        );
+    }
+
+    /// The group-4 luma-filter words of the film-12 (ACROS) develop pass: the header
+    /// `0xffd07100` (bit 8 set) and the 8 kernel words `0xffd07214..0xffd07230`, offsets from
+    /// `0xffd02000` (`/home/phi/logs/s45j-09-grp4.log`, Session 45j).
+    const ACROS_LUMA_KERNEL: [u32; 8] = [
+        0x0094_0298,
+        0x0799_0021,
+        0x0010_07e9,
+        0x000c_0037,
+        0x0005_07f7,
+        0x07fc_07ed,
+        0x07fe_0003,
+        0x0000_0001,
+    ];
+
+    fn acros_luma_words() -> BTreeMap<u64, u32> {
+        let mut words = BTreeMap::from([(LUMA_FILTER_ENABLE, 0x3011_5115)]);
+        for (i, value) in ACROS_LUMA_KERNEL.iter().enumerate() {
+            words.insert(LUMA_FILTER_KERNEL + 4 * i as u64, *value);
+        }
+        words
+    }
+
+    #[test]
+    fn luma_filter_decodes_the_acros_kernel() {
+        let words = acros_luma_words();
+        let get = |o: u64| words.get(&o).copied().unwrap_or(0);
+        let filter = LumaFilter::from_words(get).expect("enable bit 8 is set");
+        assert_eq!(
+            filter.taps,
+            [
+                664, 148, 33, -103, -23, 16, 55, 12, -9, 5, -19, -4, 3, -2, 1
+            ]
+        );
+        assert_eq!(filter.sum(), 1024);
+        // The 9 x 9 kernel is the octant symmetry of the 15 taps.
+        for dy in -4..=4i32 {
+            for dx in -4..=4i32 {
+                let key = (dy.abs().min(dx.abs()), dy.abs().max(dx.abs()));
+                let index = LUMA_OCTANT.iter().position(|o| *o == key).unwrap();
+                assert_eq!(
+                    filter.kernel[((dy + 4) * 9 + dx + 4) as usize],
+                    filter.taps[index],
+                    "offset ({dy}, {dx})"
+                );
+            }
+        }
+        // Opt-in: an unrequested path and the declared law are untouched.
+        let plain = path(&stock());
+        assert!(plain.luma_filter.is_none());
+        assert!(plain.is_declared());
+        assert!(!plain.describe().contains("luma filter"));
+        let wired = path(&stock()).with_luma_filter(get);
+        assert!(wired.luma_filter.is_some());
+        assert!(!wired.is_declared());
+        assert!(
+            wired
+                .describe()
+                .contains("9x9 luma filter (kernel sum 1024)")
+        );
+    }
+
+    #[test]
+    fn luma_filter_is_off_when_the_enable_is_clear_or_the_kernel_is_the_identity() {
+        // The colour films' group-4 header (0x30111415 film-1/4, 0x30115415 film-9/11) has
+        // bit 8 clear: no stage, even though the kernel word holds the identity 0x3ff.
+        for header in [0x3011_1415u32, 0x3011_5415] {
+            let mut words = acros_luma_words();
+            words.insert(LUMA_FILTER_ENABLE, header);
+            let get = |o: u64| words.get(&o).copied().unwrap_or(0);
+            assert!(LumaFilter::from_words(get).is_none(), "{header:#x}");
+        }
+        // The identity kernel (0x3ff, 0, ..) with the enable set is inert too.
+        let mut words = acros_luma_words();
+        for i in 0..8u64 {
+            words.insert(LUMA_FILTER_KERNEL + 4 * i, 0);
+        }
+        words.insert(LUMA_FILTER_KERNEL, 0x3ff);
+        let get = |o: u64| words.get(&o).copied().unwrap_or(0);
+        assert!(LumaFilter::from_words(get).is_none());
+        // An all-zero block (no run programs it) and a zero kernel are inert.
+        assert!(LumaFilter::from_words(|_| 0).is_none());
+        let mut zero = BTreeMap::new();
+        zero.insert(LUMA_FILTER_ENABLE, 0x3011_5115);
+        let get = |o: u64| zero.get(&o).copied().unwrap_or(0);
+        assert!(LumaFilter::from_words(get).is_none());
+        let off = path(&stock()).with_luma_filter(|_| 0);
+        assert!(off.luma_filter.is_none());
+        assert!(off.is_declared());
+    }
+
+    #[test]
+    fn luma_filter_matches_the_worked_convolution() {
+        let words = acros_luma_words();
+        let get = |o: u64| words.get(&o).copied().unwrap_or(0);
+        let filter = LumaFilter::from_words(get).unwrap();
+        // A 9 x 9 plane at 100 with the centre pixel at 200: every pixel is
+        // (100 * 1024 + 100 * tap + 420) >> 10 for the tap of its offset from the centre.
+        let (width, height) = (9usize, 9usize);
+        let mut plane = vec![100u8; width * height];
+        plane[4 * width + 4] = 200;
+        let expect = |tap: i32| ((100 * 1024 + 100 * tap + 420) >> 10) as u8;
+        for (x, y, tap) in [
+            (4usize, 4usize, 664i32),
+            (5, 4, 148),
+            (4, 5, 148),
+            (6, 6, 16),
+            (7, 4, 55),
+            (0, 4, -19),
+            (0, 0, 1),
+        ] {
+            assert_eq!(
+                filter.at(&plane, width, height, x, y),
+                expect(tap),
+                "({x}, {y})"
+            );
+        }
+        assert_eq!(filter.at(&plane, width, height, 4, 4), 165);
+        assert_eq!(filter.at(&plane, width, height, 0, 4), 98);
+        // plane() applies the same law at every pixel.
+        let filtered = filter.plane(&plane, width, height);
+        for y in 0..height {
+            for x in 0..width {
+                assert_eq!(
+                    filtered[y * width + x],
+                    filter.at(&plane, width, height, x, y)
+                );
+            }
+        }
+        // Edges replicate: a flat plane is unchanged at the border as in the interior (the
+        // kernel sums to 1024), and black and white stay in range.
+        let flat = vec![100u8; 25];
+        assert!(filter.plane(&flat, 5, 5).iter().all(|v| *v == 100));
+        assert_eq!(filter.at(&vec![0u8; 25], 5, 5, 0, 0), 0);
+        assert_eq!(filter.at(&vec![255u8; 25], 5, 5, 4, 4), 255);
     }
 
     #[test]
