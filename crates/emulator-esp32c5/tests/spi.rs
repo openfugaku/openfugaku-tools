@@ -6,10 +6,10 @@ use fujimod_emulator_devices::{
     parts::pins::Pin,
     test_host::ram::Ram,
 };
-use fujimod_emulator_esp32c5::Accessory;
+use fujimod_emulator_esp32c5::{Accessory, Framing};
 use fujimod_emulator_exr2_boot_serial::{BootSerialBlocks, Wiring};
 use fujimod_emulator_exr2_plan::serial::{Options, PinLevel, Spi0Connection};
-use fujimod_emulator_parts_io::spi::Endpoint;
+use fujimod_emulator_parts_io::spi::{Endpoint, Shift};
 
 fn image(words: &[u32]) -> Vec<u8> {
     words.iter().copied().flat_map(u32::to_le_bytes).collect()
@@ -65,7 +65,7 @@ fn wired(rate: u32) -> (DeviceGraph, Gpio) {
         gpio::Wiring { irqs: vec![] },
     )
     .unwrap();
-    let peer = Accessory::new(&program(), 0, rate.try_into().unwrap()).unwrap();
+    let peer = Accessory::new(&program(), 0, rate.try_into().unwrap(), Framing::EachByte).unwrap();
     let blocks = BootSerialBlocks::with_spi0(
         Options {
             transfer_ticks: 4,
@@ -143,7 +143,7 @@ fn checksum_returns_on_the_next_byte_on_two_cold_boots() {
 
 #[test]
 fn guest_must_arm_before_the_first_edge() {
-    let mut peer = Accessory::new(&program(), 0, 1.try_into().unwrap()).unwrap();
+    let mut peer = Accessory::new(&program(), 0, 1.try_into().unwrap(), Framing::EachByte).unwrap();
     let mut host = Ram::new(4096);
     assert!(
         peer.advance(&mut host.cx(), 0)
@@ -166,8 +166,13 @@ fn guest_must_arm_before_the_first_edge() {
 #[test]
 fn unsupported_register_stops_the_guest() {
     // lui t0, 0x60081; lw t4, 4(t0)
-    let mut peer =
-        Accessory::new(&image(&[0x600812b7, 0x0042ae83]), 0, 1.try_into().unwrap()).unwrap();
+    let mut peer = Accessory::new(
+        &image(&[0x600812b7, 0x0042ae83]),
+        0,
+        1.try_into().unwrap(),
+        Framing::EachByte,
+    )
+    .unwrap();
     let mut host = Ram::new(4096);
     let fault = peer.advance(&mut host.cx(), 8).unwrap_err();
     assert!(fault.contains("SPI2 read +0x4"), "{fault}");
@@ -358,4 +363,51 @@ fn guest_does_not_retire_past_a_bus_edge() {
         guest.run_instructions(1).unwrap();
         assert_eq!(guest.cpu().retired(), edge);
     }
+}
+
+#[test]
+fn selected_frame_uses_all_sixteen_words_and_rearms_only_after_release() {
+    let mut peer =
+        Accessory::new(&program(), 0, 1.try_into().unwrap(), Framing::ChipSelect).unwrap();
+    let mut host = Ram::new(4096);
+    let shift = |word| Shift {
+        word,
+        bits: 8,
+        receive: true,
+    };
+    assert!(peer.end_transfer().is_err());
+    for i in 0..64 {
+        let at = 32 + 32 * i;
+        peer.advance(&mut host.cx(), at).unwrap();
+        assert_eq!(
+            peer.transfer(&mut host.cx(), shift(i as u16 + 1), at + 4)
+                .unwrap(),
+            0
+        );
+    }
+    // Even with time to poll, no next transaction can start under the same CS.
+    assert!(
+        peer.transfer(&mut host.cx(), shift(0), 2112)
+            .unwrap_err()
+            .contains("64-byte")
+    );
+    peer.end_transfer().unwrap();
+    assert!(peer.advance(&mut host.cx(), 2112).is_err());
+    // The guest replaces W0 with its running sum. W1 through W15
+    // hold exactly the preceding receive bytes, in little-endian order.
+    for i in 0..64 {
+        let at = 2144 + 32 * i;
+        peer.advance(&mut host.cx(), at).unwrap();
+        let reply = peer.transfer(&mut host.cx(), shift(0), at + 4).unwrap();
+        assert_eq!(
+            reply,
+            match i {
+                0 => 1,
+                1..=3 => 0,
+                _ => i as u16 + 1,
+            }
+        );
+    }
+    peer.end_transfer().unwrap();
+    assert!(peer.end_transfer().is_err());
 }

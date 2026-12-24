@@ -23,12 +23,22 @@ use std::num::NonZeroU32;
 pub use machine::{SRAM, SRAM_BYTES};
 pub use soc::Identity;
 
+/// Chip-select behavior supplied by the bus fixture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Framing {
+    /// A separate select pulse for every byte.
+    EachByte,
+    /// The controller must call Endpoint::end_transfer on deselection.
+    ChipSelect,
+}
+
 /// Runs only up to a requested bus edge. The explicit rate is an instruction
 /// budget per host tick, not a claim about hardware cycle timing.
 pub struct Accessory {
     machine: Machine,
     tick: u64,
     rate: NonZeroU32,
+    framing: Framing,
 }
 
 impl Accessory {
@@ -37,11 +47,13 @@ impl Accessory {
         image: &[u8],
         start: u64,
         instructions_per_tick: NonZeroU32,
+        framing: Framing,
     ) -> Result<Self, String> {
         Ok(Self {
             machine: Machine::bare(image)?,
             tick: start,
             rate: instructions_per_tick,
+            framing,
         })
     }
 
@@ -79,14 +91,17 @@ impl Endpoint for Accessory {
     fn transfer(&mut self, _cx: &mut Cx<'_>, shift: Shift, at: u64) -> Result<u16, String> {
         self.validate(shift)?;
         self.run_to(at)?;
-        let spi = self.spi();
-        if !spi.armed {
-            return Err("C5 SPI2 transaction was not armed".into());
+        let reply = self.spi().exchange(shift.word as u8)?;
+        if self.framing == Framing::EachByte {
+            self.spi().finish()?;
         }
-        let reply = spi.data as u8;
-        spi.data = shift.word.into();
-        spi.armed = false;
-        spi.done = true;
         Ok(reply.into())
+    }
+
+    fn end_transfer(&mut self) -> Result<(), String> {
+        if self.framing == Framing::ChipSelect {
+            self.spi().finish()?;
+        }
+        Ok(())
     }
 }
