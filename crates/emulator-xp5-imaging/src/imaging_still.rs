@@ -49,9 +49,11 @@
 //! left at 0xbb10d140, and each mode 0x10002002 run that follows reads that picture from
 //! 0xbb200000. The gated `xt50-132` card-RAW profile (`card_raw_gain_row`) develops that card
 //! RAW (the `raw.is_none()` RAW-input branch only) with the calibrated E, the opt-in 40-u16 gain
-//! row, the first-set 3D table selector and the opt-in bilinear X-Trans demosaic (see
-//! `super::colour`'s module notes); every other run keeps the Session 41 path, the shared
-//! nearest-site demosaic and the static `0xff960000` LUT.
+//! row, the first-set 3D table selector, the opt-in processing group 13 wrapper
+//! (`0xffd0b500..0xffd0b5f4`, enabled by the firmware in the film-1/4 develop only; identity
+//! when its enable A is clear, so the film-9/11/12 runs are unchanged) and the opt-in bilinear
+//! X-Trans demosaic (see `super::colour`'s module notes); every other run keeps the Session 41
+//! path, the shared nearest-site demosaic and the static `0xff960000` LUT.
 //!
 //! Either way output pixel (x, y) takes input (crop x + x * crop width / output width, crop y +
 //! y * crop lines / output lines), nearest neighbour. Every run, banded or not, is handled on
@@ -1414,7 +1416,10 @@ fn rifp_lines(
             let lut = super::colour::first_set_lut(word, |address, size| {
                 cx.ram_bytes(address, size).ok()
             });
-            path.with_gain_row(word).with_lut(lut).with_bilinear()
+            path.with_gain_row(word)
+                .with_lut(lut)
+                .with_bilinear()
+                .with_group13(word)
         } else {
             path.with_lut(
                 film_lut.and_then(|mem| super::colour::FilmLut::from_words(|o| mem.word(o))),
@@ -3775,7 +3780,7 @@ mod tests {
         // Row + E, no 3D table selected.
         assert_eq!(
             xt50_develop(&template, &words, None, true),
-            [216, 216, 138, 156]
+            [217, 217, 138, 155]
         );
 
         // Enable the first-set selector with a synthetic constant-green table at RAM+0x2000.
@@ -3803,7 +3808,7 @@ mod tests {
         let identity = xt50_table_bytes(false);
         assert_eq!(
             xt50_develop(&template, &words, Some(&identity), true),
-            [216, 216, 138, 156]
+            [217, 217, 138, 155]
         );
     }
 
@@ -3876,5 +3881,68 @@ mod tests {
         );
         assert_eq!(gated, bilinear);
         assert_ne!(gated, nearest);
+    }
+
+    /// The gated X-T50 card-RAW profile applies the processing group 13 wrapper
+    /// (`0xffd0b500..0xffd0b5f4`) from the run's words; enable A clear leaves the develop
+    /// unchanged and the default profile ignores the words.
+    #[test]
+    fn the_gated_xt50_card_raw_profile_applies_the_group13_wrapper() {
+        let mut template = vec![0u8; 0x10000];
+        for chunk in template[..64 * 12].chunks_exact_mut(2) {
+            chunk.copy_from_slice(&4096u16.to_le_bytes());
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, 64),
+            (0x20, 12 << 16 | 24),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 48),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        let plain = xt50_develop(&template, &words, None, true);
+
+        // The wrapper vector: enable A and B, M1/M2 BT.601, M3 half scale on the diagonal,
+        // both curve point lists zero (identity fallback).
+        words.insert(0x9500, 1);
+        words.insert(0x95f4, 1);
+        xt50_set_matrix(
+            &mut words,
+            0x9504,
+            [[1024, 0, 1436], [1024, -352, -731], [1024, 1815, 0]],
+        );
+        xt50_set_matrix(
+            &mut words,
+            0x951c,
+            [[306, 601, 117], [-173, -339, 512], [512, -429, -83]],
+        );
+        xt50_set_matrix(
+            &mut words,
+            0x9588,
+            [[0x200, 0, 0], [0, 0x200, 0], [0, 0, 0x200]],
+        );
+        let wrapped = xt50_develop(&template, &words, None, true);
+        assert!(
+            wrapped[0] < plain[0] && wrapped[1] < plain[1],
+            "half-scale M3 darkens the patch: {plain:?} -> {wrapped:?}"
+        );
+
+        // Enable A clear: the same words develop as the plain gated profile.
+        words.insert(0x9500, 0);
+        assert_eq!(xt50_develop(&template, &words, None, true), plain);
+
+        // Default profile: the wrapper words make no difference.
+        words.insert(0x9500, 1);
+        let mut off = words.clone();
+        off.insert(0x9500, 0);
+        assert_eq!(
+            xt50_develop(&template, &words, None, false),
+            xt50_develop(&template, &off, None, false)
+        );
     }
 }
