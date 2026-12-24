@@ -1836,6 +1836,22 @@ impl Devices {
         self.pin_peers.push(self.models.len());
         self.spi_input(base, Box::new(link))
     }
+    /// A stepper-motor driver behind an SPI controller: its input peer,
+    /// which drives its report pads through the GPIO bank.
+    pub fn motor_driver(
+        &mut self,
+        config: fujimod_emulator_xp4_io::motor_driver::Config,
+    ) -> Result<(), String> {
+        let pins = self
+            .pins
+            .as_ref()
+            .ok_or("The motor driver requires physical GPIO wiring")?
+            .clone();
+        let base = config.base;
+        let driver = fujimod_emulator_xp4_io::motor_driver::MotorDriver::new(pins, config)?;
+        self.pin_peers.push(self.models.len());
+        self.spi_input(base, Box::new(driver))
+    }
     /// Attach the X-mount lens to its declared SPI and GPIO controllers.
     pub fn xp4_lens_link(
         &mut self,

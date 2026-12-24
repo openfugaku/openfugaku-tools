@@ -277,6 +277,10 @@ pub struct Definition {
     /// Requires GPIO wiring.
     #[serde(default)]
     pub stabilizer_link: Option<fujimod_emulator_xp4_io::stabilizer_link::Config>,
+    /// Stepper-motor drivers as SPI controllers' inputs, reporting on GPIO
+    /// pads (see `fujimod_emulator_xp4_io::motor_driver`). Requires GPIO wiring.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub motor_drivers: Vec<fujimod_emulator_xp4_io::motor_driver::Config>,
     /// The body-wired X-mount lens behind an XP4 SPI controller.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xp4_lens_link: Option<fujimod_emulator_xp4_io::lens_link::Config>,

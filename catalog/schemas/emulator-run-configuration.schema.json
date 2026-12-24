@@ -1506,6 +1506,17 @@
           "description": "Declared level.",
           "type": "string"
         },
+        "motor_driver": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetMotorDriver"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared stepper-motor driver on this port."
+        },
         "power_checksum_registers": {
           "anyOf": [
             {
@@ -2522,6 +2533,159 @@
         "fill",
         "size",
         "words"
+      ],
+      "type": "object"
+    },
+    "ResetMotorClock": {
+      "additionalProperties": false,
+      "description": "A free-running pad: the first word with `word & mask == value` and a\nnon-zero `count_mask` field starts it; it pulses once per period.",
+      "properties": {
+        "count_mask": {
+          "description": "Bits of which at least one must be set to start the clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mask": {
+          "description": "Word bits compared with `value`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pad": {
+          "$ref": "#/$defs/ResetMotorPad",
+          "description": "The driven pad."
+        },
+        "period_ticks": {
+          "description": "Virtual ticks per period.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pulse_ticks": {
+          "description": "Virtual ticks the pad stays asserted in each period.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "description": "Word value that starts the clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count_mask",
+        "mask",
+        "pad",
+        "period_ticks",
+        "pulse_ticks",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ResetMotorDriver": {
+      "additionalProperties": false,
+      "description": "Declared stepper-motor driver behind one SPI port: it takes 16-bit words\nwhose top four bits select a register and reports on GPIO input pads\n(see `fujimod_emulator_xp4_io::motor_driver`). Its timing is declared.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "clocks": {
+          "description": "Free-running pads started by the first matching word.",
+          "items": {
+            "$ref": "#/$defs/ResetMotorClock"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "moves": {
+          "description": "Counted moves that pulse a done pad when they end.",
+          "items": {
+            "$ref": "#/$defs/ResetMotorMove"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "basis"
+      ],
+      "type": "object"
+    },
+    "ResetMotorMove": {
+      "additionalProperties": false,
+      "description": "A counted move: a word of `register` with non-zero `count_mask` bits\nstarts it; `done` pulses after `ticks_per_count` per count.",
+      "properties": {
+        "count_mask": {
+          "description": "The word's count bits.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "done": {
+          "$ref": "#/$defs/ResetMotorPad",
+          "description": "Pad pulsed when the move ends."
+        },
+        "pulse_ticks": {
+          "description": "Virtual ticks the done pad stays asserted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "register": {
+          "description": "Register: the word's top four bits.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ticks_per_count": {
+          "description": "Virtual ticks per count.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count_mask",
+        "done",
+        "pulse_ticks",
+        "register",
+        "ticks_per_count"
+      ],
+      "type": "object"
+    },
+    "ResetMotorPad": {
+      "additionalProperties": false,
+      "description": "One GPIO input pad a motor driver drives, with its asserted level.",
+      "properties": {
+        "active_high": {
+          "description": "Level of the pad while the driver asserts it.",
+          "type": "boolean"
+        },
+        "pin": {
+          "description": "Pin within the bank.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "description": "GPIO bank.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "active_high",
+        "pin",
+        "port"
       ],
       "type": "object"
     },

@@ -1152,6 +1152,81 @@ pub struct FixedSpiInputs {
     /// Declared in-body stabilizer controller on this port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stabilizer_link: Option<StabilizerLink>,
+    /// Declared stepper-motor driver on this port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motor_driver: Option<MotorDriver>,
+}
+
+/// Declared stepper-motor driver behind one SPI port: it takes 16-bit words
+/// whose top four bits select a register and reports on GPIO input pads
+/// (see `fujimod_emulator_xp4_io::motor_driver`). Its timing is declared.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetMotorDriver"))]
+pub struct MotorDriver {
+    /// Declared basis.
+    pub basis: String,
+    /// Counted moves that pulse a done pad when they end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moves: Option<Vec<MotorMove>>,
+    /// Free-running pads started by the first matching word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clocks: Option<Vec<MotorClock>>,
+}
+
+/// One GPIO input pad a motor driver drives, with its asserted level.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetMotorPad"))]
+pub struct MotorPad {
+    /// Level of the pad while the driver asserts it.
+    pub active_high: bool,
+    /// Pin within the bank.
+    pub pin: u64,
+    /// GPIO bank.
+    pub port: u64,
+}
+
+/// A counted move: a word of `register` with non-zero `count_mask` bits
+/// starts it; `done` pulses after `ticks_per_count` per count.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetMotorMove"))]
+pub struct MotorMove {
+    /// The word's count bits.
+    pub count_mask: u64,
+    /// Pad pulsed when the move ends.
+    pub done: MotorPad,
+    /// Virtual ticks the done pad stays asserted.
+    pub pulse_ticks: u64,
+    /// Register: the word's top four bits.
+    pub register: u64,
+    /// Virtual ticks per count.
+    pub ticks_per_count: u64,
+}
+
+/// A free-running pad: the first word with `word & mask == value` and a
+/// non-zero `count_mask` field starts it; it pulses once per period.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetMotorClock"))]
+pub struct MotorClock {
+    /// Bits of which at least one must be set to start the clock.
+    pub count_mask: u64,
+    /// Word bits compared with `value`.
+    pub mask: u64,
+    /// The driven pad.
+    pub pad: MotorPad,
+    /// Virtual ticks per period.
+    pub period_ticks: u64,
+    /// Virtual ticks the pad stays asserted in each period.
+    pub pulse_ticks: u64,
+    /// Word value that starts the clock.
+    pub value: u64,
 }
 
 /// One GPIO pad.

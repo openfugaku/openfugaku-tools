@@ -522,7 +522,26 @@ impl Catalog {
                 continue;
             }
             let high = crate::spi_selection::fixed_spi_level(pin)?;
-            if let Some(link) = pin.get("stabilizer_link") {
+            if let Some(driver) = pin.get("motor_driver") {
+                if pin.get("power_registers").is_some()
+                    || pin.get("power_checksum_registers").is_some()
+                    || pin.get("stabilizer_link").is_some()
+                {
+                    return Err("XP4 SPI port selects a motor driver with another peer".into());
+                }
+                let mut peer = driver
+                    .as_object()
+                    .ok_or("invalid XP4 motor driver")?
+                    .clone();
+                peer.remove("basis");
+                peer.insert("base".into(), json!(block.base()));
+                peer.insert("idle".into(), json!(high));
+                let drivers = out.entry("motor_drivers").or_insert_with(|| json!([]));
+                drivers
+                    .as_array_mut()
+                    .ok_or("invalid XP4 motor driver list")?
+                    .push(Value::Object(peer));
+            } else if let Some(link) = pin.get("stabilizer_link") {
                 if pin.get("power_registers").is_some()
                     || pin.get("power_checksum_registers").is_some()
                 {

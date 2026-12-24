@@ -5967,6 +5967,7 @@ class ResetExternalInputs(TypedDict, total=False):
 class ResetFixedSpiInputs(TypedDict, total=False):
     basis: Required[str]
     level: Required[str]
+    motor_driver: NotRequired[ResetMotorDriver | None]
     power_checksum_registers: NotRequired[ResetPowerChecksumRegisters | None]
     power_registers: NotRequired[ResetPowerRegisters | None]
     stabilizer_link: NotRequired[ResetStabilizerLink | None]
@@ -6132,6 +6133,35 @@ class ResetLoaderHandoff(TypedDict, total=False):
     section_table: NotRequired[bool]
     size: Required[int]
     words: Required[list[ResetWords]]
+
+
+class ResetMotorClock(TypedDict, total=False):
+    count_mask: Required[int]
+    mask: Required[int]
+    pad: Required[ResetMotorPad]
+    period_ticks: Required[int]
+    pulse_ticks: Required[int]
+    value: Required[int]
+
+
+class ResetMotorDriver(TypedDict, total=False):
+    basis: Required[str]
+    clocks: NotRequired[list[ResetMotorClock] | None]
+    moves: NotRequired[list[ResetMotorMove] | None]
+
+
+class ResetMotorMove(TypedDict, total=False):
+    count_mask: Required[int]
+    done: Required[ResetMotorPad]
+    pulse_ticks: Required[int]
+    register: Required[int]
+    ticks_per_count: Required[int]
+
+
+class ResetMotorPad(TypedDict, total=False):
+    active_high: Required[bool]
+    pin: Required[int]
+    port: Required[int]
 
 
 class ResetPadLevel(TypedDict, total=False):
