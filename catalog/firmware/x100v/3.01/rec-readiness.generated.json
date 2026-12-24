@@ -1,0 +1,43 @@
+{
+  "$schema": "https://fujimod.com/schemas/rec-readiness.generated.schema.json",
+  "schema": 1,
+  "id": "x100v-301-rec-readiness",
+  "firmware_id": "x100v-301",
+  "firmware_sha256": "18351a9a552c06ec9c70483abca1b74ab2a29fa139f19aef244e178045323591",
+  "ui_mode": {
+    "address": 26267384,
+    "bytes": 1
+  },
+  "pending_mode": {
+    "address": 26267387,
+    "bytes": 1
+  },
+  "system_mode": {
+    "address": 24343839,
+    "bytes": 1
+  },
+  "menu_active": {
+    "address": 25332120,
+    "bytes": 1
+  },
+  "rec_ui_mode": 3,
+  "rec_system_mode": 2,
+  "settle_milliseconds": 0,
+  "identity_checks": [
+    {
+      "address": 16983584,
+      "size": 36,
+      "sha256": "e2990614a14d41c52f4c5ed83697f30be1046784c4aa18bab0af94615af194e9"
+    },
+    {
+      "address": 17704004,
+      "size": 16,
+      "sha256": "47b675277cf17329cf6aca18fe51e41087625f260548e3126ae125dc2176151c"
+    },
+    {
+      "address": 29054640,
+      "size": 16,
+      "sha256": "d030dbef325318b6801092233438c056950d252888a99616165387bc2ba8933b"
+    }
+  ]
+}

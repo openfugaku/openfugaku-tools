@@ -2208,6 +2208,36 @@ mod tests {
         assert!(xt3().board["xp4_still_develop"]["sensor_exposure"].is_null());
     }
 
+    /// The 26 MP X-Trans CMOS 4 bodies share one sensor: every declared still
+    /// develop has the same frame margins, levels and exposure registers, and
+    /// every declared frame timing the same shutter register and clock. They
+    /// differ only in what was measured per body: the still trigger and gain,
+    /// and which readout follows the timing generator.
+    #[test]
+    fn x_trans_4_bodies_share_their_sensor_facts() {
+        let board = |id: &str| {
+            Catalog::new(&ResolvedConfiguration::bundled(id).unwrap())
+                .unwrap()
+                .board
+        };
+        let shared = |id: &str| {
+            let mut develop = board(id)["xp4_still_develop"].clone();
+            develop.as_object_mut().unwrap().remove("basis");
+            let exposure = develop["sensor_exposure"].as_object_mut().unwrap();
+            for own in ["basis", "still_permille", "still_frame_length"] {
+                exposure.remove(own);
+            }
+            develop
+        };
+        assert_eq!(shared("xt4-212"), shared("x100v-301-handoff"));
+        for (id, readout) in [("xt4-212", 0), ("xs10-311", 17), ("x100v-301-handoff", 5)] {
+            let timing = &board(id)["xp4_sensor_frame_timing"];
+            assert_eq!(timing["shutter_register"], 0x18, "{id}");
+            assert_eq!(timing["clock_hz"], 72_000_000, "{id}");
+            assert_eq!(timing["readout"], readout, "{id}");
+        }
+    }
+
     /// The X100V power switch drops a supply whose profile words come back through
     /// the loader handoff, so settings survive OFF/ON.
     #[test]
