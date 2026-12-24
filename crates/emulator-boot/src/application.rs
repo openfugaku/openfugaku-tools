@@ -439,6 +439,9 @@ impl crate::mod_loader::Machine for Board {
 pub enum KeyWire {
     Digital(fujimod_catalog_wiring::DigitalKey),
     Analog(fujimod_catalog_wiring::AnalogKey),
+    /// A conjunction of ADC bands on several channels; a press presents one
+    /// band on each channel.
+    Analogs(Vec<fujimod_catalog_wiring::AnalogKey>),
     /// One step of a command dial; a press turns it, a release does nothing.
     Dial(fujimod_catalog_wiring::DialStep),
     /// A switch position read from several GPIO contacts together; a press
@@ -461,6 +464,9 @@ impl KeyWire {
         }
         if let Some(pattern) = fujimod_catalog_wiring::contact_pattern(selection, name)? {
             return Ok(Self::Contacts(pattern));
+        }
+        if let Some(keys) = fujimod_catalog_wiring::conjunction_keys(selection, name)? {
+            return Ok(Self::Analogs(keys));
         }
         fujimod_catalog_wiring::dial_step(selection, name)?
             .map(Self::Dial)
@@ -565,23 +571,33 @@ impl Board {
         }
     }
 
+    /// Present one ADC band's key pressed or released on its channel.
+    fn analog_input(
+        &mut self,
+        key: &fujimod_catalog_wiring::AnalogKey,
+        pressed: bool,
+    ) -> Result<(), String> {
+        let calibration = key
+            .calibration
+            .map(|location| LoadedConfiguration::new(self, location))
+            .transpose()?;
+        let (down, up) = fujimod_emulator_controls::adc_levels_from(
+            key,
+            calibration.as_ref().map(|c| c as &dyn Calibration),
+            self.adc_sample(key.channel),
+        )?;
+        self.adc_input(key.channel, if pressed { down } else { up })
+    }
+
     /// Present a key pressed or released. ADC bands whose bounds live in the
     /// firmware's configuration are read from the block the firmware has loaded.
     pub fn key_input(&mut self, wire: &KeyWire, pressed: bool) -> Result<(), String> {
         match wire {
             KeyWire::Digital(key) => self.gpio_input(key.port, key.pin, key.active == pressed),
-            KeyWire::Analog(key) => {
-                let calibration = key
-                    .calibration
-                    .map(|location| LoadedConfiguration::new(self, location))
-                    .transpose()?;
-                let (down, up) = fujimod_emulator_controls::adc_levels_from(
-                    key,
-                    calibration.as_ref().map(|c| c as &dyn Calibration),
-                    self.adc_sample(key.channel),
-                )?;
-                self.adc_input(key.channel, if pressed { down } else { up })
-            }
+            KeyWire::Analog(key) => self.analog_input(key, pressed),
+            KeyWire::Analogs(keys) => keys
+                .iter()
+                .try_for_each(|key| self.analog_input(key, pressed)),
             KeyWire::Dial(step) if pressed => match &step.counter {
                 // One firmware step is one edge, as the X-T3 discovery inputs declare.
                 DialCounter::Countdown(channel) => {

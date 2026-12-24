@@ -24,17 +24,17 @@
       "id": "row-6",
       "target": {
         "kind": "control",
-        "control_id": "focus_stick"
+        "control_id": "focus_stick.down"
       },
-      "basis": "The input's key name 8DIR_D identifies the focus stick, matched against the controls and positions this body declares."
+      "basis": "The input's key name 8DIR_D identifies the focus stick's down direction, matched against the controls and positions this body declares."
     },
     {
       "id": "row-7",
       "target": {
         "kind": "control",
-        "control_id": "focus_stick"
+        "control_id": "focus_stick.left"
       },
-      "basis": "The input's key name 8DIR_L identifies the focus stick, matched against the controls and positions this body declares."
+      "basis": "The input's key name 8DIR_L identifies the focus stick's left direction, matched against the controls and positions this body declares."
     },
     {
       "id": "row-8",
@@ -48,9 +48,9 @@
       "id": "row-9",
       "target": {
         "kind": "control",
-        "control_id": "focus_stick"
+        "control_id": "focus_stick.right"
       },
-      "basis": "The input's key name 8DIR_R identifies the focus stick, matched against the controls and positions this body declares."
+      "basis": "The input's key name 8DIR_R identifies the focus stick's right direction, matched against the controls and positions this body declares."
     },
     {
       "id": "row-10",
@@ -64,9 +64,9 @@
       "id": "row-11",
       "target": {
         "kind": "control",
-        "control_id": "focus_stick"
+        "control_id": "focus_stick.up"
       },
-      "basis": "The input's key name 8DIR_U identifies the focus stick, matched against the controls and positions this body declares."
+      "basis": "The input's key name 8DIR_U identifies the focus stick's up direction, matched against the controls and positions this body declares."
     },
     {
       "id": "row-12",
@@ -91,6 +91,37 @@
         "control_id": "delete_button"
       },
       "basis": "The input's key name DELETE identifies the delete button, matched against the controls and positions this body declares."
+    },
+    {
+      "id": "row-21",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick"
+      },
+      "electrical": {
+        "kind": "adc_conjunction",
+        "terms": [
+          {
+            "connection_id": "controls-adc-9",
+            "interval": {
+              "kind": "configuration_u16",
+              "lower": 14106,
+              "upper": 14104
+            }
+          },
+          {
+            "connection_id": "controls-adc-3",
+            "interval": {
+              "kind": "configuration_u16",
+              "lower": 14346,
+              "upper": 14344
+            }
+          }
+        ],
+        "callback": 13437052,
+        "expected_result": 1
+      },
+      "basis": "Scanner row 21 (key 8DIR_PUSH) is located with no electrical reading. Its firmware callback reads ADC channel 9 and ADC channel 3 together, so the link states that conjunction using the generator's callback and the configuration bounds of the two bands. On a camera in service mode (camera measurement, 2026-12-24, about 53 s into the run) the push moved channel 3 from about 1015 to about 170 while channel 9 stayed at its rest level near 1023. The channel 9 band has not been checked against a press of the stick alone."
     },
     {
       "id": "row-26",
