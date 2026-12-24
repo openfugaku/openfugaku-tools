@@ -6,3 +6,9 @@ fail-fast = false
 fail-fast = false
 failure-output = "immediate-final"
 
+# A test whose inputs are absent prints "skipped: REASON" and returns, and
+# counts as passed. The report keeps passing tests' output so
+# scripts/ci/skipped-tests.ts can list those tests in the job summary.
+[profile.ci.junit]
+path = "junit.xml"
+store-success-output = true

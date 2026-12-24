@@ -105,6 +105,10 @@ Emulator integration tests read firmware from a library named by
 `FUJIMOD_FIRMWARE_LIBRARY` and return early without one. CI runs them with a
 library holding X70 1.10 and X100T 1.11.
 
+A test that returns early prints `skipped: REASON` and counts as passed. Each
+Rust test shard lists those tests and their reasons in its job summary
+(`scripts/ci/skipped-tests.ts`, from the nextest JUnit report).
+
 - `configurations/firmware-downloads.json` maps each firmware id to a public
   download link for its update file. The web app and the fetch command both
   read it; the catalog record's update size and SHA-256 check what arrives.

@@ -343,6 +343,9 @@ jobs:
         env:
           FUJIMOD_FIRMWARE_LIBRARY: ${{ github.workspace }}/target/ci-firmware
         run: mise run rust-test-shard -- ${{ matrix.shard }}/3
+      - name: List the tests that returned early
+        if: always()
+        run: node scripts/ci/skipped-tests.ts target/nextest/ci/junit.xml >> "$GITHUB_STEP_SUMMARY"
 
   desktop-app:
     name: Desktop app tests
