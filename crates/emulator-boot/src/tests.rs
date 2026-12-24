@@ -1662,12 +1662,14 @@ fn exr2_construction_declares_the_xe2_still_chain() {
         release
     );
     assert_eq!(wires[release], json!({"logic-level": false}));
-    // The still-prep drive mode 0x2c keeps sync, as on the X-E2S.
+    // Both still-prep drive modes keep sync, as on the X-E2S. Without 0x0c a
+    // burst's source selection starts no frame, stock starts the curtain
+    // comparator 74 ms late and the first frame never exposes.
     let input = model(&prepared, "peripheral_13_image_input");
     assert_eq!(input["options"]["clock"]["gate_start_edges"], true);
     assert_eq!(
         input["sensor"]["controls"]["options"]["synced_modes"],
-        json!([0x2c])
+        json!([0x0c, 0x2c])
     );
 }
 
@@ -1796,6 +1798,18 @@ fn xe2s_raw_readout_is_timed_by_sensor_lines() {
         model(&prepared, "peripheral_13_image_input")["options"]["clock"]["raw_delay_lines"],
         3
     );
+}
+
+#[test]
+fn xe2_raw_readout_is_timed_like_the_xe2s() {
+    // The X-E2 shares the X-E2S sensor and its line periods. With a RAW of a
+    // fixed length a burst's frames expose but none is saved.
+    let clock = |firmware| {
+        let prepared = prepared(ResolvedConfiguration::bundled(firmware).unwrap()).unwrap();
+        model(&prepared, "peripheral_13_image_input")["options"]["clock"].clone()
+    };
+    assert_eq!(clock("xe2-411")["raw_delay_lines"], 3);
+    assert_eq!(clock("xe2-411"), clock("xe2s-111"));
 }
 
 #[test]

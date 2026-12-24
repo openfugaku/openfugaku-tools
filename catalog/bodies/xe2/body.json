@@ -2460,7 +2460,8 @@
             },
             "secondary": true,
             "companion_secondary": true,
-            "gate_start_edges": true
+            "gate_start_edges": true,
+            "raw_delay_lines": 3
           },
           "sensor_period_ticks": null,
           "raw_dma_ticks": 1000,
@@ -3496,6 +3497,7 @@
             ],
             "mode_change_frames": 2,
             "synced_modes": [
+              12,
               44
             ],
             "saturation_lux_seconds": 1.0,
