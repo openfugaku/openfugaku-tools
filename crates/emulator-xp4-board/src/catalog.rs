@@ -2201,6 +2201,20 @@ mod tests {
         assert_eq!(hold.loader_offset, Some(0x148));
         assert_eq!(supply.switch.as_ref().unwrap().control, "power_switch");
         assert_eq!(body.durable_media.len(), 2);
+        // The settings profile keeps its sixteen-byte header where that hold keeps it:
+        // the same handoff offset and the retained registers, from 48.
+        let profile = resolved
+            .reference
+            .settings
+            .as_ref()
+            .and_then(|layout| layout.profile.as_ref())
+            .unwrap();
+        assert_eq!(profile.loader_offset, hold.loader_offset);
+        assert_eq!(profile.header.size, 16);
+        let first = profile.power_register.unwrap();
+        assert!((first..first + 8).all(|register| hold.retained_registers.contains(&register)));
+        let main = &profile.records["main"];
+        assert_eq!((main.block, main.bytes), (1018, 0x8000));
     }
 
     /// X-T3 5.11 movie recording expects one 1001/30000 s frame, 1801800
