@@ -1,2 +1,7 @@
-idf_component_register(SRCS "peer.c" INCLUDE_DIRS "."
+if(CONFIG_HOTLINK_INTERNAL_TEST)
+    set(source "internal.c")
+else()
+    set(source "peer.c")
+endif()
+idf_component_register(SRCS "${source}" INCLUDE_DIRS "."
     PRIV_REQUIRES esp_driver_spi esp_timer esp_driver_gpio)

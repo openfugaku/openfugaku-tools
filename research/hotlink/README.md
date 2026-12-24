@@ -129,3 +129,41 @@ at release. The latter test exchanges two 64-byte blocks, checks the
 W0–W15 window, refuses a 65th byte and checks the guest cannot rearm
 before release. The model rejects unsupported behavior. This does not
 exercise a booted ESP-IDF driver, DMA or a physical clock.
+
+## Internal SPI2 receive test
+
+This separate profile builds a pure RAM image for an isolated C5 on USB.
+Use a fresh build directory with ESP-IDF v5.5.2 and its esptool 4.14.0.
+Use only a local build from this source. The loader checks the target,
+configuration, load ranges and entry point.
+
+```sh
+python -m unittest test_ram_test
+idf.py -B "$BUILD" -D SDKCONFIG="$BUILD/sdkconfig" \
+  -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.ram-test' build
+python ram_test.py "$BUILD" "$PORT" "$TRIAL"
+```
+
+If already in the ROM downloader, add `--already-in-bootloader`.
+The loader uses ROM RAM download only. It saves the console and writes
+`results.json` only after all 54 rows and the final pass line. Reset
+the board after a test. If serial stops responding, unplug the USB cable
+and reconnect with BOOT held, then release BOOT.
+
+The internal test replaces the normal peer. All SPI pin assignments
+are -1. On the C5, the CPU switches the input matrix between constant
+zero and one for FSPICS0, FSPICLK and FSPID. SPI2 receives mode 0
+frames and the task verifies the length, descriptor order and every
+byte against the host pattern. A timeout or mismatch stops the sweep.
+Run three sweeps of 128 frames per configuration. Compare queue depths
+1, 2 and 4, with and without DMA at 16 and 64 bytes and with DMA at
+256 and 1024 bytes. The callbacks use the ESP timer in microseconds.
+
+- `gap_sum_us / 127` gives mean completion-to-next-setup callback time.
+  At depth 1 this includes the task checking RX and submitting again.
+  At greater depth the driver can arm the next queued buffer immediately.
+- `gap_max_us` is the largest such interval. A physical CS guard time
+  also needs external edge timing and allowance for jitter.
+- `span_us` runs from first setup to final completion. It includes
+  software stimulus generation on the same CPU. This test cannot
+  establish external SCLK limits, peer CPU cost, MISO or X70 throughput.
