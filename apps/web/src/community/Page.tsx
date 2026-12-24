@@ -233,21 +233,19 @@ function Person(props: { person: CommunityPerson }) {
       <For each={current} fallback={<p class="community-empty">No current builds.</p>}>
         {(build) => (
           <article class="community-build">
-            <div class="community-build-top">
-              <div>
-                <h3 class="community-branch">
-                  <a href={branchPath(login, build.slug)}>{build.branch}</a>
-                </h3>
-                <p>
-                  <Markdown inline text={build.new[0] ?? ''} />
-                </p>
-              </div>
-              <a class="community-button" href={branchPath(login, build.slug)}>
-                View build
-              </a>
+            <div>
+              <h3 class="community-branch">
+                <a href={branchPath(login, build.slug)}>{build.branch}</a>
+              </h3>
+              <p>
+                <Markdown inline text={build.new[0] ?? ''} />
+              </p>
+              <Stats build={build} />
+              <Cameras models={build.cameras.map((camera) => camera.model)} />
             </div>
-            <Stats build={build} />
-            <Cameras models={build.cameras.map((camera) => camera.model)} />
+            <a class="community-button" href={branchPath(login, build.slug)}>
+              View build
+            </a>
           </article>
         )}
       </For>
