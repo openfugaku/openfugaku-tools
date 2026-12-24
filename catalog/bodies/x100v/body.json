@@ -74,7 +74,11 @@
       "processed_frame_input": {
         "basis": "Declared virtual X100V processed-frame input.",
         "frame_period_ticks": 1000000,
-        "luma": 81
+        "luma": 81,
+        "live_color": {
+          "basis": "X100V 3.01 programs the live-view color unit 0xfff68000 (inside the stage words 0xfff60000..0xfff69000) in bursts on menu open, film-simulation preview and menu exit; a PROVIA and a Velvia live view differ in 71 words, 70 of them this page's film matrix (+0x300), tone curves (+0x408/+0x448/+0x488), chroma matrix (+0x534) and luma bands (+0x558), read in the emulated camera with --watch-writes. The page's stages are the still tone and YCbCr pages' at other places (fujimod_emulator_xpp::development::live_view_pages).",
+          "base": 4294344704
+        }
       },
       "sensor_input": {
         "basis": "Declared virtual X100V sensor-statistics scene; physical sensor timing is unmeasured.",

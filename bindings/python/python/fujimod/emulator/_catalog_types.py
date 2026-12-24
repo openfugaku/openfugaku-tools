@@ -4498,6 +4498,11 @@ type LensProtocol = Literal["banked", "three-byte", "mixed-width", "dc-zoom"]
 type LensStopResponse = Literal["settled"]
 
 
+class LiveColorInput(TypedDict, total=False):
+    base: Required[int]
+    basis: Required[str]
+
+
 class LoaderHandoff(TypedDict, total=False):
     address: Required[int]
     fill: Required[int]
@@ -6234,6 +6239,7 @@ class ResetPowerRegisters(TypedDict, total=False):
 class ResetProcessedFrameInput(TypedDict, total=False):
     basis: Required[str]
     frame_period_ticks: Required[int]
+    live_color: NotRequired[LiveColorInput | None]
     luma: Required[int]
 
 

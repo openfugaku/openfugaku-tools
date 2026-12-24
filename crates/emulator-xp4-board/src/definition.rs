@@ -356,6 +356,12 @@ pub struct Definition {
     /// by default.
     #[serde(default)]
     pub movdc_packed10: bool,
+    /// The live-view color unit's page (opt-in, see `crate::live_color`): its words read
+    /// back their last write and the declared MOVDC outputs paint their scene with the film
+    /// law they program. Absent, the page is plain register storage and the outputs paint
+    /// with the shared raster law.
+    #[serde(default)]
+    pub live_color: Option<u64>,
     #[serde(default)]
     pub sd_clocks: Vec<(u64, u64)>,
     /// SD hosts with the card in their slot; each owns its page, clock halfword included.

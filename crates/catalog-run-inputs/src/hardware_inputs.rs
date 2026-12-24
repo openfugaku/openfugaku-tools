@@ -811,6 +811,22 @@ pub struct ProcessedFrameInput {
     pub frame_period_ticks: u64,
     /// Declared luma.
     pub luma: u64,
+    /// The processor's live-view color unit, whose programmed film law the
+    /// processed frames carry (opt-in). Absent, they carry the shared raster
+    /// law.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_color: Option<LiveColorInput>,
+}
+
+/// A live-view color unit's page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LiveColorInput {
+    /// Declared basis.
+    pub basis: String,
+    /// The page's base address.
+    pub base: u64,
 }
 
 /// Declared statistics scene facts.

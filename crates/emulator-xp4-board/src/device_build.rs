@@ -101,6 +101,7 @@ pub(crate) fn build(
         imaging_still_scene,
         movdc,
         movdc_packed10,
+        live_color,
         sd_clocks,
         sd_hosts,
         register_banks,
@@ -611,11 +612,15 @@ pub(crate) fn build(
             )?;
     }
     if !movdc.is_empty() {
-        devices
-            .get_or_insert_with(devices::Devices::empty)
-            .movdc(movdc, movdc_packed10)?;
+        devices.get_or_insert_with(devices::Devices::empty).movdc(
+            movdc,
+            movdc_packed10,
+            live_color,
+        )?;
     } else if movdc_packed10 {
         return Err("movdc_packed10 needs a declared MOVDC output".to_owned());
+    } else if live_color.is_some() {
+        return Err("live_color needs a declared MOVDC output".to_owned());
     }
     if let Some((base, irq)) = dmp {
         use fujimod_emulator_ip_dmp::smaph::PixmapReadback;

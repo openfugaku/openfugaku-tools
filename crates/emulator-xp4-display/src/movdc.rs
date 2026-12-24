@@ -24,6 +24,13 @@ pub type FrameSource = std::sync::Arc<dyn Fn(u64) -> Option<u64> + Send + Sync>;
 /// Given a tick, the start of the last source frame that started at or before it, or `None`
 /// while the source has no frame clock ([`Movdc::with_frame_start`]).
 pub type FrameStart = std::sync::Arc<dyn Fn(u64) -> Option<u64> + Send + Sync>;
+/// The color a MOVDC output paints its scene with: the current law of the processor's
+/// programmed color unit, or `None` while it holds none (then the shared raster law applies).
+pub type ColorSource = std::sync::Arc<
+    dyn Fn() -> Option<std::sync::Arc<fujimod_emulator_imaging::color_cube::ColorCube>>
+        + Send
+        + Sync,
+>;
 pub struct Movdc {
     base: u64,
     irq: u32,
@@ -36,6 +43,8 @@ pub struct Movdc {
     frame_source: Option<FrameSource>,
     /// See [`Movdc::with_frame_start`]; construction input, not state.
     frame_start: Option<FrameStart>,
+    /// See [`Movdc::with_color`]; construction input, not state.
+    color: Option<ColorSource>,
     state: State,
 }
 impl Movdc {
@@ -63,6 +72,7 @@ impl Movdc {
             packed10: false,
             frame_source: None,
             frame_start: None,
+            color: None,
             state: State {
                 regs: vec![0; 0x10c / 4],
                 ..State::default()
@@ -202,7 +212,8 @@ impl Movdc {
         if y0l2 {
             return self.y0l2_rows(cx, address, width, (size >> 16) + 1);
         }
-        if !frame::paint_scene(
+        let cube = self.color.as_ref().and_then(|source| source());
+        if !frame::paint_scene_with(
             cx,
             address,
             width,
@@ -210,6 +221,8 @@ impl Movdc {
             self.r(0xd0),
             frame::YuvLayout::Packed422,
             self.state.frames,
+            1.,
+            cube.as_deref(),
         )? {
             frame::paint(
                 cx,
@@ -324,6 +337,13 @@ impl Movdc {
     /// so that frame completes.
     pub fn with_frame_start(mut self, start: FrameStart) -> Self {
         self.frame_start = Some(start);
+        self
+    }
+    /// Paint the scene with the color of `source` while it has one (see [`ColorSource`])
+    /// instead of the shared raster law: the live view then shows the film the firmware
+    /// programmed. Only format 0 (8-bit packed 4:2:2) lines are colored.
+    pub fn with_color(mut self, source: ColorSource) -> Self {
+        self.color = Some(source);
         self
     }
     /// Also accept output format 1 (`+08 = 0x101`), which X-T3 5.11 programs
@@ -953,6 +973,31 @@ mod tests {
         d.packed10 = true;
         h.now = 33;
         d.advance(&mut Cx::new(&mut h, 0, 0x1000, 0));
+        let (mut f, mut g) = setup(0x1000, 0x10030002);
+        g.now = 33;
+        f.advance(&mut Cx::new(&mut g, 0, 0x1000, 0));
+        assert_eq!((d.save(), &h.ram, &h.irqs), (f.save(), &g.ram, &g.irqs));
+    }
+    /// A color source is asked for its law at each format-0 output; whatever it answers,
+    /// lines with no scene to paint are the same flat lines as without one (the colored
+    /// scene itself is `frame::paint_scene_with`'s, tested there).
+    #[test]
+    fn a_color_source_is_consulted_per_output_and_leaves_sceneless_lines_alone() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let counter = asked.clone();
+        let cube = std::sync::Arc::new(fujimod_emulator_imaging::color_cube::ColorCube::build(
+            |_| [100, 200, 60],
+        ));
+        let source: ColorSource = std::sync::Arc::new(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            Some(cube.clone())
+        });
+        let (d, mut h) = setup(0x1000, 0x10030002);
+        let mut d = d.with_color(source);
+        h.now = 33;
+        d.advance(&mut Cx::new(&mut h, 0, 0x1000, 0));
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
         let (mut f, mut g) = setup(0x1000, 0x10030002);
         g.now = 33;
         f.advance(&mut Cx::new(&mut g, 0, 0x1000, 0));

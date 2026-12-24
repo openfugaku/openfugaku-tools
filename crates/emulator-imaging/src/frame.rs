@@ -18,6 +18,7 @@
 //! Live scenes ([`live`]) are sampled at the moment of use: every live-view frame and every
 //! JPEG encode takes the newest frame the reader thread has completed, scaled bilinearly to the
 //! programmed size. The picture is a host input outside the checkpoint and the wiring hash.
+use crate::color_cube::ColorCube;
 use fujimod_emulator_devices::{Cx, HostSceneSlot};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -587,7 +588,7 @@ fn rows_422(
     marker: Option<usize>,
     emit: impl FnMut(usize, &[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
-    rows_422_mapped(view, width, height, marker, None, emit)
+    rows_422_mapped(view, width, height, marker, None, None, emit)
 }
 
 /// [`rows_422`] with every sRGB byte mapped through `map` first ([`exposure_map`]).
@@ -597,6 +598,7 @@ fn rows_422_mapped(
     height: usize,
     marker: Option<usize>,
     map: Option<&[u8; 256]>,
+    color: Option<&ColorCube>,
     mut emit: impl FnMut(usize, &[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut row = vec![0u8; width * 2];
@@ -604,7 +606,7 @@ fn rows_422_mapped(
     for y in 0..height {
         let key = row_key(view, y, height);
         if key.is_none() || key != previous {
-            row_422_mapped(view, y, width, height, marker, map, &mut row);
+            row_422_mapped(view, y, width, height, marker, map, color, &mut row);
         }
         previous = key;
         emit(y, &row)?;
@@ -620,7 +622,7 @@ fn row_422(
     marker: Option<usize>,
     row: &mut [u8],
 ) {
-    row_422_mapped(view, y, width, height, marker, None, row);
+    row_422_mapped(view, y, width, height, marker, None, None, row);
 }
 
 fn row_422_mapped(
@@ -630,8 +632,13 @@ fn row_422_mapped(
     height: usize,
     marker: Option<usize>,
     map: Option<&[u8; 256]>,
+    color: Option<&ColorCube>,
     row: &mut [u8],
 ) {
+    let ycbcr = |pixel| match color {
+        Some(cube) => cube.sample(pixel),
+        None => ycbcr(pixel),
+    };
     let mut first = [0; 3];
     rgb_line(view, y, width, height, marker, |x, pixel| {
         let pixel = match map {
@@ -1011,6 +1018,26 @@ pub fn paint_scene_exposed(
     frame: u64,
     exposure: f64,
 ) -> Result<bool, String> {
+    paint_scene_with(
+        cx, address, width, height, stride, layout, frame, exposure, None,
+    )
+}
+
+/// [`paint_scene_exposed`] with each pixel's sRGB converted to BT.601 limited-range Y, Cb, Cr by
+/// `color`, when given, instead of the shared raster law: the live view of a processor whose
+/// color the firmware programs.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_scene_with(
+    cx: &mut Cx<'_>,
+    address: u64,
+    width: u32,
+    height: u32,
+    stride: u32,
+    layout: YuvLayout,
+    frame: u64,
+    exposure: f64,
+    color: Option<&ColorCube>,
+) -> Result<bool, String> {
     let Some(scene) = scene_of(cx) else {
         return Ok(false);
     };
@@ -1025,7 +1052,7 @@ pub fn paint_scene_exposed(
     let map = exposure_map(exposure);
     match layout {
         YuvLayout::Packed422 => {
-            rows_422_mapped(&view, w, h, Some(marker), map.as_ref(), |y, row| {
+            rows_422_mapped(&view, w, h, Some(marker), map.as_ref(), color, |y, row| {
                 cx.ram_write(address + y as u64 * u64::from(stride), row)
             })?
         }
@@ -1034,7 +1061,7 @@ pub fn paint_scene_exposed(
             chroma_stride,
         } => {
             let mut writer = TwoPlaneWriter::new(address, stride, chroma, chroma_stride, w, h);
-            rows_422_mapped(&view, w, h, Some(marker), map.as_ref(), |y, row| {
+            rows_422_mapped(&view, w, h, Some(marker), map.as_ref(), color, |y, row| {
                 writer.row(cx, y, row)
             })?
         }
@@ -1166,6 +1193,7 @@ mod tests {
             1,
             None,
             Some(&std::array::from_fn(|v| v as u8)),
+            None,
             |_, row| {
                 a.copy_from_slice(row);
                 Ok(())
@@ -1189,6 +1217,22 @@ mod tests {
         let filtered = half_422(&bytes, 8, 2, Some([0, 0, 64, 128])).unwrap();
         assert_eq!(filtered, [4, 32, 128, 128, 64, 96, 128, 128]);
         assert!(half_422(&bytes, 8, 2, Some([0, 0, 0, 0])).is_err());
+    }
+
+    /// A colour cube replaces the shared raster law, and the output keeps its limited range.
+    #[test]
+    fn a_color_cube_converts_every_pixel() {
+        let view = View::Bars;
+        let cube = ColorCube::build(|[r, _, _]| [i32::from(r), 300, 60]);
+        let mut row = vec![0u8; 16];
+        row_422_mapped(&view, 0, 8, 1, None, None, Some(&cube), &mut row);
+        let mut plain = vec![0u8; 16];
+        row_422(&view, 0, 8, 1, None, &mut plain);
+        assert_ne!(row, plain);
+        for pair in row.chunks(4) {
+            assert!((16..=235).contains(&pair[0]) && (16..=235).contains(&pair[1]));
+            assert_eq!(pair[2..], [240, 60]);
+        }
     }
 
     /// Reusing rows with the same key gives the same lines as rendering every row.

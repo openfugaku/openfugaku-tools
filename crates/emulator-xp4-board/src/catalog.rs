@@ -926,7 +926,19 @@ impl Catalog {
         if !commands.is_empty() {
             out.insert("bank_command_registers".into(), json!(commands));
         }
-        out.insert("register_banks".into(), json!(self.register_storage()?));
+        let mut banks = self.register_storage()?;
+        if let Some(base) = out.get("live_color").and_then(Value::as_u64) {
+            let (lo, hi) = (base, base + crate::live_color::SIZE);
+            banks = banks
+                .into_iter()
+                .flat_map(|(a, b)| {
+                    [(a, b.min(lo)), (a.max(hi), b)]
+                        .into_iter()
+                        .filter(|&(x, y)| x < y)
+                })
+                .collect();
+        }
+        out.insert("register_banks".into(), json!(banks));
         Ok(())
     }
 
@@ -1029,6 +1041,14 @@ impl Catalog {
             })
             .collect::<Result<Vec<_>, String>>()?;
         out.insert("movdc".into(), json!(movdc));
+        // The body's live-view color unit page (opt-in), which the register storage then
+        // leaves to it (see `register_storage_fields`).
+        if let Some(live) = frames.get("live_color").filter(|v| v.is_object()) {
+            let base = live["base"]
+                .as_u64()
+                .ok_or("the live-view color unit needs a base")?;
+            out.insert("live_color".into(), json!(base));
+        }
         // The PHY's reset registers are read from a body, so a body that
         // declares none (the X-T4 2.12) runs without the PHY, as before.
         let input = &self.board["usb_phy_input"];
@@ -2095,6 +2115,32 @@ mod tests {
             let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
             assert!(!fields.contains_key("imaging_readout_hold"), "{id}");
         }
+    }
+
+    /// The X100V declares its live-view color page, which the register storage
+    /// then leaves to it; bodies that declare none keep it as storage.
+    #[test]
+    fn x100v_live_view_color_page_leaves_register_storage() {
+        let x100v =
+            Catalog::new(&ResolvedConfiguration::bundled("x100v-301-handoff").unwrap()).unwrap();
+        let fields = x100v.processor_fields().unwrap();
+        assert_eq!(fields["live_color"], 0xfff6_8000u64);
+        let banks: Vec<(u64, u64)> =
+            serde_json::from_value(fields["register_banks"].clone()).unwrap();
+        assert!(
+            banks
+                .iter()
+                .all(|&(lo, hi)| hi <= 0xfff6_8000 || 0xfff6_9000 <= lo)
+        );
+        assert!(banks.contains(&(0xfff6_0000, 0xfff6_8000)));
+        let xt3 = xt3().processor_fields().unwrap();
+        assert!(xt3.get("live_color").is_none());
+        let banks: Vec<(u64, u64)> = serde_json::from_value(xt3["register_banks"].clone()).unwrap();
+        assert!(
+            banks
+                .iter()
+                .any(|&(lo, hi)| lo <= 0xfff6_8000 && 0xfff6_9000 <= hi)
+        );
     }
 
     /// X-T3 5.11 movie recording expects one 1001/30000 s frame, 1801800

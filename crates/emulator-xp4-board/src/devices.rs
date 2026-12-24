@@ -1281,7 +1281,30 @@ impl Devices {
         &mut self,
         outputs: Vec<(u64, u32, u64, u64, u8)>,
         packed10: bool,
+        live_color: Option<u64>,
     ) -> Result<(), String> {
+        let color = match live_color {
+            Some(base) => {
+                let end = base + crate::live_color::SIZE;
+                if self
+                    .windows
+                    .iter()
+                    .any(|&(lo, hi, _)| base < hi && lo < end)
+                {
+                    return Err("Overlapping XP4 live-view color page".into());
+                }
+                let model = Arc::new(Mutex::new(crate::live_color::LiveColor::new(base)?));
+                let id = self.models.len();
+                self.windows.push((base, end, id));
+                self.models.push(Some(Box::new(Connected(model.clone()))));
+                // It never has a deadline.
+                self.deadline_inputs.insert(id, Vec::new());
+                let source: fujimod_emulator_xp4_display::movdc::ColorSource =
+                    Arc::new(move || model.lock().ok()?.cube());
+                Some(source)
+            }
+            None => None,
+        };
         for (base, irq, reset, period, luma) in outputs {
             if self
                 .windows
@@ -1294,6 +1317,9 @@ impl Devices {
                 fujimod_emulator_xp4_display::movdc::Movdc::new(base, irq, reset, period, luma)?;
             if packed10 {
                 model = model.accept_packed10();
+            }
+            if let Some(color) = &color {
+                model = model.with_color(color.clone());
             }
             // The output processes the frames the imaging receiver delivers, in any readout.
             // It takes its run bit at each of their starts.

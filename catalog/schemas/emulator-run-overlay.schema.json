@@ -480,6 +480,27 @@
       },
       "type": "object"
     },
+    "LiveColorInput": {
+      "additionalProperties": false,
+      "description": "A live-view color unit's page.",
+      "properties": {
+        "base": {
+          "description": "The page's base address.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "basis",
+        "base"
+      ],
+      "type": "object"
+    },
     "ResetAdcDial": {
       "additionalProperties": false,
       "description": "One command dial whose two phase lines are ADC channels.",
@@ -3020,6 +3041,17 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "live_color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LiveColorInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The processor's live-view color unit, whose programmed film law the\nprocessed frames carry (opt-in). Absent, they carry the shared raster\nlaw."
         },
         "luma": {
           "description": "Declared luma.",
