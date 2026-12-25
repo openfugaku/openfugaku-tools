@@ -1310,6 +1310,17 @@ pub trait Cpu {
     /// Engines that adopt this domain must observe every conflicting guest store.
     fn set_armv7a_exclusive_context(&self, _monitors: exclusive::Shared, _owner: exclusive::Owner) {
     }
+    /// Check a data access against the MPU of a processor that has one in
+    /// place of ARMv7-A page tables, at the current mode. The inner error is
+    /// the PMSAv7 fault status; `None` means the processor has no MPU.
+    fn mpu_check(
+        &self,
+        _address: u64,
+        _bytes: usize,
+        _access: Access,
+    ) -> Result<Option<Result<(), u32>>, String> {
+        Ok(None)
+    }
     /// Answer CBAR reads (`armv7a::cbar_read`) with the wired peripheral
     /// base in the engine instead of stopping before them. Returns whether
     /// the backend does.

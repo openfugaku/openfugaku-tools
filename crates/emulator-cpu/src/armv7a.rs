@@ -157,31 +157,40 @@ pub fn execute_exclusive_at(
         return Err(format!("unaligned ARMv7-A exclusive at {address:#x}"));
     }
     let access = if load { Access::Read } else { Access::Write };
-    if let Some(fault) = exclusive_data_abort(
-        address as u32,
-        access,
-        cpsr,
-        |crn, crm, opc2| {
-            cpu.coprocessor(
-                arm::Coprocessor {
-                    cp: 15,
-                    wide: false,
-                    secure: 0,
-                    crn,
-                    crm,
-                    opc1: 0,
-                    opc2,
-                },
-                None,
-            )
-            .map(|value| value as u32)
-        },
-        |address| {
-            let mut bytes = [0; 4];
-            cpu.read_memory(u64::from(address), &mut bytes)?;
-            Ok(u32::from_le_bytes(bytes))
-        },
-    )? {
+    let fault = if let Some(permitted) = cpu.mpu_check(address, size, access)? {
+        permitted.err().map(|status| DataAbort {
+            address: address as u32,
+            status,
+            access,
+        })
+    } else {
+        exclusive_data_abort(
+            address as u32,
+            access,
+            cpsr,
+            |crn, crm, opc2| {
+                cpu.coprocessor(
+                    arm::Coprocessor {
+                        cp: 15,
+                        wide: false,
+                        secure: 0,
+                        crn,
+                        crm,
+                        opc1: 0,
+                        opc2,
+                    },
+                    None,
+                )
+                .map(|value| value as u32)
+            },
+            |address| {
+                let mut bytes = [0; 4];
+                cpu.read_memory(u64::from(address), &mut bytes)?;
+                Ok(u32::from_le_bytes(bytes))
+            },
+        )?
+    };
+    if let Some(fault) = fault {
         // Exception entry clears the local reservation, even when this was
         // the failed STREX that would otherwise have consumed it.
         monitors.clear(owner);
