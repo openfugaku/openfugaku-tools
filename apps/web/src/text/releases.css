@@ -71,3 +71,7 @@
     column-gap: 8px;
   }
 }
+.releases-page .home-download {
+  position: static;
+  margin-bottom: 28px;
+}

@@ -200,17 +200,9 @@ export function SdBootV2Download(props: {
   );
   const recipeOptions = () => (
     <Show when={recipes().length}>
-      <button
-        type="button"
-        class="release-options"
-        aria-controls="sd-options"
-        aria-expanded={customizing() ? 'true' : 'false'}
-        onClick={() => setCustomizing(!customizing())}
-      >
-        Customize recipes
-      </button>
-      <div id="sd-options" hidden={!customizing()}>
-        <fieldset aria-label="Recipes" disabled={busy()}>
+      <fieldset disabled={busy()}>
+        <legend>Extras</legend>
+        <div class="sd-extra">
           <label>
             <input
               type="checkbox"
@@ -223,43 +215,51 @@ export function SdBootV2Download(props: {
                 )
               }
             />
-            <span>Recipes</span>
-            <small>{recipes().length}</small>
+            <span>Recipes ({recipes().length})</span>
           </label>
-          <div class="home-recipe-list">
-            <For each={recipes()}>
-              {(recipe) => (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={!excluded().has(recipe.path)}
-                    onChange={(event) => setExcluded([recipe.path], !event.currentTarget.checked)}
-                  />
-                  <span class="home-recipe">
-                    <span>{recipe.title ?? recipe.path.split('/').at(-1)}</span>
-                    <Show when={recipe.author}>
-                      {(author) => (
-                        <Show when={recipe.source} fallback={<small>{author()}</small>}>
-                          {(source) => (
-                            <a
-                              class="sd-source"
-                              href={source()}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              {author()}
-                            </a>
-                          )}
-                        </Show>
-                      )}
-                    </Show>
-                  </span>
-                </label>
-              )}
-            </For>
-          </div>
-        </fieldset>
-      </div>
+          <button
+            type="button"
+            class="release-options"
+            aria-controls="sd-recipes"
+            aria-expanded={customizing() ? 'true' : 'false'}
+            onClick={() => setCustomizing(!customizing())}
+          >
+            Customize
+          </button>
+        </div>
+        <div id="sd-recipes" class="home-recipe-list" hidden={!customizing()}>
+          <For each={recipes()}>
+            {(recipe) => (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!excluded().has(recipe.path)}
+                  onChange={(event) => setExcluded([recipe.path], !event.currentTarget.checked)}
+                />
+                <span class="home-recipe">
+                  <span>{recipe.title ?? recipe.path.split('/').at(-1)}</span>
+                  <Show when={recipe.author}>
+                    {(author) => (
+                      <Show when={recipe.source} fallback={<small>{author()}</small>}>
+                        {(source) => (
+                          <a
+                            class="sd-source"
+                            href={source()}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {author()}
+                          </a>
+                        )}
+                      </Show>
+                    )}
+                  </Show>
+                </span>
+              </label>
+            )}
+          </For>
+        </div>
+      </fieldset>
     </Show>
   );
   const downloadButton = () => (

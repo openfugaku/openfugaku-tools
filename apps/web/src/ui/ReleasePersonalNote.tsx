@@ -53,8 +53,8 @@ export function ReleasePersonalNote(props: { data?: SiteReleaseData }) {
         <time datetime="2026-12-16">December 16, 2026</time>
         <p>
           We’re expanding the release set to include the X-E2 and X-E2S today thanks to contributors{' '}
-          <a href="https://github.com/chris-rudmin">Christopher</a> and{' '}
-          <a href="https://github.com/shanecranor">Shane</a>.
+          <a href="https://github.com/chris-rudmin">@chris-rudmin</a> and{' '}
+          <a href="https://github.com/shanecranor">@shanecranor</a>.
         </p>
         <p>
           We’re having some growing pains as we work on support for the rest of Fujifilm’s camera
@@ -121,7 +121,7 @@ function PreviousNote(props: { data: SiteReleaseData }) {
               </a>
             </span>
           </span>{' '}
-          Special thanks to <a href="https://github.com/heytchap">heytchap</a> for turning the X70
+          Special thanks to <a href="https://github.com/heytchap">@heytchap</a> for turning the X70
           into a mini X100VI-plus with film simulations like{' '}
           <ManualFeatureLink page="film-effects" row="NEGATIVE">
             COLOR NEGATIVE

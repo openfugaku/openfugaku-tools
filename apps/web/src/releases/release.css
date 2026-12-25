@@ -54,8 +54,10 @@
 .release-page .home-download {
   position: static;
 }
-.release-page .home-sd-card fieldset:first-child {
+.release-page .home-sd-card fieldset {
   border-top: none;
+}
+.release-page .home-sd-card fieldset:first-child {
   padding-top: 0;
 }
 .release-page .sd-camera {
@@ -64,6 +66,16 @@
 .release-page .sd-camera small {
   font-size: 14px;
   text-align: right;
+}
+.sd-extra {
+  clear: both;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.release-page .sd-extra label {
+  font-size: 16px;
 }
 .release-options {
   font: inherit;
