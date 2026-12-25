@@ -2978,6 +2978,10 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "updater_latch": {
+          "description": "Mirror a running RTC into bit 15 of the register-zero read word, the X-T30 updater's latch acknowledgement.",
+          "type": "boolean"
         }
       },
       "required": [

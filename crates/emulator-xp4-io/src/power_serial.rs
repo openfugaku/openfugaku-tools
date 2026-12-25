@@ -98,6 +98,9 @@ pub struct PowerSerial {
     /// Opt-in to the eye-sensor commit word at register 38 bit 15, the same
     /// word X-T3 treats as the RTC alarm interrupt.
     eye_commit: bool,
+    /// Opt-in to mirroring a running RTC into bit 15 of a register-zero read
+    /// word, the X-T30 updater's latch acknowledgement.
+    updater_latch: bool,
     registers: BTreeMap<(bool, u8), u16>,
     edge: u64,
     phase: u8,
@@ -163,6 +166,7 @@ impl PowerSerial {
             bank_inputs: BTreeMap::new(),
             moved: BTreeMap::new(),
             eye_commit: false,
+            updater_latch: false,
             registers: BTreeMap::new(),
             edge: 0,
             phase: 0,
@@ -196,6 +200,13 @@ impl PowerSerial {
     /// meaning of the same bit is the unmodeled RTC alarm interrupt.
     pub fn with_eye_commit(mut self, enabled: bool) -> Self {
         self.eye_commit = enabled;
+        self
+    }
+    /// Reflect a running RTC in bit 15 of the register-zero read word. The
+    /// X-T30 updater latches the RTC by writing register 32 = 0x8000 and
+    /// polls register 0 expecting that bit; stopping the RTC clears it.
+    pub fn with_updater_latch(mut self, enabled: bool) -> Self {
+        self.updater_latch = enabled;
         self
     }
     fn declared_input(&self, bank: bool, register: u8) -> Option<u16> {
@@ -267,6 +278,8 @@ struct PowerState {
     #[serde(default)]
     eye_commit: bool,
     #[serde(default)]
+    updater_latch: bool,
+    #[serde(default)]
     moved: BTreeMap<u8, u16>,
     registers: Vec<(bool, u8, u16)>,
     phase: u8,
@@ -292,6 +305,7 @@ impl PowerSerial {
                 .map(|(&(bank, register), &value)| (bank, register, value))
                 .collect(),
             eye_commit: self.eye_commit,
+            updater_latch: self.updater_latch,
             moved: self.moved.clone(),
             registers: self
                 .registers
@@ -336,6 +350,7 @@ impl PowerSerial {
             || state.bank_inputs.len() != bank_inputs.len()
             || bank_inputs != self.bank_inputs
             || state.eye_commit != self.eye_commit
+            || state.updater_latch != self.updater_latch
             || state
                 .moved
                 .iter()
@@ -419,7 +434,14 @@ impl Input for PowerSerial {
                 } else if let Some(v) = self.declared_input(bank, register) {
                     // Declared read-only words: the accessory status, the battery
                     // sample and the ADC/status inputs. Nothing is retained.
-                    self.response = v;
+                    self.response = if self.updater_latch
+                        && register == 0
+                        && self.rtc.0.running
+                    {
+                        v | 0x8000
+                    } else {
+                        v
+                    };
                 } else {
                     return Err(format!("Unsupported power SPI read register{register}"));
                 }
@@ -482,7 +504,7 @@ impl Input for PowerSerial {
         json!({"kind":"power-registers","port":self.port,"pin":self.pin,"active_high":self.active_high,
         "idle":self.idle,"inputs":self.inputs,
         "bank_inputs":self.bank_inputs.iter().map(|(&(b,r),&v)|(b,r,v)).collect::<Vec<_>>(),
-        "eye_commit":self.eye_commit,"moved":self.moved,
+        "eye_commit":self.eye_commit,"updater_latch":self.updater_latch,"moved":self.moved,
         "registers":self.registers.iter().map(|(&(b,r),&v)|(b,r,v)).collect::<Vec<_>>(),
         "command_output":self.command_output,"accepted_output":self.accepted_output,
         "phase":self.phase,"header":self.header,"high":self.high,"response":self.response,"edge":self.edge,"rtc":self.rtc})
@@ -1220,5 +1242,58 @@ mod tests {
         resumed.restore(&saved).unwrap();
         assert_eq!(resumed.save(), saved);
         assert!(make().restore(&saved).is_err());
+    }
+
+    #[test]
+    fn updater_latch_mirrors_a_running_rtc_in_register_zero_only_behind_its_flag() {
+        let pins = Pins::new([0; 16]);
+        let mut gpio = Gpio::new(BASE, pins.clone()).unwrap();
+        gpio.write(
+            &mut Cx::new(&mut Clock, 0, 0, 0),
+            BASE + 12 * 64,
+            4,
+            (1 << 21) | (1 << 5),
+        );
+        let make = |latch: bool| {
+            PowerSerial::new(
+                pins.clone(),
+                12,
+                5,
+                true,
+                false,
+                [(0, 0), (1, 0), (2, 0), (3, 0), (32, 0), (34, 0), (35, 0)].into(),
+                54_000_000,
+                None,
+            )
+            .unwrap()
+            .with_updater_latch(latch)
+        };
+        let read_zero = |peer: &mut PowerSerial| {
+            [
+                peer.exchange(8, 0, 0).unwrap(),
+                peer.exchange(8, 0, 0).unwrap(),
+                peer.exchange(8, 0, 0).unwrap(),
+            ]
+        };
+        let write_rtc_control = |peer: &mut PowerSerial, value: u16| {
+            peer.exchange(8, 32 << 2 | 1, 0).unwrap();
+            peer.exchange(8, value >> 8, 1).unwrap();
+            peer.exchange(8, value & 255, 2).unwrap();
+        };
+        let mut peer = make(true);
+        assert_eq!(read_zero(&mut peer), [0, 0, 0]);
+        // The updater latches the RTC with register 32 = 0x8000 (`81 80 00`).
+        write_rtc_control(&mut peer, 0x8000);
+        assert_eq!(read_zero(&mut peer), [0, 0x80, 0]);
+        let saved = peer.save();
+        let mut resumed = make(true);
+        resumed.restore(&saved).unwrap();
+        assert_eq!(read_zero(&mut resumed), [0, 0x80, 0]);
+        assert!(make(false).restore(&saved).is_err());
+        write_rtc_control(&mut peer, 0);
+        assert_eq!(read_zero(&mut peer), [0, 0, 0]);
+        let mut disabled = make(false);
+        write_rtc_control(&mut disabled, 0x8000);
+        assert_eq!(read_zero(&mut disabled), [0, 0, 0]);
     }
 }

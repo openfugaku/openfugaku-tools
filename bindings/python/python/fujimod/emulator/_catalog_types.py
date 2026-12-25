@@ -6199,6 +6199,7 @@ class ResetPowerRegisters(TypedDict, total=False):
     inputs: Required[dict[str, int]]
     rtc_basis: Required[str]
     rtc_ticks_per_second: Required[int]
+    updater_latch: NotRequired[bool]
 
 
 class ResetProcessedFrameInput(TypedDict, total=False):

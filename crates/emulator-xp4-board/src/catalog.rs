@@ -545,6 +545,13 @@ impl Catalog {
                     return Err("XP4 board selects more than one stabilizer link".into());
                 }
             } else if let Some(power) = pin.get("power_registers") {
+                let updater_latch = match power.get("updater_latch") {
+                    None => false,
+                    Some(Value::Bool(value)) => *value,
+                    Some(_) => {
+                        return Err("XP4 power SPI updater_latch must be a boolean".into());
+                    }
+                };
                 let cs = &power["chip_select"];
                 out.insert(
                     "power_spi".into(),
@@ -558,6 +565,9 @@ impl Catalog {
                         power["rtc_ticks_per_second"]
                     ]),
                 );
+                if updater_latch {
+                    out.insert("power_spi_updater_latch".into(), json!(true));
+                }
             } else if let Some(power) = pin.get("power_checksum_registers") {
                 let cs = &power["chip_select"];
                 let writes: Vec<Value> = power["disable_writes"]

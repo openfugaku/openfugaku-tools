@@ -578,6 +578,7 @@ impl Devices {
         command_output: Option<fujimod_emulator_xp4_io::power_serial::ExactCommandOutput>,
         bank_inputs: Vec<(bool, u8, u16)>,
         eye_commit: bool,
+        updater_latch: bool,
     ) -> Result<(), String> {
         let pins = self
             .pins
@@ -595,7 +596,8 @@ impl Devices {
             command_output,
         )?
         .with_bank_inputs(bank_inputs)?
-        .with_eye_commit(eye_commit);
+        .with_eye_commit(eye_commit)
+        .with_updater_latch(updater_latch);
         self.pin_peers.push(self.models.len());
         self.spi_input(base, Box::new(part))
     }

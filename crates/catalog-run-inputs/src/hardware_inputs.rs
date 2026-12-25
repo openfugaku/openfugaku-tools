@@ -948,6 +948,10 @@ pub struct PowerRegisters {
     pub rtc_basis: String,
     /// Declared rtc ticks per second.
     pub rtc_ticks_per_second: u64,
+    /// Mirror a running RTC into bit 15 of the register-zero read word, the
+    /// X-T30 updater's latch acknowledgement.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub updater_latch: bool,
 }
 
 /// Declared disable writes facts.

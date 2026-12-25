@@ -85,6 +85,7 @@ pub(crate) fn build(
         power_spi_command_output,
         power_spi_bank_inputs,
         power_spi_eye_commit,
+        power_spi_updater_latch,
         stabilizer_link,
         xp4_lens_link,
         checksum_power_spi,
@@ -125,7 +126,11 @@ pub(crate) fn build(
     if power_spi_command_output.is_some() && power_spi.is_none() {
         return Err("Command output requires power SPI peer".into());
     }
-    if (!power_spi_bank_inputs.is_empty() || power_spi_eye_commit) && power_spi.is_none() {
+    if (!power_spi_bank_inputs.is_empty()
+        || power_spi_eye_commit
+        || power_spi_updater_latch)
+        && power_spi.is_none()
+    {
         return Err("Power SPI options require a power SPI peer".into());
     }
     // Check the optional byte-controller declarations before building any device.
@@ -692,6 +697,7 @@ pub(crate) fn build(
                 power_spi_command_output,
                 power_spi_bank_inputs,
                 power_spi_eye_commit,
+                power_spi_updater_latch,
             )?;
     }
     if checksum_power_alarm.is_some() && checksum_power_spi.is_none() {

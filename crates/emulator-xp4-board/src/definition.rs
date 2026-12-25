@@ -272,6 +272,10 @@ pub struct Definition {
     /// the RTC alarm interrupt on bodies that do not opt in.
     #[serde(default)]
     pub power_spi_eye_commit: bool,
+    /// Mirror a running RTC into bit 15 of the power peer's register-zero
+    /// read word, the X-T30 updater's latch acknowledgement.
+    #[serde(default)]
+    pub power_spi_updater_latch: bool,
     /// The in-body stabilizer controller as an SPI controller's input, with
     /// its GPIO wiring (see `fujimod_emulator_xp4_io::stabilizer_link`).
     /// Requires GPIO wiring.
