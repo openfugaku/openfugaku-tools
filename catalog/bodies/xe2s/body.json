@@ -2061,6 +2061,30 @@
               "irq0",
               "irq1"
             ],
+            "name": "image_transfer",
+            "windows": [
+              {
+                "base": 4294328320,
+                "size": 32
+              }
+            ],
+            "model": {
+              "kind": "image-transfer",
+              "irq": {
+                "core": 0,
+                "line": 73
+              }
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [
+              "irq0",
+              "irq1"
+            ],
             "name": "avc_codec",
             "windows": [
               {
@@ -3195,6 +3219,7 @@
           "rawstatistics",
           "stillisp",
           "imagewarp",
+          "imagetransfer",
           "avccodec",
           "jpegencoder",
           "rawreadback",
@@ -3235,6 +3260,7 @@
           "rawstatistics",
           "stillisp",
           "imagewarp",
+          "imagetransfer",
           "avccodec",
           "jpegencoder",
           "rawreadback",
@@ -3434,6 +3460,11 @@
           {
             "kind": "ImageWarpControl",
             "name": "imagewarp",
+            "refs": {}
+          },
+          {
+            "kind": "ImageTransferControl",
+            "name": "imagetransfer",
             "refs": {}
           },
           {

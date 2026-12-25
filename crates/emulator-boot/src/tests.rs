@@ -1380,28 +1380,34 @@ fn x70_camera_ui_rate_changes_only_the_instruction_rate() {
 #[test]
 fn exr2_image_transfer_maps_cpu_pages_and_keeps_device_register_bounds() {
     // The image-transfer block occupies 32 bytes, smaller than a CPU page.
-    let prepared = crate::prepare("x70-110-rec", &[]).unwrap();
-    for core in 0..2 {
-        let aperture = prepared
-            .execution
-            .peripherals
+    for firmware in ["x70-110-rec", "xe2-411", "xe2s-111", "x30-103"] {
+        let prepared = crate::prepare(firmware, &[]).unwrap();
+        for core in 0..2 {
+            let aperture = prepared
+                .execution
+                .peripherals
+                .iter()
+                .find(|p| {
+                    p.core == core
+                        && p.address <= 0xfff64000
+                        && p.address + p.size as u64 >= 0xfff65000
+                })
+                .unwrap_or_else(|| {
+                    panic!("{firmware}: both CPUs must map the image-transfer page")
+                });
+            assert_eq!(aperture.address % 0x1000, 0, "{firmware}");
+            assert_eq!(aperture.physical % 0x1000, 0, "{firmware}");
+            assert_eq!(aperture.size % 0x1000, 0, "{firmware}");
+        }
+        let window = prepared.devices_value["nodes"]
+            .as_array()
+            .unwrap()
             .iter()
-            .find(|p| {
-                p.core == core && p.address <= 0xfff64000 && p.address + p.size as u64 >= 0xfff65000
-            })
-            .expect("both CPUs must map the image-transfer page");
-        assert_eq!(aperture.address % 0x1000, 0);
-        assert_eq!(aperture.physical % 0x1000, 0);
-        assert_eq!(aperture.size % 0x1000, 0);
+            .flat_map(|node| node["windows"].as_array().unwrap())
+            .find(|window| window["base"] == 0xfff64000u64)
+            .unwrap_or_else(|| panic!("{firmware}: no image-transfer window"));
+        assert_eq!(window["size"], 0x20, "{firmware}");
     }
-    let window = prepared.devices_value["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|node| node["windows"].as_array().unwrap())
-        .find(|window| window["base"] == 0xfff64000u64)
-        .unwrap();
-    assert_eq!(window["size"], 0x20);
 }
 
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
@@ -1535,6 +1541,19 @@ fn exr2_x_trans_bodies_declare_the_avc_codec() {
         assert_eq!(
             model(&run, "avc_codec"),
             model(&x70, "avc_codec"),
+            "{firmware}"
+        );
+    }
+}
+
+#[test]
+fn exr2_x_trans_bodies_declare_the_image_transfer_controller() {
+    let x70 = prepare("x70-110-rec", &[]).unwrap();
+    for firmware in ["xe2-411", "xe2s-111", "x30-103"] {
+        let run = prepare(firmware, &[]).unwrap();
+        assert_eq!(
+            model(&run, "image_transfer"),
+            model(&x70, "image_transfer"),
             "{firmware}"
         );
     }
