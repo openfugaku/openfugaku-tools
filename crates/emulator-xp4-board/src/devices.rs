@@ -3182,7 +3182,7 @@ mod imaging_admission_tests {
         use fujimod_emulator_sensor_input::sensor::GeneratorTiming;
         let timing = |lines| {
             Some(GeneratorTiming {
-                readout: 0,
+                readouts: vec![0],
                 shutter: 0x18,
                 clock_hz: 1,
                 ticks_per_second: 1,
@@ -3214,21 +3214,21 @@ mod imaging_admission_tests {
         use fujimod_emulator_sensor_input::sensor::GeneratorTiming;
         // One tick a clock.
         let timing = Some(GeneratorTiming {
-            readout: 0,
+            readouts: vec![0],
             shutter: 0x18,
             clock_hz: 1,
             ticks_per_second: 1,
             display_synced_lines: None,
         });
         // Readout 0 with a shutter line of 18: the generator's 20 lines of 10 clocks.
-        let declared = frame_starts(timing, &[(0x01, 0), (0x18, 18), (0x19, 0)]);
+        let declared = frame_starts(timing.clone(), &[(0x01, 0), (0x18, 18), (0x19, 0)]);
         assert!(declared.len() >= 2, "{declared:?}");
         assert!(
             declared.windows(2).all(|w| w[1] - w[0] == 200),
             "{declared:?}"
         );
         // Another readout keeps the stand-in period.
-        let other = frame_starts(timing, &[(0x01, 5), (0x18, 18), (0x19, 0)]);
+        let other = frame_starts(timing.clone(), &[(0x01, 5), (0x18, 18), (0x19, 0)]);
         assert!(other.windows(2).all(|w| w[1] - w[0] == 100), "{other:?}");
         assert!(other.len() > declared.len());
         // So does the still read-out (shutter line 1) of the timed readout.

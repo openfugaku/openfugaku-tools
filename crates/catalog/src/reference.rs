@@ -2822,7 +2822,6 @@ impl Part {
                 crate::assembly::PeripheralPart::ImageSensor {
                     read_gate,
                     standby_gate,
-                    fast_readout,
                     generator_timing,
                     still_optical_black: _,
                     basis,
@@ -2830,11 +2829,11 @@ impl Part {
                     .iter()
                     .chain(standby_gate)
                     .any(|gate| gate.mask == 0)
-                    || fast_readout
-                        .is_some_and(|readout| readout.readout == 0 || readout.line_ns == 0)
-                    || generator_timing
-                        .is_some_and(|timing| timing.readout == 0 || timing.clock_hz == 0)
-                    || (fast_readout.is_some() && generator_timing.is_some())
+                    || generator_timing.as_ref().is_some_and(|timing| {
+                        timing.readouts.is_empty()
+                            || timing.readouts.contains(&0)
+                            || timing.clock_hz == 0
+                    })
                     || basis.trim().is_empty() =>
                 {
                     return Err(format!("image sensor part {} is invalid", self.id));

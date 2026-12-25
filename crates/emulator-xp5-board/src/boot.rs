@@ -2438,7 +2438,6 @@ fn block_window(
                             fujimod_catalog::assembly::PeripheralPart::ImageSensor {
                                 read_gate,
                                 standby_gate,
-                                fast_readout,
                                 generator_timing,
                                 still_optical_black,
                                 ..
@@ -2446,7 +2445,6 @@ fn block_window(
                     } => Some((
                         read_gate,
                         standby_gate,
-                        fast_readout,
                         generator_timing,
                         still_optical_black,
                     )),
@@ -2462,8 +2460,7 @@ fn block_window(
                     sensors.len()
                 ));
             };
-            let (read_gate, standby_gate, fast_readout, generator_timing, still_optical_black) =
-                sensor_facts;
+            let (read_gate, standby_gate, generator_timing, still_optical_black) = sensor_facts;
             if let Some([samples, lines]) = still_optical_black {
                 options.insert(
                     "still_optical_black".into(),
@@ -2481,17 +2478,10 @@ fn block_window(
                     options.insert(key.into(), toml::Value::Table(row));
                 }
             }
-            if let Some(readout) = fast_readout {
-                options.insert(
-                    "frame_timing_readout".into(),
-                    integer(u64::from(readout.readout)),
-                );
-                options.insert("frame_timing_line_ns".into(), integer(readout.line_ns));
-            }
             if let Some(timing) = generator_timing {
                 options.insert(
-                    "generator_timing_readout".into(),
-                    integer(u64::from(timing.readout)),
+                    "generator_timing_readouts".into(),
+                    timing.readouts.clone().into(),
                 );
                 options.insert(
                     "generator_timing_shutter".into(),
@@ -3899,6 +3889,19 @@ mod image_sensor_tests {
         ]))
     }
 
+    /// The timed readouts, the shutter register and the generator clock.
+    fn timing(options: &toml::Table) -> (Vec<u8>, i64, i64) {
+        let number = |key: &str| options[key].as_integer().unwrap();
+        (
+            options["generator_timing_readouts"]
+                .clone()
+                .try_into()
+                .unwrap(),
+            number("generator_timing_shutter"),
+            number("generator_timing_clock_hz"),
+        )
+    }
+
     #[test]
     fn the_sensor_window_carries_the_body_sensor_part() {
         for firmware in ["xt5-431", "xh2-530", "xe5-112", "x100vi-131"] {
@@ -3910,23 +3913,11 @@ mod image_sensor_tests {
             let gated = !firmware.starts_with("xh2") && !firmware.starts_with("xe5");
             let standby = gated.then(|| gate(0, 1));
             assert_eq!(options.get("standby_gate"), standby.as_ref(), "{firmware}");
-            assert_eq!(
-                (
-                    options["frame_timing_readout"].as_integer(),
-                    options["frame_timing_line_ns"].as_integer()
-                ),
-                (Some(7), Some(6000)),
-                "{firmware}"
-            );
+            assert_eq!(timing(&options), (vec![1, 3, 5, 7, 35], 24, 72_000_000));
         }
-        // The X-H2S sensor has neither gate and no decoded readout.
+        // The X-H2S sensor has neither gate and no timed readout.
         let options = sensor(&ResolvedConfiguration::bundled("xh2s-730").unwrap()).unwrap();
-        for key in [
-            "read_gate",
-            "standby_gate",
-            "frame_timing_readout",
-            "frame_timing_line_ns",
-        ] {
+        for key in ["read_gate", "standby_gate", "generator_timing_readouts"] {
             assert!(!options.contains_key(key), "xh2s {key}");
         }
         // The X-M5's X-Trans CMOS 4 opens register 0x51 bit 3 before its first read, as the
@@ -3934,19 +3925,12 @@ mod image_sensor_tests {
         let options = sensor(&ResolvedConfiguration::bundled("xm5-130").unwrap()).unwrap();
         assert_eq!(options.get("read_gate"), Some(&gate(0x51, 8)));
         assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)));
-        assert!(!options.contains_key("frame_timing_readout"));
+        assert_eq!(timing(&options), (vec![17], 24, 72_000_000));
         // The X-S20's X-Trans CMOS 4 drives fast AF (reg 0x01 = 17) from the timing generator.
         let options = sensor(&ResolvedConfiguration::bundled("xs20-330").unwrap()).unwrap();
         assert_eq!(options.get("read_gate"), Some(&gate(0x51, 8)));
         assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)));
-        assert_eq!(
-            (
-                options["generator_timing_readout"].as_integer(),
-                options["generator_timing_shutter"].as_integer(),
-                options["generator_timing_clock_hz"].as_integer(),
-            ),
-            (Some(17), Some(24), Some(72_000_000))
-        );
+        assert_eq!(timing(&options), (vec![17], 24, 72_000_000));
     }
 
     #[test]
