@@ -1534,6 +1534,7 @@ mod tests {
         for (id, first) in [
             ("xt4-212", Some(31)),
             ("xe4-201", Some(42)),
+            ("xt30ii-204", Some(42)),
             ("xt3-511", None),
             ("xt30-201", None),
         ] {
