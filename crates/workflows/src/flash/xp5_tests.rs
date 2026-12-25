@@ -494,12 +494,9 @@ fn matching_control_reads_mapped_flash_in_registered_e1_capacity_chunks() {
 fn only_the_reader_that_checks_the_guard_and_borrows_debug_access_skips_preparation() {
     let (_, mut flash, _, _) = fixture();
     assert!(!crate::flash::requires_service_session(&flash));
-    for transport in [
-        None,
-        Some("exr2-query-heap"),
-        Some("xpp-cmd-callback"),
-        Some("xp4-stock-query"),
-    ] {
+    flash.transport = Some("xp4-stock-query".into());
+    assert!(!crate::flash::requires_service_session(&flash));
+    for transport in [None, Some("exr2-query-heap"), Some("xpp-cmd-callback")] {
         flash.transport = transport.map(str::to_owned);
         assert!(crate::flash::requires_service_session(&flash));
     }
