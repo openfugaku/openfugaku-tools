@@ -64,14 +64,14 @@
         }
       ],
       "processed_frame_input": {
-        "basis": "Stand-in, not measured on an X-T30 II. The frame period and luma are those of the public X-E4 record, where they are declared.",
-        "frame_period_ticks": 1000000,
+        "basis": "Stand-in, not measured on an X-T30 II. The MOVDC outputs keep the sensor's declared frame period, as in the X-S10, X-T30 and X-T4 records. The luma is that of the public X-E4 record, where it is declared.",
+        "frame_period_ticks": 900900,
         "luma": 81
       },
       "sensor_input": {
-        "basis": "Stand-in, not measured on an X-T30 II. The frame timing and the flat scene are those of the public X-E4 record, where they are declared. The part xt3-image-sensor is a stand-in too: the emulator needs one image-sensor part, and this is the one of the public X-E4 and X-S10 records. That the X-T30 II sensor uses the same registers is not verified.",
-        "frame_active_ticks": 10000,
-        "frame_period_ticks": 4000000,
+        "basis": "Stand-in, not measured on an X-T30 II. The frame period is declared as 1001/60000 s, with half of it active, as in the X-S10, X-T30 and X-T4 records. With the 74 ms of the X-E4 record the emulated AF-C did not settle on the scene. 2.04's rate table (0x25ea984) gives still live view the numbers 1001 and 60000 with a factor of 2, which may mean 29.97 frames a second; this is open. The flat scene is that of the public X-E4 record, where it is declared. The part xt3-image-sensor is a stand-in too: the emulator needs one image-sensor part, and this is the one of the public X-E4 and X-S10 records. That the X-T30 II sensor uses the same registers is not verified.",
+        "frame_active_ticks": 450450,
+        "frame_period_ticks": 900900,
         "statistics_scene": {
           "black_level": 1024,
           "luma": 4096,
@@ -93,13 +93,20 @@
         "jedec_id": 32
       },
       "xp4_storage_dma_audio": {
-        "basis": "Seen in the emulator with the drive dial at MOVIE: 2.04 starts storage DMA channel 4 from the serial audio port 0 receive FIFO 0xfff4f000 into RAM and channel 8 from RAM to serial audio port 1 (0xfff78004), both in 5760-byte blocks on a linked descriptor list. Without this declaration both starts are refused and end the run. The byte rate (48 kHz, two 32-bit slots) and the end-of-list interrupt are those of the X-T30 record, where they are stand-ins; not measured on an X-T30 II.",
+        "basis": "Seen in the emulator with the drive dial at MOVIE: 2.04 starts storage DMA channel 4 from the serial audio port 0 receive FIFO 0xfff4f000 into RAM and channel 8 from RAM to serial audio port 1 (0xfff78004), both in 5760-byte blocks on a linked descriptor list. Channel 7 sends the same block size from RAM to serial audio port 0 (0xfff4f004) when AF-S has found focus. Without this declaration these starts are refused and end the run. The byte rate (48 kHz, two 32-bit slots) and the end-of-list interrupt are those of the X-T30 record, where they are stand-ins; not measured on an X-T30 II.",
         "channels": [
           4,
+          7,
           8
         ],
         "bytes_per_second": 384000,
         "irq_at_end": true
+      },
+      "xp4_sensor_frame_timing": {
+        "basis": "2.04 AF-S half press, as in the X-S10 3.11 record. For the contrast scan 2.04 selects sensor readout 17 (register 0x01 = 0x11; 0x0b in still live view) and writes a frame of 340 lines (+0x194) of 526 sensor clocks (+0x198): 2.484 ms at 72 MHz. Its own AF frame period [0x02903c14], set by 0x023f4fa8, is 2498 us, and it skips 9 frames after a scan start [0x028cc66c]. These functions are the X-S10's 0x024b4c78 and 0x0243ca84 (here 0x0237de68). On the stand-in frame period the emulated lens ended 48 to 250 of its 4000 units away from the scene although the frame turned green, or the frame turned red; with this entry it mostly ends within 7 units when the frame turns green, and up to 31 off when the scene is just beyond the start position. The shutter line (registers 0x18 low, 0x19 high) is 167 during the scan. Still live view writes 65500 lines of 388 clocks (418 with the focus selector at C), which is not its frame length, so the other readouts keep the stand-in period; so does AF-C, which stays on readout 11 and writes 1722 lines of 418 clocks (10.0 ms). The words are the firmware's writes, read in emulation; the 72 MHz clock is the X-T4 record's, not measured on an X-T30 II.",
+        "readout": 17,
+        "shutter_register": 24,
+        "clock_hz": 72000000
       },
       "shutter": {
         "basis": "The 2.04 GPIO source table at 0x16925c4 puts the shutter sensors 0x22 and 0x23 on pads 0.3 and 10.2 and the motor outputs 0x1d and 0x1e on pads 1.0 and 1.1; the end check 0x23ab670 can require both sensors high. The two positions, the mode latch, the interrupt line and both times are those of the public X-S10 record, where they are inferred or borrowed; not measured on an X-T30 II. Without a shutter, live view shows a message to turn the camera off and on.",
