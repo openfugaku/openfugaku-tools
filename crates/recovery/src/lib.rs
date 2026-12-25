@@ -19,6 +19,8 @@ mod xp4;
 mod xp5;
 pub mod xpp;
 use fujimod_catalog_sd_boot_v2::FirmwareSdBootV2;
+pub use fujimod_release_manifest::SdCardFile;
+use fujimod_release_manifest::{STORE_PREFIX, first_install};
 use image::{File, Packaging, Plan, Result, require};
 use serde::{Deserialize, Serialize};
 pub use xp4::{ColdStart, FileApi, SdCardRead, Setup, sd_card_fast_read::PackedStage};
@@ -213,6 +215,8 @@ pub struct Recipe {
     pub firmware_update: Option<serde_json::Value>,
     pub missing: Vec<String>,
 }
+/// The published path of a release's stage 3 file.
+pub const SD_BOOT_V2_STAGE3: &str = "/boot/fujimod.bin";
 /// The bundled XP5 SD boot v2 facts of a firmware.
 fn sd_boot_v2_facts(firmware_id: &str) -> Result<FirmwareSdBootV2> {
     let documents: Vec<FirmwareSdBootV2> = serde_json::from_str(include_str!(concat!(
@@ -224,6 +228,61 @@ fn sd_boot_v2_facts(firmware_id: &str) -> Result<FirmwareSdBootV2> {
         .into_iter()
         .find(|facts| facts.firmware_id == firmware_id)
         .ok_or_else(|| image::Error::Invalid(format!("No SD boot v2 facts for {firmware_id}")))
+}
+/// The two loader files of XP5 SD boot v2, `marble_init.bin` and `FM_XP5.BIN`, for
+/// every body in `recipes`, in that order. They read no update file.
+pub fn build_sd_boot_v2_stages(recipes: &[Recipe]) -> Result<Vec<File>> {
+    let inputs = recipes
+        .iter()
+        .map(Recipe::sd_boot_v2_inputs)
+        .collect::<Result<Vec<_>>>()?;
+    let bodies: Vec<_> = inputs
+        .iter()
+        .map(|(setup, facts)| (*setup, facts))
+        .collect();
+    xp5::sd_boot_v2_stages::package(&bodies)
+}
+/// Every file of an SD card that starts `recipe`'s installed firmware with a first install
+/// of one release: the two loader files for the bodies in `loaders`, then the release
+/// store. `release` pairs each published path with its bytes and holds the stage 3
+/// file as [`SD_BOOT_V2_STAGE3`].
+pub fn build_sd_boot_v2_two_stage(
+    recipe: &Recipe,
+    loaders: &[Recipe],
+    version: &str,
+    release: &[(String, Vec<u8>)],
+) -> Result<Vec<SdCardFile>> {
+    require(
+        loaders
+            .iter()
+            .any(|loader| loader.firmware_id == recipe.firmware_id),
+        "The SD boot v2 stages leave out the release's firmware",
+    )?;
+    let (_, facts) = recipe.sd_boot_v2_inputs()?;
+    let (_, stage3) = release
+        .iter()
+        .find(|(path, _)| path == SD_BOOT_V2_STAGE3)
+        .ok_or_else(|| {
+            image::Error::Invalid(format!("The release has no {SD_BOOT_V2_STAGE3} (stage 3)"))
+        })?;
+    let staged = xp5::stage3::check(stage3, &facts)?;
+    let store = first_install(&recipe.firmware_id.to_ascii_uppercase(), version, release)
+        .map_err(|error| image::Error::Invalid(error.to_string()))?;
+    for path in staged {
+        // Other paths may be files the user keeps on the SD card.
+        require(
+            !path.starts_with(STORE_PREFIX) || store.iter().any(|file| file.path == path),
+            &format!("Stage 3 stages {path}, which the release does not hold"),
+        )?;
+    }
+    Ok(build_sd_boot_v2_stages(loaders)?
+        .into_iter()
+        .map(|file| SdCardFile {
+            path: file.name,
+            bytes: file.bytes,
+        })
+        .chain(store)
+        .collect())
 }
 impl Recipe {
     pub fn missing_facts(&self) -> Vec<String> {
@@ -377,6 +436,10 @@ impl Recipe {
     /// `marble_init.bin` of XP5 SD boot v2 from the bundled facts of this firmware. The
     /// startup runs the installed firmware, so no update file is read.
     pub fn build_sd_boot_v2(&self) -> Result<Vec<image::File>> {
+        let (setup, facts) = self.sd_boot_v2_inputs()?;
+        xp5::sd_boot_v2::package(setup, &facts)
+    }
+    fn sd_boot_v2_inputs(&self) -> Result<(&Xp5Setup, FirmwareSdBootV2)> {
         let facts = sd_boot_v2_facts(&self.firmware_id)?;
         require(
             facts.update_sha256 == self.source_sha256,
@@ -388,7 +451,7 @@ impl Recipe {
                 self.missing.join(", ")
             ))
         })?;
-        xp5::sd_boot_v2::package(setup, &facts)
+        Ok((setup, facts))
     }
     /// Boot files retain the stock updater and storage drivers. DAT is copied
     /// verbatim to its required root filename, including signed containers.

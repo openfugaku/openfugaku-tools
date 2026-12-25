@@ -21,7 +21,9 @@ mod speed_template {
     include!(concat!(env!("OUT_DIR"), "/xp5_speed_loader.rs"));
 }
 pub(crate) mod sd_boot_v2;
+pub(crate) mod sd_boot_v2_stages;
 pub mod speed;
+pub(crate) mod stage3;
 static SPEED_LOADER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Use the speed build in place of the default card loader for the startups that take it.
 pub fn use_speed_loader(on: bool) {
@@ -1080,6 +1082,13 @@ fn clear_ram(
     Ok(())
 }
 
+fn check_transfer_clock(divider: u8) -> Result<()> {
+    require(
+        (1..=0x80).contains(&divider) && divider.is_power_of_two(),
+        "Invalid XP5 transfer clock divider",
+    )
+}
+
 /// Give the loader's card read the SD clock divider `divider` in place of its own divider 1.
 /// The loader sets its transfer clock in one place: it writes clock control (host `+0x2c`) with
 /// the divider in bits 15..8 and the internal clock enable, `mov w1, #0x101` and, within the next
@@ -1087,10 +1096,7 @@ fn clear_ram(
 /// the store after it, or nothing changes.
 fn bind_transfer_clock(program: &mut [u8], divider: u8) -> Result<()> {
     const MOV_W1_DIVIDER_1: u32 = 0x52802021;
-    require(
-        (1..=0x80).contains(&divider) && divider.is_power_of_two(),
-        "Invalid XP5 transfer clock divider",
-    )?;
+    check_transfer_clock(divider)?;
     let words = || (0..program.len() / 4).map(|n| n * 4);
     let sites: Vec<usize> = words()
         .filter(|&at| word(program, at).is_ok_and(|w| w == MOV_W1_DIVIDER_1))
