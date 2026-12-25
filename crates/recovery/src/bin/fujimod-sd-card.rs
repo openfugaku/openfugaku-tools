@@ -1,6 +1,8 @@
 //! Offline construction and catalog inspection. No device access.
 use fujimod_recovery::ram_patch::RamPatches;
-use fujimod_recovery::{Recipe, StartupOptions, StartupStop, availability};
+use fujimod_recovery::{
+    Recipe, SdCardFile, StartupOptions, StartupStop, availability, build_sd_boot_v2_two_stage,
+};
 use std::{env, fs, path::PathBuf};
 fn construction_args(
     args: &[String],
@@ -281,14 +283,68 @@ fn write_files(
     files: Vec<fujimod_recovery::image::File>,
     output: &std::path::Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let files = files.into_iter().map(|file| SdCardFile {
+        path: file.name,
+        bytes: file.bytes,
+    });
+    write_sd_card(files.collect(), output)
+}
+/// Write `files`, some in directories, into a directory this creates and list them.
+fn write_sd_card(
+    files: Vec<SdCardFile>,
+    output: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir(output)?;
     let mut rows = Vec::new();
     for file in files {
-        fs::write(output.join(&file.name), &file.bytes)?;
-        rows.push(serde_json::json!({"name":file.name,"size":file.bytes.len(),"sha256":fujimod_firmware::sha256(&file.bytes)}));
+        let path = output.join(&file.path);
+        if let Some(directory) = path.parent() {
+            fs::create_dir_all(directory)?;
+        }
+        fs::write(path, &file.bytes)?;
+        rows.push(serde_json::json!({"name":file.path,"size":file.bytes.len(),"sha256":fujimod_firmware::sha256(&file.bytes)}));
     }
     println!("{}", serde_json::to_string_pretty(&rows)?);
     Ok(())
+}
+/// The bodies `sd-boot-v2-two-stage` binds in the loader files: `--bodies A,B`, or the
+/// release's firmware alone.
+fn take_bodies(
+    args: &mut Vec<String>,
+    firmware: Option<&str>,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let flag = "--bodies";
+    let Some(at) = args.iter().position(|arg| arg == flag) else {
+        return Ok(firmware.map(str::to_owned).into_iter().collect());
+    };
+    let value = args.get(at + 1).ok_or("Missing --bodies value")?.clone();
+    args.drain(at..=at + 1);
+    if args.iter().any(|arg| arg == flag) {
+        return Err("--bodies was specified twice".into());
+    }
+    Ok(value.split(',').map(str::to_owned).collect())
+}
+
+fn two_stage(mut inputs: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
+    const USAGE: &str = "Usage: fujimod-sd-card sd-boot-v2-two-stage FIRMWARE VERSION NEW_DIRECTORY PATH=FILE... [--bodies FIRMWARE,...]";
+    let firmware = inputs.first().cloned();
+    let bodies = take_bodies(&mut inputs, firmware.as_deref())?;
+    let [firmware, version, output, pairs @ ..] = &inputs[..] else {
+        return Err(USAGE.into());
+    };
+    let bundled = |id: &String| -> Result<Recipe, Box<dyn std::error::Error>> {
+        Ok(Recipe::bundled(id)?.ok_or_else(|| format!("Unknown firmware {id}"))?)
+    };
+    let release = pairs
+        .iter()
+        .map(|pair| {
+            let (path, file) = pair.split_once('=').ok_or(USAGE)?;
+            Ok((path.to_owned(), fs::read(file)?))
+        })
+        .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+    let loaders = bodies.iter().map(bundled).collect::<Result<Vec<_>, _>>()?;
+    let files = build_sd_boot_v2_two_stage(&bundled(firmware)?, &loaders, version, &release)?;
+    write_sd_card(files, &PathBuf::from(output))
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1);
@@ -324,6 +380,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let recipe = Recipe::bundled(firmware)?.ok_or("Unknown firmware")?;
             write_files(recipe.build_sd_boot_v2()?, &PathBuf::from(output))?;
         }
+        Some("sd-boot-v2-two-stage") => two_stage(inputs)?,
         Some(
             command @ ("sd-card-recovery-build"
             | "green-led"
@@ -464,7 +521,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "Usage: fujimod-sd-card list | sd-boot-v2-sd-card FIRMWARE DAT FM_EXR2.BIN NEW_DIRECTORY | sd-card-recovery-build|green-led|sd-boot-v1-startup|sd-boot-v1-stage-one|sd-boot-v1-ram-startup|sd-card-recovery-baseline|sd-boot-v2-stage1|sd-boot-v1-debug-gate|sd-boot-v1-card-init-check|sd-boot-v1-card-error-check|sd-boot-v1-setup-check|sd-boot-v1-read-check|sd-boot-v1-card-read-check FIRMWARE DAT NEW_DIRECTORY [--device-selector N (type-5 XPP sd-boot-v1-startup)] [--success-hold-seconds N | --success-hold-units N] [--fallback-wait-seconds N (sd-boot-v1-ram-startup)] [--ram-overlay FILE (sd-boot-v1-startup, sd-boot-v1-ram-startup)] [--ram-patches FILE (sd-boot-v1-startup)] [--speed-loader [--speed-options lz4,hs,sdma] (sd-boot-v1-startup)] [--prepare-installed-flash (sd-boot-v1-startup and the checks)] [--dram-header alternate (X-Processor Pro sd-boot-v1-startup)] | sd-boot-v2 FIRMWARE NEW_DIRECTORY | sd-boot-v1-sd-card-startup FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY"
+                "Usage: fujimod-sd-card list | sd-boot-v2-sd-card FIRMWARE DAT FM_EXR2.BIN NEW_DIRECTORY | sd-card-recovery-build|green-led|sd-boot-v1-startup|sd-boot-v1-stage-one|sd-boot-v1-ram-startup|sd-card-recovery-baseline|sd-boot-v2-stage1|sd-boot-v1-debug-gate|sd-boot-v1-card-init-check|sd-boot-v1-card-error-check|sd-boot-v1-setup-check|sd-boot-v1-read-check|sd-boot-v1-card-read-check FIRMWARE DAT NEW_DIRECTORY [--device-selector N (type-5 XPP sd-boot-v1-startup)] [--success-hold-seconds N | --success-hold-units N] [--fallback-wait-seconds N (sd-boot-v1-ram-startup)] [--ram-overlay FILE (sd-boot-v1-startup, sd-boot-v1-ram-startup)] [--ram-patches FILE (sd-boot-v1-startup)] [--speed-loader [--speed-options lz4,hs,sdma] (sd-boot-v1-startup)] [--prepare-installed-flash (sd-boot-v1-startup and the checks)] [--dram-header alternate (X-Processor Pro sd-boot-v1-startup)] | sd-boot-v2 FIRMWARE NEW_DIRECTORY | sd-boot-v2-two-stage FIRMWARE VERSION NEW_DIRECTORY PATH=FILE... [--bodies FIRMWARE,...] | sd-boot-v1-sd-card-startup FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY"
                     .into(),
             );
         }

@@ -565,6 +565,58 @@ same sources built for size: the X-E5's setup leaves 30,720 bytes of SRAM, less 
 loader. That build keeps the SD host as the boot ROM left it and reads FAT32 only. A recipe whose
 `card_loader` is `xm5` is refused: no loader is built for it. This startup has not run on a camera.
 
+### Two loader stages
+
+`sd-boot-v2-two-stage FIRMWARE VERSION NEW_DIRECTORY PATH=FILE...` writes a whole SD card for that
+start: a loader in two files, which can serve several X-Processor 5 bodies, and a first install of one
+release. Each `PATH=FILE` is a published path of the release and its file; `/boot/fujimod.bin`, stage 3,
+is required.
+
+| File                                | Contents                                                              |
+| ----------------------------------- | --------------------------------------------------------------------- |
+| `marble_init.bin`                   | Stage 1, which the boot ROM loads into SRAM                           |
+| `FM_XP5.BIN`                        | Stage 2, which stage 1 loads into DRAM at `0x7600000` (1 MiB at most) |
+| `FUJIMOD/SYSTEM/<folder>/A.JSN`     | The release's version and the SHA-256 of each of its files            |
+| `FUJIMOD/SYSTEM/STORE/XXXXXXXX.YYY` | Those files, named by their digests                                   |
+
+`--bodies FIRMWARE,...` names the bodies the two loader files are bound to, at most 16 and
+`FIRMWARE` among them. The default is `FIRMWARE` alone. `build_sd_boot_v2_stages` returns the two
+files without a release.
+
+Stage 1 is the same code at the same address on every body, `0x31000` above the SRAM base: above every
+stock setup stack and below the boot workspace. It copies the installed header and setup and looks the
+setup up by CRC-32 in a table. The packager writes one row per body: the setup's CRC-32 and size, the
+initializer call, the delay routine, the SD transfer clock divider of the recipe (1 without one) and
+whether the SD host stays as the boot ROM left it (`card_loader` `xe5`). Stage 1 sets the divider from
+the row when it runs, so no instruction of it is rewritten as in the single-file loader. A setup
+that is not in the table is entered unchanged, a stock start. Flash controller, lamp and SD host
+are written once, and bodies that differ in them are refused.
+
+Stage 2 holds a complete binding per body and finds its own by the CRC-32 of the header and the setup.
+It reads the release store, falls back to the older slot when the newer one's stage 3 is missing or
+refused, and installs the stage 3 it accepted. A stage 3 may declare that its resident image confirms
+the start. Only then does stage 2 count the starts in `STATE.JSN`, and it gives the release up after
+two starts without a confirmation. The packager writes no `STATE.JSN`; a missing one is an empty
+record. Stage 1 checks the size and CRC-32 in the header of `FM_XP5.BIN` before it runs it.
+
+The packager refuses:
+
+- a firmware without XP5 setup facts or without `sd-boot-v2.generated.json`;
+- a body whose SD card needs the recipe's board operations, which stage 1 does not have;
+- a body whose setup or stack reaches into stage 1, or whose sections, resident region or staging buffer
+  overlap stage 2's DRAM;
+- two bodies with the same setup;
+- a stage that differs from its layout's digest, exceeds its window or has a changed template;
+- a stage 3 for another firmware, with a wrong CRC-32, an image or word outside its region or section 4,
+  or a staged file over memory in use;
+- a stage 3 that stages a store file the release does not hold.
+
+The compiled stages are `assets/sd-boot-v2-xp5-stage1.generated.bin` and
+`assets/sd-boot-v2-xp5-stage2.generated.bin`. Their `.json` companions give each image's size, SHA-256
+and the offsets the packager fills. This startup has not run on a camera.
+
+### EXR II stages
+
 `sd-boot-v2-stage1 FIRMWARE DAT NEW_DIRECTORY` builds the board's `ffsys.bin`
 and the universal `ffboot.bin`. For a complete startup set, use
 `sd-boot-v2-sd-card FIRMWARE DAT FM_EXR2.BIN NEW_DIRECTORY`. Supply
