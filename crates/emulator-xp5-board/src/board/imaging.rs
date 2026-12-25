@@ -275,7 +275,12 @@ pub fn register_all(
                             error_irqs,
                             output_channels,
                             timing_output,
-                            timing_without_link: false,
+                            // X-S20 3.30: switching to the viewfinder with no eye at it puts the
+                            // sensor in standby (register 0 bit 0) and stops the links, but leaves
+                            // the timing generator running (+0x184 bit 0, written by 0x01357fe0)
+                            // and the frame timing enabled (+0x140 = 7). Live view then waits for
+                            // the frame-start callback 0x0307b2e0 and never starts without it.
+                            timing_without_link: true,
                             control: slvs::Control {
                                 run_mask: 0x11,
                                 run_value: 0x11,
@@ -665,6 +670,7 @@ fn still_optical_black(options: &toml::Table) -> Result<(u32, u32), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fujimod_emulator_devices::{Cx, test_host::recording::RecordingHost};
 
     #[test]
     fn the_still_optical_black_follows_the_sensor_option() {
@@ -834,5 +840,52 @@ mod tests {
         let mut moved = windows[0].clone();
         moved.base = 0xff984000;
         assert!(register_all(&mut DeviceGraph::new(), &[moved], &pins, None).is_err());
+    }
+
+    /// X-S20 3.30 switches to the viewfinder with no eye at it: the sensor sleeps and the links
+    /// stop, but the timing generator runs (+0x184, 0x01357fe0) and live view waits for its frame
+    /// starts (+0x144 bits 0 and 1). Without the generator no frame starts.
+    #[test]
+    fn the_timing_generator_starts_frames_without_a_streaming_sensor() {
+        const SENSOR: u64 = 0xff948000;
+        for running in [true, false] {
+            let mut windows = crate::boot::xt5_windows(&["imaging-sensor", "imaging-receiver"]);
+            for window in windows.iter_mut().filter(|w| w.kind == "imaging-receiver") {
+                window
+                    .options
+                    .insert("frame_period_us".into(), toml::Value::Integer(33333));
+            }
+            let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
+            let mut graph = DeviceGraph::new();
+            register_all(&mut graph, &windows, &pins, None).unwrap();
+            let sensor = graph.at(SENSOR).unwrap();
+            let receiver = graph.at(0xff940000).unwrap();
+            let mut host = RecordingHost::default();
+            for (offset, value) in [(0x140, 7), (0x188, 0), (0x184, u64::from(running))] {
+                graph.nodes[sensor].device.write(
+                    &mut Cx::new(&mut host, 0, 0, sensor),
+                    SENSOR + offset,
+                    4,
+                    value,
+                );
+            }
+            let deadline = graph.nodes[receiver].device.next_deadline(host.now);
+            assert_eq!(deadline.is_some(), running);
+            graph.nodes[receiver]
+                .device
+                .advance(&mut Cx::new(&mut host, 0, 0, receiver));
+            if let Some(frame) = graph.nodes[receiver].device.next_deadline(host.now) {
+                host.now = frame;
+            }
+            graph.nodes[receiver]
+                .device
+                .advance(&mut Cx::new(&mut host, 0, 0, receiver));
+            let pending = graph.nodes[sensor].device.read(
+                &mut Cx::new(&mut host, 0, 0, sensor),
+                SENSOR + 0x144,
+                4,
+            );
+            assert_eq!(pending, if running { 3 } else { 0 });
+        }
     }
 }
