@@ -5,7 +5,7 @@
   "body_id": "xt50",
   "manual": {
     "url": "https://app.fujifilm-dsc.com/en/manual/x-t50/x-t50_manual_en_s_f.pdf",
-    "title": "FUJIFILM X-T50 Owner\u2019s Manual (English)",
+    "title": "FUJIFILM X-T50 Owner’s Manual (English)",
     "pages": [
       2,
       3,
@@ -207,16 +207,16 @@
       "pushable": false,
       "positions": [
         {
-          "id": "\u22123",
-          "label": "\u22123"
+          "id": "−3",
+          "label": "−3"
         },
         {
-          "id": "\u22122",
-          "label": "\u22122"
+          "id": "−2",
+          "label": "−2"
         },
         {
-          "id": "\u22121",
-          "label": "\u22121"
+          "id": "−1",
+          "label": "−1"
         },
         {
           "id": "0",
@@ -247,13 +247,13 @@
           "kind": "positions",
           "positions": [
             {
-              "id": "\u22123"
+              "id": "−3"
             },
             {
-              "id": "\u22122"
+              "id": "−2"
             },
             {
-              "id": "\u22121"
+              "id": "−1"
             },
             {
               "id": "0"

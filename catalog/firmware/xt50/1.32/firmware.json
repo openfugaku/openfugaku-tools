@@ -4,13 +4,6 @@
   "id": "xt50-132",
   "body_id": "xt50",
   "version": "1.32",
-  "update": {
-    "size": 110561484,
-    "sha256": "2c360848736985531db407c8597911f1b701b4a854dc3b9b949ccc9f7b274212"
-  },
-  "boot_rom": null,
-  "installation": null,
-  "generated_facts": null,
   "start": {
     "kind": "loader"
   },
@@ -18,20 +11,24 @@
     "limit_bytes": 3221225472,
     "basis": "The firmware memory map 0x3172d7c and Linux device tree 079adf0d... end at 0x68000000 (memory@40000000 size 0x16e00000 plus shared arenas through 0x67f00000), but the application also uses DRAM through 0x80000000: function 0x030d26bc loads 0x7ec00000 and the bus-drain helper 0x15b92d4 reads 0x68000000, 0x80000000 and 0x1c0000000. As on the X-E5, the contiguous DRAM aperture (channels 1 and 2) reaches 0xc0000000 and channel 3 starts at 0x1c0004000. Installed capacity is unmeasured."
   },
+  "update": {
+    "size": 110561484,
+    "sha256": "2c360848736985531db407c8597911f1b701b4a854dc3b9b949ccc9f7b274212"
+  },
   "layouts": {
     "profiles": {
       "xt50-132": {
         "cpu": [
           {
+            "cpsr": 964,
             "id": 0,
             "pc": 627180,
-            "cpsr": 964,
-            "running": true,
             "regs": {
               "x19": 0,
               "x20": 22845384,
               "x21": 101584
             },
+            "running": true,
             "sysregs": {
               "CPACR_EL1": 3145728,
               "ICC_IGRPEN0_EL1": 1,
@@ -44,15 +41,15 @@
             }
           },
           {
+            "cpsr": 964,
             "id": 1,
             "pc": 627180,
-            "cpsr": 964,
-            "running": true,
             "regs": {
               "x19": 1,
               "x20": 22845384,
               "x21": 101584
             },
+            "running": true,
             "sysregs": {
               "CPACR_EL1": 3145728,
               "ICC_IGRPEN0_EL1": 1,
@@ -65,15 +62,15 @@
             }
           },
           {
+            "cpsr": 964,
             "id": 2,
             "pc": 627180,
-            "cpsr": 964,
-            "running": true,
             "regs": {
               "x19": 2,
               "x20": 22845384,
               "x21": 101584
             },
+            "running": true,
             "sysregs": {
               "CPACR_EL1": 3145728,
               "ICC_IGRPEN0_EL1": 1,
@@ -86,15 +83,15 @@
             }
           },
           {
+            "cpsr": 964,
             "id": 3,
             "pc": 627180,
-            "cpsr": 964,
-            "running": true,
             "regs": {
               "x19": 3,
               "x20": 22845384,
               "x21": 101584
             },
+            "running": true,
             "sysregs": {
               "CPACR_EL1": 3145728,
               "ICC_IGRPEN0_EL1": 1,
@@ -181,7 +178,6 @@
           }
         ]
       }
-    },
-    "views": {}
+    }
   }
 }
