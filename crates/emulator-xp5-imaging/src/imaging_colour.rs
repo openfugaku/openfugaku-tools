@@ -2376,7 +2376,7 @@ mod tests {
 
     /// The group-4 luma-filter words of the film-12 (ACROS) develop pass: the header
     /// `0xffd07100` (bit 8 set) and the 8 kernel words `0xffd07214..0xffd07230`, offsets from
-    /// `0xffd02000` (`/home/phi/logs/s45j-09-grp4.log`, Session 45j).
+    /// `0xffd02000` (Session 45j group-4 log).
     const ACROS_LUMA_KERNEL: [u32; 8] = [
         0x0094_0298,
         0x0799_0021,

@@ -755,7 +755,11 @@ mod tests {
         let saved = d.checkpoint().unwrap();
         d.restore_checkpoint(&saved).unwrap();
         d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).unwrap();
-        assert_eq!(h.frames.len(), 2, "a restored keyframe republishes its screen once");
+        assert_eq!(
+            h.frames.len(),
+            2,
+            "a restored keyframe republishes its screen once"
+        );
     }
     #[test]
     fn programmed_panel_timings_and_pll_cadence() {
