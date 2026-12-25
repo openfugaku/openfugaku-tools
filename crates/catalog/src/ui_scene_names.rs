@@ -23,6 +23,8 @@ pub struct UiSceneNames {
     /// SHA-256 of the update from which the names were located and executed.
     pub firmware_sha256: String,
     /// Every name returned by the stock routine, without renaming or aliases.
+    /// A firmware without that routine lists only the scenes located by
+    /// their command codes, under the names the same scenes carry elsewhere.
     pub ui_scene_names: BTreeMap<String, u32>,
 }
 
