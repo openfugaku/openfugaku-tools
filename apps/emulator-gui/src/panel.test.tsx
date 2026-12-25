@@ -7,6 +7,8 @@ import xh2Controls from '../../../catalog/bodies/xh2/controls.json';
 import xh2Panel from '@fujimod/emulator-ui/panels/xh2.json';
 import xs20Controls from '../../../catalog/bodies/xs20/controls.json';
 import xs20Panel from '@fujimod/emulator-ui/panels/xs20.json';
+import xt30iiControls from '../../../catalog/bodies/xt30ii/controls.json';
+import xt30iiPanel from '@fujimod/emulator-ui/panels/xt30ii.json';
 import x70Panel from '@fujimod/emulator-ui/panels/x70.json';
 import { nativePanel } from './panel';
 
@@ -40,4 +42,9 @@ test('the X-H2 panel keeps controls the session has yet to wire', () => {
 test('the X-S20 panel keeps controls the session has yet to wire', () => {
   const panel = nativePanel('xs20', [], xs20Controls as PhysicalControls);
   expect(panel.layout).toEqual(xs20Panel.layout);
+});
+
+test('the X-T30 II panel keeps controls the session has yet to wire', () => {
+  const panel = nativePanel('xt30ii', [], xt30iiControls as PhysicalControls);
+  expect(panel.layout).toEqual(xt30iiPanel.layout);
 });
