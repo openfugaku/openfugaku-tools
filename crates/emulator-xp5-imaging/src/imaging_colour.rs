@@ -216,8 +216,13 @@
 //!   applied to the pass's final (pre-clamp) 8-bit YCbCr of each pixel: YCbCr -> RGB (M1 Q10,
 //!   chroma centred) -> clamp 0..255 -> `<< 6` -> curve A -> M3 (Q10, clamp 0..0x3fff) ->
 //!   curve B (skipped when enable B is clear) -> `(+32) >> 6` -> RGB -> YCbCr (M2 Q10). Both
-//!   curves use the standard XP5 31-point law ([`inputs`] / [`expand`]) and fall back to the
-//!   identity when all 31 points are zero. 4:2:2 pairs ([`PairLaw`]): the RIFP output is a
+//!   curves are the X100VI color-space block 34 stored curves 12/13: 31 control points in
+//!   ten cubic Bezier pieces (ten step fields, three control points a piece plus the shared
+//!   start; [`inputs`] / [`expand_bezier`]), and fall back to the identity when all 31
+//!   points are zero. Session 49: the X-T50 words match the X100VI/E5 block 34 curves word
+//!   for word and the X100VI-law cubic interpolation lowers film-1/4 and film-3 planes
+//!   (linear `expand` was the Session 45c approximation). 4:2:2 pairs ([`PairLaw`]): the
+//!   RIFP output is a
 //!   packed stream whose pair shares one Cb/Cr, so the pair's averaged chroma is the law's
 //!   input for both pixels and the packed chroma is the average of the two outputs
 //!   ([`PairLaw::SharedAverage`], measured best on the emulator planes at E = 0.63: film-1
@@ -1058,7 +1063,7 @@ impl Group13 {
             let steps: [u8; 10] = std::array::from_fn(|i| {
                 (word(steps_at + i as u64 / 8 * 4) >> (i % 8 * 4) & 0xf) as u8
             });
-            Some(expand(&points, &inputs(&steps)).into_boxed_slice())
+            Some(expand_bezier(&points, &inputs(&steps)).into_boxed_slice())
         };
         Some(Self {
             enable_a,
@@ -1767,6 +1772,42 @@ fn expand(points: &[u16; POINTS], inputs: &[i32; POINTS]) -> Vec<u16> {
             y.clamp(0, FULL) as u16
         })
         .collect()
+}
+
+/// The output of every 14-bit input level of a 31-point cubic Bezier curve: ten pieces,
+/// each through `points[3 * piece .. 3 * piece + 4]` over the input knots
+/// `inputs[3 * piece] .. inputs[3 * piece + 3]` (the X100VI color-space block 34 stored
+/// curves 12/13, the same ten-piece three-control-point layout as the XP5 curve list). The
+/// piece parameter is Q9 (`t = 512` at its end) and the Q14 output is rounded to nearest.
+fn expand_bezier(points: &[u16; POINTS], inputs: &[i32; POINTS]) -> Vec<u16> {
+    const T_BITS: i64 = 9;
+    const S: i64 = 1 << T_BITS;
+    let mut table = vec![0u16; 0x4000];
+    for piece in 0..10 {
+        let i = 3 * piece;
+        let (x0, x1) = (inputs[i], inputs[i + 3]);
+        let n = i64::from(x1 - x0).max(1);
+        let p = |k: usize| i64::from(points[i + k]);
+        let (p0, p1, p2, p3) = (p(0), p(1), p(2), p(3));
+        let from = x0.max(0) as usize;
+        let to = if piece == 9 {
+            0x4000
+        } else {
+            x1.max(0) as usize
+        };
+        for level in from..to.min(0x4000) {
+            let t = ((level as i64 - i64::from(x0)) * S / n).clamp(0, S);
+            let u = S - t;
+            let out = (u * u * u * p0
+                + 3 * u * u * t * p1
+                + 3 * u * t * t * p2
+                + t * t * t * p3
+                + (1 << 26))
+                >> 27;
+            table[level] = out.clamp(0, i64::from(FULL)) as u16;
+        }
+    }
+    table
 }
 
 impl ColourPath {
@@ -3523,11 +3564,11 @@ mod tests {
         );
         assert_eq!(
             [0usize, 64, 1024, 4096, 8192, 12288, 16320].map(|i| i32::from(a[i])),
-            [0, 2, 37, 752, 3492, 8616, 16246]
+            [0, 2, 37, 774, 3566, 8699, 16245]
         );
         assert_eq!(
             [0usize, 64, 1024, 4096, 8192, 12288, 16320].map(|i| i32::from(b[i])),
-            [0, 939, 4543, 8800, 12048, 14431, 16354]
+            [0, 804, 4543, 8800, 12048, 14431, 16355]
         );
         // Opt-in: an unrequested path and the declared law are untouched.
         let plain = path(&stock());
@@ -3566,11 +3607,11 @@ mod tests {
         // Reference values from the offline numpy replica of the decoded law
         // (`wsl/s45d_02_law_ref.py`); neutral grey stays neutral, the toe darkens.
         let samples: [([i32; 3], [i32; 3], [i32; 3]); 7] = [
-            ([128, 128, 128], [128, 128, 128], [55, 128, 128]),
-            ([40, 128, 128], [34, 128, 128], [4, 128, 128]),
-            ([200, 128, 128], [202, 128, 128], [148, 128, 128]),
-            ([100, 160, 90], [86, 170, 66], [35, 158, 103]),
-            ([180, 80, 200], [173, 81, 187], [122, 74, 223]),
+            ([128, 128, 128], [129, 128, 128], [56, 128, 128]),
+            ([40, 128, 128], [35, 128, 128], [4, 128, 128]),
+            ([200, 128, 128], [201, 128, 128], [149, 128, 128]),
+            ([100, 160, 90], [87, 169, 66], [37, 158, 102]),
+            ([180, 80, 200], [172, 83, 187], [122, 74, 223]),
             ([16, 128, 128], [8, 128, 128], [1, 128, 128]),
             ([240, 140, 120], [238, 138, 118], [219, 149, 108]),
         ];
