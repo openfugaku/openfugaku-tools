@@ -116,17 +116,23 @@
 //! and the static `0xff960000` table bit for bit; the gated profile uses:
 //!
 //! * **New E.** The 14-bit linear level is `clip(round(lin_raw * E), 0, 16383)` with
-//!   `lin_raw = (raw - 1024) * 16383 / (XT5_GAIN[c] * 7679.5)` and `E = 0.63`
+//!   `lin_raw = (raw - 1024) * 16383 / (XT5_GAIN[c] * 7679.5)` and `E = 0.58`
 //!   ([`XT50_CARD_RAW_LEVEL_GAIN`]). The existing [`linear_levels`] computes exactly this when
 //!   the response exposure is `1 / E` ([`XT50_CARD_RAW_EXPOSURE`]):
 //!   `linear(c, sample) = (sample - 1024) / (XT5_GAIN[c] * exposure * 7679.5) = lin_raw * E / 16383`,
-//!   and its `.clamp(0, 1) * FULL` clips at `FULL` **after** the E gain (raw above ~13214 for
-//!   green clips at E = 0.63, not at the X-T5 white raw 8704). On the five camera planes one global
+//!   and its `.clamp(0, 1) * FULL` clips at `FULL` **after** the E gain (raw above ~14265 for
+//!   green clips at E = 0.58, not at the X-T5 white raw 8704). On the five camera planes one global
 //!   `E = 0.62` gave mean Y error 3.70 vs 4.65 at 2.2 (the Session 43 per-film best was
 //!   0.557-0.646). **Session 45d refit:** with the group 13 wrapper in the law, the emulator
 //!   mean Y error of the five planes is 2.566 / 2.528 / 2.562 / 2.596 at `E` = 0.62 / 0.63 /
-//!   0.64 / 0.65 (per-film best 0.62 / 0.63 / 0.65 / 0.63 / 0.63), so the profile uses 0.63.
-//!   The wrapper removed the film-1/4 exposure offset the row-only fit carried.
+//!   0.64 / 0.65 (per-film best 0.62 / 0.63 / 0.65 / 0.63 / 0.63). The wrapper removed the
+//!   film-1/4 exposure offset the row-only fit carried. **Session 45l/45m refit:** with the
+//!   lens-shading field ([`Shading`]) in the law E falls back to **0.58**, the v2-gray fit's own
+//!   exposure: the 0.63 was inflated to absorb the missing field (its mean is 1.108). A free
+//!   6-parameter fit on the five planes returns a = 0.5808, and the offline plane model's mean
+//!   Y error is 1.944 at E 0.58 against 2.472 without the field (0.57 / 0.575 / 0.585 / 0.59 /
+//!   0.60: 1.990 / 1.957 / 1.953 / 1.981 / 2.085); 0.60 overshoots the camY 128-160 bin
+//!   (+0.6..+3.3 against -1.2 at 0.58).
 //! * **Gain row `0xffd06004..0xffd06054`** (40 u16 points, weights word `0x000c0e06` = 6, 14,
 //!   12). Thirteen cubic Bezier segments with widths
 //!   `[4,4,8,16,32,64,128,256,512,512,512,1024,1024]` (sum 4096, `T_BITS = 9`, 512 = x1) give
@@ -214,6 +220,39 @@
 //!   Y / Cb / Cr 2.26 / 2.26 / 2.63 against 2.29 / 2.24 / 2.64 for the per-pixel chroma of
 //!   [`PairLaw::Own`] and 2.26 / 2.30 / 2.66 for the first pixel's output of
 //!   [`PairLaw::SharedFirst`]; film-4 2.09 / 2.49 / 1.09 against 2.10 / 2.51 / 1.11).
+//! * **Lens shading (peripheral illumination; Session 45l/45m).** The X-T50 develop has a
+//!   smooth multiplicative field on the RAW-derived linear level that neither the offline
+//!   plane model nor the emulator modelled; it is the shared camY 128-160 mid-tone residual
+//!   (worker L: the residual's spatial shape is the Session 43 / worker H v2-gray field, and no
+//!   low-pass, bilateral or coring operator moves the bin). The gated profile applies the field
+//!   of [`XT50_CARD_RAW_SHADING`] ([`Shading`])
+//!   `shade(x, y) = exp(c1 u + c2 v + c3 u^2 + c4 v^2 + c5 u v)` with
+//!   `u = (x - W/2)/(W/2)`, `v = (y - H/2)/(H/2)` on the **sensor frame** (`x` the sample
+//!   column, `y` the line of the RAW input, `W` x `H` its size: 7752 x 5184 for the reference
+//!   RAF, where u = (x - 3876)/3876 and v = (y - 2592)/2592): 1.000 at the centre, 1.331 /
+//!   1.360 / 1.354 / 1.336 at the corners (0, 0), (W-1, 0), (0, H-1), (W-1, H-1), mean 1.108.
+//!   It scales the **unclamped** linear level ([`linear_levels_unclipped`] at exposure 1.0)
+//!   together with the exposure, **before** the clip and the gain row:
+//!   `level = clip(round(lin_raw * shade(x, y) * E), 0, FULL)` ([`develop_422_line_unclipped`]) —
+//!   a gain commutes with E, not with the gain row or the curves, so the field precedes the row,
+//!   and clipping after both keeps a corner highlight at its shaded, exposed level (a green
+//!   sample of raw 13214, `lin_raw` 26005, develops 15083 at the centre and clips at 16383 at
+//!   the frame corner: 26005 * 1.3311 * 0.58 = 20077). f64 `exp` per sample pixel, one multiply
+//!   per channel, no table. Opt-in ([`ColourPath::with_shading`]); the default profile and every
+//!   other firmware keep no shading stage and bit-identical lines. **Emulator (Session 45m, the five
+//!   planes at E = 0.58, Y / Cb / Cr mean abs and ident %, before -> after)**: film-1
+//!   2.26 / 2.22 / 2.28 / 21.42 -> **2.03** / 2.31 / 2.29 / 20.59, film-4 2.09 / 2.49 / 0.91 /
+//!   35.23 -> **1.57** / 2.53 / 0.87 / 36.43, film-9 3.17 / 3.89 / 2.57 / 11.39 -> **2.64** /
+//!   4.03 / 2.77 / 10.79, film-11 2.68 / 1.34 / 0.88 / 27.57 -> **2.09** / 1.47 / 0.95 / 25.98,
+//!   film-12 2.42 / 0 / 0 / 58.60 -> **1.84** / 0 / 0 / 58.59: mean Y mean abs 2.524 -> **2.034**
+//!   (the offline bilinear replica predicted 1.918); Y bias +0.52 / -0.00 / -1.83 / -0.78 /
+//!   -1.02 against the offline +0.62 / +0.03 / -1.88 / -0.93 / -1.07 (the shared camY 128-160
+//!   mid-tone residual is gone). E = 0.585 on the emulator planes gives mean Y mean abs 2.046
+//!   (per film 2.07 / 1.60 / 2.61 / 2.11 / 1.84, bias mean -0.44 against -0.62), so 0.58 is the
+//!   emulator's optimum too. Caveat: the field is fitted on luma, and the emulator's chroma
+//!   error rises slightly on film-1 / film-9 / film-11 (mean Cb 1.99 -> 2.07, mean Cr 1.33 ->
+//!   1.38, ident -0.4): their colour residuals are the unmodelled extra-colour stage, and the
+//!   camera's shading sits before its colour matrix and chroma NR.
 use fujimod_emulator_imaging::xtrans;
 use std::sync::{Arc, Mutex};
 
@@ -224,11 +263,65 @@ use std::sync::{Arc, Mutex};
 pub const CARD_RAW_EXPOSURE: f64 = 1.0 / CARD_RAW_LEVEL_GAIN;
 /// The camera's level gain of a card RAW before the programmed tone curve (`1/CARD_RAW_EXPOSURE`).
 pub const CARD_RAW_LEVEL_GAIN: f64 = 2.2;
-/// Calibrated X-T50 1.32 card-RAW level gain E with the 40-u16 gain row and the group 13
-/// wrapper (Session 43 row fit, refitted in Session 45d with the wrapper).
-pub const XT50_CARD_RAW_LEVEL_GAIN: f64 = 0.63;
+/// Calibrated X-T50 1.32 card-RAW level gain E with the 40-u16 gain row, the group 13 wrapper
+/// and the lens-shading field (Session 43 row fit; refitted in Session 45d with the wrapper,
+/// and in Session 45l/45m to 0.58 with the field, whose mean is 1.108 — the v2-gray fit's own
+/// exposure, and the free 6-parameter plane fit's a = 0.5808).
+pub const XT50_CARD_RAW_LEVEL_GAIN: f64 = 0.58;
 /// Exposure (`1 / E`) that makes [`linear_levels`] produce `clip(round(lin_raw * E), 0, FULL)`.
 pub const XT50_CARD_RAW_EXPOSURE: f64 = 1.0 / XT50_CARD_RAW_LEVEL_GAIN;
+
+/// Coefficients `(c1, c2, c3, c4, c5)` of the X-T50 lens-shading (peripheral-illumination) field
+/// of the gated card-RAW profile: the v2-gray fit's shared field (Session 43 addendum 3, worker
+/// H), which the Session 45l free 6-parameter fit on the five camera planes confirmed
+/// (`(0.0024, -0.0002, 0.2339, 0.0196, -0.0088)`, these within 0.85-1.15x).
+pub const XT50_CARD_RAW_SHADING: [f64; 5] = [0.0021, -0.0002, 0.2760, 0.0205, -0.0086];
+
+/// The lens-shading (peripheral-illumination) field of the gated X-T50 card-RAW profile: a
+/// smooth multiplicative gain on the linear level of every RAW sample,
+/// `shade(x, y) = exp(c1 u + c2 v + c3 u^2 + c4 v^2 + c5 u v)` with `u = (x - W/2) / (W/2)`,
+/// `v = (y - H/2) / (H/2)` on the sensor frame (`x` the sample column, `y` the line of the RAW
+/// input, `W` x `H` its size): 1.000 at the centre, 1.331 / 1.360 / 1.354 / 1.336 at the
+/// corners, mean 1.108. The camera applies it to the RAW-derived linear before its tone curve;
+/// with the stage on, the developed 14-bit level of a sample is
+/// `clip(round(lin_raw * at(x, y) * E), 0, FULL)` = `clip(round(lin_raw * gain(x, y)), 0, FULL)`
+/// with `lin_raw` the unclamped linear level ([`linear_levels_unclipped`]) and `E = 1 /
+/// exposure` ([`develop_422_line_unclipped`]). f64 `exp` per sample pixel, one multiply per
+/// channel, no table. Opt-in ([`ColourPath::with_shading`]); the default profile keeps no
+/// shading stage ([`Shading`] is `None`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shading {
+    /// Coefficients `(c1, c2, c3, c4, c5)` of the quadratic form ([`XT50_CARD_RAW_SHADING`]).
+    pub c: [f64; 5],
+    /// Half the sensor frame the field is defined on (pixels, lines): `u` and `v` run -1..1.
+    pub half: [f64; 2],
+    /// Exposure (`1 / E`) applied after the field and before the clip.
+    pub exposure: f64,
+}
+
+impl Shading {
+    /// The X-T50 card-RAW field (`XT50_CARD_RAW_SHADING`) on a `width` x `lines` sensor frame
+    /// at the profile's exposure ([`XT50_CARD_RAW_EXPOSURE`]).
+    pub fn xt50(width: usize, lines: usize) -> Self {
+        Self {
+            c: XT50_CARD_RAW_SHADING,
+            half: [width as f64 / 2.0, lines as f64 / 2.0],
+            exposure: XT50_CARD_RAW_EXPOSURE,
+        }
+    }
+    /// The field alone at sample `x` of line `y` of the frame (1.000 at its centre).
+    pub fn at(&self, x: usize, y: usize) -> f64 {
+        let u = (x as f64 - self.half[0]) / self.half[0];
+        let v = (y as f64 - self.half[1]) / self.half[1];
+        let c = self.c;
+        (c[0] * u + c[1] * v + c[2] * u * u + c[3] * v * v + c[4] * u * v).exp()
+    }
+    /// The factor the stage applies to the unclamped 14-bit linear level of sample `x` of line
+    /// `y`: the field times the exposure `E = 1 / exposure`.
+    pub fn gain(&self, x: usize, y: usize) -> f64 {
+        self.at(x, y) / self.exposure
+    }
+}
 
 /// Base and byte span of the XP5 3D LUT register bank (`0xff960000..0xff96d000`).
 pub const FILM_LUT_BASE: u64 = 0xff96_0000;
@@ -876,7 +969,7 @@ fn chroma_ratio(bilinear: [f64; 3], window: [f64; 3]) -> [f64; 3] {
 }
 
 /// The colour path words of one RIFP run (see the module notes).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ColourPath {
     /// Colour gains (red, green, blue), unity 0x100.
     pub gains: [i32; 3],
@@ -910,6 +1003,9 @@ pub struct ColourPath {
     /// Opt-in colour-ratio chroma refinement of the bilinear channels ([`chroma_ratio`]); only
     /// meaningful with [`ColourPath::bilinear`].
     pub chroma_ratio: bool,
+    /// Opt-in lens-shading (peripheral-illumination) field of the gated X-T50 card-RAW profile
+    /// ([`Shading`]); `None` keeps the plain path.
+    pub shading: Option<Shading>,
 }
 
 /// A 13-bit signed field.
@@ -1022,6 +1118,7 @@ impl ColourPath {
             bilinear: false,
             luma_filter: None,
             chroma_ratio: false,
+            shading: None,
         }
     }
     /// Enable the XP5 processing group 13 wrapper from `word` offsets (from `0xffd02000`); a
@@ -1040,6 +1137,13 @@ impl ColourPath {
     /// pixel keeps its bilinear luma and takes the smoothed radius-4 colour ratio.
     pub fn with_chroma_ratio(mut self) -> Self {
         self.chroma_ratio = true;
+        self
+    }
+    /// Apply the lens-shading field `shading` to the unclamped linear level of every RAW sample,
+    /// with the exposure, before the clip ([`Shading`]): the run's develop must then use
+    /// [`develop_422_line_unclipped`] with [`linear_levels_unclipped`] at exposure 1.0.
+    pub fn with_shading(mut self, shading: Shading) -> Self {
+        self.shading = Some(shading);
         self
     }
     /// Enable the XP5 9 x 9 luma low-pass from `word` offsets (from `0xffd02000`); a block
@@ -1075,6 +1179,7 @@ impl ColourPath {
             && !self.bilinear
             && self.luma_filter.is_none()
             && !self.chroma_ratio
+            && self.shading.is_none()
     }
     /// Y, Cb and Cr (not clamped) of linear 14-bit red, green and blue (see the module notes).
     pub fn ycbcr(&self, linear: [u16; 3]) -> [i32; 3] {
@@ -1156,6 +1261,14 @@ impl ColourPath {
         if let Some(filter) = &self.luma_filter {
             parts.push(format!("9x9 luma filter (kernel sum {})", filter.sum()));
         }
+        if let Some(shading) = &self.shading {
+            parts.push(format!(
+                "lens shading field (E {:.2}, centre {:.3}, corner {:.3})",
+                shading.exposure.recip(),
+                shading.at(shading.half[0] as usize, shading.half[1] as usize),
+                shading.at(0, 0),
+            ));
+        }
         match &self.ycbcr {
             Some(ycbcr) if *ycbcr != BT601 => parts.push(format!("YCbCr matrix {ycbcr:?}")),
             Some(_) => parts.push("YCbCr matrix BT.601 full range".into()),
@@ -1192,6 +1305,20 @@ pub fn linear_levels(response: &xtrans::Response) -> Box<[Vec<u16>; 3]> {
     }))
 }
 
+/// The **unclamped** linear 14-bit level of each sample of each colour under `response`, in
+/// f64: `response.linear(c, sample) * FULL` with no `clip(0, 1)` and no rounding (the green
+/// samples reach 32766 at raw 16383). The lens-shading stage ([`Shading`]) applies its field
+/// and the exposure to this level and clips afterwards:
+/// `clip(round(lin_raw * shade(x, y) * E), 0, FULL)` ([`develop_422_line_unclipped`]). Use it
+/// with a response at exposure 1.0 (the stage carries the exposure itself).
+pub fn linear_levels_unclipped(response: &xtrans::Response) -> Box<[Vec<f64>; 3]> {
+    Box::new(std::array::from_fn(|c| {
+        (0..=u16::MAX)
+            .map(|sample| response.linear(c, sample) * f64::from(FULL))
+            .collect()
+    }))
+}
+
 /// One packed 4:2:2 line (Y0 Y1 Cb Cr) of `width` pixels (rounded up to a pair; an odd last
 /// pixel repeats) developed from line `y` of `raw` through `path`: pixel `x` takes the nearest
 /// site of each colour of sample `column(x)`, linearised by `levels` ([`linear_levels`]); with
@@ -1205,6 +1332,46 @@ pub fn develop_422_line(
     width: usize,
     column: impl Fn(usize) -> usize,
 ) -> Vec<u8> {
+    develop_line(raw, path, y, width, column, |c, sample| {
+        f64::from(levels[c][usize::from(sample)])
+    })
+}
+
+/// [`develop_422_line`] with the unclamped linear level table of [`linear_levels_unclipped`]
+/// (a response at exposure 1.0) for a path with a lens-shading field
+/// ([`ColourPath::with_shading`]): the 14-bit level of the pixel at sample `column(x)` of line
+/// `y` is `clip(round(lin_raw * shade(column(x), y) * E), 0, FULL)` — the field and the
+/// exposure are applied to the unclamped linear level of the sample and the clip comes after
+/// both, so a corner sample above full clips at its shaded, exposed level (see the module
+/// notes). With `path.shading` `None` (no exposure) this is `linear_levels_unclipped` at the
+/// run's own exposure, rounded and clipped per pixel.
+pub fn develop_422_line_unclipped(
+    raw: &xtrans::Raw<'_>,
+    path: &ColourPath,
+    linear: &[Vec<f64>; 3],
+    y: usize,
+    width: usize,
+    column: impl Fn(usize) -> usize,
+) -> Vec<u8> {
+    develop_line(raw, path, y, width, column, |c, sample| {
+        linear[c][usize::from(sample)]
+    })
+}
+
+/// The shared develop of [`develop_422_line`] and [`develop_422_line_unclipped`]:
+/// `value(c, sample)` gives the 14-bit linear level of a RAW sample of the line, rounded and
+/// clipped per pixel to `0..FULL` after the path's lens-shading gain ([`Shading::gain`]; 1
+/// without the stage). The tables of [`linear_levels`] are already rounded and clipped, so the
+/// plain path is unchanged bit for bit; [`linear_levels_unclipped`] is not, which is what the
+/// shading stage needs (the clip after the field and the exposure).
+fn develop_line(
+    raw: &xtrans::Raw<'_>,
+    path: &ColourPath,
+    y: usize,
+    width: usize,
+    column: impl Fn(usize) -> usize,
+    value: impl Fn(usize, u16) -> f64,
+) -> Vec<u8> {
     let byte = |v: i32| v.clamp(0, 255) as u8;
     let pairs = width.div_ceil(2);
     let mut line = Vec::with_capacity(4 * pairs);
@@ -1213,25 +1380,25 @@ pub fn develop_422_line(
         let [a, b] = [0, 1].map(|i| {
             let x = (2 * pair + i).min(width - 1);
             let sample = column(x);
-            let round = |rgb: [f64; 3]| -> [u16; 3] {
-                rgb.map(|level| level.round().clamp(0., f64::from(FULL)) as u16)
+            // The lens-shading field and the exposure of this pixel's own frame position
+            // (`None` on every profile without the stage: the table already carries the
+            // exposure and the clip).
+            let gain = path
+                .shading
+                .as_ref()
+                .map_or(1.0, |field| field.gain(sample, y));
+            let finish = |rgb: [f64; 3]| -> [u16; 3] {
+                rgb.map(|level| (level * gain).round().clamp(0., f64::from(FULL)) as u16)
             };
             if path.bilinear && path.chroma_ratio {
-                let value = |c: usize, sample: u16| f64::from(levels[c][usize::from(sample)]);
                 let bilinear = raw.sites_bilinear(sample, y, &value);
                 let window = raw.sites_window(sample, y, CHROMA_RATIO_RADIUS, &value);
-                path.ycbcr(round(chroma_ratio(bilinear, window)))
+                path.ycbcr(finish(chroma_ratio(bilinear, window)))
+            } else if path.bilinear {
+                path.ycbcr(finish(raw.sites_bilinear(sample, y, &value)))
             } else {
-                let linear: [u16; 3] = if path.bilinear {
-                    raw.sites_bilinear(sample, y, |c, sample| {
-                        f64::from(levels[c][usize::from(sample)])
-                    })
-                    .map(|level| level.round().clamp(0., f64::from(FULL)) as u16)
-                } else {
-                    let sites = raw.sites(sample, y);
-                    std::array::from_fn(|c| levels[c][usize::from(sites[c])])
-                };
-                path.ycbcr(linear)
+                let sites = raw.sites(sample, y);
+                path.ycbcr(finish([0, 1, 2].map(|c| value(c, sites[c]))))
             }
         });
         // The 4:2:2 pack: the pair shares Cb/Cr. Without the group 13 wrapper the packed
@@ -1766,17 +1933,169 @@ mod tests {
 
     #[test]
     fn xt50_e_matches_the_calibrated_linear_and_clips_after_e() {
+        // Session 45l/45m: with the lens-shading field in the law E is 0.58, the v2-gray fit's
+        // own exposure (the field's mean is 1.108; 0.63 absorbed it).
+        assert_eq!(XT50_CARD_RAW_LEVEL_GAIN, 0.58);
         let levels = linear_levels(&xtrans::Response::xt5(XT50_CARD_RAW_EXPOSURE));
-        assert_eq!(levels[1][12000], 14752);
-        assert_eq!(levels[1][8192], 9634);
-        assert_eq!(levels[1][13213], 16382);
-        assert_eq!(levels[1][13214], 16383);
+        assert_eq!(levels[1][12000], 13581);
+        assert_eq!(levels[1][8192], 8869);
+        assert_eq!(levels[1][14264], 16382);
+        assert_eq!(levels[1][14265], 16383);
         assert_eq!(levels[1][16383], 16383);
         // The default profile keeps the Session 41 2.2 gain.
         let default = linear_levels(&xtrans::Response::xt5(CARD_RAW_EXPOSURE));
         assert_eq!(default[1][4096], 14418);
         assert_eq!(default[1][8192], 16383);
         assert_ne!(default[1][12000], levels[1][12000]);
+        // The unclamped table of the shading stage (exposure 1.0): `lin_raw`, no clip and no
+        // rounding: the green sample at 12000 is 10976 * 16383 / 7679.5 = 23415.56, above FULL,
+        // and raw 16383 reaches 32766.
+        let unclipped = linear_levels_unclipped(&xtrans::Response::xt5(1.0));
+        assert!((unclipped[1][12000] - 23415.56).abs() < 0.01);
+        assert!((unclipped[1][16383] - 32766.0).abs() < 0.01);
+        assert!((unclipped[1][1024]).abs() < 1e-9);
+        // Red and blue collect less light than green (gains 302/647, 302/460), so their
+        // linear levels are larger: red > blue > green.
+        assert!(unclipped[0][12000] > unclipped[2][12000]);
+        assert!(unclipped[2][12000] > unclipped[1][12000]);
+    }
+
+    /// The lens-shading field of the gated profile: `exp(c1 u + c2 v + c3 u^2 + c4 v^2 + c5 uv)`
+    /// on the sensor frame, 1.000 at the centre and ~1.33-1.36 at the corners (worker L's
+    /// Session 45l fit: mean 1.108, corners ~1.36), monotone outwards, and the stage's gain is
+    /// the field over the exposure (`E` at the centre).
+    #[test]
+    fn xt50_shading_field_is_the_fitted_peripheral_illumination() {
+        let field = Shading::xt50(7752, 5184);
+        assert_eq!(field.c, [0.0021, -0.0002, 0.2760, 0.0205, -0.0086]);
+        assert_eq!(field.c, XT50_CARD_RAW_SHADING);
+        assert_eq!(field.half, [3876.0, 2592.0]);
+        assert_eq!(field.exposure, XT50_CARD_RAW_EXPOSURE);
+        assert_eq!(field.at(3876, 2592), 1.0, "the centre is unity");
+        // The four corners of the 7752 x 5184 sensor frame.
+        for (x, y, expected) in [
+            (0usize, 0usize, 1.3311),
+            (7751, 0, 1.3597),
+            (0, 5183, 1.3536),
+            (7751, 5183, 1.3360),
+        ] {
+            let shade = field.at(x, y);
+            assert!((shade - expected).abs() < 5e-4, "({x}, {y}) {shade}");
+            assert!((1.27..1.40).contains(&shade), "({x}, {y}) {shade}");
+        }
+        // Monotone outwards from the centre along the diagonal to the bottom-right corner.
+        let mut last = 1.0;
+        for step in 1..=16 {
+            let shade = field.at(3876 + 3875 * step / 16, 2592 + 2591 * step / 16);
+            assert!(shade > last, "step {step}: {shade} <= {last}");
+            last = shade;
+        }
+        // The stage's gain carries the exposure: E at the centre, field * E at a corner.
+        assert!((field.gain(3876, 2592) - XT50_CARD_RAW_LEVEL_GAIN).abs() < 1e-12);
+        assert!((field.gain(0, 0) - 1.3311 * XT50_CARD_RAW_LEVEL_GAIN).abs() < 5e-4);
+        // The field depends only on the normalised position: a smaller frame has the same
+        // centre and corner values (u = v = -1 at pixel (0, 0)).
+        let small = Shading::xt50(24, 12);
+        assert_eq!(small.at(0, 0), field.at(0, 0));
+        assert_eq!(small.at(12, 6), 1.0);
+    }
+
+    /// The shading stage is opt-in: the default profile, the declared law and a path built from
+    /// the gated profile's own words without `with_shading` keep `shading: None` and the
+    /// described path names the field when it is on.
+    #[test]
+    fn xt50_shading_stage_is_opt_in_and_reported() {
+        let plain = path(&stock());
+        assert!(plain.shading.is_none());
+        assert!(plain.is_declared());
+        assert!(!plain.describe().contains("lens shading"));
+        let bilinear = plain.clone().with_bilinear().with_chroma_ratio();
+        assert!(bilinear.shading.is_none());
+        assert!(!bilinear.describe().contains("lens shading"));
+        let shaded = bilinear.clone().with_shading(Shading::xt50(7752, 5184));
+        assert!(shaded.shading.is_some());
+        assert_ne!(shaded, bilinear);
+        assert!(!shaded.is_declared());
+        let described = shaded.describe();
+        assert!(
+            described.contains("lens shading field (E 0.58, centre 1.000, corner 1.331"),
+            "{described}"
+        );
+        // A path from the firmware words never has a shading field: only the gated profile's
+        // builder adds it.
+        let words = group13_words();
+        let get = |o: u64| words.get(&o).copied().unwrap_or(0);
+        assert!(path(&words).with_gain_row(get).shading.is_none());
+    }
+
+    /// The field and the exposure scale the unclamped linear level and the clip comes after
+    /// both: `level = clip(round(lin_raw * shade * E), 0, 16383)`. Measured on a flat 24 x 12
+    /// RAW at 11000 (green `lin_raw` 21282.1): the centre pixel (12, 6) keeps its exposed level
+    /// 12344 (a table clipped at exposure 1.0 could give at most 16383 * 0.58 = 9502) and the
+    /// corner (0, 0) clips at 16383 (21282.1 * 1.3311 * 0.58 = 16431).
+    #[test]
+    fn lens_shading_scales_the_linear_level_before_the_clip() {
+        let (width, lines, pitch) = (24usize, 12usize, 64usize);
+        let mut bytes = vec![0u8; pitch * lines];
+        for chunk in bytes
+            .chunks_mut(pitch)
+            .take(lines)
+            .flat_map(|row| row[..2 * width].chunks_exact_mut(2))
+        {
+            chunk.copy_from_slice(&11000u16.to_le_bytes());
+        }
+        let raw = xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0)).unwrap();
+        let linear = linear_levels_unclipped(&xtrans::Response::xt5(1.0));
+        let field = Shading::xt50(width, lines);
+        let shaded = path(&stock()).with_shading(field);
+        // The 14-bit level of each channel of the pixel at sample x of line y (the frame is
+        // flat, so every stencil site - and the whole-tile border fold - is sample 11000).
+        let level = |x: usize, y: usize, c: usize| -> u16 {
+            (linear[c][11000] * field.gain(x, y))
+                .round()
+                .clamp(0., f64::from(FULL)) as u16
+        };
+        let green = |x: usize, y: usize| level(x, y, 1);
+        assert_eq!(green(12, 6), 12344, "the centre keeps the exposed level");
+        assert_eq!(
+            green(0, 0),
+            16383,
+            "the corner clips after field and exposure"
+        );
+        assert_ne!(green(0, 0), 12649, "not an exposure-1.0-clipped table");
+        assert_ne!(green(12, 6), 9502, "no pre-clip of lin_raw");
+        // One step of v off the centre: the field is 1.000603 there (c2 v + c4 v^2).
+        assert_eq!(green(12, 5), 12351);
+
+        // The developed line is the colour path of those levels (the plain nearest law, the
+        // stock path).
+        let byte = |v: i32| v.clamp(0, 255) as u8;
+        for y in [0usize, 6] {
+            let line = develop_422_line_unclipped(&raw, &shaded, &linear, y, width, |x| x);
+            for pair in 0..width / 2 {
+                let [x0, x1] = [2 * pair, 2 * pair + 1];
+                let a = shaded.ycbcr(std::array::from_fn(|c| level(x0, y, c)));
+                let b = shaded.ycbcr(std::array::from_fn(|c| level(x1, y, c)));
+                assert_eq!(
+                    line[4 * pair..4 * pair + 4],
+                    [
+                        byte(a[0]),
+                        byte(b[0]),
+                        byte((a[1] + b[1] + 1) >> 1),
+                        byte((a[2] + b[2] + 1) >> 1)
+                    ],
+                    "line {y} pair {pair}"
+                );
+            }
+        }
+        // Without the stage the same unclipped table (at the profile's exposure in a round
+        // table) is the plain path: the shading fields differ on the corner pixel.
+        let plain = path(&stock());
+        let unshaded = develop_422_line_unclipped(&raw, &plain, &linear, 0, width, |x| x);
+        assert_ne!(
+            unshaded,
+            develop_422_line_unclipped(&raw, &shaded, &linear, 0, width, |x| x)
+        );
     }
 
     #[test]
