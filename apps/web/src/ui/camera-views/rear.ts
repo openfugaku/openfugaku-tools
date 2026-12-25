@@ -764,7 +764,7 @@ function xt(m: string, w: number, h: number, cx: number) {
   const seam = small ? 29.3 : top + 12;
   const separate = ['X-T2', 'X-T4', 'X-T5', 'X-T20'].includes(m);
   const base =
-    topStrip(w, h, cx, top, seam, false, true, !last) +
+    topStrip(w, h, cx, top, seam, false, true, !last, n === 5) +
     key(
       n === 200 || last || m === 'X-T30 III' ? drive : del,
       small ? 11.25 : 10.6,
