@@ -81,9 +81,10 @@ REC values, the stock code that must stay intact and the settle time). An XP4
 or X-Processor Pro application starts from its generated application startup
 record (`application-startup.generated.json`: the placed images by offset and
 encoding in the update, entry registers and labels, the boot-information block
-and the NOR contents) unless the description names an `application_plan`. A
-firmware that declares no REC readiness facts is built and returned before its
-first instruction, saying so; the caller runs it.
+and the NOR contents) unless the description names an `application_plan`.
+`scripts/emulator/application_plan.py` writes one that starts in the stock RAM
+loader, from an official update. A firmware that declares no REC readiness facts
+is built and returned before its first instruction, saying so; the caller runs it.
 
 ## What a run configuration still holds
 
