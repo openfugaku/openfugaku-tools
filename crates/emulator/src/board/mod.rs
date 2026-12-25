@@ -4159,7 +4159,23 @@ impl State {
         self.timeline.park(|c| released[c] && !waiting[c]);
     }
     fn refresh_deadlines(&mut self) -> Result<(), String> {
-        for (id, at) in self.bus.changed_deadlines(self.timeline.now()) {
+        self.refresh_deadlines_with_clamp(false)
+    }
+    /// Refresh device deadlines after a concurrent window settles: a deadline
+    /// armed at an earlier accessor tick may precede `timeline.now()` once
+    /// another core advanced device time, so clamp it to `now` (matching
+    /// `refresh_processors` and `parallel_bus::schedule`).
+    fn refresh_window_deadlines(&mut self) -> Result<(), String> {
+        self.refresh_deadlines_with_clamp(true)
+    }
+    fn refresh_deadlines_with_clamp(&mut self, clamp_to_now: bool) -> Result<(), String> {
+        let now = self.timeline.now();
+        for (id, at) in self.bus.changed_deadlines(now) {
+            let at = if clamp_to_now {
+                at.map(|tick| tick.max(now))
+            } else {
+                at
+            };
             if at == self.deadlines[id] {
                 continue;
             }

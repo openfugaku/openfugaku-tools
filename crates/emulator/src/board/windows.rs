@@ -1168,7 +1168,9 @@ impl State {
             bus.access(host, core, pc, address, size, value)
         });
         self.memory_access = false;
-        result
+        let result = result?;
+        self.refresh_deadlines()?;
+        Ok(result)
     }
 
     #[cfg(not(target_os = "emscripten"))]
@@ -1188,7 +1190,7 @@ impl State {
             _ => true,
         });
         effects.sort_by_key(|(at, _)| *at);
-        self.refresh_deadlines()?;
+        self.refresh_window_deadlines()?;
         self.refresh_processors()?;
         for (at, effect) in effects {
             self.advance_devices(cpus, at.min(end).max(self.timeline.now()))?;
@@ -1202,7 +1204,7 @@ impl State {
                 }
                 Ok(())
             })?;
-            self.refresh_deadlines()?;
+            self.refresh_window_deadlines()?;
             self.due(cpus)?;
         }
         if self.overlap.is_none() {
@@ -1223,7 +1225,7 @@ impl State {
     ) -> Result<(), String> {
         use fujimod_emulator_devices::Host;
         dma.sort_by_key(|(at, _, _)| *at);
-        self.refresh_deadlines()?;
+        self.refresh_window_deadlines()?;
         self.refresh_processors()?;
         for (at, address, bytes) in dma {
             self.advance_devices(cpus, at.min(end).max(self.timeline.now()))?;
@@ -1906,5 +1908,103 @@ mod tests {
             0x55
         );
         assert!(board.state.borrow().waiting[0]);
+    }
+
+    struct DeadlineDevice {
+        deadline: Option<u64>,
+        fired: Arc<Mutex<Vec<u64>>>,
+    }
+    impl Device for DeadlineDevice {
+        fn name(&self) -> &'static str {
+            "window-deadline"
+        }
+        fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+            0
+        }
+        fn write(&mut self, cx: &mut Cx<'_>, _: u64, _: u8, value: u64) {
+            if value != 0 {
+                self.deadline = Some(cx.now() + value);
+            }
+        }
+        fn next_deadline(&self, _: u64) -> Option<u64> {
+            self.deadline
+        }
+        fn advance(&mut self, cx: &mut Cx<'_>) {
+            if self.deadline.is_some_and(|at| cx.now() >= at) {
+                self.deadline = None;
+                self.fired.lock().unwrap().push(cx.now());
+            }
+        }
+        fn future_deadline_is_stable(&self) -> bool {
+            true
+        }
+        fn mmio_clock_ready(&self, _: u64, _: u64) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn fixed_window_refreshes_and_clamps_device_deadlines_across_accesses() {
+        use fujimod_emulator_devices::graph::{ClockGate, DeviceGraph, Mapping};
+        let fired = Arc::new(Mutex::new(Vec::new()));
+        let mut graph = DeviceGraph::new();
+        let first = graph
+            .register(
+                PORT,
+                4096,
+                Box::new(DeadlineDevice {
+                    deadline: None,
+                    fired: fired.clone(),
+                }),
+            )
+            .unwrap();
+        graph
+            .register(
+                PORT + 0x1000,
+                4096,
+                Box::new(DeadlineDevice {
+                    deadline: None,
+                    fired: Arc::new(Mutex::new(Vec::new())),
+                }),
+            )
+            .unwrap();
+        graph
+            .gate_mmio(
+                first,
+                ClockGate {
+                    block: "window-deadline".into(),
+                    mapping: Mapping {
+                        base: PORT,
+                        size: 4096,
+                    },
+                    stall: false,
+                },
+            )
+            .unwrap();
+        let bus = Bus::from_graph_one_bus(bus::Mode::Strict, graph).unwrap();
+        let mut board = fixed_window_board(bus);
+        // Core 0: write 5 to PORT (sets deadline at tick + 5), run 20 nops,
+        // write 0 to PORT + 0x1000 (advances timeline.now() past tick + 5), then wfi.
+        let mut code = vec![
+            0xd280_00a0u32, // mov x0, #5
+            0xb900_0020,    // str w0, [x1]
+        ];
+        code.extend(std::iter::repeat_n(0xd503_201fu32, 20)); // nop x20
+        code.extend([
+            0xb900_005fu32, // str wzr, [x2]
+            0xd503_207f,    // wfi
+        ]);
+        let bytes: Vec<_> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
+        board.write_physical(0x4000, &bytes).unwrap();
+        set(board.cpu(0).unwrap(), Register::X(1), PORT).unwrap();
+        set(board.cpu(0).unwrap(), Register::X(2), PORT + 0x1000).unwrap();
+        board.run_until(100, 8).unwrap();
+        let fired = fired.lock().unwrap();
+        assert_eq!(fired.len(), 1, "deadline must fire once");
+        assert!(
+            fired[0] < 20,
+            "deadline armed at tick + 5 must fire on time before the later access, got {}",
+            fired[0]
+        );
     }
 }
