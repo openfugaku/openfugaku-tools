@@ -217,6 +217,11 @@ impl Session {
                 .iter()
                 .map(|name| Ok((name.clone(), self.resources.logic_level(name)?.high())))
                 .collect::<Result<Vec<_>, String>>()?;
+            // The scene in front of the lens is external to the camera.
+            let scene = match self.resources.images() {
+                Ok(images) => images.scene_frames()?,
+                Err(_) => Vec::new(),
+            };
             let ColdEpoch {
                 session: mut next,
                 supply: next_supply,
@@ -271,6 +276,12 @@ impl Session {
                 .apply(&mut next, &cycle.media)?;
             for (name, high) in inputs {
                 next.logic_input(&name, high)?;
+            }
+            if !scene.is_empty() {
+                let images = next.resources.images()?;
+                for (name, frame) in &scene {
+                    images.sensor_frame(name, frame)?;
+                }
             }
             cycle.builder.after_media_restored(&mut next)?;
             if let Some(panel) = &self.controls {

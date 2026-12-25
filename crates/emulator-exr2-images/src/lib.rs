@@ -382,6 +382,20 @@ impl ImageResources for Images {
         Ok(frames)
     }
 
+    fn scene_frames(&self) -> Result<Vec<(String, SensorFrame)>, String> {
+        self.sensors
+            .iter()
+            .map(|(name, input)| {
+                let frame = input
+                    .lock()
+                    .map_err(|_| "sensor input is poisoned")?
+                    .current
+                    .clone();
+                Ok((name.clone(), sensor_frame(frame)))
+            })
+            .collect()
+    }
+
     fn checkpoint(&self) -> Result<ImageSnapshot, String> {
         install_readable();
         checkpoint::checkpoint(self)
