@@ -164,9 +164,10 @@ original flags and never stores a setting. `arm_reset_guard` retains its existin
 behavior of leaving debug access disabled after success.
 
 `flash::requires_service_session` tells a caller whether a flash contract's
-backup needs that preparation. Only `xp5-cmd-callback` does not: its reader
-refuses unless the reset guard is already 1, and borrows and restores debug
-access itself. JavaScript exposes the answer for a catalog firmware as
+backup needs that preparation. `xp5-cmd-callback` and `xp4-stock-query` do
+not: their readers refuse unless the reset guard is already 1 or the state
+checks hold, and borrow and restore debug access themselves. JavaScript
+exposes the answer for a catalog firmware as
 `catalog.flashBackupRequiresServiceSession`.
 
 `state::dump` reads the selected catalog state regions through the qualified
