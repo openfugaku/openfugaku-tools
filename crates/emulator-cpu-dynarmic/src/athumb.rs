@@ -3,7 +3,7 @@
 //! outside the JIT in ARM state (status operations and exception returns,
 //! board-owned coprocessor reads, exclusives against the cluster monitor,
 //! the VFP access check) through each operation's ARM encoding.
-use super::{Core, ExecutionError, ffi};
+use super::{Core, ExecutionError, ffi, status::ReturnState};
 use fujimod_emulator_cpu::{arm::thumb, armv7a};
 
 /// ITSTATE bits of the CPSR.
@@ -25,6 +25,17 @@ pub(super) enum Mapped {
     Coprocessor(u32),
     /// LDREX/STREX of any width, or CLREX, and the base offset.
     Exclusive(u32, u32),
+}
+
+/// The addressing and writeback bits of an RFE or SRS in its ARM encoding.
+/// Thumb has decrement-before and increment-after only.
+fn frame_addressing(first: u32) -> u32 {
+    let mode = if first & 0x180 == 0x180 {
+        1 << 23
+    } else {
+        1 << 24
+    };
+    mode | ((first >> 5) & 1) << 21
 }
 
 /// The ARM encoding of a Thumb instruction, given as its first and second
@@ -93,15 +104,15 @@ pub(super) fn arm_encoding(first: u16, second: u16) -> Option<Mapped> {
         0xf3e0 if first & 0xffef == 0xf3ef && s & 0xf0ff == 0x8000 => {
             0xe10f_0000 | ((f >> 4) & 1) << 22 | (s & 0x0f00) << 4
         }
-        // RFE and SRS map to the ARM encodings the status path refuses.
+        // RFE and SRS, decrement-before or increment-after.
         _ if matches!(first & 0xffc0, 0xe800 | 0xe980) && first & 0x10 != 0 && s == 0xc000 => {
-            0xf810_0a00 | rn << 16
+            0xf810_0a00 | frame_addressing(f) | rn << 16
         }
         _ if matches!(first & 0xffc0, 0xe800 | 0xe980)
             && f & 0x1f == 0x0d
             && s & 0xffe0 == 0xc000 =>
         {
-            0xf84d_0500 | s & 31
+            0xf84d_0500 | frame_addressing(f) | s & 31
         }
         _ => return None,
     };
@@ -177,6 +188,17 @@ impl Core {
                 Ok(Step::Retired { boundary: false })
             }
             Mapped::Status(word) => {
+                match self.return_state_operation(word, next)? {
+                    Some(ReturnState::Retired { next, returned }) => {
+                        self.retire_thumb(next, !returned);
+                        return Ok(Step::Retired { boundary: true });
+                    }
+                    Some(ReturnState::Aborted) => {
+                        self.last_progress.set(self.last_progress.get() + 1);
+                        return Ok(Step::Aborted);
+                    }
+                    None => (),
+                }
                 // Thumb keeps checking interrupts and the context after every
                 // status operation (`boundary: true` below).
                 let target = self
@@ -269,8 +291,8 @@ mod tests {
         // SUBS PC, LR, #4; CPSID if, #0x13; RFEIA r0; SRSDB sp!, #0x13.
         assert_eq!(status(0xf3de, 0x8f04), Some(Mapped::Status(0xe25e_f004)));
         assert_eq!(status(0xf3af, 0x8773), Some(Mapped::Status(0xf10e_00d3)));
-        assert_eq!(status(0xe990, 0xc000), Some(Mapped::Status(0xf810_0a00)));
-        assert_eq!(status(0xe82d, 0xc013), Some(Mapped::Status(0xf84d_0513)));
+        assert_eq!(status(0xe990, 0xc000), Some(Mapped::Status(0xf890_0a00)));
+        assert_eq!(status(0xe82d, 0xc013), Some(Mapped::Status(0xf96d_0513)));
         // Hints, barriers and ordinary instructions go to the JIT.
         for (first, second) in [(0xbf30, 0), (0xf3af, 0x8003), (0xf3bf, 0x8f4f), (0x4770, 0)] {
             assert_eq!(status(first, second), None, "{first:04x} {second:04x}");

@@ -5205,6 +5205,21 @@ impl Cpu for Core {
                 return Ok(Exit::BeforeInstruction(word));
             }
             if !thumb
+                && word >> 28 == 15
+                && let Some(outcome) = self.return_state_operation(word, pc.wrapping_add(4))?
+            {
+                self.last_progress.set(self.last_progress.get() + 1);
+                match outcome {
+                    status::ReturnState::Retired { next, .. } => {
+                        unsafe { ffi::dynarmic_set_reg(self.inst, 15, next) };
+                        check_irq = true;
+                        check_context = true;
+                        continue;
+                    }
+                    status::ReturnState::Aborted => return Ok(Exit::Stopped),
+                }
+            }
+            if !thumb
                 && let Some(outcome) = self
                     .status_instruction(pc, word)
                     .map_err(|error| format!("{error} (instruction {word:#010x} at {pc:#010x})"))?

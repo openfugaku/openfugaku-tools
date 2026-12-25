@@ -1,6 +1,6 @@
 //! Privileged ARM state kept outside Dynarmic's application register file.
 use super::{Core, ffi};
-use fujimod_emulator_cpu::{Access, Cpu, arm, armv7a};
+use fujimod_emulator_cpu::{Access, Cpu, ExecutionError, arm, armv7a};
 
 const MODE: u32 = 0x1f;
 const USER: u32 = 0x10;
@@ -41,6 +41,15 @@ pub(super) struct StatusOutcome {
     pub next: u32,
     pub context_changed: bool,
     pub irq_check: bool,
+}
+
+/// What an RFE or SRS did.
+pub(super) enum ReturnState {
+    /// It retired; the next instruction is at `next`. An RFE replaced the
+    /// whole CPSR, ITSTATE included.
+    Retired { next: u32, returned: bool },
+    /// Its frame faulted and the guest's data abort was entered instead.
+    Aborted,
 }
 
 impl Core {
@@ -159,9 +168,6 @@ impl Core {
                     context_changed,
                     irq_check,
                 }));
-            }
-            if word & 0xfe50_ffff == 0xf810_0a00 || word & 0xfe5f_ffe0 == 0xf84d_0500 {
-                return Err("Dynarmic does not implement ARM RFE or SRS".into());
             }
             return Ok(None);
         }
@@ -318,6 +324,103 @@ impl Core {
             return Err("Dynarmic does not implement ARM user-bank multiple transfers".into());
         }
         Ok(None)
+    }
+
+    /// Execute the ARM encoding `word` of an RFE or SRS whose next
+    /// instruction is at `next`; `None` for any other instruction.
+    pub(super) fn return_state_operation(
+        &self,
+        word: u32,
+        next: u32,
+    ) -> Result<Option<ReturnState>, ExecutionError> {
+        let load = word & 0xfe50_ffff == 0xf810_0a00;
+        if !load && word & 0xfe5f_ffe0 != 0xf84d_0500 {
+            return Ok(None);
+        }
+        let cpsr = self.cpsr();
+        if cpsr & MODE == USER {
+            return Err(format!("unpredictable ARM RFE or SRS in User mode: {word:#010x}").into());
+        }
+        let rn = (word >> 16) & 15;
+        // SRS addresses its frame with the stack pointer of the named mode.
+        let target = if load { 0 } else { bank(word)? };
+        let own_stack = !load && target == bank(cpsr)?;
+        let base = if load {
+            if rn == 15 {
+                return Err(format!("unpredictable ARM RFE base: {word:#010x}").into());
+            }
+            self.reg(rn)
+        } else if own_stack {
+            self.reg(13)
+        } else {
+            self.banks.borrow().sp_lr[target][0]
+        };
+        if !base.is_multiple_of(4) || cpsr & 0x200 != 0 {
+            return Err(format!(
+                "Dynarmic RFE and SRS require an aligned little-endian frame: {word:#010x}"
+            )
+            .into());
+        }
+        let before = word & (1 << 24) != 0;
+        let (address, updated_base) = if word & (1 << 23) != 0 {
+            (
+                base.wrapping_add(u32::from(before) * 4),
+                base.wrapping_add(8),
+            )
+        } else {
+            let updated = base.wrapping_sub(8);
+            (updated.wrapping_add(u32::from(!before) * 4), updated)
+        };
+        let addresses = [address, address.wrapping_add(4)];
+        let access = if load { Access::Read } else { Access::Write };
+        let mut frame = if load {
+            [0; 2]
+        } else {
+            [self.reg(14), self.spsr()?]
+        };
+        // Both words must be accessible before either is transferred.
+        for address in addresses {
+            if let Err(status) = self.shared.walk(address, 4, access)? {
+                self.enter_data_abort(address, status, access)?;
+                return Ok(Some(ReturnState::Aborted));
+            }
+        }
+        for (value, address) in frame.iter_mut().zip(addresses) {
+            let output = (!load).then_some(u64::from(*value));
+            let read = self.shared.access_at(address, 4, output, None, false);
+            if let Some((address, status, access)) = self.shared.abort.take() {
+                self.enter_data_abort(address, status, access)?;
+                return Ok(Some(ReturnState::Aborted));
+            }
+            if let Some(error) = self.shared.fault.take() {
+                return Err(error);
+            }
+            if load {
+                *value = read as u32;
+            }
+        }
+        let writeback = word & (1 << 21) != 0;
+        if !load {
+            if writeback && own_stack {
+                self.set_reg(13, updated_base);
+            } else if writeback {
+                self.banks.borrow_mut().sp_lr[target][0] = updated_base;
+            }
+            return Ok(Some(ReturnState::Retired {
+                next,
+                returned: false,
+            }));
+        }
+        let [pc, status] = frame;
+        bank(status)?;
+        if writeback {
+            self.set_reg(rn, updated_base);
+        }
+        self.set_cpsr(status)?;
+        Ok(Some(ReturnState::Retired {
+            next: pc & if status & 0x20 == 0 { !3 } else { !1 },
+            returned: true,
+        }))
     }
 
     fn load_exception_frame(&self, word: u32) -> Result<u32, String> {
