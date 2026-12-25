@@ -251,7 +251,12 @@
 //!   film-12 2.42 / 0 / 0 / 58.60 -> **1.84** / 0 / 0 / 58.59: mean Y mean abs 2.524 -> **2.034**
 //!   (the offline bilinear replica predicted 1.918); Y bias +0.52 / -0.00 / -1.83 / -0.78 /
 //!   -1.02 against the offline +0.62 / +0.03 / -1.88 / -0.93 / -1.07 (the shared camY 128-160
-//!   mid-tone residual is gone). E = 0.585 on the emulator planes gives mean Y mean abs 2.046
+//!   mid-tone residual is gone). **Session 48 (worker D trace, worker F implementation):** the
+//!   firmware programs a focal/lens-dependent radial table at `0xffd0509c..0xffd050d0` (13
+//!   nodes at isotropic `r^2 = k / 12` of two Q11 curves averaged, 14th word a duplicate
+//!   corner node); the gated profile reads it through [`xt50_shading_table`] and evaluates
+//!   [`Shading::at`] on the radial table, falling back to the quadratic field when the words
+//!   are zero. E = 0.585 on the emulator planes gives mean Y mean abs 2.046
 //!   (per film 2.07 / 1.60 / 2.61 / 2.11 / 1.84, bias mean -0.44 against -0.62), so 0.58 is the
 //!   emulator's optimum too. Caveat: the field is fitted on luma, and the emulator's chroma
 //!   error rises slightly on film-1 / film-9 / film-11 (mean Cb 1.99 -> 2.07, mean Cr 1.33 ->
@@ -390,18 +395,50 @@ pub const XT50_CARD_RAW_EXPOSURE: f64 = 1.0 / XT50_CARD_RAW_LEVEL_GAIN;
 /// (`(0.0024, -0.0002, 0.2339, 0.0196, -0.0088)`, these within 0.85-1.15x).
 pub const XT50_CARD_RAW_SHADING: [f64; 5] = [0.0021, -0.0002, 0.2760, 0.0205, -0.0086];
 
+/// RIFP word offset (from `0xffd02000`) of the firmware's focal/lens-dependent radial
+/// lens-shading table (`0xffd0509c`): 13 nodes of two interleaved Q11 curves, low half and
+/// high half of each 32-bit word, at isotropic `r^2 = k / 12` (k = 0..12) on the sensor
+/// frame; the 14th word at `+0x34` repeats the corner node (Session 48 worker D/F trace:
+/// 17.0, 25.1, 27.4, 44.0, 53.2 and 70.0 mm frames each program a distinct table, equal
+/// focal lengths byte-identical).
+pub const XT50_SHADING_TABLE: u64 = 0x309c;
+/// Number of radial nodes of [`XT50_SHADING_TABLE`] (`k = 0..12` at `r^2 = k / 12`).
+pub const XT50_SHADING_NODES: usize = 13;
+
+/// Parse the traced X-T50 radial lens-shading table ([`XT50_SHADING_TABLE`]) from the RIFP
+/// words `word` (offsets from `0xffd02000`): 13 words, low and high 16-bit halves the two
+/// Q11 curves, reduced to their scalar average `0.5 * (low + high) / 2048` per node (1.0 =
+/// 2048). `None` when every word is zero (a path/firmware that does not program the table).
+/// The two curves differ by ~5-20 % at the edge; no colour-channel, axis or spatial split
+/// matched the camera planes (Session 48 worker F), so their average is the field.
+pub fn xt50_shading_table(word: impl Fn(u64) -> u32) -> Option<[f64; XT50_SHADING_NODES]> {
+    let words: [u32; XT50_SHADING_NODES] =
+        std::array::from_fn(|k| word(XT50_SHADING_TABLE + 4 * k as u64));
+    if words.iter().all(|word| *word == 0) {
+        return None;
+    }
+    Some(std::array::from_fn(|k| {
+        let word = words[k];
+        (f64::from(word & 0xffff) + f64::from(word >> 16)) / (2.0 * 2048.0)
+    }))
+}
+
 /// The lens-shading (peripheral-illumination) field of the gated X-T50 card-RAW profile: a
-/// smooth multiplicative gain on the linear level of every RAW sample,
+/// smooth multiplicative gain on the linear level of every RAW sample. With no table
+/// ([`Shading::xt50`], the fallback for a path whose words do not carry
+/// [`XT50_SHADING_TABLE`]) it is the fitted quadratic field
 /// `shade(x, y) = exp(c1 u + c2 v + c3 u^2 + c4 v^2 + c5 u v)` with `u = (x - W/2) / (W/2)`,
-/// `v = (y - H/2) / (H/2)` on the sensor frame (`x` the sample column, `y` the line of the RAW
-/// input, `W` x `H` its size): 1.000 at the centre, 1.331 / 1.360 / 1.354 / 1.336 at the
-/// corners, mean 1.108. The camera applies it to the RAW-derived linear before its tone curve;
-/// with the stage on, the developed 14-bit level of a sample is
+/// `v = (y - H/2) / (H/2)` on the sensor frame: 1.000 at the centre, 1.331 / 1.360 / 1.354 /
+/// 1.336 at the corners, mean 1.108. With the traced table ([`Shading::xt50_table`]) it is
+/// the piecewise-linear radial curve over isotropic
+/// `r^2 = ((x - W/2)^2 + (y - H/2)^2) / ((W/2)^2 + (H/2)^2)` (1 at the frame corners),
+/// nodes `k / 12` (`k = 0..12`). The camera applies it to the RAW-derived linear before its
+/// tone curve; with the stage on, the developed 14-bit level of a sample is
 /// `clip(round(lin_raw * at(x, y) * E), 0, FULL)` = `clip(round(lin_raw * gain(x, y)), 0, FULL)`
 /// with `lin_raw` the unclamped linear level ([`linear_levels_unclipped`]) and `E = 1 /
-/// exposure` ([`develop_422_line_unclipped`]). f64 `exp` per sample pixel, one multiply per
-/// channel, no table. Opt-in ([`ColourPath::with_shading`]); the default profile keeps no
-/// shading stage ([`Shading`] is `None`).
+/// exposure` ([`develop_422_line_unclipped`]). f64 field per sample pixel, one multiply per
+/// channel. Opt-in ([`ColourPath::with_shading`]); the default profile keeps no shading
+/// stage ([`Shading`] is `None`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shading {
     /// Coefficients `(c1, c2, c3, c4, c5)` of the quadratic form ([`XT50_CARD_RAW_SHADING`]).
@@ -410,24 +447,52 @@ pub struct Shading {
     pub half: [f64; 2],
     /// Exposure (`1 / E`) applied after the field and before the clip.
     pub exposure: f64,
+    /// Traced radial table ([`xt50_shading_table`]): 13 nodes at `r^2 = k / 12`; `None`
+    /// evaluates the quadratic form `c` instead.
+    pub table: Option<[f64; XT50_SHADING_NODES]>,
 }
 
 impl Shading {
-    /// The X-T50 card-RAW field (`XT50_CARD_RAW_SHADING`) on a `width` x `lines` sensor frame
-    /// at the profile's exposure ([`XT50_CARD_RAW_EXPOSURE`]).
+    /// The X-T50 card-RAW fallback field (`XT50_CARD_RAW_SHADING`) on a `width` x `lines`
+    /// sensor frame at the profile's exposure ([`XT50_CARD_RAW_EXPOSURE`]).
     pub fn xt50(width: usize, lines: usize) -> Self {
         Self {
             c: XT50_CARD_RAW_SHADING,
             half: [width as f64 / 2.0, lines as f64 / 2.0],
             exposure: XT50_CARD_RAW_EXPOSURE,
+            table: None,
         }
     }
-    /// The field alone at sample `x` of line `y` of the frame (1.000 at its centre).
+    /// The X-T50 card-RAW field from the RIFP shading table words ([`xt50_shading_table`]);
+    /// `None` when the 13 words are zero (the caller keeps [`Shading::xt50`]).
+    pub fn xt50_table(width: usize, lines: usize, word: impl Fn(u64) -> u32) -> Option<Self> {
+        xt50_shading_table(word).map(|table| Self {
+            c: XT50_CARD_RAW_SHADING,
+            half: [width as f64 / 2.0, lines as f64 / 2.0],
+            exposure: XT50_CARD_RAW_EXPOSURE,
+            table: Some(table),
+        })
+    }
+    /// The field alone at sample `x` of line `y` of the frame: the radial table interpolated
+    /// linearly on `r^2` when `table` is set, otherwise the quadratic `exp` form (1.000 at
+    /// its centre).
     pub fn at(&self, x: usize, y: usize) -> f64 {
-        let u = (x as f64 - self.half[0]) / self.half[0];
-        let v = (y as f64 - self.half[1]) / self.half[1];
-        let c = self.c;
-        (c[0] * u + c[1] * v + c[2] * u * u + c[3] * v * v + c[4] * u * v).exp()
+        if let Some(table) = &self.table {
+            let dx = x as f64 - self.half[0];
+            let dy = y as f64 - self.half[1];
+            let r2 =
+                (dx * dx + dy * dy) / (self.half[0] * self.half[0] + self.half[1] * self.half[1]);
+            let last = (XT50_SHADING_NODES - 1) as f64;
+            let position = (r2 * last).clamp(0.0, last);
+            let index = (position.floor() as usize).min(XT50_SHADING_NODES - 2);
+            let f = position - index as f64;
+            table[index] + f * (table[index + 1] - table[index])
+        } else {
+            let u = (x as f64 - self.half[0]) / self.half[0];
+            let v = (y as f64 - self.half[1]) / self.half[1];
+            let c = self.c;
+            (c[0] * u + c[1] * v + c[2] * u * u + c[3] * v * v + c[4] * u * v).exp()
+        }
     }
     /// The factor the stage applies to the unclamped 14-bit linear level of sample `x` of line
     /// `y`: the field times the exposure `E = 1 / exposure`.
@@ -1947,8 +2012,13 @@ impl ColourPath {
             ));
         }
         if let Some(shading) = &self.shading {
+            let law = if shading.table.is_some() {
+                ", 13-node radial table"
+            } else {
+                ""
+            };
             parts.push(format!(
-                "lens shading field (E {:.2}, centre {:.3}, corner {:.3})",
+                "lens shading field (E {:.2}, centre {:.3}, corner {:.3}{law})",
                 shading.exposure.recip(),
                 shading.at(shading.half[0] as usize, shading.half[1] as usize),
                 shading.at(0, 0),
@@ -2711,6 +2781,154 @@ mod tests {
         assert_eq!(small.at(12, 6), 1.0);
     }
 
+    /// The traced X-T50 radial shading table (`0xffd0509c..0xffd050d0`, 13 words of two
+    /// interleaved Q11 curves at `r^2 = k / 12`, the 14th word repeating the corner node): the
+    /// parse averages the low/high halves, uses the reference 27.4 mm DSCF0801 table words,
+    /// and a zero/absent table is `None` (the caller keeps the quadratic fallback).
+    #[test]
+    fn xt50_shading_table_parses_the_rifp_words() {
+        // The traced DSCF0801 (27.4 mm) words at 0xffd0509c..0xffd050d0 (Session 48 worker F).
+        const TRACED: [u32; 14] = [
+            0x0800_0816,
+            0x082c_0842,
+            0x0858_0873,
+            0x0889_08a0,
+            0x089e_08cb,
+            0x08e1_0915,
+            0x0950_097c,
+            0x09b7_0a00,
+            0x0a3a_0a70,
+            0x0ad9_0b21,
+            0x0b88_0c12,
+            0x0c7a_0d26,
+            0x0db0_0db0,
+            0x0db0_0db0,
+        ];
+        let word = |o: u64| {
+            if (XT50_SHADING_TABLE..XT50_SHADING_TABLE + 4 * 14).contains(&o) && o % 4 == 0 {
+                TRACED[((o - XT50_SHADING_TABLE) / 4) as usize]
+            } else {
+                0
+            }
+        };
+        let table = xt50_shading_table(word).expect("traced table");
+        let expected = [
+            4118.0, 4206.0, 4299.0, 4393.0, 4457.0, 4598.0, 4812.0, 5047.0, 5290.0, 5626.0, 6042.0,
+            6560.0, 7008.0,
+        ];
+        for (k, value) in table.iter().enumerate() {
+            assert!(
+                (value - expected[k] / 4096.0).abs() < 1e-12,
+                "node {k}: {value} != {}",
+                expected[k] / 4096.0
+            );
+        }
+        assert!((table[0] - 1.00537109375).abs() < 1e-12, "centre node");
+        assert!((table[12] - 1.7109375).abs() < 1e-12, "corner node");
+        // The 14th word (a duplicate corner node) does not change the parse.
+        let mut other = TRACED;
+        other[13] = 0x1000_1000;
+        let word2 = |o: u64| {
+            if (XT50_SHADING_TABLE..XT50_SHADING_TABLE + 4 * 14).contains(&o) && o % 4 == 0 {
+                other[((o - XT50_SHADING_TABLE) / 4) as usize]
+            } else {
+                0
+            }
+        };
+        assert_eq!(xt50_shading_table(word2), Some(table));
+        // A synthetic table pins the low/high averaging: low 2048+100k, high 2048+50k.
+        let synthetic = |o: u64| {
+            let Some(offset) = o.checked_sub(XT50_SHADING_TABLE) else {
+                return 0;
+            };
+            let k = (offset / 4) as usize;
+            if k < XT50_SHADING_NODES && offset % 4 == 0 {
+                ((2048 + 50 * k as u32) << 16) | (2048 + 100 * k as u32)
+            } else {
+                0
+            }
+        };
+        let parsed = xt50_shading_table(synthetic).expect("synthetic table");
+        for (k, value) in parsed.iter().enumerate() {
+            let expected = (2048.0 + 75.0 * k as f64) / 2048.0;
+            assert!((value - expected).abs() < 1e-12, "synthetic node {k}");
+        }
+        // Absent table: all words zero -> None, and the fallback constructor keeps `None`.
+        let empty = |_: u64| 0u32;
+        assert!(xt50_shading_table(empty).is_none());
+        assert!(Shading::xt50_table(7752, 5184, empty).is_none());
+        assert!(Shading::xt50(7752, 5184).table.is_none());
+        // A programmed table fills the field nodes and keeps the exposure/coefficients.
+        let field = Shading::xt50_table(7752, 5184, word).expect("traced field");
+        assert_eq!(field.table, Some(table));
+        assert_eq!(field.c, XT50_CARD_RAW_SHADING);
+        assert_eq!(field.half, [3876.0, 2592.0]);
+        assert_eq!(field.exposure, XT50_CARD_RAW_EXPOSURE);
+        assert!((field.at(3876, 2592) - table[0]).abs() < 1e-12);
+        assert!((field.at(0, 0) - table[12]).abs() < 1e-12);
+        assert!(
+            (field.gain(0, 0) - table[12] / XT50_CARD_RAW_EXPOSURE).abs() < 1e-12,
+            "gain is the field over the exposure"
+        );
+        let described = path(&stock()).with_shading(field).describe();
+        assert!(
+            described.contains(
+                "lens shading field (E 0.59, centre 1.005, corner 1.711, 13-node radial table)"
+            ),
+            "{described}"
+        );
+    }
+
+    /// The radial table evaluates isotropically on the sensor frame: `r^2 = ((x - W/2)^2 +
+    /// (y - H/2)^2) / ((W/2)^2 + (H/2)^2)` (1 at the corners), piecewise-linear over the 13
+    /// nodes at `k / 12` and clamped at the ends; the quadratic fallback is unchanged.
+    #[test]
+    fn xt50_shading_table_interpolates_on_isotropic_r_squared() {
+        // A linear node ramp `table[k] = k` makes `at = 12 * r^2` exactly everywhere.
+        let linear: [f64; XT50_SHADING_NODES] = std::array::from_fn(|k| k as f64);
+        let field = Shading {
+            c: XT50_CARD_RAW_SHADING,
+            half: [12.0, 12.0],
+            exposure: XT50_CARD_RAW_EXPOSURE,
+            table: Some(linear),
+        };
+        // 24 x 24 frame: u = (x - 12)/12, v = (y - 12)/12, r^2 = (u^2 + v^2)/2.
+        assert_eq!(field.at(12, 12), 0.0);
+        assert_eq!(field.at(18, 18), 3.0); // r^2 = 0.25 -> node 3
+        assert_eq!(field.at(24, 12), 6.0); // r^2 = 0.5 -> node 6
+        assert_eq!(field.at(0, 0), 12.0); // corner r^2 = 1 -> node 12
+        assert_eq!(field.at(24, 24), 12.0); // clamped at the corner node
+        assert!((field.gain(18, 18) - 3.0 * XT50_CARD_RAW_LEVEL_GAIN).abs() < 1e-12);
+        // 3:2 frame (width 24, lines 8 -> half (12, 4), diagonal squared 160): the physical
+        // radius, not the normalised (u^2 + v^2)/2: (20, 12) has dx = 8, dy = 8 -> r^2 = 128/160.
+        let aniso = Shading {
+            half: [12.0, 4.0],
+            ..field
+        };
+        assert!(
+            (aniso.at(20, 12) - 12.0 * 0.8).abs() < 1e-12,
+            "{}",
+            aniso.at(20, 12)
+        );
+        assert!((aniso.at(0, 0) - 12.0).abs() < 1e-12); // corner r^2 = (144 + 16)/160 = 1
+        assert!((aniso.at(12, 0) - 12.0 * 16.0 / 160.0).abs() < 1e-12); // vertical edge
+        // Piecewise-linear between nodes: half [12, 0] (1-D), table[0] = 1, table[1] = 4;
+        // x = 10 -> dx = -2 -> r^2 = 4/144 = 1/36 -> position 1/3 between nodes 0 and 1.
+        let mut kinked = [1.0; XT50_SHADING_NODES];
+        kinked[1] = 4.0;
+        let one_d = Shading {
+            c: XT50_CARD_RAW_SHADING,
+            half: [12.0, 0.0],
+            exposure: XT50_CARD_RAW_EXPOSURE,
+            table: Some(kinked),
+        };
+        assert!((one_d.at(10, 0) - 2.0).abs() < 1e-12, "{}", one_d.at(10, 0));
+        // The quadratic fallback still evaluates its own field (centre 1.000, corner 1.331).
+        let fallback = Shading::xt50(7752, 5184);
+        assert_eq!(fallback.at(3876, 2592), 1.0);
+        assert!((fallback.at(0, 0) - 1.3311).abs() < 5e-4);
+    }
+
     /// The shading stage is opt-in: the default profile, the declared law and a path built from
     /// the gated profile's own words without `with_shading` keep `shading: None` and the
     /// described path names the field when it is on.
@@ -2806,6 +3024,65 @@ mod tests {
         assert_ne!(
             unshaded,
             develop_422_line_unclipped(&raw, &shaded, &linear, 0, width, |x| x)
+        );
+    }
+
+    /// The traced radial-table variant of the stage applies the table over the exposure to
+    /// the unclamped linear level and clips after the gain, exactly like the quadratic field.
+    #[test]
+    fn lens_shading_table_scales_the_linear_level_before_the_clip() {
+        let (width, lines, pitch) = (24usize, 12usize, 64usize);
+        let mut bytes = vec![0u8; pitch * lines];
+        for chunk in bytes
+            .chunks_mut(pitch)
+            .take(lines)
+            .flat_map(|row| row[..2 * width].as_chunks_mut::<2>().0.iter_mut())
+        {
+            chunk.copy_from_slice(&11000u16.to_le_bytes());
+        }
+        let raw = xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0)).unwrap();
+        let linear = linear_levels_unclipped(&xtrans::Response::xt5(1.0));
+        // A flat table of 1.0: the field is 1.0 everywhere, the stage's gain is E = 0.59.
+        let field = Shading {
+            c: XT50_CARD_RAW_SHADING,
+            half: [width as f64 / 2.0, lines as f64 / 2.0],
+            exposure: XT50_CARD_RAW_EXPOSURE,
+            table: Some([1.0; XT50_SHADING_NODES]),
+        };
+        let shaded = path(&stock()).with_shading(field);
+        assert_eq!(field.at(0, 0), 1.0);
+        assert_eq!(field.at(12, 6), 1.0);
+        // Green lin_raw 21282.1 * 1.0 * 0.59 = 12556.4 -> 12556 (no clip); a table that
+        // clipped before the gain would cap at 16383.
+        let level = |c: usize| -> u16 {
+            (linear[c][11000] * field.gain(0, 0))
+                .round()
+                .clamp(0., f64::from(FULL)) as u16
+        };
+        assert_eq!(level(1), 12557);
+        let byte = |v: i32| v.clamp(0, 255) as u8;
+        for y in [0usize, 6] {
+            let line = develop_422_line_unclipped(&raw, &shaded, &linear, y, width, |x| x);
+            for pair in 0..width / 2 {
+                let a = shaded.ycbcr(std::array::from_fn(|c| level(c)));
+                let b = shaded.ycbcr(std::array::from_fn(|c| level(c)));
+                assert_eq!(
+                    line[4 * pair..4 * pair + 4],
+                    [
+                        byte(a[0]),
+                        byte(b[0]),
+                        byte((a[1] + b[1] + 1) >> 1),
+                        byte((a[2] + b[2] + 1) >> 1)
+                    ],
+                    "line {y} pair {pair}"
+                );
+            }
+        }
+        // The same frame with the quadratic fallback differs at the corner (field 1.3311).
+        let fallback = path(&stock()).with_shading(Shading::xt50(width, lines));
+        assert_ne!(
+            develop_422_line_unclipped(&raw, &shaded, &linear, 0, width, |x| x),
+            develop_422_line_unclipped(&raw, &fallback, &linear, 0, width, |x| x)
         );
     }
 

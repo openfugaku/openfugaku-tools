@@ -1424,8 +1424,13 @@ fn rifp_lines(
                 .with_group13(word)
                 .with_luma_filter(word)
                 .with_chroma_ratio()
-                // The lens-shading field of the sensor frame this run develops.
-                .with_shading(super::colour::Shading::xt50(raw.width(), raw.lines()))
+                // The lens-shading field of the sensor frame this run develops: the traced
+                // focal/lens-dependent RIFP radial table when programmed, else the fitted
+                // reference-scene quadratic field.
+                .with_shading(
+                    super::colour::Shading::xt50_table(raw.width(), raw.lines(), word)
+                        .unwrap_or_else(|| super::colour::Shading::xt50(raw.width(), raw.lines())),
+                )
                 // The extra-colour bank 0 of the film-9/11/12 develop passes (inert on the
                 // films whose header bit 14 is clear).
                 .with_extra_colour(word)
@@ -3910,6 +3915,81 @@ mod tests {
         assert_eq!(
             xt50_develop(&template, &bare, None, false),
             xt50_develop(&template, &words, None, false)
+        );
+    }
+
+    /// The gated profile reads the traced 13-node radial lens-shading table from the RIFP
+    /// words `0xffd0509c..0xffd050cc` (13 words of two Q11 curves averaged at `r^2 = k/12`):
+    /// a programmed table replaces the quadratic field, while a zero/absent table keeps the
+    /// old quadratic field (the pinned `[222, 221, 139, 152]` of the test above).
+    #[test]
+    fn the_gated_xt50_card_raw_profile_uses_the_traced_shading_table() {
+        let mut template = vec![0u8; 0x10000];
+        for chunk in template[..64 * 12].as_chunks_mut::<2>().0.iter_mut() {
+            chunk.copy_from_slice(&4096u16.to_le_bytes());
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, 64),
+            (0x20, 12 << 16 | 24),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 48),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        // Absent table: the quadratic fallback (corner field 1.3311).
+        assert_eq!(
+            xt50_develop(&template, &words, None, true),
+            [222, 221, 139, 152]
+        );
+        // Zero table words are also absent.
+        for k in 0..13u64 {
+            words.insert(0x309c + 4 * k, 0);
+        }
+        assert_eq!(
+            xt50_develop(&template, &words, None, true),
+            [222, 221, 139, 152]
+        );
+        // A flat table of 1.0 (Q11 2048 in both halves): the corner pixel takes the exposure
+        // E = 0.59 instead of the quadratic corner field 1.3311.
+        for k in 0..13u64 {
+            words.insert(0x309c + 4 * k, 0x0800_0800);
+        }
+        let flat = xt50_develop(&template, &words, None, true);
+        assert_ne!(flat, [222, 221, 139, 152]);
+        assert_eq!(flat, [215, 215, 137, 156]);
+        // The traced DSCF0801 (27.4 mm) table words from 0xffd0509c..0xffd050d0: the corner
+        // node is 1.7109; the 14th word (a duplicate) is ignored.
+        const TRACED: [u32; 14] = [
+            0x0800_0816,
+            0x082c_0842,
+            0x0858_0873,
+            0x0889_08a0,
+            0x089e_08cb,
+            0x08e1_0915,
+            0x0950_097c,
+            0x09b7_0a00,
+            0x0a3a_0a70,
+            0x0ad9_0b21,
+            0x0b88_0c12,
+            0x0c7a_0d26,
+            0x0db0_0db0,
+            0x0db0_0db0,
+        ];
+        for (k, value) in TRACED.iter().enumerate() {
+            words.insert(0x309c + 4 * k as u64, *value);
+        }
+        let traced = xt50_develop(&template, &words, None, true);
+        assert_ne!(traced, [222, 221, 139, 152]);
+        assert_eq!(traced, [226, 224, 141, 150], "pin traced table");
+        // The default profile ignores the table too (same bytes as without the gated words).
+        assert_eq!(
+            xt50_develop(&template, &words, None, false),
+            [247, 247, 133, 134]
         );
     }
 
