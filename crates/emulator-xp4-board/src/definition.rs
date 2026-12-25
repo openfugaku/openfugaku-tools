@@ -454,6 +454,7 @@ impl ImagingFrameTiming {
             clock_hz: self.clock_hz,
             ticks_per_second: self.ticks_per_second,
             display_synced_lines: self.display_sync.map(|sync| sync.lines),
+            front: None,
         })
     }
 }

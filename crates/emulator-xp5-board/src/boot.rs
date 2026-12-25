@@ -2488,6 +2488,9 @@ fn block_window(
                     integer(u64::from(timing.shutter_register)),
                 );
                 options.insert("generator_timing_clock_hz".into(), integer(timing.clock_hz));
+                if let Some(front) = timing.front_register {
+                    options.insert("generator_timing_front".into(), integer(front.into()));
+                }
             }
             "imaging-sensor"
         }
@@ -3914,6 +3917,8 @@ mod image_sensor_tests {
             let standby = gated.then(|| gate(0, 1));
             assert_eq!(options.get("standby_gate"), standby.as_ref(), "{firmware}");
             assert_eq!(timing(&options), (vec![1, 3, 5, 7, 35], 24, 72_000_000));
+            let front = options.get("generator_timing_front");
+            assert_eq!(front, Some(&29.into()), "{firmware}");
         }
         // The X-H2S sensor has neither gate and no timed readout.
         let options = sensor(&ResolvedConfiguration::bundled("xh2s-730").unwrap()).unwrap();
@@ -3926,6 +3931,7 @@ mod image_sensor_tests {
         assert_eq!(options.get("read_gate"), Some(&gate(0x51, 8)));
         assert_eq!(options.get("standby_gate"), Some(&gate(0, 1)));
         assert_eq!(timing(&options), (vec![17], 24, 72_000_000));
+        assert!(!options.contains_key("generator_timing_front"));
         // The X-S20's X-Trans CMOS 4 drives fast AF (reg 0x01 = 17) from the timing generator.
         let options = sensor(&ResolvedConfiguration::bundled("xs20-330").unwrap()).unwrap();
         assert_eq!(options.get("read_gate"), Some(&gate(0x51, 8)));

@@ -914,6 +914,10 @@ pub struct SensorGeneratorTiming {
     pub shutter_register: u16,
     /// Sensor timing-generator clock frequency in Hz.
     pub clock_hz: u64,
+    /// Sensor register that puts lines in front of the picture, when decoded. With it the focus
+    /// statistics of a frame see the lens at the exposure of their own lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front_register: Option<u16>,
 }
 
 /// One register range a power controller answers.

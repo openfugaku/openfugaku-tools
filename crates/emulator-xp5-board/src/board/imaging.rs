@@ -149,6 +149,11 @@ pub fn register_all(
                     // table 0x36dcde0; 0x303c150 writes it to +0x18c), and in no other live view
                     // mode. What gives it is not modelled: those frames keep the stand-in.
                     display_synced_lines: Some(65_500),
+                    front: w
+                        .options
+                        .contains_key("generator_timing_front")
+                        .then(|| number("generator_timing_front", 0xffff).map(|n| n as u16))
+                        .transpose()?,
                 })
             } else {
                 sensor

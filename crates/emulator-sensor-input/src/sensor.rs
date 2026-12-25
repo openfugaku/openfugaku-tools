@@ -3,7 +3,7 @@
 use fujimod_emulator_devices::bus::ReadValidity;
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{Cx, Device};
-use fujimod_emulator_imaging::exposure::{Exposure, ExposureHandle};
+use fujimod_emulator_imaging::exposure::{Exposure, ExposureHandle, exposed_line};
 use fujimod_emulator_imaging::{frame::Scene, xtrans};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -347,6 +347,9 @@ pub struct GeneratorTiming {
     /// The frame length in lines (+0x194, bits 15..0) with which the generator waits for the
     /// display's frame instead of ending its frames itself (see [`Sensor::waits_for_display`]).
     pub display_synced_lines: Option<u16>,
+    /// Sensor register that puts lines in front of the picture, when decoded (see
+    /// [`Sensor::line_exposed_at`]).
+    pub front: Option<u16>,
 }
 /// The frame clock of each display output as (a frame start, frame period) in ticks; `None`
 /// while the output is stopped. The display controllers write it, and a sensor that waits for
@@ -496,6 +499,24 @@ impl Sensor {
         let ticks = lines * clocks * u128::from(timing.ticks_per_second)
             / u128::from(timing.clock_hz.max(1));
         u64::try_from(ticks).ok().filter(|t| *t > 0)
+    }
+    /// The middle of the exposure of picture line `line` ([`exposed_line`]) in the frame being
+    /// delivered at `now`, not later than `now`. Outside a timed readout with a front register
+    /// it is `now`.
+    pub fn line_exposed_at(&self, now: u64, line: f64) -> u64 {
+        let middle = || {
+            let start = self.delivered_frame_start(now)?;
+            let s = self.0.lock().unwrap();
+            let timing = self.5.as_ref()?;
+            let r = |a: u16| f64::from(s.registers.get(&a).copied().unwrap_or(0));
+            let readout = *s.registers.get(&0x01)?;
+            let lines = f64::from(s.generator?[0] & 0xffff);
+            let shutter = r(timing.shutter) + 256. * r(timing.shutter.wrapping_add(1));
+            let middle = exposed_line(readout, lines, shutter, r(timing.front?), line);
+            let ticks = middle / lines * self.timed_frame_ticks(&s)? as f64;
+            start.checked_add_signed(ticks.round() as i64)
+        };
+        middle().map_or(now, |at| at.min(now))
     }
     /// The receiver started delivering a frame at `at`: it lasts `period` ticks to the next
     /// start and is read out for its first `active` ticks. Noted in every readout, timed or not.
@@ -2136,6 +2157,7 @@ mod tests {
             clock_hz: 4,
             ticks_per_second: 2,
             display_synced_lines: None,
+            front: None,
         });
         let set = |register: u16, value: u8| {
             sensor.0.lock().unwrap().registers.insert(register, value);
@@ -2167,6 +2189,7 @@ mod tests {
             clock_hz: 4,
             ticks_per_second: 2,
             display_synced_lines: Some(65500),
+            front: None,
         });
         assert!(!synced.waits_for_display());
         synced.generator_write(0x194, 0x2_ffdc);
@@ -2188,6 +2211,43 @@ mod tests {
         let plain = Sensor::new(None, gates((0x59, 4)));
         plain.generator_write(0x194, 10);
         assert_eq!(plain.0.lock().unwrap().generator, None);
+    }
+
+    /// The middle of a line's exposure is its read-out less half the exposed lines; it is the
+    /// asked time itself outside the timed readouts, and never after it.
+    #[test]
+    fn a_line_is_exposed_before_it_is_read() {
+        let sensor = Sensor::new(None, gates((0x59, 4))).with_generator_timing(GeneratorTiming {
+            readouts: vec![7, 35],
+            shutter: 0x18,
+            clock_hz: 1,
+            ticks_per_second: 1,
+            display_synced_lines: None,
+            front: Some(0x1d),
+        });
+        // 400 lines of 10 ticks; the exposure starts 2 x 150 lines into the frame.
+        sensor.generator_write(0x194, 400);
+        sensor.generator_write(0x198, 10);
+        let set = |register, value| {
+            sensor.0.lock().unwrap().registers.insert(register, value);
+        };
+        set(0x01, 7);
+        set(0x18, 150);
+        assert_eq!(sensor.line_exposed_at(12_000, 150.), 12_000);
+        sensor.note_frame_start(10_000, 4_000, 2_000);
+        assert_eq!(sensor.line_exposed_at(12_000, 150.), 11_000);
+        // The first line of the picture was exposed before the frame started.
+        assert_eq!(sensor.line_exposed_at(12_000, 0.), 9_500);
+        assert_eq!(sensor.line_exposed_at(12_000, 300.), 12_000);
+        // 2 x 10 + 31 lines in front of the picture.
+        set(0x1d, 10);
+        assert_eq!(sensor.line_exposed_at(12_000, 150.), 11_510);
+        // 4 x 10 + 31 lines in front, and the exposure starts 4 x 50 lines into the frame.
+        set(0x01, 35);
+        set(0x18, 50);
+        assert_eq!(sensor.line_exposed_at(12_000, 150.), 11_210);
+        set(0x01, 8);
+        assert_eq!(sensor.line_exposed_at(12_000, 150.), 12_000);
     }
 
     /// The X-T4 exposure law: a live frame exposes its readout's length less the shutter line,

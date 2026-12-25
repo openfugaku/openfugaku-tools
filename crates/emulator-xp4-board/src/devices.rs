@@ -3187,6 +3187,7 @@ mod imaging_admission_tests {
                 clock_hz: 1,
                 ticks_per_second: 1,
                 display_synced_lines: Some(lines),
+                front: None,
             })
         };
         let live = [(0x01, 11), (0x18, 18), (0x19, 0)];
@@ -3219,6 +3220,7 @@ mod imaging_admission_tests {
             clock_hz: 1,
             ticks_per_second: 1,
             display_synced_lines: None,
+            front: None,
         });
         // Readout 0 with a shutter line of 18: the generator's 20 lines of 10 clocks.
         let declared = frame_starts(timing.clone(), &[(0x01, 0), (0x18, 18), (0x19, 0)]);

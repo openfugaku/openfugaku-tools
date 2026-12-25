@@ -664,6 +664,7 @@ mod tests {
             clock_hz: 72_000_000,
             ticks_per_second: 1_000_000_000,
             display_synced_lines: None,
+            front: None,
         };
         let sensor = Sensor::new(None, gates((0x59, 4))).with_generator_timing(timing);
         {

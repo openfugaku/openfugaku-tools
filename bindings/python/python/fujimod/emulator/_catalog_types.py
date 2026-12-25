@@ -7808,6 +7808,7 @@ class SensorControlInterface(TypedDict, total=False):
 
 class SensorGeneratorTiming(TypedDict, total=False):
     clock_hz: Required[int]
+    front_register: NotRequired[int | None]
     readouts: Required[list[int]]
     shutter_register: Required[int]
 

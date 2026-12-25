@@ -37301,6 +37301,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "front_register": {
+          "description": "Sensor register that puts lines in front of the picture, when decoded. With it the focus\nstatistics of a frame see the lens at the exposure of their own lines.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "readouts": {
           "description": "Values of sensor register 0x01 that select a timed readout.",
           "items": {

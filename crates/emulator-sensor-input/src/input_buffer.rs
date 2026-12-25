@@ -1,6 +1,6 @@
 //! Input-buffer write-select enables, frame causes and statistics DMA.
 //! Processor wiring supplies the CSR layout, supported outputs and frame clock.
-use super::statistics::{Planes, Statistics};
+use super::statistics::{FocusWindow, Planes, Statistics};
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
@@ -224,9 +224,9 @@ impl InputBuffer {
                             output.columns,
                             output.rows,
                             output.planes,
-                            output.window.and_then(|(x, y)| {
-                                crate::statistics::FocusWindow::from_words(s.r(x), s.r(y))
-                            }),
+                            output
+                                .window
+                                .and_then(|(x, y)| self.focus_window(s.r(x), s.r(y), cx.now())),
                         )?;
                 }
             }
@@ -253,6 +253,18 @@ impl InputBuffer {
         s.frames += 1;
         self.irq(&s, cx);
         Ok(())
+    }
+    /// The focus window of an x and a y word at a frame completed at `now`. It shows the lens
+    /// where it was while the sensor exposed the window's middle line
+    /// ([`crate::sensor::Sensor::line_exposed_at`]). The firmware keeps one such time for each
+    /// row of areas; here all rows of a window share one.
+    fn focus_window(&self, x: u32, y: u32, now: u64) -> Option<FocusWindow> {
+        let mut window = FocusWindow::from_words(x, y)?;
+        let rows = (y & 0xfff) * ((y >> 12 & 0xf) + 1);
+        let middle = f64::from(y >> 16) + f64::from(rows) / 2.;
+        let sensor = self.frame_clock.as_ref();
+        window.lens_at = sensor.map(|sensor| sensor.line_exposed_at(now, middle));
+        Some(window)
     }
     fn schedule(&self, s: &mut State, cx: &mut Cx<'_>, anchor: u64) {
         if let Some(period) = self.wiring.period_ticks {
@@ -432,8 +444,15 @@ mod tests {
     /// stops, they keep the configured period.
     #[test]
     fn statistics_complete_with_the_sensor_frame() {
-        use crate::sensor::{Gates, Sensor};
-        let sensor = Sensor::new(None, Gates::default());
+        use crate::sensor::{Gates, GeneratorTiming, Sensor};
+        let sensor = Sensor::new(None, Gates::default()).with_generator_timing(GeneratorTiming {
+            readouts: vec![1],
+            shutter: 0x18,
+            clock_hz: 1,
+            ticks_per_second: 1,
+            display_synced_lines: None,
+            front: Some(0x1d),
+        });
         let mut input = InputBuffer::new(
             Wiring {
                 base: 0x200000,
@@ -470,6 +489,15 @@ mod tests {
         assert_eq!(end(1_090), Some(1_170));
         sensor.forget_frames();
         assert_eq!(end(1_170), Some(1_270));
+        // The X-T5 at 1/125 s, one tick a line: rows 1136 + 383 / 2 of the picture, 467 lines
+        // into the frame, less half the 3204 lines of the exposure.
+        sensor.generator_write(0x194, 3_332);
+        sensor.generator_write(0x198, 1);
+        let registers = [(0x01, 1), (0x18, 64), (0x1d, 218)];
+        sensor.0.lock().unwrap().registers.extend(registers);
+        sensor.note_frame_start(10_000, 3_332, 1_666);
+        let window = input.focus_window(0x6d8_0179, 0x470_017f, 11_666).unwrap();
+        assert_eq!(window.lens_at, Some(10_193));
     }
     /// Each optical-black block with a destination gets four sums of the level over its
     /// window at every frame; a block without one is skipped.
