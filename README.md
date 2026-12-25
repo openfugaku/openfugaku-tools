@@ -35,6 +35,16 @@ to `fujimod.com` nightly when it changed, reusing the deployed emulator runtimes
 media; a maintainer deploys new runtimes by hand
 ([apps/web/DEPLOYMENT.md](apps/web/DEPLOYMENT.md)). Merging does not deploy.
 
+## X-E5 hardware test
+
+A Fujifilm X-E5 running firmware 1.12 booted from a Fujimod SD card.
+With experimental patches, the camera also captured 20-shot Pixel Shift
+bursts to SD and transferred four complete bursts over USB-C using the
+camera's shutter button. A later build kept Movie in the DRIVE menu
+by replacing HDR with Pixel Shift.
+See the [X-E5 test report](crates/recovery/README.md#x-e5-firmware-112)
+for the setup, results and remaining tethering limitations.
+
 ## Planned
 
 The Fujimod firmware modification itself is not yet open source, but we’re

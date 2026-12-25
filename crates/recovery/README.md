@@ -461,6 +461,58 @@ startup from that payload alone. It writes only `ffsys.bin` and
 `ffboot.bin`. Payload selection does not establish on-camera or updater
 compatibility.
 
+## X-E5 firmware 1.12
+
+One physical [X-E5](../../catalog/firmware/xe5/1.12/firmware.json) booted
+from a FAT32 SD card using the Fujimod XP5 loader. The test used
+`sd-boot-v1-startup` with `xe5-112` and firmware `FWUP0036.DAT`.
+Pixel Shift and USB tethering required additional experimental patches.
+The standard loader alone does not enable those features.
+
+### Pixel Shift on the camera
+
+The camera saved a 20-shot lossless RAW burst to SD. The RAFs contained
+nonempty RAW payloads, sequence numbers 1 through 20 and 20 distinct
+Pixel Shift offsets. Image registration on a separate JPEG burst showed
+physical subpixel movement. The successful setup had Clarity at zero and
+Grain Effect, Color Chrome Effect, Long Exposure NR and Lens Modulation
+Optimizer off. Enabling Clarity caused a stall in a later test.
+
+Fujifilm Pixel Shift Combiner 1.8.0.1 produced a 15,492 × 10,332 linear
+DNG (160 MP) from copies of the RAW files tagged as X-T5. Combiner
+reported **Completed (defect detected)**. Output quality still needs
+validation.
+
+### Keeping Movie in the DRIVE menu
+
+A later experimental build kept Movie and replaced HDR with Pixel Shift.
+The tester confirmed that the DRIVE menu worked on the X-E5. Adding
+Pixel Shift as an eleventh entry had left the menu blank even though the
+camera still responded to selection changes.
+
+Starting from Single Frame, press **DRIVE** and move up once for Pixel
+Shift or twice for Movie. On Pixel Shift, move right once to change the
+interval from Shortest to one second. Press **MENU/OK** to confirm.
+HDR is unavailable in this menu layout.
+
+The emulator saved 20 JPEGs with 20 distinct offset tags, but all 20
+decoded images had identical luminance. That run verified sequencing
+only. The physical RAW and image registration results above came from
+earlier builds.
+
+### USB-C tethering
+
+With the experimental tethering build, the camera identified itself to
+Combiner on macOS as an X-T5 running 1.12. The current drive mode and the
+list of supported modes both reported Pixel Shift (`0x10` for PTP
+property `0xD201`). Combiner enabled its **Shoot** button.
+
+Pressing the **camera shutter** transferred four complete 20-shot bursts
+to the Mac over USB-C. All 80 lossless RAFs retained the X-E5 model tag.
+Each burst contained all 20 sequence numbers and 20 distinct offset tags.
+Triggering capture with the **Shoot** button and automatically combining
+the original X-E5 files remain unverified.
+
 ## Debug gate card
 
 ```sh
