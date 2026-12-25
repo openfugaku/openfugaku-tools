@@ -109,9 +109,14 @@ impl InputBuffer {
         self.retain_window = true;
         self
     }
-    /// Let the free-running frame clock follow the sensor's frame length
-    /// ([`crate::sensor::Sensor::frame_ticks`]): each frame of statistics ends one sensor
-    /// frame after the previous one, in a decoded readout as in the stand-in period.
+    /// Let the free-running frame clock follow the sensor's frames: while the receiver delivers
+    /// them ([`crate::sensor::Sensor::first_delivered_frame_end`]), the statistics of a frame
+    /// complete at its end, from the first frame that starts after the buffer is enabled.
+    /// Otherwise they keep the configured period.
+    ///
+    /// X-T5 4.32: the contrast AF pairs the statistics it finds at a frame's end with that
+    /// frame's place in the lens scan (0x2fb30cc). Statistics that complete just after the end
+    /// are paired with the next frame.
     pub fn with_frame_clock(mut self, sensor: crate::sensor::Sensor) -> Self {
         self.frame_clock = Some(sensor);
         self
@@ -251,11 +256,9 @@ impl InputBuffer {
     }
     fn schedule(&self, s: &mut State, cx: &mut Cx<'_>, anchor: u64) {
         if let Some(period) = self.wiring.period_ticks {
-            let period = self
-                .frame_clock
-                .as_ref()
-                .map_or(period, |sensor| sensor.frame_ticks(period));
-            let Some(at) = anchor.checked_add(period) else {
+            let sensor = self.frame_clock.as_ref();
+            let delivered = sensor.and_then(|sensor| sensor.first_delivered_frame_end(anchor));
+            let Some(at) = delivered.or_else(|| anchor.checked_add(period)) else {
                 cx.fail("input-buffer deadline overflow");
                 return;
             };
@@ -424,6 +427,50 @@ impl Device for InputBuffer {
 mod tests {
     use super::*;
     use fujimod_emulator_devices::test_host::recording::RecordingHost;
+    /// While the receiver delivers frames, the statistics complete at the end of each one that
+    /// starts after the enable, once per frame also when the frame length changes. Once it
+    /// stops, they keep the configured period.
+    #[test]
+    fn statistics_complete_with_the_sensor_frame() {
+        use crate::sensor::{Gates, Sensor};
+        let sensor = Sensor::new(None, Gates::default());
+        let mut input = InputBuffer::new(
+            Wiring {
+                base: 0x200000,
+                irq: 106,
+                status: 12,
+                irq_control: 0x2e4,
+                ready: 0x2e8,
+                max_offset: 0x2e8,
+                write_limit: 0x2e4,
+                enables: [0x100, 0],
+                causes: [0x100, 0],
+                outputs: vec![],
+                reset_ticks: 0,
+                period_ticks: Some(100),
+            },
+            None,
+        )
+        .unwrap()
+        .with_frame_clock(sensor.clone());
+        let mut host = RecordingHost::default();
+        // Frames start at 1000, 1040, ... and end 10 ticks later.
+        sensor.note_frame_start(1_000, 40, 10);
+        host.now = 1_005;
+        input.write(&mut Cx::new(&mut host, 0, 0, 0), 0x200004, 4, 0x100_0100);
+        assert_eq!(input.next_deadline(0), Some(1_050));
+        let mut end = |at| {
+            host.now = at;
+            input.advance(&mut Cx::new(&mut host, 0, 0, 0));
+            input.next_deadline(0)
+        };
+        assert_eq!(end(1_050), Some(1_090));
+        // The frame that starts at 1080 is longer than the one before it.
+        sensor.note_frame_start(1_080, 60, 30);
+        assert_eq!(end(1_090), Some(1_170));
+        sensor.forget_frames();
+        assert_eq!(end(1_170), Some(1_270));
+    }
     /// Each optical-black block with a destination gets four sums of the level over its
     /// window at every frame; a block without one is skipped.
     #[test]

@@ -313,7 +313,6 @@ impl Device for Receiver {
             }
             if end && self.state.active && !self.state.link_frame {
                 self.state.active = false;
-                self.sensor.note_frame_end(at);
                 // Where the frame clock is the SoC's own timing generator, the input
                 // buffer's frame follows it, not the link's data. X-S10 3.11, opening the
                 // menu: the firmware stops the link and puts the sensor in standby, then
@@ -340,7 +339,6 @@ impl Device for Receiver {
                 }
             } else if end && self.state.active {
                 self.state.active = false;
-                self.sensor.note_frame_end(at);
                 if let Some(input) = &self.input_buffer
                     && let Err(error) = input.frame(cx)
                 {
@@ -695,8 +693,6 @@ mod tests {
         host.now = PERIOD;
         receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
         assert_eq!(receiver.next_deadline(PERIOD), Some(PERIOD + ACTIVE));
-        // No frame has ended in the decoded readout: there is no frame end to follow.
-        assert_eq!(sensor.next_frame_end(PERIOD), None);
         // The AF readout with the 432-line frame (214 + 2 line pairs of 6 us): the next frame
         // starts 2592 us after this one, and each frame ends within its own period.
         sensor
@@ -720,19 +716,9 @@ mod tests {
             receiver.next_deadline(host.now),
             Some(2 * PERIOD + 2_592_000)
         );
-        // The sensor keeps that frame's end for the models that process its frames, and the
-        // frames after it end one frame length apart.
+        // The models that process its frames can follow them.
         let end = 2 * PERIOD + 1_296_000;
-        assert_eq!(sensor.next_frame_end(end - 1), Some(end));
-        assert_eq!(sensor.next_frame_end(end), Some(end + 2_592_000));
-        assert_eq!(
-            sensor.next_frame_end(end + 2_592_000),
-            Some(end + 5_184_000)
-        );
-        // Back in the live-view readout there is none.
-        sensor.0.lock().unwrap().registers.insert(0x01, 0x23);
-        assert_eq!(sensor.next_frame_end(end), None);
-        sensor.0.lock().unwrap().registers.insert(0x01, 0x07);
+        assert_eq!(sensor.next_delivered_frame_end(end), Some(end + 2_592_000));
         // Without the opt-in the same registers keep the stand-in period.
         let plain = Sensor::new(None, gates((0x59, 4)));
         plain
@@ -742,8 +728,6 @@ mod tests {
             .registers
             .extend([(0x01, 0x07), (0x18, 214)]);
         assert_eq!(plain.frame_ticks(PERIOD), PERIOD);
-        plain.note_frame_end(PERIOD);
-        assert_eq!(plain.next_frame_end(0), None);
     }
     #[test]
     fn standby_dma_high_address_irq_ack_and_cancel() {

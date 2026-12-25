@@ -524,7 +524,8 @@ pub fn register_all(
                 number("frame_period_us")?,
                 u8::try_from(number("source_luma")?).map_err(|e| e.to_string())?,
             )?
-            .with_exposure(sensor.exposure()),
+            .with_exposure(sensor.exposure())
+            .with_frame_clock(sensor.clone()),
             _ => work::Work::resize(w.base, number("completion_us")?)?,
         };
         let work = if retain_words(&w.options)? {
@@ -887,5 +888,44 @@ mod tests {
             );
             assert_eq!(pending, if running { 3 } else { 0 });
         }
+    }
+
+    /// The live view output completes with the receiver's frames, also while the sensor sleeps and
+    /// only the timing generator runs.
+    #[test]
+    fn the_live_view_output_follows_the_frames_of_the_receiver() {
+        let kinds = ["imaging-sensor", "imaging-receiver", "movdc"];
+        let mut windows = crate::boot::xt5_windows(&kinds);
+        for (kind, key, value) in [
+            ("imaging-receiver", "frame_period_us", 33_333),
+            ("movdc", "frame_period_us", 20_000),
+            ("movdc", "source_luma", 128),
+        ] {
+            for window in windows.iter_mut().filter(|w| w.kind == kind) {
+                let value = toml::Value::Integer(value);
+                window.options.insert(key.into(), value);
+            }
+        }
+        let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
+        let mut graph = DeviceGraph::new();
+        register_all(&mut graph, &windows, &pins, None).unwrap();
+        let mut host = RecordingHost::default();
+        let [sensor, receiver, output] = [0xff948000, 0xff940000, 0xff970000];
+        let mut at = |now, base, writes: &[(u64, u64)]| {
+            host.now = now;
+            let node = graph.at(base).unwrap();
+            let device = &mut graph.nodes[node].device;
+            let mut cx = Cx::new(&mut host, 0, 0, node);
+            for (offset, value) in writes {
+                device.write(&mut cx, base + offset, 4, *value);
+            }
+            device.advance(&mut cx);
+            assert!(cx.refusal().is_none());
+            device.next_deadline(now)
+        };
+        at(0, sensor, &[(0x184, 1)]);
+        let start = at(0, receiver, &[]).unwrap();
+        let end = at(start, receiver, &[]).unwrap();
+        assert_eq!(at(start, output, &[(4, 1)]), Some(end + 33_333_001));
     }
 }

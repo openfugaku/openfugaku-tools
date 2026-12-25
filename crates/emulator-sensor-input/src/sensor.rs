@@ -66,10 +66,6 @@ pub struct SensorState {
     /// frame, which a still read-out's exposure follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_exposure: Option<f64>,
-    /// With a [`FrameTiming`] or a [`GeneratorTiming`]: the tick the last frame of the timed
-    /// readout ended (see [`Sensor::next_frame_end`]); none outside that readout.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timed_frame_end: Option<u64>,
     /// With a [`GeneratorTiming`]: the timing generator's frame length and line length words
     /// (sensor command block +0x194 and +0x198), as the firmware last wrote them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -118,7 +114,6 @@ impl Default for SensorState {
             unit_running: false,
             still_readout: false,
             live_exposure: None,
-            timed_frame_end: None,
             generator: None,
             generator_running: false,
             frame_clock: None,
@@ -539,26 +534,6 @@ impl Sensor {
             / u128::from(timing.clock_hz.max(1));
         u64::try_from(ticks).ok().filter(|t| *t > 0)
     }
-    /// A frame of the sensor ended at `at` (its receiver's end of frame). In a timed readout
-    /// ([`FrameTiming`], [`GeneratorTiming`]) the sensor keeps the tick, so that models which process its
-    /// frames can follow them ([`Sensor::next_frame_end`]); in any other readout it forgets it.
-    pub fn note_frame_end(&self, at: u64) {
-        let mut s = self.0.lock().unwrap();
-        s.timed_frame_end = self.timed_frame_ticks(&s).map(|_| at);
-    }
-    /// In a timed readout ([`FrameTiming`], [`GeneratorTiming`]), after a frame of it has ended: the end of the
-    /// first of its frames that ends after `after`, at the programmed frame length from the
-    /// last one. `None` otherwise: the caller keeps its own stand-in clock.
-    pub fn next_frame_end(&self, after: u64) -> Option<u64> {
-        let s = self.0.lock().unwrap();
-        let frame = self.timed_frame_ticks(&s)?;
-        let last = s.timed_frame_end?;
-        if after < last {
-            return Some(last);
-        }
-        let frames = (after - last) / frame + 1;
-        last.checked_add(frames.checked_mul(frame)?)
-    }
     /// The receiver started delivering a frame at `at`: it lasts `period` ticks to the next
     /// start and is read out for its first `active` ticks. Noted in every readout, timed or not.
     pub fn note_frame_start(&self, at: u64, period: u64, active: u64) {
@@ -586,7 +561,7 @@ impl Sensor {
     }
     /// The end of the first frame the receiver delivers that ends after `after`, from its frame
     /// clock ([`Sensor::note_frame_start`]) in any readout; `None` while no frame is being
-    /// delivered. Unlike [`Sensor::next_frame_end`] it does not need a decoded frame length.
+    /// delivered.
     pub fn next_delivered_frame_end(&self, after: u64) -> Option<u64> {
         let clock = self.0.lock().unwrap().frame_clock?;
         let first = clock.start.checked_add(clock.active)?;
@@ -595,6 +570,12 @@ impl Sensor {
         }
         let frames = (after - first) / clock.period + 1;
         first.checked_add(frames.checked_mul(clock.period)?)
+    }
+    /// The end of the first frame the receiver delivers that starts after `at`, for a model that
+    /// takes whole frames from `at` on; `None` while no frame is being delivered.
+    pub fn first_delivered_frame_end(&self, at: u64) -> Option<u64> {
+        let started = self.delivered_frame_start(at)?;
+        self.next_delivered_frame_end(self.next_delivered_frame_end(started)?)
     }
     /// The exposure the sensor's programming selects ([`Command`] updates it from the gain
     /// registers, see [`exposure_of`]); shared with every clone, so other models (statistics,
@@ -2189,8 +2170,6 @@ mod tests {
             line_ticks: 5,
         });
         assert_eq!(sensor.frame_ticks(100), 100);
-        sensor.note_frame_end(100);
-        assert_eq!(sensor.next_frame_end(100), None);
         sensor.0.lock().unwrap().registers.insert(0x01, 0);
         assert_eq!(sensor.frame_ticks(100), 20);
     }
@@ -2218,16 +2197,12 @@ mod tests {
         sensor.generator_write(0x19c, 0x1234);
         // 16 lines of 6 clocks at 4 Hz, in ticks of 2 a second.
         assert_eq!(sensor.frame_ticks(100), 48);
-        sensor.note_frame_end(1_000);
-        assert_eq!(sensor.next_frame_end(1_000), Some(1_048));
         set(0x18, 1);
         assert_eq!(sensor.frame_ticks(100), 100);
         set(0x19, 1);
         assert_eq!(sensor.frame_ticks(100), 48);
         set(0x01, 5);
         assert_eq!(sensor.frame_ticks(100), 100);
-        sensor.note_frame_end(2_000);
-        assert_eq!(sensor.next_frame_end(2_000), None);
         // Only the declared length waits for the display, whatever the readout.
         assert!(!sensor.waits_for_display());
         let synced = Sensor::new(None, gates((0x59, 4))).with_generator_timing(GeneratorTiming {
@@ -2249,8 +2224,6 @@ mod tests {
             .registers
             .extend([(0x01, 0), (0x18, 0x40)]);
         assert_eq!(synced.frame_ticks(100), 100);
-        synced.note_frame_end(1_000);
-        assert_eq!(synced.next_frame_end(1_000), None);
         synced.generator_write(0x194, 0x3_0010);
         assert!(!synced.waits_for_display());
         synced.generator_write(0x198, 0x7_0006);
