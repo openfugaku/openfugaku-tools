@@ -70,11 +70,6 @@ static void delay(unsigned n)
 }
 
 /* SDHCI 3.0 10-bit divider: N in bits 15:8 (low) and 7:6 (high); clock = base / (N ? 2N : 1). */
-static unsigned clock_ratio(unsigned control)
-{
-    unsigned n = (control >> 8 & 0xff) | (control >> 6 & 3) << 8;
-    return n ? 2 * n : 1;
-}
 static unsigned clock_field(unsigned ratio)
 {
     unsigned n = ratio / 2;
@@ -146,8 +141,6 @@ static void recover(unsigned attempt)
     line_reset();
 }
 
-static uint32_t crc32(const uint32_t *p, uint32_t bytes);
-static void check_image(uint32_t size);
 static uint32_t crc32(const uint32_t *p, uint32_t bytes)
 {
     static const uint32_t t[16] = {
@@ -182,7 +175,6 @@ void stage1_main(void)
     /* Ratios are from the raw 47.3 MHz base: both ffsys headers keep that parent, only +0x33c's divider
      * differs (stock 0 -> 47.3 MHz, alt-header 0x200 -> 11.8 MHz), so ~11.8 MHz results either way. */
     base_ratio = 1;
-    (void)clock_ratio;
     run_ratio = base_ratio * SLOWDOWN;
     rom_setclk(0, clock_field(run_ratio));
 
