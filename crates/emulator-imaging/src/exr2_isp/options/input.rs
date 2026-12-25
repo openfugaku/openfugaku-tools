@@ -54,6 +54,11 @@ pub struct Clock {
     /// one-shot output bank then also waits for the window's last line.
     #[serde(default)]
     pub raw_delay_lines: Option<u32>,
+    /// Sensor pixel clock in hertz for a sensor that drives no frame clock.
+    /// One-shot output banks and the statistics then wait for the last line
+    /// of the frame's input window; RAW transfers keep `raw_dma_ticks`.
+    #[serde(default)]
+    pub readout_pixel_clock_hz: Option<std::num::NonZeroU64>,
 }
 
 #[derive(Clone, Deserialize)]

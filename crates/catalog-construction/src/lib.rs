@@ -1029,6 +1029,10 @@ pub enum ConstructionModel {
         /// Statistics grid wire, when the sensor publishes one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         grid: Option<String>,
+        /// Readout wire shared with the image input: statistics then complete
+        /// no earlier than the frame's input window has been read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        memory_outputs: Option<String>,
     },
     /// usb hardware.
     #[serde(rename = "usb")]

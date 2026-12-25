@@ -199,6 +199,7 @@ fn the_enable_bit_alone_clocks_the_primary_source() {
         companion_secondary: true,
         gate_start_edges: false,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     let mut d = ImageInput::new(o, input_wiring()).unwrap();
     for (o, v) in [(0x48, 1), (0x38c, 0x2)] {
@@ -348,6 +349,7 @@ fn phase_clock_coalesces_irqs_but_preserves_physical_edges() {
         companion_secondary: true,
         gate_start_edges: false,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     let w = input_wiring();
     let edges = w.edges.clone();
@@ -392,6 +394,7 @@ fn another_source_joins_the_scan_edge_and_command_dma_does_not_pause_it() {
         companion_secondary: true,
         gate_start_edges: false,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     let w = input_wiring();
     let edges = w.edges.clone();
@@ -458,6 +461,7 @@ fn physical_sensor_latch_and_both_input_sources_share_one_edge() {
         companion_secondary: true,
         gate_start_edges: false,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -577,6 +581,7 @@ fn sensor_frames_after_a_drive_mode_change_raise_no_edge() {
         companion_secondary: false,
         gate_start_edges: false,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -618,6 +623,7 @@ fn the_frame_that_latches_a_raster_runs_at_its_length() {
         companion_secondary: false,
         gate_start_edges: false,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -682,6 +688,7 @@ fn a_global_reset_frame_ends_without_a_phase_0_edge() {
         companion_secondary: true,
         gate_start_edges: false,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -750,6 +757,7 @@ fn a_global_reset_frame_ends_without_a_phase_0_edge() {
         companion_secondary: true,
         gate_start_edges: true,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -800,6 +808,7 @@ fn line_timed_input() -> (
         companion_secondary: true,
         gate_start_edges: true,
         raw_delay_lines: Some(3),
+        readout_pixel_clock_hz: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -861,6 +870,54 @@ fn a_raw_ends_a_fixed_number_of_lines_after_its_window() {
     assert_eq!(
         outputs.lock().unwrap().sensor_window_end,
         Some(edge + 20_000 + 2_000)
+    );
+}
+#[test]
+fn the_x30_still_window_ends_with_its_last_line_at_27_mhz() {
+    // X30 1.03 programs its 16 MP still frame as 577 clocks by 3197 lines with
+    // the window's last line at 3131. Its mode table (0x014579f8, row 1) gives
+    // that frame 14.637 frames a second, and 0x0134d544 divides clocks times
+    // lines by 27 for microseconds: 3197 * 577 / 27 MHz = 1 / 14.637 s.
+    let (mut sensor, frames) = clocked_sensor(vec![], None, Default::default());
+    sensor.attach_register_controls(Box::new(
+        fujimod_emulator_parts_sensor::register_records::Sensor::default(),
+    ));
+    let mut w = input_wiring();
+    w.sensor = Some(sensor);
+    let outputs: fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputHandle =
+        Default::default();
+    w.memory_outputs = Some(outputs.clone());
+    let mut o = input_options();
+    o.sensor_period_ticks = Some(1_200_000);
+    o.clock = Some(fujimod_emulator_imaging::exr2_isp::options::input::Clock {
+        mode: fujimod_emulator_imaging::exr2_isp::options::input::ClockMode::InputEnable,
+        source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
+        secondary: true,
+        companion_secondary: true,
+        gate_start_edges: false,
+        raw_delay_lines: None,
+        readout_pixel_clock_hz: std::num::NonZeroU64::new(27_000_000),
+    });
+    let mut d = ImageInput::new(o, w).unwrap();
+    let mut h = TestHost::new();
+    for (o, v) in [
+        (0x54, 576),
+        (0x58, 3196),
+        (0x14, 0x0060_0fff),
+        (0x18, 0x0078_0bc3),
+        (0x48, 1),
+        (0x38c, 0x10003),
+    ] {
+        write(&mut d, &mut h, 0xfff10000 + o, v);
+    }
+    while frames.lock().unwrap().edge.is_none() {
+        let tick = d.next_deadline(h.now).expect("a sensor frame");
+        advance(&mut d, &mut h, tick);
+    }
+    let edge = frames.lock().unwrap().edge.unwrap().tick;
+    assert_eq!(
+        outputs.lock().unwrap().sensor_window_end,
+        Some(edge + (3132u64 * 577 * 12).div_ceil(27))
     );
 }
 #[test]
@@ -935,6 +992,7 @@ fn a_gate_turning_on_starts_a_synced_sensor_frame() {
             companion_secondary: true,
             gate_start_edges: true,
             raw_delay_lines: None,
+            readout_pixel_clock_hz: None,
         });
         let mut d = ImageInput::new(o, w).unwrap();
         let mut h = TestHost::new();
@@ -1066,6 +1124,7 @@ fn a_selection_joining_the_first_sensor_frame_counts_from_its_start() {
         companion_secondary: true,
         gate_start_edges: true,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -1116,6 +1175,7 @@ fn register_sources_can_explicitly_follow_a_synthetic_sensor_without_input_enabl
         companion_secondary: false,
         gate_start_edges: false,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();
@@ -1170,6 +1230,7 @@ fn explicit_sensor_clock_refuses_missing_sources_and_unused_periodic_fields() {
         companion_secondary: false,
         gate_start_edges: false,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     assert!(ImageInput::new(options, input_wiring()).is_err());
     assert!(
@@ -2085,6 +2146,7 @@ fn source_mask_clock_keeps_line_geometry_out_of_the_frame_period() {
         companion_secondary: true,
         gate_start_edges: false,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     let mut d = ImageInput::new(o, input_wiring()).unwrap();
     let mut h = TestHost::new();
@@ -2137,6 +2199,7 @@ fn physical_scan_period_changes_phase_edges_without_host_observation_effects() {
         companion_secondary: true,
         gate_start_edges: false,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     let period = std::sync::Arc::new(std::sync::Mutex::new(10));
     let mut w = input_wiring();
@@ -2322,6 +2385,7 @@ fn record_phase_has_an_independent_register_gated_frame_edge() {
         companion_secondary: true,
         gate_start_edges: false,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     let mut d = ImageInput::new(o, input_wiring()).unwrap();
     write(&mut d, &mut h, 0xfff10048, 1);
@@ -2424,6 +2488,7 @@ fn started_comparators_fire_once_at_their_frame_point_and_release_the_curtains()
         companion_secondary: false,
         gate_start_edges: false,
         raw_delay_lines: None,
+        readout_pixel_clock_hz: None,
     });
     let mut d = ImageInput::new(o, w).unwrap();
     let mut h = TestHost::new();

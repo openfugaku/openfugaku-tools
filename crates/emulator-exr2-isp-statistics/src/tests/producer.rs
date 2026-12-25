@@ -32,6 +32,35 @@ fn producer_with_metering(
     pixels_per_tick: Option<u64>,
     metering: Option<fujimod_emulator_imaging::exr2_isp::options::metering::Arithmetic>,
 ) -> (Block18000, StatisticsFrames, ImageFrames, IrqRoutes, Memory) {
+    producer_with_black(hist, width, height, pixels_per_tick, metering, None)
+}
+fn producer_with_black(
+    hist: bool,
+    width: usize,
+    height: usize,
+    pixels_per_tick: Option<u64>,
+    metering: Option<fujimod_emulator_imaging::exr2_isp::options::metering::Arithmetic>,
+    optical_black_level: Option<u32>,
+) -> (Block18000, StatisticsFrames, ImageFrames, IrqRoutes, Memory) {
+    producer_with_readout(
+        hist,
+        width,
+        height,
+        pixels_per_tick,
+        metering,
+        optical_black_level,
+        None,
+    )
+}
+fn producer_with_readout(
+    hist: bool,
+    width: usize,
+    height: usize,
+    pixels_per_tick: Option<u64>,
+    metering: Option<fujimod_emulator_imaging::exr2_isp::options::metering::Arithmetic>,
+    optical_black_level: Option<u32>,
+    memory_outputs: Option<fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputHandle>,
+) -> (Block18000, StatisticsFrames, ImageFrames, IrqRoutes, Memory) {
     let images = ImageFrames::from_pixels(
         ImageLayout {
             width,
@@ -66,12 +95,14 @@ fn producer_with_metering(
             histogram: hist,
             external_statistics: false,
             diagnostic_reads: true,
+            optical_black_level,
             base: 0xfff18000,
             parameter_base: 0xfff28000,
             irq: 0x2e,
             mode_layout: Default::default(),
         },
         producer::Wiring {
+            memory_outputs,
             grid: None,
 
             frames: frames.clone(),
@@ -151,12 +182,14 @@ fn producer_with_raster_banks() -> (
             histogram: false,
             external_statistics: false,
             diagnostic_reads: true,
+            optical_black_level: None,
             base: 0xfff18000,
             parameter_base: 0xfff28000,
             irq: 0x2e,
             mode_layout: Default::default(),
         },
         producer::Wiring {
+            memory_outputs: None,
             grid: None,
             frames: frames.clone(),
             images: images.clone(),
@@ -439,12 +472,14 @@ fn external_statistics_preserve_a_span_overlapping_the_histogram_destination() {
             histogram: true,
             external_statistics: true,
             diagnostic_reads: true,
+            optical_black_level: None,
             base: 0xfff18000,
             parameter_base: 0xfff28000,
             irq: 0x2e,
             mode_layout: Default::default(),
         },
         producer::Wiring {
+            memory_outputs: None,
             grid: None,
             frames: frames.clone(),
             images: images.clone(),
@@ -870,12 +905,14 @@ fn producer_windows_and_completion_line_are_options() {
             histogram: false,
             external_statistics: false,
             diagnostic_reads: true,
+            optical_black_level: None,
             base: 0xfff22000,
             parameter_base: 0xfff34000,
             irq: 0x27,
             mode_layout: fujimod_emulator_imaging::exr2_isp::options::producer::ModeLayout::ExrPro,
         },
         producer::Wiring {
+            memory_outputs: None,
             grid: None,
             frames: frames.clone(),
             images: images.clone(),
@@ -957,16 +994,55 @@ fn exr_pro_layout_refuses_parameter_bank_arithmetic() {
         histogram: true,
         external_statistics: false,
         diagnostic_reads: true,
+        optical_black_level: None,
         base: 0xfff22000,
         parameter_base: 0xfff34000,
         irq: 0x27,
         mode_layout: fujimod_emulator_imaging::exr2_isp::options::producer::ModeLayout::ExrPro,
     };
     let wiring = producer::Wiring {
+        memory_outputs: None,
         grid: None,
         frames,
         images,
         routes: routes(0x27),
     };
     assert!(Block18000::new(options, wiring).is_err());
+}
+
+#[test]
+fn optical_black_bank_reports_level_times_quarter_window() {
+    let (mut d, frames, images, _, mut m) =
+        producer_with_black(false, 4, 2, None, None, Some(1024));
+    // Window of 120 x 186 sensor pixels: registers hold width-1 and height-1
+    // (the X30's measured 0x4140077 and 0x8af0b9 decode the same way).
+    write(&mut d, &mut m, 0xfff18410, 0x4140077);
+    write(&mut d, &mut m, 0xfff18414, 0x8af0b9);
+    images
+        .publish(FrameEdge { index: 1, tick: 10 }, &[5; 16])
+        .unwrap();
+    frames.publish(FrameEdge { index: 1, tick: 10 }).unwrap();
+    advance(&mut d, &mut m, 10);
+    advance(&mut d, &mut m, 40);
+    let cell = 1024u32 * (0x78 * 0xba / 4);
+    assert_eq!(cell, 1024 * 5580);
+    let bank = &m.bytes[0x24000..0x24100];
+    for word in bank.as_chunks::<4>().0 {
+        assert_eq!(u32::from_le_bytes(*word), cell);
+    }
+}
+
+#[test]
+fn statistics_wait_for_the_last_line_of_the_input_window() {
+    let wire = fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputHandle::default();
+    let (mut d, frames, images, _, mut m) =
+        producer_with_readout(false, 4, 2, None, None, None, Some(wire.clone()));
+    wire.lock().unwrap().sensor_window_end = Some(500);
+    images
+        .publish(FrameEdge { index: 1, tick: 10 }, &[5; 16])
+        .unwrap();
+    frames.publish(FrameEdge { index: 1, tick: 10 }).unwrap();
+    advance(&mut d, &mut m, 10);
+    // The window's last line at 500, then the five-tick DMA.
+    assert_eq!(d.next_deadline(10), Some(505));
 }

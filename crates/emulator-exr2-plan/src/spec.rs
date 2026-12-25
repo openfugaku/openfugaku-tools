@@ -498,6 +498,7 @@ pub enum Model {
         frames: String,
         images: String,
         grid: Option<String>,
+        memory_outputs: Option<String>,
     },
     PhaseDetection {
         options: serde_json::Value,

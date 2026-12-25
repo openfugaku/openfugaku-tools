@@ -10,6 +10,7 @@ use fujimod_emulator_devices::work::Job;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_image_formation::radiometric::FrozenReadout;
 use fujimod_emulator_imaging::analysis::ImageLayout;
+use fujimod_emulator_imaging::exr2_isp::memory_outputs::one_shot_delay;
 use fujimod_emulator_imaging::exr2_isp::options::producer::Options;
 use fujimod_emulator_imaging::exr2_isp::{dma, due};
 use fujimod_emulator_imaging::scene::{ImageFrames, StatisticsFrames, StatisticsSpan};
@@ -18,6 +19,10 @@ use std::sync::Arc;
 
 pub struct Wiring {
     pub grid: Option<fujimod_emulator_imaging::analysis::GridHandle>,
+    /// The image input's readout wire: a frame's statistics complete no
+    /// earlier than the sensor has delivered its input window.
+    pub memory_outputs:
+        Option<fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputHandle>,
     pub routes: IrqRoutes,
     pub frames: StatisticsFrames,
     pub images: ImageFrames,
@@ -508,13 +513,20 @@ impl Block18000 {
         let base = radiometric_spans.as_deref().unwrap_or(&self.input_spans);
         let contrast = self.options.contrast.is_some() && !self.options.external_statistics;
         let metering = self.options.metering.is_some() && !self.options.external_statistics;
-        let computed = [(0, 2048), (1, 80), (2, 3072)];
+        let optical_black = self
+            .options
+            .optical_black_level
+            .filter(|_| live && !self.options.external_statistics);
+        let computed = [(0, 2048), (1, 80), (2, 3072), (8, 256)];
         let selected = || {
-            computed.iter().copied().filter(
-                |(destination, _)| {
-                    if *destination < 2 { contrast } else { metering }
-                },
-            )
+            computed
+                .iter()
+                .copied()
+                .filter(|(destination, _)| match *destination {
+                    0 | 1 => contrast,
+                    2 => metering,
+                    _ => optical_black.is_some(),
+                })
         };
         let extras = selected().count();
         let same = self.spans.len() == base.len() + extras
@@ -541,6 +553,24 @@ impl Block18000 {
                     offset: 0,
                     bytes: vec![0; bytes],
                 });
+            }
+        }
+        if let Some(level) = optical_black {
+            // Optical-black bank: four site arrays of 16 cells, each the
+            // black level summed over a quarter of the window (producer
+            // register 0x410 bits 12:0 and 0x414 bits 8:0 hold width-1 and height-1).
+            let (w, h) = (
+                (self.registers[0x410 / 4] & 0x1fff) as u64 + 1,
+                (self.registers[0x414 / 4] & 0x1ff) as u64 + 1,
+            );
+            let cell = (level as u64 * (w * h / 4)) as u32;
+            let bank = self
+                .spans
+                .iter_mut()
+                .find(|s| s.destination == 8 && s.offset == 0)
+                .ok_or("missing optical-black bank")?;
+            for word in bank.bytes.as_chunks_mut::<4>().0 {
+                *word = cell.to_le_bytes();
             }
         }
         let raster_completion = if contrast || metering {
@@ -610,6 +640,8 @@ impl Block18000 {
         } else {
             0
         };
+        let processing_ticks =
+            one_shot_delay(&self.wiring.memory_outputs, edge.tick, processing_ticks)?;
         self.pending = Some(Transfer {
             due: due(
                 edge.tick

@@ -2062,6 +2062,7 @@ class ConstructionModelVariant54(TypedDict, total=False):
     grid: NotRequired[str | None]
     images: Required[str]
     kind: Required[Literal["statistics"]]
+    memory_outputs: NotRequired[str | None]
     routes: Required[str]
 
 
@@ -4792,6 +4793,7 @@ class NativeImageInputInputsClock(TypedDict, total=False):
     gate_start_edges: NotRequired[bool]
     mode: Required[NativeImageInputInputsClockMode]
     raw_delay_lines: NotRequired[int | None]
+    readout_pixel_clock_hz: NotRequired[int | None]
     secondary: Required[bool]
     source: Required[NativeImageInputInputsClockSource]
 
@@ -7102,6 +7104,7 @@ class RunNativeDeviceInputsVariant13(TypedDict, total=False):
     histogram: Required[bool]
     kind: Required[Literal["statistics"]]
     metering: NotRequired[str | None]
+    optical_black_level: NotRequired[int | None]
     pixels_per_tick: NotRequired[int | None]
     stop_ticks: Required[int]
 

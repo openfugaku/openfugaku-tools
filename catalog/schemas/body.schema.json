@@ -6975,6 +6975,13 @@
               "const": "statistics",
               "type": "string"
             },
+            "memory_outputs": {
+              "description": "Readout wire shared with the image input: statistics then complete\nno earlier than the frame's input window has been read.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "routes": {
               "description": "routes.",
               "type": "string"
@@ -13304,6 +13311,15 @@
             "null"
           ]
         },
+        "readout_pixel_clock_hz": {
+          "description": "Sensor pixel clock in hertz that times the end of the input window, on\na body whose sensor drives no frame clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "secondary": {
           "type": "boolean"
         },
@@ -19224,6 +19240,15 @@
               "description": "Metering arithmetic.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "optical_black_level": {
+              "description": "Optical-black level the statistics DMA bank 8 reports.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
                 "null"
               ]
             },
