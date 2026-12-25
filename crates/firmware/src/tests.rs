@@ -221,18 +221,19 @@ fn bounded_overlay_tables() {
 }
 #[test]
 fn outer_headers_and_signed_trailer() {
-    for (kind, size) in [(4, 0x25c), (5, 0x268), (6, 0x27c), (8, 0x2bc)] {
+    for (kind, size) in [(4, 0x25c), (5, 0x268), (6, 0x27c), (7, 0x2bc), (8, 0x2bc)] {
+        let signed = matches!(kind, 7 | 8);
         let mut data = vec![0; size];
         put(&mut data, 0, &[kind]);
         put(&mut data, 0x204, &[1, 0x23]);
-        if kind == 8 {
+        if signed {
             data.extend([0x30, 6, 2, 1, 1, 2, 1, 2]);
         }
         let h = outer_header(&data).unwrap();
         assert_eq!(h.payload_offset, size);
         assert_eq!(h.version_minor, 0x23);
-        assert_eq!(h.signature_der.is_some(), kind == 8);
-        if kind == 8 {
+        assert_eq!(h.signature_der.is_some(), signed);
+        if signed {
             assert_eq!(h.signed_bytes.unwrap().len(), size);
             data.pop();
             assert!(outer_header(&data).is_err());

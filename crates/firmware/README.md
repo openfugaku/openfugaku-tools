@@ -33,7 +33,7 @@ No Python extension or emulator build is needed.
 - `raw` verifies explicit raw extents, hashes, optional inner headers and entry
   addresses. `overlays` reads bounded 9-word section and 6-word overlay tables,
   checking the supplied flash/DAT bias against compressed mappings.
-- `outer_header` reads type 4/6/8 headers and locates a type-8 ECDSA DER trailer.
+- `outer_header` reads type 4/6/7/8 headers and locates a type-7/8 ECDSA DER trailer.
   Identity records and uninterpreted header fields remain opaque. Parsing a
   trailer does not authenticate a file or verify an update checksum.
 - `update_sums` recomputes the five type-6 integrity words. Each is the

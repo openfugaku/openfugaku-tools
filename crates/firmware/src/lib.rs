@@ -552,7 +552,9 @@ pub fn outer_header(source: &[u8]) -> Result<OuterHeader<'_>> {
         // the other type-6 layouts keep their payload at 0x27c.
         6 if source.get(0x274..0x284) == Some(&SETUP_ENVELOPE_STORED) => 0x274,
         6 => 0x27c,
-        8 => 0x2bc,
+        // Type-7 updates share type 8's layout: the signed setup envelope and
+        // payload begin at 0x2bc.
+        7 | 8 => 0x2bc,
         _ => {
             return Err(Error::OuterType {
                 offset: 0,
@@ -562,7 +564,7 @@ pub fn outer_header(source: &[u8]) -> Result<OuterHeader<'_>> {
     };
     let header = extent(source, 0, payload_offset as u64)?;
     let (mut signed_bytes, mut signature_der) = (None, None);
-    if kind == 8 {
+    if matches!(kind, 7 | 8) {
         // ECDSA P-256 DER: SEQUENCE of two positive, minimally encoded INTEGERs.
         for length in 8..=72.min(source.len().saturating_sub(payload_offset)) {
             let offset = source.len() - length;
