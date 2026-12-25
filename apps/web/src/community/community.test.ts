@@ -1,6 +1,7 @@
 import { expect, test } from 'vite-plus/test';
 import {
   age,
+  branchBuild,
   buildsOf,
   communityPeople,
   validateBuilds,
@@ -22,6 +23,7 @@ function build(user: string, slug: string, digit: string, day: number, more = {}
     version: '2026.12.24',
     published_at: `2026-12-${String(day).padStart(2, '0')}T00:00:00Z`,
     status: 'current',
+    current_at: `2026-12-${String(day).padStart(2, '0')}T01:00:00Z`,
     ahead: 1,
     behind: 2,
     autoloader: false,
@@ -85,9 +87,43 @@ test('people are listed by their newest build with one build for each branch', (
   expect(buildsOf({ builds, profiles }, 'MINA', 'peaking')).toHaveLength(2);
 });
 
+test('untested builds never hide a current one', () => {
+  const untested = { status: 'untested', current_at: null };
+  const builds = validateBuilds({
+    schema: 1,
+    builds: [
+      build('mina', 'peaking', 'a', 9, untested),
+      build('mina', 'peaking', 'b', 8, untested),
+      build('mina', 'peaking', 'c', 7),
+      build('mina', 'peaking', 'd', 6, untested),
+      build('mina', 'grain', 'e', 5),
+      build('mina', 'grain', 'f', 4, untested),
+      build('mina', 'back', '1', 3, { status: 'past' }),
+      build('mina', 'back', '2', 2),
+      build('tomas', 'scale', '3', 1, untested),
+    ],
+  });
+  const [mina, tomas] = communityPeople({ builds, profiles: [] });
+  const shas = (list: CommunityBuild[]) => list.map((item) => item.sha[0]);
+  expect([mina.current, mina.untested, mina.past].map(shas)).toEqual([['c', 'e', '2'], ['a'], []]);
+  expect([tomas.current, tomas.untested].map(shas)).toEqual([[], ['3']]);
+  const shown = (login: string, slug: string) =>
+    branchBuild(buildsOf({ builds, profiles: [] }, login, slug))?.sha[0];
+  expect(shown('mina', 'peaking')).toBe('c');
+  expect(shown('tomas', 'scale')).toBe('3');
+  const feed = communityFeed(builds, {});
+  expect(feed.match(/<entry>/g)).toHaveLength(4);
+  expect(feed).not.toContain('scale');
+});
+
 test('a malformed build list or profile is refused', () => {
   const valid = build('mina', 'peaking', 'b', 9);
-  for (const change of [{ tag: 'other_peaking_bbbbbbb' }, { cameras: [] }, { status: 'new' }])
+  for (const change of [
+    { tag: 'other_peaking_bbbbbbb' },
+    { cameras: [] },
+    { status: 'new' },
+    { current_at: null },
+  ])
     expect(() => validateBuilds({ schema: 1, builds: [{ ...valid, ...change }] })).toThrow();
   expect(() => validateProfile('mina', { website: 'javascript:alert(1)' }, false)).toThrow(
     'website must start with https://',

@@ -15,8 +15,11 @@ export interface CommunityBuild {
   tag: string;
   version: string;
   published_at: string;
-  /** `past`: its pull request was merged or closed, or a newer build replaced it. */
-  status: 'current' | 'past' | 'withdrawn';
+  /** `untested`: its author has not marked it current. `past`: another build of
+   * its branch was marked instead, or its pull request was merged or closed. */
+  status: 'untested' | 'current' | 'past' | 'withdrawn';
+  /** When its author last marked it current. */
+  current_at: string | null;
   ahead: number;
   behind: number;
   autoloader: boolean;
@@ -48,7 +51,9 @@ export interface CommunityPerson {
   profile?: CommunityProfile;
   /** One per branch, newest first, the pinned branch before the others. */
   current: CommunityBuild[];
-  /** The last build of each branch that has no current one. */
+  /** Each branch's newest build, when it is newer than the branch's current one. */
+  untested: CommunityBuild[];
+  /** The last build of each branch that has neither. */
   past: CommunityBuild[];
 }
 
@@ -72,7 +77,10 @@ function validBuild(value: unknown): value is CommunityBuild {
     build.tag === `${build.user}_${build.slug}_${build.sha.slice(0, 7)}` &&
     text(build.version, 127) &&
     !Number.isNaN(Date.parse(build.published_at)) &&
-    ['current', 'past', 'withdrawn'].includes(build.status) &&
+    ['untested', 'current', 'past', 'withdrawn'].includes(build.status) &&
+    (build.current_at === null
+      ? build.status !== 'current'
+      : !Number.isNaN(Date.parse(build.current_at))) &&
     count(build.ahead) &&
     count(build.behind) &&
     typeof build.autoloader === 'boolean' &&
@@ -132,15 +140,21 @@ export function communityPeople(data: CommunityData): CommunityPerson[] {
   const find = (login: string) => {
     const key = login.toLowerCase();
     let person = people.get(key);
-    if (!person) people.set(key, (person = { login, current: [], past: [] }));
+    if (!person) people.set(key, (person = { login, current: [], untested: [], past: [] }));
     return person;
   };
   for (const build of data.builds) {
     if (build.status === 'withdrawn') continue;
     const person = find(build.user);
-    // Newest first, so a branch's first build here is the one to show.
-    if ([...person.current, ...person.past].some((shown) => shown.slug === build.slug)) continue;
-    (build.status === 'current' ? person.current : person.past).push(build);
+    const sameBranch = (shown: CommunityBuild) => shown.slug === build.slug;
+    // Newest first, so a branch's first build here is its newest.
+    if (build.status === 'current') person.current.push(build);
+    else if (![...person.current, ...person.untested, ...person.past].some(sameBranch))
+      (build.status === 'untested' ? person.untested : person.past).push(build);
+  }
+  for (const person of people.values()) {
+    const open = new Set([...person.current, ...person.untested].map((build) => build.slug));
+    person.past = person.past.filter((build) => !open.has(build.slug));
   }
   for (const profile of [...data.profiles].sort((a, b) => a.login.localeCompare(b.login))) {
     const person = find(profile.login);
@@ -157,10 +171,19 @@ export function buildsOf(data: CommunityData, login: string, slug: string) {
   return data.builds.filter((build) => build.user.toLowerCase() === user && build.slug === slug);
 }
 
-/** The models that have a current build, for the list's filter. */
+/** The build a branch's own address shows: its current one, or else its newest. */
+export function branchBuild(builds: readonly CommunityBuild[]) {
+  return (
+    builds.find((build) => build.status === 'current') ??
+    builds.find((build) => build.status === 'untested') ??
+    builds.find((build) => build.status === 'past')
+  );
+}
+
+/** The models that have a current or untested build, for the list's filter. */
 export function builtModels(data: CommunityData) {
   const models = data.builds
-    .filter((build) => build.status === 'current')
+    .filter((build) => build.status === 'current' || build.status === 'untested')
     .flatMap((build) => build.cameras.map((camera) => camera.model));
   return [...new Set(models)].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
 }

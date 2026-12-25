@@ -11,12 +11,13 @@ const entities: Record<string, string> = {
 };
 const escape = (value: string) => value.replace(/[&<>"']/g, (character) => entities[character]);
 
-/** The newest builds by one person, for one camera, or by everyone, as an Atom feed. */
+/** The builds last marked current, by one person, for one camera, or by everyone, as an Atom feed. */
 export function communityFeed(
   builds: readonly CommunityBuild[],
   filter: { login?: string; camera?: string },
 ): string {
   const listed = builds
+    .flatMap((build) => (build.current_at ? [{ ...build, current_at: build.current_at }] : []))
     .filter(
       (build) =>
         build.status !== 'withdrawn' &&
@@ -24,6 +25,7 @@ export function communityFeed(
         (!filter.camera ||
           build.cameras.some((camera) => cameraSlug(camera.model) === filter.camera)),
     )
+    .sort((a, b) => Date.parse(b.current_at) - Date.parse(a.current_at))
     .slice(0, 50);
   const camera = listed[0]?.cameras.find((item) => cameraSlug(item.model) === filter.camera)?.model;
   const subject = filter.login
@@ -47,7 +49,7 @@ export function communityFeed(
     <title>${escape(`${build.branch} (${cameras})`)}</title>
     <link href="${escape(url)}"/>
     <author><name>@${escape(build.user)}</name></author>
-    <updated>${new Date(build.published_at).toISOString()}</updated>
+    <updated>${new Date(build.current_at).toISOString()}</updated>
     <content type="text">${escape(build.new.map((line) => `• ${line}`).join('\n'))}</content>
   </entry>`;
   });
@@ -57,7 +59,7 @@ export function communityFeed(
   <title>${escape(`Fujimod community builds${subject}`)}</title>
   <link href="${escape(page)}"/>
   <link rel="self" href="${escape(self)}"/>
-  <updated>${new Date(listed[0]?.published_at ?? 0).toISOString()}</updated>
+  <updated>${new Date(listed[0]?.current_at ?? 0).toISOString()}</updated>
 ${entries.join('\n')}
 </feed>
 `;

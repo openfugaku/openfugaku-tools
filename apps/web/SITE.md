@@ -122,7 +122,7 @@ and another tap returns.
   a link to the source at the shipped version).
 - `/community`: people who publish unofficial builds of their branches, whoever
   published last first. `/community/@<GitHub username>` is a person's page and
-  `/community/@<GitHub username>/<branch>` their latest build, with the short
+  `/community/@<GitHub username>/<branch>` their current build, with the short
   commit added for an exact one. Builds come from `openfugaku/community-builds`
   and pages from `community/`; the Worker reads both
   from GitHub, so neither needs a site release.

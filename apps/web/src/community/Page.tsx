@@ -9,6 +9,7 @@ import { illustration } from '../ui/cameras';
 import { SiteFrame } from '../ui/SiteFrame';
 import {
   age,
+  branchBuild,
   buildsOf,
   builtModels,
   communityPeople,
@@ -86,7 +87,9 @@ function Stats(props: { build: CommunityBuild }) {
 const models = (person: CommunityPerson) => [
   ...new Set([
     ...(person.profile?.cameras ?? []),
-    ...person.current.flatMap((build) => build.cameras.map((camera) => camera.model)),
+    ...[...person.current, ...person.untested].flatMap((build) =>
+      build.cameras.map((camera) => camera.model),
+    ),
   ]),
 ];
 
@@ -94,14 +97,14 @@ function People(props: { data: CommunityData }) {
   const wanted = new URLSearchParams(location.search).get('camera');
   const filters = builtModels(props.data);
   const [camera, setCamera] = createSignal(filters.find((model) => cameraSlug(model) === wanted));
-  const builds = (person: CommunityPerson) => {
+  const forCamera = (builds: readonly CommunityBuild[]) => {
     const model = camera();
-    return model
-      ? person.current.filter((build) => build.cameras.some((item) => item.model === model))
-      : person.current;
+    return builds.filter((build) => !model || build.cameras.some((item) => item.model === model));
   };
   const people = () =>
-    communityPeople(props.data).filter((person) => !camera() || builds(person).length);
+    communityPeople(props.data).filter(
+      (person) => !camera() || forCamera([...person.current, ...person.untested]).length,
+    );
   function choose(model?: string) {
     setCamera(model);
     const url = new URL(location.href);
@@ -148,9 +151,16 @@ function People(props: { data: CommunityData }) {
               </h2>
               <Show when={person.profile?.intro}>{(intro) => <p>{intro()}</p>}</Show>
               <Cameras models={models(person)} />
-              <Show when={builds(person).length}>
+              <Show
+                when={forCamera(person.current).length}
+                fallback={
+                  <Show when={forCamera(person.untested).length}>
+                    <p class="community-dim">Untested builds only</p>
+                  </Show>
+                }
+              >
                 <ul class="community-rows">
-                  <For each={builds(person)}>
+                  <For each={forCamera(person.current)}>
                     {(build) => (
                       <li>
                         <a class="community-branch" href={branchPath(build.user, build.slug)}>
@@ -187,7 +197,7 @@ function Contact(props: { name: string; value: string }) {
 }
 
 function Person(props: { person: CommunityPerson }) {
-  const { login, profile, current, past } = props.person;
+  const { login, profile, current, untested, past } = props.person;
   const [page, setPage] = createSignal('');
   onSettled(() => {
     if (!profile?.page) return;
@@ -249,6 +259,12 @@ function Person(props: { person: CommunityPerson }) {
           </article>
         )}
       </For>
+      <Show when={untested.length}>
+        <section>
+          <h2>Untested builds</h2>
+          <BuildRows builds={untested} name={(build) => build.branch} />
+        </section>
+      </Show>
       <Show when={page()}>
         <section class="community-markdown">
           <Markdown
@@ -277,9 +293,15 @@ function Person(props: { person: CommunityPerson }) {
   );
 }
 
+const labels: Partial<Record<CommunityBuild['status'], string>> = {
+  current: 'Current',
+  untested: 'Untested',
+};
+
 function BuildRows(props: {
   builds: readonly CommunityBuild[];
   name: (build: CommunityBuild) => string;
+  status?: boolean;
 }) {
   return (
     <ul class="community-rows">
@@ -297,7 +319,7 @@ function BuildRows(props: {
             <span>
               {build.status === 'withdrawn'
                 ? 'Withdrawn'
-                : shortDate.format(new Date(build.published_at))}
+                : `${props.status && labels[build.status] ? `${labels[build.status]} · ` : ''}${shortDate.format(new Date(build.published_at))}`}
             </span>
           </li>
         )}
@@ -375,6 +397,9 @@ function Build(props: { build: CommunityBuild; older: readonly CommunityBuild[] 
       <Stats build={build} />
       <div class="community-warning">
         <strong>Not reviewed or supported by Fujimod</strong>
+        <Show when={build.status === 'untested'}>
+          <p>Untested: @{build.user} has not marked this build as current.</p>
+        </Show>
         <Show when={build.status === 'past'}>
           <p>This is a past build.</p>
         </Show>
@@ -429,7 +454,7 @@ function Build(props: { build: CommunityBuild; older: readonly CommunityBuild[] 
       <Show when={props.older.length}>
         <section>
           <h2>Other builds of this branch</h2>
-          <BuildRows builds={props.older} name={(item) => item.sha.slice(0, 7)} />
+          <BuildRows builds={props.older} name={(item) => item.sha.slice(0, 7)} status />
         </section>
       </Show>
     </>
@@ -460,7 +485,7 @@ function Content(props: { page: CommunityPage; data: CommunityData }) {
   const builds = buildsOf(data, page.login, page.slug);
   const build = page.sha
     ? builds.find(({ sha }) => sha.startsWith(page.sha!))
-    : builds.find(({ status }) => status !== 'withdrawn');
+    : branchBuild(builds);
   return build ? (
     <Build build={build} older={builds.filter((item) => item !== build)} />
   ) : (
