@@ -1182,7 +1182,10 @@ mod tests {
             .iter()
             .map(|i| i.id().to_owned())
             .collect();
-        assert_eq!(ids, ["rear_command_dial", "front_command_dial"]);
+        assert_eq!(
+            ids,
+            ["rear_command_dial", "front_command_dial", "lcd_touchscreen"]
+        );
     }
 
     #[test]

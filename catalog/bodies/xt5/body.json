@@ -715,6 +715,41 @@
           "kind": "lens_aperture_ring"
         }
       ]
+    },
+    {
+      "id": "touch-panel-bus",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "serial",
+          "block_id": "i2c2",
+          "channel": 0,
+          "address": 36
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 102
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt5-432"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt5-432",
+            "address": 26120968,
+            "space": "data"
+          },
+          {
+            "firmware_id": "xt5-432",
+            "address": 26129368,
+            "space": "data"
+          }
+        ]
+      }
     }
   ],
   "parts": [
@@ -732,7 +767,8 @@
     "lsm6ds",
     "x-trans-5-hr-image-sensor",
     "xf18-55-lens",
-    "xt5-stabilizer-stage"
+    "xt5-stabilizer-stage",
+    "xt5-touch-panel"
   ],
   "wiring": [
     {
@@ -768,6 +804,12 @@
       "target_id": "control-bus-device-68",
       "signal": "serial_data",
       "address": 104
+    },
+    {
+      "source_id": "i2c2",
+      "target_id": "xt5-touch-panel",
+      "signal": "serial_data",
+      "address": 36
     }
   ]
 }
