@@ -516,6 +516,19 @@ mod tests {
         check_send_event("dynarmic");
     }
     #[test]
+    fn a_core_waiting_for_a_lock_runs_before_its_holder_takes_it_again() {
+        check_lock_handover("unicorn");
+    }
+    #[cfg(all(
+        feature = "dynarmic",
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    #[test]
+    fn a_dynarmic_core_waiting_for_a_lock_runs_before_its_holder_takes_it_again() {
+        check_lock_handover("dynarmic");
+    }
+    #[test]
     fn a_cbar_read_returns_the_wired_base_and_a_failed_condition_skips_it() {
         check_cbar_read("unicorn");
     }
@@ -584,10 +597,9 @@ mod tests {
         assert_eq!(word(4), 0x5a, "{backend}: the failed condition left r1");
         assert_eq!(board.instruction_counts(), [5], "{backend}");
     }
-    /// Core 0 sends events twice. The first finds no core waiting, so the
-    /// engine completes it and core 1's first WFE takes the latched event;
-    /// the second finds core 1 in its second WFE and wakes it.
-    fn check_send_event(backend: &str) {
+    /// Two exact Cortex-A7s with r2 = 0x3000 and a program each, at 0x1000 and
+    /// 0x2000.
+    fn two_cores(backend: &str, programs: [&[u32]; 2]) -> Board {
         let processors: Vec<_> = (0..2)
             .map(|core| {
                 json!({
@@ -626,22 +638,24 @@ mod tests {
                 )
                 .unwrap();
         }
-        let code = |words: &[u32]| {
-            words
-                .iter()
-                .flat_map(|w| w.to_le_bytes())
-                .collect::<Vec<_>>()
-        };
+        for (address, words) in [0x1000, 0x2000].into_iter().zip(programs) {
+            let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            board.write_physical(address, &code).unwrap();
+        }
+        board
+    }
+    /// Core 0 sends events twice. The first finds no core waiting, so the
+    /// engine completes it and core 1's first WFE takes the latched event;
+    /// the second finds core 1 in its second WFE and wakes it.
+    fn check_send_event(backend: &str) {
         // Core 0: SEV; SEV; B .  Core 1: WFE; WFE; ADD r3,r3,#1; STR r3,[r2]; B .
-        board
-            .write_physical(0x1000, &code(&[0xe320f004, 0xe320f004, 0xeafffffe]))
-            .unwrap();
-        board
-            .write_physical(
-                0x2000,
-                &code(&[0xe320f002, 0xe320f002, 0xe2833001, 0xe5823000, 0xeafffffe]),
-            )
-            .unwrap();
+        let mut board = two_cores(
+            backend,
+            [
+                &[0xe320f004, 0xe320f004, 0xeafffffe],
+                &[0xe320f002, 0xe320f002, 0xe2833001, 0xe5823000, 0xeafffffe],
+            ],
+        );
         let pc =
             |board: &Board, core: usize| scalar(board.cpu(core).unwrap(), Register::Pc).unwrap();
         board.run_core(0, 1, 10).unwrap();
@@ -661,6 +675,33 @@ mod tests {
             "{backend}: the SEV woke core 1"
         );
         assert_eq!(board.instruction_counts(), [2, 5], "{backend}");
+    }
+    /// Core 0 takes and releases a lock without pause, and each of its slices
+    /// ends while it holds the lock. Core 1 waits for the lock in WFE.
+    fn check_lock_handover(backend: &str) {
+        // Core 0: NOP; NOP; NOP; loop: STR r1,[r2]; STR r0,[r2]; SEV; B loop.
+        // Core 1: loop: LDR r3,[r2]; CMP r3,#0; WFENE; BNE loop; STR r2,[r2,#4]; B .
+        let mut board = two_cores(
+            backend,
+            [
+                &[
+                    0xe1a00000, 0xe1a00000, 0xe1a00000, 0xe5821000, 0xe5820000, 0xe320f004,
+                    0xeafffffb,
+                ],
+                &[
+                    0xe5923000, 0xe3530000, 0x1320f002, 0x1afffffb, 0xe5822004, 0xeafffffe,
+                ],
+            ],
+        );
+        set(board.cpu(0).unwrap(), arm::CORE[1], 1).unwrap();
+        board.run_for_instructions(400, 8).unwrap();
+        let mut bytes = [0; 4];
+        board.read_physical(0x3004, &mut bytes).unwrap();
+        assert_eq!(
+            u32::from_le_bytes(bytes),
+            0x3000,
+            "{backend}: core 1 never took the lock"
+        );
     }
     #[test]
     fn a_same_value_peer_store_fails_every_exclusive_width() {
