@@ -1940,6 +1940,59 @@ mod tests {
         }
     }
 
+    /// Every electronic X-T30 II control but ON/OFF and the touch screen is
+    /// wired through hand-authored links. The command dials turn through their
+    /// countdown channels, which the generated file has no input rows for.
+    #[test]
+    fn xt30ii_controls_are_wired_except_power_and_touch() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt30ii-204")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        assert!(located.calibration.is_some());
+        let unwired: Vec<_> = located
+            .controls
+            .iter()
+            .filter(|row| !row.mechanical && (row.unavailable.is_some() || row.input.is_empty()))
+            .map(|row| row.id.as_str())
+            .collect();
+        assert_eq!(unwired, ["lcd_touchscreen", "on_off_switch"]);
+        // One position without a key would take the whole control away.
+        for row in &located.controls {
+            for position in &row.positions {
+                for key in &position.keys {
+                    assert!(row.input.contains_key(key), "{} {key}", row.id);
+                }
+            }
+        }
+        for (key, pin) in [("S1", 0), ("S2", 1)] {
+            assert_eq!(
+                super::digital_key(&selection, key).unwrap(),
+                Some(super::DigitalKey {
+                    port: 0,
+                    pin,
+                    active: false
+                })
+            );
+        }
+        for (key, control, channel, direction) in [
+            ("CMD_RIGHT", "rear_command_dial", 2, 1),
+            ("CMD_LEFT", "rear_command_dial", 2, -1),
+            ("CMD2_R", "front_command_dial", 4, 1),
+            ("CMD2_L", "front_command_dial", 4, -1),
+        ] {
+            assert_eq!(
+                super::dial_step(&selection, key).unwrap(),
+                Some(super::DialStep {
+                    control: control.into(),
+                    counter: super::DialCounter::Countdown(channel),
+                    direction,
+                })
+            );
+        }
+    }
+
     /// The X-T4's dial keys come from its encoder records, not from scanner
     /// rows; the body's ADC dial input turns them.
     #[test]
