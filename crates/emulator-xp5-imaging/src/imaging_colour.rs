@@ -179,7 +179,10 @@
 //!   channels: `Cbar` is the uniform same-colour average of the radius-4 (9 x 9) window
 //!   ([`xtrans::Raw::sites_window`]), `Ybar` its luma `(Cbar_r + 2 Cbar_g + Cbar_b) / 4`, and
 //!   `Y` the pixel's own bilinear luma, so the colour ratio is smoothed while the luminance
-//!   stays the bilinear one. Opt-in on the bilinear path ([`ColourPath::with_chroma_ratio`]).
+//!   stays the bilinear one. The law clips only below at 0 (never above at `FULL`): the
+//!   shading/exposure gain scales the level before the gain row and the post-gain clip, so a
+//!   pre-gain `FULL` clamp capped highlights below the top curve (Session 47a fix).
+//!   Opt-in on the bilinear path ([`ColourPath::with_chroma_ratio`]).
 //!   Offline (Session 45j/45k) it lowers Cr mean abs error on every colour film (film-1
 //!   3.32 -> 2.41, film-4 1.48 -> 1.07, film-9 3.46 -> 2.55, film-11 1.27 -> 0.99) without the
 //!   X70 luminance filter's Y loss. **Emulator (Session 45k, the five planes on top of the
@@ -1590,15 +1593,18 @@ const CHROMA_RATIO_RADIUS: i64 = 4;
 /// The colour-ratio chroma refinement of the X70-law demosaic on the bilinear channels: each
 /// channel becomes `Y * Cbar[c] / Ybar` with `Cbar` the uniform same-colour window mean and
 /// `Ybar = (Cbar[0] + 2 Cbar[1] + Cbar[2]) / 4`, so the pixel keeps the bilinear luma
-/// `Y = (Rbar + 2 Gbar + Bbar) / 4` while its colour ratio is the smoothed one. Rounded and
-/// clamped to 0..[`FULL`]; a black window (`Ybar` 0) keeps the bilinear channels.
+/// `Y = (Rbar + 2 Gbar + Bbar) / 4` while its colour ratio is the smoothed one. Clamped below
+/// at 0 only: the upper [`FULL`] clip is the caller's **post-gain** clip ([`develop_line`]),
+/// since the shading field and the exposure scale this level before the gain row; a pre-gain
+/// `FULL` clamp capped the highlights below the top curve (Session 47a). A black window
+/// (`Ybar` 0) keeps the bilinear channels.
 fn chroma_ratio(bilinear: [f64; 3], window: [f64; 3]) -> [f64; 3] {
     let luma = |rgb: [f64; 3]| (rgb[0] + 2.0 * rgb[1] + rgb[2]) / 4.0;
     let (y, ybar) = (luma(bilinear), luma(window));
     if ybar <= 0.0 {
         return bilinear;
     }
-    std::array::from_fn(|c| (y * window[c] / ybar).clamp(0.0, f64::from(FULL)))
+    std::array::from_fn(|c| (y * window[c] / ybar).max(0.0))
 }
 
 /// The colour path words of one RIFP run (see the module notes).
@@ -2991,10 +2997,11 @@ mod tests {
         assert_eq!(neutral, [200.0, 200.0, 200.0]);
         // A black window keeps the bilinear channels (no division by zero).
         assert_eq!(chroma_ratio(bilinear, [0.0; 3]), bilinear);
-        // Clamped to the 14-bit range: a red window at the bilinear luma of 16383 would be
-        // 16383 * 16383 / 12287.25 = 21843 in red, and 0 in blue.
+        // Only the lower clamp is the law's: a red window at the bilinear luma of 16383 is
+        // 16383 * 16383 / 12287.25 = 21844 in both red and green, 0 in blue; the upper FULL
+        // clip happens after the shading/exposure gain (a pre-gain clamp capped the curve top).
         let bright = chroma_ratio([16383.0, 16383.0, 16383.0], [16383.0, 16383.0, 0.0]);
-        assert_eq!(bright, [16383.0, 16383.0, 0.0]);
+        assert_eq!(bright, [21844.0, 21844.0, 0.0]);
 
         // Opt-in: the plain and the bilinear path are untouched.
         let plain = path(&stock());

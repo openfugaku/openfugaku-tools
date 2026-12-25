@@ -3913,6 +3913,35 @@ mod tests {
         );
     }
 
+    /// The gated profile's colour-ratio stage clips only after the shading/exposure gain:
+    /// a flat bright frame (raw 12000 = linear 23415, above FULL) reaches white, where a
+    /// pre-gain FULL clamp capped the curve below the top (Session 47a).
+    #[test]
+    fn the_gated_xt50_card_raw_profile_reaches_white_above_full_before_the_gain() {
+        let mut template = vec![0u8; 0x10000];
+        for chunk in template[..64 * 12].as_chunks_mut::<2>().0.iter_mut() {
+            chunk.copy_from_slice(&12000u16.to_le_bytes());
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, 64),
+            (0x20, 12 << 16 | 24),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 48),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        let bright = xt50_develop(&template, &words, None, true);
+        assert_eq!(
+            bright[0], 255,
+            "luma reaches white after the post-gain clip"
+        );
+    }
+
     /// The gated X-T50 card-RAW profile demosaics with the bilinear same-colour average: a
     /// vertical RAW step develops to intermediate levels at the step, matching the manual
     /// bilinear develop, while the same profile without bilinear jumps.
