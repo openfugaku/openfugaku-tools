@@ -2060,9 +2060,9 @@ class ConstructionModelVariant53(TypedDict, total=False):
 class ConstructionModelVariant54(TypedDict, total=False):
     frames: Required[str]
     grid: NotRequired[str | None]
-    memory_outputs: NotRequired[str | None]
     images: Required[str]
     kind: Required[Literal["statistics"]]
+    memory_outputs: NotRequired[str | None]
     routes: Required[str]
 
 

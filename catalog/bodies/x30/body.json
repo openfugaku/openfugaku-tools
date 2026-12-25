@@ -1040,8 +1040,8 @@
               "kind": "statistics",
               "frames": "live_statistics",
               "images": "live_image",
-              "memory_outputs": "capture_35_memory_outputs",
-              "routes": "imaging_routes"
+              "routes": "imaging_routes",
+              "memory_outputs": "capture_35_memory_outputs"
             }
           },
           {
