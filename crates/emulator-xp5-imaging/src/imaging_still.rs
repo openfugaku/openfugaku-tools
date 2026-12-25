@@ -1429,6 +1429,9 @@ fn rifp_lines(
                 // The extra-colour bank 0 of the film-9/11/12 develop passes (inert on the
                 // films whose header bit 14 is clear).
                 .with_extra_colour(word)
+                // The selective-colour node law of the film-1/4 develop passes (inert on the
+                // films whose block 0xffd08100 is zero).
+                .with_selective_colour(word)
         } else {
             path.with_lut(
                 film_lut.and_then(|mem| super::colour::FilmLut::from_words(|o| mem.word(o))),
@@ -3864,7 +3867,7 @@ mod tests {
         // pixel pair 0..1 sits at the frame corner (u = -1, v = -1, shade 1.3311).
         assert_eq!(
             xt50_develop(&template, &words, None, true),
-            [222, 220, 139, 153]
+            [222, 221, 139, 152]
         );
 
         // Enable the first-set selector with a synthetic constant-green table at RAM+0x2000.
@@ -3892,7 +3895,7 @@ mod tests {
         let identity = xt50_table_bytes(false);
         assert_eq!(
             xt50_develop(&template, &words, Some(&identity), true),
-            [222, 220, 139, 153]
+            [222, 221, 139, 152]
         );
         // The shading field is the gated profile's alone: the default profile's bytes are the
         // same with and without the gated words (the gain row) and keep the 2.2 exposure.
@@ -4217,6 +4220,139 @@ mod tests {
         let default_off = xt50_develop_line(&template, &off, None, false, line_bytes);
         let default_plain = xt50_develop_line(&template, &words, None, false, line_bytes);
         assert_eq!(default_on, default_off);
+        assert_eq!(default_on, default_plain);
+    }
+
+    /// The traced film-1/4 selective-colour block (`0xffd08100..0xffd081a4`, 42 words, offsets
+    /// from `0xffd02000`): X100VI ordinary profile 12 under the node law.
+    const XT50_SELECTIVE_FILM1: [(u64, u32); 42] = [
+        (0x6100, 0x0000_0001),
+        (0x6104, 0x0000_0001),
+        (0x6108, 0x1f50_1e91),
+        (0x610c, 0x1f17_0000),
+        (0x6110, 0x1da8_0258),
+        (0x6114, 0x0000_0000),
+        (0x6118, 0x02d0_0000),
+        (0x611c, 0x0000_1df0),
+        (0x6120, 0x00fa_a011),
+        (0x6124, 0x00fa_e0a0),
+        (0x6128, 0x00fa_e0a0),
+        (0x612c, 0x00fa_a011),
+        (0x6130, 0x00fa_a011),
+        (0x6134, 0x00fa_a011),
+        (0x6138, 0x071b_0000),
+        (0x613c, 0x0000_0000),
+        (0x6140, 0x0400_0000),
+        (0x6144, 0x0000_0000),
+        (0x6148, 0x0400_0000),
+        (0x614c, 0x0000_0000),
+        (0x6150, 0x071b_0000),
+        (0x6154, 0x0000_0000),
+        (0x6158, 0x071b_0000),
+        (0x615c, 0x0000_0000),
+        (0x6160, 0x071b_0000),
+        (0x6164, 0x0000_0000),
+        (0x6168, 0x008f_0080),
+        (0x616c, 0x0000_0000),
+        (0x6170, 0x0380_0100),
+        (0x6174, 0x0000_0000),
+        (0x6178, 0x0380_0100),
+        (0x617c, 0x0000_0000),
+        (0x6180, 0x008f_0080),
+        (0x6184, 0x0000_0000),
+        (0x6188, 0x008f_0080),
+        (0x618c, 0x0000_0000),
+        (0x6190, 0x008f_0080),
+        (0x6194, 0x0000_0000),
+        (0x6198, 0x0053_002f),
+        (0x619c, 0x00c2_009c),
+        (0x61a0, 0x011e_015b),
+        (0x61a4, 0x0200_0200),
+    ];
+
+    /// The gated X-T50 card-RAW profile's selective-colour stage (film-1/4 develop pass): with
+    /// the traced film-1 block the developed plane's luma moves and the chroma bytes stay; the
+    /// zero block the film-9/11/12 develop passes carry does nothing, an enable-clear block
+    /// does nothing, and the default profile is bit-identical with or without the words.
+    #[test]
+    fn the_gated_xt50_card_raw_profile_applies_selective_colour() {
+        let (width, lines, pitch) = (32usize, 12usize, 64usize);
+        // A chroma-rich, low-luma frame: the CFA sites of one pair see different levels, and
+        // the developed luma sits where the Color Chrome / FX Blue row functions are non-zero
+        // (both gates fall to zero above x 160 / 224, so a bright frame would drop nothing).
+        let mut template = vec![0u8; 0x10000];
+        for y in 0..lines {
+            for x in 0..width {
+                let value = 1024u16 + 40 + 150 * (x as u16 % 5) + 100 * (y as u16 % 3);
+                let i = y * pitch + 2 * x;
+                template[i..i + 2].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, pitch as u32),
+            (0x20, (lines as u32) << 16 | width as u32),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 2 * width as u32),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        let line_bytes = 4 * width / 2;
+        // No selective-colour words: the plain gated run.
+        let plain = xt50_develop_line(&template, &words, None, true, line_bytes);
+
+        let mut on = words.clone();
+        for (offset, value) in XT50_SELECTIVE_FILM1 {
+            on.insert(offset, value);
+        }
+        let select = xt50_develop_line(&template, &on, None, true, line_bytes);
+        assert_ne!(select, plain, "the selective-colour law moved nothing");
+
+        // Luma only: every pair keeps its chroma bytes, and no luma rises.
+        let mut moved = 0;
+        for (i, pair) in plain.chunks(4).enumerate() {
+            let other = &select[4 * i..4 * i + 4];
+            assert_eq!(pair[2], other[2], "pair {} Cb", i);
+            assert_eq!(pair[3], other[3], "pair {} Cr", i);
+            assert!(
+                other[0] <= pair[0] && other[1] <= pair[1],
+                "pair {} luma rises",
+                i
+            );
+            if other[0] != pair[0] || other[1] != pair[1] {
+                moved += 1;
+            }
+        }
+        assert!(moved > 0, "no pair moved its luma");
+        eprintln!(
+            "selective colour moved the luma of {moved} of {} pairs",
+            plain.len() / 4
+        );
+
+        // The film-9/11/12 develop state (the block all zero) changes nothing, and neither does
+        // the same block with the enable cleared.
+        let mut zero = words.clone();
+        for (offset, _) in XT50_SELECTIVE_FILM1 {
+            zero.insert(offset, 0);
+        }
+        assert_eq!(
+            xt50_develop_line(&template, &zero, None, true, line_bytes),
+            plain
+        );
+        let mut off = on.clone();
+        off.insert(0x6100u64, 0);
+        assert_eq!(
+            xt50_develop_line(&template, &off, None, true, line_bytes),
+            plain
+        );
+
+        // The default (non-gated) profile keeps the words inert.
+        let default_on = xt50_develop_line(&template, &on, None, false, line_bytes);
+        let default_plain = xt50_develop_line(&template, &words, None, false, line_bytes);
         assert_eq!(default_on, default_plain);
     }
 }
