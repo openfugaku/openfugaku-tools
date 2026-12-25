@@ -1062,6 +1062,14 @@
           "total": 1
         },
         {
+          "id": "walkthroughs/rec-delivery",
+          "label": "rec-delivery",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
           "id": "walkthroughs/snap-focus",
           "label": "snap-focus",
           "stage": "walkthroughs",
@@ -1120,6 +1128,14 @@
         {
           "id": "walkthroughs/digital-focal-length",
           "label": "digital-focal-length",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
+          "id": "walkthroughs/digital-crop",
+          "label": "digital-crop",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1312,6 +1328,14 @@
         {
           "id": "walkthroughs/restart-keeps-settings",
           "label": "restart-keeps-settings",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
+          "id": "walkthroughs/usb-webcam",
+          "label": "usb-webcam",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1707,6 +1731,15 @@
           "milestone": true
         },
         {
+          "id": "mod-build/rec-delivery",
+          "label": "rec-delivery links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
           "id": "mod-build/snap-focus",
           "label": "snap-focus links",
           "stage": "mod-build",
@@ -1772,6 +1805,15 @@
         {
           "id": "mod-build/digital-focal-length",
           "label": "digital-focal-length links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
+          "id": "mod-build/digital-crop",
+          "label": "digital-crop links",
           "stage": "mod-build",
           "result": "not-run",
           "passed": 0,
@@ -1993,6 +2035,15 @@
           "passed": 0,
           "total": 1,
           "milestone": true
+        },
+        {
+          "id": "mod-build/usb-webcam",
+          "label": "usb-webcam links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
         }
       ]
     },
@@ -2196,6 +2247,7 @@
     "sd-boot-v2-runtime": "inapplicable",
     "recipe-qr-export": "not-run",
     "recipe-qr-import": "not-run",
+    "rec-delivery": "not-run",
     "snap-focus": "not-run",
     "lens-compatibility": "not-run",
     "recipe-exif": "not-run",
@@ -2204,6 +2256,7 @@
     "date-stamp": "not-run",
     "zone-focus": "not-run",
     "digital-focal-length": "not-run",
+    "digital-crop": "not-run",
     "hud-layout": "not-run",
     "menu-order": "not-run",
     "pixel-map": "not-run",
@@ -2231,6 +2284,7 @@
     "boot-setup": "not-run",
     "sd-autostart": "not-run",
     "focus-stacking": "not-run",
-    "restart-keeps-settings": "not-run"
+    "restart-keeps-settings": "not-run",
+    "usb-webcam": "not-run"
   }
 }
