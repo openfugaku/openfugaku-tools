@@ -463,6 +463,15 @@ pub enum BlockDevice {
         /// Declared basis.
         basis: String,
     },
+    /// DesignWare I2S audio port.
+    I2s {
+        /// Sample frames per second.
+        sample_rate_hz: u64,
+        /// Device ticks per second.
+        tick_hz: u64,
+        /// Declared basis.
+        basis: String,
+    },
     /// X-Processor Pro SD channel.
     XppSd {
         /// Offset of the SDHCI bank inside the window.
@@ -484,6 +493,20 @@ pub enum BlockDevice {
     H264Encoder {
         /// Ticks for one run.
         run_ticks: u64,
+        /// Declared basis.
+        basis: String,
+    },
+    /// X-Processor Pro movie codec.
+    XppMovieCodec {
+        /// Luma samples decoded in one tick.
+        samples_per_tick: u64,
+        /// Declared basis.
+        basis: String,
+    },
+    /// X-Processor Pro converter of stored picture formats.
+    XppImageConverter {
+        /// Samples converted in one tick.
+        samples_per_tick: u64,
         /// Declared basis.
         basis: String,
     },
@@ -1123,6 +1146,8 @@ impl BlockDevice {
                         | BlockDevice::Xp5ImagingStatistics { .. }
                         | BlockDevice::FrameSync { .. }
                         | BlockDevice::H264Encoder { .. }
+                        | BlockDevice::XppMovieCodec { .. }
+                        | BlockDevice::XppImageConverter { .. }
                         | BlockDevice::StillEngine { .. }
                         | BlockDevice::FilterEngine { .. }
                         | BlockDevice::KbEngine { .. }
@@ -1242,7 +1267,7 @@ impl BlockDevice {
                 )
                 | (
                     SocBlockKind::AudioController,
-                    BlockDevice::AudioSerial { .. }
+                    BlockDevice::AudioSerial { .. } | BlockDevice::I2s { .. }
                 )
         )
     }

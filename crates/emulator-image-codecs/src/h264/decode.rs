@@ -1,4 +1,5 @@
 //! Bounded Baseline AVC decoding. This module owns no guest memory or clocks.
+use std::borrow::Cow;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -440,6 +441,58 @@ mod tests {
         }
     }
 
+    /// A Baseline stream with a High SPS: profile 100 adds the chroma format,
+    /// two bit depths and two flags after the SPS identifier.
+    fn with_high_sps(packet: &[u8]) -> Vec<u8> {
+        let start = packet
+            .windows(4)
+            .position(|code| code[..3] == [0, 0, 1] && code[3] & 31 == 7)
+            .unwrap()
+            + 4;
+        let end = start
+            + packet[start..]
+                .windows(3)
+                .position(|code| code[..2] == [0, 0] && code[2] <= 1)
+                .unwrap();
+        let mut bits = Bits::new(&packet[start..end]).unwrap();
+        let mut syntax: Vec<u32> = (0..(end - start) * 8)
+            .map_while(|_| bits.bit().ok())
+            .collect();
+        assert_eq!(syntax[24], 1, "SPS identifier 0");
+        syntax.splice(25..25, [0, 1, 0, 1, 1, 0, 0]);
+        syntax.truncate(syntax.iter().rposition(|&bit| bit == 1).unwrap() + 1);
+        syntax.resize(syntax.len().next_multiple_of(8), 0);
+        let mut sps: Vec<u8> = syntax
+            .chunks(8)
+            .map(|byte| byte.iter().fold(0, |value, &bit| value << 1 | bit as u8))
+            .collect();
+        sps[0] = 100;
+        assert!(Bits::new(&sps).is_ok(), "no emulation prevention needed");
+        [&packet[..start], &sps, &packet[end..]].concat()
+    }
+
+    #[test]
+    fn a_long_high_profile_sequence_returns_each_picture_at_once() {
+        let config = Config {
+            gop: 16,
+            ..config()
+        };
+        let mut encoder = Codec::new(Backend::Software, config, &[]).unwrap();
+        let mut baseline = Decoder::new(&[]).unwrap();
+        let mut high = Decoder::new_movie(&[]).unwrap();
+        for frame in 0..12 {
+            let packet = encoder.encode(config, &input(frame % 2 == 1)).unwrap();
+            let expected = baseline.decode(&packet).unwrap().i420;
+            let packet = if frame == 0 {
+                with_high_sps(&packet)
+            } else {
+                packet
+            };
+            let picture = high.decode_movie_unit(&packet).unwrap();
+            assert_eq!(picture.i420, expected, "picture {frame}");
+        }
+    }
+
     #[test]
     fn bounds_and_malformed_nals_refuse_before_host_decode() {
         for packet in [
@@ -727,7 +780,7 @@ impl Decoder {
             let mut image = self
                 .codec
                 .decode_with_options(
-                    bytes,
+                    &in_coded_order(bytes),
                     DecodeOptions::new().flush_after_decode(Flush::NoFlush),
                 )
                 .map_err(|e| format!("AVC decode failed: {e}"))?;
@@ -745,6 +798,32 @@ impl Decoder {
             picture(sequence, &image)
         }
     }
+}
+
+/// The access unit with a High SPS named Scalable Baseline, which has the same
+/// SPS syntax.
+///
+/// This decoder returns every picture when it is decoded, as camera codecs do.
+/// OpenH264 instead holds back the pictures of a High stream to put B pictures
+/// in display order, and flushing one does not return it to the decoder's pool:
+/// a stream with one reference picture fails at its fourth picture. OpenH264
+/// returns Scalable Baseline pictures at once.
+#[cfg(any(not(target_arch = "wasm32"), target_os = "emscripten"))]
+fn in_coded_order(bytes: &[u8]) -> Cow<'_, [u8]> {
+    const HIGH: u8 = 100;
+    const SCALABLE_BASELINE: u8 = 83;
+    let mut unit = Cow::Borrowed(bytes);
+    let mut at = 0;
+    while let Some(found) = bytes[at..].windows(3).position(|code| code == [0, 0, 1]) {
+        at += found + 3;
+        match bytes.get(at..at + 2) {
+            Some(&[nal, HIGH]) if nal & 31 == 7 => unit.to_mut()[at + 1] = SCALABLE_BASELINE,
+            Some(&[nal, _]) if nal & 31 > 5 => {}
+            // Parameter sets precede the first slice.
+            _ => break,
+        }
+    }
+    unit
 }
 
 #[cfg(any(not(target_arch = "wasm32"), target_os = "emscripten"))]

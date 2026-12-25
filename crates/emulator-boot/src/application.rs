@@ -1057,6 +1057,10 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
     })
 }
 
+/// X-Processor Pro virtual ticks are its 48 MHz timer ticks: the firmware
+/// reloads 480000 for its 10 ms system tick.
+const XPP_TICKS_PER_SECOND: u64 = 48_000_000;
+
 fn initialize_application(
     session: &mut Session,
     resolved: &ResolvedConfiguration,
@@ -1068,6 +1072,7 @@ fn initialize_application(
     }
     let rate = match resolved.inputs.as_ref() {
         Some(RunInputs::Xp4(inputs)) => inputs.ticks_per_second,
+        _ if resolved.reference.soc.id == "xpp" => XPP_TICKS_PER_SECOND,
         _ => 54_000_000,
     };
     session.board.set_report_tick_rate(rate);

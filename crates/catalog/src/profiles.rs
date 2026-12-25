@@ -1766,6 +1766,42 @@ pub struct H264Encoder {
     pub size: u64,
 }
 
+/// DesignWare I2S audio port.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "HardwareI2sPort"))]
+pub struct I2sPort {
+    /// Declared base.
+    pub base: u64,
+    /// Declared basis.
+    pub basis: String,
+    /// Sample frames per second.
+    pub sample_rate_hz: u64,
+    /// Device ticks per second.
+    pub tick_hz: u64,
+    /// Declared size.
+    pub size: u64,
+}
+
+/// X-Processor Pro block that works through a picture's samples.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "HardwareXppPictureUnit"))]
+pub struct XppPictureUnit {
+    /// Declared base.
+    pub base: u64,
+    /// Declared basis.
+    pub basis: String,
+    /// Interrupt line of the completion status.
+    pub irq_route: u32,
+    /// Samples worked through in one device tick.
+    pub samples_per_tick: u64,
+    /// Declared size.
+    pub size: u64,
+}
+
 /// Declared input buffer facts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2131,6 +2167,15 @@ pub struct RegisterLayouts {
     /// Declared X-Processor Pro movie H.264 encoder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub h264_encoder: Option<H264Encoder>,
+    /// Declared DesignWare I2S audio port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub i2s: Option<I2sPort>,
+    /// Declared X-Processor Pro movie codec.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xpp_movie_codec: Option<XppPictureUnit>,
+    /// Declared X-Processor Pro converter of stored picture formats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xpp_image_converter: Option<XppPictureUnit>,
     /// Declared HDMI transmitter without a sink.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hdmi_tx: Option<HdmiTransmitter>,

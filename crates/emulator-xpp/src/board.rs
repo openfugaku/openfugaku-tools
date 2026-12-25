@@ -1,8 +1,9 @@
 //! X-Processor Pro topology on the shared native execution graph.
 //! The caller supplies checked wiring, assets, and physical contact inputs.
 use crate::{
-    adc, blocks, boot, clocks, display, dram, encoder, face, flash, h264, i2c, imaging, keys, lens,
-    power, resets, sd, serial, shutter, statistics, sync, timer, touch_xt20,
+    adc, blocks, boot, clocks, display, dram, encoder, face, flash, h264, i2c, i2s,
+    image_converter, imaging, keys, lens, movie_codec, power, resets, sd, serial, shutter,
+    statistics, sync, timer, touch_xt20,
 };
 use fujimod_catalog_configuration::RunEngine;
 use fujimod_emulator::board::{
@@ -20,11 +21,6 @@ use fujimod_emulator_ip_arm::{gicv2, pl330};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
-
-/// The X-Processor Pro audio interface's DMA window. Its samples read silent
-/// until a codec is modeled; the words follow the register block at the same
-/// address.
-const AUDIO_SOURCE: (u64, u64) = (0xfff1_b000, 0x100);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -357,6 +353,21 @@ pub enum Model {
         base: u64,
         irq: u32,
         run_ticks: u64,
+    },
+    I2s {
+        base: u64,
+        sample_rate_hz: u64,
+        tick_hz: u64,
+    },
+    MovieCodec {
+        base: u64,
+        irq: u32,
+        samples_per_tick: u64,
+    },
+    ImageConverter {
+        base: u64,
+        irq: u32,
+        samples_per_tick: u64,
     },
     Dram {
         base: u64,
@@ -789,13 +800,20 @@ pub fn build_at_epoch(
         })
         .map(|port| Ok((port, lens::LensLink::new(port)?)))
         .collect::<Result<BTreeMap<u64, _>, String>>()?;
-    // The audio block's words are also a read-only PL330 source, so the movie
-    // channel's DMALDP from 0xfff1b020 reads zeros instead of refusing.
-    let audio_words = spec
+    // The DMA controller reaches each audio port's sample registers.
+    let audio_ports = spec
         .nodes
         .iter()
-        .any(|n| matches!(&n.model, Model::RegisterBlock { base, .. } if *base == AUDIO_SOURCE.0))
-        .then(blocks::Published::default);
+        .filter_map(|n| match n.model {
+            Model::I2s {
+                base,
+                sample_rate_hz,
+                tick_hz,
+            } => Some((base, sample_rate_hz, tick_hz)),
+            _ => None,
+        })
+        .map(|(base, rate, ticks)| Ok((base, i2s::Port::new(base, rate, ticks)?)))
+        .collect::<Result<BTreeMap<u64, _>, String>>()?;
     // The color unit, the still tone unit and the still YCbCr unit a
     // development engine reads, published by their blocks.
     let color = spec.nodes.iter().find_map(|n| match &n.model {
@@ -1172,11 +1190,6 @@ pub fn build_at_epoch(
                     period: f.period_ticks,
                 });
                 let mut model = blocks::Block::new(base, size, idle, frames)?;
-                if base == AUDIO_SOURCE.0
-                    && let Some(words) = &audio_words
-                {
-                    model = model.with_published(words.clone());
-                }
                 if let Some(j) = job {
                     model = model.with_job(blocks::Job {
                         start: j.start,
@@ -1185,9 +1198,6 @@ pub fn build_at_epoch(
                         irq: j.irq,
                         ticks: j.ticks,
                     })?;
-                }
-                if base == blocks::MOVIE_OUTPUT_BASE {
-                    model = model.with_movie_output(blocks::MOVIE_OUTPUT)?;
                 }
                 if let Some(work) = work {
                     let film = color.is_some();
@@ -1428,6 +1438,35 @@ pub fn build_at_epoch(
                 base,
                 h264::WINDOW,
                 Box::new(h264::Encoder::new(base, irq, run_ticks)?),
+            )?,
+            Model::I2s { base, .. } => devices.register(
+                base,
+                i2s::WINDOW,
+                Box::new(i2s::Controller::new(
+                    audio_ports.get(&base).ok_or("Missing audio port")?.clone(),
+                )),
+            )?,
+            Model::MovieCodec {
+                base,
+                irq,
+                samples_per_tick,
+            } => devices.register(
+                base,
+                movie_codec::WINDOW,
+                Box::new(movie_codec::Codec::new(base, irq, samples_per_tick)?),
+            )?,
+            Model::ImageConverter {
+                base,
+                irq,
+                samples_per_tick,
+            } => devices.register(
+                base,
+                image_converter::WINDOW,
+                Box::new(image_converter::Converter::new(
+                    base,
+                    irq,
+                    samples_per_tick,
+                )?),
             )?,
             Model::Hdmi { base } => devices.register(
                 base,
@@ -1825,13 +1864,11 @@ pub fn build_at_epoch(
                     Box::new(flash),
                 )?;
                 let mut sources: Vec<Arc<dyn pl330::Source>> = vec![Arc::new(Source(source))];
-                if let Some(words) = &audio_words {
-                    sources.push(Arc::new(blocks::SourceWindow::new_writable(
-                        AUDIO_SOURCE.0,
-                        AUDIO_SOURCE.1,
-                        words.clone(),
-                    )?));
-                }
+                sources.extend(
+                    audio_ports
+                        .values()
+                        .map(|port| Arc::new(port.clone()) as Arc<dyn pl330::Source>),
+                );
                 sources.extend(
                     lens_links
                         .values()
@@ -1974,10 +2011,10 @@ mod tests {
     }
 
     #[test]
-    fn the_audio_register_block_is_a_pl330_source() {
+    fn the_audio_port_is_a_pl330_source() {
         let nodes = json!([
-            {"name": "audio", "model": {"kind": "register-block", "base": 0xfff1b000_u64,
-                                        "size": 0x1000, "idle": []}},
+            {"name": "audio", "model": {"kind": "i2s", "base": 0xfff1b000_u64,
+                                        "sample_rate_hz": 48000, "tick_hz": 48000}},
             {"name": "flash", "model": {
                 "kind": "flash", "controller": 0xfff14000_u64, "aperture": 0xf0000000_u64,
                 "size": 0x1000, "asset": "flash", "irq": 35, "dma": 0xfff18000_u64,
@@ -2001,7 +2038,7 @@ mod tests {
             RunEngine::Unicorn,
         )
         .unwrap();
-        // CPU stores: audio +0x20 = 0x11223344, then DMAGO channel 0 with the
+        // CPU stores: a left sample to audio +0x20, then DMAGO channel 0 with the
         // program at 0x100, then spin.
         let stub: [u8; 0x60] = [
             0x3c, 0x00, 0x9f, 0xe5, 0x3c, 0x10, 0x9f, 0xe5, 0x00, 0x10, 0x80, 0xe5, 0x38, 0x00,
@@ -2023,8 +2060,7 @@ mod tests {
         built.board.run_until(40, 1).unwrap();
         let mut bytes = [0xff; 16];
         built.board.read_physical(0x4000, &mut bytes).unwrap();
-        assert_eq!(bytes[..4], 0x1122_3344_u32.to_le_bytes());
-        assert_eq!(bytes[4..], [0; 12]);
+        assert_eq!(bytes, [0; 16], "received samples are silent");
     }
 
     #[test]

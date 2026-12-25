@@ -674,6 +674,40 @@ fn block_register_layouts(
                     size: block.size,
                 });
             }
+            BlockDevice::I2s {
+                sample_rate_hz,
+                tick_hz,
+                basis,
+            } => {
+                maps.i2s = Some(I2sPort {
+                    base: block.base,
+                    basis: basis.clone(),
+                    sample_rate_hz: *sample_rate_hz,
+                    tick_hz: *tick_hz,
+                    size: block.size,
+                });
+            }
+            BlockDevice::XppMovieCodec {
+                samples_per_tick,
+                basis,
+            }
+            | BlockDevice::XppImageConverter {
+                samples_per_tick,
+                basis,
+            } => {
+                let unit = Some(XppPictureUnit {
+                    base: block.base,
+                    basis: basis.clone(),
+                    irq_route: first_irq(block).unwrap_or_default() as u32,
+                    samples_per_tick: *samples_per_tick,
+                    size: block.size,
+                });
+                if matches!(device, BlockDevice::XppMovieCodec { .. }) {
+                    maps.xpp_movie_codec = unit;
+                } else {
+                    maps.xpp_image_converter = unit;
+                }
+            }
             BlockDevice::SensorCommand {
                 command_ticks,
                 reset_ticks,
@@ -1560,6 +1594,29 @@ fn nodes(
             }),
         );
     }
+    if let Some(port) = &maps.i2s {
+        node(
+            "i2s".into(),
+            json!({
+                "kind": "i2s", "base": port.base,
+                "sample_rate_hz": port.sample_rate_hz, "tick_hz": port.tick_hz,
+            }),
+        );
+    }
+    for (name, unit) in [
+        ("movie-codec", &maps.xpp_movie_codec),
+        ("image-converter", &maps.xpp_image_converter),
+    ] {
+        if let Some(unit) = unit {
+            node(
+                name.into(),
+                json!({
+                    "kind": name, "base": unit.base, "irq": unit.irq_route,
+                    "samples_per_tick": unit.samples_per_tick,
+                }),
+            );
+        }
+    }
     if let Some(hdmi) = &maps.hdmi_tx {
         node("hdmi".into(), json!({ "kind": "hdmi", "base": hdmi.base }));
     }
@@ -2234,8 +2291,8 @@ mod tests {
     }
 
     #[test]
-    fn the_h264_registers_are_xt20_only_and_the_playback_display_is_xt20_and_xt2() {
-        for (configuration, expected, playback_display) in [
+    fn movie_playback_is_xt20_and_xt2_and_the_h264_encoder_is_xt20_only() {
+        for (configuration, encoder, playback) in [
             ("gfx50r-311", false, false),
             ("xt2-441", false, true),
             ("xt20-211", true, true),
@@ -2248,22 +2305,25 @@ mod tests {
             .unwrap();
             assert_eq!(
                 maps.h264_encoder.is_some(),
-                expected,
+                encoder,
                 "{configuration} H.264 encoder"
             );
             assert_eq!(
                 maps.register_blocks
                     .iter()
                     .any(|block| block.base == 0xfff5_b000),
-                expected,
+                encoder,
                 "{configuration} H.264 idle block"
             );
             assert_eq!(
-                maps.register_blocks
-                    .iter()
-                    .any(|block| block.base == 0xfffd_5000),
-                playback_display,
-                "{configuration} playback display block"
+                maps.xpp_movie_codec.is_some(),
+                playback,
+                "{configuration} movie codec"
+            );
+            assert_eq!(
+                maps.xpp_image_converter.is_some(),
+                playback,
+                "{configuration} image converter"
             );
         }
     }
@@ -2344,14 +2404,22 @@ mod tests {
         // Still capture: development engines, the second DRAM controller's
         // commands, the read-out unit, the JPEG codecs and the second DRAM bank.
         let engine = |base: u64| blocks.clone().find(|m| m["base"] == base).unwrap();
-        // Playback display engine: the completed descriptor's scanout raises
-        // source 0x43 / GIC line 143, and +0x064 acknowledges the job.
+        // Sound goes out at the audio port's sample rate.
         assert_eq!(
-            engine(0xfffd_5000)["job"],
-            json!({"start": [0, 1], "status": [0x64, 1], "stop": null, "irq": 143, "ticks": 100000})
+            node(devices, "i2s")["base"],
+            0xfff1_b000_u64,
+            "the audio port"
         );
-        assert_eq!(engine(0xfffd_5000)["idle"], json!([[0, 0x8000_0000u32]]));
-        assert_eq!(engine(0xfffd_5000)["fixed"], json!([[0x60, 1]]));
+        // Movie playback: the codec decodes and the converter stores its
+        // pictures for the display.
+        assert_eq!(
+            *engine(0xfffc_c000),
+            json!({"kind": "movie-codec", "base": 0xfffc_c000_u64, "irq": 137, "samples_per_tick": 8})
+        );
+        assert_eq!(
+            *engine(0xfffd_5000),
+            json!({"kind": "image-converter", "base": 0xfffd_5000_u64, "irq": 143, "samples_per_tick": 16})
+        );
         assert_eq!(
             engine(0xfff9_8000)["job"],
             json!({"start": [4, 5], "status": null, "stop": [0, 1], "irq": 130, "ticks": 144000})

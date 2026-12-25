@@ -17,34 +17,19 @@
           }
         },
         {
-          "block_id": "block-fffd5000",
+          "block_id": "image-converter",
           "device": {
-            "model": "register_block",
-            "idle_bits": [
-              {
-                "mask": 2147483648,
-                "offset": 0
-              }
-            ],
-            "fixed_words": [
-              {
-                "offset": 96,
-                "value": 1
-              }
-            ],
-            "job": {
-              "start": {
-                "mask": 1,
-                "offset": 0
-              },
-              "status": {
-                "mask": 1,
-                "offset": 100
-              },
-              "ticks": 100000
-            },
-            "basis": "Playback display engine of X-T2 4.41 at 0xfffd5000, the RAW CONVERSION preview's scanout. 0xc5db3c configures it and registers handler 0xc5da80 for source 0x43 with data 0x10cb1a0; the source row 0xefd884 gives GIC line 0x8f = 143. The configure routine, the handler and the queue routines 0xc5df6c/0xc5dfe8 are the X-T20 2.11 driver (0xc542d8, 0xc5421c, 0xc54708, 0xc54784) instruction for instruction once code and RAM addresses are masked, and every 0xfffd5xxx register they touch is the same: +0x004, +0x010..+0x02c, +0x058 and +0x068 from the configure routine, +0x060 and +0x064 from the handler. So the register law is the X-T20's: +0x000 bit 31 is ready and bit 0 starts a scanout, completion status is +0x060, the handler reads it, writes the +0x064 mirror and calls the queued callback. The 3-slot queue at 0x10cb1a0 is guest RAM, not modeled here. The job is one declared 100000-tick completion per start with status +0x064 bit 0 on IRQ 143; the real latency is not measured.",
-            "order": 1001
+            "model": "xpp_image_converter",
+            "samples_per_tick": 16,
+            "basis": "Image converter of X-T2 4.41 at 0xfffd5000, which also prepares the RAW CONVERSION preview. 0xc5db3c sets it up and registers handler 0xc5da80 for source 0x43 with data 0x10cb1a0; the source row 0xefd884 gives GIC line 0x8f = 143. The set up routine, the handler and the queue routines 0xc5df6c/0xc5dfe8 are the X-T20 2.11 driver (0xc542d8, 0xc5421c, 0xc54708, 0xc54784) instruction for instruction once code and RAM addresses are masked, and every 0xfffd5xxx register they touch is the same, so the register law is the X-T20's. The 3-slot queue at 0x10cb1a0 is guest RAM. The speed is declared, not measured: one 1920x1088 picture takes 2.7 ms."
+          }
+        },
+        {
+          "block_id": "movie-codec",
+          "device": {
+            "model": "xpp_movie_codec",
+            "samples_per_tick": 8,
+            "basis": "Movie codec of X-T2 4.41 at 0xfffcc000, with the X-T20's register law. The stock firmware gives it the X-T20 commands and stream windows, and with this model it plays a 1920x1080 X-T20 movie in the emulator, so the picture events arrive on GIC line 137 as well. The speed is the X-T20's: declared, not measured."
           }
         }
       ],
