@@ -104,7 +104,7 @@
     "words": [
       {
         "offset": 0,
-        "value": 26627
+        "value": 24579
       },
       {
         "offset": 32,
@@ -115,8 +115,12 @@
         "value": 4
       },
       {
+        "offset": 44,
+        "value": 5
+      },
+      {
         "offset": 60,
-        "value": 4
+        "value": 7
       },
       {
         "offset": 64,
@@ -215,7 +219,7 @@
         "value": 32
       }
     ],
-    "sha256": "4abacda049d3c5390e2116c39aadead33f2aa1aadf815eddb07752ddcb2bf2f7"
+    "sha256": "4f1cf749c33435316f480720f8f3c1f6ee9fa0ba6e8d11515dce1d765cce77fb"
   },
   "flash": {
     "dat_offset": 628,

@@ -143,7 +143,7 @@
         "step_ticks": 1440000
       },
       "gpio_interrupts": {
-        "basis": "Shutter button. Rows 4 (S1) and 5 (S2) of the 2.04 scan table name pads 0.0 and 0.1 and entries 1 and 2 of the interrupt table 0x156f878, which are GIC lines 167 and 168. 0x1218f50 arms them while the pads read released, the handler 0x1217ea4 marks a press, and the periodic scan 0x1218390 skips a released row of this kind, so a press needs the interrupt. Active low as in the scan table. The X-S10 3.11 and X-T3 5.11 records declare the same two routes. Read from the firmware, not measured on a camera.",
+        "basis": "Shutter button. Rows 4 (S1) and 5 (S2) of the 2.04 scan table name pads 0.0 and 0.1 and entries 1 and 2 of the interrupt table 0x156f878, which are GIC lines 167 and 168. 0x1218f50 arms them while the pads read released, the handler 0x1217ea4 marks a press, and the periodic scan 0x1218390 skips a released row of this kind, so a press needs the interrupt. Active low as in the scan table. The X-S10 3.11 and X-T3 5.11 records declare the same two routes. Lens ready pad 15.1: 0x1203a10 waits for the pad high on rows 0x6f and 0x70 of the same table, line 166 (handler 0x1203e04), and for the pad low on row 0x71, line 182 (handler 0x1203e38). The lens mount declares line 182 and this route line 166. Read from the firmware, not measured on a camera.",
         "routes": [
           {
             "port": 0,
@@ -156,6 +156,12 @@
             "pin": 1,
             "line": 168,
             "active_high": false
+          },
+          {
+            "port": 15,
+            "pin": 1,
+            "line": 166,
+            "active_high": true
           }
         ]
       },
@@ -250,6 +256,25 @@
         "basis": "Declared room temperature, not measured on an X-T30 II.",
         "millicelsius": 25000
       }
+    },
+    "xp4_lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "xt30ii-lens-detect",
+      "sense_connection_ids": [
+        "xt30ii-lens-sense-0",
+        "xt30ii-lens-sense-1",
+        "xt30ii-lens-sense-2",
+        "xt30ii-lens-sense-3"
+      ],
+      "supply_connection_ids": [
+        "xt30ii-lens-supply-0",
+        "xt30ii-lens-supply-1"
+      ],
+      "ready_connection_id": "xt30ii-lens-ready",
+      "lens_part_id": "xf16-80-lens",
+      "mounted": true,
+      "miso_high": true,
+      "supply_data_only": true
     },
     "card_slots": [
       {
@@ -708,9 +733,220 @@
           }
         ]
       }
+    },
+    {
+      "id": "xt30ii-lens-detect",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18945656,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-supply-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 12,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18945536,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-supply-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 13,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18946000,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-sense-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 0,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18945748,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-sense-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18945768,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-sense-2",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 2,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18945952,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-sense-3",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 0,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18945928,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-ready",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 1,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 182
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18945676,
+            "space": "code"
+          },
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18889548,
+            "space": "code"
+          }
+        ]
+      }
     }
   ],
   "parts": [
-    "xt3-image-sensor"
+    "xt3-image-sensor",
+    "xf16-80-lens"
   ]
 }
