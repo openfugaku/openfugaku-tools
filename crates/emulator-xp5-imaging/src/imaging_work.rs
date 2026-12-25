@@ -93,7 +93,10 @@
 //! and raises INTID 169 while +0x68 enables it. It writes no pixels: the RAW destination is not
 //! read by anything the emulator models yet.
 use fujimod_emulator_devices::{Cx, Device};
-use fujimod_emulator_devices::{bus::FastReadWord, checkpoint::Checkpoint};
+use fujimod_emulator_devices::{
+    bus::{FastReadWord, ReadValidity},
+    checkpoint::Checkpoint,
+};
 use fujimod_emulator_imaging::frame::{self, YuvLayout};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -763,6 +766,23 @@ impl Device for Work {
         // A reset in progress can change the ready word between accesses.
         size == 4 && address == self.base && self.ready()
     }
+    /// The ready word. It changes at a guest write and when a reset ends,
+    /// which is no device deadline: `projected_value_until` names that tick.
+    fn read_without_advance(&self, address: u64, size: u8, now: u64) -> Option<u64> {
+        let before = self.projected_value_until(address, size)?.before;
+        (now < before).then_some(u64::from(self.ready()))
+    }
+    fn projected_value_until(&self, address: u64, size: u8) -> Option<ReadValidity> {
+        // A read settles a reset that has ended and a frame that is due.
+        (size == 4 && address == self.base).then(|| ReadValidity {
+            before: [self.state.reset_deadline, self.state.frame_deadline]
+                .into_iter()
+                .flatten()
+                .min()
+                .unwrap_or(u64::MAX),
+            countdown_expiry: None,
+        })
+    }
     fn fast_reads(&self, window_base: u64, window_size: u64) -> Vec<FastReadWord> {
         if self.base < window_base || self.base + 4 > window_base.saturating_add(window_size) {
             return Vec::new();
@@ -1123,6 +1143,12 @@ mod reset_tests {
         assert_eq!(work.read(&mut cx, BASE, 4), 0);
         assert_eq!(work.next_deadline(0), None);
         assert!(!work.poll_stable(BASE, 4));
+        // The busy word holds until the tick at which the reset ends.
+        let before = |work: &Work| work.projected_value_until(BASE, 4).unwrap().before;
+        assert_eq!(before(&work), 100_000);
+        assert_eq!(work.read_without_advance(BASE, 4, 99_999), Some(0));
+        assert_eq!(work.read_without_advance(BASE, 4, 100_000), None);
+        assert!(work.projected_value_until(BASE + 4, 4).is_none());
         assert!(cx.refusal().is_none());
 
         let mut saved = work.save();
@@ -1135,6 +1161,8 @@ mod reset_tests {
         let mut cx = Cx::new(&mut host, 0, 0, 0);
         assert_eq!(work.read(&mut cx, BASE, 4), 1);
         assert!(work.poll_stable(BASE, 4));
+        assert_eq!(before(&work), u64::MAX);
+        assert_eq!(work.read_without_advance(BASE, 4, 100_000), Some(1));
         // Read-modify-write of +4 bit 0 in both directions.
         let word = work.read(&mut cx, BASE + 4, 4);
         work.write(&mut cx, BASE + 4, 4, word | 1);

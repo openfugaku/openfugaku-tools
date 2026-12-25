@@ -20,7 +20,8 @@ architectural traps. It may also fast-forward a loop exactly:
   stores and no side-effecting accesses, and that each iteration's effect
   follows only from the registers, flags and inputs it reads. The inputs are
   RAM and device registers whose device declares the value stable until its
-  next deadline.
+  next deadline, or until an earlier tick that the device model names for
+  that register.
 - It then advances directly to the first point where the loop exits or an
   input can change: an interrupt, a device deadline, or a DMA or peer write
   into the loop's read set.

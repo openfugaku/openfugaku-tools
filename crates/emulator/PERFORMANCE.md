@@ -82,6 +82,10 @@ out or a pause arrives, and exact accounting keeps its ring write there.
 The board caches device deadlines when the model declares them stable. A
 change to the device or a declared input invalidates the cached deadline.
 Models can expose stable status reads for instruction-proven polling loops.
+Exact runs leave out whole rounds of such a loop up to the next device
+deadline, or up to the tick at which the model says the value may change. An
+AArch64 processor whose slice ends in such a loop stays held there while its
+peers run.
 Interactive Unicorn runs test exits at block entry with QEMU's inline test
 and no check after guest loads and stores. Supported exclusive instructions
 execute without leaving translated code (see Walkthroughs). The Method 4

@@ -2,6 +2,9 @@
 use super::*;
 use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 use fujimod_emulator_cpu::Model;
+use fujimod_emulator_devices::{Cx, Device, bus::ReadValidity, checkpoint::Checkpoint};
+use serde_json::json;
+use std::sync::{Arc, Mutex};
 
 const CODE: u64 = 0x14000;
 const FLAGS: u64 = 0x11000;
@@ -25,6 +28,18 @@ fn board_with(
     companion: RunCpuBackend,
     entries: &[u64],
     registers: impl Fn(usize) -> Vec<(Register, u64)>,
+) -> Board {
+    let bus = Bus::new(bus::Mode::Strict);
+    board_on(options, companion, entries, registers, vec![], bus)
+}
+
+fn board_on(
+    options: factory::Options,
+    companion: RunCpuBackend,
+    entries: &[u64],
+    registers: impl Fn(usize) -> Vec<(Register, u64)>,
+    peripherals: Vec<factory::Peripheral>,
+    bus: Bus,
 ) -> Board {
     use factory::*;
     let mut processors: Vec<_> = entries
@@ -74,12 +89,10 @@ fn board_with(
             base: 0x10000,
             size: 0x8000,
         }],
-        peripherals: vec![],
+        peripherals,
         instructions_per_tick: Ratio::new(1, 1).unwrap(),
     };
-    graph
-        .build(options, Bus::new(bus::Mode::Strict), None)
-        .unwrap()
+    graph.build(options, bus, None).unwrap()
 }
 
 fn words(words: &[u32]) -> Vec<u8> {
@@ -342,4 +355,287 @@ fn a_keyframe_with_the_wrong_number_of_spin_debts_is_refused_before_anything_cha
         board.state.borrow().execution_policy,
         ExecutionPolicy::Interactive
     );
+}
+
+/// A block whose reset ends some ticks after the write that starts it. The
+/// end is no deadline: the next access after it settles it, and the status
+/// register then reads one more.
+struct Reset {
+    ends: Option<u64>,
+    status: u64,
+    length: u64,
+    reads: Arc<Mutex<Vec<u64>>>,
+}
+impl Device for Reset {
+    fn name(&self) -> &'static str {
+        "test-reset"
+    }
+    fn read(&mut self, cx: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+        self.advance(cx);
+        self.reads.lock().unwrap().push(cx.now());
+        self.status
+    }
+    fn write(&mut self, cx: &mut Cx<'_>, _: u64, _: u8, _: u64) {
+        // The end falls on every phase of the poll loop.
+        self.ends = Some(cx.now() + self.length + self.status % 7);
+    }
+    fn advance(&mut self, cx: &mut Cx<'_>) {
+        if self.ends.is_some_and(|at| at <= cx.now()) {
+            self.ends = None;
+            self.status += 1;
+        }
+    }
+    fn read_without_advance(&self, _: u64, _: u8, now: u64) -> Option<u64> {
+        self.ends.is_none_or(|at| now < at).then_some(self.status)
+    }
+    fn projected_value_until(&self, _: u64, _: u8) -> Option<ReadValidity> {
+        Some(ReadValidity {
+            before: self.ends.unwrap_or(u64::MAX),
+            countdown_expiry: None,
+        })
+    }
+    fn checkpoint(&self) -> Result<Checkpoint, String> {
+        Checkpoint::encode(self.name(), &(self.ends, self.status))
+    }
+    fn save(&self) -> Value {
+        json!({"ends": self.ends, "status": self.status})
+    }
+}
+
+/// A clock whose edges are deadlines; its register counts them.
+struct Edges(u64);
+impl Device for Edges {
+    fn name(&self) -> &'static str {
+        "test-edges"
+    }
+    fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+        self.0
+    }
+    fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {}
+    fn next_deadline(&self, _: u64) -> Option<u64> {
+        Some((self.0 + 1) * 97)
+    }
+    fn advance(&mut self, cx: &mut Cx<'_>) {
+        while (self.0 + 1) * 97 <= cx.now() {
+            self.0 += 1;
+        }
+    }
+    fn checkpoint(&self) -> Result<Checkpoint, String> {
+        Checkpoint::encode(self.name(), &self.0)
+    }
+    fn save(&self) -> Value {
+        json!(self.0)
+    }
+}
+
+const RESET: u64 = 0x800_0000;
+const EDGES: u64 = 0x800_1000;
+
+/// Processor 0 resets a block and polls its status through a read helper,
+/// over and over. Processor 1 computes and stores, processor 2 also reads the
+/// other device, whose accesses catch it up with the board's clock.
+fn reset_board(length: u64, writer: &[u32]) -> (Board, Arc<Mutex<Vec<u64>>>) {
+    let reads = Arc::new(Mutex::new(Vec::new()));
+    let mut bus = Bus::new(bus::Mode::Strict);
+    let device = Reset {
+        ends: None,
+        status: 0,
+        length,
+        reads: reads.clone(),
+    };
+    bus.register(0xff91_0000, 4, Box::new(device)).unwrap();
+    bus.register(0xff91_1000, 4, Box::new(Edges(0))).unwrap();
+    let peripherals = (0..3)
+        .map(|core| factory::Peripheral {
+            core,
+            address: RESET,
+            physical: 0xff91_0000,
+            size: 0x2000,
+        })
+        .collect();
+    let board = board_on(
+        factory::Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1024 * 1024),
+        RunCpuBackend::default(),
+        &[CODE, CODE + 0x100, CODE + 0x200],
+        |core| {
+            vec![
+                (Register::X(19), [RESET, FLAGS, EDGES][core]),
+                (Register::X(20), CODE),
+            ]
+        },
+        peripherals,
+        bus,
+    );
+    for (address, code) in [
+        (
+            CODE,
+            &[
+                0xb940_0274u32, // ldr w20, [x19]
+                0xb900_0261,    // start: str w1, [x19]
+                0xaa13_03e0,    // poll: mov x0, x19
+                0x9400_000d,    // bl read
+                0x6b14_001f,    // cmp w0, w20
+                0x54ff_ffa0,    // b.eq poll
+                0x2a00_03f4,    // mov w20, w0
+                0x9100_06b5,    // add x21, x21, #1
+                0x17ff_fff9,    // b start
+            ][..],
+        ),
+        (CODE + 0x40, &[0xb940_0000, 0xd65f_03c0]), // read: ldr w0, [x0]; ret
+        (CODE + 0x100, writer),
+        (
+            CODE + 0x200,
+            &[
+                0x9100_04a5, // add x5, x5, #1
+                0x9100_04a5, // add x5, x5, #1
+                0x9100_04a5, // add x5, x5, #1
+                0xb940_0266, // ldr w6, [x19]
+                0x17ff_fffc, // b . - 16
+            ],
+        ),
+    ] {
+        board.write_physical(address, &words(code)).unwrap();
+    }
+    (board, reads)
+}
+
+/// Where a run of `reset_board` ends.
+struct Outcome {
+    registers: Vec<u64>,
+    state: state::BoardState,
+    /// The ticks of the reads that settled a reset: the bus answers the
+    /// others without the model's `read`.
+    settled: Vec<u64>,
+    /// Device accesses of processor 0, with those left out while it was held.
+    accesses: u64,
+    /// Reads left out while processor 0 was held.
+    left_out: u64,
+}
+
+fn run_reset(length: u64, writer: &[u32], quantum: usize, ticks: &[u64], enabled: bool) -> Outcome {
+    let (mut board, reads) = reset_board(length, writer);
+    board.set_poll_loops(enabled);
+    for &tick in ticks {
+        board.run_until(tick, quantum).unwrap();
+    }
+    let registers = (0..3)
+        .flat_map(|core| {
+            let (state, _) = state_of(board.cpu(core).unwrap()).unwrap();
+            state.x.into_iter().chain([state.pc, state.nzcv.into()])
+        })
+        .collect();
+    let left_out = board.loop_statistics().unwrap()[0]["loop_spin_left_out_reads"]
+        .as_u64()
+        .unwrap_or(0);
+    let settled = reads.lock().unwrap().clone();
+    Outcome {
+        registers,
+        state: board.complete_state().unwrap(),
+        settled,
+        accesses: board.mmio_callback_counts.borrow()[0] + left_out,
+        left_out,
+    }
+}
+
+fn assert_same(held: &Outcome, plain: &Outcome, at: &str) {
+    assert_eq!(held.registers, plain.registers, "{at}: registers");
+    if let Some(message) = held.state.diff(&plain.state) {
+        panic!("{at}: {message}");
+    }
+    assert_eq!(held.settled, plain.settled, "{at}: settled resets");
+    assert_eq!(held.accesses, plain.accesses, "{at}: accesses");
+}
+
+/// Holding a processor that polls a device register while its peers run
+/// leaves out reads and nothing else: every processor, device, deadline and
+/// clock position is where running the loop puts it.
+#[test]
+fn a_poll_held_beside_running_peers_changes_nothing_but_the_reads_made() {
+    let stores = [
+        0x9100_04a5, // add x5, x5, #1
+        0xb900_0265, // str w5, [x19]
+        0x17ff_fffe, // b . - 8
+    ];
+    for quantum in [1, 3, 5, 7, 20, 100, 1000] {
+        for ticks in [&[20_000][..], &[1, 2, 333, 2111, 2112, 11_001, 20_000][..]] {
+            let at = format!("quantum {quantum}, ticks {ticks:?}");
+            let plain = run_reset(1500, &stores, quantum, ticks, false);
+            let held = run_reset(1500, &stores, quantum, ticks, true);
+            assert_same(&held, &plain, &at);
+            assert_eq!(plain.left_out, 0, "{at}");
+            assert!(plain.settled.len() >= 9, "{at}: {:?}", plain.settled);
+            assert!(
+                held.left_out > plain.accesses / 5,
+                "{at}: left out {} of {}",
+                held.left_out,
+                plain.accesses
+            );
+        }
+    }
+}
+
+/// A peer rewrites the loop's branch while the processor is held in it. The
+/// processor leaves the loop at the entry where running it would.
+#[test]
+fn a_store_into_the_code_of_a_held_poll_ends_it() {
+    let patch = [
+        0xd280_7d00, // mov x0, #1000
+        0xf100_0400, // subs x0, x0, #1
+        0x54ff_ffe1, // b.ne . - 4
+        0x5284_03e1, // mov w1, #0x201f
+        0x72ba_a061, // movk w1, #0xd503, lsl #16: nop
+        0xb900_1681, // str w1, [x20, #0x14]
+        0x1400_0000, // b .
+    ];
+    for quantum in [7, 20, 100] {
+        let plain = run_reset(1 << 40, &patch, quantum, &[20_000], false);
+        let held = run_reset(1 << 40, &patch, quantum, &[20_000], true);
+        assert!(plain.registers[21] > 100, "processor 0 left the loop");
+        assert_same(&held, &plain, &format!("quantum {quantum}"));
+        assert!(held.left_out > 100, "left out {}", held.left_out);
+    }
+}
+
+/// The reads a turn leaves out are counted from the walk's trace, wherever
+/// the turn begins and ends and however many reads a round makes.
+#[test]
+fn the_reads_of_a_held_spin_are_those_its_entries_make() {
+    let code = [
+        0xb940_0260u32, // ldr w0, [x19]
+        0xd503_201f,    // nop
+        0xb940_0261,    // ldr w1, [x19]
+        0x34ff_ffa0,    // cbz w0, . - 12
+    ];
+    for first in 0..code.len() as u64 {
+        let start = a64_spin::State {
+            pc: 4 * first,
+            ..Default::default()
+        };
+        let entry = Cell::new(0);
+        let reads = RefCell::new(Vec::new());
+        let mut fetch = |pc: u64| {
+            entry.set(entry.get() + 1);
+            code.get((pc / 4) as usize).copied()
+        };
+        let mut load = |_, _| {
+            reads.borrow_mut().push(entry.get() - 1);
+            Some(0)
+        };
+        let Walk::Spin(spin) = a64_spin::walk(start, &mut fetch, &mut load, WALK) else {
+            panic!("the loop spins from entry {first}");
+        };
+        let held = HeldRegister {
+            address: 0,
+            size: 4,
+            value: 0,
+            reads: reads.into_inner(),
+        };
+        let is_read = |entries: u64| matches!(spin.state_after(entries).pc, 0 | 8);
+        for entries in 0..40 {
+            let made = (0..entries).filter(|&entry| is_read(entry)).count() as u64;
+            assert_eq!(held.reads_before(&spin, entries), made, "{first} {entries}");
+            let next = (entries..).find(|&entry| is_read(entry)).unwrap();
+            assert_eq!(held.next_read(&spin, entries), next - entries + 1);
+        }
+    }
 }

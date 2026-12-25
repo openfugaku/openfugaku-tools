@@ -70,6 +70,15 @@ impl Board {
         core: usize,
         limit: u64,
     ) -> Result<Exit, ExecutionError> {
+        let skips = self.may_skip_polls(core);
+        self.state.borrow_mut().polls.active[core] = skips;
+        let result = self.run_admitted_batches(core, limit);
+        let mut s = self.state.borrow_mut();
+        s.polls.active[core] = false;
+        s.polls.thumb[core] = None;
+        result
+    }
+    fn run_admitted_batches(&self, core: usize, limit: u64) -> Result<Exit, ExecutionError> {
         let cpu = &*self.cpus[core];
         let start = {
             let mut s = self.state.borrow_mut();
@@ -85,6 +94,7 @@ impl Board {
                 match admit(self, &mut s, cpu, core, pc, remaining)? {
                     Admission::Run(budget) => {
                         s.accounted[core] = 0;
+                        s.polls.run_end[core] = s.instructions[core] + budget;
                         budget
                     }
                     Admission::Redirect => {
@@ -107,6 +117,7 @@ impl Board {
                 let remaining = limit.saturating_sub(s.instructions[core] - start + redirects);
                 match admit(self, &mut s, cpu, core, pc, remaining)? {
                     Admission::Run(budget) => {
+                        s.polls.run_end[core] = s.instructions[core] + budget;
                         let entered = cpu.instruction_progress().unwrap();
                         cpu.tighten_instruction_limit(entered.saturating_add(budget))?;
                     }

@@ -105,6 +105,9 @@ fn observes_every_instruction(cpu: &dyn Cpu) -> bool {
         && features.instruction_progress
         && features.tighten_instruction_limit)
 }
+/// One ordered slice in this many has its host time measured. It is a prime,
+/// so slices that come in a fixed rotation are all measured in turn.
+const TIMED_SLICES: u64 = 61;
 fn mprofile_batches(cpu: &dyn Cpu) -> bool {
     cpu.model() == Model::CortexM4 && !observes_every_instruction(cpu)
 }
@@ -671,7 +674,8 @@ pub struct Board {
     interactive_windows: Cell<u64>,
     interactive_host_duration_ns: Cell<u128>,
     /// Per processor: ordered slices outside interactive windows and the
-    /// host time from preparing each to its end.
+    /// host time from preparing each to its end, estimated from one slice in
+    /// `TIMED_SLICES`: a slice can be shorter than reading the host clock.
     ordered_slices: RefCell<Vec<(u64, u128)>>,
     next_core: Cell<usize>,
     slice_left: Cell<usize>,
@@ -2567,7 +2571,10 @@ impl Board {
                     continue;
                 }
             };
-            let slice_started = std::time::Instant::now();
+            let timed = self.ordered_slices.borrow()[core]
+                .0
+                .is_multiple_of(TIMED_SLICES);
+            let slice_started = timed.then(std::time::Instant::now);
             s.accounted[core] = 0;
             if self.cpus[core].model() == fujimod_emulator_cpu::Model::CortexM4
                 && s.mprofile[core].is_none()
@@ -2890,7 +2897,9 @@ impl Board {
                 .set(slice.room(s.instructions[core]) as usize);
             if let Some(row) = self.ordered_slices.borrow_mut().get_mut(core) {
                 row.0 += 1;
-                row.1 += slice_started.elapsed().as_nanos();
+                if let Some(started) = slice_started {
+                    row.1 += started.elapsed().as_nanos() * u128::from(TIMED_SLICES);
+                }
             }
             completed_slice = None;
             if self.slice_left.get() == 0 || s.waiting[core] || !s.released[core] {
@@ -3027,14 +3036,21 @@ impl Board {
     /// a callback and whose limit a callback can lower, and nothing else
     /// that observes the processor's instructions or stores.
     fn sync_poll_loops(&self, core: usize, entered: u64, budget: u64) {
-        let cpu = &self.cpus[core];
-        let features = cpu.features();
+        let active = matches!(
+            self.cpus[core].model(),
+            fujimod_emulator_cpu::Model::ArmV8A | fujimod_emulator_cpu::Model::CortexA7
+        ) && self.may_skip_polls(core);
         let mut s = self.state.borrow_mut();
-        let active = self.poll_loops.get()
-            && matches!(
-                cpu.model(),
-                fujimod_emulator_cpu::Model::ArmV8A | fujimod_emulator_cpu::Model::CortexA7
-            )
+        s.polls.active[core] = active;
+        s.polls.last[core] = None;
+        s.polls.run_end[core] = entered.saturating_add(budget);
+    }
+    /// Whether a run of this processor in an ordered slice may fast-forward
+    /// poll loops (`sync_poll_loops`).
+    fn may_skip_polls(&self, core: usize) -> bool {
+        let features = self.cpus[core].features();
+        let s = self.state.borrow();
+        self.poll_loops.get()
             && features.instruction_progress
             && features.tighten_instruction_limit
             && s.parallel.is_none()
@@ -3044,10 +3060,7 @@ impl Board {
             && self.discovery_stub_contexts.is_empty()
             && self.isolated_core.get().is_none()
             && self.read_set.try_borrow().is_ok_and(|r| r.is_none())
-            && !self.continuation.as_ref().is_some_and(|watch| watch.active);
-        s.polls.active[core] = active;
-        s.polls.last[core] = None;
-        s.polls.run_end[core] = entered.saturating_add(budget);
+            && !self.continuation.as_ref().is_some_and(|watch| watch.active)
     }
     /// Allow or forbid the fast-forward of poll loops (`mprofile_blocks::Poll`,
     /// `poll_loops`).
@@ -4819,7 +4832,8 @@ impl State {
         self.settle_block(core, None)?;
         let poll = self.blocks[core]
             .as_mut()
-            .and_then(|blocks| blocks.poll.take());
+            .and_then(|blocks| blocks.poll.take())
+            .or(self.polls.thumb[core].take());
         let poll64 = self.polls.last[core].take();
         self.sync(&*cpus[core], core)?;
         self.timeline.synchronize(core)?;
@@ -4972,6 +4986,28 @@ impl State {
             _ => self.bus.poll_stable(address, size),
         }
     }
+    /// The value a read of this register returns now and the first tick at
+    /// which it may differ (`Bus::settled_read`), for a device on the board's
+    /// own bus.
+    fn settled_read(&self, address: u64, size: u8) -> Option<(u64, u64)> {
+        if self
+            .domain
+            .as_ref()
+            .is_some_and(|domain| domain.owns(address, size))
+        {
+            return None;
+        }
+        self.bus.settled_read(address, size, self.timeline.now())
+    }
+    /// The tick before which reads that repeat `value` may be left out, or
+    /// None when they may not be.
+    fn poll_until(&self, address: u64, size: u8, value: u64) -> Option<u64> {
+        if self.poll_stable(address, size) {
+            return Some(u64::MAX);
+        }
+        self.settled_read(address, size)
+            .and_then(|(now, before)| (now == value).then_some(before))
+    }
     /// Account reads a poll-loop fast-forward left out on the owning bus.
     fn left_out_reads(&mut self, address: u64, size: u8, count: u64) {
         let in_domain = self
@@ -5018,7 +5054,8 @@ impl State {
         // read coming round again (`poll_round`).
         let poll = self.blocks[core]
             .as_mut()
-            .and_then(|blocks| blocks.poll.take());
+            .and_then(|blocks| blocks.poll.take())
+            .or(self.polls.thumb[core].take());
         let poll64 = self.polls.last[core].take();
         self.sync(&*cpus[core], core)?;
         self.sync_threaded_domain(cpus, core)?;
@@ -5147,7 +5184,7 @@ impl State {
         value: u64,
         last: Option<poll_loops::Poll>,
     ) -> Result<(), String> {
-        if !self.polls.active[core] || self.error.is_some() {
+        if !self.polls.active[core] || self.mprofile[core].is_some() || self.error.is_some() {
             return Ok(());
         }
         let instructions = self.instructions[core];
@@ -5158,7 +5195,7 @@ impl State {
             size,
             stable: match last {
                 Some(last) => last.stable,
-                None => self.poll_stable(address, size),
+                None => self.poll_until(address, size, value).is_some(),
             },
             value,
             instructions,
@@ -5241,9 +5278,13 @@ impl State {
                 };
                 // One entry less than the run may still begin: a read left
                 // out must end before the next deadline (see `poll_round`).
-                let rounds = if pure {
+                let until = pure
+                    .then(|| self.poll_until(address, size, value))
+                    .flatten();
+                let rounds = if let Some(until) = until {
+                    let until = until.min(self.clock_limit.unwrap_or(u64::MAX));
                     self.timeline
-                        .processor_budget(core, self.scheduler_room(core), self.clock_limit)?
+                        .processor_budget(core, self.scheduler_room(core), Some(until))?
                         .min(self.polls.run_end[core].saturating_sub(instructions))
                         .saturating_sub(1)
                         / steps
@@ -5267,9 +5308,9 @@ impl State {
         self.polls.last[core] = Some(poll);
         Ok(())
     }
-    /// After a device read of an M-profile processor in block execution:
-    /// recognise a poll loop that came round unchanged and account the rounds
-    /// that must follow, up to the next device event, the peer's turn or the
+    /// After a device read of an M-profile processor in block execution or a
+    /// native batch (`polls.active`): recognise a poll loop that came round
+    /// unchanged and account the rounds that must follow, up to the next device event, the peer's turn or the
     /// end of the run (`mprofile_blocks::Poll`). Their reads are left out;
     /// the processor then executes the rest of the last round itself.
     #[allow(clippy::too_many_arguments)]
@@ -5283,11 +5324,11 @@ impl State {
         value: u64,
         last: Option<mprofile_blocks::Poll>,
     ) -> Result<(), String> {
-        if !self.blocks[core]
+        let batch = self.polls.active[core] && self.mprofile[core].is_some();
+        let blocks = self.blocks[core]
             .as_ref()
-            .is_some_and(|blocks| blocks.active && blocks.poll_enabled)
-            || self.error.is_some()
-        {
+            .is_some_and(|blocks| blocks.active && blocks.poll_enabled);
+        if !(batch || blocks) || self.error.is_some() {
             return Ok(());
         }
         let instructions = self.instructions[core];
@@ -5317,11 +5358,18 @@ impl State {
             (Some(last), Some(period))
                 if last.value == value
                     && last.instructions.checked_add(period) == Some(instructions)
-                    && self.settled.armed
-                    && self.settled.idle == Some(core) =>
+                    && if batch {
+                        !self.mprofile[core]
+                            .as_ref()
+                            .is_some_and(|p| p.lock().pending())
+                    } else {
+                        self.settled.armed && self.settled.idle == Some(core)
+                    } =>
             {
                 Some((last.registers, period))
             }
+            // A batch compares from the first read on: its polls are short.
+            (None, Some(period)) if batch => Some((None, period)),
             _ => None,
         };
         if let Some((before, period)) = round {
@@ -5343,8 +5391,16 @@ impl State {
                 // its entry is accounted, so a read left out must also end
                 // before that deadline: at the deadline itself the device
                 // event comes first and the read could return a new value.
-                let until = self.clock_limit.unwrap_or(u64::MAX).min(self.settled.until);
-                let room = self.blocks[core].as_ref().map_or(0, |blocks| blocks.room);
+                // A batch's budget is bounded that way when it is admitted;
+                // `run_end` is where it ends.
+                let (until, room) = if batch {
+                    let end = self.polls.run_end[core];
+                    (u64::MAX, end.saturating_sub(instructions))
+                } else {
+                    let room = self.blocks[core].as_ref().map_or(0, |blocks| blocks.room);
+                    (self.settled.until, room)
+                };
+                let until = self.clock_limit.unwrap_or(u64::MAX).min(until);
                 let rounds = room
                     .min(
                         self.timeline
@@ -5361,16 +5417,26 @@ impl State {
                         .ok_or("instruction counter overflow")?;
                     poll.instructions = self.instructions[core];
                     self.left_out_reads(address, size, rounds);
-                    let blocks = self.blocks[core].as_mut().unwrap();
-                    blocks.room -= entries;
-                    blocks.admitted += entries;
-                    blocks.skipped_reads += rounds;
-                    blocks.poll_skips += 1;
-                    blocks.poll_reads += rounds;
+                    if batch {
+                        self.polls.skipped_reads += rounds;
+                        self.polls.skips[core] += 1;
+                        self.polls.reads[core] += rounds;
+                    } else {
+                        let blocks = self.blocks[core].as_mut().unwrap();
+                        blocks.room -= entries;
+                        blocks.admitted += entries;
+                        blocks.skipped_reads += rounds;
+                        blocks.poll_skips += 1;
+                        blocks.poll_reads += rounds;
+                    }
                 }
             }
         }
-        self.blocks[core].as_mut().unwrap().poll = Some(poll);
+        if batch {
+            self.polls.thumb[core] = Some(poll);
+        } else {
+            self.blocks[core].as_mut().unwrap().poll = Some(poll);
+        }
         Ok(())
     }
     /// Called after processor deadlines have been refreshed and pins pushed.

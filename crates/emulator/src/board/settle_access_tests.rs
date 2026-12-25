@@ -9,7 +9,7 @@
 //! execution fast-forwards the poll loop. The processor then reaches every
 //! instant, register value and access count it reaches without that.
 use super::*;
-use fujimod_catalog_configuration::RunEngine;
+use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 use fujimod_emulator_cpu::Model;
 use fujimod_emulator_devices::{Cx, Device};
 use serde_json::json;
@@ -118,6 +118,7 @@ const PROGRAM: [u16; 12] = [
 
 struct Outcome {
     state: Value,
+    complete: state::BoardState,
     registers: Vec<u64>,
     /// Observer entries that skipped, and that ran, the bookkeeping.
     skips: u64,
@@ -178,12 +179,33 @@ fn run_with_diagnostic(
     publish: bool,
     access_histogram: bool,
 ) -> Outcome {
+    let board = move |backend, probe| m4_board(backend, probe, stable, &PROGRAM);
+    run_m4(
+        &board,
+        Default::default(),
+        quantum,
+        blocks,
+        windows,
+        fast_forward,
+        policy,
+        publish,
+        access_histogram,
+    )
+}
+
+/// A Cortex-M4 that runs `program` beside the transfer block, with a handler
+/// for its SysTick exception that counts in R7.
+fn m4_board(
+    backend: RunCpuBackend,
+    probe: Arc<Mutex<Probe>>,
+    stable: bool,
+    program: &[u16],
+) -> Board {
     use factory::*;
-    let arm32 = |r| Register::Arm32(fujimod_emulator_cpu::arm::Register::R(r));
     let graph = Graph {
         decoders: vec![],
         processors: vec![Processor {
-            cpu_backend: Default::default(),
+            cpu_backend: backend,
             model: Model::CortexM4,
             registers: vec![],
             released: true,
@@ -215,20 +237,57 @@ fn run_with_diagnostic(
         }],
         instructions_per_tick: Ratio::new(1, 1).unwrap(),
     };
-    let probe = Arc::new(Mutex::new(Probe {
-        publish,
-        ..Probe::default()
-    }));
     let mut bus = Bus::new(bus::Mode::Strict);
-    bus.register(0xff910000, 4, Box::new(Transfer(probe.clone(), stable)))
+    bus.register(0xff910000, 4, Box::new(Transfer(probe, stable)))
         .unwrap();
-    let mut board = graph
+    let board = graph
         .build(
             Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1024 * 1024),
             bus,
             None,
         )
         .unwrap();
+    let words = |words: &[u32]| {
+        words
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect::<Vec<_>>()
+    };
+    let halves = |halves: &[u16]| {
+        halves
+            .iter()
+            .flat_map(|h| h.to_le_bytes())
+            .collect::<Vec<_>>()
+    };
+    let mut vectors = [0; 16];
+    (vectors[0], vectors[1], vectors[15]) = (0x17000, 0x10101, 0x10201);
+    board.write_physical(0x10000, &words(&vectors)).unwrap();
+    board.write_physical(0x10100, &halves(program)).unwrap();
+    // adds r7,#1; bx lr
+    board
+        .write_physical(0x10200, &halves(&[0x3701, 0x4770]))
+        .unwrap();
+    board
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_m4(
+    board: &dyn Fn(RunCpuBackend, Arc<Mutex<Probe>>) -> Board,
+    backend: RunCpuBackend,
+    quantum: usize,
+    blocks: bool,
+    windows: &[u64],
+    fast_forward: bool,
+    policy: ExecutionPolicy,
+    publish: bool,
+    access_histogram: bool,
+) -> Outcome {
+    let arm32 = |r| Register::Arm32(fujimod_emulator_cpu::arm::Register::R(r));
+    let probe = Arc::new(Mutex::new(Probe {
+        publish,
+        ..Probe::default()
+    }));
+    let mut board = board(backend, probe.clone());
     if access_histogram {
         let statistics = super::access_histogram::new_for_test();
         board.access_histogram = Some(statistics.clone());
@@ -237,30 +296,13 @@ fn run_with_diagnostic(
     board.set_execution_policy(policy).unwrap();
     board.set_block_execution(blocks);
     board.set_poll_loops(fast_forward);
-    let words = |words: &[u32]| {
-        words
-            .iter()
-            .flat_map(|w| w.to_le_bytes())
-            .collect::<Vec<_>>()
-    };
-    board
-        .write_physical(0x10000, &words(&[0x17000, 0x10101]))
-        .unwrap();
-    board
-        .write_physical(
-            0x10100,
-            &PROGRAM
-                .iter()
-                .flat_map(|w| w.to_le_bytes())
-                .collect::<Vec<_>>(),
-        )
-        .unwrap();
     for &window in windows {
         board.run_until(window, quantum).unwrap();
     }
     let m4 = board.cpu(0).unwrap();
     let mut registers: Vec<u64> = (0..5).map(|r| scalar(m4, arm32(r)).unwrap()).collect();
     registers.push(scalar(m4, Register::Pc).unwrap());
+    registers.push(scalar(m4, arm32(7)).unwrap());
     let checkpoint = board
         .checkpoint(None)
         .unwrap()
@@ -280,18 +322,20 @@ fn run_with_diagnostic(
                 .fold(0u64, |total, &hits| total.saturating_add(hits));
             (calls, published)
         });
+    let complete = board.complete_state().unwrap();
     let s = board.state.borrow();
     let state = board.state();
     let probe = probe.lock().unwrap();
     Outcome {
         state,
+        complete,
         registers,
         skips: s.settled.skips,
         full: s.settled.full,
         accesses: board.mmio_callback_counts.borrow()[0],
         served: probe.count,
         read_ticks: probe.read_ticks.clone(),
-        left_out: s.blocks[0].as_ref().map_or(0, |blocks| blocks.poll_reads),
+        left_out: s.blocks[0].as_ref().map_or(0, |blocks| blocks.poll_reads) + s.polls.reads[0],
         checkpoint,
         register_access_calls,
         published_fast_read_hits,
@@ -389,6 +433,70 @@ fn a_poll_loop_on_a_stable_register_is_fast_forwarded_with_the_same_result() {
                         "quantum {quantum}: checkpoint differs"
                     );
                 }
+            }
+        }
+    }
+}
+
+/// The same in native batches, also with a SysTick exception every 97 ticks,
+/// at every phase of the loop.
+#[cfg(all(
+    feature = "dynarmic",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+#[test]
+fn a_poll_loop_in_native_batches_is_fast_forwarded_with_the_same_result() {
+    // movw/movt r5,#0xe000e010; movs r6,#96; str r6,[r5,#4]; movs r6,#7;
+    // str r6,[r5]
+    let mut ticking = vec![
+        0xf24e, 0x0510, 0xf2ce, 0x0500, 0x2660, 0x606e, 0x2607, 0x602e,
+    ];
+    ticking.extend(PROGRAM);
+    for (program, exceptions) in [(&PROGRAM[..], 0..=0), (&ticking[..], 40..=52)] {
+        let board = |backend, probe| m4_board(backend, probe, true, program);
+        let run = |backend, quantum, windows: &[u64], fast_forward| {
+            let policy = ExecutionPolicy::Exact;
+            run_m4(
+                &board,
+                backend,
+                quantum,
+                false,
+                windows,
+                fast_forward,
+                policy,
+                false,
+                false,
+            )
+        };
+        for quantum in [1, 7, 100] {
+            let single = run(RunCpuBackend::Unicorn, quantum, &[5000], false);
+            assert!(
+                exceptions.contains(&single.registers[6]),
+                "{:?}",
+                single.registers
+            );
+            for windows in [
+                &[5000][..],
+                &[333, 334, 2111, 5000][..],
+                &[1, 2, 3, 4, 5, 6, 7, 5000][..],
+            ] {
+                let every = run(RunCpuBackend::Dynarmic, quantum, windows, false);
+                let got = run(RunCpuBackend::Dynarmic, quantum, windows, true);
+                assert_eq!(every.registers, single.registers, "quantum {quantum}");
+                assert_eq!(got.registers, every.registers, "quantum {quantum}");
+                if let Some(message) = got.complete.diff(&every.complete) {
+                    panic!("quantum {quantum}: {message}");
+                }
+                assert_eq!((every.accesses, every.left_out), (single.accesses, 0));
+                assert_eq!(got.accesses, every.accesses, "quantum {quantum}");
+                assert_eq!(got.served + got.left_out, every.served);
+                assert!(
+                    got.left_out > 2 * got.served,
+                    "quantum {quantum}: served {}, left out {}",
+                    got.served,
+                    got.left_out
+                );
             }
         }
     }
@@ -649,11 +757,13 @@ fn run_a64(quantum: usize, windows: &[u64], stable: bool, fast_forward: bool) ->
         .unwrap()
         .to_bytes()
         .unwrap();
+    let complete = board.complete_state().unwrap();
     let s = board.state.borrow();
     let state = board.state();
     let probe = probe.lock().unwrap();
     Outcome {
         state,
+        complete,
         registers,
         skips: s.settled.skips,
         full: s.settled.full,

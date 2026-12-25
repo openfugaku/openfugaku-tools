@@ -18,6 +18,15 @@
 //!   next. It either leaves, and the entries of that walk are accounted at
 //!   its next turn, or it is held in its new spin.
 //!
+//! A spin that reads a device register instead of RAM is held as well, when it
+//! reads nothing else and the register's model names the tick until which the
+//! value holds (`State::settled_read`). This leaves out exactly the reads a
+//! run would make: each would return the same value and change nothing. The
+//! turns still place the reads, because a device access catches a processor
+//! up with the board's clock. The processor runs again from its exact state
+//! before a read that the tick or a device event precedes, and when its code
+//! is written.
+//!
 //! An interrupt pin and the end of every run resume a held processor at its
 //! exact state. No firmware address, function identity or software structure
 //! takes part.
@@ -46,6 +55,44 @@ pub(super) struct Held {
     reads: Vec<(u64, u64)>,
     /// PSTATE bits other than NZCV, which a spin does not change.
     pstate: u64,
+    /// The device register the spin reads instead of RAM.
+    register: Option<HeldRegister>,
+}
+
+/// A device register a held spin reads.
+#[derive(Clone)]
+struct HeldRegister {
+    /// Bus address and width.
+    address: u64,
+    size: u8,
+    value: u64,
+    /// The entries of the walk that read it, in order.
+    reads: Vec<u64>,
+}
+
+impl HeldRegister {
+    /// Reads among the first `entries` entries from the walk's first state.
+    fn reads_before(&self, spin: &Spin, entries: u64) -> u64 {
+        let among = |index: u64| self.reads.partition_point(|&read| read < index) as u64;
+        if entries <= spin.prefix() {
+            return among(entries);
+        }
+        let rounds = (entries - spin.prefix()) / spin.period();
+        let every = self.reads.len() as u64 - among(spin.prefix());
+        rounds * every + among(spin.index_after(entries))
+    }
+    /// Entries from entry `at` through the next read.
+    fn next_read(&self, spin: &Spin, at: u64) -> u64 {
+        let index = spin.index_after(at);
+        let end = spin.prefix() + spin.period();
+        match self.reads.iter().find(|&&read| read >= index) {
+            Some(&read) => read - index + 1,
+            None => {
+                let first = self.reads.iter().find(|&&read| read >= spin.prefix());
+                first.map_or(u64::MAX, |&read| end - index + read - spin.prefix() + 1)
+            }
+        }
+    }
 }
 
 /// State of held spins. Every run ends with no processor held, so only the
@@ -184,8 +231,14 @@ fn read_ram(
 
 /// Walk `cpu` from `start` against RAM, collecting the physical ranges of
 /// every instruction and datum it read: a write to either changes the spin.
-fn walk(cpu: &dyn Cpu, memory: &memory::Memory, start: a64_spin::State) -> (Walk, Vec<(u64, u64)>) {
+/// Returns also whether the walk ended at a load of something else.
+fn walk(
+    cpu: &dyn Cpu,
+    memory: &memory::Memory,
+    start: a64_spin::State,
+) -> (Walk, Vec<(u64, u64)>, bool) {
     use fujimod_emulator_cpu::Access;
+    let refused = Cell::new(false);
     let reads = RefCell::new(Vec::new());
     // A loop fetches the same few words every round.
     let mut words: Vec<(u64, u32)> = Vec::new();
@@ -198,17 +251,62 @@ fn walk(cpu: &dyn Cpu, memory: &memory::Memory, start: a64_spin::State) -> (Walk
         Some(word)
     };
     let mut load = |address: u64, bytes: u8| {
-        read_ram(
+        let value = read_ram(
             cpu,
             memory,
             &reads,
             address,
             Access::Read,
             usize::from(bytes),
-        )
+        );
+        refused.set(value.is_none());
+        value
     };
     let outcome = a64_spin::walk(start, &mut fetch, &mut load, WALK);
-    (outcome, reads.into_inner())
+    (outcome, reads.into_inner(), refused.get())
+}
+
+/// Walk `cpu` from `start` with a device register in the place of RAM: every
+/// datum it reads must come from that one register, whose bus address and
+/// settled value `register` returns for the processor's physical address.
+fn walk_register(
+    cpu: &dyn Cpu,
+    memory: &memory::Memory,
+    start: a64_spin::State,
+    register: impl Fn(u64, u8) -> Option<(u64, u64)>,
+) -> Option<(Spin, Vec<(u64, u64)>, HeldRegister)> {
+    use fujimod_emulator_cpu::Access;
+    let code = RefCell::new(Vec::new());
+    let entry = Cell::new(0);
+    let mut held: Option<HeldRegister> = None;
+    let mut fetch = |pc: u64| {
+        entry.set(entry.get() + 1);
+        read_ram(cpu, memory, &code, pc, Access::Fetch, 4).map(|word| word as u32)
+    };
+    let mut load = |address: u64, size: u8| {
+        let address = cpu.translate(address, Access::Read).ok()?;
+        let (address, value) = register(address, size)?;
+        let held = held.get_or_insert_with(|| HeldRegister {
+            address,
+            size,
+            value,
+            reads: Vec::new(),
+        });
+        if (held.address, held.size) != (address, size) {
+            return None;
+        }
+        held.reads.push(entry.get() - 1);
+        Some(value)
+    };
+    let Walk::Spin(spin) = a64_spin::walk(start, &mut fetch, &mut load, WALK) else {
+        return None;
+    };
+    let held = held?;
+    // A register read only on the way into the spin is no input of it.
+    held.reads
+        .last()
+        .is_some_and(|&read| read >= spin.prefix())
+        .then(|| (spin, code.into_inner(), held))
 }
 
 impl State {
@@ -256,21 +354,28 @@ impl State {
                 continue;
             };
             let cpu = &*cpus[core];
+            if held.register.is_some() {
+                // Its code was written: it runs on from where it is.
+                self.spins.held[core] = Some(held);
+                self.spin_resume(cpu, core)?;
+                continue;
+            }
             let entries = self.instructions[core]
                 .checked_sub(held.entered)
                 .ok_or("held processor entry count moved backward")?;
             let at = held.spin.state_after(entries);
             match walk(cpu, &self.memory, at) {
-                (Walk::Spin(spin), reads) => {
+                (Walk::Spin(spin), reads, _) => {
                     self.spins.held[core] = Some(Held {
                         spin,
                         entered: self.instructions[core],
                         reads,
                         pstate: held.pstate,
+                        register: None,
                     });
                     self.spins.count(core, "loop_spin_rewalks", 1);
                 }
-                (Walk::Leaves { state, entries }, _) => {
+                (Walk::Leaves { state, entries }, ..) => {
                     restore(cpu, &state, held.pstate)?;
                     self.spins.debt[core] += entries;
                     self.spins.count(core, "loop_spin_wakes", 1);
@@ -324,6 +429,11 @@ impl State {
                 // The processor takes an interrupt or keeps spinning masked;
                 // either way it runs.
                 self.spin_resume(&*cpus[core], core)?;
+            } else if self.spins.held[core]
+                .as_ref()
+                .is_some_and(|held| held.register.is_some())
+            {
+                return self.register_turn(&*cpus[core], core, budget);
             } else {
                 self.account(core, budget)?;
                 self.instructions[core] = self.instructions[core]
@@ -347,6 +457,84 @@ impl State {
         } else {
             Turn::Run(budget - pay)
         })
+    }
+    /// The turn of a processor held at a device register: account the entries
+    /// before the first read that needs the device, and run the rest.
+    fn register_turn(&mut self, cpu: &dyn Cpu, core: usize, budget: u64) -> Result<Turn, String> {
+        let held = self.spins.held[core].as_ref().ok_or("no held processor")?;
+        let register = held.register.as_ref().ok_or("no held register")?;
+        let at = self.instructions[core]
+            .checked_sub(held.entered)
+            .ok_or("held processor entry count moved backward")?;
+        let (address, size) = (register.address, register.size);
+        let next = register.next_read(&held.spin, at);
+        // A read must end before the tick at which the value may change and
+        // before the next event: at an event's own tick the event comes first.
+        let limit = self
+            .settled_read(address, size)
+            .filter(|&(value, _)| value == register.value)
+            .map(|(_, before)| {
+                let event = self.timeline.next_event().map_or(u64::MAX, |e| e.at);
+                before.min(event)
+            });
+        let Some(limit) = limit else {
+            self.spin_resume(cpu, core)?;
+            return Ok(Turn::Run(budget));
+        };
+        let mut left = budget;
+        if next <= budget && self.timeline.lags()[core] != 0 {
+            if next > self.held_room(core, limit)? {
+                self.spin_resume(cpu, core)?;
+                return Ok(Turn::Run(budget));
+            }
+            // The first read catches the processor up with the frontier, and
+            // what the turn may still run is counted from there (`tighten`).
+            self.account_held(core, next)?;
+            self.timeline.synchronize(core)?;
+            left = self
+                .timeline
+                .processor_budget(core, budget - next, self.clock_limit)?;
+        }
+        let held = self.spins.held[core].as_ref().ok_or("no held processor")?;
+        let register = held.register.as_ref().ok_or("no held register")?;
+        let from = self.instructions[core] - held.entered;
+        let room = self.held_room(core, limit)?;
+        let reads = |entries: u64| register.reads_before(&held.spin, from + entries);
+        let runs = room < left && reads(left) != reads(room);
+        let entries = if runs { room } else { left };
+        // With the one that caught the processor up, if there was one.
+        let count = reads(entries) - reads(0) + u64::from(from != at);
+        self.account_held(core, entries)?;
+        self.left_out_reads(address, size, count);
+        self.spins.count(core, "loop_spin_left_out_reads", count);
+        if runs {
+            self.spin_resume(cpu, core)?;
+            return Ok(Turn::Run(left - entries));
+        }
+        Ok(Turn::Done)
+    }
+    /// Entries of `core` that end while the frontier is before `limit`: none
+    /// once it got there, however far the processor lags, since a read
+    /// catches it up.
+    fn held_room(&self, core: usize, limit: u64) -> Result<u64, String> {
+        if limit <= self.timeline.now() {
+            return Ok(0);
+        }
+        Ok(self
+            .timeline
+            .ratio()
+            .budget(self.timeline.now(), self.timeline.phase(), limit)?
+            .saturating_sub(1)
+            .saturating_add(self.timeline.lags()[core]))
+    }
+    fn account_held(&mut self, core: usize, entries: u64) -> Result<(), String> {
+        self.account(core, entries)?;
+        self.instructions[core] = self.instructions[core]
+            .checked_add(entries)
+            .ok_or("instruction counter overflow")?;
+        self.spins
+            .count(core, "loop_spin_held_instructions", entries);
+        Ok(())
     }
     /// Resume every held processor and account what debt the frontier
     /// allows, so a run never ends with a processor held.
@@ -429,14 +617,33 @@ impl Board {
             return Ok(());
         }
         s.spins.count(core, "loop_spin_walks", 1);
-        let (Walk::Spin(spin), reads) = walk(cpu, &s.memory, start) else {
-            return Ok(());
+        let (spin, reads, register) = match walk(cpu, &s.memory, start) {
+            (Walk::Spin(spin), reads, _) => (spin, reads, None),
+            // Leaving a device's reads out needs what `poll_loops` needs.
+            (_, _, true) if s.polls.active[core] => {
+                let settled = |address: u64, size: u8| {
+                    let end = address.checked_add(size.into())?;
+                    let &(_, base, _, physical) = self.mmio.iter().find(|window| {
+                        let &(owner, base, bytes, _) = *window;
+                        owner == core && address >= base && end - base <= bytes as u64
+                    })?;
+                    let address = physical + (address - base);
+                    Some((address, s.settled_read(address, size)?.0))
+                };
+                let Some((spin, code, register)) = walk_register(cpu, &s.memory, start, settled)
+                else {
+                    return Ok(());
+                };
+                (spin, code, Some(register))
+            }
+            _ => return Ok(()),
         };
         s.spins.held[core] = Some(Held {
             spin,
             entered: s.instructions[core],
             reads,
             pstate,
+            register,
         });
         s.spins.count(core, "loop_spin_holds", 1);
         s.spin_ranges_changed();

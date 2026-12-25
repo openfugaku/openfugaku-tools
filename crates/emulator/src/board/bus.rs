@@ -1525,6 +1525,38 @@ impl Bus {
                 node.clock_gate(address).is_none() && node.device.poll_stable(address, size)
             })
     }
+    /// The value a read of this register returns at `now`, and the first tick
+    /// at which it may return another one, when the model answers without
+    /// changing any state (`Device::read_without_advance`). Until that tick
+    /// only an access to the model or an event of the timeline can change it.
+    /// None also when a read could do more than return the value: its wake
+    /// pass asks a dependent whose deadline moves with the clock.
+    pub fn settled_read(&self, address: u64, size: u8, now: u64) -> Option<(u64, u64)> {
+        if self.transactions.is_some()
+            || self.mode != Mode::Strict
+            || !matches!(size, 1 | 2 | 4 | 8)
+        {
+            return None;
+        }
+        let device = self.window_at(address, size)?;
+        let node = &self.windows[device];
+        if node.clock_gate(address).is_some()
+            || !self.dependents[device]
+                .iter()
+                .all(|&id| self.windows[id].device.future_deadline_is_stable())
+        {
+            return None;
+        }
+        let validity = node.device.projected_value_until(address, size)?;
+        if validity.countdown_expiry.is_some() || validity.before <= now {
+            return None;
+        }
+        let value = node.device.read_without_advance(address, size, now)?;
+        Some((
+            value & (u64::MAX >> (64 - u32::from(size) * 8)),
+            validity.before,
+        ))
+    }
     /// The model that answers an access, as `dispatch` finds it.
     /// The device whose window answers every read of the 4 KiB page at
     /// `page` and offers it for execution (`ExecuteInPlace`), with its epoch.

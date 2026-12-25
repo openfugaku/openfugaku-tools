@@ -2,10 +2,13 @@
 //!
 //! Firmware waits for a device by reading a status register in a loop. When
 //! the register is one whose value only device events change
-//! (`Device::poll_stable`) and the loop only computes in registers, every
-//! round is the round before it until such an event. The board then accounts
-//! whole rounds at once and leaves their reads out. `mprofile_blocks::Poll`
-//! is the same idea for an M-profile processor in block execution.
+//! (`Device::poll_stable`), or names the tick until which it holds
+//! (`Device::projected_value_until`), and the loop only computes in
+//! registers, every round is the round before it until such an event or that
+//! tick. The board then accounts whole rounds at once and leaves their reads
+//! out. `mprofile_blocks::Poll` is the same idea for an M-profile processor
+//! in block execution or a native batch. A processor whose turn ends in such a loop while a
+//! peer runs is held there (`spin_wait`).
 //!
 //! What makes a round provably identical to the one before it:
 //! - two consecutive device accesses of the processor are reads of the same
@@ -36,7 +39,7 @@ pub(super) struct Poll {
     pub pc: u64,
     pub address: u64,
     pub size: u8,
-    /// The register is `poll_stable`.
+    /// Reads of the register may be left out (`State::poll_until`).
     pub stable: bool,
     /// The value the read returned and the processor's entry count then.
     pub value: u64,
@@ -50,6 +53,8 @@ pub(super) struct Poll {
 /// Host-only state of the fast-forward, per processor where it says so.
 pub(super) struct Polls {
     pub last: Vec<Option<Poll>>,
+    /// The same for an M-profile processor in a native batch.
+    pub thumb: Vec<Option<super::mprofile_blocks::Poll>>,
     /// The processor's current run may fast-forward poll loops.
     pub active: Vec<bool>,
     /// The entry count at which the processor's current run must end.
@@ -68,6 +73,7 @@ impl Polls {
     pub(super) fn new(processors: usize) -> Self {
         Self {
             last: vec![None; processors],
+            thumb: vec![None; processors],
             active: vec![false; processors],
             run_end: vec![0; processors],
             skipped_reads: 0,

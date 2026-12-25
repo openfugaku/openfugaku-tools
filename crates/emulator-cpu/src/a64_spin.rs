@@ -8,8 +8,10 @@
 //! store, trap, read a device or observe time, so with the same memory it
 //! repeats that period forever: the walk is the proof.
 //!
-//! The execution owner supplies the instruction words and memory reads (RAM
-//! only), and decides what to do with a proven spin. No firmware address,
+//! The execution owner supplies the instruction words and memory reads, and
+//! decides what to do with a proven spin. It answers reads of RAM, or of a
+//! device register whose value it knows to hold; then the proof lasts as
+//! long as that value. No firmware address,
 //! function identity or software structure takes part.
 
 use std::collections::HashMap;
@@ -41,14 +43,18 @@ impl Spin {
     pub fn prefix(&self) -> u64 {
         self.start as u64
     }
+    /// The entry of the walk that executes after `entries` entries from its
+    /// first state: below `prefix + period`, the entries of the first period.
+    pub fn index_after(&self, entries: u64) -> u64 {
+        if entries < self.start as u64 {
+            entries
+        } else {
+            self.start as u64 + (entries - self.start as u64) % self.period()
+        }
+    }
     /// The state after `entries` entries from the walk's first state.
     pub fn state_after(&self, entries: u64) -> State {
-        let index = if entries < self.start as u64 {
-            entries as usize
-        } else {
-            self.start + ((entries - self.start as u64) % self.period()) as usize
-        };
-        self.trace[index]
+        self.trace[self.index_after(entries) as usize]
     }
 }
 
@@ -64,8 +70,8 @@ pub enum Walk {
 
 /// Walk at most `limit` entries from `start`. `fetch` returns the
 /// instruction word at an address; `load` returns `bytes` (1, 2, 4 or 8)
-/// little-endian bytes of RAM at a virtual address, or `None` to refuse the
-/// read (a device, or memory the owner cannot answer for).
+/// little-endian bytes at a virtual address, or `None` to refuse the read
+/// (memory or a device the owner cannot answer for).
 pub fn walk(
     start: State,
     fetch: &mut dyn FnMut(u64) -> Option<u32>,
@@ -691,6 +697,8 @@ mod tests {
         assert_eq!((lap.pc, lap.x[0]), (0x1000, 2));
         assert_eq!(spin.state_after(32), lap);
         assert_eq!(spin.state_after(16 + 3).pc, 0x100c);
+        let indexes = [0, 6, 7, 22, 23, 26].map(|entries| spin.index_after(entries));
+        assert_eq!(indexes, [0, 6, 7, 22, 7, 10]);
     }
 
     #[test]
