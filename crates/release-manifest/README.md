@@ -65,6 +65,20 @@ command fail before it writes anything, because the camera would see two
 different contents under one name. Identical content listed under several
 paths writes one store file.
 
+## First install on an SD card
+
+The library's `first_install` takes the upper-case firmware id, the version and
+each published path with its bytes, and returns the files of a new SD card:
+
+- `FUJIMOD/SYSTEM/<folder>/A.JSN`, generation 1, maps each path to its SHA-256;
+- `FUJIMOD/SYSTEM/STORE/XXXXXXXX.YYY` holds each distinct file.
+
+`<folder>` is an 8.3 name: the firmware id when it has at most eight
+characters, otherwise the id without its hyphens. When that is still longer,
+it is the model alone, and `A.JSN` also carries the `firmware` id. An id with
+no such name is refused, and so is a release that a system manifest cannot
+hold: 32 files, 127 bytes for the version and each path, 4,096 bytes in all.
+
 ## Writes
 
 Each source file is hashed while it is read, then copied through a temporary

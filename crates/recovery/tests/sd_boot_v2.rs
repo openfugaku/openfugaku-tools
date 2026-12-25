@@ -1,4 +1,6 @@
-use fujimod_recovery::Recipe;
+use fujimod_recovery::{
+    Recipe, SD_BOOT_V2_STAGE3, build_sd_boot_v2_stages, build_sd_boot_v2_two_stage,
+};
 
 const BASE: u64 = 0xff80_0000;
 
@@ -137,4 +139,112 @@ fn xe5_112_marble_init_uses_the_4_kib_window_and_its_own_loader() {
     {
         assert!(staging.address >= address + size);
     }
+}
+
+fn bundled(id: &str) -> Recipe {
+    Recipe::bundled(id).unwrap().unwrap()
+}
+
+/// A stage 3 file that patches nothing: a header alone.
+fn empty_stage3(firmware: &str) -> Vec<u8> {
+    let catalog = fujimod_catalog::ReferenceCatalog::bundled().unwrap();
+    let facts = catalog.sd_boot_v2(firmware).unwrap();
+    let mut file = b"FMSDB2\0\0".to_vec();
+    for value in [1u32, 0, 72, 0, 0, 0] {
+        file.extend(value.to_le_bytes());
+    }
+    file.extend(facts.resident_region.address.to_le_bytes());
+    file.extend(facts.firmware_id.as_bytes());
+    file.resize(72, 0);
+    let mut crc = u32::MAX;
+    for byte in &file {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    file[12..16].copy_from_slice(&(!crc).to_le_bytes());
+    file
+}
+
+#[test]
+fn the_two_stages_are_bound_to_the_xs20() {
+    let files = build_sd_boot_v2_stages(&[bundled("xs20-330")]).unwrap();
+    assert_eq!(files[0].name, "marble_init.bin");
+    assert_eq!(files[1].name, "FM_XP5.BIN");
+    let (stage1, stage2) = (&files[0].bytes, &files[1].bytes);
+    let branch = u32::from_le_bytes(stage1[..4].try_into().unwrap());
+    assert_eq!(branch, 0x1400_0000 | (0x31000 / 4));
+    assert!(stage1[4..0x31000].iter().all(|byte| *byte == 0));
+    assert!(stage1.len() <= 0x38800);
+    assert_eq!(&stage2[..8], b"FMXP5S2\0");
+
+    let catalog = fujimod_catalog::ReferenceCatalog::bundled().unwrap();
+    let facts = catalog.sd_boot_v2("xs20-330").unwrap();
+    // The setup table finds the body by its setup; divider 4, the recipe's transfer clock.
+    let row = stage1
+        .windows(4)
+        .position(|w| w == facts.setup.crc32.to_le_bytes())
+        .unwrap();
+    let field = |n: usize| u32::from_le_bytes(stage1[row + 4 * n..][..4].try_into().unwrap());
+    assert_eq!(u64::from(field(1)), facts.setup.size);
+    assert_eq!((field(5), field(6), field(7)), (4, 0, 0));
+    let id = facts.firmware_id.as_bytes();
+    let at = stage2.windows(id.len()).position(|w| w == id).unwrap() - 54 * 8;
+    assert_eq!(word(stage2, at), 1);
+    assert_eq!(word(stage2, at + 8 * 33), BASE + 0x31000);
+    assert_eq!(word(stage2, at + 8 * 48), facts.resident_region.address);
+}
+
+#[test]
+fn a_body_without_facts_has_no_two_stage_startup() {
+    let error = build_sd_boot_v2_stages(&[bundled("xs20-330"), bundled("xt5-431")])
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("No SD boot v2 facts"), "{error}");
+}
+
+#[test]
+fn a_two_stage_sd_card_holds_the_loaders_and_a_first_install() {
+    let xs20 = bundled("xs20-330");
+    let build = |loaders: &[&str], release: &[(&str, Vec<u8>)]| {
+        let loaders: Vec<_> = loaders.iter().map(|id| bundled(id)).collect();
+        let release: Vec<_> = release
+            .iter()
+            .map(|(path, bytes)| (path.to_string(), bytes.clone()))
+            .collect();
+        build_sd_boot_v2_two_stage(&xs20, &loaders, "1.2.3", &release)
+    };
+    let stage3 = empty_stage3("xs20-330");
+    let sd_card = build(&["xs20-330"], &[(SD_BOOT_V2_STAGE3, stage3.clone())]).unwrap();
+    let paths: Vec<_> = sd_card.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(
+        paths[..3],
+        [
+            "marble_init.bin",
+            "FM_XP5.BIN",
+            "FUJIMOD/SYSTEM/XS20-330/A.JSN"
+        ]
+    );
+    assert!(paths[3].starts_with("FUJIMOD/SYSTEM/STORE/"));
+    assert_eq!((sd_card.len(), &sd_card[3].bytes), (4, &stage3));
+
+    let refusal = |loaders: &[&str], release: &[(&str, Vec<u8>)]| {
+        build(loaders, release).unwrap_err().to_string()
+    };
+    assert_eq!(
+        refusal(&["xs20-330"], &[("/boot/other.bin", stage3.clone())]),
+        "The release has no /boot/fujimod.bin (stage 3)"
+    );
+    assert_eq!(
+        refusal(&["xe5-112"], &[(SD_BOOT_V2_STAGE3, stage3)]),
+        "The SD boot v2 stages leave out the release's firmware"
+    );
+    assert_eq!(
+        refusal(
+            &["xs20-330"],
+            &[(SD_BOOT_V2_STAGE3, empty_stage3("xe5-112"))]
+        ),
+        "The stage 3 file is for another firmware"
+    );
 }

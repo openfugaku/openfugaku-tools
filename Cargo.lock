@@ -4358,6 +4358,7 @@ dependencies = [
  "fujimod-catalog",
  "fujimod-catalog-sd-boot-v2",
  "fujimod-firmware",
+ "fujimod-release-manifest",
  "fujimod-workspace-hack",
  "serde",
  "serde_json",

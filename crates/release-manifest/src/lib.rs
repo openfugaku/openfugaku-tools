@@ -13,6 +13,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+mod first_install;
+pub use first_install::{STORE_PREFIX, SdCardFile, first_install};
+
 /// The manifest file written into a release directory.
 pub const MANIFEST_NAME: &str = "latest.json";
 
@@ -52,6 +55,12 @@ pub enum Error {
     },
     #[error("store file {name} already exists with different contents, needed by {path}")]
     StoreConflict { name: String, path: String },
+    #[error("{0} has no 8.3 folder name for its release")]
+    NoSystemFolder(String),
+    #[error(
+        "a system manifest holds 32 files, 127 bytes for the version and each path, and 4096 bytes in all"
+    )]
+    SystemManifestLimits,
     #[error("{} is not a regular file", path.display())]
     NotAFile { path: PathBuf },
     #[error("{} changed while the release was written", path.display())]
