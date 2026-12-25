@@ -243,6 +243,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
         update="update.dat",
         boot_rom="boot.rom",
         flash_seeds=((0x4000, "seed.dat"),),
+        data_cache_checked=[{"address": 0x39_0000, "size": 0x27_0000}],
         execution_policy="interactive",
         cpu_backend=cpu_backend,
     )
@@ -265,6 +266,7 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
             "access_point": None,
             "phone": None,
             "capability_reply": None,
+            "data_cache_checked": [(0x39_0000, 0x60_0000)],
             "camera_settings": {},
             "flash_seeds": [(0x4000, "seed.dat")],
             "execution_policy": "interactive",
@@ -278,6 +280,16 @@ def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
         }
     ]
     board.close()
+
+
+def test_board_from_inputs_refuses_malformed_data_cache_ranges() -> None:
+    for bad in ("0x1000", [{"address": 0x1000, "size": 0}], [(0x1000, 16)]):
+        with pytest.raises(TypeError, match="data_cache_checked"):
+            Board.from_inputs(
+                configuration_id="x70-110-rec",
+                update="update.bin",
+                data_cache_checked=bad,  # ty: ignore[invalid-argument-type]  # deliberately invalid
+            )
 
 
 def test_board_from_inputs_rejects_duplicate_overlays_before_native() -> None:

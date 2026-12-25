@@ -38,7 +38,11 @@ impl Boot for CatalogBoot {
         }
         if let Some(backend) = inputs.cpu_backend {
             resolved.override_cpu_backend(backend.parse()?)?;
-        } else if inputs.engine.is_none() && !inputs.discovery {
+        } else if inputs.engine.is_none()
+            && !inputs.discovery
+            // Dynarmic cannot model the data caches a check follows.
+            && inputs.data_cache_checked.is_empty()
+        {
             boot::prefer_dynarmic(&mut resolved)?;
         }
         if let Some((numerator, denominator)) = inputs.instruction_rate {
@@ -68,6 +72,9 @@ impl Boot for CatalogBoot {
                 || !inputs.preferred_languages.is_empty()
             {
                 return Err("application-profile inputs belong in the startup plan".into());
+            }
+            if !inputs.data_cache_checked.is_empty() {
+                return Err("data-cache checks apply only to EXR II runs".into());
             }
             if inputs.second_card_image.is_some() || !inputs.second_card_files.is_empty() {
                 return Err("a card in SD slot 2 requires an XP5 run configuration".into());
@@ -111,6 +118,9 @@ impl Boot for CatalogBoot {
                 || inputs.capability_reply.is_some()
             {
                 return Err("EXR II startup settings do not apply to XP5".into());
+            }
+            if !inputs.data_cache_checked.is_empty() {
+                return Err("data-cache checks apply only to EXR II runs".into());
             }
             let mut camera = boot::open_xp5(
                 resolved,
@@ -214,7 +224,7 @@ impl Boot for CatalogBoot {
             sd_card_transfer_ticks: None,
             card_layout: None,
             card_initialization_fault: None,
-            data_cache_checked: Vec::new(),
+            data_cache_checked: inputs.data_cache_checked,
             data_cache_timing: false,
         };
         let mut session =

@@ -87,6 +87,7 @@ class emulator:
             access_point: str | None = None,
             phone: str | None = None,
             capability_reply: bytes | None = None,
+            data_cache_checked: Sequence[tuple[int, int]] = ...,
             camera_settings: Mapping[str, str] = ...,
             flash_seeds: Sequence[tuple[int, str | PathLike[str]]] = ...,
             execution_policy: str | None = None,

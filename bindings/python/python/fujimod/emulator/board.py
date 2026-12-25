@@ -238,6 +238,28 @@ class Board:
             raise
         self._adopt_native(self._native, self.quantum, boot_capable=False)
 
+    @staticmethod
+    def _data_cache_ranges(
+        data_cache_checked: Sequence[Mapping[str, int]],
+    ) -> list[dict[str, int]]:
+        if isinstance(data_cache_checked, (str, bytes)) or not isinstance(
+            data_cache_checked, Sequence
+        ):
+            raise TypeError("data_cache_checked must be a sequence of ranges")
+        ranges: list[dict[str, int]] = []
+        for item in data_cache_checked:
+            if (
+                not isinstance(item, Mapping)
+                or set(item) != {"address", "size"}
+                or any(type(value) is not int or value < 0 for value in item.values())
+                or item["size"] < 1
+            ):
+                raise TypeError(
+                    "data_cache_checked ranges map address and size to integers, size >= 1"
+                )
+            ranges.append({"address": item["address"], "size": item["size"]})
+        return ranges
+
     @classmethod
     def from_inputs(
         cls,
@@ -259,6 +281,7 @@ class Board:
         access_point: Mapping[str, object] | None = None,
         phone: Mapping[str, object] | None = None,
         capability_reply: Sequence[int] | None = None,
+        data_cache_checked: Sequence[Mapping[str, int]] = (),
         camera_settings: Mapping[str, str] | None = None,
         flash_seeds: Sequence[tuple[int, str | PathLike[str]]] = (),
         execution_policy: Literal["exact", "interactive"] | None = None,
@@ -313,6 +336,12 @@ class Board:
         ``capability_reply`` is an explicit 20-byte MT5931 capability body,
         needed before stock Wi-Fi initialization accepts command 0x80. It is a
         declared fixture, not a recovered chip reply.
+
+        ``data_cache_checked`` lists physical RAM ranges (``address`` and
+        ``size``) of an EXR II run whose accesses each processor's data-cache
+        model follows, as ``open_camera`` takes them. An access that meets
+        another processor's dirty line, or its own stale one, stops the run.
+        It needs the Unicorn backend, which such a run selects by default.
 
         ``flash_seeds`` supplies nonoverlapping (byte offset, path) ranges for XP5
         flash. File bytes override the installed image and any user profile records.
@@ -421,6 +450,10 @@ class Board:
             access_point=access_point_text,
             phone=phone_text,
             capability_reply=capability,
+            data_cache_checked=[
+                (item["address"], item["address"] + item["size"])
+                for item in cls._data_cache_ranges(data_cache_checked)
+            ],
             camera_settings=selected_settings,
             flash_seeds=list(flash_seeds),
             execution_policy=execution_policy,
@@ -614,22 +647,7 @@ class Board:
                 key: cls._input_path(cast("str | PathLike[str]", value), key)
                 for key, value in firmware_files.items()
             }
-        if isinstance(data_cache_checked, (str, bytes)) or not isinstance(
-            data_cache_checked, Sequence
-        ):
-            raise TypeError("data_cache_checked must be a sequence of ranges")
-        ranges: list[dict[str, int]] = []
-        for item in data_cache_checked:
-            if (
-                not isinstance(item, Mapping)
-                or set(item) != {"address", "size"}
-                or any(type(value) is not int or value < 0 for value in item.values())
-                or item["size"] < 1
-            ):
-                raise TypeError(
-                    "data_cache_checked ranges map address and size to integers, size >= 1"
-                )
-            ranges.append({"address": item["address"], "size": item["size"]})
+        ranges = cls._data_cache_ranges(data_cache_checked)
         if ranges:
             request["data_cache_checked"] = ranges
         if type(data_cache_timing) is not bool:

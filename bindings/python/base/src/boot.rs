@@ -35,6 +35,8 @@ pub struct Inputs {
     pub phone: Option<String>,
     /// Explicit 20-byte MT5931 capability fixture.
     pub capability_reply: Option<Vec<u8>>,
+    /// Physical `(begin, end)` RAM ranges the processors' data-cache models check; an EXR II run only.
+    pub data_cache_checked: Vec<(u64, u64)>,
     /// Named camera settings of the user profile an XP5 loader start boots with.
     pub camera_settings: std::collections::BTreeMap<String, String>,
     pub flash_seeds: Vec<(u64, PathBuf)>,

@@ -75,7 +75,7 @@ fn declared_power_on_ram_fill(definition: &serde_json::Value) -> Option<u8> {
 #[pymethods]
 impl Board {
     #[staticmethod]
-    #[pyo3(signature=(*, configuration_id, update, boot_rom=None, card_image=None, card_files=Vec::new(), second_card_image=None, second_card_files=Vec::new(), scene=None, overlays=Vec::new(), nand=None, settings=None, clock_seconds_2000=None, preferred_languages=Vec::new(), camera=None, access_point=None, phone=None, capability_reply=None, camera_settings=std::collections::BTreeMap::new(), flash_seeds=Vec::new(), execution_policy=None, engine=None, cpu_backend=None, manifest=None, application_plan=None, discovery=false, quantum=None, instruction_rate=None))]
+    #[pyo3(signature=(*, configuration_id, update, boot_rom=None, card_image=None, card_files=Vec::new(), second_card_image=None, second_card_files=Vec::new(), scene=None, overlays=Vec::new(), nand=None, settings=None, clock_seconds_2000=None, preferred_languages=Vec::new(), camera=None, access_point=None, phone=None, capability_reply=None, data_cache_checked=Vec::new(), camera_settings=std::collections::BTreeMap::new(), flash_seeds=Vec::new(), execution_policy=None, engine=None, cpu_backend=None, manifest=None, application_plan=None, discovery=false, quantum=None, instruction_rate=None))]
     fn from_inputs(
         configuration_id: String,
         update: PathBuf,
@@ -94,6 +94,7 @@ impl Board {
         access_point: Option<String>,
         phone: Option<String>,
         capability_reply: Option<Vec<u8>>,
+        data_cache_checked: Vec<(u64, u64)>,
         camera_settings: std::collections::BTreeMap<String, String>,
         flash_seeds: Vec<(u64, PathBuf)>,
         execution_policy: Option<String>,
@@ -124,6 +125,7 @@ impl Board {
                 access_point,
                 phone,
                 capability_reply,
+                data_cache_checked,
                 camera_settings,
                 flash_seeds,
                 execution_policy,
