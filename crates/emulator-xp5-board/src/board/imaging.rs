@@ -742,7 +742,7 @@ mod tests {
         });
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
         let mut graph = DeviceGraph::new();
-        register_all(&mut graph, &windows, &pins, None).unwrap();
+        register_all(&mut graph, &windows, &pins, None, false).unwrap();
         assert!(graph.nodes.iter().all(|node| node.bus_view.is_none()));
         let view = BusView::new(0xf000_0000, 0x1000_0000, 0x2_0000_0000).unwrap();
         assign_bus_view(&mut graph, &windows, view).unwrap();
