@@ -40,6 +40,7 @@ fn polled_host(high_speed: bool) -> (SdHost, Ram) {
             supply: None,
             write_busy_ticks: 0,
             retained_registers: vec![],
+            write_protect_pin: false,
         },
         card,
         Contacts::new(true, false),

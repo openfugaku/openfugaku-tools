@@ -46,7 +46,9 @@ body, and the body's description is the hardware.
   storage slots (`storage_slots` in `body.json`). Each is `present`,
   `write_protected` and one of `files` (by full path on the card), `directory`
   or `image`. An omitted `sd_card` is one blank card. A slot the body lacks is
-  refused, naming the body's slots.
+  refused, naming the body's slots. `write_protected` sets the SD card's lock
+  switch, which only the slot reads: the firmware is told, and what it writes
+  anyway is stored.
 - `date`, `scene` and `engine` can override run inputs. The `boot` default
   is `stock` and the description's `execution_policy` defaults to `exact`.
 

@@ -109,6 +109,15 @@ pub struct Options {
     /// built-in SDH30 vendor words it overlaps, which then refuse.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retained_registers: Vec<RetainedRegister>,
+    /// The slot's write-protect switch reaches this host's write-protect pin:
+    /// present state bit 19 is set while the inserted SD card is locked, and
+    /// clear for an unlocked SD card and an empty slot. X-Processor Pro, 4
+    /// and 5 wire it this way; the SDHCI specification names the opposite
+    /// level. Without it the bit stays clear, for a slot whose switch goes to
+    /// a GPIO. The switch only informs the firmware: a write to a locked SD
+    /// card still reaches the medium.
+    #[serde(default)]
+    pub write_protect_pin: bool,
 }
 /// See [`Options::speed_dividers`].
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -146,6 +155,9 @@ const MAX_DATA_FAULTS: usize = 32;
 const COMMAND_TIMEOUT_ERROR: u16 = 1;
 const DATA_CRC_ERROR: u16 = 0x20;
 const ERROR_INTERRUPT: u16 = 0x8000;
+/// Present state bit 19, on both SDHCI register files of a slot: set while the
+/// SD card in the slot is locked (see [`Options::write_protect_pin`]).
+pub(super) const WRITE_PROTECT_PIN: u64 = 0x80000;
 pub struct Wiring {
     pub card: Card,
     pub contacts: Contacts,
@@ -897,7 +909,6 @@ impl SdHost {
                     };
                 }
                 self.block_length != 512
-                    || command == 25 && self.contacts.protected()
                     || rom && self.regs.get(6) != 1
                     || (rom || single) && ![0x10, 0x11].contains(&(word as u16))
             }
@@ -1102,9 +1113,7 @@ impl SdHost {
             return Ok(());
         }
         let rom = self.options.protocol == Protocol::Rom;
-        if !self.contacts.present()
-            || matches!(r.payload, Payload::Write(_)) && self.contacts.protected()
-        {
+        if !self.contacts.present() {
             self.request = Some(r);
             return Err("SD contacts changed during transfer".into());
         }
@@ -1377,6 +1386,11 @@ impl SdHost {
         if offset == 0x24 {
             return 0x20000
                 | if self.contacts.present() { 0x10000 } else { 0 }
+                | if self.options.write_protect_pin && self.contacts.locked_card() {
+                    WRITE_PROTECT_PIN
+                } else {
+                    0
+                }
                 | self.request.as_ref().map_or(0, |r| {
                     if r.phase == Phase::Ready {
                         if r.transfer == Transfer::PioWrite {
@@ -2221,6 +2235,7 @@ mod tests {
                 supply: None,
                 write_busy_ticks: 0,
                 retained_registers: vec![],
+                write_protect_pin: false,
             },
             Wiring {
                 card: Card::new(sd_card::Options {
@@ -3043,7 +3058,7 @@ mod tests {
         }
     }
     #[test]
-    fn pio_sector_latency_reset_and_write_protection() {
+    fn pio_sector_latency_and_reset() {
         let mut m = host(Protocol::Application);
         let mut h = Ram::new(0x10000);
         setup(&mut m, &mut h);
@@ -3077,10 +3092,79 @@ mod tests {
         command(&mut m, &mut h, 0x193a0026, 4);
         write(&mut m, &mut h, 0x2e, 2, 0x700);
         assert_eq!(m.next_deadline(h.now), None);
+    }
+    /// A host whose write-protect pin the slot's switch drives, with the SD
+    /// card in the transfer state.
+    fn host_with_write_protect_pin(protocol: Protocol) -> (SdHost, Ram) {
+        let mut m = host(protocol);
+        m.options.write_protect_pin = true;
+        let mut h = Ram::new(0x10000);
+        setup(&mut m, &mut h);
+        m.state = State::Transfer;
+        (m, h)
+    }
+    #[test]
+    fn the_write_protect_pin_follows_the_lock_switch_of_an_inserted_sd_card() {
+        let (mut m, mut h) = host_with_write_protect_pin(Protocol::Sdhc);
+        for (present, protected, state) in [
+            (true, false, 0x30000),
+            (true, true, 0xb0000),
+            (false, false, 0x20000),
+            (false, true, 0x20000),
+        ] {
+            m.contacts.set(present, protected);
+            assert_eq!(
+                read(&mut m, &mut h, 0x24, 4),
+                state,
+                "present {present}, protected {protected}"
+            );
+        }
+        // A slot whose switch goes to a GPIO leaves the bit clear.
+        m.options.write_protect_pin = false;
         m.contacts.set(true, true);
-        let mut cx = h.cx();
-        m.write(&mut cx, BASE + 12, 4, 0x193a0026);
-        assert!(cx.refusal().is_some());
+        assert_eq!(read(&mut m, &mut h, 0x24, 4), 0x30000);
+    }
+    #[test]
+    fn a_checkpoint_keeps_the_lock_switch() {
+        for protected in [false, true] {
+            let (mut m, mut h) = host_with_write_protect_pin(Protocol::Sdhc);
+            m.contacts.set(true, protected);
+            let value = read(&mut m, &mut h, 0x24, 4);
+            let saved = m.checkpoint().unwrap();
+            let (mut restored, mut h) = host_with_write_protect_pin(Protocol::Sdhc);
+            restored.contacts.set(false, !protected);
+            restored.restore_checkpoint(&saved).unwrap();
+            assert_eq!(restored.contacts.protected(), protected);
+            assert_eq!(read(&mut restored, &mut h, 0x24, 4), value);
+        }
+    }
+    /// The lock switch is a contact in the slot, not a property of the SD card.
+    #[test]
+    fn a_locked_sd_card_still_takes_the_writes_the_firmware_sends() {
+        let (mut m, mut h) = host_with_write_protect_pin(Protocol::Application);
+        m.contacts.set(true, true);
+        write(&mut m, &mut h, 4, 2, 512);
+        write(&mut m, &mut h, 6, 2, 1);
+        command(&mut m, &mut h, 0x193a0026, 4);
+        due(&mut m, &mut h);
+        for _ in 0..128 {
+            write(&mut m, &mut h, 0x20, 4, 0x12345678);
+        }
+        due(&mut m, &mut h);
+        assert_eq!(read(&mut m, &mut h, 0x30, 2) & 2, 2);
+        assert_eq!(&m.card.sector(4).unwrap()[..4], &[0x78, 0x56, 0x34, 0x12]);
+        // The switch may also move while a write is on its way.
+        write(&mut m, &mut h, 0x30, 2, 0xffff);
+        m.contacts.set(true, false);
+        write(&mut m, &mut h, 6, 2, 1);
+        command(&mut m, &mut h, 0x193a0026, 5);
+        m.contacts.set(true, true);
+        due(&mut m, &mut h);
+        for _ in 0..128 {
+            write(&mut m, &mut h, 0x20, 4, 0x9abcdef0);
+        }
+        due(&mut m, &mut h);
+        assert_eq!(&m.card.sector(5).unwrap()[..4], &[0xf0, 0xde, 0xbc, 0x9a]);
     }
     /// On an X-H2 (2026-11-11) a single-block write reached the card, but
     /// transfer complete did not arrive within 100,000 status polls: the card

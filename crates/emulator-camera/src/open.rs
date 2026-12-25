@@ -132,7 +132,8 @@ pub enum CardContents {
 pub struct Card {
     /// Whether the card is in the slot at power-on.
     pub present: bool,
-    /// Whether the card's write-protect switch is set.
+    /// Whether the card's write-protect switch is set. The slot reports the
+    /// switch to the firmware; the card itself still takes writes.
     pub write_protected: bool,
     pub contents: CardContents,
     /// FAT geometry for a freshly formatted card, in place of the run's.

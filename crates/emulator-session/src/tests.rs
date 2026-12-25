@@ -79,6 +79,7 @@ fn card_session_with_media(
             supply: None,
             write_busy_ticks: 0,
             retained_registers: vec![],
+            write_protect_pin: false,
         },
         sdhc::Wiring {
             card,

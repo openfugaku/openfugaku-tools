@@ -684,6 +684,7 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
         .find(|slot| slot.base == slot_base)
         .ok_or("early startup needs the SD card slot declared by its board facts")?;
     slot.present = rom.card_present;
+    slot.protected = rom.card_protected;
     slot.files = rom
         .card_files
         .iter()
@@ -2029,6 +2030,13 @@ label = "NO NAME"
                 .and_then(toml::Value::as_integer),
             Some(0x0f)
         );
+        assert!(card_state.sd[0].present && !card_state.sd[0].protected);
+        let locked = RomStart {
+            card_protected: true,
+            ..rom
+        };
+        let locked_state = rom_boot_state(&state, &locked).unwrap();
+        assert!(locked_state.sd[0].present && locked_state.sd[0].protected);
 
         let setup_handoff = rom_start::SetupHandoff::for_firmware("xe5-112")
             .unwrap()

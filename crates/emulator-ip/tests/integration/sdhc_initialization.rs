@@ -28,6 +28,7 @@ fn options(protocol: Protocol, initialization_fault: InitializationFault) -> Opt
         supply: None,
         write_busy_ticks: 0,
         retained_registers: vec![],
+        write_protect_pin: false,
     }
 }
 
@@ -283,34 +284,34 @@ fn removed_media_times_out_commands_and_reinsertion_restores_normal_cmd8() {
     );
 }
 
+/// The slot reads the lock switch; the SD card takes what the firmware sends.
 #[test]
-fn protected_media_refuses_dma_and_pio_writes_but_still_reads() {
+fn a_locked_sd_card_takes_dma_and_pio_writes_and_reads() {
     let (mut host, contacts, mut ram) = host(Protocol::Sdhc, InitializationFault::None);
     setup(&mut host, &mut ram, Protocol::Sdhc);
     enumerate(&mut host, &mut ram);
+    contacts.set(true, true);
     write(&mut host, &mut ram, 0x30, 2, 0xffff);
     write(&mut host, &mut ram, 0, 4, 0x1000);
     write(&mut host, &mut ram, 4, 2, 512);
     write(&mut host, &mut ram, 6, 2, 1);
-    write(&mut host, &mut ram, 8, 4, 1);
-    contacts.set(true, true);
-    let revision = host.card().revision();
-    for word in [0x193a0027, 0x193a0026] {
-        let mut cx = ram.cx();
-        host.write(&mut cx, BASE + 12, 4, word);
-        assert!(cx.refusal().is_some());
-        assert!(!host.busy());
-        assert_eq!(host.card().sector(1).unwrap(), [0x53; 512]);
-        assert_eq!(host.card().revision(), revision);
-    }
-    contacts.set(true, false);
     ram.bytes[0x1000..0x1200].fill(0x72);
     command(&mut host, &mut ram, 0x193a0027, 1);
     due(&mut host, &mut ram);
     assert_eq!(host.card().sector(1).unwrap(), [0x72; 512]);
     assert_eq!(read(&mut host, &mut ram, 0x30, 2), 3);
     assert_eq!(ram.effects.last(), Some(&Effect::Irq(IRQ, true)));
-    contacts.set(true, true);
+    write(&mut host, &mut ram, 6, 2, 1);
+    command(&mut host, &mut ram, 0x193a0026, 2);
+    while read(&mut host, &mut ram, 0x30, 2) & 0x10 == 0 {
+        due(&mut host, &mut ram);
+    }
+    for _ in 0..128 {
+        write(&mut host, &mut ram, 0x20, 4, 0x64646464);
+    }
+    due(&mut host, &mut ram);
+    assert!(!host.busy());
+    assert_eq!(host.card().sector(2).unwrap(), [0x64; 512]);
     write(&mut host, &mut ram, 6, 2, 1);
     command(&mut host, &mut ram, 0x113a0010, 1);
     due(&mut host, &mut ram);
@@ -319,7 +320,6 @@ fn protected_media_refuses_dma_and_pio_writes_but_still_reads() {
     }
     due(&mut host, &mut ram);
     assert!(!host.busy());
-    assert_eq!(host.card().sector(1).unwrap(), [0x72; 512]);
 }
 
 #[test]

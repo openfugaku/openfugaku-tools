@@ -272,6 +272,8 @@ pub(crate) struct RomStart {
     /// `(file name on the card, bytes)`; the card is formatted in memory.
     pub card_files: Vec<(String, Vec<u8>)>,
     pub card_present: bool,
+    /// Whether the lock switch of the SD card this start inserts is set.
+    pub card_protected: bool,
     /// A raw SD card image in place of the in-memory FAT32 volume.
     pub card_image: Option<super::card_image::CardImage>,
     /// Device windows the firmware's stock setup needs beyond the shared ROM-start fragment
@@ -414,6 +416,7 @@ impl RomStart {
             },
             card_files: files,
             card_present,
+            card_protected: false,
             card_image: None,
             setup_windows: Vec::new(),
             reset_registers: None,

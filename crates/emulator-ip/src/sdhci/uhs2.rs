@@ -2,11 +2,11 @@
 //! slot whose card has no UHS-II lanes.
 //!
 //! The port is a second SDHCI register file for the same slot as a UHS-I host.
-//! Its card-detect bits follow the slot's contacts; its UHS-II interface
-//! detection and lane synchronization bits (present state 31 and 30) stay
-//! clear, because no modeled card has UHS-II lanes. The driver then stops the
-//! PHY and uses the UHS-I host. A UHS-II packet, tuning, 1.8 V signaling, preset
-//! values and the PHY settings area refuse.
+//! Its card-detect and write-protect bits follow the slot's contacts; its
+//! UHS-II interface detection and lane synchronization bits (present state 31
+//! and 30) stay clear, because no modeled card has UHS-II lanes. The driver
+//! then stops the PHY and uses the UHS-I host. A UHS-II packet, tuning, 1.8 V
+//! signaling, preset values and the PHY settings area refuse.
 //!
 //! Host control 2 bit 8 (UHS-II interface enable) selects which interface owns
 //! the slot's lines: set, the UHS-II PHY; clear, the 4-bit SD interface of the
@@ -30,7 +30,7 @@
 //! a stock driver's power-down sequence, not from a datasheet or a measured
 //! part: start `+0x94` bit 0, wait for `+0x60` bit 1 clear, clear `+0x78`
 //! bit 0, stop the clocks, then wait for `+0x7c` bit 0 set.
-use super::Clocks;
+use super::{Clocks, host::WRITE_PROTECT_PIN};
 use fujimod_emulator_devices::parts::card_contacts::Contacts;
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
@@ -145,12 +145,12 @@ impl Port {
 
     fn present_state(&self) -> u32 {
         // Card inserted (16), card state stable (17), card-detect pin level (18)
-        // and write-protect pin level (19, set while writes are enabled).
-        let present = self.contacts.present();
+        // and write-protect pin level (19, set while the SD card is locked, as on
+        // the slot's UHS-I host). An X-H2 with an SD card inserted read 0x70000 here.
         0x20000
-            | if present { 0x50000 } else { 0 }
-            | if present && !self.contacts.protected() {
-                0x80000
+            | if self.contacts.present() { 0x50000 } else { 0 }
+            | if self.contacts.locked_card() {
+                WRITE_PROTECT_PIN as u32
             } else {
                 0
             }
@@ -447,9 +447,11 @@ mod tests {
         restored.restore(&saved).unwrap();
         assert_eq!(restored.save(), saved);
         contacts.set(true, false);
-        assert_eq!(read(&mut port, &mut host, HOST + 0x24, 4), 0xf0000);
-        contacts.set(true, true);
         assert_eq!(read(&mut port, &mut host, HOST + 0x24, 4), 0x70000);
+        contacts.set(true, true);
+        assert_eq!(read(&mut port, &mut host, HOST + 0x24, 4), 0xf0000);
+        contacts.set(false, true);
+        assert_eq!(read(&mut port, &mut host, HOST + 0x24, 4), 0x20000);
     }
 
     #[test]

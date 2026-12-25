@@ -2384,6 +2384,7 @@ fn block_window(
                 );
             }
             controller.insert("dram_alias".into(), toml::Value::Boolean(false));
+            controller.insert("write_protect_pin".into(), toml::Value::Boolean(true));
             if let Some(address) = address_high {
                 controller.insert("address_high".into(), integer(*address));
             }
@@ -3808,6 +3809,22 @@ mod dram_tests {
         ] {
             let error = device_windows(&xt5, &memory(regions)).unwrap_err();
             assert!(error.contains("DRAM from address 0"), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_sd_hosts_read_the_slots_lock_switch() {
+        let xs20 = ResolvedConfiguration::bundled("xs20-330").unwrap();
+        let windows = device_windows(&xs20, &catalog_dram(&xs20)).unwrap();
+        let hosts: Vec<_> = windows.iter().filter(|w| w.kind == "sdhci").collect();
+        assert!(!hosts.is_empty());
+        for host in hosts {
+            assert_eq!(
+                host.options["controller"]["write_protect_pin"].as_bool(),
+                Some(true),
+                "{:#x}",
+                host.base
+            );
         }
     }
 

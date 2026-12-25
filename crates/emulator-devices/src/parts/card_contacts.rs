@@ -31,6 +31,11 @@ impl Contacts {
     pub fn protected(&self) -> bool {
         self.0.load(Ordering::Relaxed) & 2 != 0
     }
+    /// An SD card is in the slot and its lock switch is set. The slot reads the
+    /// switch; the SD card itself still accepts writes.
+    pub fn locked_card(&self) -> bool {
+        self.present() && self.protected()
+    }
     pub fn set(&self, present: bool, protected: bool) {
         let level = present as u8 | (protected as u8) << 1;
         self.replace(CONTACTS, level);

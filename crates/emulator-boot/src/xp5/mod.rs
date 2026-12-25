@@ -140,8 +140,8 @@ pub(super) fn open_startup(
         if second_card.is_some() {
             return Err("an SD card in slot 2 needs the loader start".into());
         }
-        if first_card.write_protected || (start != RunStart::Setup && !first_card.present) {
-            return Err("a ROM or SD card start always has a writable SD card in slot 1".into());
+        if start != RunStart::Setup && !first_card.present {
+            return Err("a ROM or SD card start always has an SD card in slot 1".into());
         }
     }
     let card_files = if matches!(start, RunStart::Rom | RunStart::RomFlash | RunStart::SdCard) {
@@ -239,6 +239,10 @@ pub(super) fn open_startup(
             }
             (None, _) => return Err("ROM startup requires --boot-rom".into()),
         };
+        let start = rom_start::RomStart {
+            card_protected: first_card.write_protected,
+            ..start
+        };
         Some(match &sd_image {
             Some(image) if !setup_handoff => {
                 let start = start.with_card_image(image)?;
@@ -315,6 +319,7 @@ pub(super) fn open_startup(
                 start.card_image = previous.card_image.take();
                 start.card_files = std::mem::take(&mut previous.card_files);
                 start.card_present = previous.card_present;
+                start.card_protected = previous.card_protected;
                 start.use_loader_card = previous.use_loader_card;
             } else {
                 start.use_loader_card = true;
