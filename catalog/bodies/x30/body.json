@@ -1040,6 +1040,7 @@
               "kind": "statistics",
               "frames": "live_statistics",
               "images": "live_image",
+              "memory_outputs": "capture_35_memory_outputs",
               "routes": "imaging_routes"
             }
           },
@@ -2663,7 +2664,8 @@
               "first_delay_ticks": null
             },
             "secondary": true,
-            "companion_secondary": true
+            "companion_secondary": true,
+            "readout_pixel_clock_hz": 27000000
           },
           "sensor_period_ticks": null,
           "raw_dma_ticks": 1000,

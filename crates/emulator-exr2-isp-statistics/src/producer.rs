@@ -10,6 +10,7 @@ use fujimod_emulator_devices::work::Job;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_image_formation::radiometric::FrozenReadout;
 use fujimod_emulator_imaging::analysis::ImageLayout;
+use fujimod_emulator_imaging::exr2_isp::memory_outputs::one_shot_delay;
 use fujimod_emulator_imaging::exr2_isp::options::producer::Options;
 use fujimod_emulator_imaging::exr2_isp::{dma, due};
 use fujimod_emulator_imaging::scene::{ImageFrames, StatisticsFrames, StatisticsSpan};
@@ -18,6 +19,10 @@ use std::sync::Arc;
 
 pub struct Wiring {
     pub grid: Option<fujimod_emulator_imaging::analysis::GridHandle>,
+    /// The image input's readout wire: a frame's statistics complete no
+    /// earlier than the sensor has delivered its input window.
+    pub memory_outputs:
+        Option<fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputHandle>,
     pub routes: IrqRoutes,
     pub frames: StatisticsFrames,
     pub images: ImageFrames,
@@ -514,11 +519,14 @@ impl Block18000 {
             .filter(|_| live && !self.options.external_statistics);
         let computed = [(0, 2048), (1, 80), (2, 3072), (8, 256)];
         let selected = || {
-            computed.iter().copied().filter(|(destination, _)| match *destination {
-                0 | 1 => contrast,
-                2 => metering,
-                _ => optical_black.is_some(),
-            })
+            computed
+                .iter()
+                .copied()
+                .filter(|(destination, _)| match *destination {
+                    0 | 1 => contrast,
+                    2 => metering,
+                    _ => optical_black.is_some(),
+                })
         };
         let extras = selected().count();
         let same = self.spans.len() == base.len() + extras
@@ -632,6 +640,8 @@ impl Block18000 {
         } else {
             0
         };
+        let processing_ticks =
+            one_shot_delay(&self.wiring.memory_outputs, edge.tick, processing_ticks)?;
         self.pending = Some(Transfer {
             due: due(
                 edge.tick

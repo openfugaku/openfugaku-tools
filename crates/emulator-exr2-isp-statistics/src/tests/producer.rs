@@ -42,6 +42,25 @@ fn producer_with_black(
     metering: Option<fujimod_emulator_imaging::exr2_isp::options::metering::Arithmetic>,
     optical_black_level: Option<u32>,
 ) -> (Block18000, StatisticsFrames, ImageFrames, IrqRoutes, Memory) {
+    producer_with_readout(
+        hist,
+        width,
+        height,
+        pixels_per_tick,
+        metering,
+        optical_black_level,
+        None,
+    )
+}
+fn producer_with_readout(
+    hist: bool,
+    width: usize,
+    height: usize,
+    pixels_per_tick: Option<u64>,
+    metering: Option<fujimod_emulator_imaging::exr2_isp::options::metering::Arithmetic>,
+    optical_black_level: Option<u32>,
+    memory_outputs: Option<fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputHandle>,
+) -> (Block18000, StatisticsFrames, ImageFrames, IrqRoutes, Memory) {
     let images = ImageFrames::from_pixels(
         ImageLayout {
             width,
@@ -83,6 +102,7 @@ fn producer_with_black(
             mode_layout: Default::default(),
         },
         producer::Wiring {
+            memory_outputs,
             grid: None,
 
             frames: frames.clone(),
@@ -169,6 +189,7 @@ fn producer_with_raster_banks() -> (
             mode_layout: Default::default(),
         },
         producer::Wiring {
+            memory_outputs: None,
             grid: None,
             frames: frames.clone(),
             images: images.clone(),
@@ -458,6 +479,7 @@ fn external_statistics_preserve_a_span_overlapping_the_histogram_destination() {
             mode_layout: Default::default(),
         },
         producer::Wiring {
+            memory_outputs: None,
             grid: None,
             frames: frames.clone(),
             images: images.clone(),
@@ -890,6 +912,7 @@ fn producer_windows_and_completion_line_are_options() {
             mode_layout: fujimod_emulator_imaging::exr2_isp::options::producer::ModeLayout::ExrPro,
         },
         producer::Wiring {
+            memory_outputs: None,
             grid: None,
             frames: frames.clone(),
             images: images.clone(),
@@ -978,6 +1001,7 @@ fn exr_pro_layout_refuses_parameter_bank_arithmetic() {
         mode_layout: fujimod_emulator_imaging::exr2_isp::options::producer::ModeLayout::ExrPro,
     };
     let wiring = producer::Wiring {
+        memory_outputs: None,
         grid: None,
         frames,
         images,
@@ -1006,4 +1030,19 @@ fn optical_black_bank_reports_level_times_quarter_window() {
     for word in bank.as_chunks::<4>().0 {
         assert_eq!(u32::from_le_bytes(*word), cell);
     }
+}
+
+#[test]
+fn statistics_wait_for_the_last_line_of_the_input_window() {
+    let wire = fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputHandle::default();
+    let (mut d, frames, images, _, mut m) =
+        producer_with_readout(false, 4, 2, None, None, None, Some(wire.clone()));
+    wire.lock().unwrap().sensor_window_end = Some(500);
+    images
+        .publish(FrameEdge { index: 1, tick: 10 }, &[5; 16])
+        .unwrap();
+    frames.publish(FrameEdge { index: 1, tick: 10 }).unwrap();
+    advance(&mut d, &mut m, 10);
+    // The window's last line at 500, then the five-tick DMA.
+    assert_eq!(d.next_deadline(10), Some(505));
 }

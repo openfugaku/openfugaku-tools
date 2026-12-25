@@ -20,6 +20,7 @@ fn statistics(builder: Builder<'_>, model: Model) -> Result<Built, String> {
         frames,
         images,
         grid,
+        memory_outputs,
     } = model
     else {
         return Err("constructor called for another model kind".into());
@@ -32,6 +33,16 @@ fn statistics(builder: Builder<'_>, model: Model) -> Result<Built, String> {
                 .map(|name| {
                     Ok(fujimod_emulator_exr2_images::image_wire!(
                         resources, id, name, ImageGrid
+                    ))
+                })
+                .transpose()?,
+            memory_outputs: memory_outputs
+                .map(|name| {
+                    Ok(fujimod_emulator_exr2_images::image_wire!(
+                        resources,
+                        id,
+                        name,
+                        MemoryOutputs
                     ))
                 })
                 .transpose()?,

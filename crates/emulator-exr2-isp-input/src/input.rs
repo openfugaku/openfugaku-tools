@@ -25,6 +25,8 @@ use serde::{Deserialize, Serialize};
 /// read every comparator 0x3, 0x10003 (start), 0x80000003 (fire), 0x80010003
 /// (start), 0x3 (fire), in that order and no other.
 const COMPARATOR_OUTPUT: u32 = 0x8000_0000;
+/// The board timebase the declared readout pixel clock is converted to.
+const TICKS_PER_SECOND: u64 = 12_000_000;
 
 pub struct Wiring {
     pub frame_period: Option<fujimod_emulator_imaging::timing::FramePeriod>,
@@ -875,10 +877,22 @@ impl ImageInput {
     /// Ticks from a frame's edge until the sensor has delivered `lines` lines.
     fn line_ticks(&self, lines: u64) -> Option<u64> {
         let horizontal = u64::from((self.state.r[0x54 / 4] & 0x3fff) + 1);
+        let clocks = lines.checked_mul(horizontal)?;
         self.wiring
             .sensor
             .as_ref()?
-            .pixel_clock_ticks(lines.checked_mul(horizontal)?)
+            .pixel_clock_ticks(clocks)
+            .or_else(|| {
+                let ticks = u128::from(clocks) * u128::from(TICKS_PER_SECOND);
+                u64::try_from(ticks.div_ceil(u128::from(self.readout_pixel_clock_hz()?))).ok()
+            })
+    }
+    fn readout_pixel_clock_hz(&self) -> Option<u64> {
+        self.options
+            .clock
+            .as_ref()?
+            .readout_pixel_clock_hz
+            .map(u64::from)
     }
     /// The first line after the programmed input window (0x18).
     fn window_end_line(&self) -> u64 {
@@ -913,16 +927,17 @@ impl ImageInput {
         let Some(outputs) = &self.wiring.memory_outputs else {
             return Ok(());
         };
-        let end = match self.raw_delay_lines() {
-            Some(_) if self.window_programmed() => {
-                // The window can still be the last still's while live view
-                // clocks shorter frames, which end first.
-                let frame = u64::from(self.state.r[0x58 / 4] & 0x3fff) + 1;
-                self.line_ticks(self.window_end_line().min(frame))
-                    .map(|ticks| due(now, ticks))
-                    .transpose()?
-            }
-            _ => None,
+        let line_timed =
+            self.raw_delay_lines().is_some() || self.readout_pixel_clock_hz().is_some();
+        let end = if line_timed && self.window_programmed() {
+            // The window can still be the last still's while live view
+            // clocks shorter frames, which end first.
+            let frame = u64::from(self.state.r[0x58 / 4] & 0x3fff) + 1;
+            self.line_ticks(self.window_end_line().min(frame))
+                .map(|ticks| due(now, ticks))
+                .transpose()?
+        } else {
+            None
         };
         outputs
             .lock()

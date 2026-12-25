@@ -2060,6 +2060,7 @@ class ConstructionModelVariant53(TypedDict, total=False):
 class ConstructionModelVariant54(TypedDict, total=False):
     frames: Required[str]
     grid: NotRequired[str | None]
+    memory_outputs: NotRequired[str | None]
     images: Required[str]
     kind: Required[Literal["statistics"]]
     routes: Required[str]
@@ -4792,6 +4793,7 @@ class NativeImageInputInputsClock(TypedDict, total=False):
     gate_start_edges: NotRequired[bool]
     mode: Required[NativeImageInputInputsClockMode]
     raw_delay_lines: NotRequired[int | None]
+    readout_pixel_clock_hz: NotRequired[int | None]
     secondary: Required[bool]
     source: Required[NativeImageInputInputsClockSource]
 

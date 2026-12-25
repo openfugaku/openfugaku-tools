@@ -955,6 +955,10 @@ pub struct NativeImageInputInputsClock {
     /// input window, instead of after `raw_dma_ticks`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_delay_lines: Option<u32>,
+    /// Sensor pixel clock in hertz that times the end of the input window, on
+    /// a body whose sensor drives no frame clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readout_pixel_clock_hz: Option<u64>,
 }
 
 /// Declared NativeImageInputInputs startup inputs and execution limits.

@@ -1354,6 +1354,7 @@ fn producer_with_metering(
             mode_layout: Default::default(),
         },
         producer::Wiring {
+            memory_outputs: None,
             grid: None,
 
             frames: frames.clone(),
