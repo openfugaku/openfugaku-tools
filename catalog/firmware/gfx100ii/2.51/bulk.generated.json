@@ -1,0 +1,212 @@
+{
+  "$schema": "https://fujimod.com/schemas/bulk.generated.schema.json",
+  "schema": 1,
+  "id": "gfx100ii-251-bulk",
+  "firmware_id": "gfx100ii-251",
+  "product": "GFX100 II",
+  "internal_version": "2.66",
+  "code_alias": 0,
+  "source": {
+    "mechanism": "pattern_zero_base",
+    "registered_buffer": 70362712,
+    "source_state": 76047120,
+    "configuration_pointer": 36069848,
+    "configuration_bytes": 17956864,
+    "system_mode_address": 44641520,
+    "capacity": 65536
+  },
+  "window": {
+    "address": 0,
+    "size": 3221225472
+  },
+  "code_checks": [
+    {
+      "name": "bulk_30507c0",
+      "address": 50661312,
+      "size": 180,
+      "sha256": "21e36cd0b3fccced4e3df5db4dfa2808c8030883723e3483a2d839590715663d"
+    },
+    {
+      "name": "bulk_30511f4",
+      "address": 50663924,
+      "size": 184,
+      "sha256": "ba97bbdffaf02b120d6cd7b316ca08736d907bf83ddbdf999d9afaf8387ef18b"
+    },
+    {
+      "name": "bulk_3052050",
+      "address": 50667600,
+      "size": 196,
+      "sha256": "8bef7dc71d21dfdfc5333760b99b16627f06b188f801f72a9d5995d4d11e61ec"
+    },
+    {
+      "name": "bulk_30514ac",
+      "address": 50664620,
+      "size": 80,
+      "sha256": "32be310fd592a4e4c719887fa33029ddecce8a0487e1322ecd1414f5d4d71852"
+    },
+    {
+      "name": "bulk_3052308",
+      "address": 50668296,
+      "size": 388,
+      "sha256": "95117c0d1ce97285771c4fd626530e2d62e533bd951ea96f7293875adfaea245"
+    },
+    {
+      "name": "bulk_3050ae0",
+      "address": 50662112,
+      "size": 36,
+      "sha256": "d84cb594b6917f6172a73179c8b78d01d459981d2db215af71b255dfdcdffa5d"
+    },
+    {
+      "name": "bulk_3050b04",
+      "address": 50662148,
+      "size": 36,
+      "sha256": "6ad82f4c0c4380a3a90369f25b5f5e1e94a58a3ade0d16e2589f9b90e4907361"
+    },
+    {
+      "name": "bulk_3050ac0",
+      "address": 50662080,
+      "size": 32,
+      "sha256": "d2653c02c4c4f50b3f302cea05c6b6a943b41a084e799fd5542caccc58b4b11f"
+    },
+    {
+      "name": "bulk_15f62b8",
+      "address": 23028408,
+      "size": 12,
+      "sha256": "44f1b9b150bb53b5e23a1316b6370d618eea510b220a31e0d92636ee60e74330"
+    },
+    {
+      "name": "bulk_30f4dfc",
+      "address": 51334652,
+      "size": 224,
+      "sha256": "1f3d841e4b7fa25a162ab9f1d46687eb1eede24f5dd7ae4dba5bcf96d0d3aef9"
+    },
+    {
+      "name": "bulk_158e264",
+      "address": 22602340,
+      "size": 40,
+      "sha256": "98d3f1717b70b2780ce83aa7742820c29af7f8d4bd834400194f02d69c3862a7"
+    },
+    {
+      "name": "bulk_158e448",
+      "address": 22602824,
+      "size": 44,
+      "sha256": "bbc68f6fe1407755144d8343ecb4d9280ac25cdab96554500654fe4ea9ed3daa"
+    },
+    {
+      "name": "bulk_158e1d0",
+      "address": 22602192,
+      "size": 92,
+      "sha256": "08b15d10db35d64e119d742fb6c378cf54456f42a8f159731df6b47bfb8bfeb1"
+    },
+    {
+      "name": "bulk_1594844",
+      "address": 22628420,
+      "size": 284,
+      "sha256": "5e6eb27d378bb8b2aa16827ed544821e34b5d7515f4565edfd48ce47f0217ced"
+    },
+    {
+      "name": "bulk_3230d04",
+      "address": 52628740,
+      "size": 56,
+      "sha256": "b0e3b848587fc7cd13defde09ccdc7c7b32ff993b1c471e213aae6a4e87e11ab"
+    },
+    {
+      "name": "bulk_1428ef0",
+      "address": 21139184,
+      "size": 108,
+      "sha256": "e9068adaba8bdc29d68b0d9c1182b5917207c23a8969001bc79ada9f2d82e45b"
+    },
+    {
+      "name": "bulk_1428f5c",
+      "address": 21139292,
+      "size": 108,
+      "sha256": "58a073411e85ff5b1a50b1f44cb780d7e751ef97a8cc67c05fcc02981ad22c7b"
+    }
+  ],
+  "probes": [
+    {
+      "address": 50661312,
+      "size": 128
+    },
+    {
+      "address": 50663924,
+      "size": 128
+    }
+  ],
+  "mapped_probe": {
+    "name": "bulk_mapped_probe",
+    "address": 50659328,
+    "size": 4096,
+    "sha256": "48d7534029d1a7f2335db33aa688383626e98f46fd7fe6fad73d3c61efe0e11a"
+  },
+  "scopes": [
+    {
+      "name": "quick",
+      "basis": "Mapped update ranges in the RAM window through the highest located transfer-state address, rounded to 1 MiB. Static BSS and heap extents beyond it are not established.",
+      "ranges": [
+        {
+          "name": "firmware",
+          "address": 17825792,
+          "size": 58720256
+        }
+      ]
+    },
+    {
+      "name": "full",
+      "basis": "The recorded RAM capture window; its first 16 KiB and high SRAM are excluded.",
+      "ranges": [
+        {
+          "name": "ram",
+          "address": 0,
+          "size": 3221225472
+        }
+      ]
+    }
+  ],
+  "upload": {
+    "pointer": 70362712,
+    "pointer_bytes": 8,
+    "capacity_address": 70362720,
+    "configuration_checks": [],
+    "piece_bytes": 65536,
+    "address_alignment": 32,
+    "code_checks": [
+      {
+        "name": "bulk_upload_command",
+        "address": 50663208,
+        "size": 204,
+        "sha256": "d51459e789a6a6448822a137b6e09f90479dcfcab0d665e558e3790b01bdeca6"
+      },
+      {
+        "name": "bulk_upload_data",
+        "address": 50663568,
+        "size": 152,
+        "sha256": "8769b9deaa967989fe028cfe6b1a824443cd20525a5af002daa7e6f2dd871bea"
+      },
+      {
+        "name": "bulk_upload_complete",
+        "address": 50661684,
+        "size": 284,
+        "sha256": "5e5e94a0c1a00dc8010846ecfbda45058eb3743ee1b5dd6fb2e6d6aa559a9c1b"
+      },
+      {
+        "name": "bulk_upload_setup",
+        "address": 50667380,
+        "size": 220,
+        "sha256": "213a47a80f2c0cea0019d97b99496fcf65e77e15e1d45b3a296759be9e4a0323"
+      },
+      {
+        "name": "bulk_upload_dispatch",
+        "address": 50668296,
+        "size": 388,
+        "sha256": "95117c0d1ce97285771c4fd626530e2d62e533bd951ea96f7293875adfaea245"
+      },
+      {
+        "name": "bulk_upload_le32",
+        "address": 50662148,
+        "size": 36,
+        "sha256": "6ad82f4c0c4380a3a90369f25b5f5e1e94a58a3ade0d16e2589f9b90e4907361"
+      }
+    ]
+  }
+}

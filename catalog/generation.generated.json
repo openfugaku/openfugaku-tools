@@ -3,6 +3,88 @@
   "schema": 1,
   "firmwares": [
     {
+      "firmware_id": "gfx100ii-251",
+      "product": "GFX100 II",
+      "version": "2.51",
+      "internal_version": "2.66",
+      "tables": {
+        "bulk": {
+          "status": "available",
+          "errors": []
+        },
+        "card-files": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "card_files.locate",
+              "reason": "ValueError: card open: 0 checked routines in a mapped section"
+            }
+          ]
+        },
+        "controls": {
+          "status": "available",
+          "errors": []
+        },
+        "facts": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "service_entry.usb_condition",
+              "reason": "JIGBOOT producer or its complete USB/MCU conditions did not verify"
+            },
+            {
+              "locator": "service_exit.jig_deinit_link",
+              "reason": "Defaults completion/action slot verified; full UI/SYS deinit routing is not yet located"
+            },
+            {
+              "locator": "framebuffer",
+              "reason": "Runtime scanout is required; static inspection cannot confirm a live framebuffer"
+            }
+          ]
+        },
+        "flash": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "flash_error",
+              "reason": "mapped loader comparison control: 0 verified candidates"
+            }
+          ]
+        },
+        "memory-reservations": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "memory-reservations",
+              "reason": "ValueError: No reviewed AArch64 memory reservation seeds"
+            }
+          ]
+        },
+        "restart": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "restart",
+              "reason": "RestartCatalogError: No console callback transport facts for this firmware"
+            }
+          ]
+        },
+        "settings": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "settings",
+              "reason": "SettingsCatalogError: xp5: expected one flash/update bias"
+            }
+          ]
+        },
+        "state": {
+          "status": "available",
+          "errors": []
+        }
+      }
+    },
+    {
       "firmware_id": "gfx100rf-112",
       "product": "GFX100RF",
       "version": "1.12",
