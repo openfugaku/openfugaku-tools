@@ -120,3 +120,27 @@ test('verifyPatch refuses an entry without patch metadata', async () => {
     /patch/i,
   );
 });
+
+test('manual X-Processor 4 downloads have neither an updater nor an installer', () => {
+  const manual = {
+    ...shared,
+    id: 'xt3-511',
+    model: 'X-T3',
+    version: '5.11',
+    sha256: stock,
+    processor: 'X-Processor 4',
+    image_mode: 'xp4-sd-boot-v2-manual',
+    downloads: { sd_boot_v1: false, sd_boot_v1_installable: false },
+  };
+  expect(
+    validateIndex(index([manual, exrEntry()], { [exrStock]: 'test.fmpatch' })).firmwares,
+  ).toHaveLength(2);
+  for (const extra of [
+    { processor: 'X-Processor Pro' },
+    { mods: ['sd-autostart'] },
+    { release_manifest: 'XT3-511-latest.json' },
+    { patch_bytes: 4 },
+    { downloads: shared.downloads },
+  ])
+    expect(() => validateIndex(index([{ ...manual, ...extra }]))).toThrow(/invalid/);
+});

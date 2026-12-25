@@ -44,7 +44,7 @@ export function InstallSteps(props: {
   /** Names unzipped onto the SD card's top level. */
   files: readonly string[];
   /** SD boot v2's root files: the one automatic boot starts, and those to delete to remove FujiMod. */
-  boot?: { automatic: string; remove: readonly string[] };
+  boot?: { automatic: string | null; remove: readonly string[] };
   download: JSX.Element;
   /** Called with a message when a camera lacks boot instructions. */
   onError?: (message: string) => void;
@@ -207,7 +207,7 @@ export function InstallSteps(props: {
           </Step>
         </Show>
       </Steps>
-      <Show when={v2()}>
+      <Show when={v2() && props.boot?.automatic !== null}>
         <aside class="install-aside">
           <h3>Start FujiMod without holding buttons</h3>
           <p>To avoid needing to hold these buttons when starting the camera:</p>
@@ -236,6 +236,14 @@ export function InstallSteps(props: {
             Make sure <strong>SET-UP → FUJIMOD SET-UP → BOOT SETUP</strong> is set to{' '}
             <strong>MANUAL</strong>. Then, delete <FileList files={props.boot?.remove ?? []} /> from
             the SD card.
+          </p>
+        </aside>
+      </Show>
+      <Show when={v2() && props.boot?.automatic === null}>
+        <aside class="install-aside">
+          <h3>Remove Fujimod</h3>
+          <p>
+            Delete <FileList files={props.boot?.remove ?? []} /> from the SD card.
           </p>
         </aside>
       </Show>

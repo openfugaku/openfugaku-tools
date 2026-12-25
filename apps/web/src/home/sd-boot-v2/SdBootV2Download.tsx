@@ -15,6 +15,7 @@ import {
   offered,
   recipeCatalog,
   releaseCameras,
+  manualOnly,
   type CardCamera,
 } from './plan';
 import { buildCard } from './build';
@@ -93,7 +94,8 @@ export function SdBootV2Download(props: {
       processorTags: props.release?.processorTags,
     }),
   );
-  const pending = () => chosen().some((camera) => !releases().has(camera.id));
+  const pending = () =>
+    chosen().some((camera) => !manualOnly(camera) && !releases().has(camera.id));
   function choose(camera: CardCamera, checked: boolean) {
     const next = new Set(chosenIds());
     if (checked) next.add(camera.id);
@@ -109,7 +111,9 @@ export function SdBootV2Download(props: {
   const requested = new Set<string>();
   createEffect(chosen, (selection) => {
     if (!props.selection || !selection.length || !props.release) return;
-    for (const { id } of selection) {
+    for (const camera of selection) {
+      if (manualOnly(camera)) continue;
+      const { id } = camera;
       if (requested.has(id)) continue;
       requested.add(id);
       void loadOtaRelease(sdBootV2AssetBase(props.release, id), id)
@@ -283,7 +287,7 @@ export function SdBootV2Download(props: {
         firmwareId: camera.id,
         name: `${camera.model} version ${camera.version}`,
       }))}
-      files={['FUJIMOD', ...rootFiles()]}
+      files={boot()?.automatic === null ? rootFiles() : ['FUJIMOD', ...rootFiles()]}
       boot={boot()}
       download={undefined}
     />

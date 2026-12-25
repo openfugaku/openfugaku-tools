@@ -431,3 +431,37 @@ test('a model folder binds the manifest to one firmware version', () => {
   if (manifest.from !== 'data') throw Error('Expected an inline manifest.');
   expect(JSON.parse(new TextDecoder().decode(manifest.data)).firmware).toBe('X100VI-131');
 });
+
+test('manual X-Processor 4 SD cards use only their own two root files', () => {
+  const processor = 'X-Processor 4';
+  const manual = camera('XT3-511', processor);
+  const card = [
+    firmwareFile('FFINIT.BIN', digest('1'), 'xt3-511'),
+    firmwareFile('FFBOOT.BIN', digest('2'), 'xt3-511'),
+    firmwareFile('FFBOOT.BIN', digest('3'), 'xt4-212'),
+    file('FUJIMOD/RECIPES/A.JSN', digest('4')),
+    file('FUJIMOD/SETTINGS.JSN', digest('5')),
+  ];
+  const input = {
+    cameras: [manual],
+    card,
+    releases: new Map<string, SdBootV2Release>(),
+    processorTags: {},
+    excluded: new Set<string>(),
+  };
+  const plan = sdBootV2Plan(input);
+  expect(plan.problems).toEqual([]);
+  expect(plan.files).toEqual(card.slice(0, 2).map((row) => ({ ...row, from: 'release' })));
+  expect(sdBootV2For(processor)?.automatic).toBeNull();
+  expect(sdBootV2Plan({ ...input, card: card.slice(1) }).problems[0]).toContain('FFINIT.BIN');
+  const other = camera('X70-110');
+  expect(conflicting([other], [manual], card)).toContain(other.id);
+  expect(conflicting([manual], [other], card)).toContain(manual.id);
+  expect(sdBootV2Plan({ ...input, cameras: [other, manual] }).problems).toHaveLength(1);
+  const entry = release('xt3-511', 1, digest('a'));
+  const catalog = [{ sha256: entry.sha256, processor }] as Firmware[];
+  expect(releaseCameras([{ ...entry, image_mode: 'xp4-sd-boot-v2' }], catalog, card)).toEqual([]);
+  expect(
+    releaseCameras([{ ...entry, image_mode: 'xp4-sd-boot-v2-manual' }], catalog, card),
+  ).toHaveLength(1);
+});

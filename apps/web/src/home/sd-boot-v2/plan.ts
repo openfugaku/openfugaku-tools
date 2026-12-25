@@ -33,7 +33,7 @@ export interface SdBootV2Processor {
   /** Root files scoped to one body's catalog firmware id. */
   scoped?: readonly string[];
   /** The root file BOOT SETUP → AUTOMATIC starts from the SD card. */
-  automatic: string;
+  automatic: string | null;
   /** The root files to delete to remove FujiMod. */
   remove: readonly string[];
 }
@@ -43,6 +43,13 @@ const sdBootV2Processors: Record<string, SdBootV2Processor> = {
     stage2: 'FM_EXR2.BIN',
     automatic: 'FM_EXR2.BIN',
     remove: ['FFBOOT.BIN', 'FM_EXR2.BIN'],
+  },
+  'X-Processor 4': {
+    name: 'X-Processor 4',
+    shared: [],
+    scoped: ['FFINIT.BIN', 'FFBOOT.BIN'],
+    automatic: null,
+    remove: ['FFINIT.BIN', 'FFBOOT.BIN'],
   },
   'X-Processor Pro': {
     name: 'X-Processor Pro',
@@ -106,6 +113,7 @@ export function releaseCameras(
   return firmwares
     .flatMap((entry) => {
       const processor = catalog.find((known) => known.sha256 === entry.sha256)?.processor;
+      if (processor === 'X-Processor 4' && entry.image_mode !== 'xp4-sd-boot-v2-manual') return [];
       return processor &&
         sdBootV2For(processor) &&
         !sdBootV2Files(card, processor, entry.id).missing.length
@@ -158,6 +166,10 @@ export function conflicting(
         const owner = folders.get(sdBootV2SystemFolder(camera.id));
         const scopedOwner = scopedOwners.get(camera.processor);
         return (
+          chosen.some(
+            (other) =>
+              other.processor !== camera.processor && (manualOnly(other) || manualOnly(camera)),
+          ) ||
           (owner !== undefined && owner !== camera.id) ||
           (scopedOwner !== undefined && scopedOwner !== camera.id) ||
           bootFilesFor(card, camera.processor, camera.id).some(
@@ -183,6 +195,7 @@ export function recipeCatalog(files: readonly SdCardFile[] = []) {
 
 /** Whether an optional card file is useful to any of the cameras, by the mod that reads its folder. */
 export function offered(file: SdCardFile, cameras: readonly CardCamera[]) {
+  if (cameras.length && cameras.every(manualOnly)) return false;
   const mod = folderMods[file.path.split('/')[1] ?? ''];
   return !mod || cameras.some((camera) => camera.mods.includes(mod));
 }
@@ -210,6 +223,11 @@ export interface CardPlanInput {
 
 const json = (value: unknown) => new TextEncoder().encode(`${JSON.stringify(value, null, 2)}\n`);
 
+/** A manual loader has no update store or settings on the SD card. */
+export function manualOnly(camera: CardCamera) {
+  return sdBootV2For(camera.processor)?.automatic === null;
+}
+
 /** The download's files, or why it cannot be made. */
 export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; problems: string[] } {
   const files: PlannedFile[] = [],
@@ -224,6 +242,8 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
     return { ...file, from: 'release', ...(releaseTag === undefined ? {} : { releaseTag }) };
   };
   if (!input.cameras.length) return { files, problems: ['Choose a camera.'] };
+  if (input.cameras.length > 1 && input.cameras.some(manualOnly))
+    return { files, problems: ['Choose one camera for this manual SD card.'] };
   const rootFiles = new Map<string, string>();
   const scopedOwners = new Map<string, string>();
   const incomplete = new Set<string>();
@@ -252,6 +272,7 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
         problems.push(`The chosen cameras need different ${file.path} files.`);
     }
   }
+  if (input.cameras.some(manualOnly)) return { files, problems };
   for (const file of input.card)
     if (
       file.processor === undefined &&
