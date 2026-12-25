@@ -656,7 +656,7 @@ fn bezier_row(points: &[u16; GAIN_ROW_POINTS]) -> Box<[u16; 4096]> {
                 + 3 * u * u * t * p(1)
                 + 3 * u * t * t * p(2)
                 + t * t * t * p(3)
-                + (S * S * S >> 1))
+                + ((S * S * S) >> 1))
                 >> (3 * T_BITS);
             row[b] = out.clamp(0, i64::from(u16::MAX)) as u16;
         }
@@ -2040,7 +2040,7 @@ mod tests {
         for chunk in bytes
             .chunks_mut(pitch)
             .take(lines)
-            .flat_map(|row| row[..2 * width].chunks_exact_mut(2))
+            .flat_map(|row| row[..2 * width].as_chunks_mut::<2>().0.iter_mut())
         {
             chunk.copy_from_slice(&11000u16.to_le_bytes());
         }
@@ -2313,12 +2313,11 @@ mod tests {
         let (width, lines, pitch) = (24usize, 12usize, 64usize);
         let picture: Vec<u8> = (0..width)
             .flat_map(|x| {
-                let colour = if (8..16).contains(&x) {
+                if (8..16).contains(&x) {
                     [220u8, 40, 30]
                 } else {
                     [90u8, 120, 60]
-                };
-                colour
+                }
             })
             .collect();
         let mut bytes = vec![0u8; pitch * lines];
@@ -2506,8 +2505,8 @@ mod tests {
         // kernel sums to 1024), and black and white stay in range.
         let flat = vec![100u8; 25];
         assert!(filter.plane(&flat, 5, 5).iter().all(|v| *v == 100));
-        assert_eq!(filter.at(&vec![0u8; 25], 5, 5, 0, 0), 0);
-        assert_eq!(filter.at(&vec![255u8; 25], 5, 5, 4, 4), 255);
+        assert_eq!(filter.at(&[0u8; 25], 5, 5, 0, 0), 0);
+        assert_eq!(filter.at(&[255u8; 25], 5, 5, 4, 4), 255);
     }
 
     #[test]
@@ -2586,7 +2585,7 @@ mod tests {
             ([16, 128, 128], [8, 128, 128], [1, 128, 128]),
             ([240, 140, 120], [238, 138, 118], [219, 149, 108]),
         ];
-        for (input, both, no_b) in samples {
+        for (input, both, _no_b) in samples {
             assert_eq!(group.apply(input), both, "A->M3->B at {input:?}");
         }
         // Enable B clear (the film-12 PostYC vector): curve B is skipped.

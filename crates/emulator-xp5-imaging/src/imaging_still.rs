@@ -3840,7 +3840,7 @@ mod tests {
     fn the_gated_xt50_card_raw_profile_applies_row_e_and_selected_table() {
         // Flat raw samples 4096 on every CFA site.
         let mut template = vec![0u8; 0x10000];
-        for chunk in template[..64 * 12].chunks_exact_mut(2) {
+        for chunk in template[..64 * 12].as_chunks_mut::<2>().0.iter_mut() {
             chunk.copy_from_slice(&4096u16.to_le_bytes());
         }
         let mut words = std::collections::BTreeMap::new();
@@ -3917,11 +3917,7 @@ mod tests {
             let mut template = vec![0u8; 0x10000];
             for y in 0..lines {
                 for x in 0..width {
-                    let value = if (x as usize) < width / 2 {
-                        left
-                    } else {
-                        right
-                    };
+                    let value = if x < width / 2 { left } else { right };
                     let i = y * pitch + 2 * x;
                     template[i..i + 2].copy_from_slice(&value.to_le_bytes());
                 }
@@ -4072,7 +4068,7 @@ mod tests {
     #[test]
     fn the_gated_xt50_card_raw_profile_applies_the_group13_wrapper() {
         let mut template = vec![0u8; 0x10000];
-        for chunk in template[..64 * 12].chunks_exact_mut(2) {
+        for chunk in template[..64 * 12].as_chunks_mut::<2>().0.iter_mut() {
             chunk.copy_from_slice(&4096u16.to_le_bytes());
         }
         let mut words = std::collections::BTreeMap::new();
