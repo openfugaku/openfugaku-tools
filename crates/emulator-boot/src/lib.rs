@@ -19,6 +19,8 @@ pub mod patch;
 #[cfg(feature = "xp5-loader")]
 mod png_writer;
 pub mod post_mortem;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod state_artifact;
 pub mod symbols;
 use fujimod_emulator_board_graph as graph;
 mod exr2;

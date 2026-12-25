@@ -1522,6 +1522,7 @@ mod tests {
                 &Idle {
                     adc: &[4095; 15],
                     register: &|_| Ok(0),
+                    gpio: &|_| Ok(true),
                 },
                 1_000_000_000,
             )
@@ -1822,6 +1823,7 @@ mod tests {
         let idle = Idle {
             adc: &adc,
             register: &|_| Ok(0),
+            gpio: &|_| Ok(true),
         };
         let panel = compile(&options, &names, &nodes, &idle, 1_000_000_000).unwrap();
         let input = panel

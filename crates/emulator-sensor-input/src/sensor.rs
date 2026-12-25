@@ -1627,6 +1627,34 @@ impl Command {
     fn generator_run_bit(&self) -> bool {
         self.reg(GENERATOR_RUN) & 1 != 0
     }
+    /// Model +0x400 as a reset handshake: writing zero clears ready, which
+    /// returns after `ticks`; writing one cancels a pending reset. X-T50 1.32
+    /// uses this during sensor shutdown. Timing is a board assumption; no
+    /// effects on the other configuration words or the sensor are established.
+    /// Other boards retain the existing plain register unless they opt in.
+    pub fn with_unit_reset(mut self, ticks: u64) -> Result<Self, String> {
+        if ticks == 0 {
+            return Err("sensor unit reset needs positive latency".into());
+        }
+        self.unit_reset_ticks = Some(ticks);
+        Ok(self)
+    }
+    /// Finite unit operation started at +0x404. The optional virtual actuator
+    /// completes after a declared latency, with status +0x42c, mask +0x428 and
+    /// W1C acknowledgement +0x424. This does not synthesize a sensor image or
+    /// claim to model the electrical waveform/mechanical dust removal.
+    pub fn with_unit_sequence(mut self, ticks: u64, irq: u32) -> Result<Self, String> {
+        if self.unit_reset_ticks.is_none() || ticks == 0 {
+            return Err("sensor unit sequence needs reset and positive latency".into());
+        }
+        self.unit_sequence = Some((ticks, irq));
+        Ok(self)
+    }
+    fn unit_irq(&self, cx: &mut Cx<'_>) {
+        if let Some((_, irq)) = self.unit_sequence {
+            cx.set_irq(irq, self.reg(0x42c) & !self.reg(0x428) & 1 != 0);
+        }
+    }
     fn reg(&self, o: u64) -> u32 {
         self.state.registers.get(&o).copied().unwrap_or(0)
     }
