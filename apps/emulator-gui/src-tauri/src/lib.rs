@@ -583,6 +583,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn opening_height_fits_the_sidebar_without_shrinking_or_covering_the_dock() {
+        assert_eq!(opening_height(1016, 1072, 1800, 177, 2.0), 1370);
+        assert_eq!(opening_height(1016, 1072, 1800, 450, 2.0), 1744);
+        assert_eq!(opening_height(800, 828, 790, 20, 1.0), 800);
+    }
+
+    #[test]
     fn the_launcher_lists_the_camera_descriptions_in_a_setups_directory() {
         let directory = std::env::temp_dir().join(format!(
             "fujimod-setups-{}-{:?}",
@@ -886,6 +893,38 @@ fn log_line(line: String) {
     eprintln!("FUJIMOD window: {}", line.replace('\n', " | "));
 }
 
+// Grow by the actual overflow in CSS points, since the title bar can occupy part
+// of the native inner size. Window and work area measurements are in pixels.
+fn opening_height(inner: u32, outer: u32, work: u32, overflow: u32, scale: f64) -> u32 {
+    let available = work.saturating_sub(outer.saturating_sub(inner));
+    let wanted = inner.saturating_add((f64::from(overflow) * scale).ceil() as u32);
+    wanted.min(available).max(inner)
+}
+
+#[tauri::command]
+fn fit_sidebar(window: tauri::WebviewWindow, overflow: u32) -> tauri::Result<()> {
+    if window.is_fullscreen()? || window.is_maximized()? {
+        return Ok(());
+    }
+    let Some(monitor) = window.current_monitor()? else {
+        return Ok(());
+    };
+    let mut size = window.inner_size()?;
+    let target = opening_height(
+        size.height,
+        window.outer_size()?.height,
+        monitor.work_area().size.height,
+        overflow,
+        window.scale_factor()?,
+    );
+    if target > size.height {
+        size.height = target;
+        window.set_size(size)?;
+        window.center()?;
+    }
+    Ok(())
+}
+
 /// Screen points in one inch on the display showing `window`, where the
 /// system reports the display's physical size.
 #[tauri::command]
@@ -903,18 +942,6 @@ fn points_per_inch(window: tauri::WebviewWindow) -> Option<f64> {
 
 #[cfg(target_os = "macos")]
 mod window_shape;
-
-/// Width of the controls panel beside the camera screen, in points.
-const PANEL: f64 = 360.0;
-/// Width over height of the camera screen.
-const SCREEN: f64 = 3.0 / 2.0;
-/// Height of the status bar under the camera screen, in points.
-const BAR: f64 = 28.0;
-
-/// Content width of the camera window for a content height.
-fn window_width(height: f64) -> f64 {
-    (height - BAR) * SCREEN + PANEL
-}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -936,12 +963,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 tauri::WebviewUrl::App("index.html".into()),
             )
             .title("Fujimod Emulator")
-            .inner_size(window_width(920.0), 920.0)
-            .min_inner_size(window_width(640.0), 640.0)
+            // Start at the LCD's 720 × 480 plus the control panel and status bar.
+            .inner_size(1080.0, 508.0)
+            .min_inner_size(720.0, 420.0)
+            .center()
+            // Match the page while WebKit catches up with live resizing.
+            .background_color(tauri::window::Color(11, 11, 12, 255))
             .visible(false)
             .build()?;
-            #[cfg(target_os = "macos")]
-            window_shape::constrain(window.ns_window()?)?;
             window.show()?;
             Ok(())
         })
@@ -961,6 +990,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             restart,
             reveal_log,
             log_line,
+            fit_sidebar,
             points_per_inch,
             close
         ])
