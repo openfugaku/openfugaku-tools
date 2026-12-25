@@ -136,7 +136,7 @@
               "enable": 25,
               "seconds": 37
             },
-            "basis": "Four-byte frames with a check byte (written by 0x11f6920). The register numbers are those 2.04 reads or writes on the way to live view. The values of registers 0, 4 and 16 are those of the public X-E4 record, where they are declared; not measured on an X-T30 II. They are needed: with 0 in register 0 or 16 2.04 draws no picture, and with 0 in register 4 it does not react to buttons. The other registers are 0 because their values are not known, so the battery, clock and USB power state shown in a run say nothing about a camera.",
+            "basis": "Four-byte frames with a check byte (written by 0x11f6920). The register numbers are those 2.04 reads or writes on the way to live view. The values of registers 0, 4 and 16 are those of the public X-E4 record, where they are declared; not measured on an X-T30 II. They are needed: with 0 in register 0 or 16 2.04 draws no picture, and with 0 in register 4 it does not react to buttons. Register 3 is a temperature: 0x11f5500 looks up a quarter of its value in a table of 91 entries and subtracts 20. 520, also the value of the X-E4 record, is 25 degrees Celsius there; 0 is 70 degrees, and 2.04 then shows its temperature warning within half a minute and stops live view. The other registers are 0 because their values are not known, so the battery, clock and USB power state shown in a run say nothing about a camera.",
             "chip_select": {
               "active_high": true,
               "pin": 5,
@@ -150,7 +150,7 @@
               "2": 0,
               "25": 0,
               "29": 0,
-              "3": 0,
+              "3": 520,
               "30": 0,
               "34": 0,
               "35": 0,
