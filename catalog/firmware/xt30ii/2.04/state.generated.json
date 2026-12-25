@@ -1,0 +1,20 @@
+{
+  "$schema": "https://fujimod.com/schemas/state.generated.schema.json",
+  "schema": 1,
+  "id": "xt30ii-204-state",
+  "firmware_id": "xt30ii-204",
+  "regions": [
+    {
+      "name": "resident-5",
+      "address": 16912384,
+      "size": 7392208,
+      "constant": false
+    },
+    {
+      "name": "resident-6",
+      "address": 31531008,
+      "size": 9277440,
+      "constant": false
+    }
+  ]
+}
