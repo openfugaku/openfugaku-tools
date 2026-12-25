@@ -1430,7 +1430,7 @@ fn common_open_checks_generation_before_loading_startup_files() {
 
 #[test]
 fn exr2_construction_connects_the_declared_sensor_to_a_physical_scene() {
-    for firmware in ["xe2-411", "xe2s-111"] {
+    for firmware in ["xe2-411", "xe2s-111", "xt10-131"] {
         let prepared = prepare(firmware, &[]).unwrap();
         let sensor = exr2::SENSOR_FRAMES;
         assert_eq!(prepared.scene["sensors"][sensor]["pixels"], "rgb24");
@@ -1530,7 +1530,7 @@ fn exr2_construction_connects_the_x30_register_record_sensor() {
 #[test]
 fn exr2_x_trans_bodies_declare_the_avc_codec() {
     let x70 = prepare("x70-110-rec", &[]).unwrap();
-    for firmware in ["xe2-411", "xe2s-111"] {
+    for firmware in ["xe2-411", "xe2s-111", "xt10-131"] {
         let run = prepare(firmware, &[]).unwrap();
         assert_eq!(
             model(&run, "avc_codec"),
@@ -1673,7 +1673,7 @@ fn exr2_construction_declares_the_xe2_still_chain() {
 
 #[test]
 fn exr2_construction_answers_its_face_detector_with_declared_results() {
-    for firmware in ["xe2-411", "xe2s-111"] {
+    for firmware in ["xe2-411", "xe2s-111", "xt10-131"] {
         face_results(firmware);
     }
 }
