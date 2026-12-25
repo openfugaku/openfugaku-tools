@@ -551,6 +551,30 @@
         "kind": "button"
       }
     },
+    "eye_sensor": {
+      "name": "Eye sensor",
+      "location": "rear",
+      "short_name": "EYE SENSOR",
+      "connection_ids": [
+        "proximity-sensor-bus"
+      ],
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "away",
+          "label": "away"
+        },
+        {
+          "id": "near",
+          "label": "near"
+        }
+      ],
+      "mechanical": false,
+      "behavior": {
+        "kind": "switch"
+      }
+    },
     "flash_pop_up_lever": {
       "name": "Flash pop-up lever",
       "location": "top",

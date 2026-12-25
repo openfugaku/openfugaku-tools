@@ -27,7 +27,9 @@
         }
       ],
       "dram_basis": "The firmware memory map and the supplied Linux device tree (identical to X-T5 4.31's, SHA-256 9cb8691a..., mem=256M) end at 1.5 GiB; installed capacity is unmeasured.",
-      "limits": []
+      "limits": [
+        "UNVERIFIED: the GPIO outputs start with both SPI5 chip selects (12.8 and 12.10) high, so neither panel is selected before the firmware selects one; the levels a camera starts with are not measured."
+      ]
     },
     "inputs": {
       "kind": "xp5",
@@ -61,6 +63,17 @@
           "source": "firmware_update",
           "erased_tail": 255,
           "seeds": []
+        },
+        {
+          "kind": "gpio",
+          "block_id": "gpio",
+          "levels": [],
+          "outputs": [
+            {
+              "port": 12,
+              "levels": 1280
+            }
+          ]
         }
       ],
       "parts": [
@@ -161,6 +174,12 @@
         "controller_id": "spi5",
         "connection_id": "serial-command-8-read-spi5-bus",
         "select_connection_id": "serial-command-8-read-spi5-select"
+      },
+      {
+        "part_id": "serial-command-8",
+        "controller_id": "spi5",
+        "connection_id": "serial-command-8-spi5-bus",
+        "select_connection_id": "serial-command-8-spi5-select"
       }
     ],
     "gpio_feedback": [
@@ -454,6 +473,35 @@
       ]
     },
     {
+      "id": "serial-command-8-spi5-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-8-spi5-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 10,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xs20-330"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xs20-330",
+            "address": 21207204,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
       "id": "lens-detect",
       "kind": "lens",
       "signals": [
@@ -667,6 +715,41 @@
       }
     },
     {
+      "id": "proximity-sensor-bus",
+      "kind": "sensor",
+      "signals": [
+        {
+          "kind": "serial",
+          "block_id": "i2c1",
+          "channel": 0,
+          "address": 57
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 122
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xs20-330"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xs20-330",
+            "address": 20838856,
+            "space": "code"
+          },
+          {
+            "firmware_id": "xs20-330",
+            "address": 20838616,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
       "id": "sd-card-detect",
       "kind": "sd-card",
       "signals": [
@@ -710,9 +793,11 @@
     "unidentified-serial-device",
     "serial-command-16-read",
     "serial-command-8-read",
+    "serial-command-8",
     "xt5-stabilizer-stage",
     "xf18-55-lens",
-    "xs20-touch-panel"
+    "xs20-touch-panel",
+    "tmd2772"
   ],
   "wiring": [
     {
@@ -730,6 +815,12 @@
       "target_id": "xs20-touch-panel",
       "signal": "serial_data",
       "address": 36
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "tmd2772",
+      "signal": "serial_data",
+      "address": 57
     }
   ]
 }

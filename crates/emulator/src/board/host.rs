@@ -224,7 +224,7 @@ impl Board {
             match slot.domain {
                 None => state.with_host(&self.cpus, |bus, host| {
                     Ok(apply_capability_input::<C, R>(
-                        id,
+                        slot.device,
                         bus.bus_view(slot.device),
                         bus.device_dyn_mut(slot.device)?,
                         host,
@@ -235,7 +235,11 @@ impl Board {
                     domain.with_side_capability(slot.device, host, |device, host| {
                         // `Bus::from_graph` refuses a domain device with a bus view.
                         Ok(apply_capability_input::<C, R>(
-                            id, None, device, host, input,
+                            slot.device,
+                            None,
+                            device,
+                            host,
+                            input,
                         ))
                     })
                 }),
@@ -300,7 +304,7 @@ impl Board {
             match slot.domain {
                 None => state.with_host(&self.cpus, |bus, host| {
                     Ok(apply_device_input::<T, R>(
-                        id,
+                        slot.device,
                         bus.bus_view(slot.device),
                         bus.device_mut::<T>(slot.device)?,
                         host,
@@ -310,7 +314,13 @@ impl Board {
                 Some(_) => state.with_domain_host(&self.cpus, |host, domain| {
                     domain.with_side_device_inputs::<T, _>(slot.device, host, |device, host| {
                         // `Bus::from_graph` refuses a domain device with a bus view.
-                        Ok(apply_device_input::<T, R>(id, None, device, host, input))
+                        Ok(apply_device_input::<T, R>(
+                            slot.device,
+                            None,
+                            device,
+                            host,
+                            input,
+                        ))
                     })
                 }),
             }
@@ -322,7 +332,8 @@ impl Board {
 }
 
 /// Run one external capability input against a device and the host that
-/// carries its guest time, DMA and IRQ wires.
+/// carries its guest time, DMA and IRQ wires. `id` is the device's number on
+/// its own bus: events the input schedules are delivered by that number.
 fn apply_capability_input<C: fujimod_emulator_devices::capability::Capability + ?Sized, R>(
     id: usize,
     bus_view: Option<fujimod_emulator_devices::BusView>,
@@ -343,7 +354,8 @@ fn apply_capability_input<C: fujimod_emulator_devices::capability::Capability + 
     }
 }
 
-/// Run one external device input against a device and its host.
+/// Run one external device input against a device and its host. `id` is the
+/// device's number on its own bus, as for `apply_capability_input`.
 fn apply_device_input<T: Device, R>(
     id: usize,
     bus_view: Option<fujimod_emulator_devices::BusView>,
@@ -402,10 +414,11 @@ fn plain(value: &fujimod_emulator_devices::Value) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::super::{Board, bus, domain, memory};
-    use fujimod_emulator_cpu::timeline::Ratio;
+    use fujimod_emulator_cpu::timeline::{Ratio, Target};
     use fujimod_emulator_cpu::{Cpu, Model};
     use fujimod_emulator_cpu_unicorn::Library;
-    use fujimod_emulator_devices::Device;
+    use fujimod_emulator_devices::capability::ProximityInput;
+    use fujimod_emulator_devices::{Cx, Device};
 
     struct DomainProbe;
     impl Device for DomainProbe {
@@ -421,22 +434,25 @@ mod tests {
         }
     }
 
+    fn cpu() -> Box<dyn Cpu> {
+        let raw = Library::linked()
+            .unwrap()
+            .open(Model::CortexR5F, 4 << 20)
+            .unwrap();
+        Box::new(
+            fujimod_emulator_cpu_unicorn::rprofile::core::Core::new(
+                raw,
+                fujimod_emulator_cpu_unicorn::rprofile::core::Options::default(),
+                fujimod_emulator_cpu_unicorn::rprofile::core::Wiring {
+                    memory: Default::default(),
+                },
+            )
+            .unwrap(),
+        )
+    }
+
     #[test]
     fn device_states_includes_device_domain() {
-        let library = Library::linked().unwrap();
-        let make_cpu = || -> Box<dyn Cpu> {
-            let raw = library.open(Model::CortexR5F, 4 << 20).unwrap();
-            Box::new(
-                fujimod_emulator_cpu_unicorn::rprofile::core::Core::new(
-                    raw,
-                    fujimod_emulator_cpu_unicorn::rprofile::core::Options::default(),
-                    fujimod_emulator_cpu_unicorn::rprofile::core::Wiring {
-                        memory: Default::default(),
-                    },
-                )
-                .unwrap(),
-            )
-        };
         let mut local = bus::Bus::new(bus::Mode::Strict);
         let device = local
             .register(0x8000_0000, 0x1000, Box::new(DomainProbe))
@@ -455,7 +471,7 @@ mod tests {
         )
         .unwrap();
         let mut board = Board::new(
-            vec![make_cpu()],
+            vec![cpu()],
             shared,
             Ratio::new(1, 1).unwrap(),
             None,
@@ -467,6 +483,95 @@ mod tests {
         assert_eq!(
             board.device_states("domain-probe").unwrap(),
             serde_json::json!([{"ok": true}])
+        );
+    }
+
+    /// Schedules its token when an external sample arrives.
+    struct InputProbe;
+    impl Device for InputProbe {
+        fn name(&self) -> &'static str {
+            "input-probe"
+        }
+        fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+            0
+        }
+        fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {}
+        fn proximity_input(&self) -> Option<&(dyn ProximityInput + 'static)> {
+            Some(self)
+        }
+        fn proximity_input_mut(&mut self) -> Option<&mut (dyn ProximityInput + 'static)> {
+            Some(self)
+        }
+    }
+    impl ProximityInput for InputProbe {
+        fn admit_sample(&self, _: u8, _: u16) -> Result<(), String> {
+            Ok(())
+        }
+        fn set_sample(&mut self, cx: &mut Cx<'_>, _: u8, sample: u16) -> Result<(), String> {
+            cx.schedule(cx.now() + 1, u64::from(sample));
+            Ok(())
+        }
+    }
+
+    /// Board-wide and bus-local numbers differ once a board has two buses. An
+    /// event scheduled by an input must come back to the device that took it.
+    #[test]
+    fn events_scheduled_by_an_input_return_to_the_device_on_its_own_bus() {
+        let mut local = bus::Bus::new(bus::Mode::Strict);
+        let in_domain = local
+            .register(0x8000_0000, 0x1000, Box::new(DomainProbe))
+            .unwrap();
+        let mut main = bus::Bus::new(bus::Mode::Strict);
+        let on_main = main
+            .register(0x9000_0000, 0x1000, Box::new(InputProbe))
+            .unwrap();
+        let slot = |domain: Option<&str>, device| bus::DeviceSlot {
+            domain: domain.map(String::from),
+            device,
+        };
+        let (shared, seed, slots) = domain::seed(
+            "m4",
+            bus::GraphBuses {
+                shared: main,
+                domains: [("m4".into(), local)].into(),
+                slots: vec![slot(Some("m4"), in_domain), slot(None, on_main)],
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+        let mut board = Board::new(
+            vec![cpu()],
+            shared,
+            Ratio::new(1, 1).unwrap(),
+            None,
+            vec![true],
+            memory::Memory::default(),
+        )
+        .unwrap();
+        board.attach_domain(seed.unwrap(), slots, 0).unwrap();
+
+        let id = 1;
+        assert_ne!(id, on_main, "the two numbers must differ in this board");
+        board
+            .capability_input::<dyn ProximityInput, _>(id, |input, cx| input.set_sample(cx, 0, 7))
+            .unwrap();
+        board
+            .device_input::<InputProbe, _>(id, |input, cx| input.set_sample(cx, 0, 8))
+            .unwrap();
+        let events = board
+            .state
+            .borrow()
+            .timeline
+            .device_events_through(u64::MAX);
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| (event.target, event.token))
+                .collect::<Vec<_>>(),
+            [
+                (Target::DeviceEvent(on_main), 7),
+                (Target::DeviceEvent(on_main), 8)
+            ]
         );
     }
 }

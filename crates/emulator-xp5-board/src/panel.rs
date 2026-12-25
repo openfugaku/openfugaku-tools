@@ -1077,56 +1077,58 @@ mod tests {
     }
 
     #[test]
-    fn xh2s_declares_two_eye_sensor_poses() {
-        let resolved = ResolvedConfiguration::bundled("xh2s-730").unwrap();
-        let controls = resolved.reference.physical_controls.as_ref().unwrap();
-        let positions = controls["controls"]["eye_sensor"]["positions"]
-            .as_array()
+    fn bodies_with_an_eye_control_declare_its_two_poses() {
+        for firmware in ["xh2s-730", "xs20-330"] {
+            let resolved = ResolvedConfiguration::bundled(firmware).unwrap();
+            let controls = resolved.reference.physical_controls.as_ref().unwrap();
+            let positions = controls["controls"]["eye_sensor"]["positions"]
+                .as_array()
+                .unwrap();
+            assert_eq!(
+                positions
+                    .iter()
+                    .map(|pose| pose["id"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["away", "near"]
+            );
+            let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
+            let names = crate::ladder_controls::panel_names(&resolved).unwrap();
+            let nodes = Nodes {
+                adc: "adc".into(),
+                gpio: "gpio".into(),
+                power: ("spi".into(), 0),
+                rear_dial: None,
+                front_dial: None,
+                fn_dial: None,
+            };
+            let panel = compile(
+                &options,
+                &names,
+                &nodes,
+                &Idle {
+                    adc: &[4095; 15],
+                    register: &|_| Ok(0),
+                },
+                1_000_000_000,
+            )
             .unwrap();
-        assert_eq!(
-            positions
-                .iter()
-                .map(|pose| pose["id"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            ["away", "near"]
-        );
-        let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
-        let names = crate::ladder_controls::panel_names(&resolved).unwrap();
-        let nodes = Nodes {
-            adc: "adc".into(),
-            gpio: "gpio".into(),
-            power: ("spi".into(), 0),
-            rear_dial: None,
-            front_dial: None,
-            fn_dial: None,
-        };
-        let panel = compile(
-            &options,
-            &names,
-            &nodes,
-            &Idle {
-                adc: &[4095; 15],
-                register: &|_| Ok(0),
-            },
-            1_000_000_000,
-        )
-        .unwrap();
-        let switches = SwitchPanel::new(panel.wiring).unwrap();
-        assert_eq!(switches.positions()["eye_sensor"], "away");
-        let near = switches.transition("eye_sensor", "near").unwrap();
-        assert!(near.signals().unwrap().contains(&Signal::Proximity {
-            node: "0xff925000".into(),
-            address: 0x39,
-            sample: 1023,
-        }));
-        assert!(near.transition("eye_sensor", "invalid").is_err());
-        assert!(
-            panel
-                .confirmation
-                .actuators
-                .iter()
-                .any(|actuator| actuator.id == "eye_sensor")
-        );
+            let switches = SwitchPanel::new(panel.wiring).unwrap();
+            assert_eq!(switches.positions()["eye_sensor"], "away");
+            let near = switches.transition("eye_sensor", "near").unwrap();
+            assert!(near.signals().unwrap().contains(&Signal::Proximity {
+                node: "0xff925000".into(),
+                address: 0x39,
+                sample: 1023,
+            }));
+            assert!(near.transition("eye_sensor", "invalid").is_err());
+            assert!(
+                panel
+                    .confirmation
+                    .actuators
+                    .iter()
+                    .any(|actuator| actuator.id == "eye_sensor")
+            );
+        }
     }
 
     #[test]
@@ -1362,7 +1364,7 @@ mod tests {
         for node in layout["layout"].as_array().unwrap() {
             bound(node, &mut ids);
         }
-        assert_eq!(ids.len(), 24);
+        assert_eq!(ids.len(), 25);
         // The panel draws these disabled. The aperture ring is offered only once a session
         // mounts a lens; the Bluetooth key has no located wiring.
         let unwired = std::collections::BTreeSet::from(["aperture_ring", "bluetooth_button"]);

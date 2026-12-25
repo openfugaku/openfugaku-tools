@@ -874,7 +874,7 @@ function sports(m: string, w: number, h: number, cx: number) {
   const top = s ? 14 : 18.7,
     seam = top + 15;
   const base =
-    topStrip(w, h, cx, top, seam, !s && !first, false, !s, h2s) +
+    topStrip(w, h, cx, top, seam, !s && !first, false, !s, s20 || h2s) +
     key(first ? del : drive, 10, seam - 8, 'delete') +
     key(play, 20.5, seam - 8, 'play') +
     (first ? '' : text(10, seam - 2.6, 'DRIVE', 1.52, 6)) +

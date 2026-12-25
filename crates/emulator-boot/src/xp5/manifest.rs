@@ -276,11 +276,11 @@ pub(crate) fn preload_length(preload: &Preload) -> Result<u64, String> {
 mod tests {
     use super::BootState;
 
-    fn xh2s_windows() -> Vec<fujimod_emulator_devices::graph::DeviceWindow> {
-        BootState::for_firmware("xh2s-730", None)
+    fn windows(firmware: &str) -> Vec<fujimod_emulator_devices::graph::DeviceWindow> {
+        BootState::for_firmware(firmware, None)
             .unwrap()
             .with_catalog_windows(
-                &fujimod_catalog_resolution::ResolvedConfiguration::bundled("xh2s-730").unwrap(),
+                &fujimod_catalog_resolution::ResolvedConfiguration::bundled(firmware).unwrap(),
             )
             .unwrap()
             .device
@@ -317,41 +317,47 @@ mod tests {
     }
 
     #[test]
-    fn xh2s_viewfinder_writes_use_spi_mode_zero() {
-        let windows = xh2s_windows();
-        let spi = windows
-            .iter()
-            .find(|device| device.base == 0xff91_5000)
-            .unwrap();
-        let endpoints = spi.options["endpoints"].as_array().unwrap();
-        let evf = endpoints
-            .iter()
-            .find(|endpoint| {
-                endpoint["select"]["port"].as_integer() == Some(12)
-                    && endpoint["select"]["pin"].as_integer() == Some(10)
-            })
-            .unwrap();
-        assert_eq!(evf["part"]["bits"].as_integer(), Some(8));
-        assert_eq!(evf["part"]["mode"].as_integer(), Some(0));
+    fn viewfinder_writes_use_spi_mode_zero() {
+        for firmware in ["xh2s-730", "xs20-330"] {
+            let windows = windows(firmware);
+            let spi = windows
+                .iter()
+                .find(|device| device.base == 0xff91_5000)
+                .unwrap();
+            let endpoints = spi.options["endpoints"].as_array().unwrap();
+            let evf = endpoints
+                .iter()
+                .find(|endpoint| {
+                    endpoint["select"]["port"].as_integer() == Some(12)
+                        && endpoint["select"]["pin"].as_integer() == Some(10)
+                })
+                .unwrap();
+            assert_eq!(evf["part"]["bits"].as_integer(), Some(8), "{firmware}");
+            assert_eq!(evf["part"]["mode"].as_integer(), Some(0), "{firmware}");
+        }
     }
 
     #[test]
-    fn xh2s_proximity_sensor_raises_its_body_interrupt() {
-        let windows = xh2s_windows();
-        let bus = windows
-            .iter()
-            .find(|device| device.base == 0xff92_5000)
-            .unwrap();
-        let targets = bus.options["targets"].as_array().unwrap();
-        let part = |address| {
-            &targets
+    fn proximity_sensor_raises_its_body_interrupt() {
+        for firmware in ["xh2s-730", "xs20-330"] {
+            let windows = windows(firmware);
+            let bus = windows
                 .iter()
-                .find(|target| target["address"].as_integer() == Some(address))
-                .unwrap()["part"]
-        };
-        assert_eq!(part(0x39)["kind"].as_str(), Some("tmd2772-proximity"));
-        assert_eq!(part(0x39)["interrupt"].as_integer(), Some(122));
-        assert!(part(0x36).get("interrupt").is_none());
+                .find(|device| device.base == 0xff92_5000)
+                .unwrap();
+            let targets = bus.options["targets"].as_array().unwrap();
+            let part = |address| {
+                targets
+                    .iter()
+                    .find(|target| target["address"].as_integer() == Some(address))
+                    .map(|target| &target["part"])
+            };
+            let sensor = part(0x39).unwrap();
+            assert_eq!(sensor["kind"].as_str(), Some("tmd2772-proximity"));
+            assert_eq!(sensor["interrupt"].as_integer(), Some(122), "{firmware}");
+            // Another target on the same bus gets no interrupt from it.
+            assert!(part(0x36).is_none_or(|other| other.get("interrupt").is_none()));
+        }
     }
 
     #[test]

@@ -43,6 +43,16 @@
           }
         },
         {
+          "kind": "control",
+          "id": "eye_sensor",
+          "variant": "segment",
+          "caption": "EYE SENSOR",
+          "labels": {
+            "away": "AWAY",
+            "near": "NEAR"
+          }
+        },
+        {
           "kind": "row",
           "className": "pairrow",
           "children": [
