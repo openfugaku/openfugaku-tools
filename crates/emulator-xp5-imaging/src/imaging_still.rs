@@ -1426,6 +1426,9 @@ fn rifp_lines(
                 .with_chroma_ratio()
                 // The lens-shading field of the sensor frame this run develops.
                 .with_shading(super::colour::Shading::xt50(raw.width(), raw.lines()))
+                // The extra-colour bank 0 of the film-9/11/12 develop passes (inert on the
+                // films whose header bit 14 is clear).
+                .with_extra_colour(word)
         } else {
             path.with_lut(
                 film_lut.and_then(|mem| super::colour::FilmLut::from_words(|o| mem.word(o))),
@@ -4123,5 +4126,97 @@ mod tests {
             xt50_develop(&template, &words, None, false),
             xt50_develop(&template, &off, None, false)
         );
+    }
+
+    /// The gated X-T50 card-RAW profile's extra-colour stage (Session 46a, group 4 g6): with the
+    /// film-9 bank-0 words and bit 14 of `0xffd07100` set the developed plane changes; the same
+    /// words with bit 14 clear, and the default profile with the bit set, develop bit-identical
+    /// lines. The stage moves chroma only, never the luma byte.
+    #[test]
+    fn the_gated_xt50_card_raw_profile_applies_extra_colour() {
+        let (width, lines, pitch) = (32usize, 12usize, 64usize);
+        // A chroma-rich frame: the CFA sites of one pair see strongly different levels.
+        let mut template = vec![0u8; 0x10000];
+        for y in 0..lines {
+            for x in 0..width {
+                let value = 1200u16 + 700 * (x as u16 % 5) + 500 * (y as u16 % 3);
+                let i = y * pitch + 2 * x;
+                template[i..i + 2].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, pitch as u32),
+            (0x20, (lines as u32) << 16 | width as u32),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 2 * width as u32),
+            (0x4004, 0x000c_0e06),
+            // The identity chroma 2 x 2 the header's bit 4 selects (so the header swap below
+            // leaves the chroma stage off in both runs).
+            (0x5234, 0x0000_0400),
+            (0x5238, 0x0000_0400),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        let line_bytes = 4 * width / 2;
+        // No extra colour: the header has no bit 14 and bank 0 is empty.
+        let plain = xt50_develop_line(&template, &words, None, true, line_bytes);
+
+        // The traced film-9 bank 0 (header 0x30115415, bit 14 set) and its off twin.
+        let bank: [(u64, u32); 14] = [
+            (0x5300, 0x079b_01f6),
+            (0x5304, 0x01f6_0065),
+            (0x5308, 0x00b5_0112),
+            (0x530c, 0x0000_01a0),
+            (0x5310, 0x0e25_0000),
+            (0x5314, 0x0000_0ef5),
+            (0x5318, 0x0100_0100),
+            (0x531c, 0x000e_00df),
+            (0x5320, 0x00c8_2800),
+            (0x5324, 0),
+            (0x5328, 0),
+            (0x532c, 0x0100_0100),
+            (0x5330, 0x0000_0100),
+            (0x5334, 0x0064_001e),
+        ];
+        let mut on = words.clone();
+        on.insert(0x5100u64, 0x3011_5415);
+        for (offset, value) in bank {
+            on.insert(offset, value);
+        }
+        let mut off = on.clone();
+        off.insert(0x5100u64, 0x3011_1415);
+        let with = xt50_develop_line(&template, &on, None, true, line_bytes);
+        let without = xt50_develop_line(&template, &off, None, true, line_bytes);
+        // Bit 14 clear: bit-identical to the run without any extra-colour words, and to the
+        // plain gated run (the bank words are inert on their own).
+        assert_eq!(without, plain);
+        // Bit 14 set: the plane changes (chroma only).
+        assert_ne!(with, plain);
+        let mut moved_chroma = 0;
+        for (i, pair) in plain.chunks(4).enumerate() {
+            let other = &with[4 * i..4 * i + 4];
+            assert_eq!(pair[0], other[0], "pixel {} luma", 2 * i);
+            assert_eq!(pair[1], other[1], "pixel {} luma", 2 * i + 1);
+            if pair[2] != other[2] || pair[3] != other[3] {
+                moved_chroma += 1;
+            }
+        }
+        assert!(moved_chroma > 0, "no pair moved its chroma");
+        eprintln!(
+            "extra colour moved {moved_chroma} of {} pairs",
+            plain.len() / 4
+        );
+
+        // The default (non-gated) profile ignores the extra-colour stage too: its line is the
+        // same with bit 14 set or clear and with or without the bank words.
+        let default_on = xt50_develop_line(&template, &on, None, false, line_bytes);
+        let default_off = xt50_develop_line(&template, &off, None, false, line_bytes);
+        let default_plain = xt50_develop_line(&template, &words, None, false, line_bytes);
+        assert_eq!(default_on, default_off);
+        assert_eq!(default_on, default_plain);
     }
 }

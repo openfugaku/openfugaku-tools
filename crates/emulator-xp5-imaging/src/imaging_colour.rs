@@ -253,6 +253,55 @@
 //!   error rises slightly on film-1 / film-9 / film-11 (mean Cb 1.99 -> 2.07, mean Cr 1.33 ->
 //!   1.38, ident -0.4): their colour residuals are the unmodelled extra-colour stage, and the
 //!   camera's shading sits before its colour matrix and chroma NR.
+//! * **Extra colour bank 0 (`0xffd07100` bit 14, `0xffd07300..0xffd07334`; Session 46a).** The
+//!   group-4 header bit 14 (`job[0x0f]`, `extended_color_parameters_build` 0x31e61dc) is set
+//!   exactly for the film-9/11/12 develop passes: film-1/4 `0x30111415` has it clear and carry
+//!   only the 128-identity matrix in bank 0, film-9 / film-12 are `0x30115415` / `0x30115115`,
+//!   film-11 is `0x32115415` (mode 2 in header bits 24-25). The traced bank-0 words decode byte
+//!   for byte to the X100VI factory presets (`research/xt50-132/film-simulations.md`, Session 45
+//!   worker E §2). 16-bit slots from `0xffd07300`: `0x00` / `0x04` the four signed 11-bit matrix
+//!   fields (`m00, m01` / `m10, m11`), `0x08` low half `v5` and high half `v4` (10-bit hue-window
+//!   half widths, 0.385 degrees a unit, `v5` below and `v4` above the axis), `0x0c` low half `v6`
+//!   (signed 9-bit amplitude), `0x10` / `0x14` four signed 12-bit group-A slopes, `0x18` /
+//!   `0x1c` four group-A gains, `0x20` the three group-A knot bytes (contiguous bytes 0..2 of
+//!   the word), `0x24` / `0x28` three group-B slopes, `0x2c` / `0x30` three group-B gains,
+//!   `0x34` the two group-B knot bytes (**the low byte of each 16-bit slot**, i.e. bytes 0 and
+//!   2 of the word). Bank 1 at `+0x38` holds only the 128-identity and is not read. The law
+//!   ([`ExtraColour`]), the measured X100VI bank-0 law, is applied per pixel to the 8-bit YCbCr
+//!   (after the film 3D LUT, the same place the group-13 wrapper sits): the hue axis is
+//!   `degrees(atan2(m00, -m10))` (502 / 101 -> 101.38 degrees for film-9, 387 / 336 -> 130.97
+//!   for film-11, 128 / 0 -> 90.00 for film-12), `d` the chroma hue `atan2(Cr, Cb)` relative to
+//!   it, `w = sin^2(pi/2 * clamp(1 - |d| / W, 0, 1))` with `W = 0.385 * v5` below and `0.385 *
+//!   v4` above the axis, `A` the group-A band on the output luma `Y` and `B` the group-B band
+//!   on the chroma magnitude `hypot(Cb, Cr)`, `band(k) = (gain_i + slope_i * k / 256) / 256`
+//!   for the band `i` = the number of knots `<= k`; the chroma gain
+//!   `g = 1 + v6 / 256 * w * A * B` scales Cb and Cr about neutral with the chroma direction
+//!   kept (`(c * g).round()`, half away from zero, clamped to -128..127; the offline replica
+//!   used numpy's half-to-even `round`) and **Y is unchanged (dY = 0 exactly: the law has no
+//!   luma term)**. Inert when bit 14 is clear, the amplitude `v6` is zero or the matrix is the
+//!   128-identity (or all zero) (film-12 ACROS carries the 128-identity with bit 14 set and its
+//!   chroma is zero everywhere, so the stage is off there too). Opt-in
+//!   ([`ColourPath::with_extra_colour`]), wired into the gated `xt50-132` card-RAW profile only;
+//!   every other firmware and the default profile keep no extra-colour stage. 4:2:2 pairs: the
+//!   RIFP output is a packed stream with one chroma a pair, so the law takes each pixel's own
+//!   luma with the **pair's shared chroma** and the packed chroma is the average of the two
+//!   outputs (the [`PairLaw::SharedAverage`] convention the wrapper uses); the wrapper and this
+//!   stage are enabled for disjoint films (1/4 vs 9/11/12), so the order between them never
+//!   arises. Placement: like the group-13 wrapper the law runs on the develop pass's **final**
+//!   8-bit YCbCr (after the film 3D LUT), not on the offline model's pre-LUT YCbCr: the
+//!   emulator's develop calls the LUT inside [`ColourPath::ycbcr`] and the wrapper after it, and
+//!   the pre-LUT run is this stage with the LUT turning part of the gain back. Offline (Session
+//!   45e, per-pixel chroma on the post-band YCbCr, before the LUT): film-9 plane Cb mean abs
+//!   3.98 -> 3.67, Cr 3.46 -> 2.85, Y unchanged; film-11 and film-12 neutral; the gray chart
+//!   unchanged (dY = 0 on all 332,055 plane samples). **Emulator (Session 46a, the five planes,
+//!   gated profile, Y / Cb / Cr mean abs, Y bias and ident % before -> after)**: film-9
+//!   2.64 / 4.03 / 2.77 / -1.83 / 10.79 -> **2.64 / 3.51 / 2.24 / -1.83 / 12.11** (Cb std
+//!   7.54 -> 7.09 and Cr std 7.95 -> 7.25 against the camera's 6.12 / 5.16), film-11
+//!   2.09 / 1.47 / 0.95 / -0.78 / 25.98 -> 2.09 / 1.48 / 0.94 / -0.78 / 25.98, film-12 unchanged
+//!   at 1.84 / 0 / 0 / -1.02 / 58.59; film-1 (2.03 / 2.31 / 2.29 / 20.59) and film-4
+//!   (1.57 / 2.53 / 0.87 / 36.43) are bit-identical (their header has bit 14 clear). The chroma
+//!   gain is larger than the offline prediction because the stage runs after the LUT, and the
+//!   luma is untouched to the byte on every film.
 use fujimod_emulator_imaging::xtrans;
 use std::sync::{Arc, Mutex};
 
@@ -622,6 +671,20 @@ const LUMA_OCTANT: [(i32, i32); 15] = [
     (4, 4),
 ];
 
+/// XP5 extra-colour bank 0 (`0xffd07100` bit 14 enable and mode bits 24-25, words
+/// `0xffd07300..0xffd07334`), offsets from `0xffd02000`.
+const EXTRA_COLOUR_HEADER: u64 = 0x5100;
+/// Group-4 header bit 14: the extra-colour stage runs (`job[0x0f]`).
+const EXTRA_COLOUR_ENABLE: u32 = 1 << 14;
+/// Group-4 header bits 24-25: the extra-colour mode (0 for film-9 / film-12, 2 for film-11).
+const EXTRA_COLOUR_MODE_SHIFT: u32 = 24;
+/// The extra-colour bank 0 words (bank 1, the same 128-identity, sits at `+0x38`).
+const EXTRA_COLOUR_BANK: u64 = 0x5300;
+/// Degrees of chroma hue per unit of the window fields `v4` / `v5` (measured X100VI law).
+const EXTRA_COLOUR_DEGREES_PER_UNIT: f64 = 0.385;
+/// The 2 x 2 matrix of the inert words: the 128-identity (film-1/4 bank 0 and bank 1).
+const EXTRA_COLOUR_IDENTITY: [i32; 4] = [128, 0, 0, 128];
+
 /// XP5 first-set 3D table selector (`0xffd08000..0xffd0803c`), offsets from `0xffd02000`.
 const FIRST_TABLE_ENABLE: u64 = 0x6000;
 const FIRST_TABLE_TO_RGB: u64 = 0x6004;
@@ -950,6 +1013,153 @@ impl LumaFilter {
     }
 }
 
+/// XP5 extra-colour bank 0 (`0xffd07100` bit 14, `0xffd07300..0xffd07334`): the chroma-only
+/// extra colour stage of the X-T50 1.32 film-9 (NOSTALGIC Neg), film-11 (ETERNA BLEACH BYPASS)
+/// and film-12 (ACROS) develop passes, read as the measured X100VI bank-0 law (see the module
+/// notes).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtraColour {
+    /// The group-4 header's mode field (`0xffd07100` bits 24-25): 0 for film-9 / film-12, 2 for
+    /// film-11. Not part of the measured law; carried for the log line.
+    pub mode: u32,
+    /// The 2 x 2 signed 11-bit matrix `[m00, m01, m10, m11]`; its off-diagonal pair fixes the
+    /// hue axis `degrees(atan2(m00, -m10))`.
+    pub matrix: [i32; 4],
+    /// Hue-window half widths `[above, below]` = `[v4, v5]`, 10-bit, 0.385 degrees a unit.
+    pub window: [i32; 2],
+    /// Amplitude `v6`, signed 9-bit: the chroma gain at the window centre is `1 + v6 / 256` at
+    /// unity bands (negative darkens the hue window).
+    pub amplitude: i32,
+    /// Group A (output luma `Y`): three knot bytes, four slopes and four gains.
+    pub knots_a: [i32; 3],
+    /// Group A slopes (signed 12-bit).
+    pub slope_a: [i32; 4],
+    /// Group A gains (signed 12-bit, unity 0x100).
+    pub gain_a: [i32; 4],
+    /// Group B (chroma magnitude `hypot(Cb, Cr)`): two knot bytes, three slopes and three gains.
+    pub knots_b: [i32; 2],
+    /// Group B slopes (signed 12-bit).
+    pub slope_b: [i32; 3],
+    /// Group B gains (signed 12-bit, unity 0x100).
+    pub gain_b: [i32; 3],
+    /// The hue axis in degrees `0..360`: `degrees(atan2(m00, -m10))`.
+    axis: f64,
+}
+
+impl ExtraColour {
+    /// Read the group-4 header and bank 0 from `word` (offsets from `0xffd02000`). `None` when
+    /// the enable (bit 14) is clear, the amplitude `v6` is zero or the matrix is the
+    /// 128-identity (or all zero): the stage is inert.
+    fn from_words(word: impl Fn(u64) -> u32) -> Option<Self> {
+        let header = word(EXTRA_COLOUR_HEADER);
+        if header & EXTRA_COLOUR_ENABLE == 0 {
+            return None;
+        }
+        let bank = |offset: u64| word(EXTRA_COLOUR_BANK + offset);
+        // Signed fields: 11 bits (matrix), 12 bits (slopes and gains), 9 bits (amplitude).
+        let s11 = |field: u32| ((field & 0x7ff) as i32) << 21 >> 21;
+        let s12 = |field: u32| ((field & 0xfff) as i32) << 20 >> 20;
+        let s9 = |field: u32| ((field & 0x1ff) as i32) << 23 >> 23;
+        let matrix = [
+            s11(bank(0x00)),
+            s11(bank(0x00) >> 16),
+            s11(bank(0x04)),
+            s11(bank(0x04) >> 16),
+        ];
+        let amplitude = s9(bank(0x0c));
+        if amplitude == 0 || matrix == EXTRA_COLOUR_IDENTITY || matrix == [0; 4] {
+            return None;
+        }
+        // Four fields over two words (`0x10`/`0x14`, `0x18`/`0x1c`), three over two words
+        // (`0x24`/`0x28`, `0x2c`/`0x30`).
+        let four = |at: u64| {
+            let (lo, hi) = (bank(at), bank(at + 4));
+            [s12(lo), s12(lo >> 16), s12(hi), s12(hi >> 16)]
+        };
+        let three = |at: u64| {
+            let (lo, hi) = (bank(at), bank(at + 4));
+            [s12(lo), s12(lo >> 16), s12(hi)]
+        };
+        let knots_a = bank(0x20);
+        let knots_b = bank(0x34);
+        Some(Self {
+            mode: header >> EXTRA_COLOUR_MODE_SHIFT & 3,
+            matrix,
+            window: [
+                (bank(0x08) >> 16 & 0x3ff) as i32,
+                (bank(0x08) & 0x3ff) as i32,
+            ],
+            amplitude,
+            knots_a: [
+                (knots_a & 0xff) as i32,
+                (knots_a >> 8 & 0xff) as i32,
+                (knots_a >> 16 & 0xff) as i32,
+            ],
+            slope_a: four(0x10),
+            gain_a: four(0x18),
+            knots_b: [(knots_b & 0xff) as i32, (knots_b >> 16 & 0xff) as i32],
+            slope_b: three(0x24),
+            gain_b: three(0x2c),
+            axis: extra_colour_axis(&matrix),
+        })
+    }
+
+    /// The hue window half width in degrees on the `d < 0` (below, `v5`) or `d >= 0` (above,
+    /// `v4`) side of the axis (`window` is `[v4, v5]` = `[above, below]`).
+    pub fn half_width(&self, below: bool) -> f64 {
+        EXTRA_COLOUR_DEGREES_PER_UNIT * f64::from(self.window[usize::from(below)])
+    }
+
+    /// One band of the law: `(gain_i + slope_i * key / 256) / 256` where the band `i` is the
+    /// number of knots `<= key` (`numpy.searchsorted(..., side = "right")`), capped at the last
+    /// band.
+    fn band(knots: &[i32], slopes: &[i32], gains: &[i32], key: f64) -> f64 {
+        let count = knots.iter().filter(|knot| f64::from(**knot) <= key).count();
+        let band = count.min(gains.len() - 1);
+        (f64::from(gains[band]) + f64::from(slopes[band]) * key / 256.0) / 256.0
+    }
+
+    /// The chroma gain of the law at output luma `y` and centred chroma `(cb, cr)`:
+    /// `1 + v6 / 256 * w(d) * A(y) * B(hypot(cb, cr))`.
+    pub fn gain(&self, y: i32, cb: i32, cr: i32) -> f64 {
+        let (cb, cr) = (f64::from(cb), f64::from(cr));
+        let d = (cr.atan2(cb).to_degrees() - self.axis + 180.0).rem_euclid(360.0) - 180.0;
+        let half = self.half_width(d < 0.0);
+        let t = if half > 0.0 {
+            (1.0 - d.abs() / half).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let w = (t * std::f64::consts::FRAC_PI_2).sin().powi(2);
+        let a = Self::band(&self.knots_a, &self.slope_a, &self.gain_a, f64::from(y));
+        let b = Self::band(&self.knots_b, &self.slope_b, &self.gain_b, cb.hypot(cr));
+        1.0 + f64::from(self.amplitude) / 256.0 * w * a * b
+    }
+
+    /// The extra-colour law on one pixel's 8-bit YCbCr (`Y 0..255`, `Cb` / `Cr` offset by 128, as
+    /// [`ColourPath::ycbcr`] returns them): the chroma is scaled by [`ExtraColour::gain`] about
+    /// neutral with its direction kept, rounded half away from zero and clamped to -128..127;
+    /// the luma is returned unchanged (the law has no luma term, `dY = 0`).
+    pub fn apply(&self, ycc: [i32; 3]) -> [i32; 3] {
+        let (y, cb, cr) = (ycc[0], ycc[1] - 128, ycc[2] - 128);
+        let gain = self.gain(y, cb, cr);
+        if gain == 1.0 {
+            return ycc;
+        }
+        let scale = |c: i32| (f64::from(c) * gain).round().clamp(-128.0, 127.0) as i32 + 128;
+        [y, scale(cb), scale(cr)]
+    }
+}
+
+/// The hue axis of an extra-colour 2 x 2 matrix `[m00, m01, m10, m11]` in degrees `0..360`:
+/// `degrees(atan2(m00, -m10))` (101.38 for the film-9 preset 502, -101, 101, 502).
+fn extra_colour_axis(matrix: &[i32; 4]) -> f64 {
+    f64::from(matrix[0])
+        .atan2(-f64::from(matrix[2]))
+        .to_degrees()
+        .rem_euclid(360.0)
+}
+
 /// Radius of the uniform same-colour window of the colour-ratio chroma refinement: the X70
 /// law's 9 x 9 window (`demosaic_clean(radius=4)` in `emulator/film_demosaic.py`).
 const CHROMA_RATIO_RADIUS: i64 = 4;
@@ -1000,6 +1210,9 @@ pub struct ColourPath {
     /// requested, its enable is clear or the kernel is the identity. Applied by the caller to
     /// the developed luma plane ([`LumaFilter::plane`]).
     pub luma_filter: Option<LumaFilter>,
+    /// Opt-in XP5 extra-colour bank 0 (`0xffd07100` bit 14, `0xffd07300..0xffd07334`); `None`
+    /// when the stage was not requested or is inert ([`ExtraColour`]).
+    pub extra_colour: Option<ExtraColour>,
     /// Opt-in colour-ratio chroma refinement of the bilinear channels ([`chroma_ratio`]); only
     /// meaningful with [`ColourPath::bilinear`].
     pub chroma_ratio: bool,
@@ -1117,6 +1330,7 @@ impl ColourPath {
             gain_row: None,
             bilinear: false,
             luma_filter: None,
+            extra_colour: None,
             chroma_ratio: false,
             shading: None,
         }
@@ -1153,6 +1367,13 @@ impl ColourPath {
         self.luma_filter = LumaFilter::from_words(word);
         self
     }
+    /// Enable the XP5 extra-colour bank 0 from `word` offsets (from `0xffd02000`); a header
+    /// whose enable (`0xffd07100` bit 14) is clear, a zero amplitude (`0xffd0730c` low half) or
+    /// the 128-identity matrix leaves the stage off.
+    pub fn with_extra_colour(mut self, word: impl Fn(u64) -> u32) -> Self {
+        self.extra_colour = ExtraColour::from_words(word);
+        self
+    }
     /// Enable the XP5 40-u16 gain row from `word` offsets (from `0xffd02000`); an absent or
     /// unity (`0x0200`) row leaves the stage off.
     pub fn with_gain_row(mut self, word: impl Fn(u64) -> u32) -> Self {
@@ -1178,6 +1399,7 @@ impl ColourPath {
             && self.group13.is_none()
             && !self.bilinear
             && self.luma_filter.is_none()
+            && self.extra_colour.is_none()
             && !self.chroma_ratio
             && self.shading.is_none()
     }
@@ -1260,6 +1482,18 @@ impl ColourPath {
         }
         if let Some(filter) = &self.luma_filter {
             parts.push(format!("9x9 luma filter (kernel sum {})", filter.sum()));
+        }
+        if let Some(extra) = &self.extra_colour {
+            parts.push(format!(
+                "extra colour bank 0 (mode {}, axis {:.1} deg, window {:.1}/{:.1} deg, amplitude {:+}/256, knots A {:?} B {:?}, shared pair chroma)",
+                extra.mode,
+                extra.axis,
+                extra.half_width(false),
+                extra.half_width(true),
+                extra.amplitude,
+                extra.knots_a,
+                extra.knots_b,
+            ));
         }
         if let Some(shading) = &self.shading {
             parts.push(format!(
@@ -1376,6 +1610,7 @@ fn develop_line(
     let pairs = width.div_ceil(2);
     let mut line = Vec::with_capacity(4 * pairs);
     let group13 = path.group13.as_ref().filter(|group| group.enabled());
+    let extra_colour = path.extra_colour.as_ref();
     for pair in 0..pairs {
         let [a, b] = [0, 1].map(|i| {
             let x = (2 * pair + i).min(width - 1);
@@ -1401,13 +1636,15 @@ fn develop_line(
                 path.ycbcr(finish([0, 1, 2].map(|c| value(c, sites[c]))))
             }
         });
-        // The 4:2:2 pack: the pair shares Cb/Cr. Without the group 13 wrapper the packed
-        // chroma is the average of the two pixels' chroma; with it the law runs on the
-        // pixels' YCbCr ([`PairLaw`]).
-        let (y0, y1, cb, cr) = match group13 {
-            None => (a[0], b[0], (a[1] + b[1] + 1) >> 1, (a[2] + b[2] + 1) >> 1),
-            Some(group) => {
-                let shared = [(a[1] + b[1] + 1) >> 1, (a[2] + b[2] + 1) >> 1];
+        // The 4:2:2 pack: the pair shares Cb/Cr. Without the group 13 wrapper or the extra
+        // colour stage the packed chroma is the average of the two pixels' chroma; with them
+        // the law runs on the pixels' YCbCr ([`PairLaw`]). The extra-colour law takes each
+        // pixel's own luma with the pair's shared chroma and the packed chroma is the average
+        // of the two outputs (the [`PairLaw::SharedAverage`] convention); the two stages are
+        // enabled for disjoint films, so their order never arises.
+        let shared = [(a[1] + b[1] + 1) >> 1, (a[2] + b[2] + 1) >> 1];
+        let (y0, y1, cb, cr) = match (group13, extra_colour) {
+            (Some(group), _) => {
                 let [a, b] = match group.pair {
                     PairLaw::Own => [group.apply(a), group.apply(b)],
                     PairLaw::SharedAverage | PairLaw::SharedFirst => [
@@ -1423,6 +1660,14 @@ fn develop_line(
                 };
                 (a[0], b[0], chroma.0, chroma.1)
             }
+            (None, Some(extra)) => {
+                let [a, b] = [
+                    extra.apply([a[0], shared[0], shared[1]]),
+                    extra.apply([b[0], shared[0], shared[1]]),
+                ];
+                (a[0], b[0], (a[1] + b[1] + 1) >> 1, (a[2] + b[2] + 1) >> 1)
+            }
+            (None, None) => (a[0], b[0], shared[0], shared[1]),
         };
         line.extend_from_slice(&[byte(y0), byte(y1), byte(cb), byte(cr)]);
     }
@@ -2713,5 +2958,277 @@ mod tests {
             shared_first[..4],
             [byte(sa[0]), byte(sb[0]), byte(sa[1]), byte(sa[2])]
         );
+    }
+
+    /// The traced extra-colour bank-0 words of one develop pass (`s44a-04-states.json`, runs 4 /
+    /// 8 / 12): the group-4 header and the bank 0 slots, offsets from 0xffd02000.
+    fn extra_colour_words(header: u32, bank: [u32; 14]) -> std::collections::BTreeMap<u64, u32> {
+        let mut words = std::collections::BTreeMap::new();
+        words.insert(0x5100u64, header);
+        for (i, value) in bank.into_iter().enumerate() {
+            words.insert(0x5300 + 4 * i as u64, value);
+        }
+        words
+    }
+
+    /// Film-9 NOSTALGIC Neg (run 4/6, header 0x30115415 = mode 0, bit 14 set).
+    fn extra_colour_film9() -> std::collections::BTreeMap<u64, u32> {
+        extra_colour_words(
+            0x3011_5415,
+            [
+                0x079b_01f6,
+                0x01f6_0065,
+                0x00b5_0112,
+                0x0000_01a0,
+                0x0e25_0000,
+                0x0000_0ef5,
+                0x0100_0100,
+                0x000e_00df,
+                0x00c8_2800,
+                0,
+                0,
+                0x0100_0100,
+                0x0000_0100,
+                0x0064_001e,
+            ],
+        )
+    }
+
+    /// Film-11 ETERNA BLEACH BYPASS (run 8/10, header 0x32115415 = mode 2, bit 14 set).
+    fn extra_colour_film11() -> std::collections::BTreeMap<u64, u32> {
+        extra_colour_words(
+            0x3211_5415,
+            [
+                0x06b0_0183,
+                0x0183_0150,
+                0x006c_006c,
+                0x0000_0020,
+                0,
+                0,
+                0x0100_0100,
+                0x0100_0100,
+                0x00c8_9664,
+                0x0c04_0000,
+                0,
+                0x013f_0100,
+                0,
+                0x0050_0010,
+            ],
+        )
+    }
+
+    /// Film-12 ACROS (run 12, header 0x30115115 = mode 0, bit 14 set).
+    fn extra_colour_film12() -> std::collections::BTreeMap<u64, u32> {
+        extra_colour_words(
+            0x3011_5115,
+            [
+                0x0000_0080,
+                0x0080_0000,
+                0x03ff_01ff,
+                0x0000_0100,
+                0x0000_0b83,
+                0x0572_0000,
+                0x0000_0100,
+                0x0b93_0000,
+                0x00d0_9639,
+                0,
+                0,
+                0x0100_0100,
+                0x0000_0100,
+                0x00b9_0040,
+            ],
+        )
+    }
+
+    fn extra_colour_of(words: &std::collections::BTreeMap<u64, u32>) -> Option<ExtraColour> {
+        let word = |offset: u64| words.get(&offset).copied().unwrap_or(0);
+        path(words).with_extra_colour(word).extra_colour
+    }
+
+    /// The traced bank-0 words decode to the X100VI factory presets, and a header with bit 14
+    /// clear (film-1/4, `0x30111415`), a zero amplitude or the 128-identity leaves the stage
+    /// off.
+    #[test]
+    fn the_extra_colour_words_decode_to_the_traced_presets() {
+        // The run's log line names the stage and its decoded shape.
+        let film9_words = extra_colour_film9();
+        let film9_word = |offset: u64| film9_words.get(&offset).copied().unwrap_or(0);
+        let line = path(&film9_words).with_extra_colour(film9_word).describe();
+        assert!(
+            line.contains("extra colour bank 0 (mode 0, axis 101.4 deg, window 69.7/105.5 deg, amplitude -96/256"),
+            "{line}"
+        );
+        let film9 = extra_colour_of(&extra_colour_film9()).expect("film-9 enables the stage");
+        assert_eq!(film9.mode, 0);
+        assert_eq!(film9.matrix, [502, -101, 101, 502]);
+        assert_eq!(film9.window, [181, 274]);
+        assert_eq!(film9.amplitude, -96);
+        assert_eq!(film9.knots_a, [0, 40, 200]);
+        assert_eq!(film9.slope_a, [0, -475, -267, 0]);
+        assert_eq!(film9.gain_a, [256, 256, 223, 14]);
+        assert_eq!(film9.knots_b, [30, 100]);
+        assert_eq!(film9.slope_b, [0, 0, 0]);
+        assert_eq!(film9.gain_b, [256, 256, 256]);
+        assert!((film9.axis - 101.38).abs() < 0.01, "axis {}", film9.axis);
+        // v4 (181) is the half width above the axis, v5 (274) the one below it.
+        assert!((film9.half_width(false) - 69.685).abs() < 0.01);
+        assert!((film9.half_width(true) - 105.49).abs() < 0.01);
+
+        let film11 = extra_colour_of(&extra_colour_film11()).expect("film-11 enables the stage");
+        assert_eq!(film11.mode, 2);
+        assert_eq!(film11.matrix, [387, -336, 336, 387]);
+        assert_eq!(film11.window, [108, 108]);
+        assert_eq!(film11.amplitude, 32);
+        assert_eq!(film11.knots_a, [100, 150, 200]);
+        assert_eq!(film11.slope_a, [0, 0, 0, 0]);
+        assert_eq!(film11.gain_a, [256, 256, 256, 256]);
+        assert_eq!(film11.knots_b, [16, 80]);
+        assert_eq!(film11.slope_b, [0, -1020, 0]);
+        assert_eq!(film11.gain_b, [256, 319, 0]);
+        assert!((film11.axis - 130.97).abs() < 0.02, "axis {}", film11.axis);
+
+        // Film-12 ACROS carries the 128-identity matrix with bit 14 set: inert (its chroma is
+        // zero everywhere too, so the law could not move it). Perturbing one matrix field shows
+        // the rest of its bank-0 decode.
+        let mut film12_words = extra_colour_film12();
+        assert!(
+            extra_colour_of(&film12_words).is_none(),
+            "128-identity is inert"
+        );
+        film12_words.insert(0x5300u64, 0x01f6_0080);
+        let film12 = extra_colour_of(&film12_words).expect("perturbed matrix decodes");
+        assert_eq!(film12.mode, 0);
+        assert_eq!(film12.matrix, [128, 502, 0, 128]);
+        assert_eq!(film12.window, [1023, 511]);
+        assert_eq!(film12.amplitude, -256);
+        assert_eq!(film12.knots_a, [57, 150, 208]);
+        assert_eq!(film12.slope_a, [-1149, 0, 0, 1394]);
+        assert_eq!(film12.gain_a, [256, 0, 0, -1133]);
+        assert_eq!(film12.knots_b, [64, 185]);
+        assert_eq!(film12.slope_b, [0, 0, 0]);
+        assert_eq!(film12.gain_b, [256, 256, 256]);
+
+        // Bit 14 clear: the film-1/4 header with the 128-identity bank.
+        let mut film1 = extra_colour_film1_words();
+        assert!(extra_colour_of(&film1).is_none(), "bit 14 clear is inert");
+        let film1_word = |offset: u64| film1.get(&offset).copied().unwrap_or(0);
+        assert!(path(&film1).with_extra_colour(film1_word).is_declared());
+        // The same bank with the bit set is the 128-identity: still inert.
+        film1.insert(0x5100u64, 0x3011_5415);
+        assert!(extra_colour_of(&film1).is_none(), "128-identity is inert");
+        // Amplitude v6 == 0 (0x530c low half zero): inert.
+        let mut zero = extra_colour_film9();
+        zero.insert(0x530cu64, 0);
+        assert!(extra_colour_of(&zero).is_none(), "zero amplitude is inert");
+        // An all-zero word set with bit 14 set: the zero matrix is inert too.
+        let mut zero = extra_colour_film9();
+        zero.insert(0x5300u64, 0);
+        zero.insert(0x5304u64, 0);
+        assert!(extra_colour_of(&zero).is_none(), "zero matrix is inert");
+    }
+
+    /// Film-1/4: header 0x30111415 (bit 14 clear), only the 128-identity in bank 0 and bank 1.
+    fn extra_colour_film1_words() -> std::collections::BTreeMap<u64, u32> {
+        let mut words = std::collections::BTreeMap::new();
+        words.insert(0x5100u64, 0x3011_1415);
+        words.insert(0x5300u64, 0x0000_0200);
+        words.insert(0x5304u64, 0x0200_0000);
+        words.insert(0x5338u64, 0x0000_0200);
+        words.insert(0x533cu64, 0x0200_0000);
+        // The identity chroma 2 x 2 the header bit 4 selects (so the path stays declared).
+        words.insert(0x5234u64, 0x0000_0400);
+        words.insert(0x5238u64, 0x0000_0400);
+        words
+    }
+
+    /// The law on the traced film-9 preset: the window darkens the hue around 101.4 degrees,
+    /// keeps the chroma direction and never touches the luma (dY = 0).
+    #[test]
+    fn the_extra_colour_law_is_chroma_only_and_windowed() {
+        let film9 = extra_colour_of(&extra_colour_film9()).expect("stage on");
+        // Exactly on the axis (101.38 degrees, chroma (cb, cr) = (-1, 6) is 99.5 degrees) the
+        // window is open and the gain is below 1 (amplitude -96).
+        let on = film9.apply([40, 128 - 1, 128 + 6]);
+        assert_eq!(on[0], 40, "the luma is untouched");
+        // (cb, cr) = (-1, 6): direction kept, magnitude shrinks (A(40) 0.708, B 1, w ~ 1).
+        let (cb0, cr0) = (-1.0f64, 6.0f64);
+        let gain = film9.gain(40, -1, 6);
+        assert!(gain < 1.0 && gain > 0.5, "gain {gain}");
+        assert_eq!(on[1], (cb0 * gain).round() as i32 + 128);
+        assert_eq!(on[2], (cr0 * gain).round() as i32 + 128);
+
+        // The window is asymmetric: v4 = 181 units (69.7 degrees) above the axis, v5 = 274
+        // units (105.5 degrees) below it. A chroma 78.6 degrees above the axis is outside and
+        // keeps its chroma; one 77.4 degrees below it is inside and is scaled.
+        assert_eq!(film9.gain(0, -10, 0), 1.0);
+        assert_eq!(film9.apply([0, 128 - 10, 128]), [0, 118, 128]);
+        let below = film9.gain(0, 9, 4);
+        assert!(below < 1.0 && below > 0.9, "below the axis gain {below}");
+
+        // Opposite the axis (279 degrees: (cb, cr) = (1, -6)) the window is closed: gain 1.
+        let off = film9.apply([40, 128 + 1, 128 - 6]);
+        assert_eq!(
+            off,
+            [40, 129, 122],
+            "outside the window the pixel is unchanged"
+        );
+        assert_eq!(film9.gain(40, 1, -6), 1.0);
+
+        // Neutral chroma never moves.
+        assert_eq!(film9.apply([40, 128, 128]), [40, 128, 128]);
+
+        // Band A is keyed on the output luma: at y = 0 the first knot 0 is already passed
+        // (searchsorted right), so the band is 1: (256 - 475 * 0 / 256) / 256 = 1; at y = 39
+        // it has fallen to (256 - 475 * 39 / 256) / 256, at y = 41 it is band 2.
+        let a0 = ExtraColour::band(&film9.knots_a, &film9.slope_a, &film9.gain_a, 0.0);
+        let a39 = ExtraColour::band(&film9.knots_a, &film9.slope_a, &film9.gain_a, 39.0);
+        let a41 = ExtraColour::band(&film9.knots_a, &film9.slope_a, &film9.gain_a, 41.0);
+        assert!((a0 - 1.0).abs() < 1e-12, "A(0) {a0}");
+        assert!(
+            (a39 - (256.0 - 475.0 * 39.0 / 256.0) / 256.0).abs() < 1e-12,
+            "A(39) {a39}"
+        );
+        // band 2 (knots 0 and 40 passed): (223 - 267 * 41 / 256) / 256
+        assert!(
+            (a41 - (223.0 - 267.0 * 41.0 / 256.0) / 256.0).abs() < 1e-12,
+            "A(41) {a41}"
+        );
+
+        // Band B is keyed on the chroma magnitude: |C| 6 is below the first knot 30 (gain 256,
+        // slope 0 -> 1); the film-9 bands are unity everywhere.
+        let b6 = ExtraColour::band(&film9.knots_b, &film9.slope_b, &film9.gain_b, 6.0);
+        assert!((b6 - 1.0).abs() < 1e-12);
+
+        // dY == 0 over a sweep of luma and chroma.
+        for y in (0..=255).step_by(5) {
+            for cb in (-40..=40).step_by(4) {
+                for cr in (-40..=40).step_by(4) {
+                    assert_eq!(film9.apply([y, 128 + cb, 128 + cr])[0], y);
+                }
+            }
+        }
+    }
+
+    /// The colour path with the extra-colour stage changes the pixel's chroma only: the traced
+    /// film-9 words on a stock path give the same luma and a smaller chroma near the axis, and
+    /// the film-11 preset's group-B bands (gain 319 / slope -1020 above |C| 16) push a
+    /// moderately saturated chroma up at a low luma.
+    #[test]
+    fn the_colour_path_applies_the_extra_colour_stage() {
+        let film11 = extra_colour_of(&extra_colour_film11()).expect("stage on");
+        // A pixel at luma 120 (group-A bands are unity for film-11) and |C| = 20 above the
+        // first knot 16 but below 80: gain_b = (319 - 1020 * 20 / 256) / 256 = 0.9349; the
+        // hue must be inside the 41.6 degree window about 131 degrees.
+        let gain = film11.gain(120, -13, 15); // atan2(15, -13) = 130.9 degrees
+        let b = ExtraColour::band(&film11.knots_b, &film11.slope_b, &film11.gain_b, 20.0);
+        assert!(
+            (b - (319.0 - 1020.0 * 20.0 / 256.0) / 256.0).abs() < 1e-12,
+            "B {b}"
+        );
+        assert!(gain > 1.0 && gain < 1.2, "gain {gain}");
+        let out = film11.apply([120, 128 - 13, 128 + 15]);
+        assert_eq!(out[0], 120);
+        assert_eq!(out[1], (13.0f64 * gain).round() as i32 * -1 + 128);
+        assert_eq!(out[2], (15.0f64 * gain).round() as i32 + 128);
     }
 }
