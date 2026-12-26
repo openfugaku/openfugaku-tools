@@ -954,47 +954,6 @@ mod tests {
         }
     }
 
-    /// The body's panel at the run's own ADC samples, with GPIO pads at the levels `pad` reports.
-    fn run_panel(configuration: &str, pad: &dyn Fn(Pin) -> Result<bool, String>) -> Panel {
-        let resolved = ResolvedConfiguration::bundled(configuration).unwrap();
-        let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
-        let names = crate::ladder_controls::panel_names(&resolved).unwrap();
-        let Some(fujimod_catalog_configuration::RunInputs::Xp5(inputs)) = resolved.inputs.as_ref()
-        else {
-            panic!("{configuration} has XP5 inputs");
-        };
-        let adc = inputs
-            .blocks
-            .iter()
-            .find_map(|block| match block {
-                fujimod_catalog_configuration::application::ApplicationBlockInput::Adc {
-                    samples,
-                    ..
-                } => Some(samples.clone()),
-                _ => None,
-            })
-            .unwrap();
-        compile(
-            &options,
-            &names,
-            &Nodes {
-                adc: "adc".into(),
-                gpio: "gpio".into(),
-                power: ("spi".into(), 0),
-                rear_dial: Some("rear-dial".into()),
-                front_dial: Some("front-dial".into()),
-                fn_dial: Some("fn-dial".into()),
-            },
-            &Idle {
-                adc: &adc,
-                register: &|_| Ok(0),
-                gpio: pad,
-            },
-            1_000_000_000,
-        )
-        .unwrap()
-    }
-
     #[test]
     fn xh2s_buttons_use_catalog_ladders_and_the_record_pad() {
         let switches = SwitchPanel::new(xh2s(3774).wiring).unwrap();

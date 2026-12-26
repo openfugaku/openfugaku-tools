@@ -295,7 +295,7 @@ fn run_m4(
     }
     board.set_execution_policy(policy).unwrap();
     board.set_block_execution(blocks);
-    board.set_poll_loops(fast_forward);
+    board.set_poll_loops(fast_forward).unwrap();
     for &window in windows {
         board.run_until(window, quantum).unwrap();
     }

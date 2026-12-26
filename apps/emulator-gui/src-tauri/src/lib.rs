@@ -286,7 +286,6 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
                         Some("interactive") => ExecutionPolicy::Interactive,
                         _ => Default::default(),
                     },
-                    execution_options: None,
                     sd_card_transfer_ticks: None,
                     card_layout: None,
                     card_initialization_fault: None,

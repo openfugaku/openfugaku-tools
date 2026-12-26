@@ -570,7 +570,7 @@ struct Outcome {
 
 fn run_reset(length: u64, writer: &[u32], quantum: usize, ticks: &[u64], enabled: bool) -> Outcome {
     let (mut board, reads) = reset_board(length, writer);
-    board.set_poll_loops(enabled);
+    board.set_poll_loops(enabled).unwrap();
     for &tick in ticks {
         board.run_until(tick, quantum).unwrap();
     }

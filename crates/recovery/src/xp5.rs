@@ -1882,9 +1882,11 @@ mod tests {
             } else {
                 setup.board.operations.push(op);
             }
-            let error = package(&data, &setup, Some(ram), 0, StartupStop::Continue, false)
-                .err()
-                .expect("unsupported word poll must be refused");
+            let Some(error) =
+                package(&data, &setup, Some(ram), 0, StartupStop::Continue, false).err()
+            else {
+                panic!("unsupported word poll must be refused");
+            };
             assert!(
                 error
                     .to_string()
@@ -1919,9 +1921,9 @@ mod tests {
                 (CardLoader::Xm5, false, "X-M5"),
             ] {
                 setup.card_loader = variant;
-                let error = select_loader(&setup, false, false, speed)
-                    .err()
-                    .expect("this published loader cannot execute word polls");
+                let Some(error) = select_loader(&setup, false, false, speed).err() else {
+                    panic!("this published loader cannot execute word polls");
+                };
                 assert!(
                     error
                         .to_string()

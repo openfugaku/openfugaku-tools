@@ -1795,7 +1795,7 @@ fn expand_bezier(points: &[u16; POINTS], inputs: &[i32; POINTS]) -> Vec<u16> {
         } else {
             x1.max(0) as usize
         };
-        for level in from..to.min(0x4000) {
+        for (level, slot) in table.iter_mut().enumerate().take(to.min(0x4000)).skip(from) {
             let t = ((level as i64 - i64::from(x0)) * S / n).clamp(0, S);
             let u = S - t;
             let out = (u * u * u * p0
@@ -1804,7 +1804,7 @@ fn expand_bezier(points: &[u16; POINTS], inputs: &[i32; POINTS]) -> Vec<u16> {
                 + t * t * t * p3
                 + (1 << 26))
                 >> 27;
-            table[level] = out.clamp(0, i64::from(FULL)) as u16;
+            *slot = out.clamp(0, i64::from(FULL)) as u16;
         }
     }
     table
@@ -2846,7 +2846,8 @@ mod tests {
             0x0db0_0db0,
         ];
         let word = |o: u64| {
-            if (XT50_SHADING_TABLE..XT50_SHADING_TABLE + 4 * 14).contains(&o) && o % 4 == 0 {
+            if (XT50_SHADING_TABLE..XT50_SHADING_TABLE + 4 * 14).contains(&o) && o.is_multiple_of(4)
+            {
                 TRACED[((o - XT50_SHADING_TABLE) / 4) as usize]
             } else {
                 0
@@ -2870,7 +2871,8 @@ mod tests {
         let mut other = TRACED;
         other[13] = 0x1000_1000;
         let word2 = |o: u64| {
-            if (XT50_SHADING_TABLE..XT50_SHADING_TABLE + 4 * 14).contains(&o) && o % 4 == 0 {
+            if (XT50_SHADING_TABLE..XT50_SHADING_TABLE + 4 * 14).contains(&o) && o.is_multiple_of(4)
+            {
                 other[((o - XT50_SHADING_TABLE) / 4) as usize]
             } else {
                 0
@@ -3105,8 +3107,8 @@ mod tests {
         for y in [0usize, 6] {
             let line = develop_422_line_unclipped(&raw, &shaded, &linear, y, width, |x| x);
             for pair in 0..width / 2 {
-                let a = shaded.ycbcr(std::array::from_fn(|c| level(c)));
-                let b = shaded.ycbcr(std::array::from_fn(|c| level(c)));
+                let a = shaded.ycbcr(std::array::from_fn(&level));
+                let b = shaded.ycbcr(std::array::from_fn(&level));
                 assert_eq!(
                     line[4 * pair..4 * pair + 4],
                     [
@@ -4013,7 +4015,7 @@ mod tests {
         assert!(gain > 1.0 && gain < 1.2, "gain {gain}");
         let out = film11.apply([120, 128 - 13, 128 + 15]);
         assert_eq!(out[0], 120);
-        assert_eq!(out[1], (13.0f64 * gain).round() as i32 * -1 + 128);
+        assert_eq!(out[1], -((13.0f64 * gain).round() as i32) + 128);
         assert_eq!(out[2], (15.0f64 * gain).round() as i32 + 128);
     }
 
