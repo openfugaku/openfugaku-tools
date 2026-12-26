@@ -317,18 +317,27 @@ export function RecoveryForm(props: { library: FirmwareLibrary; model?: string }
                   );
                   return (
                     <Show
-                      when={downloadType() !== 'green-led' && result().systemStartupLamp}
+                      when={downloadType() !== 'green-led' && result().updateHoldAfterLamp}
                       fallback={
                         <>
                           <p>
                             Hold these only while turning the power switch on. Once the switch is in
                             the ON position, release them. The{' '}
-                            {downloadType() === 'green-led' ? 'green LED lights' : 'screen lights'}{' '}
+                            {downloadType() === 'green-led' || result().systemStartupLamp
+                              ? 'green LED lights'
+                              : 'screen lights'}{' '}
                             while the SD card starts:
                           </p>
                           {keys(
                             downloadType() === 'green-led' ? ['sd'] : ['sd', 'firmware_update'],
                           )}
+                          <Show when={downloadType() !== 'green-led' && result().systemStartupLamp}>
+                            <p>
+                              The screen stays dark while the SD card loads. This has taken over a
+                              minute on some cameras, so do not switch the camera off early. If
+                              loading fails, the LED can also stay green.
+                            </p>
+                          </Show>
                         </>
                       }
                     >
