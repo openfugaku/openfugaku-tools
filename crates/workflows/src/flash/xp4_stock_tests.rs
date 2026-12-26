@@ -336,6 +336,21 @@ fn whole_window_reads_stock_chunks_then_the_cpu_tail_and_restores_the_buffer() {
     assert_eq!(image, data);
 }
 
+/// The stock reader serves requests below 0x100 bytes through another path.
+#[test]
+fn a_whole_64_mib_window_makes_no_short_stock_request() {
+    let tail = 0x400_0000 - TAIL_BYTES;
+    let pieces = crate::flash::read_pieces(range(0, tail), CHUNK_CAPACITY, 0, tail);
+    assert!(pieces.contains(&(0x3ff_8000, 0x7f80)));
+    assert!(
+        pieces
+            .iter()
+            .map(|&(_, size)| size)
+            .chain([OVERLAP_BYTES])
+            .all(|size| size >= 0x100 && size.is_multiple_of(READ_ALIGNMENT))
+    );
+}
+
 #[test]
 fn a_control_chunk_that_differs_stops_the_backup_and_restores_the_buffer() {
     let (bulk, flash, payload) = fixture();
