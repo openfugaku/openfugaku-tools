@@ -26,6 +26,7 @@ pub struct ScanoutDemand {
 struct Demand {
     outputs: BTreeSet<usize>,
     any: bool,
+    every: bool,
 }
 
 impl ScanoutDemand {
@@ -43,11 +44,19 @@ impl ScanoutDemand {
         }
     }
 
+    /// Request every presented frame of every output, for a host that reads
+    /// the shown frame at any time instead of asking for the next one.
+    pub fn request_every(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.every = true;
+        }
+    }
+
     /// Whether a consumer waits for `output`'s next presented frame.
     pub fn requested(&self, output: usize) -> bool {
         self.state
             .lock()
-            .map(|state| state.any || state.outputs.contains(&output))
+            .map(|state| state.every || state.any || state.outputs.contains(&output))
             .unwrap_or(false)
     }
 
@@ -57,5 +66,23 @@ impl ScanoutDemand {
             state.outputs.remove(&output);
             state.any = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_delivered_frame_ends_a_request_but_not_a_request_for_every_frame() {
+        let demand = ScanoutDemand::default();
+        assert!(!demand.requested(0));
+        demand.request_any();
+        assert!(demand.requested(0));
+        demand.clear(0);
+        assert!(!demand.requested(0));
+        demand.request_every();
+        demand.clear(0);
+        assert!(demand.requested(0) && demand.requested(1));
     }
 }

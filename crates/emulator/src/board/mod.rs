@@ -3353,6 +3353,11 @@ impl Board {
     pub fn request_scanouts(&self) {
         self.scanout_demand.request_any();
     }
+    /// Capture every presented frame from now on, for a host that reads
+    /// `display_frames` or `take_frames` without asking first. Host only.
+    pub fn capture_every_scanout(&self) {
+        self.scanout_demand.request_every();
+    }
     /// Observe the latest scanouts without draining the board's output queue.
     pub fn display_frames(&self) -> Vec<fujimod_emulator_devices::graphics::scanout::Frame> {
         self.state.borrow().frames.values().cloned().collect()
