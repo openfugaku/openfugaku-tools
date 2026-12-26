@@ -556,19 +556,15 @@ fn missing_mount_map_fails_before_opening_usb() {
         read: std::num::NonZeroU32::new(256).unwrap(),
         write: std::num::NonZeroU32::new(1).unwrap(),
     };
-    // A firmware with a located debug identity but no state regions.
-    let catalog = ReferenceCatalog::bundled().unwrap();
-    let firmware = catalog
-        .firmware_ids()
-        .find(|id| {
-            catalog.resolve_firmware(id).is_ok_and(|selected| {
-                (selected.bulk.is_some() || selected.card_files.is_some())
-                    && selected.state.is_none()
-            })
-        })
-        .expect("the catalog has a debug identity without a memory map")
-        .to_string();
-    match UsbDevice::connect(firmware, None, limits, None, false) {
+    // A firmware with a located debug identity whose state regions are removed
+    // here, so the test does not need a catalog record that lacks them.
+    let mut selected = ReferenceCatalog::bundled()
+        .unwrap()
+        .resolve_firmware("x70-110")
+        .unwrap();
+    assert!(selected.bulk.is_some() || selected.card_files.is_some());
+    assert!(selected.state.take().is_some());
+    match UsbDevice::connect_selected(selected, None, limits, None, false) {
         Err(error) => {
             assert_eq!(
                 error.to_string(),
