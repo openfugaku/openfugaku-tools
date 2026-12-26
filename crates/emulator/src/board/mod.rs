@@ -2654,7 +2654,8 @@ impl Board {
             // core that took a lock run on for the rest of its quantum and change
             // shared state again before peers observe the state the lock guards.
             // Interactive runs hand the turn to the next runnable core when a run
-            // ends early; exact runs keep their fixed slice boundaries.
+            // ends early; exact runs keep their fixed slice boundaries, except
+            // that an SEV that wakes a peer ends the slice.
             let interactive = self.state.borrow().execution_policy == ExecutionPolicy::Interactive;
             cpu.set_exclusive_store_yield(peer && interactive)?;
             if cpu.supports_projected_device_reads() {
@@ -2875,7 +2876,12 @@ impl Board {
                 }
             })?;
             s.apply_memory(&self.cpus)?;
+            let asleep = s.waiting_event.iter().filter(|&&waits| waits).count();
             s.finish_exit(&**cpu, core, pc, exit)?;
+            // An SEV that woke a peer from WFE ends this slice. The peer may
+            // wait for the lock this core just released, and must run before
+            // this core can take it again.
+            let woke = s.waiting_event.iter().filter(|&&waits| waits).count() < asleep;
             let entered = s.instructions[core]
                 .checked_sub(entered)
                 .ok_or("processor entry count moved backward")?;
@@ -2902,7 +2908,7 @@ impl Board {
                 }
             }
             completed_slice = None;
-            if self.slice_left.get() == 0 || s.waiting[core] || !s.released[core] {
+            if self.slice_left.get() == 0 || woke || s.waiting[core] || !s.released[core] {
                 completed_slice = Some(core);
                 self.next_core.set((core + 1) % n);
                 self.slice_left.set(0);
