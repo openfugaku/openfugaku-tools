@@ -655,3 +655,58 @@ fn cable_following_bus_answers_with_the_parts_for_the_present_cable() {
     bus.restore_checkpoint(&saved).unwrap();
     assert_eq!(profile(&bus), json!("DeclaredSecondary"));
 }
+
+#[test]
+fn a_primary_command_register_part_feeds_the_lens_bridge_at_stop() {
+    let options = |address: u8, last: u32| -> Options {
+        serde_json::from_value(json!({"base":0xfff85000u32,"irq":101,"modes":[1,9],
+            "transfer_ticks":4,"profile":"declared-register-status-pair-latched-irq-unmeasured",
+            "parts":{"kind":"primary","sensor_address":null,"prefix_address":null,
+            "sensor_fields":[],"prefix_high":0,"heartbeat_register":0,"topology":[114],
+            "stationary":false,"status":[],"bridge_address":address,
+            "commands":[{"address":114,"prefix_mask":128,"prefix_value":0,"register_mask":127,
+                "write_masks":[[0,255],[1,255],[2,255],[last,255]],"read_frames":[],
+                "commands":[]}]}}))
+        .unwrap()
+    };
+    let bridge = fujimod_emulator_devices::parts::lens_bridge::Registers::default();
+    let mut host = Services::default();
+    // The bridge must name a declared part that has its four registers.
+    for (address, last) in [(113, 3), (114, 4)] {
+        let (_units, controllers) = controllers(&mut host, 101);
+        assert!(
+            I2cController::new(
+                options(address, last),
+                Wiring {
+                    controllers,
+                    cable: None,
+                    bridge: Some(bridge.clone()),
+                },
+            )
+            .is_err()
+        );
+    }
+    let (_units, controllers) = controllers(&mut host, 101);
+    let mut bus = I2cController::new(
+        options(114, 3),
+        Wiring {
+            controllers,
+            cable: None,
+            bridge: Some(bridge.clone()),
+        },
+    )
+    .unwrap();
+    write(&mut bus, &mut host, 0xfff85010, 9).unwrap();
+    write(&mut bus, &mut host, 0xfff85000, 1).unwrap();
+    write(&mut bus, &mut host, 0xfff85008, 0x19).unwrap();
+    finish(&mut bus, &mut host);
+    write(&mut bus, &mut host, 0xfff85008, 0xa).unwrap();
+    for byte in [114 << 1, 0, 0xd2, 0x40, 0x20, 0x10] {
+        write(&mut bus, &mut host, 0xfff85004, byte).unwrap();
+        finish(&mut bus, &mut host);
+    }
+    assert_eq!(bridge.snapshot(), [0; 4]);
+    write(&mut bus, &mut host, 0xfff85008, 0xb).unwrap();
+    finish(&mut bus, &mut host);
+    assert_eq!(bridge.snapshot(), [0xd2, 0x40, 0x20, 0x10]);
+}
