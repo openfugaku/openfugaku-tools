@@ -146,8 +146,8 @@
       "ranges": [
         {
           "name": "firmware",
-          "address": 17825792,
-          "size": 58720256
+          "address": 0,
+          "size": 76546048
         }
       ]
     },
