@@ -21,6 +21,7 @@ cargo run -p fujimod-workflows --features artifact-build \
 ```
 
 The `stage.json` recipe points at:
+
 - `fujimod/catalog` (the reference catalog)
 - `firmware/xt3/5.11/original/FWUP0019.DAT` (the stock update image)
 - `firmware/xt3/5.11/update-load-map.json` (the update load map)
@@ -28,6 +29,7 @@ The `stage.json` recipe points at:
 ## Verification
 
 The public builder validates the artifact against the published flash contract:
+
 - Code-range hashes from `flash.generated.json` checked against the update image
 - Control block hash verified
 - Restart callback facts from `restart.generated.json` used for the borrowed query
