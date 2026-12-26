@@ -280,6 +280,12 @@ pub enum Model {
         phase_edges: Option<String>,
         frame_period: Option<String>,
     },
+    /// EXR image input's sensor commands and frame timing: publishes the exposure and phase edge 0.
+    ExrSensorControl {
+        options: serde_json::Value,
+        exposure: String,
+        edges: String,
+    },
     DisplayTiming {
         options: serde_json::Value,
         clock: String,
@@ -551,6 +557,11 @@ pub enum Model {
         options: serde_json::Value,
         irq: fujimod_emulator_devices::exr2::irq_routes::Irq,
     },
+    /// EXR packed 4:2:2 image resizer at one register page.
+    ExrResizer {
+        options: serde_json::Value,
+        irq: fujimod_emulator_devices::exr2::irq_routes::Irq,
+    },
     /// EXR Pro JPEG codec page and its DMA page; options carry both bases and both interrupts.
     ExrProJpeg {
         options: serde_json::Value,
@@ -593,6 +604,7 @@ impl Model {
             Model::VectorGpu { .. } => "vector-gpu",
             Model::Nand { .. } => "nand",
             Model::ExternalFrames { .. } => "external-frames",
+            Model::ExrSensorControl { .. } => "exr-sensor-control",
             Model::DisplayTiming { .. } => "display-timing",
             Model::Dram { .. } => "dram",
             Model::DramPhy { .. } => "dram-phy",
@@ -641,6 +653,7 @@ impl Model {
             Model::RawStatistics { .. } => "raw-statistics",
             Model::StillProcessor { .. } => "still-processor",
             Model::Scaler { .. } => "scaler",
+            Model::ExrResizer { .. } => "exr-resizer",
             Model::Warp { .. } => "warp",
             Model::AvcCodec { .. } => "avc-codec",
             Model::ImageTransfer { .. } => "image-transfer",
