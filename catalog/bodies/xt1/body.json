@@ -3148,6 +3148,7 @@
             ],
             "mode_change_frames": 2,
             "synced_modes": [
+              12,
               44
             ],
             "saturation_lux_seconds": 1.0,
