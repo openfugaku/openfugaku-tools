@@ -108,6 +108,10 @@ const FOCUS_INPUT: (f64, f64) = (1944., 1317.);
 /// are 264 x units and 32 y units apart. Fitted to the drawn AF points (centre point at 0.5,
 /// 0.5; the moved point at 0.290, 0.291): x fraction = (x - 47) / 3777, y fraction =
 /// (y - 20.5) / 304. The units are calibrated, not decoded.
+///
+/// That fit is of sensor readout 7. The y word counts picture lines of the readout: the X-T5
+/// 4.32 writes the rows of its AF area there, 1136 and 383 in readout 1 for a first row of 1136
+/// [0x44a4418] and a height of 384 [0x44a440c].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FocusWindow {
     pub columns: usize,
@@ -116,6 +120,9 @@ pub struct FocusWindow {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+    /// The tick whose lens position the focus statistics of the window show, when it is not
+    /// their completion.
+    pub lens_at: Option<u64>,
 }
 
 impl FocusWindow {
@@ -146,6 +153,7 @@ impl FocusWindow {
             y: (y0 - units.y.0) / units.y.1,
             width: width / units.x.1,
             height: height / units.y.1,
+            lens_at: None,
         })
     }
 }
@@ -847,7 +855,7 @@ impl Statistics {
             // A declared (uniform) statistics scene has no contrast.
             None => Ok(vec![0; size]),
             Some(relative) => FocusFrame::at(
-                cx.now(),
+                window.and_then(|w| w.lens_at).unwrap_or(cx.now()),
                 relative,
                 window,
                 fujimod_emulator_imaging::frame::scene_of(cx).as_ref(),

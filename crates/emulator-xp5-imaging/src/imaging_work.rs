@@ -98,6 +98,7 @@ use fujimod_emulator_devices::{
     checkpoint::Checkpoint,
 };
 use fujimod_emulator_imaging::frame::{self, YuvLayout};
+use fujimod_emulator_sensor_input::sensor::Sensor;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -150,6 +151,8 @@ pub struct Work {
     exposure: Option<fujimod_emulator_imaging::exposure::ExposureHandle>,
     /// MOVDC: clearing the start bit finishes the frame in progress ([`Work::with_stop_at_frame_end`]).
     stop_at_frame_end: bool,
+    /// MOVDC: the sensor whose frames it puts out ([`Work::with_frame_clock`]).
+    frame_clock: Option<Sensor>,
 }
 impl Work {
     pub fn reset(base: u64) -> Result<Self, String> {
@@ -166,6 +169,7 @@ impl Work {
             retain_words: false,
             exposure: None,
             stop_at_frame_end: false,
+            frame_clock: None,
         })
     }
     pub fn movdc(base: u64, period_us: u64, luma: u8) -> Result<Self, String> {
@@ -195,6 +199,7 @@ impl Work {
             retain_words: false,
             exposure: None,
             stop_at_frame_end: false,
+            frame_clock: None,
         })
     }
     /// Let every aligned word of the window that has no modeled meaning read back its last
@@ -222,6 +227,26 @@ impl Work {
     pub fn with_stop_at_frame_end(mut self) -> Self {
         self.stop_at_frame_end = true;
         self
+    }
+    /// MOVDC: while the receiver delivers the sensor's frames, complete one tick after the end of
+    /// each, from the first that starts after the output, like the XP4 MOVDC. Otherwise a frame
+    /// lasts the configured interval.
+    ///
+    /// X100VI 1.31, live view with sensor frames of 16.68 ms: on a clock of its own (33.33 ms) the
+    /// output slides against the sensor. While it completes between the start and the end of a
+    /// sensor frame, for 7 of every 18 s, the firmware shows no new picture. The X-H2 5.33 does
+    /// not open its menu then.
+    pub fn with_frame_clock(mut self, sensor: Sensor) -> Self {
+        self.frame_clock = Some(sensor);
+        self
+    }
+    /// The tick a frame that starts at `now` completes.
+    fn frame_end(&self, now: u64) -> Option<u64> {
+        let sensor = self.frame_clock.as_ref();
+        match sensor.and_then(|sensor| sensor.first_delivered_frame_end(now)) {
+            Some(end) => end.checked_add(1),
+            None => now.checked_add(self.interval_ns),
+        }
     }
     fn retained(&self, size: u8, o: u64) -> bool {
         self.retain_words && size == 4 && o & 3 == 0 && o < 0x1000 && !self.known(o)
@@ -276,9 +301,8 @@ impl Work {
             if !self.ready() {
                 return Err("imaging work started while reset is active".into());
             }
-            let at = cx
-                .now()
-                .checked_add(self.interval_ns)
+            let at = self
+                .frame_end(cx.now())
                 .ok_or("imaging frame deadline overflow")?;
             self.state.frame_generation = self.state.frame_generation.wrapping_add(1);
             self.state.frame_deadline = Some(at);
@@ -746,7 +770,7 @@ impl Device for Work {
                 return;
             }
             if self.kind == Kind::Movdc && self.state.r(4) & 1 != 0 {
-                let Some(next) = at.checked_add(self.interval_ns) else {
+                let Some(next) = self.frame_end(at) else {
                     cx.fail("MOVDC frame deadline overflow");
                     return;
                 };
@@ -1108,6 +1132,34 @@ mod tests {
             assert!(host.ram.iter().all(|v| *v == 0x55));
             assert_eq!(work.save()["state"]["frames"], 0);
         }
+    }
+    /// While the receiver delivers frames, the output completes just after the end of each one
+    /// that starts after it; otherwise it keeps its interval.
+    #[test]
+    fn movdc_completes_with_the_sensor_frame() {
+        use fujimod_emulator_sensor_input::sensor::Gates;
+        let sensor = Sensor::new(None, Gates::default());
+        let mut work = Work::movdc(BASE, 1000, 128)
+            .unwrap()
+            .with_frame_clock(sensor.clone());
+        let mut host = RecordingHost {
+            now: 400_000,
+            ram_base: 0x1_0000_0100,
+            ram: vec![0x55; 160],
+            ..Default::default()
+        };
+        // Frames of 700 us start at 0, 700 us, ... and are read out in 500 us.
+        sensor.note_frame_start(0, 700_000, 500_000);
+        setup(&mut work, &mut host, 0xb);
+        assert_eq!(work.next_deadline(host.now), Some(1_200_001));
+        host.now = 1_200_001;
+        work.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        assert!(host.irqs.contains(&(171, true)));
+        assert_eq!(work.next_deadline(host.now), Some(1_900_001));
+        sensor.forget_frames();
+        host.now = 1_900_001;
+        work.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        assert_eq!(work.next_deadline(host.now), Some(2_900_001));
     }
     #[test]
     fn unsupported_output_does_not_receive_pixels_or_completion() {

@@ -15,7 +15,9 @@
         "mask": 1
       },
       "generator_timing": {
-        "readout": 17,
+        "readouts": [
+          17
+        ],
         "shutter_register": 24,
         "clock_hz": 72000000
       },

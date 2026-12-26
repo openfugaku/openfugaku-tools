@@ -86,11 +86,10 @@ pub fn register_all(
         [window] => Some(*window),
         _ => return Err("more than one imaging-sensor window".into()),
     };
-    // The sensor chip's gates and decoded readout are the body's image-sensor part, which the
-    // catalog puts on the imaging-sensor window (`read_gate`, `standby_gate`,
-    // `frame_timing_readout` and `frame_timing_line_ns`). An option left out is a gate the
-    // chip does not have, or a readout whose frames keep the stand-in periods of the receiver
-    // and preview windows.
+    // The sensor chip's gates and timed readouts are the body's image-sensor part, which the
+    // catalog puts on the imaging-sensor window (`read_gate`, `standby_gate` and
+    // `generator_timing_*`). An option left out is a gate the chip does not have, or readouts
+    // whose frames keep the stand-in periods of the receiver and preview windows.
     let gates = match sensor_window {
         Some(w) => sensor::Gates {
             read: sensor_gate(&w.options, "read_gate")?,
@@ -117,19 +116,12 @@ pub fn register_all(
     // sensor unit run word +0x404 on the REC exit. Its raise condition is INFERRED, see
     // `Sensor::with_unit_done_interrupt`.
     .with_unit_done_interrupt(168);
-    // Frame timing of the decoded sensor readout (sensor::FrameTiming or sensor::GeneratorTiming).
+    // Frame timing of the decoded sensor readouts (sensor::GeneratorTiming).
     let sensor = match sensor_window {
         Some(w) => {
-            let has_frame_timing = w.options.contains_key("frame_timing_readout")
-                || w.options.contains_key("frame_timing_line_ns");
-            let has_generator_timing = w.options.contains_key("generator_timing_readout")
+            let has_generator_timing = w.options.contains_key("generator_timing_readouts")
                 || w.options.contains_key("generator_timing_shutter")
                 || w.options.contains_key("generator_timing_clock_hz");
-            if has_frame_timing && has_generator_timing {
-                return Err(
-                    "imaging-sensor cannot combine frame_timing and generator_timing".into(),
-                );
-            }
             let number = |key: &str, max: u64| {
                 w.options
                     .get(key)
@@ -140,18 +132,28 @@ pub fn register_all(
                         format!("imaging-sensor {key} must be a positive bounded integer")
                     })
             };
-            if has_frame_timing {
-                sensor.with_frame_timing(sensor::FrameTiming {
-                    readout: number("frame_timing_readout", 0xff)? as u8,
-                    line_ticks: number("frame_timing_line_ns", 1_000_000)?,
-                })
-            } else if has_generator_timing {
+            if has_generator_timing {
+                let readouts = w
+                    .options
+                    .get("generator_timing_readouts")
+                    .cloned()
+                    .and_then(|v| v.try_into().ok())
+                    .ok_or("imaging-sensor generator_timing_readouts must be a list of bytes")?;
                 sensor.with_generator_timing(sensor::GeneratorTiming {
-                    readout: number("generator_timing_readout", 0xff)? as u8,
+                    readouts,
                     shutter: number("generator_timing_shutter", 0xffff)? as u16,
                     clock_hz: number("generator_timing_clock_hz", 1_000_000_000)?,
                     ticks_per_second: 1_000_000_000,
-                    display_synced_lines: None,
+                    // X-T5 4.32 programs 65500 lines (table 0x36d9fb8) in the live view modes
+                    // whose generator takes an outer synchronization (bit 12 of their entry in
+                    // table 0x36dcde0; 0x303c150 writes it to +0x18c), and in no other live view
+                    // mode. What gives it is not modelled: those frames keep the stand-in.
+                    display_synced_lines: Some(65_500),
+                    front: w
+                        .options
+                        .contains_key("generator_timing_front")
+                        .then(|| number("generator_timing_front", 0xffff).map(|n| n as u16))
+                        .transpose()?,
                 })
             } else {
                 sensor
@@ -524,7 +526,8 @@ pub fn register_all(
                 number("frame_period_us")?,
                 u8::try_from(number("source_luma")?).map_err(|e| e.to_string())?,
             )?
-            .with_exposure(sensor.exposure()),
+            .with_exposure(sensor.exposure())
+            .with_frame_clock(sensor.clone()),
             _ => work::Work::resize(w.base, number("completion_us")?)?,
         };
         let work = if retain_words(&w.options)? {
@@ -887,5 +890,52 @@ mod tests {
             );
             assert_eq!(pending, if running { 3 } else { 0 });
         }
+    }
+
+    /// The live view output completes with the receiver's frames, also while the sensor sleeps and
+    /// only the timing generator runs. X-T5 4.32 live view, readout 35: 65500 lines are no frame
+    /// length, so these frames last the receiver's period.
+    #[test]
+    fn the_live_view_output_follows_the_frames_of_the_receiver() {
+        let kinds = ["imaging-sensor", "imaging-receiver", "movdc"];
+        let mut windows = crate::boot::xt5_windows(&kinds);
+        for (kind, key, value) in [
+            ("imaging-receiver", "frame_period_us", 33_333),
+            ("movdc", "frame_period_us", 20_000),
+            ("movdc", "source_luma", 128),
+        ] {
+            for window in windows.iter_mut().filter(|w| w.kind == kind) {
+                let value = toml::Value::Integer(value);
+                window.options.insert(key.into(), value);
+            }
+        }
+        let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
+        let mut graph = DeviceGraph::new();
+        register_all(&mut graph, &windows, &pins, None).unwrap();
+        // Sensor register 0x01 = 35 and shutter line 0x18 = 64, sent at 0x204.
+        let mut host = RecordingHost {
+            ram: vec![0x81, 0, 1, 35, 0, 0, 0, 0, 0x81, 0, 0x18, 64, 0, 0, 0, 0],
+            ..Default::default()
+        };
+        let [sensor, receiver, output] = [0xff948000, 0xff940000, 0xff970000];
+        let mut at = |now, base, writes: &[(u64, u64)]| {
+            host.now = now;
+            let node = graph.at(base).unwrap();
+            let device = &mut graph.nodes[node].device;
+            let mut cx = Cx::new(&mut host, 0, 0, node);
+            for (offset, value) in writes {
+                device.write(&mut cx, base + offset, 4, *value);
+            }
+            device.advance(&mut cx);
+            assert!(cx.refusal().is_none());
+            device.next_deadline(now)
+        };
+        at(0, sensor, &[(0x194, 65_500), (0x198, 228), (0x184, 1)]);
+        let sent = at(0, sensor, &[(0x208, 0x10402), (0x218, 8), (0x204, 1)]).unwrap();
+        at(sent, sensor, &[]);
+        let start = at(sent, receiver, &[]).unwrap();
+        assert_eq!(start, sent + 33_333_000);
+        let end = at(start, receiver, &[]).unwrap();
+        assert_eq!(at(start, output, &[(4, 1)]), Some(end + 33_333_001));
     }
 }

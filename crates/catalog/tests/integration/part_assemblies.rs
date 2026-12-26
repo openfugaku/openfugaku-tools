@@ -38,7 +38,7 @@ fn xm5_sensor_follows_the_timing_generator_in_its_fast_readout() {
     ))
     .unwrap();
     let timing = &part["model"]["interface"]["generator_timing"];
-    assert_eq!(timing["readout"], 17);
+    assert_eq!(timing["readouts"], serde_json::json!([17]));
     assert_eq!(timing["shutter_register"], 24);
     assert_eq!(timing["clock_hz"], 72_000_000);
     let part: Part = serde_json::from_value(part).unwrap();

@@ -367,7 +367,7 @@ impl Preview {
         }
         self
     }
-    /// The statistics input buffer ends each frame one sensor frame after the previous one
+    /// The statistics input buffer completes its frames with the sensor's
     /// ([`InputBuffer::with_frame_clock`]); RIFP runs are unaffected.
     pub fn with_frame_clock(self, sensor: fujimod_emulator_sensor_input::sensor::Sensor) -> Self {
         match self {

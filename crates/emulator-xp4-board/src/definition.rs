@@ -449,11 +449,12 @@ impl ImagingFrameTiming {
             return Err("Imaging frame timing needs a sensor clock and a tick rate".into());
         }
         Ok(fujimod_emulator_sensor_input::sensor::GeneratorTiming {
-            readout: self.readout,
+            readouts: vec![self.readout],
             shutter: self.shutter_register,
             clock_hz: self.clock_hz,
             ticks_per_second: self.ticks_per_second,
             display_synced_lines: self.display_sync.map(|sync| sync.lines),
+            front: None,
         })
     }
 }

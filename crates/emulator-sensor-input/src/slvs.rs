@@ -313,7 +313,6 @@ impl Device for Receiver {
             }
             if end && self.state.active && !self.state.link_frame {
                 self.state.active = false;
-                self.sensor.note_frame_end(at);
                 // Where the frame clock is the SoC's own timing generator, the input
                 // buffer's frame follows it, not the link's data. X-S10 3.11, opening the
                 // menu: the firmware stops the link and puts the sensor in standby, then
@@ -340,7 +339,6 @@ impl Device for Receiver {
                 }
             } else if end && self.state.active {
                 self.state.active = false;
-                self.sensor.note_frame_end(at);
                 if let Some(input) = &self.input_buffer
                     && let Err(error) = input.frame(cx)
                 {
@@ -658,14 +656,17 @@ mod tests {
     }
 
     #[test]
-    fn frames_of_the_decoded_readout_follow_the_frame_length_register() {
-        // X-T5 4.31: readout 0x07 (sensor register 0x01) lasts (0x18/0x19 + 2) x 2 lines.
-        let sensor = Sensor::new(None, gates((0x59, 4))).with_frame_timing(
-            super::super::sensor::FrameTiming {
-                readout: 7,
-                line_ticks: 6000,
-            },
-        );
+    fn frames_of_a_timed_readout_follow_the_timing_generator() {
+        // X-T5 4.32, contrast AF at 1/8000 s: readout 0x07 (sensor register 0x01).
+        let timing = super::super::sensor::GeneratorTiming {
+            readouts: vec![1, 3, 5, 7],
+            shutter: 0x18,
+            clock_hz: 72_000_000,
+            ticks_per_second: 1_000_000_000,
+            display_synced_lines: None,
+            front: None,
+        };
+        let sensor = Sensor::new(None, gates((0x59, 4))).with_generator_timing(timing);
         {
             let mut s = sensor.0.lock().unwrap();
             s.registers
@@ -690,21 +691,22 @@ mod tests {
         let mut host = RecordingHost::default();
         receiver.write(&mut Cx::new(&mut host, 0, 0, 0), BASE + 0x10c, 4, 3);
         receiver.write(&mut Cx::new(&mut host, 0, 0, 0), BASE, 4, 0x11);
-        // Live-view readout: its line length is not decoded, so the stand-in period holds.
+        // Live-view readout, which is not listed: the stand-in period holds.
         assert_eq!(receiver.next_deadline(0), Some(PERIOD));
         host.now = PERIOD;
         receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
         assert_eq!(receiver.next_deadline(PERIOD), Some(PERIOD + ACTIVE));
-        // No frame has ended in the decoded readout: there is no frame end to follow.
-        assert_eq!(sensor.next_frame_end(PERIOD), None);
-        // The AF readout with the 432-line frame (214 + 2 line pairs of 6 us): the next frame
-        // starts 2592 us after this one, and each frame ends within its own period.
+        // The AF readout with 432 lines of 432 clocks: the next frame starts 2592 us after
+        // this one, and each frame ends within its own period. The shutter line (0x18) is
+        // where the exposure starts, not the frame length.
+        sensor.generator_write(0x194, 0x2_01b0);
+        sensor.generator_write(0x198, 0x40_01b0);
         sensor
             .0
             .lock()
             .unwrap()
             .registers
-            .extend([(0x01, 0x07), (0x18, 214), (0x19, 0)]);
+            .extend([(0x01, 0x07), (0x18, 142), (0x19, 0)]);
         assert_eq!(sensor.frame_ticks(PERIOD), 2_592_000);
         host.now = PERIOD + ACTIVE;
         receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
@@ -720,19 +722,9 @@ mod tests {
             receiver.next_deadline(host.now),
             Some(2 * PERIOD + 2_592_000)
         );
-        // The sensor keeps that frame's end for the models that process its frames, and the
-        // frames after it end one frame length apart.
+        // The models that process its frames can follow them.
         let end = 2 * PERIOD + 1_296_000;
-        assert_eq!(sensor.next_frame_end(end - 1), Some(end));
-        assert_eq!(sensor.next_frame_end(end), Some(end + 2_592_000));
-        assert_eq!(
-            sensor.next_frame_end(end + 2_592_000),
-            Some(end + 5_184_000)
-        );
-        // Back in the live-view readout there is none.
-        sensor.0.lock().unwrap().registers.insert(0x01, 0x23);
-        assert_eq!(sensor.next_frame_end(end), None);
-        sensor.0.lock().unwrap().registers.insert(0x01, 0x07);
+        assert_eq!(sensor.next_delivered_frame_end(end), Some(end + 2_592_000));
         // Without the opt-in the same registers keep the stand-in period.
         let plain = Sensor::new(None, gates((0x59, 4)));
         plain
@@ -740,10 +732,8 @@ mod tests {
             .lock()
             .unwrap()
             .registers
-            .extend([(0x01, 0x07), (0x18, 214)]);
+            .extend([(0x01, 0x07), (0x18, 142)]);
         assert_eq!(plain.frame_ticks(PERIOD), PERIOD);
-        plain.note_frame_end(PERIOD);
-        assert_eq!(plain.next_frame_end(0), None);
     }
     #[test]
     fn standby_dma_high_address_irq_ack_and_cancel() {

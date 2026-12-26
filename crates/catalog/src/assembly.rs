@@ -715,11 +715,7 @@ pub enum PeripheralPart {
         /// streams once programmed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         standby_gate: Option<SensorRegisterBits>,
-        /// A readout whose frame length follows the sensor's frame-length register, when
-        /// decoded.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        fast_readout: Option<SensorFastReadout>,
-        /// A readout whose frame length follows the sensor command block's timing generator
+        /// The readouts whose frame length follows the sensor command block's timing generator
         /// (+0x194 lines, +0x198 clocks per line), when decoded.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         generator_timing: Option<SensorGeneratorTiming>,
@@ -899,26 +895,9 @@ pub struct SensorRegisterBits {
     pub mask: u8,
 }
 
-/// An image-sensor readout of decoded line length.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
-#[cfg_attr(
-    all(target_arch = "wasm32", not(target_os = "emscripten")),
-    derive(tsify::Tsify),
-    tsify(hashmap_as_object, missing_as_null)
-)]
-pub struct SensorFastReadout {
-    /// Value of sensor register 0x01 that selects the readout.
-    pub readout: u8,
-    /// Length of one line of that readout.
-    pub line_ns: u64,
-}
-
 /// Frame timing driven by the sensor command block's timing generator (+0x194 lines, +0x198
-/// clocks per line) in one decoded readout (register 0x01).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// clocks per line) in the decoded readouts (register 0x01).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
@@ -928,13 +907,17 @@ pub struct SensorFastReadout {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub struct SensorGeneratorTiming {
-    /// Value of sensor register 0x01 that selects the timed readout.
-    pub readout: u8,
+    /// Values of sensor register 0x01 that select a timed readout.
+    pub readouts: Vec<u8>,
     /// Sensor register holding the low byte of the shutter line (the next register holds the high
     /// byte); values 0 and 1 mark a mechanically shuttered still readout.
     pub shutter_register: u16,
     /// Sensor timing-generator clock frequency in Hz.
     pub clock_hz: u64,
+    /// Sensor register that puts lines in front of the picture, when decoded. With it the focus
+    /// statistics of a frame see the lens at the exposure of their own lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front_register: Option<u16>,
 }
 
 /// One register range a power controller answers.

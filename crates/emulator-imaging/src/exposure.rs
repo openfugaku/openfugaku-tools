@@ -70,6 +70,23 @@ impl Exposure {
     }
 }
 
+/// The middle of the exposure of picture line `line`, in lines of the timing generator from the
+/// start of the frame's read-out, for an X-Trans CMOS 5 HR `readout` (sensor register 0x01) of
+/// `lines` lines a frame with its shutter and front registers.
+///
+/// X-T5 4.32: the contrast AF places the statistics of an AF area in the lens scan by the time its
+/// middle line is exposed: that line's read-out (0x2fbd86c) less half the exposure time [0x44a446c]
+/// (0x2fae258). A count of the shutter register is 2 lines, and 4 in the readouts with bit 5: at
+/// 1/8000 s the firmware takes 887 us, and 432 - 2 x 142 lines of 6 us (readout 7) or 3156 - 4 x
+/// 720 lines of 3.17 us (readout 35) are 888 and 874 us. The front register's value stands for as
+/// many lines each, plus 31: the picture (geometry table 0x3381c50) starts at line 467 for 218 in
+/// readout 1, at 899 for 217 in readout 35 and at 0 to 2 for 0.
+pub fn exposed_line(readout: u8, lines: f64, shutter: f64, front: f64, line: f64) -> f64 {
+    let count = if readout & 0x20 == 0 { 2. } else { 4. };
+    let front = if front > 0. { count * front + 31. } else { 0. };
+    front + line - (lines - count * shutter) / 2.
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
