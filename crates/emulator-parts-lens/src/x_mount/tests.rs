@@ -688,6 +688,61 @@ fn aperture_ring_changes_raise_status_until_the_ring_is_read() {
 }
 
 #[test]
+fn the_ring_and_the_iris_stop_at_the_widest_aperture_of_the_zoom_step() {
+    let mut time = 0;
+    let mut port = started(&mut time);
+    let read = |port: &mut Port, time: &mut u64| {
+        let changed = request(port, family::STATUS, 0, time).unwrap() & 0x10 != 0;
+        let ring = request(port, family::APERTURE_RING, 0, time).unwrap();
+        let iris = request(port, family::APERTURE_STATE, 0, time).unwrap() >> 6;
+        (changed, ring, iris)
+    };
+    read(&mut port, &mut time);
+    // F2.8 and an open iris at every step of the XF18-55: F2.8, 3.2, 3.6, 4.
+    port.set_aperture_ring(28).unwrap();
+    assert_eq!(read(&mut port, &mut time), (true, 1, 0));
+    for (step, widest, changed) in [
+        (1, 0, false),
+        (2, 1, true),
+        (3, 1, false),
+        (4, 2, true),
+        (7, 3, true),
+        (0, 0, true),
+    ] {
+        port.set_zoom_step(step).unwrap();
+        assert_eq!(
+            read(&mut port, &mut time),
+            (changed, widest + 1, widest),
+            "step {step}"
+        );
+        assert_eq!(port.aperture_ring(), 1, "the ring itself did not move");
+    }
+    // At the long end the iris opens to F4 and no further.
+    port.set_zoom_step(7).unwrap();
+    request(&mut port, family::APERTURE_DRIVE, 0x7000, &mut time).unwrap();
+    time += 20 * MS;
+    assert_eq!(port.aperture(time), (3, 3));
+    // A smaller stop and A are the same at every step.
+    for (f_tenths, stop) in [(56, 7), (0, 0)] {
+        port.set_aperture_ring(f_tenths).unwrap();
+        for step in [0, 7] {
+            port.set_zoom_step(step).unwrap();
+            assert_eq!(read(&mut port, &mut time).1, stop);
+        }
+    }
+}
+
+#[test]
+fn a_prime_and_a_constant_zoom_open_fully_at_every_step() {
+    for name in ["xf23", "prime", "xf16-80"] {
+        let spec = Spec::preset(name).unwrap();
+        for step in 0..spec.zoom_steps() {
+            assert_eq!(spec.widest_stop(step), 0, "{name} step {step}");
+        }
+    }
+}
+
+#[test]
 fn a_lens_without_a_ring_reads_a_and_refuses_every_stop() {
     let mut spec = Spec::preset("xf18-55").unwrap();
     spec.optics.aperture_ring = false;

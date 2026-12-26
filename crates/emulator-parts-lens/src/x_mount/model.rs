@@ -570,7 +570,8 @@ impl Unit {
     }
     fn move_aperture(&mut self, now: u64, target: i32) {
         let axis = self.axis(false);
-        let target = target.clamp(axis.min as i32, axis.max as i32) as i16;
+        let widest = i32::from(self.widest_stop()).max(axis.min as i32);
+        let target = target.clamp(widest, axis.max as i32) as i16;
         let speed = axis.units_per_ms;
         self.state
             .aperture
@@ -580,11 +581,26 @@ impl Unit {
             format!("first aperture move -> {target}")
         });
     }
+    /// The widest iris stop at the present zoom step.
+    fn widest_stop(&self) -> u8 {
+        self.spec.widest_stop(self.state.zoom_step)
+    }
+    /// The ring value the body reads. A ring left wider than the lens opens at
+    /// this zoom step counts as the widest stop there; 0 stays A.
+    fn effective_ring(&self) -> u16 {
+        match self.state.aperture_ring {
+            0 => 0,
+            stop => stop.max(u16::from(self.widest_stop()) + 1),
+        }
+    }
     fn focus_position(&self, now: u64) -> i16 {
         self.state.focus.position(now, self.ticks_per_second)
     }
     fn aperture_position(&self, now: u64) -> i16 {
-        self.state.aperture.position(now, self.ticks_per_second)
+        self.state
+            .aperture
+            .position(now, self.ticks_per_second)
+            .max(i16::from(self.widest_stop()))
     }
     fn log_once(&mut self, event: u32, line: impl FnOnce() -> String) {
         if self.state.logged.insert(event) {
@@ -686,7 +702,7 @@ impl Unit {
             DETAIL_STATUS => self.spec.link.detail_status,
             APERTURE_RING => {
                 self.state.aperture_ring_changed = false;
-                self.state.aperture_ring
+                self.effective_ring()
             }
             FOCUS_RING => self.spec.link.focus_ring,
             READ_CATALOG => self
@@ -1222,7 +1238,9 @@ impl Port {
         }
         Ok(())
     }
-    /// The ring stop: 0 is A, 1 and above one third stop from the widest.
+    /// The ring's own stop: 0 is A, 1 and above one third stop from the widest.
+    /// The body reads the widest stop of the zoom step instead when that is
+    /// smaller.
     pub fn aperture_ring(&self) -> u16 {
         self.0.lock().unwrap().state.aperture_ring
     }
@@ -1243,8 +1261,10 @@ impl Port {
             ));
         }
         if unit.state.zoom_step != step {
+            let ring = unit.effective_ring();
             unit.state.zoom_step = step;
             unit.state.zoom_ring_changed = true;
+            unit.state.aperture_ring_changed |= unit.effective_ring() != ring;
         }
         Ok(())
     }

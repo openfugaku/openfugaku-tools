@@ -32,6 +32,11 @@ XP5 PL022.
   for A and then the stop's index from 1. A lens without a ring has none.
 - Moving the ring sets status bit 0x10 until the body reads the ring
   (family 0x30), which returns the stop.
+- The lens data give the widest stop at each zoom step. A ring left wider than
+  that reads as the widest stop there, and the iris opens no further. The ring
+  keeps its own stop, so zooming back restores it. A zoom step that changes the
+  value the ring reads as also sets status bit 0x10. That a real lens restores
+  the stop, and raises the bit, is assumed.
 - Every X-mount body has the same `aperture_ring` control: A and the full
   X-mount third-stop scale, 1 to 22. The control sends the f-number and the
   mounted lens turns it into its stop. A stop the lens does not have refuses.

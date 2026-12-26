@@ -682,6 +682,18 @@ impl Spec {
             .max(1)
     }
 
+    /// The widest iris stop at a zoom step, in third stops from the widest of
+    /// the whole zoom range: catalog 6 holds one byte per step at configuration
+    /// 0x7222c8. It is 0 at every step of a prime or a constant-aperture zoom.
+    pub fn widest_stop(&self, zoom_step: u8) -> u8 {
+        self.catalogs
+            .iter()
+            .find(|catalog| catalog.selector == 6)
+            .and_then(|catalog| catalog.data.get(0x2c8 + usize::from(zoom_step)).copied())
+            .unwrap_or(0)
+            .min(self.motion.aperture.max as u8)
+    }
+
     /// The blur circle of a defocus of the whole focus travel, in micrometres,
     /// wide open at the short end, when the description does not state one.
     pub fn defocus_circle_um(&self) -> Option<u32> {
