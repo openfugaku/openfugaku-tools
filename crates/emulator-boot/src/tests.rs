@@ -1289,6 +1289,8 @@ fn statistics_dma_uses_its_selected_latency_instead_of_the_scene_frame_period() 
 
 #[path = "tests/output_timing.rs"]
 mod output_timing;
+#[path = "tests/session_status.rs"]
+mod session_status;
 #[path = "tests/trace_symbols.rs"]
 mod trace_symbols;
 

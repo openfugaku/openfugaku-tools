@@ -53,10 +53,11 @@ use fujimod_emulator_session::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     fs::File,
     io::Read,
     path::{Path, PathBuf},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 /// Select the exact native JIT for strict EXR II, XP4, and X-Processor Pro startup.
@@ -2248,7 +2249,6 @@ fn open_prepared_epoch(
         && let Some(clock) = &supply.hold_clock
     {
         use fujimod_emulator_devices::power_supply::SwitchSupply;
-        use std::sync::{Arc, Mutex};
 
         let power = Arc::new(Mutex::new(SwitchSupply::default()));
         built
@@ -2412,8 +2412,7 @@ fn pending(session: &Session, r: &Readiness) -> Result<bool, String> {
     Ok(pending)
 }
 
-fn observe(session: &Session, spec: &Prepared, presses: usize) -> Result<RecReport, String> {
-    let o = &spec.observation;
+fn observe(session: &Session, o: &Observation, presses: usize) -> Result<RecReport, String> {
     let pending = pending(session, &o.readiness)?;
     let scanout_instance = if session.powered_off() {
         None
@@ -2533,6 +2532,38 @@ fn session_prepared(session: &Session) -> Result<Prepared, String> {
         prepared.quantum = usize::try_from(quantum).map_err(|_| "boot quantum exceeds usize")?;
     }
     Ok(prepared)
+}
+
+/// Observation facts by configuration and overlay set.
+static OBSERVATIONS: LazyLock<Mutex<HashMap<String, Arc<Observation>>>> =
+    LazyLock::new(Default::default);
+
+fn observation_key(session: &Session) -> String {
+    format!(
+        "{}{}",
+        session.definition["configuration_id"], session.definition["overlays"]
+    )
+}
+
+/// Which words and display node a session's firmware is observed by.
+/// Resolving a configuration reads the whole catalog, so its facts are
+/// resolved once per configuration and overlay set. A failure is not kept.
+fn session_observation(session: &Session) -> Result<Arc<Observation>, String> {
+    let key = observation_key(session);
+    let kept = OBSERVATIONS
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get(&key)
+        .cloned();
+    if let Some(observation) = kept {
+        return Ok(observation);
+    }
+    let observation = Arc::new(session_prepared(session)?.observation);
+    OBSERVATIONS
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(key, observation.clone());
+    Ok(observation)
 }
 
 fn press_setup_key(
@@ -2739,7 +2770,7 @@ fn to_rec_inner(
     let mut presses = 0;
     let mut confirmations = 0;
     loop {
-        let mut report = observe(session, &spec, presses)?;
+        let mut report = observe(session, &spec.observation, presses)?;
         observe_window(session, &report)?;
         if limits.reached(session) {
             report.status = if report.instructions >= limits.instructions {
@@ -2887,7 +2918,7 @@ fn to_rec_inner(
             driver.advance(session, &spec, None)
         };
         if let Err(error) = result {
-            let mut report = observe(session, &spec, presses)?;
+            let mut report = observe(session, &spec.observation, presses)?;
             report.status = if report.instructions >= limits.instructions {
                 "instruction-limit"
             } else if limits.reached(session) {
@@ -2909,12 +2940,12 @@ pub const EXR2_TICKS_PER_SECOND: u64 = 12_000_000;
 /// without advancing guest time. `status` reports `running` until the run
 /// reaches REC.
 pub fn status(session: &Session) -> Result<RecReport, String> {
-    let spec = session_prepared(session)?;
-    let mut report = observe(session, &spec, 0)?;
+    let observation = session_observation(session)?;
+    let mut report = observe(session, &observation, 0)?;
     let presented = report.scanout_instance.is_some();
     report.status = if report.powered_off {
         "powered-off"
-    } else if report.ui_mode == spec.observation.rec_mode
+    } else if report.ui_mode == observation.rec_mode
         && matches!(report.system_mode, 1 | 3)
         && report.menu_active == 0
         && report.pending_mode == 0
@@ -2933,37 +2964,20 @@ pub fn status(session: &Session) -> Result<RecReport, String> {
 }
 
 /// The device node whose scanout presents the camera's display.
-/// Resolving a configuration reads the whole catalog, so a session's display
-/// node is resolved once per configuration and overlay set.
 pub fn scanout_node(session: &Session) -> Result<String, String> {
-    use std::collections::HashMap;
-    use std::sync::{LazyLock, Mutex};
-    static NODES: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
-    let key = format!(
-        "{}{}",
-        session.definition["configuration_id"], session.definition["overlays"]
-    );
-    if let Some(node) = NODES.lock().map_err(|e| e.to_string())?.get(&key) {
-        return Ok(node.clone());
-    }
-    let node = session_prepared(session)?.observation.scanout;
-    NODES
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(key, node.clone());
-    Ok(node)
+    Ok(session_observation(session)?.scanout.clone())
 }
 
 /// Capture the first active native scanout output without advancing guest time.
 pub fn screenshot(session: &Session) -> Result<Vec<u8>, String> {
-    let spec = session_prepared(session)?;
-    let display = session.scanout_state(&spec.observation.scanout)?;
+    let observation = session_observation(session)?;
+    let display = session.scanout_state(&observation.scanout)?;
     let instance = presented_instances(&display)
         .into_iter()
         .next()
         .ok_or("no active scanout output presents configured graphics")?;
     let frame = session
-        .scanout(&spec.observation.scanout, instance, true, false)?
+        .scanout(&observation.scanout, instance, true, false)?
         .ok_or("active scanout output has no configured frame")?;
     let rgb = frame.rgb.ok_or("scanout did not return RGB")?;
     fujimod_recording::Frame::rgb(
