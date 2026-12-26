@@ -77,6 +77,15 @@ fn model<'a>(prepared: &'a Prepared, name: &str) -> &'a serde_json::Value {
 }
 
 #[test]
+fn x70_window_analysis_completes_its_requests() {
+    let prepared = prepare("x70-110-rec", &[]).unwrap();
+    let node = model(&prepared, "window_analysis");
+    assert_eq!(node["kind"], "window-analysis");
+    assert_eq!(node["routes"], "imaging_routes");
+    prepared.plan();
+}
+
+#[test]
 fn startup_presentation_uses_active_outputs_and_rejects_inactive_buffers() {
     let mut state = json!({"instances":[
         {"instance":0,"graphics":[]},

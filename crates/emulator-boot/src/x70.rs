@@ -32,7 +32,10 @@ fn model_recipe(name: &str) -> Result<Value, String> {
         "clocks" => serde_json::from_str::<Value>("{\"kind\":\"clocks\",\"options\":{\"output_settle_ticks\":2,\"reset_ready\":true}}").map_err(|e| e.to_string())?,
         "block98000" => serde_json::from_str::<Value>("{\"kind\":\"block-98000\",\"options\":{\"boot_source\":1,\"selection_reset\":0},\"wiring\":{\"decoder\":0,\"selections\":[{\"word\":0,\"choice\":0},{\"word\":1,\"choice\":1},{\"word\":2,\"choice\":1}]}}").map_err(|e| e.to_string())?,
         "image_scaler" => serde_json::from_str::<Value>("{\"kind\":\"scaler\",\"options\":{\"completion_ticks\":2},\"irq\":{\"core\":0,\"line\":0}}").map_err(|e| e.to_string())?,
-        "raw_conversion" => serde_json::from_str::<Value>("{\"kind\":\"raw-conversion\",\"options\":{}}").map_err(|e| e.to_string())?,
+        // The still pipeline and the feature detector share this bank. A start
+        // without a completion interrupt strands the caller, so it needs the
+        // device that finishes its requests, as on the other EXR II bodies.
+        "window_analysis" => serde_json::from_str::<Value>("{\"kind\":\"window-analysis\",\"options\":{\"arithmetic\":\"y16_gradients_and_local_tracking\",\"ticks_per_window\":1000},\"routes\":\"imaging_routes\"}").map_err(|e| e.to_string())?,
         "prefilter" => serde_json::from_str::<Value>("{\"kind\":\"prefilter\",\"options\":{\"completion_ticks\":1000,\"reset_ticks\":16},\"irq\":{\"core\":0,\"line\":0}}").map_err(|e| e.to_string())?,
         "raw_statistics" => serde_json::from_str::<Value>("{\"kind\":\"raw-statistics\",\"options\":{\"completion_ticks\":1000,\"reset_ticks\":16},\"irq\":{\"core\":0,\"line\":0}}").map_err(|e| e.to_string())?,
         "still_processor" => serde_json::from_str::<Value>("{\"kind\":\"still-processor\",\"options\":{\"completion_ticks\":1000,\"cfa\":[]},\"irq\":{\"core\":0,\"line\":0}}").map_err(|e| e.to_string())?,
@@ -160,7 +163,7 @@ const NODE_RULES: &[NodeRule] = &[
         dependencies: &["irq0", "irq1"],
     },
     NodeRule {
-        name: "raw_conversion",
+        name: "window_analysis",
         blocks: &["raw-conversion"],
         dependencies: &[],
     },
