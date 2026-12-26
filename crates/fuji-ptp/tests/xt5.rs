@@ -50,26 +50,31 @@ fn geometry_slots_unknowns_and_diff_are_read_only() {
     assert!(file.edit("4.32", &[]).is_err());
 }
 #[test]
-fn checksum_excludes_full_counter_field_and_lens_window() {
-    let b = bytes();
-    let file = SettingsFile::parse(b.clone()).unwrap();
-    let computed = Inspector::new(&file).unwrap().checksum().computed;
+fn checksum_is_the_32_bit_sum_without_itself_and_the_block_before_c1() {
+    let check = |b: &[u8]| {
+        let file = SettingsFile::parse(b.to_vec()).unwrap();
+        Inspector::new(&file).unwrap().checksum()
+    };
+    let mut b = bytes();
     // Seven ASCII names A..G sum to 476; all other payload bytes are zero.
-    assert_eq!(computed, 0xfb12);
-    assert!(!Inspector::new(&file).unwrap().checksum().matches);
-    let mut b = b;
-    b[0xe8..0xea].copy_from_slice(&computed.to_le_bytes());
-    b[0xea] = 255;
-    b[0xeb] = 255;
-    b[0x7b1e] = 123;
-    b[0x7b28] = 234;
-    let file = SettingsFile::parse(b.clone()).unwrap();
-    assert!(Inspector::new(&file).unwrap().checksum().matches);
-    b[0x7b29] = 1;
-    let file = SettingsFile::parse(b).unwrap();
-    let check = Inspector::new(&file).unwrap().checksum();
-    assert_eq!(check.computed, computed.wrapping_add(1));
-    assert!(!check.matches);
+    assert_eq!(check(&b).computed, 476);
+    assert!(!check(&b).matches);
+    // Carry into the upper half, which the camera compares too.
+    b[0x1000..0x1200].fill(255);
+    let sum = 476 + 0x200 * 255;
+    b[0xe8..0xec].copy_from_slice(&u32::to_le_bytes(sum));
+    assert!(sum > 0xffff && check(&b).matches);
+    b[0xea] ^= 1;
+    assert!(!check(&b).matches);
+    b[0xea] ^= 1;
+    b[0x7b15..0x7b7c].fill(255);
+    assert!(check(&b).matches);
+    for at in [0xa8, 0xe7, 0xec, 0x7b14, 0x7b7c, 0x977b] {
+        b[at] += 1;
+        assert_eq!(check(&b).computed, sum + 1, "{at:#x}");
+        assert!(!check(&b).matches);
+        b[at] -= 1;
+    }
 }
 #[test]
 fn rejects_other_models_shifted_truncated_and_invalid_name_layouts() {

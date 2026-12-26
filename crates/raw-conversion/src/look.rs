@@ -362,7 +362,7 @@ mod tests {
             .unwrap()
             .checksum()
             .computed;
-        bytes[0xe8..0xea].copy_from_slice(&checksum.to_le_bytes());
+        bytes[0xe8..0xec].copy_from_slice(&checksum.to_le_bytes());
         let imported = source.read(&bytes).unwrap();
         assert_eq!(imported.known().name, "G");
         assert!(

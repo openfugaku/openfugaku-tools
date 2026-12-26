@@ -168,9 +168,12 @@ fn main() -> Result<()> {
         }
         ["xt5-checksum", path] => {
             let sum = Inspector::new(&load(path)?)?.checksum();
-            println!("Stored {:#06x}, computed {:#06x}", sum.stored, sum.computed);
+            println!(
+                "Stored {:#010x}, computed {:#010x}",
+                sum.stored, sum.computed
+            );
             if !sum.matches {
-                return Err("checksum differs from the X-T5 sample rule".into());
+                return Err("checksum differs from the X-T5 firmware rule".into());
             }
         }
         ["xt5-diff", before, after] => {
