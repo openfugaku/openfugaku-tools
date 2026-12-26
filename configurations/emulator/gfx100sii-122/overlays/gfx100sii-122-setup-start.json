@@ -1,0 +1,12 @@
+{
+  "$schema": "https://fujimod.com/schemas/emulator-run-overlay.schema.json",
+  "schema": 1,
+  "id": "gfx100sii-122-setup-start",
+  "configuration_id": "gfx100sii-122",
+  "change": {
+    "kind": "start",
+    "start": {
+      "kind": "setup"
+    }
+  }
+}

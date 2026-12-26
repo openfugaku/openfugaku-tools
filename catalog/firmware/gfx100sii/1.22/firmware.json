@@ -1,0 +1,191 @@
+{
+  "$schema": "https://fujimod.com/schemas/firmware.schema.json",
+  "schema": 1,
+  "id": "gfx100sii-122",
+  "body_id": "gfx100sii",
+  "version": "1.22",
+  "start": {
+    "kind": "loader"
+  },
+  "dram_address_space": {
+    "limit_bytes": 4026531840,
+    "basis": "The vendor GFX100S II Linux device tree (08b_linux.dtb) maps 366 MiB of Linux DRAM at 0x80000000 plus shared AMP (255 MiB at 0x96e00000), rpmsg (1 MiB at 0xa6d00000) and ISGC (17 MiB at 0xa6e00000) arenas, and the firmware DRAM remap table at 0x1a09eb0 maps 0x0+0x80000000 and 0x80000000+0x70000000 up to 0xf0000000 (matching xp5-boot/manifest.toml) while naming further apertures at 0x100000000 and 0x180000000. Total installed capacity is unmeasured."
+  },
+  "update": {
+    "size": 103860300,
+    "sha256": "b34993675968317ad2da9898e151ab3c1a04ff4a4b8fc769f1cb55107bf7f9a9"
+  },
+  "boot_rom": {
+    "content": {
+      "size": 65536,
+      "sha256": "41d68e8cf37b5fb6ba14238fe678eb106cf7c471075ec8e71e8d838afab859eb"
+    },
+    "address": 4293918720
+  },
+  "installation": {
+    "flash_offset": 628,
+    "entry_labels": {
+      "0x15d2614": "camera-app (C) entry",
+      "0x2d590a4": "recording app (D) entry",
+      "0x581fc": "EL1 handoff"
+    },
+    "image_sections": [
+      {
+        "name": "loader",
+        "address": 262144,
+        "size": 123584,
+        "sha256": "6e0a2867c2a512f90dc8e604c4f265364439e730661573a01f1445ebd5a9a12b"
+      },
+      {
+        "name": "attribute-table",
+        "address": 6553600,
+        "size": 7798848,
+        "sha256": "ae77bd0c3d95e5fbb1c48e5dfd37bbd6c8f6291408be6e4c775eb10e2331d2dd"
+      },
+      {
+        "name": "camera-app",
+        "address": 18616320,
+        "size": 12853248,
+        "sha256": "918d517f28d1caeaac11a38d278d842656582fc192ab91f45a60bf060657f589"
+      },
+      {
+        "name": "recording-app",
+        "address": 47267840,
+        "size": 22609920,
+        "sha256": "b7a32a1c6b5136f6273bbe4b4ddf528a4532f2573c84f35b600407874c58638d"
+      },
+      {
+        "name": "ui-overlays",
+        "address": 107737088,
+        "size": 15196160,
+        "sha256": "c07ad2b38104d22302595b9b3ce07a2558a800f92a75d4f5f6db233387c861e4"
+      }
+    ]
+  },
+  "layouts": {
+    "profiles": {
+      "gfx100sii-122": {
+        "cpu": [
+          {
+            "cpsr": 964,
+            "id": 0,
+            "pc": 360956,
+            "regs": {
+              "x19": 0,
+              "x20": 22882836,
+              "x21": 100048
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 790528,
+              "SP_EL1": 733184,
+              "VBAR_EL1": 366592
+            }
+          },
+          {
+            "cpsr": 964,
+            "id": 1,
+            "pc": 360956,
+            "regs": {
+              "x19": 1,
+              "x20": 22882836,
+              "x21": 100048
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 798720,
+              "SP_EL1": 749568,
+              "VBAR_EL1": 366592
+            }
+          },
+          {
+            "cpsr": 964,
+            "id": 2,
+            "pc": 360956,
+            "regs": {
+              "x19": 2,
+              "x20": 22882836,
+              "x21": 100048
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 806912,
+              "SP_EL1": 765952,
+              "VBAR_EL1": 366592
+            }
+          },
+          {
+            "cpsr": 964,
+            "id": 3,
+            "pc": 360956,
+            "regs": {
+              "x19": 3,
+              "x20": 22882836,
+              "x21": 100048
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 815104,
+              "SP_EL1": 782336,
+              "VBAR_EL1": 366592
+            }
+          }
+        ],
+        "flash_image": {
+          "dat_origin": 628,
+          "xor": 255
+        },
+        "gic_initial": {
+          "0x0": 7
+        },
+        "gic_redistributor_initial": [
+          {
+            "core": 0,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 1,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 2,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 3,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          }
+        ],
+        "limits": []
+      }
+    }
+  }
+}

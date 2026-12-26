@@ -1,0 +1,160 @@
+# Cold OS boot: EL3 -> EL1t handoff at 0x581fc, after stock 0x581a0..0x581f8.
+# Reset stage tail 0x2318..0x232c passes x0 = [0x13408] = 0x15d2a14 (os-core entry)
+# and x1 = [0x2470] = 0x186d0 (hardware-info buffer), then branches to [0x13400] = 0x581a0.
+# Loader 0x5b308..0x5b32c copies 0x5ec bytes from 0x186d0 to 0xadeb0.
+version = 1
+firmware = "gfx100sii-122"
+load_firmware = true
+mprofile_block_execution = true
+
+# Stage one leaves the MT35XU flash reading with 20 dummy cycles (JEDEC 0x2c5b1b).
+[flash]
+volatile_dummy_cycles = 20
+
+# First DRAM region: the stock bus-drain selector 0x15c233c splits memory at 0xa8000000
+# (body hardware.bus_drain). Installed capacity is unmeasured.
+[[ram]]
+base = 0
+size = 0xa8000000
+dram = true
+
+# The firmware's DRAM remap table at 0x1a09eb0 declares four apertures:
+# 0+0x80000000, 0x80000000+0x70000000, 0x100000000+0x80000000 and 0x180000000+0x80000000.
+# All three upper apertures are RAM from their base (and their body bus-drain windows are omitted):
+# - 0xa8000000: switching STILL/MOVIE to MOVIE clears DRAM from 0xa8001000 (CPU1 memset 0x15c31d0
+#   from 0x324d6b4, as on X-S20).
+# - 0x100000000: playback RESZ writes the 11648x8736 zoom buffer from 0x100001000 (as on X-H2S).
+# - 0x180000000: the 102 MP still RAW buffer at 0x1738171c0 (pitch 0x5c40 x 8842 = 0xc7ebbc0)
+#   extends to 0x180002d80 across 0x180000000 (exercised by XT5_STILL_PATH=real RIFP develop).
+[[ram]]
+base = 0xa8000000
+size = 0x48000000
+dram = true
+
+[[ram]]
+base = 0x100000000
+size = 0x80000000
+dram = true
+
+[[ram]]
+base = 0x180000000
+size = 0x80000000
+dram = true
+
+# M-core SRAM (XP5 SoC companion-sram window; section 3 at flash 0x360000 loads here).
+[[ram]]
+base = 0xfa200000
+size = 0x100000
+
+# DDR PHY register and firmware space, as on other XP5 manifests.
+[[ram]]
+base = 0xfb000000
+size = 0x1a0000
+
+[[ram]]
+base = 0xfb400000
+size = 0x1a0000
+
+# Boot SRAM, 256 KiB.
+[[ram]]
+base = 0xff800000
+size = 0x40000
+
+# Companion window onto the shared DRAM region. The application stores the region's physical base
+# 0x09773000 in the companion's SRAM word 0xf6fc8 (base 0xf6f90 + 0x38, companion view), and
+# companion sub_0000310c adds the 0x60000000 alias plus 0x3e8000 (0x3120 stores to 0x69b5b000).
+# The SoC's default window sits at 0x68473000 (5754880 bytes); this uses the same extent at the
+# GFX100S II base. Extent is UNVERIFIED for GFX100S II.
+[[companion_window]]
+address = 0x69773000
+physical = 0x9773000
+size = 5754880
+
+# Cold component descriptor table: header +0 points to the section rows at 0x1180050 and
+# +8 to the overlay group descriptor at 0x1180338 (flash 0x340000, DAT 0x340274).
+[[preload]]
+address = 0x1180000
+dat_offset = 0x340274
+length = 0x800
+sha256 = "08be0c16c17466a4f0899f5e89e85541218b5ca967d02eaa0445ddb9c2f47653"
+
+# Reset hardware-info buffer: reset 0x2318..0x232c passes x1 = 0x186d0 ([0x2470]);
+# loader 0x5b308..0x5b32c copies 0x5ec bytes to 0xadeb0.
+# +0x50 (0x18720) and +0xd0 (0x187a0): empty boot-trace lists ("DETS" tag written at
+# reset 0x335c and 0x33c0).
+[[preload]]
+address = 0x18720
+value = 0x53544544
+size = 4
+
+[[preload]]
+address = 0x187a0
+value = 0x53544544
+size = 4
+
+# +0x150 (0x18820): startup cause. Bit 2 (4) selects a power-switch start (read at
+# reset 0x2a3c and 0x2ae4).
+[[preload]]
+address = 0x18820
+value = 4
+size = 4
+
+# +0x5cc..0x5dc (0x18c9c..0x18cac): trained MT35XU01GBBA (0x2c5b1b) octal-SPI flash setup
+# written by reset 0x263c..0x265c, matching xs20-330 (+0x5cc = 1, +0x5d8 = 0x101,
+# +0x5dc = 0x2c5b1b).
+[[preload]]
+address = 0x18c9c
+value = 1
+size = 4
+
+[[preload]]
+address = 0x18ca8
+value = 0x101
+size = 4
+
+[[preload]]
+address = 0x18cac
+value = 0x2c5b1b
+size = 4
+
+# +0x5e0 (0x18cb0): LPDDR4 manufacturer ID (JEDEC MR5) saved by 01_boot_setup 0xff800340 to
+# 0xfa209164 and copied by reset 0x2660..0x2664; the loader copies it to 0xadeb0 + 0x5e0 = 0xae490.
+# DDR channel 2/3 power-up (0x149d13c -> 0x149dae4 at 0x149db5c..0x149db78) checks [0xae490]
+# against {0xff, 0x13, 0x01, 0x05} and returns -0xff (skipping the channel 2/3 L1 MMU map at
+# 0x149d548) if unset. 0xff (Micron) takes the default path at 0x149dbf0.
+[[preload]]
+address = 0x18cb0
+value = 0xff
+size = 4
+
+# Stock 0x581fc replaces SP_EL0/SP_EL1 from 0xbf000/0xaf000 plus [0x5e288]/[0x5e290]
+# (0x2000, 0x4000) before use.
+
+# GFX100S II's 102MP sensor submits 0x30401 single-read command DMA descriptors (as on GFX100S).
+[[window_options]]
+base = 0xff948000
+set = { single_read_descriptor = true }
+
+[[sd]]
+base = 0xff9b0000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+
+[[sd]]
+base = 0xff9b4000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"

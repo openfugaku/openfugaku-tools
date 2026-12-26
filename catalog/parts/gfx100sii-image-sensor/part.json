@@ -1,0 +1,20 @@
+{
+  "$schema": "https://fujimod.com/schemas/part.schema.json",
+  "schema": 1,
+  "id": "gfx100sii-image-sensor",
+  "model": {
+    "kind": "peripheral",
+    "interface": {
+      "kind": "image-sensor",
+      "read_gate": {
+        "register": 79,
+        "mask": 8
+      },
+      "still_optical_black": [
+        48,
+        92
+      ],
+      "basis": "GFX 102MP CMOS II sensor for GFX100S II. Read gate: register 0x4f (79) bit 3 (0x08): both firmware 1.22 sensor register-read helpers (0x34b5418 at 0x34b5428..0x34b5468 and 0x30e3f6c at 0x30e4bf4..0x30e4c90) write register 0x4f = 0x08 via 0x3338d28 before calling 0x3338e24 to read a sensor register, and clear bit 3 afterward. Still optical black: stock GFX100S II 1.22 writes an 11712 x 8842 16-bit still RAW at 0x1738171c0 (pitch 0x5c40) and RIFP develops 11664 x 8788 from 0x173a29920 (92 lines of 0x5c40 and 96 bytes = 48 samples into the RAW), read from the registers it programs during still capture. Standby gate and fast readout are unmeasured."
+    }
+  }
+}

@@ -1,0 +1,929 @@
+{
+  "$schema": "https://fujimod.com/schemas/body.schema.json",
+  "schema": 1,
+  "id": "gfx100sii",
+  "soc_id": "xp5",
+  "hardware": {
+    "board": {
+      "block_overrides": [
+        {
+          "block_id": "display1",
+          "device": {
+            "model": "display",
+            "picture_layout": null,
+            "video_layout": null,
+            "converted_osd": "abgr8888_premultiplied",
+            "basis": "Rear LCD and EVF share the converted OSD pixmap format (verified on physical GFX100S II 1.22 hardware)"
+          }
+        },
+        {
+          "block_id": "renderer",
+          "device": {
+            "model": "renderer",
+            "basis": "Stock 32-bit panel pixmaps have the renderer's A, B, G, R byte order (verified on physical GFX100S II 1.22 hardware)",
+            "preserve_rgba8_pixmap_words": true
+          }
+        }
+      ],
+      "dram_basis": "The vendor GFX100S II Linux device tree (08b_linux.dtb) maps 366 MiB of Linux DRAM at 0x80000000 plus shared AMP (255 MiB at 0x96e00000), rpmsg (1 MiB at 0xa6d00000) and ISGC (17 MiB at 0xa6e00000) arenas, and the stock bus-drain selector (0x15c233c in firmware 1.22, with bitmask helper 0x15c2520) ends the primary region at 0xa8000000 while naming further bus ports at 0x100000000 and 0x180000000; total installed capacity is larger and unmeasured.",
+      "limits": []
+    },
+    "inputs": {
+      "kind": "xp5",
+      "ticks_per_second": 1000000000,
+      "blocks": [
+        {
+          "kind": "adc",
+          "block_id": "adc",
+          "samples": [
+            2713,
+            4095,
+            4095,
+            4095,
+            4090,
+            4095,
+            4095,
+            4095,
+            4095,
+            2406,
+            2502,
+            4095,
+            4095,
+            4095,
+            4095
+          ]
+        },
+        {
+          "kind": "flash",
+          "block_id": "flash-aperture",
+          "part_id": "gfx100sii-serial-nor",
+          "source": "firmware_update",
+          "erased_tail": 255,
+          "seeds": []
+        },
+        {
+          "kind": "gpio",
+          "block_id": "gpio",
+          "levels": [],
+          "outputs": [
+            {
+              "port": 15,
+              "levels": 40960
+            }
+          ],
+          "registers": [
+            {
+              "port": 4,
+              "register": 1,
+              "value": 224
+            },
+            {
+              "port": 6,
+              "register": 1,
+              "value": 1
+            },
+            {
+              "port": 9,
+              "register": 2,
+              "value": 8
+            },
+            {
+              "port": 11,
+              "register": 2,
+              "value": 4096
+            }
+          ]
+        }
+      ],
+      "parts": [
+        {
+          "kind": "clock",
+          "part_id": "power-controller",
+          "seconds": 845151906,
+          "valid": true,
+          "registers": [
+            {
+              "register": 0,
+              "value": 33280
+            },
+            {
+              "register": 3,
+              "value": 594
+            },
+            {
+              "register": 4,
+              "value": 0
+            },
+            {
+              "register": 5,
+              "value": 0
+            },
+            {
+              "register": 14,
+              "value": 1
+            },
+            {
+              "register": 16,
+              "value": 2
+            },
+            {
+              "register": 47,
+              "value": 2195
+            },
+            {
+              "register": 48,
+              "value": 1230
+            },
+            {
+              "register": 49,
+              "value": 24379
+            },
+            {
+              "register": 50,
+              "value": 3043
+            },
+            {
+              "register": 51,
+              "value": 64731
+            },
+            {
+              "register": 52,
+              "value": 586
+            }
+          ]
+        },
+        {
+          "kind": "bis_revision",
+          "part_id": "bis-configuration",
+          "revision": [
+            0,
+            0
+          ],
+          "samples": [
+            0,
+            0
+          ],
+          "block": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "idle_high": false
+        },
+        {
+          "kind": "motion",
+          "part_id": "lsm6ds",
+          "temperature": 0,
+          "angular_rate": [
+            0,
+            0,
+            0
+          ],
+          "acceleration": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "timings": []
+    },
+    "bus_byte_times": [
+      {
+        "block_id": "i2c1",
+        "ticks": 1000000
+      },
+      {
+        "block_id": "i2c2",
+        "ticks": 1000000
+      }
+    ],
+    "polled_serial_blocks": [
+      "spi2",
+      "spi3",
+      "spi7",
+      "spi8"
+    ],
+    "idle_status_blocks": [
+      "input"
+    ],
+    "frame_end_stop_blocks": [
+      "movdc0",
+      "movdc1",
+      "movdc2"
+    ],
+    "unobserved_interrupt_blocks": [
+      "spi5"
+    ],
+    "serial_attachments": [
+      {
+        "part_id": "power-controller",
+        "controller_id": "spi2",
+        "connection_id": "power-controller-spi2-bus",
+        "select_connection_id": "power-controller-spi2-select"
+      },
+      {
+        "part_id": "unidentified-serial-device",
+        "controller_id": "spi3",
+        "connection_id": "unidentified-serial-device-spi3-bus",
+        "select_connection_id": "unidentified-serial-device-spi3-select"
+      },
+      {
+        "part_id": "bis-configuration",
+        "controller_id": "spi5",
+        "connection_id": "bis-configuration-spi5-bus",
+        "select_connection_id": "bis-configuration-spi5-select"
+      },
+      {
+        "part_id": "lsm6ds",
+        "controller_id": "spi5",
+        "connection_id": "lsm6ds-spi5-bus",
+        "select_connection_id": "lsm6ds-spi5-select"
+      },
+      {
+        "part_id": "serial-command-16-read",
+        "controller_id": "spi8",
+        "connection_id": "serial-command-16-read-spi8-bus",
+        "select_connection_id": "serial-command-16-read-spi8-select"
+      },
+      {
+        "part_id": "unidentified-serial-device",
+        "controller_id": "spi7",
+        "connection_id": "unidentified-serial-device-spi7-13-bus",
+        "select_connection_id": "unidentified-serial-device-spi7-13-select"
+      },
+      {
+        "part_id": "unidentified-serial-device",
+        "controller_id": "spi7",
+        "connection_id": "unidentified-serial-device-spi7-15-bus",
+        "select_connection_id": "unidentified-serial-device-spi7-15-select"
+      }
+    ],
+    "lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "lens-detect",
+      "sense_connection_ids": [
+        "lens-sense-0",
+        "lens-sense-1",
+        "lens-sense-2"
+      ],
+      "supply_connection_ids": [
+        "lens-supply-0",
+        "lens-supply-1"
+      ],
+      "ready_connection_id": "lens-ready",
+      "ready_function": 3,
+      "ready_low_line": 131,
+      "ready_high_line": 115,
+      "lens_part_id": "gf45-100-lens"
+    },
+    "stabilizer": {
+      "part_id": "xt5-stabilizer-stage",
+      "capture_block_id": "capture1",
+      "capture_channel": 0,
+      "drive_channels": [
+        2,
+        4,
+        0
+      ]
+    },
+    "bus_drain": [
+      {
+        "address": 2818572288,
+        "processor_ids": [
+          "core0",
+          "core1",
+          "core2",
+          "core3"
+        ],
+        "basis": "The stock firmware drains the bus with a discarded read of the end of its first memory region: selector 0x15c233c (firmware 1.22) reads 0xa8000000 via 0x5dd88 for addresses from 0xa8000000 to 0xffffffff, matching GFX100RF (where GFX100 II reads 0xc0000000 and X-H2S reads 0x80000000)."
+      },
+      {
+        "address": 4294967296,
+        "processor_ids": [
+          "core0",
+          "core1",
+          "core2",
+          "core3"
+        ],
+        "basis": "The stock firmware drains the second bus port with a discarded read at 0x100000000; selector 0x15c233c (firmware 1.22) uses it for addresses from 0x100000000 to 0x17fffffff."
+      },
+      {
+        "address": 6442450944,
+        "processor_ids": [
+          "core0",
+          "core1",
+          "core2",
+          "core3"
+        ],
+        "basis": "The stock firmware drains the third bus port with a discarded read at 0x180000000; selector 0x15c233c (firmware 1.22) uses it for addresses from 0x180000000 to 0x1ffffffff."
+      }
+    ],
+    "card_slots": [
+      {
+        "controller_id": "sd-host-0",
+        "detect_connection_id": "sd-card-detect"
+      },
+      {
+        "controller_id": "sd-host-1",
+        "detect_connection_id": "sd-card-2-detect"
+      }
+    ]
+  },
+  "ram_regions": [
+    {
+      "id": "dram-linux",
+      "base": 2147483648,
+      "bytes": 383778816,
+      "kind": "dram"
+    },
+    {
+      "id": "dram-amp-shared",
+      "base": 2531262464,
+      "bytes": 267386880,
+      "kind": "dram"
+    },
+    {
+      "id": "dram-rpmsg-shared",
+      "base": 2798649344,
+      "bytes": 1048576,
+      "kind": "dram"
+    },
+    {
+      "id": "dram-isgc-shared",
+      "base": 2799697920,
+      "bytes": 17825792,
+      "kind": "dram"
+    }
+  ],
+  "power_supply": {
+    "resource": "power-controller",
+    "serial_hold": {
+      "controller": "spi2",
+      "register": 17,
+      "off_value": 22272,
+      "retained_registers": [
+        31,
+        32,
+        33,
+        34
+      ]
+    },
+    "switch": {
+      "control": "on_off_switch",
+      "on": "ON"
+    }
+  },
+  "storage_slots": [
+    {
+      "id": "sd_card",
+      "label": "1",
+      "basis": "GFX100S II specifications: two SD card slots (UHS-II)."
+    },
+    {
+      "id": "sd_card_2",
+      "label": "2",
+      "basis": "GFX100S II specifications: two SD card slots (UHS-II)."
+    }
+  ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "0xff9b0000"
+    },
+    {
+      "kind": "flash",
+      "resource": "0xf0000000"
+    }
+  ],
+  "connections": [
+    {
+      "id": "power-controller-spi2-bus",
+      "kind": "power-control"
+    },
+    {
+      "id": "power-controller-spi2-select",
+      "kind": "power-control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 6,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "unidentified-serial-device-spi3-bus",
+      "kind": "control"
+    },
+    {
+      "id": "unidentified-serial-device-spi3-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 4,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "bis-configuration-spi5-bus",
+      "kind": "control"
+    },
+    {
+      "id": "bis-configuration-spi5-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 8,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "lsm6ds-spi5-bus",
+      "kind": "control"
+    },
+    {
+      "id": "lsm6ds-spi5-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 9,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "serial-command-16-read-spi8-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-16-read-spi8-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 11,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "unidentified-serial-device-spi7-13-bus",
+      "kind": "control"
+    },
+    {
+      "id": "unidentified-serial-device-spi7-13-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 13,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "unidentified-serial-device-spi7-15-bus",
+      "kind": "control"
+    },
+    {
+      "id": "unidentified-serial-device-spi7-15-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 15,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 1
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 2
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 5
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 6
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-7",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 7
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-8",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 8
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-11",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 11
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-12",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 12
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-13",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 13
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 14
+        }
+      ]
+    },
+    {
+      "id": "controls-power-controller-00",
+      "kind": "control"
+    },
+    {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 116
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 117
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-13",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 13,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 14,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "sd-card-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 12,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100sii-122"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "gfx100sii-122",
+            "address": 21588000,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sd-card-2-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 9,
+          "pin": 3,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100sii-122"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "gfx100sii-122",
+            "address": 21588080,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "lens-detect",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100sii-122"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "gfx100sii-122",
+            "address": 21944256,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "lens-sense-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 0,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 1,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-sense-2",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 2,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "lens-supply-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 5,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100sii-122"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "gfx100sii-122",
+            "address": 21944368,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "lens-supply-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 10,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100sii-122"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "gfx100sii-122",
+            "address": 21944568,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "lens-ready",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 14,
+          "pin": 1,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "gfx100sii-122"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "gfx100sii-122",
+            "address": 21944584,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "lens-aperture-ring",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "lens_aperture_ring"
+        }
+      ]
+    }
+  ],
+  "parts": [
+    "gfx100sii-serial-nor",
+    "gfx100sii-image-sensor",
+    "power-controller",
+    "unidentified-serial-device",
+    "bis-configuration",
+    "lsm6ds",
+    "xt5-stabilizer-stage",
+    "serial-command-16-read",
+    "fuel-gauge",
+    "tmd2772",
+    "control-bus-device-66",
+    "control-bus-device-68",
+    "gf45-100-lens"
+  ],
+  "wiring": [
+    {
+      "source_id": "flash",
+      "target_id": "gfx100sii-serial-nor",
+      "signal": "storage"
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "fuel-gauge",
+      "signal": "serial_data",
+      "address": 54
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "tmd2772",
+      "signal": "serial_data",
+      "address": 57
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "control-bus-device-66",
+      "signal": "serial_data",
+      "address": 102
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "control-bus-device-68",
+      "signal": "serial_data",
+      "address": 104
+    }
+  ]
+}
