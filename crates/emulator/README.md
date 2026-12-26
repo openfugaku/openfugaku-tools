@@ -159,7 +159,14 @@ Native CLI runs that write `board-state.json` keep large payloads in adjacent
 structure; a large scalar buffer is replaced by a reference:
 
 ```json
-{"$binary":{"path":"board-state-data-000001.bin","offset":0,"length":4096,"encoding":"u8"}}
+{
+  "$binary": {
+    "path": "board-state-data-000001.bin",
+    "offset": 0,
+    "length": 4096,
+    "encoding": "u8"
+  }
+}
 ```
 
 Offsets and lengths are bytes. `u8` represents a JSON array of integers in
