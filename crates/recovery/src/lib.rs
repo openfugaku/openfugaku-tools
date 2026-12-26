@@ -959,9 +959,7 @@ pub fn availability(firmware_id: &str) -> Result<Availability> {
         }
         output_filenames.push(recipe.update_filename.clone());
     }
-    let system_startup_lamp = recipe
-        .as_ref()
-        .is_some_and(|r| !matches!(r.generation, Generation::Xp5));
+    let system_startup_lamp = recipe.is_some();
     let ota_startup_header = recipe.as_ref().and_then(Recipe::ota_startup_header);
     Ok(Availability {
         firmware_id: id.into(),

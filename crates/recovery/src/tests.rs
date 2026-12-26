@@ -453,6 +453,8 @@ fn recipes_match_catalog_identities_and_generation() {
             );
             continue;
         }
+        // README, "Startup indication": every full-system card lights the LED, XP5 cards too.
+        assert!(status.system_startup_lamp, "startup lamp for {id}");
         assert_eq!(
             serde_json::to_value(status.sd_boot_combination).unwrap(),
             selected

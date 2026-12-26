@@ -131,8 +131,9 @@ Users:
   highlight and run behavior, followed by `+ POWER` and the combo's label.
   `PowerCombo` supplies `label`, `modes` and the derived `inputs`.
 - Recovery's boot step draws `PowerComboKeys` with modes `sd` and
-  `firmware_update`. When the system card lights the green LED, it draws `sd`
-  until the LED lights, then `firmware_update` until the screen lights.
+  `firmware_update` together for X-Processor 5. For the other processors it
+  draws `sd` until the green LED lights, then `firmware_update` until the
+  screen lights.
 - The Dev Tools service-mode guide draws `PowerComboKeys` with mode `service`
   in place of the hold sentence.
 
