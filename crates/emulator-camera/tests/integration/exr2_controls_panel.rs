@@ -29,15 +29,16 @@
 //!
 //! DRIVABLE TODAY (claimed + realizable): the selector pad + OK, the Q and
 //! DISP rear ADC keys, the AE-L / AF-L / Fn1 / PLAY / DELETE GPIO buttons,
-//! and the metering and focus-mode switches (asserted supported). These are driven through the panel's own `set_key` resolution and asserted
+//! the metering and focus-mode switches, and the shutter-speed and
+//! exposure-compensation dials, whose scanner rows are claimed by hand in
+//! `control-links.json` (asserted supported). These are driven through the panel's own `set_key` resolution and asserted
 //! accepted; PLAY is driven to an OBSERVABLE firmware state change (the UI
 //! mode leaves REC, or a mode change is latched), proving the panel path reaches the firmware.
 //!
 //! BLOCKED TODAY, asserted with its reason:
-//!   * `shutter_speed_dial` (ADC ch3), `exposure_compensation_dial` (ADC ch4)
-//!     and `focus_assist_button` (`FOCUS`, ADC ch9) -- wired in
-//!     `controls.json`, but their located inputs stay `unclaimed` until the
-//!     control-ids facts are regenerated from these inputs.
+//!   * `focus_assist_button` (`FOCUS`, ADC ch9) -- wired in `controls.json`,
+//!     but its located input stays `unclaimed` until the control-ids facts
+//!     are regenerated from it.
 //!   * `view_mode_button` -- claimed, but its key `EVF_LCD` has no electrical
 //!     source in the scanner (debug-only input), so the panel cannot compile
 //!     it.
@@ -167,6 +168,8 @@ fn xt1_control_panel_surface_is_wired_and_drivable_from_rec() {
         "delete_button",
         "metering_dial",
         "focus_mode_selector",
+        "shutter_speed_dial",
+        "exposure_compensation_dial",
     ];
     for id in drivable {
         assert!(
@@ -177,11 +180,8 @@ fn xt1_control_panel_surface_is_wired_and_drivable_from_rec() {
     }
 
     // BLOCKED until the facts are regenerated: wired, but unclaimed.
-    for id in [
-        "shutter_speed_dial",
-        "exposure_compensation_dial",
-        "focus_assist_button",
-    ] {
+    {
+        let id = "focus_assist_button";
         let control = input(id);
         assert!(
             !control.supported,
@@ -314,6 +314,24 @@ fn xt1_control_panel_surface_is_wired_and_drivable_from_rec() {
             key,
             false,
         );
+    }
+
+    // Turn the two linked top dials through the panel: each position key
+    // selects its detent, and the dials end back at A and 0.
+    for key in ["S-1/60", "S-1/4000", "S-A", "E-D+1.0", "E-D-3.0", "E-D=0"] {
+        drive(
+            &mut opened,
+            &selection,
+            &located,
+            ticks_per_second,
+            key,
+            true,
+        );
+        opened
+            .session_mut()
+            .board
+            .run_for_instructions(CONTROL_INSTRUCTIONS, quantum)
+            .expect("dial settle");
     }
 
     // The firmware is still alive and presenting after the whole surface was

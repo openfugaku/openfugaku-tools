@@ -2181,6 +2181,38 @@ mod tests {
         }
     }
 
+    /// The X-T1's shutter-speed and exposure-compensation dials bind every
+    /// position to a scanner row through hand-authored links.
+    #[test]
+    fn xt1_shutter_and_exposure_dials_bind_every_position() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt1-552")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        for (control, inputs) in [
+            ("shutter_speed_dial", 17),
+            ("exposure_compensation_dial", 19),
+        ] {
+            let row = located
+                .controls
+                .iter()
+                .find(|row| row.id == control)
+                .unwrap();
+            assert!(
+                row.unavailable.is_none(),
+                "{control}: {:?}",
+                row.unavailable
+            );
+            assert_eq!(row.input.len(), inputs, "{control}");
+            for position in &row.positions {
+                for key in &position.keys {
+                    assert!(row.input.contains_key(key), "{control} {key}");
+                }
+            }
+        }
+    }
+
     /// The X-T4's dial keys come from its encoder records, not from scanner
     /// rows; the body's ADC dial input turns them.
     #[test]
