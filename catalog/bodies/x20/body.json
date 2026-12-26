@@ -3893,6 +3893,16 @@
       ]
     },
     {
+      "id": "controls-adc-4",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 4
+        }
+      ]
+    },
+    {
       "id": "controls-adc-5",
       "kind": "control",
       "signals": [
@@ -4030,6 +4040,18 @@
           "kind": "gpio",
           "port": 2,
           "pin": 12,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-2-11",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 2,
+          "pin": 11,
           "active_level": false
         }
       ]

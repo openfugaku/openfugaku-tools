@@ -2671,4 +2671,127 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn x20_last_controls_resolve_their_firmware_inputs() {
+        use fujimod_catalog_controls::AdcInterval;
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("x20-103")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        let control = |id: &str| {
+            located
+                .controls
+                .iter()
+                .find(|row| row.id == id)
+                .unwrap_or_else(|| panic!("missing control {id}"))
+        };
+
+        let q = control("quick_menu_button");
+        assert_eq!(q.unavailable, None);
+        assert_eq!(q.keys, ["K_Q"]);
+        let super::WireKind::Adc {
+            channel: 9,
+            intervals,
+            ..
+        } = &q.input["K_Q"][0].kind
+        else {
+            panic!("expected Q button ADC9 wire");
+        };
+        let [AdcInterval::Literal { lower, upper, .. }] = intervals.as_slice() else {
+            panic!("expected one literal Q button band");
+        };
+        assert_eq!((*lower, *upper), (600, 649));
+
+        let continuous = control("continuous_shooting_button");
+        assert_eq!(continuous.unavailable, None);
+        assert_eq!(continuous.keys, ["row-12"]);
+        assert_eq!(
+            continuous.action("press"),
+            Some(&["row-12".to_owned()][..])
+        );
+        let wire = &continuous.input["row-12"][0];
+        assert!(matches!(
+            wire.kind,
+            super::WireKind::Gpio {
+                port: 2,
+                pin: 11,
+                active_level: 0,
+            }
+        ));
+        assert_eq!(wire.scanner_record.unwrap().physical, 24);
+
+        let exposure = control("exposure_compensation_dial");
+        assert_eq!(exposure.unavailable, None);
+        assert_eq!(exposure.positions.len(), 13);
+        let expected = [
+            ("-2", "row-23", 980u16, 1024u16),
+            ("-5/3", "row-24", 894, 979),
+            ("-4/3", "row-25", 811, 893),
+            ("-1", "row-26", 730, 810),
+            ("-2/3", "row-27", 651, 729),
+            ("-1/3", "row-28", 573, 650),
+            ("0", "row-29", 496, 572),
+            ("1/3", "row-30", 420, 495),
+            ("2/3", "row-31", 344, 419),
+            ("+1", "row-32", 269, 343),
+            ("4/3", "row-33", 193, 268),
+            ("5/3", "row-34", 116, 192),
+            ("+2", "row-35", 50, 115),
+        ];
+        for (position, key, lower, upper) in expected {
+            let entry = exposure
+                .positions
+                .iter()
+                .find(|entry| entry.position == position)
+                .unwrap_or_else(|| panic!("missing position {position}"));
+            assert_eq!(entry.keys, [key]);
+            assert_eq!(entry.active, Some(true));
+            let super::WireKind::Adc {
+                channel: 4,
+                intervals,
+                ..
+            } = &exposure.input[key][0].kind
+            else {
+                panic!("expected ADC4 wire for {position}");
+            };
+            let [AdcInterval::Literal {
+                lower: actual_lower,
+                upper: actual_upper,
+                ..
+            }] = intervals.as_slice()
+            else {
+                panic!("expected one literal band for {position}");
+            };
+            assert_eq!(
+                (*actual_lower, *actual_upper),
+                (lower, upper),
+                "{position}"
+            );
+        }
+
+        let flash = control("flash_pop_up_switch");
+        assert_eq!(flash.unavailable, None);
+        assert_eq!(flash.keys, ["POP"]);
+        let states: Vec<_> = flash
+            .positions
+            .iter()
+            .map(|entry| (entry.position.as_str(), entry.active))
+            .collect();
+        assert_eq!(states, [("lowered", Some(true)), ("raised", Some(false))]);
+        for entry in &flash.positions {
+            assert_eq!(entry.keys, ["POP"]);
+        }
+        let wire = &flash.input["POP"][0];
+        assert!(matches!(
+            wire.kind,
+            super::WireKind::Gpio {
+                port: 3,
+                pin: 2,
+                active_level: 0,
+            }
+        ));
+        assert_eq!(wire.scanner_record.unwrap().physical, 28);
+    }
 }
