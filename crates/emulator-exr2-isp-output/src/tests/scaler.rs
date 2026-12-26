@@ -74,7 +74,7 @@ fn unprogrammed_transform_copies_equal_geometry_and_refuses_scaling() {
             write(&mut d, &mut h, 0xfff47000 + o, v);
         }
         let mut cx = h.cx();
-        d.write(&mut cx, 0xfff47004, 4, 3);
+        d.write(&mut cx, 0xfff47004, 4, 1);
         let refused = cx.refusal().is_some();
         drop(cx);
         if !refused {
@@ -88,6 +88,99 @@ fn unprogrammed_transform_copies_equal_geometry_and_refuses_scaling() {
     let (refused, h) = run(16);
     assert!(refused);
     assert_eq!(&h.ram[0x9000..0x9020], &[0xa5; 32]);
+}
+
+#[test]
+fn reset_drops_the_transform_of_an_earlier_request() {
+    let mut h = TestHost::new();
+    for (i, v) in h.ram[0x8000..0x8020].iter_mut().enumerate() {
+        *v = 16 + i as u8;
+    }
+    let mut d = Scaler::new(
+        fujimod_emulator_imaging::exr2_isp::options::scaler::Options {
+            completion_ticks: 4,
+        },
+        Irq { core: 0, line: 67 },
+    )
+    .unwrap();
+    for (o, v) in [
+        (0x40, 0x1ffff),
+        (0x54, 0x1ffff),
+        (0x60, 1 << 16 | 4),
+        (0x64, 4),
+        (0, 0),
+        (0x10, 0x8000),
+        (0x14, 8),
+        (0x18, 2 << 16 | 8),
+        (0x20, 0x9000),
+        (0x24, 8),
+        (0x28, 2 << 16 | 8),
+        (0x7c, 0x1301),
+        (4, 1),
+    ] {
+        write(&mut d, &mut h, 0xfff47000 + o, v);
+    }
+    advance(&mut d, &mut h, 4);
+    assert_eq!(&h.ram[0x9000..0x9020], &h.ram[0x8000..0x8020]);
+}
+
+// The register sequence of an image upload: equal geometry, no transform, a
+// destination pitch in pixels and a buffer of four bytes per pixel.
+#[test]
+fn start_bit_one_writes_four_byte_pixels_and_refuses_unknown_control() {
+    let run = |control: u32| {
+        let mut h = TestHost::new();
+        h.ram[0x8000..0x8020].fill(128);
+        h.ram[0x8000..0x8008].copy_from_slice(&[16, 200, 90, 240, 0, 255, 128, 128]);
+        h.ram[0x9000..0x9080].fill(0xa5);
+        let mut d = Scaler::new(
+            fujimod_emulator_imaging::exr2_isp::options::scaler::Options {
+                completion_ticks: 4,
+            },
+            Irq { core: 0, line: 67 },
+        )
+        .unwrap();
+        for (o, v) in [
+            (0, 0),
+            (8, 1),
+            (0x10, 0x8000),
+            (0x14, 8),
+            (0x18, 2 << 16 | 8),
+            (0x20, 0x9000),
+            (0x24, 8),
+            (0x28, 2 << 16 | 8),
+            (0x2c, 0),
+            (0x70, 0),
+            (0x7c, 0x1301),
+            (0x80, control),
+        ] {
+            write(&mut d, &mut h, 0xfff47000 + o, v);
+        }
+        let mut cx = h.cx();
+        d.write(&mut cx, 0xfff47004, 4, 3);
+        let refused = cx.refusal().is_some();
+        drop(cx);
+        if !refused {
+            advance(&mut d, &mut h, 4);
+        }
+        (refused, h)
+    };
+    let (refused, h) = run(0xff);
+    assert!(!refused);
+    // Alpha, blue, green, red; out-of-range colors clamp.
+    assert_eq!(
+        &h.ram[0x9000..0x9010],
+        &[
+            255, 0, 0, 173, 255, 132, 133, 255, 255, 0, 0, 0, 255, 255, 255, 255
+        ]
+    );
+    for pixel in h.ram[0x9010..0x9040].as_chunks::<4>().0 {
+        assert_eq!(pixel, &[255, 128, 128, 128]);
+    }
+    assert_eq!(&h.ram[0x9040..0x9080], &[0xa5; 64]);
+    let (refused, h) = run(0x100ff);
+    assert!(refused);
+    assert_eq!(&h.ram[0x9000..0x9080], &[0xa5; 128]);
 }
 
 #[test]

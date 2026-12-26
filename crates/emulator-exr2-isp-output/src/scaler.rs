@@ -1,6 +1,8 @@
 //! FFF47000 packed422 scaler with centered phase sampling. Register fields define
 //! addresses, pitches, centers, phases and 16.16 steps. Bilinear sampling is
-//! a declared numerical approximation.
+//! a declared numerical approximation. START bit 1 writes A, B, G, R bytes
+//! instead of packed422; image uploads request it into a buffer of four bytes
+//! per pixel and pass the alpha in +0x80.
 use fujimod_emulator_devices::exr2::irq_routes::Irq;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_imaging::exr2_isp::dma::{Raster, Transfer};
@@ -26,6 +28,26 @@ fn has_zero_chroma(source: &[u8], raster: &Raster) -> bool {
                 .any(|pair| pair[2] == 0 || pair[3] == 0)
         })
 }
+// Expand packed Y0 Y1 Cb Cr at the front of `pixels` to A, B, G, R in place.
+// The full-range integer law is the driver's own software conversion, which
+// serves the images whose alignment this block cannot take. Working from the
+// last pair keeps every unread packed byte below the bytes being written.
+fn expand_packed422(pixels: &mut [u8], alpha: u8) {
+    for pair in (0..pixels.len() / 8).rev() {
+        let [y0, y1, cb, cr] = std::array::from_fn(|i| i32::from(pixels[pair * 4 + i]));
+        let (cb, cr) = (cb - 128, cr - 128);
+        for (i, y) in [y0, y1].into_iter().enumerate() {
+            let color = |chroma: i32| ((y * 100_000 + chroma) / 100_000).clamp(0, 255) as u8;
+            pixels[pair * 8 + i * 4..][..4].copy_from_slice(&[
+                alpha,
+                color(177_200 * cb),
+                color(-34_414 * cb - 71_414 * cr),
+                color(140_200 * cr),
+            ]);
+        }
+    }
+}
+
 // Centers and the destination rectangle are integer sample coordinates;
 // phases are signed Q16 offsets. Samples use packed Y0 Y1 Cb Cr.
 fn centered_packed422(
@@ -153,6 +175,12 @@ impl Scaler {
     }
     fn start(&mut self, cx: &Cx<'_>, mode: u32) -> Result<(), String> {
         let r = &self.r;
+        let expands = mode & 2 != 0;
+        let pixel_bytes = if expands { 4 } else { 2 };
+        // Bits 17:16 of +0x80 are programmed zero by every known request.
+        if expands && r[0x80 / 4] & !0xff != 0 {
+            return Err("scaler color conversion control is unsupported".into());
+        }
         let src = Raster {
             address: (r[0x10 / 4] & 0x3fffffff) as u64,
             width: (r[0x18 / 4] & 8191) as usize,
@@ -163,17 +191,17 @@ impl Scaler {
             address: (r[0x20 / 4] & 0x3fffffff) as u64,
             width: (r[0x28 / 4] & 8191) as usize,
             height: (r[0x28 / 4] >> 16 & 8191) as usize,
-            pitch: (r[0x24 / 4] & 32767) as usize * 2,
+            pitch: (r[0x24 / 4] & 32767) as usize * pixel_bytes,
         };
         src.validate(src.width * 2)?;
-        dst.validate(dst.width * 2)?;
+        dst.validate(dst.width * pixel_bytes)?;
         let centered = [0x44, 0x4c, 0x50, 0x5c, 0x60, 0x64]
             .iter()
             .any(|&o| r[o / 4] != 0);
         // The driver programs +0x40..+0x64 only when a request carries a
-        // transform; otherwise the block keeps its prior contents. A block
-        // never written (zero) with equal source and destination geometry is
-        // a 1:1 copy. Zero steps with any other geometry stay refused below.
+        // transform. Every request resets the block first, so zero steps mean
+        // none was requested: equal source and destination geometry is a 1:1
+        // copy. Zero steps with any other geometry stay refused below.
         let steps = match [r[0x40 / 4], r[0x54 / 4]] {
             [0, 0] if !centered && src.width == dst.width && src.height == dst.height => {
                 [0x10000; 2]
@@ -194,11 +222,11 @@ impl Scaler {
             || [0x48, 0x58, 0x70].iter().any(|&o| r[o / 4] != 0)
             || !centered && [0x2c, 0x4c, 0x5c].iter().any(|&o| r[o / 4] != 0)
             || centered && [0x4c, 0x5c].iter().any(|&o| r[o / 4] & !0x3fffffff != 0)
-            || [src.width, dst.width, src.pitch / 2, dst.pitch / 2]
+            || [src.width, dst.width, src.pitch / 2, dst.pitch / pixel_bytes]
                 .iter()
                 .any(|v| v % 8 != 0)
             || src.pitch > 16384
-            || dst.pitch > 16384
+            || dst.pitch / pixel_bytes > 8192
             || !steps.iter().all(|&v| v > 0 && v <= 0x1ffff)
         {
             return Err("scaler geometry/transform is unsupported".into());
@@ -225,13 +253,16 @@ impl Scaler {
         if tagged && ((!identity && !centered) || (identity && last_row_tagged)) {
             return Err("scaler zero-chroma validity tags are unsupported".into());
         }
+        let packed_bytes = dst.width * dst.height * 2;
         if centered {
             let origin = [r[0x2c / 4] & 8191, r[0x2c / 4] >> 16 & 8191];
-            if (origin[0] as usize + dst.width) * 2 > dst.pitch {
+            if (origin[0] as usize + dst.width) * pixel_bytes > dst.pitch {
                 return Err("scaler destination rectangle exceeds row pitch".into());
             }
-            dst.address += u64::from(origin[1]) * dst.pitch as u64 + u64::from(origin[0]) * 2;
-            self.dma.prepare(cx.now(), self.delay, dst, dst.width * 2)?;
+            dst.address +=
+                u64::from(origin[1]) * dst.pitch as u64 + u64::from(origin[0]) * pixel_bytes as u64;
+            self.dma
+                .prepare(cx.now(), self.delay, dst, dst.width * pixel_bytes)?;
             if let Err(error) = centered_packed422(
                 &self.source,
                 src,
@@ -242,13 +273,14 @@ impl Scaler {
                 r[0x64 / 4],
                 origin,
                 tagged && !identity,
-                &mut self.dma.pixels,
+                &mut self.dma.pixels[..packed_bytes],
             ) {
                 self.dma.cancel();
                 return Err(error);
             }
         } else {
-            self.dma.prepare(cx.now(), self.delay, dst, dst.width * 2)?;
+            self.dma
+                .prepare(cx.now(), self.delay, dst, dst.width * pixel_bytes)?;
             if let Err(e) = fujimod_emulator_image_processing::resample::bilinear(
                 &self.source,
                 src.width,
@@ -257,7 +289,7 @@ impl Scaler {
                 dst.width,
                 dst.height,
                 steps,
-                &mut self.dma.pixels,
+                &mut self.dma.pixels[..packed_bytes],
             ) {
                 self.dma.cancel();
                 return Err(e);
@@ -276,6 +308,9 @@ impl Scaler {
                     }
                 }
             }
+        }
+        if expands {
+            expand_packed422(&mut self.dma.pixels, self.r[0x80 / 4] as u8);
         }
         Ok(())
     }
@@ -316,6 +351,10 @@ impl Device for Scaler {
             }
             self.dma.cancel();
             self.r[0x74 / 4] = 0;
+            // Inferred from the driver, not measured: a request without a
+            // transform only resets the block, yet must not inherit the steps
+            // of an earlier scaling request.
+            self.r[0x40 / 4..=0x64 / 4].fill(0);
         } else if o == 0x78 {
             self.r[0x74 / 4] &= !(v as u32);
         } else if o == 4 {
