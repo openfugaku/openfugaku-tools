@@ -551,6 +551,11 @@ pub enum Model {
         options: serde_json::Value,
         irq: fujimod_emulator_devices::exr2::irq_routes::Irq,
     },
+    /// EXR packed 4:2:2 image resizer at one register page.
+    ExrResizer {
+        options: serde_json::Value,
+        irq: fujimod_emulator_devices::exr2::irq_routes::Irq,
+    },
     /// EXR Pro JPEG codec page and its DMA page; options carry both bases and both interrupts.
     ExrProJpeg {
         options: serde_json::Value,
@@ -641,6 +646,7 @@ impl Model {
             Model::RawStatistics { .. } => "raw-statistics",
             Model::StillProcessor { .. } => "still-processor",
             Model::Scaler { .. } => "scaler",
+            Model::ExrResizer { .. } => "exr-resizer",
             Model::Warp { .. } => "warp",
             Model::AvcCodec { .. } => "avc-codec",
             Model::ImageTransfer { .. } => "image-transfer",

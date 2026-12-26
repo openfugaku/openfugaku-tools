@@ -74,6 +74,7 @@ members = [
   "crates/emulator-xp4-board",
   "crates/emulator-imaging",
   "crates/emulator-image-formation",
+  "crates/emulator-image-exr",
   "crates/emulator-image-processing",
   "crates/emulator-sensor-input",
   "crates/emulator-image-codecs",
@@ -215,6 +216,7 @@ fujimod-emulator-exr2-boot-serial = { path = "crates/emulator-exr2-boot-serial",
 fujimod-emulator-xp4-board = { path = "crates/emulator-xp4-board", version = "0.1.0" }
 fujimod-emulator-imaging = { path = "crates/emulator-imaging", version = "0.1.0" }
 fujimod-emulator-image-formation = { path = "crates/emulator-image-formation", version = "0.1.0" }
+fujimod-emulator-image-exr = { path = "crates/emulator-image-exr", version = "0.1.0" }
 fujimod-emulator-image-processing = { path = "crates/emulator-image-processing", version = "0.1.0" }
 fujimod-virtual-scene = { path = "crates/virtual-scene", version = "0.1.0" }
 fujimod-emulator-sensor-input = { path = "crates/emulator-sensor-input", version = "0.1.0" }
