@@ -84,10 +84,7 @@ function validBuild(value: unknown): value is CommunityBuild {
     Array.isArray(build.cameras) &&
     build.cameras.length > 0 &&
     build.cameras.every(
-      (camera) =>
-        text(camera?.firmware, 40) &&
-        text(camera.model, 40) &&
-        text(camera.version, 20),
+      (camera) => text(camera?.firmware, 40) && text(camera.model, 40) && text(camera.version, 20),
     ) &&
     [build.new, build.test].every((list) => texts(list, 20, 500))
   );
