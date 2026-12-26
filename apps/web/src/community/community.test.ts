@@ -27,10 +27,9 @@ function build(user: string, slug: string, digit: string, day: number, more = {}
     ahead: 1,
     behind: 2,
     autoloader: false,
-    cameras: [{ firmware: 'x70-110', model: 'X70', version: '1.10', tested: true }],
+    cameras: [{ firmware: 'x70-110', model: 'X70', version: '1.10' }],
     new: ['Peaking <in> yellow & cyan'],
     test: [],
-    problems: [],
     ...more,
   };
 }

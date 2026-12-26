@@ -4,8 +4,6 @@ export interface CommunityCamera {
   firmware: string;
   model: string;
   version: string;
-  /** The author installed this build on this camera. */
-  tested: boolean;
 }
 export interface CommunityBuild {
   user: string;
@@ -26,7 +24,6 @@ export interface CommunityBuild {
   cameras: CommunityCamera[];
   new: string[];
   test: string[];
-  problems: string[];
 }
 export interface CommunityProfile {
   login: string;
@@ -90,10 +87,9 @@ function validBuild(value: unknown): value is CommunityBuild {
       (camera) =>
         text(camera?.firmware, 40) &&
         text(camera.model, 40) &&
-        text(camera.version, 20) &&
-        typeof camera.tested === 'boolean',
+        text(camera.version, 20),
     ) &&
-    [build.new, build.test, build.problems].every((list) => texts(list, 20, 500))
+    [build.new, build.test].every((list) => texts(list, 20, 500))
   );
 }
 

@@ -425,7 +425,6 @@ function Build(props: { build: CommunityBuild; older: readonly CommunityBuild[] 
                       <a href={bodyPath(camera.model)}>{camera.model}</a>
                     </th>
                     <td>Firmware {camera.version}</td>
-                    <td>{camera.tested ? 'Tested on a camera' : 'Not tested on a camera'}</td>
                   </tr>
                 )}
               </For>
@@ -448,7 +447,6 @@ function Build(props: { build: CommunityBuild; older: readonly CommunityBuild[] 
         </section>
         <Notes title="What’s new" lines={build.new} />
         <Notes title="What to test" lines={build.test} />
-        <Notes title="Known problems" lines={build.problems} />
         <Installation build={build} />
       </Show>
       <Show when={props.older.length}>
