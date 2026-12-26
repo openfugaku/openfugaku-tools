@@ -464,35 +464,6 @@ pub fn compile(
         pin,
         high,
     };
-    for switch in &options.gpio_switches {
-        let (id, label) = names
-            .positions
-            .get(&switch.name)
-            .ok_or_else(|| format!("switch {} has no catalog control", switch.name))?;
-        controls.push(Control {
-            id: id.clone(),
-            label: label.clone(),
-            kind: "switch".into(),
-            positions: vec![switch.low.clone(), switch.high.clone()],
-            initial: if (idle.gpio)(switch.pin)? {
-                &switch.high
-            } else {
-                &switch.low
-            }
-            .clone(),
-            unavailable: None,
-        });
-        circuits.push(Circuit {
-            controls: vec![id.clone()],
-            cases: [(&switch.low, false), (&switch.high, true)]
-                .into_iter()
-                .map(|(position, high)| Case {
-                    positions: vec![position.clone()],
-                    signals: vec![gpio(switch.pin, high)],
-                })
-                .collect(),
-        });
-    }
     for key in &options.gpio_keys {
         let (id, label) = named(&names.keys, key.key)?;
         controls.push(button(id, label));
