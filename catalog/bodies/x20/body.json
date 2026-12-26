@@ -4008,6 +4008,42 @@
       ]
     },
     {
+      "id": "controls-encoder-3-8-3-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 3,
+          "pin": 8,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 3,
+          "pin": 9,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "controls-encoder-3-11-3-12",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 3,
+          "pin": 11,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 3,
+          "pin": 12,
+          "active_level": true
+        }
+      ]
+    },
+    {
       "id": "controls-gpio-3-13",
       "kind": "control",
       "signals": [

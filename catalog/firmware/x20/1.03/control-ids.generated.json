@@ -486,6 +486,10 @@
     {
       "name": "APERT",
       "event": 18
+    },
+    {
+      "name": "K_Q",
+      "event": 50
     }
   ],
   "inputs": [
@@ -762,7 +766,8 @@
       "event": 43,
       "debug_key": "CMD_PUSH",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "main_command_dial"
       },
       "scanner": {
         "index": 9,
@@ -1051,7 +1056,7 @@
     {
       "id": "row-19",
       "event": 50,
-      "debug_key": null,
+      "debug_key": "K_Q",
       "target": {
         "kind": "unclaimed"
       },
@@ -1939,6 +1944,66 @@
         }
       },
       "electrical": null
+    },
+    {
+      "id": "encoder-44",
+      "event": 44,
+      "debug_key": "CMD_LEFT",
+      "target": {
+        "kind": "control",
+        "control_id": "main_command_dial"
+      },
+      "scanner": null,
+      "electrical": {
+        "kind": "gpio_fixed_cycle",
+        "connection_id": "controls-encoder-3-8-3-9",
+        "cycle_sign": 1
+      }
+    },
+    {
+      "id": "encoder-45",
+      "event": 45,
+      "debug_key": "CMD_RIGHT",
+      "target": {
+        "kind": "control",
+        "control_id": "main_command_dial"
+      },
+      "scanner": null,
+      "electrical": {
+        "kind": "gpio_fixed_cycle",
+        "connection_id": "controls-encoder-3-8-3-9",
+        "cycle_sign": -1
+      }
+    },
+    {
+      "id": "encoder-519",
+      "event": 519,
+      "debug_key": "W_DIAL+",
+      "target": {
+        "kind": "control",
+        "control_id": "sub_command_dial"
+      },
+      "scanner": null,
+      "electrical": {
+        "kind": "gpio_fixed_cycle",
+        "connection_id": "controls-encoder-3-11-3-12",
+        "cycle_sign": 1
+      }
+    },
+    {
+      "id": "encoder-520",
+      "event": 520,
+      "debug_key": "W_DIAL-",
+      "target": {
+        "kind": "control",
+        "control_id": "sub_command_dial"
+      },
+      "scanner": null,
+      "electrical": {
+        "kind": "gpio_fixed_cycle",
+        "connection_id": "controls-encoder-3-11-3-12",
+        "cycle_sign": -1
+      }
     },
     {
       "id": "debug-19",

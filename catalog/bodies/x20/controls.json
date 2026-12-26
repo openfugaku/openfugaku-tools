@@ -258,6 +258,7 @@
       "manual_page": 4,
       "short_name": "MAIN DIAL",
       "connection_ids": [
+        "controls-encoder-3-8-3-9",
         "controls-gpio-3-10"
       ],
       "assignable": false,
@@ -267,12 +268,21 @@
       "behavior": {
         "kind": "dial",
         "motion": {
-          "kind": "steps"
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "CMD_LEFT"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "CMD_RIGHT"
+          }
         },
         "press": {
           "kind": "debug_key",
           "name": "CMD_PUSH"
-        }
+        },
+        "endless": true
       }
     },
     "mode_dial": {
@@ -540,10 +550,28 @@
       "location": "rear",
       "manual_page": 4,
       "short_name": "SUB DIAL",
+      "connection_ids": [
+        "controls-encoder-3-11-3-12"
+      ],
       "assignable": false,
       "pushable": false,
       "default_function": "Rotate to set aperture or shutter speed, select items, or adjust focus in MF.",
-      "mechanical": false
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "W_DIAL-"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "W_DIAL+"
+          }
+        },
+        "endless": true
+      }
     },
     "white_balance_button": {
       "name": "WB (white balance) button",
