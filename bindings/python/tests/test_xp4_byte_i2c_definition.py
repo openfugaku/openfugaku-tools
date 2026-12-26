@@ -43,6 +43,17 @@ def test_xs10_311_shares_bus_one_between_two_chips_one_taking_a_command_byte() -
     assert proximity["command_byte"] == {"clears": [[0xE5, 0x13, 0x20]]}
 
 
+def test_xt30_201_has_its_eye_sensor_chip_beside_its_touch_chip() -> None:
+    eye_bus, touch_bus = xp4_byte_i2c_definition(*parts("xt30-201-boot"))
+    assert (eye_bus["base"], eye_bus["irq"]) == (0xFFF3E000, 66)
+    (proximity,) = cast(Json, eye_bus["peer"])["Register"]
+    assert proximity["address"] == 0x39
+    assert proximity["command_byte"] == {"clears": [[0xE5, 0x13, 0x20]]}
+    assert {"19", "24", "25"} <= proximity["registers"].keys()
+    assert (touch_bus["base"], touch_bus["irq"]) == (0xFFF3F000, 67)
+    assert "Touch" in cast(Json, touch_bus["peer"])
+
+
 def test_a_board_without_byte_i2c_inputs_has_no_controller() -> None:
     soc, board = parts("xs10-311")
     del board["byte_i2c_inputs"]

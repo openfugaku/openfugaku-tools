@@ -197,6 +197,106 @@
         "step_ticks": 1440000
       },
       "byte_i2c_inputs": {
+        "1": {
+          "basis": "X-T30 2.01 byte I2C bus 1 (0xfff3e000, interrupt 66). The firmware's I2C device table (16 three-byte entries: seven-bit address, 0, bus) places 13 devices on bus 1; only entry 4, the eye-sensor proximity sensor at 0x39, is modeled. No other address on the bus answers.",
+          "register_chips": [
+            {
+              "address": 57,
+              "registers": [
+                [
+                  0,
+                  0
+                ],
+                [
+                  1,
+                  0
+                ],
+                [
+                  2,
+                  0
+                ],
+                [
+                  3,
+                  0
+                ],
+                [
+                  4,
+                  0
+                ],
+                [
+                  5,
+                  0
+                ],
+                [
+                  6,
+                  0
+                ],
+                [
+                  7,
+                  0
+                ],
+                [
+                  8,
+                  0
+                ],
+                [
+                  9,
+                  0
+                ],
+                [
+                  10,
+                  0
+                ],
+                [
+                  11,
+                  0
+                ],
+                [
+                  12,
+                  0
+                ],
+                [
+                  13,
+                  0
+                ],
+                [
+                  14,
+                  0
+                ],
+                [
+                  15,
+                  0
+                ],
+                [
+                  19,
+                  0
+                ],
+                [
+                  24,
+                  0
+                ],
+                [
+                  25,
+                  0
+                ],
+                [
+                  30,
+                  0
+                ]
+              ],
+              "command_byte": {
+                "clears": [
+                  [
+                    229,
+                    19,
+                    32
+                  ]
+                ]
+              },
+              "basis": "Eye-sensor proximity sensor, device table entry 4 (0x39, bus 1), driven by the eye task's proximity driver (configuration 0x11a0 == 0). Its register access sends the command byte 0xa0 | register (auto-increment) and its interrupt clear sends 0xe5 (special function 5, clear the proximity interrupt), the command-byte protocol of the TAOS/AMS TMD277x family, as on the X-S10. The driver writes 0x00 (enable), 0x02-0x03, 0x08-0x0f and 0x1e, and reads 0x13 (status; bit 5, the proximity interrupt, gates each poll) and the 16-bit proximity sample at 0x18-0x19. The chip's own sensing is not modeled: a host input sets the sample and the status bit, and 0xe5 clears bit 5. Power-on values are declared zero, not measured."
+            }
+          ]
+        },
         "2": {
           "basis": "Declared byte-I2C bus 2 (0xfff3f000, interrupt 0x43) peer for X-T30 2.01 boot; other physical peers, if any, are not modeled.",
           "touch_chip": {
