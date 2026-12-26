@@ -142,24 +142,13 @@ impl SensorState {
         *self.still_writes.entry(picture.address).or_default() += 1;
         self.still_raw = Some(picture);
     }
-    /// A picture at `address`, `pitch`, `lines` was written over guest memory by another
-    /// block (see [`Sensor::overwrite_still_raw`]): a still channel picture the write overlaps
-    /// no longer holds its RAW from the overwritten line on, so its record keeps only the
-    /// lines before the write and later readers of the overwritten bytes no longer develop
-    /// them as RAW. The record itself stays, with its tile site and exposure, so a RAW read
-    /// from elsewhere (the card, in RAW conversion) still develops at the session's exposure.
     pub fn overwrite_still_raw(&mut self, address: u64, pitch: u64, lines: u32) {
-        if pitch == 0 || lines == 0 {
-            return;
-        }
-        let end = address.saturating_add(pitch.saturating_mul(u64::from(lines)));
-        for picture in self
-            .still_raw
-            .iter_mut()
-            .chain(self.earlier_still_raws.iter_mut())
-        {
-            if picture.pitch != 0 && picture.address < end && address < picture.end() {
-                picture.truncate_at(address);
+        let end = address.saturating_add(pitch.saturating_mul(lines.into()));
+        let earlier = &mut self.earlier_still_raws;
+        for p in self.still_raw.iter_mut().chain(earlier) {
+            let cut = address.saturating_sub(p.address) / p.pitch.max(1);
+            if pitch != 0 && lines != 0 && p.pitch != 0 && p.address < end && address < p.end() {
+                p.lines = p.lines.min(u32::try_from(cut).unwrap_or(u32::MAX));
             }
         }
     }
@@ -355,17 +344,6 @@ impl StillRaw {
     }
     fn overlaps(&self, other: &StillRaw) -> bool {
         self.address < other.end() && other.address < self.end()
-    }
-    /// Keep only the whole lines before `address`: the bytes from `address` on were written
-    /// over ([`SensorState::overwrite_still_raw`]).
-    fn truncate_at(&mut self, address: u64) {
-        if self.pitch == 0 {
-            return;
-        }
-        let lines = address.saturating_sub(self.address) / self.pitch;
-        if lines < u64::from(self.lines) {
-            self.lines = lines.min(u64::from(u32::MAX)) as u32;
-        }
     }
 }
 /// The frame length the sensor command block's timing generator programs, followed in the
@@ -660,17 +638,9 @@ impl Sensor {
     pub fn record_derived_raw(&self, picture: StillRaw) {
         self.0.lock().unwrap().record_still_raw(picture);
     }
-    /// Another block wrote a picture to `address` (pitch `pitch`, `lines` lines) over guest
-    /// memory: a still channel picture recorded there no longer holds its RAW from the
-    /// overwritten line on ([`SensorState::overwrite_still_raw`]), so a later reader of those
-    /// bytes develops the picture the guest wrote there, not the RAW. X-T50 1.32 RAW
-    /// CONVERSION writes its developed picture at 0xbb200000, inside the still RAW the capture
-    /// left at 0xbb10d140, and then copies that picture (mode 0x10002002) instead of RAW.
     pub fn overwrite_still_raw(&self, address: u64, pitch: u64, lines: u32) {
-        self.0
-            .lock()
-            .unwrap()
-            .overwrite_still_raw(address, pitch, lines);
+        let mut state = self.0.lock().unwrap();
+        state.overwrite_still_raw(address, pitch, lines);
     }
     /// Make one RAW DMA channel the still channel (see [`StillChannel`]). Set it before the
     /// sensor is cloned into its devices.
