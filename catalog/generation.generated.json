@@ -2350,40 +2350,24 @@
           "errors": []
         },
         "stock_screen.menu_cursor_classifier": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "stock_screen.cursor",
-              "reason": "ValueError: ui_menu_get_cursor_field_1368: 0 candidates, 0 verified results"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "stock_screen.menu_roots.quick_menu": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "stock_screen.roots",
-              "reason": "ValueError: UI_MENU_KIND_QUICK has no checked menu root"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "stock_screen.record_transition_state": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "stock_screen.record",
-              "reason": "ValueError: ui_dispatch_machine_event: 0 candidates, 0 verified results"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "stock_screen.ui_event_codes": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "stock_screen.event_codes",
-              "reason": "ValueError: UI_EVTID_REC_SETPARAM: 0 verified enum chains"
-            }
-          ]
+          "status": "available",
+          "errors": []
+        },
+        "ui_scene_names": {
+          "status": "available",
+          "errors": []
         },
         "ui_setting_names": {
           "status": "unavailable",
@@ -2581,6 +2565,10 @@
           "errors": []
         },
         "stock_screen.ui_event_codes": {
+          "status": "available",
+          "errors": []
+        },
+        "ui_scene_names": {
           "status": "available",
           "errors": []
         },
