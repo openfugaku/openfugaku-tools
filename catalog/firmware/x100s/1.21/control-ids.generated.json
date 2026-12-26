@@ -486,6 +486,10 @@
     {
       "name": "APERT",
       "event": 18
+    },
+    {
+      "name": "K_Q",
+      "event": 50
     }
   ],
   "inputs": [
@@ -928,7 +932,7 @@
     {
       "id": "row-15",
       "event": 50,
-      "debug_key": null,
+      "debug_key": "K_Q",
       "target": {
         "kind": "unclaimed"
       },
