@@ -379,7 +379,6 @@ impl Plan {
         if before == 0 {
             configuration::write_byte_verified(
                 session,
-                ConfigurationView::Ram,
                 gate.offset,
                 gate.enabled_value,
                 NonZeroU32::MIN,

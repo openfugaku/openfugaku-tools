@@ -5,7 +5,8 @@ use crate::{
     ff80::{
         Session,
         commands::configuration::{
-            ConfigurationLocation, ConfigurationView, ReadConfiguration, WriteConfiguration,
+            ConfigurationLocation, ConfigurationView, RamLocation, ReadConfiguration,
+            WriteConfiguration,
         },
     },
 };
@@ -32,18 +33,18 @@ pub async fn read_byte(
         .copied()
         .ok_or_else(|| ProtocolError::ExpectationMismatch.into())
 }
-/// Write one byte, then read it back; a different value is an error. Which
-/// offsets and values may be written is the caller's policy.
+/// Write one byte at `offset` (page 0) of the RAM configuration view, then read
+/// it back; a different value is an error. Which offsets and values may be
+/// written is the caller's policy.
 pub async fn write_byte_verified(
     session: &mut Session,
-    view: ConfigurationView,
     offset: u32,
     value: u8,
     limit: NonZeroU32,
 ) -> Result<()> {
-    let command = WriteConfiguration::new(location(view, offset), vec![value], limit)?;
+    let command = WriteConfiguration::new(RamLocation { page: 0, offset }, vec![value], limit)?;
     session.write_configuration(command).await?;
-    if read_byte(session, view, offset, limit).await? != value {
+    if read_byte(session, ConfigurationView::Ram, offset, limit).await? != value {
         return Err(ProtocolError::ExpectationMismatch.into());
     }
     Ok(())

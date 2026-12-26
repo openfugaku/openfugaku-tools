@@ -322,7 +322,6 @@ pub(crate) async fn read(
         if original_gate == 0 {
             configuration::write_byte_verified(
                 session,
-                ConfigurationView::Ram,
                 transport.debug_offset,
                 1,
                 limits.configuration,
@@ -439,7 +438,6 @@ pub(crate) async fn read(
         if current != original_gate {
             configuration::write_byte_verified(
                 session,
-                ConfigurationView::Ram,
                 transport.debug_offset,
                 original_gate,
                 limits.configuration,

@@ -92,13 +92,7 @@ impl Access<'_> {
         .await
     }
     pub async fn set(&mut self, offset: u32, value: u8) -> fujimod_usb::Result<()> {
-        configuration::write_byte_verified(
-            self.session,
-            ConfigurationView::Ram,
-            offset,
-            value,
-            self.limits.configuration,
-        )
-        .await
+        configuration::write_byte_verified(self.session, offset, value, self.limits.configuration)
+            .await
     }
 }

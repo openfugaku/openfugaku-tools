@@ -1,4 +1,5 @@
-//! Direct configuration commands. Storage reads and RAM writes are explicit.
+//! Direct configuration commands. Storage reads and RAM writes are explicit:
+//! a write names a [`RamLocation`], so no command writes the storage view.
 use super::{memory_request, parameter_reply, status, word};
 use crate::{
     Error, Result,
@@ -18,6 +19,24 @@ pub struct ConfigurationLocation {
     pub view: ConfigurationView,
     pub page: u32,
     pub offset: u32,
+}
+
+/// A page and offset in the RAM configuration view, the only view a write
+/// reaches. Writing the storage view can persist configuration on the camera,
+/// so no command can name it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RamLocation {
+    pub page: u32,
+    pub offset: u32,
+}
+impl From<RamLocation> for ConfigurationLocation {
+    fn from(location: RamLocation) -> Self {
+        Self {
+            view: ConfigurationView::Ram,
+            page: location.page,
+            offset: location.offset,
+        }
+    }
 }
 impl ConfigurationLocation {
     pub(crate) fn parameters(self, length: u32) -> Result<[u8; 16]> {
@@ -116,16 +135,16 @@ pub struct WriteConfiguration {
     data: Vec<u8>,
 }
 impl WriteConfiguration {
-    /// Sends one configuration write. Persistence depends on the selected view
-    /// and firmware; no separate save command is issued.
-    pub fn new(location: ConfigurationLocation, data: Vec<u8>, limit: NonZeroU32) -> Result<Self> {
+    /// Sends one write to the RAM configuration view. No save command is
+    /// issued; what firmware does with the bytes depends on the location.
+    pub fn new(location: RamLocation, data: Vec<u8>, limit: NonZeroU32) -> Result<Self> {
         let length = u32::try_from(data.len())
             .ok()
             .and_then(NonZeroU32::new)
             .ok_or(Error::InvalidLength)?;
         check_limit(length.get(), limit.get())?;
         Ok(Self {
-            params: location.parameters(length.get())?,
+            params: ConfigurationLocation::from(location).parameters(length.get())?,
             data,
         })
     }
@@ -180,13 +199,13 @@ mod tests {
     }
     #[test]
     fn writes_are_single_commands_with_bounded_data() {
-        let location = ConfigurationLocation {
-            view: ConfigurationView::Ram,
+        let location = RamLocation {
             page: 0,
             offset: 0xf7,
         };
         let write = WriteConfiguration::new(location, vec![1], nz(256)).unwrap();
         assert_eq!(write.encode()[36..], [1]);
+        assert_eq!(word(&write.encode(), 20), ConfigurationView::Ram as u32);
         assert!(WriteConfiguration::new(location, vec![0; 257], nz(256)).is_err());
         assert!(WriteConfiguration::new(location, vec![], nz(256)).is_err());
     }

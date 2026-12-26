@@ -2,7 +2,7 @@ use super::*;
 use crate::bulk::tests::{exchange, exchange_max, info, limits, opened, read};
 use fujimod_catalog_workflows::{ServiceSetup, WorkflowDefinition};
 use fujimod_usb::{
-    ff80::commands::configuration::{ConfigurationLocation, ReadConfiguration, WriteConfiguration},
+    ff80::commands::configuration::{RamLocation, ReadConfiguration, WriteConfiguration},
     testing::Exchange,
 };
 use futures_lite::future::block_on;
@@ -28,19 +28,19 @@ fn camera() -> ServiceSetup {
     .clone()
 }
 fn byte(offset: u32, value: u8, write: bool) -> Vec<Exchange> {
-    let location = ConfigurationLocation {
-        view: ConfigurationView::Ram,
-        page: 0,
-        offset,
-    };
+    let location = RamLocation { page: 0, offset };
     let request = if write {
         WriteConfiguration::new(location, vec![value], NonZeroU32::new(64).unwrap())
             .unwrap()
             .encode()
     } else {
-        ReadConfiguration::new(location, NonZeroU32::MIN, NonZeroU32::new(64).unwrap())
-            .unwrap()
-            .encode()
+        ReadConfiguration::new(
+            location.into(),
+            NonZeroU32::MIN,
+            NonZeroU32::new(64).unwrap(),
+        )
+        .unwrap()
+        .encode()
     };
     let mut reply = request[..36].to_vec();
     if !write {
