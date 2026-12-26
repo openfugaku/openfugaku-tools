@@ -2693,8 +2693,9 @@
           "input_levels": [
             3116,
             0,
-            4608,
-            776,
+            6656,
+            10056,
+            16,
             0,
             0,
             0,
@@ -2702,8 +2703,7 @@
             0,
             0,
             0,
-            0,
-            0,
+            128,
             0,
             0,
             0
@@ -3567,40 +3567,6 @@
         },
         "completion_hold_ticks": 1200000,
         "control_overrides": {},
-        "external_inputs": {
-          "gpio": [
-            {
-              "level": 1,
-              "pin": 6,
-              "port": 3
-            },
-            {
-              "level": 0,
-              "pin": 7,
-              "port": 3
-            },
-            {
-              "level": 1,
-              "pin": 10,
-              "port": 3
-            },
-            {
-              "level": 1,
-              "pin": 13,
-              "port": 3
-            },
-            {
-              "level": 1,
-              "pin": 11,
-              "port": 2
-            },
-            {
-              "level": 1,
-              "pin": 4,
-              "port": 4
-            }
-          ]
-        },
         "firmwares": {
           "x20-103": {
             "code_witnesses": [
@@ -3763,8 +3729,9 @@
             "0": 3116,
             "11": 0,
             "12": 128,
-            "2": 4608,
-            "3": 776
+            "2": 6656,
+            "3": 10056,
+            "4": 16
           },
           "profile_name": "Synthetic normal-power small-page boot with released shutter GPIO0.2/3 high and keypad ADC8/9=1023; remaining lines borrowed/unmeasured."
         },
