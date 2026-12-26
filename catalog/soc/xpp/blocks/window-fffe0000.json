@@ -5,10 +5,28 @@
   "base": 4294836224,
   "size": 32,
   "kind": "address-window",
+  "interrupts": [
+    {
+      "output": "interrupt",
+      "line": 145
+    }
+  ],
   "device": {
     "model": "register_block",
-    "idle_bits": [],
-    "basis": "Unidentified 32-byte register window at 0xfffe0000 on X-H1 2.15, reached by the same store helper as the reset gates (0xfff0a000). Only writes and reads are observed: 0x0 is written 0, 0x10 is written 0x1ceb180 and 0x14 and 0x18 are written 0x1ce4e00, all as DRAM-range values. No device owner is identified in the catalog and the firmware's caller of the store helper is not traced, so the block's function is not known. Modelled as plain words that read back their last write, so the strict boot does not abort on it. What the words control is not modeled.",
+    "idle_bits": [
+      {
+        "mask": 65536,
+        "offset": 0
+      }
+    ],
+    "job": {
+      "start": {
+        "mask": 1,
+        "offset": 0
+      },
+      "ticks": 100000
+    },
+    "basis": "X-H1 2.15 and X100F 2.12 write DRAM addresses to +0x10, +0x14 and +0x18. On X100F, 0x152c8ac also clears +0. 0x152c910 writes +0x1c, waits for +0 bit 16 ready and sets +0 bit 0. 0x152c95c waits for bit 0 to clear. Interrupt table 0xeb0268 row 68 routes completion to 145 (0x152c1f0, handler 0x152c020). On completion the start bit clears and the interrupt stays high until the handler pulses the active-low reset at 0xfff0a024 bit 12 via 0x152c7fc. Ready reads high. The 100000 ticks are a timing assumption. No data processing or transfer is modeled.",
     "order": 6
   }
 }

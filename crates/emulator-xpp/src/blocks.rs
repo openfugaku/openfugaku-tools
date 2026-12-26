@@ -41,11 +41,12 @@
 //! word when they do not overlap the status bit (0xfffc4000: +0x3c bit 20
 //! idle, bit 0 done; 0xfffc3000: +0xdc 0x01000100 idle, bit 0 done, which
 //! its handler 0xcce510 clears through 0xc6d580). A job with neither a status
-//! nor a stop bit is a pulse job: when it finishes, its start bit reads clear
+//! nor a stop bit normally pulses its IRQ: when it finishes, its start bit reads clear
 //! again and its edge line pulses once, with nothing to acknowledge (XP4
 //! X-T3 5.11 0xfffa8000: 0x1091630 sets +0x04 bit 0 and returns, GIC 144's
 //! handler 0x1090e24 reads no register; 0x1091150 instead polls bit 0 back
-//! to 0). What a job computes is not modeled.
+//! to 0). At 0xfffe0000 the line instead stays high until an external
+//! reset through the gate controller. What a job computes is not modeled.
 //!
 //! A block may declare [`Command`]s: writing exactly a command's value to its
 //! word sets the declared field of a status word, which otherwise reads back
@@ -266,6 +267,14 @@ pub fn merge_blend(weights: [u32; 2], first: u8, second: u8) -> u8 {
 }
 /// X-T20 2.11 playback display engine register window.
 pub const MOVIE_OUTPUT_BASE: u64 = 0xfffd_5000;
+
+// GIC 145 is acknowledged by a reset outside this block.
+const WINDOW_BASE: u64 = 0xfffe_0000;
+
+// On the XPP input block the driver starts a transfer with +4 bit 0,
+// then clears only bit 16 by read-modify-write during shutdown. Leaving
+// the strobe latched launches an extra transfer on that shutdown write.
+const INPUT_CONTROL_BASE: u64 = 0xfff7_0000;
 /// Host output index of the movie display, separate from the panel OSD output.
 pub const MOVIE_OUTPUT: usize = 1;
 const MOVIE_LUMA: u64 = 0x008;
@@ -1583,11 +1592,16 @@ impl Device for Block {
                 }
                 self.state.jobs += 1;
                 if job.status.is_none() && job.stop.is_none() {
-                    // Pulse job: the start bit clears, the edge line pulses.
+                    // The 0xfffe0000 interrupt stays asserted until reset at 0xfff0a024.
                     self.clear_start(job.start);
                     cx.set_irq(job.irq, true);
-                    cx.set_irq(job.irq, false);
+                    if self.base != WINDOW_BASE || job.irq != crate::resets::WINDOW_IRQ {
+                        cx.set_irq(job.irq, false);
+                    }
                     return;
+                }
+                if self.base == INPUT_CONTROL_BASE {
+                    self.clear_start(job.start);
                 }
                 self.state.status |= job.status.map_or(1, |(_, mask)| mask);
                 cx.set_irq(job.irq, true);
@@ -2967,6 +2981,66 @@ mod tests {
         assert_eq!(engine.state.jobs, 1);
         assert_eq!(engine.state.status, 0);
         assert_eq!(engine.next_deadline(10), None);
+    }
+
+    #[test]
+    fn window_completion_is_held_until_its_active_low_reset() {
+        use crate::resets::{Gates, WINDOW_IRQ};
+        use fujimod_emulator_devices::test_host::advance;
+        let mut gates = Gates::new(0xfff0_a000).unwrap();
+        let mut block = Block::new(WINDOW_BASE, 32, vec![(0, 1 << 16)], None)
+            .unwrap()
+            .with_job(Job {
+                start: (0, 1),
+                status: None,
+                stop: None,
+                irq: WINDOW_IRQ,
+                ticks: 10,
+            })
+            .unwrap();
+        let mut h = TestHost::new();
+        for cycle in 1..=2 {
+            write(&mut gates, &mut h, 0xfff0_a024, 1 << 12);
+            write(&mut block, &mut h, WINDOW_BASE, 1);
+            advance(&mut block, &mut h, cycle * 10);
+            assert_eq!(read(&mut block, &mut h, WINDOW_BASE), 1 << 16);
+            write(&mut gates, &mut h, 0xfff0_a024, (1 << 12) | 1);
+            assert!(h.levels[&(0, WINDOW_IRQ)]);
+            write(&mut gates, &mut h, 0xfff0_a024, 1);
+            assert!(!h.levels[&(0, WINDOW_IRQ)]);
+            assert_eq!(block.state.jobs, cycle);
+        }
+    }
+
+    #[test]
+    fn input_completion_keeps_enable_but_does_not_retrigger_on_disable() {
+        use fujimod_emulator_devices::test_host::advance;
+        let base = INPUT_CONTROL_BASE;
+        let mut block = Block::new(base, 0x134, vec![(0, 1)], None)
+            .unwrap()
+            .with_job(Job {
+                start: (4, 1),
+                status: Some((0x108, 1)),
+                stop: None,
+                irq: 123,
+                ticks: 10,
+            })
+            .unwrap();
+        let mut h = TestHost::new();
+        for cycle in 1..=2 {
+            write(&mut block, &mut h, base + 4, 0x10000);
+            assert_eq!(block.next_deadline(h.now), None);
+            write(&mut block, &mut h, base + 4, 0x10001);
+            advance(&mut block, &mut h, cycle * 10);
+            assert_eq!(read(&mut block, &mut h, base + 0x108), 1);
+            write(&mut block, &mut h, base + 0x108, 1);
+            assert_eq!(read(&mut block, &mut h, base + 0x108), 0);
+            let control = read(&mut block, &mut h, base + 4);
+            assert_eq!(control, 0x10000);
+            write(&mut block, &mut h, base + 4, control as u32 & !0x10000);
+            assert_eq!(block.next_deadline(h.now), None);
+            assert_eq!(block.state.jobs, cycle);
+        }
     }
 
     #[test]

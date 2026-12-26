@@ -1017,6 +1017,39 @@ mod tests {
     }
 
     #[test]
+    fn cropped_sensor_dma_uses_only_the_low_line_count_and_preserves_readback() {
+        // X100F 2.12 AF-S programs 0x009402f3. Use the same upper field
+        // and a small stride so the full transfer fits the test RAM.
+        let unit = BASE + 0xc0;
+        let mut h = TestHost::new();
+        let mut control = Control::new(BASE)
+            .unwrap()
+            .with_readout(Readout {
+                offset: 0xc0,
+                irq: 98,
+                ticks: 10,
+                frame_period: None,
+            })
+            .unwrap()
+            .with_sensor_frame(SENSOR_PROFILE, (2, 0))
+            .unwrap();
+        let end = 0x1000 + 755 * 16;
+        h.ram[end..end + 16].fill(0xa5);
+        write(&mut control, &mut h, unit + READOUT_LINES, 0x0094_02f3);
+        write(&mut control, &mut h, unit + READOUT_DESTINATION, 0x1000);
+        write(&mut control, &mut h, unit + READOUT_STRIDE, 16);
+        write(&mut control, &mut h, unit, 1);
+        advance(&mut control, &mut h, 10);
+        assert_eq!(
+            read(&mut control, &mut h, unit + READOUT_LINES),
+            0x0094_02f3
+        );
+        assert_eq!(read(&mut control, &mut h, unit + READOUT_STATUS), 1);
+        assert_ne!(h.ram[end - 16..end], [0; 16]);
+        assert_eq!(h.ram[end..end + 16], [0xa5; 16]);
+    }
+
+    #[test]
     fn a_sensor_host_image_replaces_the_scene_at_each_site() {
         let readout = Readout {
             offset: 0xc0,

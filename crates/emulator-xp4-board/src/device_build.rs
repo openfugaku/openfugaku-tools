@@ -53,6 +53,7 @@ pub(crate) fn build(
         xpp_stabilizer,
         xpp_shutter,
         xpp_key_lines,
+        xpp_stepper,
         xpp_display_frames,
         xpp_adc,
         xpp_display_outputs,
@@ -508,6 +509,12 @@ pub(crate) fn build(
         {
             continue;
         }
+        if xpp_stepper
+            .as_ref()
+            .is_some_and(|stepper| stepper.port == base)
+        {
+            continue;
+        }
         use fujimod_emulator_xpp::serial::Peer;
         let mut gauge_select = None;
         let peer = match (&sub_cpu, &battery_gauge) {
@@ -668,6 +675,14 @@ pub(crate) fn build(
         devices
             .get_or_insert_with(devices::Devices::empty)
             .xpp_key_lines(keys, lines)?;
+    }
+    if let Some(stepper) = xpp_stepper {
+        let lines = external_lines
+            .clone()
+            .ok_or("The stepper driver requires the reset and gate controls")?;
+        devices
+            .get_or_insert_with(devices::Devices::empty)
+            .xpp_stepper(stepper, lines)?;
     }
     if let (Some(lens), Some(link), Some(lines)) = (xpp_lens, &lens_link, external_lines.clone()) {
         devices

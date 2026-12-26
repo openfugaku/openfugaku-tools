@@ -66,6 +66,11 @@ const PHY_WRITE: u32 = 1 << 27;
 const PHY_STROBES: u32 = PHY_ADDRESS_STROBE | PHY_DATA_STROBE | PHY_READ | PHY_WRITE;
 const PHY_ACK: u32 = 1 << 16;
 const PHY_PAYLOAD_SHIFT: u32 = 10;
+// X100F 2.12 handler 0x152c020 pulses this active-low reset through
+// 0x152c7fc after the 0xfffe0000 job. There is no in-block status clear.
+const WINDOW_RESETS: u64 = 0x24;
+const WINDOW_RESET: u32 = 1 << 12;
+pub(crate) const WINDOW_IRQ: u32 = 145;
 const SD_RESETS: u64 = 0x1c;
 const SD_CHANNELS: usize = 3;
 const SD_FIRST_BIT: u32 = 18;
@@ -134,7 +139,8 @@ impl ExternalLines {
         self.0.lock().unwrap().polarity = polarity;
         self.update(cx);
     }
-    fn levels(&self) -> u32 {
+    /// Asserted lines, bit n for line n.
+    pub(crate) fn levels(&self) -> u32 {
         self.0.lock().unwrap().levels
     }
     fn restore(&self, polarity: u32, levels: u32) {
@@ -291,6 +297,12 @@ impl Device for Gates {
         if offset == PHY_PORT {
             let old = self.words.get(&offset).copied().unwrap_or(0);
             self.phy.port(old, value);
+        }
+        if offset == WINDOW_RESETS
+            && value & WINDOW_RESET == 0
+            && self.words.get(&offset).copied().unwrap_or(0) & WINDOW_RESET != 0
+        {
+            cx.set_irq(WINDOW_IRQ, false);
         }
         if offset == SD_RESETS {
             let old = self.words.get(&offset).copied().unwrap_or(0);

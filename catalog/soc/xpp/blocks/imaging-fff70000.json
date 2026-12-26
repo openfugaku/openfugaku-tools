@@ -1,0 +1,36 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "imaging-fff70000",
+  "base": 4294377472,
+  "size": 308,
+  "kind": "address-window",
+  "interrupts": [
+    {
+      "output": "interrupt",
+      "line": 123
+    }
+  ],
+  "device": {
+    "model": "register_block",
+    "idle_bits": [
+      {
+        "mask": 1,
+        "offset": 0
+      }
+    ],
+    "job": {
+      "start": {
+        "mask": 1,
+        "offset": 4
+      },
+      "status": {
+        "mask": 1,
+        "offset": 264
+      },
+      "ticks": 100000
+    },
+    "basis": "X100F 2.12 AF-S. 0x1525614 resets +0 and polls bit 0. 0x1526350 enables +4 bit 16 then sets bit 0. 0x1525510 selects interrupt row 51 at 0xeb0268 (GIC 123). Handler 0x1525350 reads +0x108, writes 1 to acknowledge it and resets +0. Model the ready bit, register storage and a self-clearing start with completion after 100000 ticks, an assumed duration. No focus statistics or pixel transfer are synthesized.",
+    "order": 37
+  }
+}
