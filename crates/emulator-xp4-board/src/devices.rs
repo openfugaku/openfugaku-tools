@@ -1994,11 +1994,10 @@ impl Devices {
             // distance of the lens's focus motor from the picture's focus position, so a stock
             // contrast scan finds a peak. The lens gives its blur circle in micrometres; the
             // picture is the width of the APS-C sensor.
-            const SENSOR_WIDTH_UM: f64 = 23_500.;
             let (min, max) = port.focus_range();
             let blur = port
                 .defocus_circle_um()
-                .map(|um| f64::from(um) / SENSOR_WIDTH_UM);
+                .map(|um| f64::from(um) / fujimod_emulator_imaging::focus::APS_C_WIDTH_UM);
             let motor = port.clone();
             fujimod_emulator_imaging::focus::attach_lens(
                 move |now| motor.focus(now).0.max(0) as u16,

@@ -70,6 +70,7 @@ fn image_input(builder: Builder<'_>, model: Model) -> Result<Built, String> {
                         exposure,
                         aperture,
                         projection,
+                        lens_focus,
                         frame_clock,
                     }) => {
                         let exposure = fujimod_emulator_exr2_images::image_wire!(
@@ -108,6 +109,13 @@ fn image_input(builder: Builder<'_>, model: Model) -> Result<Built, String> {
                                     p, focus,
                                 )?,
                             );
+                        }
+                        if let Some(name) = lens_focus {
+                            sensor.attach_lens_focus(
+                                fujimod_emulator_image_formation::lens_focus::LensFocus::new(
+                                    resources.focus_motor(&name),
+                                )?,
+                            )?;
                         }
                     }
                 }
@@ -286,7 +294,8 @@ fn external_frames(builder: Builder<'_>, model: Model) -> Result<Built, String> 
                                 .ok_or_else(|| format!("missing preview scene {name}"))
                         };
                         match decode(r)? {
-                            Spec::Physical(r) => Renderer::new(
+                            Spec::Physical(r) => {
+                                let mut renderer = Renderer::new(
                                 r.calibration,
                                 scene(&r.frames)?,
                                 fujimod_emulator_exr2_images::image_wire!(
@@ -307,7 +316,16 @@ fn external_frames(builder: Builder<'_>, model: Model) -> Result<Built, String> 
                                         )
                                     })
                                     .transpose()?,
-                            ),
+                            )?;
+                                if let Some(name) = r.lens_focus {
+                                    renderer.attach_lens_focus(
+                                    fujimod_emulator_image_formation::lens_focus::LensFocus::new(
+                                        resources.focus_motor(&name),
+                                    )?,
+                                )?;
+                                }
+                                Ok(renderer)
+                            }
                             Spec::Normalized(r) => Renderer::normalized_rgb(
                                 r.normalized_rgb,
                                 scene(&r.frames)?,

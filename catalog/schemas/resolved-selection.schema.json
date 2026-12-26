@@ -19174,6 +19174,13 @@
           ],
           "description": "Declared focal-plane curtains; absent for a leaf-shutter body."
         },
+        "lens_focus": {
+          "description": "X-mount connector node whose mounted lens focuses the picture, for a body without a\ndeclared projection. Absent, the picture is sharp at every lens position.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "live_view": {
           "anyOf": [
             {

@@ -1302,6 +1302,111 @@ fn switching_frame_sources_waits_for_a_new_edge_and_keeps_external_clock_phase()
     );
 }
 
+#[test]
+fn live_view_follows_the_mounted_lens_from_the_boards_scene_focus() {
+    use fujimod_emulator_devices::parts::optics::{FocusMotor, FocusMotorHandle};
+    use fujimod_emulator_image_formation::{lens_focus::LensFocus, radiometric::Renderer};
+    use fujimod_emulator_image_processing::scene::clocked::{ClockedFrames, Wiring};
+    use fujimod_emulator_imaging::exposure::{Calibration, Exposure};
+    use fujimod_emulator_imaging::exr2_isp::parameters::Parameters;
+    use fujimod_emulator_imaging::focus::SceneFocus;
+    use fujimod_emulator_imaging::frame::HostScene;
+    use fujimod_emulator_imaging::scene::{Frame, FramePixels, SensorFrames, clocked};
+    use std::sync::{Arc, Mutex};
+    // The live view of vertical stripes at board time `now`, through a lens that rests at
+    // position -9 and moves up one unit per tick.
+    let live_view = |now: u64, lens: bool, focus: Option<SceneFocus>| {
+        let stripes = (0..64 * 2).flat_map(|i| [if i / 4 % 2 == 0 { 0 } else { 255 }; 3]);
+        let frames = Arc::new(Mutex::new(SensorFrames::new(
+            Frame::new(64, 2, FramePixels::Rgb24(stripes.collect())).unwrap(),
+        )));
+        let images = ImageFrames::new(ImageLayout {
+            width: 64,
+            height: 2,
+            stride: 128,
+        })
+        .unwrap();
+        let statistics = StatisticsFrames::new(vec![StatisticsSpan {
+            destination: 2,
+            offset: 0,
+            bytes: vec![0; 4],
+        }])
+        .unwrap();
+        let mut renderer = Renderer::new(
+            Calibration {
+                full_scale: 16380,
+                reference_white: [256; 3],
+                saturation_lux_seconds: 1.,
+                color_sample_weights: [1; 3],
+            },
+            frames.clone(),
+            Arc::new(Mutex::new(Exposure {
+                seconds: 0.0001,
+                analog_gain: 1.,
+            })),
+            Arc::new(Mutex::new(4.)),
+            Arc::new(Mutex::new(Parameters {
+                words: fujimod_emulator_devices::test_host::film_words(),
+                film: Default::default(),
+            })),
+            None,
+        )
+        .unwrap();
+        let motor = FocusMotorHandle::default();
+        if lens {
+            let moving = FocusMotor {
+                position: Box::new(|now| now as f64 - 9.),
+                travel: [-28., 782.],
+                defocus_circle_um: Some(1_410),
+            };
+            assert!(motor.set(moving).is_ok());
+        }
+        renderer
+            .attach_lens_focus(LensFocus::new(motor).unwrap())
+            .unwrap();
+        let mut source = ClockedFrames::new(
+            clocked::Options {
+                phase_source: None,
+                optics: None,
+                period_ticks: 10,
+            },
+            Wiring {
+                position: None,
+                phase_edges: None,
+                sensor_clock: Some(frames.clone()),
+                frame_period: None,
+                renderer: Some(renderer),
+                images: images.clone(),
+                statistics,
+                activity: None,
+                start_tick: 0,
+            },
+        )
+        .unwrap();
+        let scene = HostScene::default();
+        scene.set_focus(focus);
+        let mut host = fujimod_emulator_devices::test_host::TestHost::new();
+        host.scene = Some(scene.slot());
+        host.now = now;
+        frames.lock().unwrap().latch(now).unwrap();
+        let mut cx = host.cx();
+        source.advance(&mut cx);
+        assert_eq!(cx.take_refusal(), None);
+        let image = images.0.lock().unwrap();
+        image.pixels.render(image.layout, 0).unwrap()
+    };
+    let at_rest = Some(SceneFocus::Position(-9.));
+    let sharp = live_view(300, true, None);
+    assert_eq!(live_view(300, false, at_rest), sharp);
+    assert_eq!(
+        live_view(300, true, Some(SceneFocus::Position(291.))),
+        sharp
+    );
+    let near = live_view(300, true, at_rest);
+    assert_ne!(near, sharp);
+    assert_ne!(live_view(600, true, at_rest), near);
+}
+
 /// The statistics producer the repeating-output test runs beside the output channels.
 fn producer(hist: bool) -> (Block18000, StatisticsFrames, ImageFrames, IrqRoutes, Memory) {
     producer_with_metering(hist, 4, 2, None, None)

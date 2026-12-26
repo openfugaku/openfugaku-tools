@@ -144,6 +144,22 @@ fn advance(l: &mut XMountLens, h: &mut TestHost, at: u64) {
     assert_eq!(cx.take_refusal(), None);
 }
 #[test]
+fn a_mounted_lens_publishes_its_focus_motor_and_an_empty_mount_publishes_none() {
+    let (lens, ..) = setup();
+    let motor = FocusMotorHandle::default();
+    lens.publish_focus(&motor).unwrap();
+    let published = motor.get().unwrap();
+    let axis = lens_spec().motion.focus;
+    assert_eq!(published.travel, [f64::from(axis.min), f64::from(axis.max)]);
+    assert_eq!((published.position)(0), f64::from(axis.initial));
+    assert!(lens.publish_focus(&motor).is_err());
+
+    let (empty, ..) = setup_mount(options(), false);
+    let motor = FocusMotorHandle::default();
+    empty.publish_focus(&motor).unwrap();
+    assert!(motor.get().is_none());
+}
+#[test]
 fn known_pads_start_one_deadline_and_ready_edge_replays_after_partial_restore() {
     let (mut lens, mut gpio, mut controller, mut host) = setup();
     assert_eq!(lens.next_deadline(0), None);

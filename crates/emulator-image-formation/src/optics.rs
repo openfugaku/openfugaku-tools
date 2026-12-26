@@ -89,6 +89,12 @@ impl Projection {
         }
         Ok(value)
     }
+    /// The focus shift whose blur circle has `diameter_mm` at this f-number squared.
+    pub(crate) fn shift_for_circle(&self, diameter_mm: f64, aperture_squared: f64) -> f64 {
+        let focal = self.spec.focal_length_mm;
+        self.subject_shift
+            + diameter_mm * libm::sqrt(aperture_squared) * (focal + self.subject_shift) / focal
+    }
     pub(crate) fn scene_cache(&self) -> Arc<SceneCache> {
         self.scenes.clone()
     }
