@@ -20,9 +20,9 @@ pub struct Output {
     pub columns: usize,
     pub rows: usize,
     pub planes: Planes,
-    /// Registers holding the x and y words of a focus statistics window
-    /// ([`crate::statistics::FocusWindow`]); `None` measures the full-frame grid.
-    pub window: Option<(u64, u64)>,
+    /// Registers of a focus statistics window (the input's size word, the window's x and y
+    /// words) and the window of their words; `None` measures the full-frame grid.
+    pub window: Option<([u64; 3], fn([u32; 3]) -> Option<FocusWindow>)>,
 }
 #[derive(Clone)]
 pub struct Wiring {
@@ -224,9 +224,10 @@ impl InputBuffer {
                             output.columns,
                             output.rows,
                             output.planes,
-                            output
-                                .window
-                                .and_then(|(x, y)| self.focus_window(s.r(x), s.r(y), cx.now())),
+                            output.window.and_then(|(registers, window)| {
+                                let words = registers.map(|register| s.r(register));
+                                Some(self.focus_window(window(words)?, words[2], cx.now()))
+                            }),
                         )?;
                 }
             }
@@ -254,17 +255,16 @@ impl InputBuffer {
         self.irq(&s, cx);
         Ok(())
     }
-    /// The focus window of an x and a y word at a frame completed at `now`. It shows the lens
-    /// where it was while the sensor exposed the window's middle line
+    /// The focus window `window` of the y word `y` at a frame completed at `now`. It shows the
+    /// lens where it was while the sensor exposed the window's middle line
     /// ([`crate::sensor::Sensor::line_exposed_at`]). The firmware keeps one such time for each
     /// row of areas; here all rows of a window share one.
-    fn focus_window(&self, x: u32, y: u32, now: u64) -> Option<FocusWindow> {
-        let mut window = FocusWindow::from_words(x, y)?;
+    fn focus_window(&self, mut window: FocusWindow, y: u32, now: u64) -> FocusWindow {
         let rows = (y & 0xfff) * ((y >> 12 & 0xf) + 1);
         let middle = f64::from(y >> 16) + f64::from(rows) / 2.;
         let sensor = self.frame_clock.as_ref();
         window.lens_at = sensor.map(|sensor| sensor.line_exposed_at(now, middle));
-        Some(window)
+        window
     }
     fn schedule(&self, s: &mut State, cx: &mut Cx<'_>, anchor: u64) {
         if let Some(period) = self.wiring.period_ticks {
@@ -496,7 +496,8 @@ mod tests {
         let registers = [(0x01, 1), (0x18, 64), (0x1d, 218)];
         sensor.0.lock().unwrap().registers.extend(registers);
         sensor.note_frame_start(10_000, 3_332, 1_666);
-        let window = input.focus_window(0x6d8_0179, 0x470_017f, 11_666).unwrap();
+        let window = FocusWindow::from_words(0x6d8_0179, 0x470_017f).unwrap();
+        let window = input.focus_window(window, 0x470_017f, 11_666);
         assert_eq!(window.lens_at, Some(10_193));
     }
     /// Each optical-black block with a destination gets four sums of the level over its
