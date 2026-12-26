@@ -6,10 +6,10 @@ use fujimod_emulator_devices::{
     parts::pins::Pin,
     test_host::ram::Ram,
 };
-use fujimod_emulator_esp32c5::Accessory;
+use fujimod_emulator_esp32c5::{Accessory, Framing};
 use fujimod_emulator_exr2_boot_serial::{BootSerialBlocks, Wiring};
 use fujimod_emulator_exr2_plan::serial::{Options, PinLevel, Spi0Connection};
-use fujimod_emulator_parts_io::spi::Endpoint;
+use fujimod_emulator_parts_io::spi::{Endpoint, Shift};
 
 fn image(words: &[u32]) -> Vec<u8> {
     words.iter().copied().flat_map(u32::to_le_bytes).collect()
@@ -45,6 +45,10 @@ fn program() -> Vec<u8> {
 const SPI: u64 = 0xfff8_4000;
 
 fn serial(rate: u32) -> DeviceGraph {
+    wired(rate).0
+}
+
+fn wired(rate: u32) -> (DeviceGraph, Gpio) {
     let select = PinLevel {
         pin: Pin { port: 11, pin: 2 },
         high: false,
@@ -61,7 +65,7 @@ fn serial(rate: u32) -> DeviceGraph {
         gpio::Wiring { irqs: vec![] },
     )
     .unwrap();
-    let peer = Accessory::new(&program(), 0, rate.try_into().unwrap()).unwrap();
+    let peer = Accessory::new(&program(), 0, rate.try_into().unwrap(), Framing::EachByte).unwrap();
     let blocks = BootSerialBlocks::with_spi0(
         Options {
             transfer_ticks: 4,
@@ -84,7 +88,7 @@ fn serial(rate: u32) -> DeviceGraph {
             graph.attach(device);
         }
     }
-    graph
+    (graph, gpio)
 }
 
 fn exchange() -> Vec<(u64, u64)> {
@@ -139,8 +143,13 @@ fn checksum_returns_on_the_next_byte_on_two_cold_boots() {
 
 #[test]
 fn guest_must_arm_before_the_first_edge() {
-    let mut peer = Accessory::new(&program(), 0, 1.try_into().unwrap()).unwrap();
+    let mut peer = Accessory::new(&program(), 0, 1.try_into().unwrap(), Framing::EachByte).unwrap();
     let mut host = Ram::new(4096);
+    assert!(
+        peer.advance(&mut host.cx(), 0)
+            .unwrap_err()
+            .contains("not armed")
+    );
     assert!(
         peer.advance(&mut host.cx(), 13)
             .unwrap_err()
@@ -157,8 +166,13 @@ fn guest_must_arm_before_the_first_edge() {
 #[test]
 fn unsupported_register_stops_the_guest() {
     // lui t0, 0x60081; lw t4, 4(t0)
-    let mut peer =
-        Accessory::new(&image(&[0x600812b7, 0x0042ae83]), 0, 1.try_into().unwrap()).unwrap();
+    let mut peer = Accessory::new(
+        &image(&[0x600812b7, 0x0042ae83]),
+        0,
+        1.try_into().unwrap(),
+        Framing::EachByte,
+    )
+    .unwrap();
     let mut host = Ram::new(4096);
     let fault = peer.advance(&mut host.cx(), 8).unwrap_err();
     assert!(fault.contains("SPI2 read +0x4"), "{fault}");
@@ -262,4 +276,138 @@ fn arm_polls_spi0_while_the_rv32_guest_accumulates_bytes() {
     let mut reply = [0; 4];
     cpu.read_register(arm::CORE[3], &mut reply).unwrap();
     assert_eq!(u32::from_le_bytes(reply), 0x45);
+}
+
+// These budgets count model ticks. The GPIO fixture and four-tick shifter
+// deliberately have no conversion to wall time or a particular divider.
+#[test]
+fn bounded_shift_releases_selection_and_recovers_after_timeout() {
+    use fujimod_emulator_devices::{Device, parts::pins::Pins};
+
+    const SELECT: Pin = Pin { port: 11, pin: 2 };
+    let (mut graph, mut gpio) = wired(1);
+    let mut pads = gpio.pads();
+    let mut host = Ram::new(4096);
+    let index = graph.at(SPI).unwrap();
+
+    let mut shift = |now: u64, budget: u64, command: u64, present: bool| {
+        host.now = now;
+        let mut cx = host.cx();
+        pads.input(&mut cx, SELECT, !present).unwrap();
+        gpio.write(&mut cx, 0xfff8_92c0, 4, 0x40000);
+        let device = &mut graph.nodes[index].device;
+        for (offset, value) in [(0, 0xc0), (4, 0x30), (8, 0), (0x1c, command)] {
+            device.write(&mut cx, SPI + offset, 4, value);
+        }
+        let refusal = cx.take_refusal();
+        let mut result = Err("timeout".to_string());
+        if let Some(message) = refusal {
+            result = Err(message);
+        } else {
+            for _ in 0..budget {
+                host.now += 1;
+                for node in &mut graph.nodes {
+                    let mut cx = host.cx();
+                    node.device.advance(&mut cx);
+                    assert_eq!(cx.take_refusal(), None);
+                }
+                let mut cx = host.cx();
+                let device = &mut graph.nodes[index].device;
+                if device.read(&mut cx, SPI + 0x10, 4) & 31 != 0 {
+                    result = Ok(device.read(&mut cx, SPI + 0x18, 4));
+                    assert_eq!(cx.take_refusal(), None);
+                    break;
+                }
+            }
+        }
+        let mut cx = host.cx();
+        let device = &mut graph.nodes[index].device;
+        if result.is_err() {
+            // Exercise the modeled controller's existing cancel semantics.
+            device.write(&mut cx, SPI + 8, 4, 1 << 28);
+            device.write(&mut cx, SPI + 8, 4, 0);
+        }
+        device.write(&mut cx, SPI, 4, 0x40);
+        gpio.write(&mut cx, 0xfff8_92c0, 4, 0x40004);
+        assert_eq!(pads.output_level(SELECT).unwrap(), Some(true));
+        assert_eq!(cx.take_refusal(), None);
+        // Walk past the old deadline, checking for a stale completion.
+        host.now += 6;
+        for node in &mut graph.nodes {
+            let mut cx = host.cx();
+            node.device.advance(&mut cx);
+            assert_eq!(cx.take_refusal(), None);
+        }
+        let mut cx = host.cx();
+        let device = &mut graph.nodes[index].device;
+        assert_eq!(device.read(&mut cx, SPI, 4), 0x40);
+        assert_eq!(device.read(&mut cx, SPI + 0x10, 4) & 31, 0);
+        assert_eq!(cx.take_refusal(), None);
+        result
+    };
+
+    assert!(shift(0, 4, 1, false).unwrap_err().contains("presence"));
+    assert!(shift(8, 4, 2, true).unwrap_err().contains("not armed"));
+    assert_eq!(shift(20, 3, 4, true), Err("timeout".into()));
+    assert_eq!(shift(40, 4, 0x12, true), Ok(0));
+    assert_eq!(shift(72, 4, 0x34, true), Ok(0x12));
+    assert_eq!(shift(104, 4, 0, true), Ok(0x46));
+}
+
+#[test]
+fn guest_does_not_retire_past_a_bus_edge() {
+    use fujimod_emulator_esp32c5::machine::Machine;
+
+    let mut guest = Machine::bare(&program()).unwrap();
+    for edge in 1..=32 {
+        guest.run_instructions(1).unwrap();
+        assert_eq!(guest.cpu().retired(), edge);
+    }
+}
+
+#[test]
+fn selected_frame_uses_all_sixteen_words_and_rearms_only_after_release() {
+    let mut peer =
+        Accessory::new(&program(), 0, 1.try_into().unwrap(), Framing::ChipSelect).unwrap();
+    let mut host = Ram::new(4096);
+    let shift = |word| Shift {
+        word,
+        bits: 8,
+        receive: true,
+    };
+    assert!(peer.end_transfer().is_err());
+    for i in 0..64 {
+        let at = 32 + 32 * i;
+        peer.advance(&mut host.cx(), at).unwrap();
+        assert_eq!(
+            peer.transfer(&mut host.cx(), shift(i as u16 + 1), at + 4)
+                .unwrap(),
+            0
+        );
+    }
+    // Even with time to poll, no next transaction can start under the same CS.
+    assert!(
+        peer.transfer(&mut host.cx(), shift(0), 2112)
+            .unwrap_err()
+            .contains("64-byte")
+    );
+    peer.end_transfer().unwrap();
+    assert!(peer.advance(&mut host.cx(), 2112).is_err());
+    // The guest replaces W0 with its running sum. W1 through W15
+    // hold exactly the preceding receive bytes, in little-endian order.
+    for i in 0..64 {
+        let at = 2144 + 32 * i;
+        peer.advance(&mut host.cx(), at).unwrap();
+        let reply = peer.transfer(&mut host.cx(), shift(0), at + 4).unwrap();
+        assert_eq!(
+            reply,
+            match i {
+                0 => 1,
+                1..=3 => 0,
+                _ => i as u16 + 1,
+            }
+        );
+    }
+    peer.end_transfer().unwrap();
+    assert!(peer.end_transfer().is_err());
 }

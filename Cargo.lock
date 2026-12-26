@@ -2743,6 +2743,8 @@ dependencies = [
 name = "fujimod-emulator-esp32c5"
 version = "0.1.0"
 dependencies = [
+ "aes 0.8.4",
+ "flate2",
  "fujimod-emulator-cpu",
  "fujimod-emulator-cpu-unicorn",
  "fujimod-emulator-devices",
@@ -2750,6 +2752,11 @@ dependencies = [
  "fujimod-emulator-exr2-plan",
  "fujimod-emulator-parts-io",
  "fujimod-workspace-hack",
+ "num-bigint",
+ "rustls",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "smoltcp",
 ]
 
 [[package]]
@@ -4530,6 +4537,7 @@ dependencies = [
  "ccm",
  "cipher 0.5.2",
  "concurrent-queue",
+ "crc32fast",
  "crossbeam-utils",
  "crypto-common 0.1.7",
  "crypto-common 0.2.2",
@@ -4538,6 +4546,7 @@ dependencies = [
  "displaydoc",
  "errno",
  "fastrand",
+ "flate2",
  "form_urlencoded",
  "futures-channel",
  "futures-core",
@@ -4575,9 +4584,12 @@ dependencies = [
  "serde",
  "serde_core",
  "serde_json",
+ "sha1 0.10.7",
  "sha2 0.10.9",
+ "simd-adler32",
  "slab",
  "smallvec",
+ "smoltcp",
  "subtle",
  "syn 2.0.119",
  "syn 3.0.9",

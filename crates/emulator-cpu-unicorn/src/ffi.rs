@@ -353,7 +353,17 @@ mod linked {
         fn uc_embedder_set_block_exits(engine: Engine, enabled: bool) -> Error;
         fn uc_embedder_set_entry_exits(engine: Engine, enabled: bool) -> Error;
         fn uc_emu_request_pause(engine: Engine) -> Error;
-        fn uc_embedder_set_instruction_counter(engine: Engine, enabled: bool) -> Error;
+        pub(crate) fn uc_embedder_set_instruction_counter(engine: Engine, enabled: bool) -> Error;
+        pub(crate) fn uc_embedder_riscv_clic_line(
+            engine: Engine,
+            line: u32,
+            pending: bool,
+            attr: u8,
+            ctl: u8,
+        ) -> Error;
+        pub(crate) fn uc_embedder_set_retired_limited(engine: Engine, enabled: bool) -> Error;
+        pub(crate) fn uc_embedder_set_retired_limit(engine: Engine, limit: u64);
+        pub(crate) fn uc_embedder_halted(engine: Engine) -> bool;
         fn uc_embedder_set_guard_diagnostics(engine: Engine, enabled: bool) -> Error;
         fn uc_embedder_add_restart_boundary(
             engine: Engine,
@@ -425,7 +435,9 @@ mod linked {
 }
 
 pub(super) use linked::{
-    uc_embedder_invalidate_backing, uc_embedder_retire_a64_replacement,
-    uc_embedder_set_a64_coarse_guard, uc_embedder_set_a64_exclusive, uc_embedder_set_code_tracking,
-    uc_embedder_sync_code_tracking, uc_embedder_watch_all_stores,
+    uc_embedder_halted, uc_embedder_invalidate_backing, uc_embedder_retire_a64_replacement,
+    uc_embedder_riscv_clic_line, uc_embedder_set_a64_coarse_guard, uc_embedder_set_a64_exclusive,
+    uc_embedder_set_code_tracking, uc_embedder_set_instruction_counter,
+    uc_embedder_set_retired_limit, uc_embedder_set_retired_limited, uc_embedder_sync_code_tracking,
+    uc_embedder_watch_all_stores,
 };
