@@ -339,6 +339,16 @@
       ],
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "lowered",
+          "label": "lowered"
+        },
+        {
+          "id": "raised",
+          "label": "raised"
+        }
+      ],
       "default_function": "Slide to raise the flash.",
       "mechanical": false,
       "behavior": {

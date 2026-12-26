@@ -2707,10 +2707,7 @@ mod tests {
         let continuous = control("continuous_shooting_button");
         assert_eq!(continuous.unavailable, None);
         assert_eq!(continuous.keys, ["row-12"]);
-        assert_eq!(
-            continuous.action("press"),
-            Some(&["row-12".to_owned()][..])
-        );
+        assert_eq!(continuous.action("press"), Some(&["row-12".to_owned()][..]));
         let wire = &continuous.input["row-12"][0];
         assert!(matches!(
             wire.kind,
@@ -2756,19 +2753,17 @@ mod tests {
             else {
                 panic!("expected ADC4 wire for {position}");
             };
-            let [AdcInterval::Literal {
-                lower: actual_lower,
-                upper: actual_upper,
-                ..
-            }] = intervals.as_slice()
+            let [
+                AdcInterval::Literal {
+                    lower: actual_lower,
+                    upper: actual_upper,
+                    ..
+                },
+            ] = intervals.as_slice()
             else {
                 panic!("expected one literal band for {position}");
             };
-            assert_eq!(
-                (*actual_lower, *actual_upper),
-                (lower, upper),
-                "{position}"
-            );
+            assert_eq!((*actual_lower, *actual_upper), (lower, upper), "{position}");
         }
 
         let flash = control("flash_pop_up_switch");
