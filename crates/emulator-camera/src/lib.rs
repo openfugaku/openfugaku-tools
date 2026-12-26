@@ -19,6 +19,9 @@ mod flash;
 pub mod input;
 mod library;
 mod open;
+/// Shared with the build script, which computes the digest.
+#[cfg(test)]
+mod sources;
 mod state;
 
 pub use flash::{read as read_flash, write as write_flash};
