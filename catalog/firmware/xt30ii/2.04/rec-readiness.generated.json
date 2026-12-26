@@ -1,0 +1,38 @@
+{
+  "$schema": "https://fujimod.com/schemas/rec-readiness.generated.schema.json",
+  "schema": 1,
+  "id": "xt30ii-204-rec-readiness",
+  "firmware_id": "xt30ii-204",
+  "firmware_sha256": "723220a2c3781fa10585b1ed173a4df89aefe6208880f96fca97527bf398862c",
+  "ui_mode": {
+    "address": 28816664,
+    "bytes": 1
+  },
+  "pending_mode": {
+    "address": 28816667,
+    "bytes": 1
+  },
+  "system_mode": {
+    "address": 28745760,
+    "bytes": 1
+  },
+  "menu_active": {
+    "address": 27529596,
+    "bytes": 4
+  },
+  "rec_ui_mode": 3,
+  "rec_system_mode": 1,
+  "settle_milliseconds": 0,
+  "identity_checks": [
+    {
+      "address": 19345188,
+      "size": 36,
+      "sha256": "3a0478ff6a1416db4d0887657970ed0a31162d9f9ac09c9056ea1be72d8401c3"
+    },
+    {
+      "address": 35924884,
+      "size": 180,
+      "sha256": "dd441f2fe87db8982bce4f965f5853ef178f890e33bb4caf079bcd57be28a4d5"
+    }
+  ]
+}

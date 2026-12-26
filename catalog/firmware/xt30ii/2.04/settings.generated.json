@@ -1,0 +1,121 @@
+{
+  "$schema": "https://fujimod.com/schemas/settings.generated.schema.json",
+  "schema": 1,
+  "id": "xt30ii-204-settings",
+  "firmware_id": "xt30ii-204",
+  "source": {
+    "flash_offset": 2490368,
+    "address": 16912384,
+    "size": 7392208,
+    "sha256": "39c6fbd8c33153bc1213c8dd86fa82de916b4037ad4c02da8fccd6b71ffce9bc"
+  },
+  "defaults": {
+    "address": 23516796,
+    "size": 576,
+    "sha256": "2e6276a073b65902f69a7282e80e9f38576ff096f9b5fa61543312388027c100"
+  },
+  "fields": [],
+  "profile": {
+    "header": {
+      "address": 23518580,
+      "size": 8,
+      "sha256": "7eeba9e49bc4bd278d85741e360aabcb5a57e17c0d14d9ccc68f95f355e348d9"
+    },
+    "loader_offset": 328,
+    "power_register": 42,
+    "records": {
+      "main": {
+        "block": 1018,
+        "bytes": 32768,
+        "defaults_offset": 260,
+        "parity_offset": 31740,
+        "defaults": {
+          "address": 24273148,
+          "size": 31444,
+          "sha256": "759c4955dde6ef4671c7bb2808b0686df051f6f091aceb35dc1b02326211b9f9"
+        },
+        "fields": [
+          {
+            "offset": 31736,
+            "bytes": [
+              2,
+              4
+            ],
+            "basis": "The stock main journal writer at 0x1278984 stamps the update version."
+          },
+          {
+            "offset": 574,
+            "bytes": [
+              5
+            ],
+            "basis": "The stock start raises older settings to backup version 5 at 0x1142d5c."
+          },
+          {
+            "offset": 3742,
+            "bytes": [
+              1
+            ],
+            "basis": "The stock first-start screens end with setting 8, read at 0x1f2f248; this virtual profile has finished setup."
+          }
+        ]
+      },
+      "custom": {
+        "block": 992,
+        "bytes": 32768,
+        "defaults_offset": 260,
+        "parity_offset": 31740,
+        "defaults": {
+          "address": 23518588,
+          "size": 7168,
+          "sha256": "afd9b042c21312f23b3fce69232e63e2430fc5677aff7e679d87034cc5590496"
+        },
+        "fields": []
+      },
+      "format": {
+        "block": 1016,
+        "bytes": 16,
+        "defaults": {
+          "address": 24259288,
+          "size": 8,
+          "sha256": "ec243aa91cf1dcd155864e695f721f7dd309c6edbd142b36a340718d5c4f5f72"
+        },
+        "defaults_offset": 0,
+        "parity_offset": 8,
+        "fields": []
+      }
+    }
+  },
+  "settings": {
+    "debug": {
+      "store": "ram",
+      "offset": 247,
+      "values": {
+        "off": [
+          0
+        ],
+        "on": [
+          1
+        ]
+      }
+    },
+    "setup": {
+      "store": "header",
+      "offset": 4,
+      "values": {
+        "done": [
+          14
+        ]
+      }
+    },
+    "language": {
+      "store": "main",
+      "offset": 677,
+      "values": {
+        "en": [
+          1
+        ]
+      }
+    }
+  },
+  "sections": []
+}
