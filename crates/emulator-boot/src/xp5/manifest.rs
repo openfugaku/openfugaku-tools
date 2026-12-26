@@ -567,15 +567,22 @@ mod tests {
     }
 
     #[test]
-    fn the_x100vi_sd_host_reads_its_card_detect_pad() {
+    fn sd_hosts_read_their_card_detect_pads() {
         // The stock card-detect query reads the pad (+0x14) only while the port's +8 bit
         // is set, otherwise its +0 latch: the body declares the pad, its active-low
-        // level and the +8 bit at reset, so no card reads as no card.
-        let cases: [(&str, &[(u64, Option<(i64, i64)>)], &[(i64, i64)]); 1] = [(
-            "x100vi-131",
-            &[(0xff9b_0000, Some((11, 12))), (0xff9b_4000, None)],
-            &[(11, 12)],
-        )];
+        // level and the +8 bit at reset, so no card reads as no card. On the X-T5 the
+        // query is 0x13a7278 and the +8 words are those of the reset stage's pin table (0xf628).
+        type Hosts = &'static [(u64, Option<(i64, i64)>)];
+        const XT5: Hosts = &[(0xff9b_0000, Some((11, 12))), (0xff9b_4000, Some((9, 3)))];
+        let cases: [(&str, Hosts, &[(i64, i64)]); 3] = [
+            (
+                "x100vi-131",
+                &[(0xff9b_0000, Some((11, 12))), (0xff9b_4000, None)],
+                &[(11, 12)],
+            ),
+            ("xt5-431", XT5, &[(11, 12), (9, 3)]),
+            ("xt5-432", XT5, &[(11, 12), (9, 3)]),
+        ];
         for (firmware, hosts, enabled) in cases {
             let state = BootState::for_firmware(firmware, None)
                 .unwrap()

@@ -4134,7 +4134,7 @@ mod gpio_feedback_tests {
         );
         // A body that declares no slot leaves the host without a detect pad.
         assert_eq!(
-            sd_detect(&resolved("xt5-431")).unwrap(),
+            sd_detect(&resolved("xh2-533")).unwrap(),
             serde_json::Value::Null
         );
         let mut analog = resolved("xe5-112");

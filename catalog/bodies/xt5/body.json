@@ -58,6 +58,18 @@
               "pin": 4,
               "high": false
             }
+          ],
+          "registers": [
+            {
+              "port": 9,
+              "register": 2,
+              "value": 16383
+            },
+            {
+              "port": 11,
+              "register": 2,
+              "value": 16383
+            }
           ]
         }
       ],
@@ -249,6 +261,16 @@
           "core3"
         ],
         "basis": "The stock firmware drains the bus with a discarded read of the first address past its DRAM map (Linux 256 MiB plus shared arenas, from the supplied Linux device tree and the firmware memory map)."
+      }
+    ],
+    "card_slots": [
+      {
+        "controller_id": "sd-host-0",
+        "detect_connection_id": "sd-card-detect"
+      },
+      {
+        "controller_id": "sd-host-1",
+        "detect_connection_id": "sd-card-2-detect"
       }
     ]
   },
@@ -782,6 +804,68 @@
             "firmware_id": "xt5-432",
             "address": 26129624,
             "space": "data"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sd-card-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 12,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt5-431",
+          "xt5-432"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt5-431",
+            "address": 20607608,
+            "space": "code"
+          },
+          {
+            "firmware_id": "xt5-432",
+            "address": 20607608,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sd-card-2-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 9,
+          "pin": 3,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt5-431",
+          "xt5-432"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt5-431",
+            "address": 20607608,
+            "space": "code"
+          },
+          {
+            "firmware_id": "xt5-432",
+            "address": 20607608,
+            "space": "code"
           }
         ]
       }

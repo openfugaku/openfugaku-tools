@@ -1,0 +1,24 @@
+{
+  "$schema": "https://fujimod.com/schemas/control-links.schema.json",
+  "schema": 1,
+  "id": "xt5-431-control-links",
+  "firmware_id": "xt5-431",
+  "inputs": [
+    {
+      "id": "row-103",
+      "target": {
+        "kind": "connection",
+        "connection_id": "sd-card-detect"
+      },
+      "basis": "X-T5 4.31 scanner row 103 (kind_2, source 0x000b000c = GPIO 11.12, active low) is the card contact of slot 1: the card query 0x13a7278 reads the same pin for the slot's SD host."
+    },
+    {
+      "id": "row-104",
+      "target": {
+        "kind": "connection",
+        "connection_id": "sd-card-2-detect"
+      },
+      "basis": "X-T5 4.31 scanner row 104 (kind_2, source 0x00090003 = GPIO 9.3, active low) is the card contact of slot 2: the card query 0x13a7278 reads the same pin for the slot's SD host."
+    }
+  ]
+}
