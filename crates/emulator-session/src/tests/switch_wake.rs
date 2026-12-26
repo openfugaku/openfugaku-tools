@@ -11,6 +11,7 @@ use fujimod_emulator_devices::{
         switch_panel::{Case, Circuit, Control, Signal, Spec},
     },
 };
+use fujimod_emulator_imaging::scene::{Frame, FramePixels, SensorFrames};
 use std::sync::{Arc, Mutex};
 
 fn switched_board(epoch: Option<(u64, Vec<u64>)>, packet: [u8; 16]) -> Result<Session, String> {
@@ -27,13 +28,31 @@ fn switched_board(epoch: Option<(u64, Vec<u64>)>, packet: [u8; 16]) -> Result<Se
         vec![],
         BTreeMap::new(),
     )?;
-    Ok(card_session_with_media(
+    let mut session = card_session_with_media(
         epoch,
         Some(Arc::new(Mutex::new(power))),
         false,
         None,
         Some(medium),
-    ))
+    );
+    fujimod_emulator_exr2_images::images_mut(&mut session.resources)?
+        .sensors
+        .insert(
+            "scene".into(),
+            Arc::new(Mutex::new(SensorFrames::new(Frame::new(
+                1,
+                1,
+                FramePixels::Rgb24(vec![1, 2, 3].into()),
+            )?))),
+        );
+    Ok(session)
+}
+
+/// The identity of the scene frame presented on the sensor input.
+fn scene_bytes(session: &Session) -> usize {
+    let frames = session.resources.images().unwrap().scene_frames().unwrap();
+    assert_eq!(frames.len(), 1);
+    Arc::as_ptr(&frames[0].1.frame) as *const u8 as usize
 }
 
 struct Restart;
@@ -146,6 +165,12 @@ fn switch_wakes_an_idle_board_with_its_card_and_nand() {
         medium.program(0, &page, &[]).unwrap();
         session.retain_nand("nand", medium).unwrap();
 
+        let fresh_scene = scene_bytes(&session);
+        session
+            .sensor_rgb("scene", 1, 1, &[9, 8, 7], 1000.)
+            .unwrap();
+        let scene = scene_bytes(&session);
+        assert_ne!(scene, fresh_scene);
         let before = session.checkpoint(None).unwrap();
         session.set_position("flash", "OFF").unwrap();
 
@@ -207,6 +232,8 @@ fn switch_wakes_an_idle_board_with_its_card_and_nand() {
         assert!(!session.power_switch_is_open());
         assert!(!session.powered_off());
         assert_eq!(session.adc_samples("adc").unwrap()[0], 1023);
+        // The scene in front of the lens is external and survives the cold start.
+        assert_eq!(scene_bytes(&session), scene);
         let revision = session.card_state("sd").unwrap().revision;
         assert_eq!(
             session.card_read("sd", path, revision, 100).unwrap(),
