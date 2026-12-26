@@ -637,7 +637,7 @@ fn the_access_count_of_a_held_poll_is_the_reads_made_and_those_left_out() {
     let histogram = access_histogram::new_for_test();
     board.access_histogram = Some(histogram.clone());
     board.state.borrow_mut().access_histogram = Some(histogram);
-    board.set_poll_loops(true);
+    board.set_poll_loops(true).unwrap();
     board.run_until(20_000, 100).unwrap();
     let made: u64 = board
         .register_access_snapshot()
@@ -663,7 +663,7 @@ fn the_access_count_of_a_held_poll_is_the_reads_made_and_those_left_out() {
 #[test]
 fn ordered_slices_publish_how_many_were_measured() {
     let (mut board, _) = reset_board(1500, &[0x1400_0000]); // b .
-    board.set_poll_loops(false);
+    board.set_poll_loops(false).unwrap();
     let mut row = |tick, core: usize| {
         board.run_until(tick, 7).unwrap();
         board.execution_metrics()["ordered_slices_by_core"][core].clone()
