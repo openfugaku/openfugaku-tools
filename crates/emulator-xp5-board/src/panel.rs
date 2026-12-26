@@ -995,10 +995,6 @@ mod tests {
         .unwrap()
     }
 
-
-
-
-
     #[test]
     fn xh2s_buttons_use_catalog_ladders_and_the_record_pad() {
         let switches = SwitchPanel::new(xh2s(3774).wiring).unwrap();
