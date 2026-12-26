@@ -2624,8 +2624,8 @@
         "statistics": {
           "kind": "statistics",
           "clock": {
-            "kind": "fixed",
-            "ticks": 400000
+            "kind": "throughput",
+            "bytes_per_tick": 16
           },
           "ack_ticks": 2,
           "stop_ticks": 2,
