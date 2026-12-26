@@ -1078,7 +1078,7 @@ mod tests {
 
     #[test]
     fn bodies_with_an_eye_control_declare_its_two_poses() {
-        for firmware in ["xh2s-730", "xs20-330"] {
+        for firmware in ["xh2s-730", "xs20-330", "xt5-432"] {
             let resolved = ResolvedConfiguration::bundled(firmware).unwrap();
             let controls = resolved.reference.physical_controls.as_ref().unwrap();
             let positions = controls["controls"]["eye_sensor"]["positions"]
@@ -1182,7 +1182,10 @@ mod tests {
             .iter()
             .map(|i| i.id().to_owned())
             .collect();
-        assert_eq!(ids, ["rear_command_dial", "front_command_dial"]);
+        assert_eq!(
+            ids,
+            ["rear_command_dial", "front_command_dial", "lcd_touchscreen"]
+        );
     }
 
     #[test]

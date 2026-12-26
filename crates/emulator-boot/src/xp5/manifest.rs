@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn viewfinder_writes_use_spi_mode_zero() {
-        for firmware in ["xh2s-730", "xs20-330"] {
+        for firmware in ["xh2s-730", "xs20-330", "xt5-432"] {
             let windows = windows(firmware);
             let spi = windows
                 .iter()
@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn proximity_sensor_raises_its_body_interrupt() {
-        for firmware in ["xh2s-730", "xs20-330"] {
+        for firmware in ["xh2s-730", "xs20-330", "xt5-432"] {
             let windows = windows(firmware);
             let bus = windows
                 .iter()

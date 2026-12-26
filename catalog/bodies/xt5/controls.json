@@ -774,6 +774,30 @@
         }
       }
     },
+    "eye_sensor": {
+      "name": "Eye sensor",
+      "location": "rear",
+      "short_name": "EYE SENSOR",
+      "connection_ids": [
+        "proximity-sensor-bus"
+      ],
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "away",
+          "label": "away"
+        },
+        {
+          "id": "near",
+          "label": "near"
+        }
+      ],
+      "mechanical": false,
+      "behavior": {
+        "kind": "switch"
+      }
+    },
     "fn1_button": {
       "name": "Fn1 button",
       "location": "top",

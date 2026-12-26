@@ -178,10 +178,10 @@
         "select_connection_id": "serial-command-8-read-spi5-select"
       },
       {
-        "part_id": "serial-command-8-mode2",
+        "part_id": "serial-command-8",
         "controller_id": "spi5",
-        "connection_id": "serial-command-8-mode2-spi5-bus",
-        "select_connection_id": "serial-command-8-mode2-spi5-select"
+        "connection_id": "serial-command-8-spi5-bus",
+        "select_connection_id": "serial-command-8-spi5-select"
       },
       {
         "part_id": "unidentified-serial-device",
@@ -560,11 +560,11 @@
       ]
     },
     {
-      "id": "serial-command-8-mode2-spi5-bus",
+      "id": "serial-command-8-spi5-bus",
       "kind": "control"
     },
     {
-      "id": "serial-command-8-mode2-spi5-select",
+      "id": "serial-command-8-spi5-select",
       "kind": "control",
       "signals": [
         {
@@ -715,6 +715,76 @@
           "kind": "lens_aperture_ring"
         }
       ]
+    },
+    {
+      "id": "touch-panel-bus",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "serial",
+          "block_id": "i2c2",
+          "channel": 0,
+          "address": 36
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 102
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt5-432"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt5-432",
+            "address": 26120968,
+            "space": "data"
+          },
+          {
+            "firmware_id": "xt5-432",
+            "address": 26129368,
+            "space": "data"
+          }
+        ]
+      }
+    },
+    {
+      "id": "proximity-sensor-bus",
+      "kind": "sensor",
+      "signals": [
+        {
+          "kind": "serial",
+          "block_id": "i2c1",
+          "channel": 0,
+          "address": 57
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 122
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt5-432"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt5-432",
+            "address": 26120824,
+            "space": "data"
+          },
+          {
+            "firmware_id": "xt5-432",
+            "address": 26129624,
+            "space": "data"
+          }
+        ]
+      }
     }
   ],
   "parts": [
@@ -726,13 +796,14 @@
     "control-bus-device-68",
     "serial-command-16-read",
     "serial-command-8-read",
-    "serial-command-8-mode2",
+    "serial-command-8",
     "unidentified-serial-device",
     "bis-configuration",
     "lsm6ds",
     "x-trans-5-hr-image-sensor",
     "xf18-55-lens",
-    "xt5-stabilizer-stage"
+    "xt5-stabilizer-stage",
+    "xt5-touch-panel"
   ],
   "wiring": [
     {
@@ -768,6 +839,12 @@
       "target_id": "control-bus-device-68",
       "signal": "serial_data",
       "address": 104
+    },
+    {
+      "source_id": "i2c2",
+      "target_id": "xt5-touch-panel",
+      "signal": "serial_data",
+      "address": 36
     }
   ]
 }
