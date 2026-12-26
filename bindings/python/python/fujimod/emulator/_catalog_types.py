@@ -7354,6 +7354,7 @@ class RunNativeDeviceInputsVariant43(TypedDict, total=False):
 
 
 class RunNativeDeviceInputsVariant44(TypedDict, total=False):
+    coarse_pulse_units: NotRequired[int | None]
     initial_position: Required[int]
     kind: Required[Literal["i2c-motor-bridge"]]
     position_units_per_step: Required[int]
