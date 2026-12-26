@@ -5,8 +5,8 @@
   "model": "GFX100S",
   "version": "2.13",
   "facts": {
-    "located": 20,
-    "total": 22
+    "located": 28,
+    "total": 30
   },
   "boot_rom": null,
   "tracks": [
@@ -106,9 +106,9 @@
           "label": "Function index built and facts located",
           "stage": "analysis",
           "result": "fail",
-          "passed": 20,
-          "total": 22,
-          "detail": "20 of 22 facts",
+          "passed": 28,
+          "total": 30,
+          "detail": "28 of 30 facts",
           "milestone": true
         },
         {
@@ -221,7 +221,7 @@
         {
           "id": "emulator-screen",
           "title": "First usable emulator screen",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "sd-boot-v2-autostart-starts-in-emulator",
@@ -279,9 +279,9 @@
           "id": "emulator-screen",
           "label": "First usable screen",
           "stage": "emulator-screen",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
@@ -428,12 +428,12 @@
         {
           "id": "camera-identity",
           "title": "Identified over FF80 in service mode",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-read-gate",
           "title": "Debug read gate enabled in RAM",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-code",
@@ -448,7 +448,7 @@
         {
           "id": "camera-backup",
           "title": "Internal flash backed up",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-snapshot",
@@ -473,12 +473,12 @@
         {
           "id": "camera-debug-card",
           "title": "Debug access enabled by an SD boot gate card",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-normal",
           "title": "FF80 answers in normal mode",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-restart",
@@ -501,18 +501,18 @@
           "id": "camera-identity",
           "label": "Identified over FF80 in service mode",
           "stage": "camera-identity",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
           "id": "camera-read-gate",
           "label": "Debug read gate enabled in RAM",
           "stage": "camera-read-gate",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "camera-code",
@@ -535,9 +535,9 @@
           "id": "camera-backup",
           "label": "Internal flash backed up",
           "stage": "camera-backup",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
@@ -576,17 +576,17 @@
           "id": "camera-debug-card",
           "label": "Debug access enabled by an SD boot gate card",
           "stage": "camera-debug-card",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "camera-normal",
           "label": "FF80 answers in normal mode",
           "stage": "camera-normal",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "camera-restart",
@@ -629,17 +629,17 @@
         {
           "id": "mod-memory",
           "title": "Memory for mods located",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "mod-target",
           "title": "Mod target generated from facts",
-          "result": "not-run"
+          "result": "stale"
         },
         {
           "id": "mod-build",
           "title": "Every shipped mod built",
-          "result": "not-run"
+          "result": "stale"
         },
         {
           "id": "mod-effect",
@@ -654,7 +654,7 @@
         {
           "id": "sd-boot-v1-fujimod-built",
           "title": "SD boot v1: FujiMod SD image built",
-          "result": "not-run"
+          "result": "stale"
         },
         {
           "id": "firmware-update-fujimod-built",
@@ -685,25 +685,25 @@
           "id": "mod-memory",
           "label": "Memory for mods located",
           "stage": "mod-memory",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
           "id": "mod-target",
           "label": "Mod target generated from facts",
           "stage": "mod-target",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "stale",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
           "id": "mod-build",
           "label": "Every shipped mod built",
           "stage": "mod-build",
-          "result": "not-run",
+          "result": "stale",
           "passed": 0,
           "total": 0
         },
@@ -720,9 +720,9 @@
           "id": "sd-boot-v1-fujimod-built",
           "label": "SD boot v1: FujiMod SD image built",
           "stage": "sd-boot-v1-fujimod-built",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "stale",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
@@ -768,14 +768,6 @@
         {
           "id": "walkthroughs/raw-crop-file",
           "label": "raw-crop-file",
-          "stage": "walkthroughs",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
-        },
-        {
-          "id": "walkthroughs/surround-view",
-          "label": "surround-view",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -896,6 +888,14 @@
         {
           "id": "walkthroughs/light-leaks",
           "label": "light-leaks",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
+          "id": "walkthroughs/tone-effects",
+          "label": "tone-effects",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1038,14 +1038,6 @@
           "total": 1
         },
         {
-          "id": "walkthroughs/sd-boot-v2-runtime",
-          "label": "sd-boot-v2-runtime",
-          "stage": "walkthroughs",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
-        },
-        {
           "id": "walkthroughs/recipe-qr-export",
           "label": "recipe-qr-export",
           "stage": "walkthroughs",
@@ -1062,8 +1054,24 @@
           "total": 1
         },
         {
+          "id": "walkthroughs/rec-delivery",
+          "label": "rec-delivery",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
           "id": "walkthroughs/snap-focus",
           "label": "snap-focus",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
+          "id": "walkthroughs/lens-compatibility",
+          "label": "lens-compatibility",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1112,6 +1120,14 @@
         {
           "id": "walkthroughs/digital-focal-length",
           "label": "digital-focal-length",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
+          "id": "walkthroughs/digital-crop",
+          "label": "digital-crop",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1230,14 +1246,6 @@
           "total": 1
         },
         {
-          "id": "walkthroughs/sd-boot-v2-stage1-internal-flash-install",
-          "label": "sd-boot-v2-stage1-internal-flash-install",
-          "stage": "walkthroughs",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
-        },
-        {
           "id": "walkthroughs/ota-update",
           "label": "ota-update",
           "stage": "walkthroughs",
@@ -1256,14 +1264,6 @@
         {
           "id": "walkthroughs/hardware-divide",
           "label": "hardware-divide",
-          "stage": "walkthroughs",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
-        },
-        {
-          "id": "walkthroughs/hardware-divide-history",
-          "label": "hardware-divide-history",
           "stage": "walkthroughs",
           "result": "not-run",
           "passed": 0,
@@ -1342,6 +1342,22 @@
           "total": 1
         },
         {
+          "id": "walkthroughs/usb-webcam",
+          "label": "usb-webcam",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
+          "id": "walkthroughs/request-wait",
+          "label": "request-wait",
+          "stage": "walkthroughs",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1
+        },
+        {
           "id": "mod-build/live-view-custom-settings-editor",
           "label": "Live view custom settings editor",
           "stage": "mod-build",
@@ -1374,8 +1390,8 @@
           "id": "mod-build/fujimod",
           "label": "fujimod links",
           "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
+          "result": "stale",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -1400,15 +1416,6 @@
         {
           "id": "mod-build/raw-crop-file",
           "label": "raw-crop-file links",
-          "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
-          "milestone": true
-        },
-        {
-          "id": "mod-build/surround-view",
-          "label": "surround-view links",
           "stage": "mod-build",
           "result": "not-run",
           "passed": 0,
@@ -1544,6 +1551,15 @@
         {
           "id": "mod-build/light-leaks",
           "label": "light-leaks links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
+          "id": "mod-build/tone-effects",
+          "label": "tone-effects links",
           "stage": "mod-build",
           "result": "not-run",
           "passed": 0,
@@ -1704,15 +1720,6 @@
           "milestone": true
         },
         {
-          "id": "mod-build/sd-boot-v2-runtime",
-          "label": "sd-boot-v2-runtime links",
-          "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
-          "milestone": true
-        },
-        {
           "id": "mod-build/recipe-qr-export",
           "label": "recipe-qr-export links",
           "stage": "mod-build",
@@ -1731,8 +1738,26 @@
           "milestone": true
         },
         {
+          "id": "mod-build/rec-delivery",
+          "label": "rec-delivery links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
           "id": "mod-build/snap-focus",
           "label": "snap-focus links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
+          "id": "mod-build/lens-compatibility",
+          "label": "lens-compatibility links",
           "stage": "mod-build",
           "result": "not-run",
           "passed": 0,
@@ -1794,6 +1819,15 @@
           "milestone": true
         },
         {
+          "id": "mod-build/digital-crop",
+          "label": "digital-crop links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
           "id": "mod-build/hud-layout",
           "label": "hud-layout links",
           "stage": "mod-build",
@@ -1824,8 +1858,8 @@
           "id": "mod-build/usb-debug",
           "label": "usb-debug links",
           "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
+          "result": "stale",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -1878,8 +1912,8 @@
           "id": "mod-build/custom-settings-bkt",
           "label": "custom-settings-bkt links",
           "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
+          "result": "stale",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -1920,15 +1954,6 @@
           "milestone": true
         },
         {
-          "id": "mod-build/sd-boot-v2-stage1-internal-flash-install",
-          "label": "sd-boot-v2-stage1-internal-flash-install links",
-          "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
-          "milestone": true
-        },
-        {
           "id": "mod-build/ota-update",
           "label": "ota-update links",
           "stage": "mod-build",
@@ -1941,23 +1966,14 @@
           "id": "mod-build/internal-data-backup",
           "label": "internal-data-backup links",
           "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
+          "result": "stale",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
         {
           "id": "mod-build/hardware-divide",
           "label": "hardware-divide links",
-          "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1,
-          "milestone": true
-        },
-        {
-          "id": "mod-build/hardware-divide-history",
-          "label": "hardware-divide-history links",
           "stage": "mod-build",
           "result": "not-run",
           "passed": 0,
@@ -2022,8 +2038,8 @@
           "id": "mod-build/sd-autostart",
           "label": "sd-autostart links",
           "stage": "mod-build",
-          "result": "not-run",
-          "passed": 0,
+          "result": "stale",
+          "passed": 1,
           "total": 1,
           "milestone": true
         },
@@ -2044,6 +2060,24 @@
           "passed": 0,
           "total": 1,
           "milestone": true
+        },
+        {
+          "id": "mod-build/usb-webcam",
+          "label": "usb-webcam links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
+        },
+        {
+          "id": "mod-build/request-wait",
+          "label": "request-wait links",
+          "stage": "mod-build",
+          "result": "not-run",
+          "passed": 0,
+          "total": 1,
+          "milestone": true
         }
       ]
     },
@@ -2055,17 +2089,17 @@
         {
           "id": "boot-rom-loads-sd-card-on-camera",
           "title": "Boot ROM: loads an SD card on a camera",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "sd-boot-v1-stock-boots-on-camera",
           "title": "SD boot v1: stock firmware boots from an SD card on a camera",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "sd-boot-v1-fujimod-boots-on-camera",
           "title": "SD boot v1: FujiMod boots from an SD card on a camera",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "sd-boot-v2-fujimod-boots-on-camera",
@@ -2108,26 +2142,26 @@
           "id": "boot-rom-loads-sd-card-on-camera",
           "label": "Boot ROM: loads an SD card on a camera",
           "stage": "boot-rom-loads-sd-card-on-camera",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
           "id": "sd-boot-v1-stock-boots-on-camera",
           "label": "SD boot v1: stock firmware boots from an SD card on a camera",
           "stage": "sd-boot-v1-stock-boots-on-camera",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "sd-boot-v1-fujimod-boots-on-camera",
           "label": "SD boot v1: FujiMod boots from an SD card on a camera",
           "stage": "sd-boot-v1-fujimod-boots-on-camera",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
@@ -2190,7 +2224,7 @@
     "aspect-ratio": "not-run",
     "raw-teleconverter": "not-run",
     "raw-crop-file": "not-run",
-    "surround-view": "not-run",
+    "surround-view": "inapplicable",
     "desqueeze": "not-run",
     "desqueeze-jpeg": "not-run",
     "jpeg-max": "not-run",
@@ -2206,6 +2240,7 @@
     "color-space": "not-run",
     "halation": "not-run",
     "light-leaks": "not-run",
+    "tone-effects": "not-run",
     "film-borders": "not-run",
     "clarity": "not-run",
     "smooth-skin": "not-run",
@@ -2223,16 +2258,19 @@
     "focalized-ui": "not-run",
     "matte": "not-run",
     "recipes": "not-run",
-    "sd-boot-v2-runtime": "not-run",
+    "sd-boot-v2-runtime": "inapplicable",
     "recipe-qr-export": "not-run",
     "recipe-qr-import": "not-run",
+    "rec-delivery": "not-run",
     "snap-focus": "not-run",
+    "lens-compatibility": "not-run",
     "recipe-exif": "not-run",
     "hide-films": "not-run",
     "disposable": "not-run",
     "date-stamp": "not-run",
     "zone-focus": "not-run",
     "digital-focal-length": "not-run",
+    "digital-crop": "not-run",
     "hud-layout": "not-run",
     "menu-order": "not-run",
     "pixel-map": "not-run",
@@ -2247,11 +2285,11 @@
     "multiple-exposure-control": "not-run",
     "interval-timer": "not-run",
     "focus-bkt": "not-run",
-    "sd-boot-v2-stage1-internal-flash-install": "not-run",
+    "sd-boot-v2-stage1-internal-flash-install": "inapplicable",
     "ota-update": "not-run",
     "internal-data-backup": "not-run",
     "hardware-divide": "not-run",
-    "hardware-divide-history": "not-run",
+    "hardware-divide-history": "inapplicable",
     "live-view-speedups": "not-run",
     "eye-sensor-delay": "not-run",
     "video-bitrate": "not-run",
@@ -2260,6 +2298,8 @@
     "boot-setup": "not-run",
     "sd-autostart": "not-run",
     "focus-stacking": "not-run",
-    "restart-keeps-settings": "not-run"
+    "restart-keeps-settings": "not-run",
+    "usb-webcam": "not-run",
+    "request-wait": "not-run"
   }
 }
