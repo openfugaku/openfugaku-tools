@@ -39,9 +39,9 @@ pub(crate) const SLOT_2: u64 = 0xff9b_4000;
 /// rows, INTID first) holds 262, 267, 269 and 274 for them. 262 is the slot-1 line already in
 /// use, so the same table gives slot 2 its line.
 pub(crate) const SLOT_2_IRQ: i64 = 269;
-/// The sparse write bound of an in-memory card holding only caller files: 1 GiB, the model's
-/// limit, so the camera can save pictures on it.
-const FILE_CARD_DIRTY_SECTORS: usize = 1 << 21;
+/// The sparse write bound of an in-memory card made from files, a startup card included: 1 GiB,
+/// the model's limit, so the camera can save pictures and backups on it.
+pub(crate) const FILE_CARD_DIRTY_SECTORS: usize = 1 << 21;
 
 pub(crate) struct LoaderCard {
     /// The slot's UHS-I host base: `SLOT` or `SLOT_2`.
