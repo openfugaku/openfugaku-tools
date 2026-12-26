@@ -2651,10 +2651,11 @@ mod tests {
             .unwrap();
         let located = super::locate(&selection).unwrap();
         let control = |id: &str| located.controls.iter().find(|row| row.id == id).unwrap();
-        // The main-command dial's rotation is not located; its press still is.
+        // Both command dials' rotations are wired; the main dial's press
+        // still resolves through the SD chord contacts.
         let dial = control("main_command_dial");
         assert_eq!(dial.unavailable, None);
-        assert_eq!(dial.keys, ["CMD_PUSH"]);
+        assert_eq!(dial.keys, ["CMD_LEFT", "CMD_RIGHT", "CMD_PUSH"]);
         for (id, key, pins) in [
             ("main_command_dial", "CMD_PUSH", vec![(3, 10), (0, 10)]),
             ("fn_button", "FUNCTION", vec![(4, 4), (0, 11)]),
