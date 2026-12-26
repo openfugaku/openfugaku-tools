@@ -3397,6 +3397,34 @@
       },
       "type": "object"
     },
+    "PictureCalibration": {
+      "additionalProperties": false,
+      "description": "Measured calibration of the emulator's picture pipeline for one firmware.\n\nThe model's stages (the gain row, the group 13 wrapper, the luma filter, the extra-colour\nand selective-colour blocks, the radial lens-shading table and the first-set 3D table) are\nread from the registers the firmware programs, so the same model runs on every body. This\nrecord holds only what a body's registers cannot tell: the level the camera applies to a\nRAW the still channel did not record, and the lens-shading field to use when the registers\ncarry no radial table.",
+      "properties": {
+        "card_raw_level_gain": {
+          "description": "Level gain E of a card RAW (a RAW the still channel did not record): the 14-bit\nlinear level of a sample before the programmed pipeline is `clip(round(lin_raw * E),\n0, 16383)`.",
+          "format": "double",
+          "type": "number"
+        },
+        "card_raw_shading": {
+          "description": "Coefficients `(c1, c2, c3, c4, c5)` of the quadratic lens-shading field\n`exp(c1 u + c2 v + c3 u^2 + c4 v^2 + c5 u v)` on the sensor frame (`u`, `v` running\n-1..1), applied only when the firmware's register words carry no radial shading table.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 5,
+          "minItems": 5,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "card_raw_level_gain"
+      ],
+      "type": "object"
+    },
     "PixelFormat": {
       "description": "Implemented scanout encodings.",
       "enum": [
@@ -3929,6 +3957,17 @@
         }
       ],
       "description": "Located boot, device and persistent-storage layout facts."
+    },
+    "picture_calibration": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PictureCalibration"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Measured calibration of the emulator's picture pipeline for this firmware, when one\nwas measured on the camera. An option: without it the emulator runs the generic\nmodel (no level gain, no fitted shading field). Which stages run is never selected\nhere; the registers the firmware programs decide that."
     },
     "reset_release": {
       "anyOf": [

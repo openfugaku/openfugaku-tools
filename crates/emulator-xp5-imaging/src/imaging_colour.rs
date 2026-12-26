@@ -1,424 +1,206 @@
-//! Colour path of the RIFP still develop (X-T5 4.31): the words the stock firmware programs
-//! into the RIFP sub-block pages, and what a develop run does with them.
+//! Colour path of the RIFP still develop: the words the stock firmware programs into the
+//! RIFP sub-block pages, and what a develop run does with them.
+//!
+//! One model serves every X-Processor 5 body: each stage below is selected by the registers
+//! the run programs (its enable bit or its words), never by the firmware's name. A body whose
+//! catalog record carries a `picture_calibration` option adds the two measured constants that
+//! its registers cannot tell ([`CardRawCalibration`]): the level gain of a card RAW and a
+//! quadratic lens-shading field to use when the run programs no radial table.
 //!
 //! # Where the words come from (static decode; `[S]` seen in the disassembly, `[G]` guess)
 //!
-//! A develop job builds a hardware parameter block (0xf70 bytes, 0x2e56fa4) from its function
-//! switches and from the camera parameter store (0x1494efc / 0x14951b0 read a byte / a 16-bit
-//! value by parameter id from the store at [0x2066d90]) `[S]`. 0x2c6dc74 packs each part of
-//! that block into a register image and 0x2c6de00 / 0x2c6df78 write the images through one
-//! table per block of `{address, image offset, count}` rows (0x18db1e8.., generic writer
-//! 0x1370e54; with a register queue the writes go through the RIFP I/O DMA) `[S]`:
+//! A develop job builds a hardware parameter block (0xf70 bytes) from its function switches and
+//! from the camera parameter store (a byte / a 16-bit value read by parameter id). One routine
+//! packs each part of that block into a register image and the images are written through one
+//! table per block of `{address, image offset, count}` rows (with a register queue the writes go
+//! through the RIFP I/O DMA) `[S]`:
 //!
-//! | Image | Pack | Write | Registers |
-//! |---|---|---|---|
-//! | +0x000 | 0x1378a48 | 0x1378a68 | 0xffd04000..0xffd040e8 |
-//! | +0x0ec | 0x1371bcc | 0x1371bec | 0xffd06000..0xffd060a8 (clip words 0xffd06088..) |
-//! | +0x198 | 0x13777c8 | 0x13777e8 | 0xffd06100..0xffd06174, 0xffd06200..0xffd06330, 0xffd06400 |
-//! | +0x348 | 0x1370b10 | 0x1370c54 | 0xffd07000.. and 0xffd0b800 |
-//! | +0x3c8 | 0x1372f48 | 0x1372f5c | 0xffd07100, 0xffd07200..0xffd07274, 0xffd07300..0xffd0736c |
-//! | +0x4b4, +0x4f4 | 0x13768dc, 0x1376c04 | 0x13768fc, 0x1376c24 | 0xffd08000.., 0xffd08100.. |
-//! | +0x59c | 0x1377e04 | 0x1377e24 | 0xffd0a010..0xffd0a098 |
-//! | +0x5f8..+0x8f8 | 0x13716d4.. | 0x137172c.. | 0xffd0b000..0xffd0b724 |
+//! | Image | Registers |
+//! |---|---|
+//! | +0x000 | 0xffd04000..0xffd040e8 |
+//! | +0x0ec | 0xffd06000..0xffd060a8 (clip words 0xffd06088..) |
+//! | +0x198 | 0xffd06100..0xffd06174, 0xffd06200..0xffd06330, 0xffd06400 |
+//! | +0x348 | 0xffd07000.. and 0xffd0b800 |
+//! | +0x3c8 | 0xffd07100, 0xffd07200..0xffd07274, 0xffd07300..0xffd0736c |
+//! | +0x4b4, +0x4f4 | 0xffd08000.., 0xffd08100.. |
+//! | +0x59c | 0xffd0a010..0xffd0a098 |
+//! | +0x5f8..+0x8f8 | 0xffd0b000..0xffd0b724 |
 //!
-//! # Modelled words
+//! Offsets below are from 0xffd02000 (the RIFP window, which holds these pages). `[S]` marks a
+//! role read from the disassembly, `[G]` a guess.
 //!
-//! Offsets below are from 0xffd02000 (the RIFP window, which holds these pages).
+//! # The stages the RIFP words select
 //!
-//! * Colour gains, 0xffd06168 bits 9..0 and 25..16 and 0xffd0616c bits 9..0 (pack 0x1376e34:
-//!   three 10-bit fields) `[S]`; unity 0x100 (the firmware programs 0x100 three times when it
-//!   has no white balance result) `[S]`; the order red, green, blue is `[G]`.
-//! * Stage switches, 0xffd06200: bit 8 from the job's matrix switch, bit 16 from its tone
-//!   curve switch (pack 0x1377240; the parameter builder calls the matrix builder 0x2e668c0
-//!   and the curve builder 0x2e676c8 when those switches are 1) `[S]`.
+//! * Colour gains, 0xffd06168 bits 9..0 and 25..16 and 0xffd0616c bits 9..0: three 10-bit
+//!   fields; unity 0x100 (what the firmware programs when it has no white balance result); the
+//!   order red, green, blue is `[G]`.
+//! * Stage switches, 0xffd06200: bit 8 from the job's matrix switch, bit 16 from its tone curve
+//!   switch (the parameter builder calls the matrix builder and the curve builder when those
+//!   switches are 1) `[S]`.
 //! * Colour matrix, 0xffd06204..0xffd06218: nine 13-bit signed coefficients, two a word (bits
-//!   12..0 and 28..16), the third of each row alone in the next word (pack 0x13772d4) `[S]`;
-//!   unity 0x400 is `[G]` (the scale of the YCbCr matrix below).
+//!   12..0 and 28..16), the third of each row alone in the next word `[S]`; unity 0x400 `[G]`
+//!   (the scale of the YCbCr matrix below).
 //! * Tone curves, three tables of 31 points of 14 bits, two a word: 0xffd06224..0xffd06260,
-//!   0xffd06264..0xffd062a0 and 0xffd062a4..0xffd062e0 (pack 0x1377414, built by 0x2e676c8)
-//!   `[S]`; the builder copies one table to all three (0x2e65d60), red, green, blue in that
-//!   order is `[G]`. The tables come from the firmware's list of 34 curves (0x1bc8ce8, 0x4c
-//!   bytes each: id, ten step bytes, 31 points; lookup 0x1372f9c) `[S]`. Ten 4-bit step
-//!   fields, 0xffd0621c / 0xffd06220: each field is the binary logarithm of the input width
-//!   of three consecutive segments, in units of the input range over the sum of the widths.
-//!   Every curve of the list sums to 1536 units, and the list's straight line (id 16) has
-//!   points that rise by 16383 / 1536 a unit `[S]`. That the 1536 units span the whole 14-bit
-//!   input (not three quarters of it) is `[G]`.
-//! * YCbCr block switches, 0xffd07100 (pack 0x1371c20): bit 4 <- the chroma matrix switch
-//!   `[S]`.
-//! * YCbCr matrix, 0xffd07200..0xffd07210: nine 13-bit signed coefficients, two a word, in
-//!   the order Y(R, G, B), Cb(R, G, B), Cr(R, G, B) `[S]`; unity 0x400: the firmware programs
+//!   0xffd06264..0xffd062a0 and 0xffd062a4..0xffd062e0 (the builder copies one table to all
+//!   three; red, green, blue in that order is `[G]`) `[S]`. The tables come from the firmware's
+//!   list of 34 curves (0x4c bytes each: id, ten step bytes, 31 points) `[S]`. Ten 4-bit step
+//!   fields, 0xffd0621c / 0xffd06220: each field is the binary logarithm of the input width of
+//!   three consecutive segments, in units of the input range over the sum of the widths. Every
+//!   curve of the list sums to 1536 units, and the list's straight line (id 16) has points that
+//!   rise by 16383 / 1536 a unit `[S]`. That the 1536 units span the whole 14-bit input (not
+//!   three quarters of it) is `[G]`.
+//! * YCbCr block switches, 0xffd07100: bit 4 is the chroma matrix switch, bit 8 the 9 x 9 luma
+//!   low-pass ([`LumaFilter`]), bit 14 the extra-colour bank ([`ExtraColour`]) `[S]`.
+//! * YCbCr matrix, 0xffd07200..0xffd07210: nine 13-bit signed coefficients, two a word, in the
+//!   order Y(R, G, B), Cb(R, G, B), Cr(R, G, B) `[S]`; unity 0x400: the firmware programs
 //!   306, 601, 117 / -173, -339, 512 / 512, -429, -83, BT.601 full range `[S]`.
 //! * Chroma matrix, 0xffd07234 (m00 bits 12..0, m01 bits 28..16) and 0xffd07238 (m11 bits
-//!   12..0, m10 bits 28..16), 13-bit signed, unity 0x400: the builder 0x2e5f7dc writes the
-//!   identity 0x400, 0, 0, 0x400 when the stage is off, else a table entry of the job's film
-//!   simulation (0x2e5f4a8) scaled by the three saturation bytes; the monochrome film
-//!   simulations get a zero matrix `[S]`. Row 0 is Cb, row 1 is Cr `[G]`. The firmware keeps
-//!   the RGB matrix mild and sets the saturation here (gains of 1.3 to 2.5) `[S]` (the
-//!   parameter step 0x2d2f608 run on the host for each film simulation index).
+//!   12..0, m10 bits 28..16), 13-bit signed, unity 0x400: the builder writes the identity
+//!   0x400, 0, 0, 0x400 when the stage is off, else a table entry of the job's film simulation
+//!   scaled by the three saturation bytes; the monochrome film simulations get a zero matrix
+//!   `[S]`. Row 0 is Cb, row 1 is Cr `[G]`. The firmware keeps the RGB matrix mild and sets the
+//!   saturation here `[S]`.
 //! * Luma bands, 0xffd07258: four luma bounds (one byte each) and five `(shift, gain)` pairs.
 //!   Word i at 0xffd0725c + 4 i holds the shift in its low half (11-bit signed) and the gain in
 //!   its high half (10-bit unsigned), both Q8: the band of the output luma Y (the first band
 //!   whose bound is above Y, bounds are upper edges) scales the chroma differences by
 //!   `f(Y) = gain[band] + ((shift[band] * Y) >> 8)` (`Cb = (Cb * f + 128) >> 8`, same for Cr,
-//!   luma unchanged) — the XP4 luma-band law; the builder 0x2e5fb2c selects a per-film record
-//!   from the camera store `[S]`, neutral is no bounds and `gain 0x100, shift 0`. Session 42
-//!   static decode (X-T5 4.31) and RIFP words: PROVIA bounds 64,128,192,230 shifts
-//!   128,64,0,-64,-256 gains 208,224,256,304,476; NOSTALGIC Neg bounds 50,150,200,250 shifts
-//!   0,-150,-150,-150,-150 gains 256,285,285,285,285; ETERNA BLEACH BYPASS bounds
-//!   45,105,150,212 shifts 0,-150,0,150,0 gains 256,282,220,132,256; monochrome neutral.
-//!
-//! # What a run does with them ([`ColourPath::ycbcr`])
-//!
-//! Input: linear 14-bit red, green and blue after the sensor response is inverted (the front
-//! end, black level, white balance and demosaic are not decoded; see
-//! [`fujimod_emulator_imaging::xtrans`]). Then, in this order `[G]`: colour gains; the matrix
-//! when its switch is set; the tone curves when their switch is set, else the declared sRGB
-//! encoding; 14 to 8 bits; the YCbCr matrix when it is programmed, else BT.601 full range;
-//! the chroma matrix when its switch is set; the luma bands when they are programmed; the
-//! film 3D LUT. A path with no gain other than unity, no matrix,
-//! no curve and no chroma matrix is the declared law ([`ColourPath::is_declared`]): the
-//! caller keeps the declared development, bit for bit. The 11-bit and 10-bit fields of the
-//! YCbCr block, noise reduction, sharpening, the film grain and the later blocks are not
-//! modelled, nor is the rounding of each stage.
-//!
-//! # Session 41 calibration against the physical camera (X-T50 1.32)
-//!
-//! A strict-emulator run of the stock RAW CONVERSION on a card RAF (`DSCF0801.RAF`) programs
-//! every stage above and the words are read exactly (Session 41 register trace
-//! `XT5_RIFP_TRACE`: `0xffd06200` = `0x01010100`, unity gains, the film matrix, the ten step
-//! fields and 31 points, `0xffd07100` = `0x30111415`, BT.601 and the film chroma matrix; the
-//! `0xff960000` 3D LUT is written once at boot and is the same table for every film). Against
-//! the camera's picture the modelled develop was 2-3x too dark in the mid tones for every film
-//! (PROVIA Y mean 20.7 vs 31.5, ACROS 18.6 vs 35.5; Y mean abs 12-20 levels). The develop of
-//! a RAW the still channel did not record now uses [`CARD_RAW_EXPOSURE`] instead of the
-//! still channel's reference exposure 1.0: the 14-bit linear level before the programmed tone
-//! curve is 2.2x larger, which is the camera's own level gain. Measured on the five film
-//! planes (PROVIA, CLASSIC CHROME, NOSTALGIC Neg, ETERNA BLEACH BYPASS, ACROS), Y mean abs
-//! 11.9 -> 5.1, 12.5 -> 3.9, 20.1 -> 6.9, 17.2 -> 3.7, 16.9 -> 3.7 and Y correlation 0.966 ->
-//! 0.991 (see `research/xt50-132/film-simulations.md`).
-//!
-//! What remains: the camera's tone response is still not this curve exactly (the residual is
-//! +-4 levels of a per-level shape error and the camera's high-frequency detail is ~1.4x the
-//! model's: noise reduction, sharpening, the demosaic and the stage rounding are not
-//! modelled), the chroma amplitude overshoots on three of the five films once the level is
-//! right (Cb std PROVIA 6.3 vs 6.5, CLASSIC CHROME 6.4 vs 5.2, NOSTALGIC Neg 8.6 vs 6.1), and
-//! the tone-curve records are ten cubic pieces in the firmware's own tables (the X-T5 decode,
-//! 31 = 3*10+1 control points) while this model interpolates the 31 points linearly; the
-//! cubic reading is not closer against the camera (Y mean abs 4.8 but correlation 0.955 for
-//! PROVIA against 5.1 / 0.990 for the linear one), so the interpolation was left as it was.
-//!
-//! # X-T50 1.32 calibrated card-RAW profile (Session 44, opt-in)
-//!
-//! A `card_raw_gain_row` profile flag (true only for firmware `xt50-132`) activates the
-//! Session 43-calibrated law on the card-RAW RAW-input branch only (`raw.is_none()` in the
-//! RIFP run). The default profile keeps the Session 41 exposure (`CARD_RAW_LEVEL_GAIN = 2.2`)
-//! and the static `0xff960000` table bit for bit; the gated profile uses:
-//!
-//! * **New E.** The 14-bit linear level is `clip(round(lin_raw * E), 0, 16383)` with
-//!   `lin_raw = (raw - 1024) * 16383 / (XT5_GAIN[c] * 7679.5)` and `E = 0.59`
-//!   ([`XT50_CARD_RAW_LEVEL_GAIN`]; 0.58 before the Session 46c selective-colour stage).
-//!   The existing [`linear_levels`] computes exactly this when
-//!   the response exposure is `1 / E` ([`XT50_CARD_RAW_EXPOSURE`]):
-//!   `linear(c, sample) = (sample - 1024) / (XT5_GAIN[c] * exposure * 7679.5) = lin_raw * E / 16383`,
-//!   and its `.clamp(0, 1) * FULL` clips at `FULL` **after** the E gain (raw above ~14040 for
-//!   green clips at E = 0.59, not at the X-T5 white raw 8704). On the five camera planes one global
-//!   `E = 0.62` gave mean Y error 3.70 vs 4.65 at 2.2 (the Session 43 per-film best was
-//!   0.557-0.646). **Session 45d refit:** with the group 13 wrapper in the law, the emulator
-//!   mean Y error of the five planes is 2.566 / 2.528 / 2.562 / 2.596 at `E` = 0.62 / 0.63 /
-//!   0.64 / 0.65 (per-film best 0.62 / 0.63 / 0.65 / 0.63 / 0.63). The wrapper removed the
-//!   film-1/4 exposure offset the row-only fit carried. **Session 45l/45m refit:** with the
-//!   lens-shading field ([`Shading`]) in the law E falls back to **0.58**, the v2-gray fit's own
-//!   exposure: the 0.63 was inflated to absorb the missing field (its mean is 1.108). A free
-//!   6-parameter fit on the five planes returns a = 0.5808, and the offline plane model's mean
-//!   Y error is 1.944 at E 0.58 against 2.472 without the field (0.57 / 0.575 / 0.585 / 0.59 /
-//!   0.60: 1.990 / 1.957 / 1.953 / 1.981 / 2.085); 0.60 overshoots the camY 128-160 bin
-//!   (+0.6..+3.3 against -1.2 at 0.58).
-//! * **Gain row `0xffd06004..0xffd06054`** (40 u16 points, weights word `0x000c0e06` = 6, 14,
-//!   12). Thirteen cubic Bezier segments with widths
+//!   luma unchanged); the builder selects a per-film record from the camera store `[S]`,
+//!   neutral is no bounds and `gain 0x100, shift 0`. The firmware's own words for the films
+//!   (PROVIA bounds 64,128,192,230 shifts 128,64,0,-64,-256 gains 208,224,256,304,476;
+//!   NOSTALGIC Neg 50,150,200,250 / 0,-150,-150,-150,-150 / 256,285,285,285,285; ETERNA BLEACH
+//!   BYPASS 45,105,150,212 / 0,-150,0,150,0 / 256,282,220,132,256; monochrome neutral) are the
+//!   law the model applies.
+//! * Gain row, 0xffd06004..0xffd06054: 40 u16 points and the weights word
+//!   0xffd06004 (6, 14, 12). Thirteen cubic Bezier segments with widths
 //!   `[4,4,8,16,32,64,128,256,512,512,512,1024,1024]` (sum 4096, `T_BITS = 9`, 512 = x1) give
 //!   `g(b)` from a 12-bit weighted luma `b`:
-//!   `b = clamp(((wR >> 2) * 6 + (wG >> 2) * 14 + (wB >> 2) * 12) >> 5, 0, 4095)`. The offline
-//!   replica used `round((6R + 14G + 12B) / 128)`; the integer form above is the X100VI-exact
-//!   form and was validated to the same level. Applied after colour gains and before the
-//!   film matrix/curves: `x12 = min((w * g) >> 11, 4095)`, `x14 = x12 << 2`. The row is absent
-//!   when all 40 u16 are 0 or all `0x0200` (the unity record) and is opt-in
-//!   ([`ColourPath::with_gain_row`]).
-//! * **First-set 3D table `0xffd08000..0xffd0803c`.** On the gated card-RAW branch the static
-//!   boot table (`0xff960000`, REALA ACE table 3 for every film) is replaced by the first-set
-//!   selector: `0xffd08000` bit 0 enable, `0xffd08004..0xffd08018` nine signed 13-bit Q10
-//!   YCbCr->RGB fields, `0xffd0801c..0xffd08030` nine RGB->YCbCr fields,
-//!   `0xffd08034`/`0xffd08038` low/high pointer, and `0xffd0803c` bit 0 second enable (which
-//!   trails the same enable in every recorded film; the selection follows bit 0 of
-//!   `0xffd08000` and the pointer). Disabled or pointer 0 means **no** 3D table (never the
-//!   static `0xff960000` one). Enabled reads `0xb640` bytes at the pointer (`0x1_f7f00000 +
-//!   type * 0xb640`, the 8-bank 17^3 12-bit node layout of [`FilmLut::from_words`]) from guest
-//!   RAM and decodes it with the two Q10 matrices; a failed or all-zero read falls back to the
-//!   firmware-stored table at `0x1d1dd88 + type * 0xb640`. Trace: film-9 -> table 2, film-11 ->
-//!   table 1, REALA ACE -> table 3, film-1/4/12 -> no table (film-12 writes the matrices but
-//!   enable/pointer 0). The shadow map, extra-colour block and detail/NR remain unmodelled.
-//! * **Bilinear demosaic (Session 45b).** The gated profile also develops with an opt-in
-//!   radius-2 distance-weighted same-colour average ([`xtrans::Raw::sites_bilinear`],
-//!   [`ColourPath::with_bilinear`]) instead of the shared nearest-site law: each colour is the
-//!   weighted average of the linearised levels of its same-colour sites within two sites,
-//!   weighted by inverse squared distance and normalised to sum one. Opt-in, so every other
-//!   profile and the declared law keep nearest.
-//! * **9 x 9 luma low-pass (`0xffd07100` bit 8, `0xffd07214..0xffd07232`; Session 45j).** The
-//!   group-4 header bit 8 enables the 15-tap octant-symmetric Q10 luma kernel, stored as two
-//!   signed 11-bit taps a word (low half first) for the offsets `(i, j)` with `i <= j` in the
-//!   order `(0,0) (0,1) (1,1) (0,2) (1,2) (2,2) .. (4,4)` and applied to the developed 8-bit
-//!   luma after the colour path: `Y' = (sum k * Y + 420) >> 10` (the X70 law's offset,
-//!   `emulator/film_demosaic.py::luma_filter`); the plane edges replicate. The film-12 (ACROS)
-//!   develop pass is the only one that enables it (`0xffd07100` = 0x30115115, kernel
-//!   664,148,33,-103,-23,16,55,12,-9,5,-19,-4,3,-2,1, sum 1024 = the X100VI profile 5); the
-//!   colour films' header (0x30111415, film-9/11 0x30115415) has bit 8 clear and the kernel
-//!   word holds the identity `0x3ff`. Opt-in ([`ColourPath::with_luma_filter`]); the stage is
-//!   inert when bit 8 is clear or the kernel is the identity (or all zero).
-//! * **Colour-ratio chroma refinement (Session 45j/45k).** The X70-law demosaic's colour part
-//!   (`emulator/film_demosaic.py::demosaic_clean`, `chroma = Y * Cbar / Ybar`) on the bilinear
-//!   channels: `Cbar` is the uniform same-colour average of the radius-4 (9 x 9) window
-//!   ([`xtrans::Raw::sites_window`]), `Ybar` its luma `(Cbar_r + 2 Cbar_g + Cbar_b) / 4`, and
-//!   `Y` the pixel's own bilinear luma, so the colour ratio is smoothed while the luminance
-//!   stays the bilinear one. The law clips only below at 0 (never above at `FULL`): the
-//!   shading/exposure gain scales the level before the gain row and the post-gain clip, so a
-//!   pre-gain `FULL` clamp capped highlights below the top curve (Session 47a fix).
-//!   Opt-in on the bilinear path ([`ColourPath::with_chroma_ratio`]).
-//!   Offline (Session 45j/45k) it lowers Cr mean abs error on every colour film (film-1
-//!   3.32 -> 2.41, film-4 1.48 -> 1.07, film-9 3.46 -> 2.55, film-11 1.27 -> 0.99) without the
-//!   X70 luminance filter's Y loss. **Emulator (Session 45k, the five planes on top of the
-//!   9 x 9 luma filter, Y / Cb / Cr mean abs and ident %)**: film-1 2.26 / 2.26 / 2.63 / 20.52
-//!   -> 2.26 / 2.22 / 2.28 / 21.42, film-4 2.09 / 2.49 / 1.09 / 34.38 -> 2.09 / 2.49 / 0.91 /
-//!   35.23, film-9 3.15 / 3.87 / 3.06 / 11.04 -> 3.17 / 3.89 / 2.57 / 11.39, film-11
-//!   2.68 / 1.39 / 0.97 / 26.12 -> 2.68 / 1.34 / 0.88 / 27.57, film-12 2.43 / 0 / 0 / 58.39 ->
-//!   2.42 / 0 / 0 / 58.60. Film-9's Cb mean abs rises by 0.02 (its chroma error is the
-//!   unmodelled extra-colour stage's bias: the model's Cb std 7.61 -> 7.43 against the
-//!   camera's 6.12, so the refinement moves the right way) and its Y by 0.02; a YCbCr hybrid
-//!   (bilinear Y byte, refined chroma) keeps film-9's Y but still has film-9 Cb 3.89 and
-//!   film-4 Y 2.10. **The stage is implemented and tested but NOT wired into the gated
-//!   profile**: add `.with_chroma_ratio()` in `imaging_still.rs` to enable it.
-//! * **Processing group 13 wrapper `0xffd0b500..0xffd0b5f4` (Session 45c/45d).** The 62-word
-//!   "processing group 13" register block is built by the X-T50 packer `0x1462fa0`
-//!   (`processing_parameters_build` `0x31dd2e4`) and is enabled in the **film-1/4 develop
-//!   pass only**: its 62 words are zero in the film-9/11/12 develop passes, and the vector the
-//!   film-9/11/12 PostYC pass and the film-12 ACROS variant carry is not the camera's
-//!   `0xbb200000` reference plane (so it is never applied). Opt-in
-//!   ([`ColourPath::with_group13`]); the stage is inert when enable A (`0xffd0b500` bit 0) is
-//!   clear. Layout (offsets from `0xffd0b500`; the words are read through the same `word`
-//!   closure as the gain row, i.e. offsets from `0xffd02000`): `0x00` bit 0 enable A;
-//!   `0x04..0x30` two Q10 matrices in the [`matrix`] `packed=false` layout (two 13-bit signed
-//!   halves a word, the third of each row alone): M1 YCbCr->RGB
-//!   `[1024,0,1436, 1024,-352,-731, 1024,1815,0]` and M2 RGB->YCbCr
-//!   `[306,601,117, -173,-339,512, 512,-429,-83]` (BT.601); `0x34..0x38` ten step nibbles and
-//!   `0x3c..0x78` 31 points of curve A (firmware tone-curve list id 12, ~gamma 2.2);
-//!   `0x7c..0x86` five config halfwords (inert); `0x88..0x9c` M3 in the same Q10 layout
-//!   `[1432,-408,0, 0,1024,0, 0,-44,1068]`; `0xa0..0xa4` step nibbles and `0xa8..0xe4` points of
-//!   curve B (id 13, the PROVIA widths); `0xe8..0xf2` config; `0xf4` bit 0 enable B. The law,
-//!   applied to the pass's final (pre-clamp) 8-bit YCbCr of each pixel: YCbCr -> RGB (M1 Q10,
-//!   chroma centred) -> clamp 0..255 -> `<< 6` -> curve A -> M3 (Q10, clamp 0..0x3fff) ->
-//!   curve B (skipped when enable B is clear) -> `(+32) >> 6` -> RGB -> YCbCr (M2 Q10). Both
-//!   curves are the X100VI color-space block 34 stored curves 12/13: 31 control points in
-//!   ten cubic Bezier pieces (ten step fields, three control points a piece plus the shared
-//!   start; [`inputs`] / [`expand_bezier`]), and fall back to the identity when all 31
-//!   points are zero. Session 49: the X-T50 words match the X100VI/E5 block 34 curves word
-//!   for word and the X100VI-law cubic interpolation lowers film-1/4 and film-3 planes
-//!   (linear `expand` was the Session 45c approximation). 4:2:2 pairs ([`PairLaw`]): the
-//!   RIFP output is a
-//!   packed stream whose pair shares one Cb/Cr, so the pair's averaged chroma is the law's
-//!   input for both pixels and the packed chroma is the average of the two outputs
-//!   ([`PairLaw::SharedAverage`], measured best on the emulator planes at E = 0.63: film-1
-//!   Y / Cb / Cr 2.26 / 2.26 / 2.63 against 2.29 / 2.24 / 2.64 for the per-pixel chroma of
-//!   [`PairLaw::Own`] and 2.26 / 2.30 / 2.66 for the first pixel's output of
-//!   [`PairLaw::SharedFirst`]; film-4 2.09 / 2.49 / 1.09 against 2.10 / 2.51 / 1.11).
-//! * **Lens shading (peripheral illumination; Session 45l/45m).** The X-T50 develop has a
-//!   smooth multiplicative field on the RAW-derived linear level that neither the offline
-//!   plane model nor the emulator modelled; it is the shared camY 128-160 mid-tone residual
-//!   (worker L: the residual's spatial shape is the Session 43 / worker H v2-gray field, and no
-//!   low-pass, bilateral or coring operator moves the bin). The gated profile applies the field
-//!   of [`XT50_CARD_RAW_SHADING`] ([`Shading`])
-//!   `shade(x, y) = exp(c1 u + c2 v + c3 u^2 + c4 v^2 + c5 u v)` with
-//!   `u = (x - W/2)/(W/2)`, `v = (y - H/2)/(H/2)` on the **sensor frame** (`x` the sample
-//!   column, `y` the line of the RAW input, `W` x `H` its size: 7752 x 5184 for the reference
-//!   RAF, where u = (x - 3876)/3876 and v = (y - 2592)/2592): 1.000 at the centre, 1.331 /
-//!   1.360 / 1.354 / 1.336 at the corners (0, 0), (W-1, 0), (0, H-1), (W-1, H-1), mean 1.108.
-//!   It scales the **unclamped** linear level ([`linear_levels_unclipped`] at exposure 1.0)
-//!   together with the exposure, **before** the clip and the gain row:
-//!   `level = clip(round(lin_raw * shade(x, y) * E), 0, FULL)` ([`develop_422_line_unclipped`]) —
-//!   a gain commutes with E, not with the gain row or the curves, so the field precedes the row,
-//!   and clipping after both keeps a corner highlight at its shaded, exposed level (a green
-//!   sample of raw 13214, `lin_raw` 26005, develops 15083 at the centre and clips at 16383 at
-//!   the frame corner: 26005 * 1.3311 * 0.58 = 20077). f64 `exp` per sample pixel, one multiply
-//!   per channel, no table. Opt-in ([`ColourPath::with_shading`]); the default profile and every
-//!   other firmware keep no shading stage and bit-identical lines. **Emulator (Session 45m, the five
-//!   planes at E = 0.58, Y / Cb / Cr mean abs and ident %, before -> after)**: film-1
-//!   2.26 / 2.22 / 2.28 / 21.42 -> **2.03** / 2.31 / 2.29 / 20.59, film-4 2.09 / 2.49 / 0.91 /
-//!   35.23 -> **1.57** / 2.53 / 0.87 / 36.43, film-9 3.17 / 3.89 / 2.57 / 11.39 -> **2.64** /
-//!   4.03 / 2.77 / 10.79, film-11 2.68 / 1.34 / 0.88 / 27.57 -> **2.09** / 1.47 / 0.95 / 25.98,
-//!   film-12 2.42 / 0 / 0 / 58.60 -> **1.84** / 0 / 0 / 58.59: mean Y mean abs 2.524 -> **2.034**
-//!   (the offline bilinear replica predicted 1.918); Y bias +0.52 / -0.00 / -1.83 / -0.78 /
-//!   -1.02 against the offline +0.62 / +0.03 / -1.88 / -0.93 / -1.07 (the shared camY 128-160
-//!   mid-tone residual is gone). **Session 48 (worker D trace, worker F implementation):** the
-//!   firmware programs a focal/lens-dependent radial table at `0xffd0509c..0xffd050d0` (13
-//!   nodes at isotropic `r^2 = k / 12` of two Q11 curves averaged, 14th word a duplicate
-//!   corner node); the gated profile reads it through [`xt50_shading_table`] and evaluates
-//!   [`Shading::at`] on the radial table, falling back to the quadratic field when the words
-//!   are zero. E = 0.585 on the emulator planes gives mean Y mean abs 2.046
-//!   (per film 2.07 / 1.60 / 2.61 / 2.11 / 1.84, bias mean -0.44 against -0.62), so 0.58 is the
-//!   emulator's optimum too. Caveat: the field is fitted on luma, and the emulator's chroma
-//!   error rises slightly on film-1 / film-9 / film-11 (mean Cb 1.99 -> 2.07, mean Cr 1.33 ->
-//!   1.38, ident -0.4): their colour residuals are the unmodelled extra-colour stage, and the
-//!   camera's shading sits before its colour matrix and chroma NR.
-//! * **Extra colour bank 0 (`0xffd07100` bit 14, `0xffd07300..0xffd07334`; Session 46a).** The
-//!   group-4 header bit 14 (`job[0x0f]`, `extended_color_parameters_build` 0x31e61dc) is set
-//!   exactly for the film-9/11/12 develop passes: film-1/4 `0x30111415` has it clear and carry
-//!   only the 128-identity matrix in bank 0, film-9 / film-12 are `0x30115415` / `0x30115115`,
-//!   film-11 is `0x32115415` (mode 2 in header bits 24-25). The traced bank-0 words decode byte
-//!   for byte to the X100VI factory presets (`research/xt50-132/film-simulations.md`, Session 45
-//!   worker E §2). 16-bit slots from `0xffd07300`: `0x00` / `0x04` the four signed 11-bit matrix
-//!   fields (`m00, m01` / `m10, m11`), `0x08` low half `v5` and high half `v4` (10-bit hue-window
-//!   half widths, 0.385 degrees a unit, `v5` below and `v4` above the axis), `0x0c` low half `v6`
-//!   (signed 9-bit amplitude), `0x10` / `0x14` four signed 12-bit group-A slopes, `0x18` /
-//!   `0x1c` four group-A gains, `0x20` the three group-A knot bytes (contiguous bytes 0..2 of
-//!   the word), `0x24` / `0x28` three group-B slopes, `0x2c` / `0x30` three group-B gains,
-//!   `0x34` the two group-B knot bytes (**the low byte of each 16-bit slot**, i.e. bytes 0 and
-//!   2 of the word). Bank 1 at `+0x38` holds only the 128-identity and is not read. The law
-//!   ([`ExtraColour`]), the measured X100VI bank-0 law, is applied per pixel to the 8-bit YCbCr
-//!   (after the film 3D LUT, the same place the group-13 wrapper sits): the hue axis is
-//!   `degrees(atan2(m00, -m10))` (502 / 101 -> 101.38 degrees for film-9, 387 / 336 -> 130.97
-//!   for film-11, 128 / 0 -> 90.00 for film-12), `d` the chroma hue `atan2(Cr, Cb)` relative to
-//!   it, `w = sin^2(pi/2 * clamp(1 - |d| / W, 0, 1))` with `W = 0.385 * v5` below and `0.385 *
-//!   v4` above the axis, `A` the group-A band on the output luma `Y` and `B` the group-B band
-//!   on the chroma magnitude `hypot(Cb, Cr)`, `band(k) = (gain_i + slope_i * k / 256) / 256`
-//!   for the band `i` = the number of knots `<= k`; the chroma gain
-//!   `g = 1 + v6 / 256 * w * A * B` scales Cb and Cr about neutral with the chroma direction
-//!   kept (`(c * g).round()`, half away from zero, clamped to -128..127; the offline replica
-//!   used numpy's half-to-even `round`) and **Y is unchanged (dY = 0 exactly: the law has no
-//!   luma term)**. Inert when bit 14 is clear, the amplitude `v6` is zero or the matrix is the
-//!   128-identity (or all zero) (film-12 ACROS carries the 128-identity with bit 14 set and its
-//!   chroma is zero everywhere, so the stage is off there too). Opt-in
-//!   ([`ColourPath::with_extra_colour`]), wired into the gated `xt50-132` card-RAW profile only;
-//!   every other firmware and the default profile keep no extra-colour stage. 4:2:2 pairs: the
-//!   RIFP output is a packed stream with one chroma a pair, so the law takes each pixel's own
-//!   luma with the **pair's shared chroma** and the packed chroma is the average of the two
-//!   outputs (the [`PairLaw::SharedAverage`] convention the wrapper uses); the wrapper and this
-//!   stage are enabled for disjoint films (1/4 vs 9/11/12), so the order between them never
-//!   arises. Placement: like the group-13 wrapper the law runs on the develop pass's **final**
-//!   8-bit YCbCr (after the film 3D LUT), not on the offline model's pre-LUT YCbCr: the
-//!   emulator's develop calls the LUT inside [`ColourPath::ycbcr`] and the wrapper after it, and
-//!   the pre-LUT run is this stage with the LUT turning part of the gain back. Offline (Session
-//!   45e, per-pixel chroma on the post-band YCbCr, before the LUT): film-9 plane Cb mean abs
-//!   3.98 -> 3.67, Cr 3.46 -> 2.85, Y unchanged; film-11 and film-12 neutral; the gray chart
-//!   unchanged (dY = 0 on all 332,055 plane samples). **Emulator (Session 46a, the five planes,
-//!   gated profile, Y / Cb / Cr mean abs, Y bias and ident % before -> after)**: film-9
-//!   2.64 / 4.03 / 2.77 / -1.83 / 10.79 -> **2.64 / 3.51 / 2.24 / -1.83 / 12.11** (Cb std
-//!   7.54 -> 7.09 and Cr std 7.95 -> 7.25 against the camera's 6.12 / 5.16), film-11
-//!   2.09 / 1.47 / 0.95 / -0.78 / 25.98 -> 2.09 / 1.48 / 0.94 / -0.78 / 25.98, film-12 unchanged
-//!   at 1.84 / 0 / 0 / -1.02 / 58.59; film-1 (2.03 / 2.31 / 2.29 / 20.59) and film-4
-//!   (1.57 / 2.53 / 0.87 / 36.43) are bit-identical (their header has bit 14 clear). The chroma
-//!   gain is larger than the offline prediction because the stage runs after the LUT, and the
-//!   luma is untouched to the byte on every film.
-//! * **Selective colour `0xffd08100..0xffd081a4` (Session 46c).** The 42-word block is the
-//!   X-T50's selective-colour register group and is enabled in the **film-1/4 develop pass
-//!   only** (the film-9/11/12 develop states are all zero; their `0x10002002` PostYC pass
-//!   carries the same vector, which is not the camera's `0xbb200000` reference plane and is
-//!   never applied). Its words decode byte for byte to the *X100VI ordinary combined profile
-//!   12* (Color Chrome weak + FX Blue strong, X100VI working codes): header
-//!   `-367,-176,0,-233,600,-600,0,0,0,720,-528,0`; rows 0/3/4/5 codes `17,160,250` primary
-//!   `0,-229,0,0` secondary `128,143,0,0`; rows 1/2 codes `160,224,250` primary `0,-1024,0,0`
-//!   secondary `256,896,0,0`; boundaries `47,83,156,194,347,286`; tint `512,512`; enable 1,
-//!   mode 1. Layout (offsets from `0xffd02000`): `0x6100` bit 0 enable; `0x6104` mode (1: the
-//!   node law); `0x6108..0x611c` twelve signed 13-bit header values (the six `(a, b)` chroma
-//!   planes, two a word); `0x6120..0x6134` six node rows' three code bytes each (the fourth
-//!   byte is zero); `0x6138..0x6164` the six rows' four signed 11-bit `primary` fields, two a
-//!   word; `0x6168..0x6194` the four 12-bit `secondary` fields; `0x6198..0x61a0` the six
-//!   boundaries in degrees, two a word; `0x61a4` the two tint halfwords. Reinterpretations:
-//!   the boundary words are in **degrees** (the law's hue unit is 1/64 degree), and the traced
-//!   list ends `347, 286`, the last two swapped against the X100VI DAT's ascending `286, 347`
-//!   — the six boundaries are sorted with each node's own row so that the block is a valid
-//!   node law (`color_chrome.c` `valid`); for profile 12 the two rows involved (4 and 5) are
-//!   the same Color Chrome row, so the result is the X100VI decode exactly. The law
-//!   ([`SelectiveColour`]) is the library's integer node law ported from `lib/color-chrome`
-//!   (`law.py` `node_planes` / `node_tables` / `apply`, `color_chrome.c` `node_entry` / `drop`
-//!   / `halves`): per 2 x 2 chroma bin at its centre (`u = 2 (Cb + 0.5 - 128)`), `A` =
-//!   `max(0, -((a, b) . (v, u)))` over the header's six planes in 1/1024 levels (the gray bin
-//!   `(128, 128)` is 0, not its bin centre), the hue `atan2(u, v)` from +Cr towards +Cb
-//!   through a 65-entry `atan(i / 64)` table picks the node pair and their rows mix linearly,
-//!   each node row gives its family (Color Chrome or FX Blue Weak shape) and Q8 scale
-//!   (`derive`: profile 12 is `[0, 1, 1, 0, 0, 0]` / `[256, 512, 512, 256, 256, 256]`), the
-//!   drop is `D = ((A2 * scale + round) >> (31 + even)) << even` (even for FX Blue),
-//!   `x = max(0, Y - A)`, `Y' = max(0, Y - ((Dc Gc(x) + Db Gb(x) + 128) >> 8))`; chroma is
-//!   never changed. Inert when the enable is clear, the mode is not 1, a node row is not a
-//!   scaled copy of the two X100VI Weak shapes, or the block is not a valid node-law
-//!   configuration. Opt-in ([`ColourPath::with_selective_colour`]) and wired into the gated
-//!   `xt50-132` card-RAW profile only; every other firmware and the default profile keep no
-//!   selective-colour stage. 4:2:2 pairs: the law takes the pair's shared chroma for both
-//!   pixels (the [`PairLaw::SharedAverage`] convention; it changes no chroma, so the packed
-//!   pair's chroma stays the average of the two inputs). Placement and order: on the develop
-//!   pass's **final** 8-bit YCbCr (after the film 3D LUT, where the group-13 wrapper sits) and
-//!   **before** the wrapper; the two are enabled for the same films (1/4), and on the five
-//!   planes at E 0.59 the selective-first order gives film-1 / film-4 Y mean abs 1.70 / 1.58
-//!   against 1.88 / 1.60 for wrapper-first (worker A's offline order 2.83 / 2.62 against 3.05
-//!   / 2.67 agrees). **E refit (Session 46c):** the stage darkens film-1/4, so
-//!   [`XT50_CARD_RAW_LEVEL_GAIN`] moves 0.58 -> **0.59**; emulator mean Y mean abs of the five
-//!   planes 2.010 / 1.984 / **1.974** / 1.986 / 2.012 / 2.114 / 2.266 at E 0.58 / 0.585 / 0.59
-//!   / 0.595 / 0.60 / 0.61 / 0.62 (film-1 1.79 / 1.74 / 1.70; film-4 1.69 / 1.62 / 1.58;
-//!   film-9 2.64 / 2.61 / 2.59; film-11 2.09 / 2.11 / 2.15; film-12 1.84 / 1.84 / 1.85), the
-//!   pre-stage optimum being 0.58 at 2.034. **Emulator (Session 46c, the five planes, Y / Cb /
-//!   Cr mean abs, Y bias, ident %, before -> after: the gated profile with the extra-colour
-//!   stage at E 0.58 -> with this stage at E 0.59)**: film-1 2.03 / 2.31 / 2.29 / +0.52 /
-//!   20.59 -> **1.70 / 2.18 / 2.21 / -0.59 / 24.27**; film-4 1.57 / 2.53 / 0.87 / -0.00 /
-//!   36.43 -> **1.58 / 2.55 / 0.86 / -0.75 / 34.74**; film-9 2.64 / 3.51 / 2.24 / -1.83 /
-//!   12.11 -> 2.59 / 3.57 / 2.29 / -1.45 / 11.93; film-11 2.09 / 1.48 / 0.94 / -0.78 / 25.98 ->
-//!   2.15 / 1.50 / 0.95 / -0.39 / 26.23; film-12 1.84 / 0 / 0 / -1.02 / 58.59 -> 1.85 / 0 / 0 /
-//!   -0.66 / 59.13. Mean Y mean abs 2.034 -> **1.974** (film-1 -0.33, film-4 flat; film-9/11/12
-//!   move only with the new E). The law moves the luma only, so it reduces the luma plane
-//!   error and leaves the chroma where it was; film-1's Cb / Cr fall 2.31 / 2.29 -> 2.18 /
-//!   2.21 through the new E.
+//!   `b = clamp(((wR >> 2) * 6 + (wG >> 2) * 14 + (wB >> 2) * 12) >> 5, 0, 4095)`. Applied
+//!   after colour gains and before the film matrix and curves: `x12 = min((w * g) >> 11, 4095)`,
+//!   `x14 = x12 << 2`. Inert when all 40 u16 are 0 or all `0x0200` (the unity record).
+//! * Processing group 13 wrapper, 0xffd0b500..0xffd0b5f4 ([`Group13`]): 62 words, two Q10
+//!   matrices, two tone curves (31 points in ten cubic Bezier pieces: ten step fields, three
+//!   control points a piece plus the shared start) and two
+//!   enable bits. Inert when enable A (`0xffd0b500` bit 0) is clear.
+//! * Extra-colour bank 0, 0xffd07300..0xffd07334 ([`ExtraColour`]): 16-bit slots holding a
+//!   2 x 2 matrix, the hue-window half widths and the two band tables. Inert when header bit
+//!   14 is clear, the amplitude is zero or the matrix is the 128-identity.
+//! * Selective colour, 0xffd08100..0xffd081a4 ([`SelectiveColour`]): the node law of the
+//!   color-chrome library, header planes, six node rows, boundaries in degrees and a tint. Inert
+//!   when the enable is clear, the mode is not 1, or the rows are not scaled copies of the two
+//!   weak shapes.
+//! * Luma low-pass, 0xffd07100 bit 8 and 0xffd07214..0xffd07232 ([`LumaFilter`]): a 15-tap
+//!   octant-symmetric Q10 kernel for the developed 8-bit luma, `Y' = (sum k * Y + 420) >> 10`
+//!   (`(i, j)` with `i <= j` in the order `(0,0) (0,1) (1,1) (0,2) .. (4,4)`); inert when bit 8
+//!   is clear or the kernel is the identity.
+//! * First-set 3D table, 0xffd08000..0xffd0803c ([`first_set_lut`]): enable bit 0, nine signed
+//!   13-bit Q10 matrices each way, and the table pointer. The card-RAW develop takes the
+//!   selector's answer: the `17^3` 12-bit node table at the pointer (or the firmware stored
+//!   copy), or no table when the enable is clear or the pointer is 0. The still-channel
+//!   develop keeps the static `0xff960000` table ([`FilmLut`]) the boot code leaves there.
+//! * Radial lens-shading table, 0xffd0509c..0xffd050d0 ([`radial_shading_table`]): 13 nodes of
+//!   two interleaved Q11 curves at `r^2 = k / 12` on the sensor frame, the two halves averaged
+//!   into one field. The firmware programs a different table per focal length. Inert when the
+//!   words are zero.
+//!
+//! # What a run does
+//!
+//! Input: the RAW samples of the frame. With the bilinear demosaic ([`ColourPath::bilinear`])
+//! each colour is the inverse-distance-weighted average of its same-colour sites within two
+//! sites (`xtrans::Raw::sites_bilinear`); with the colour-ratio refinement
+//! ([`ColourPath::chroma_ratio`]) the pixel keeps that luma and takes the ratio of the radius-4
+//! (9 x 9) same-colour average; otherwise the shared nearest-site law develops it. The lens
+//! shading field and the level gain, when present, scale the linear level and the clip comes
+//! after both. Then, in this order `[G]`: colour gains; the gain row; the colour matrix when
+//! its switch is set; the tone curves when their switch is set, else the declared sRGB
+//! encoding; 14 to 8 bits; the YCbCr matrix when programmed, else BT.601 full range; the chroma
+//! matrix when its switch is set; the luma bands when programmed; the 3D table (first-set
+//! selector or the static `0xff960000` one). On the packed 4:2:2 output the selective-colour
+//! node law runs on the pair's shared chroma, then the group 13 wrapper (or the extra-colour
+//! law) on the pixel YCbCr; the packed chroma is the average of the two outputs
+//! ([`PairLaw::SharedAverage`]; the selective-colour and extra-colour laws change no chroma
+//! order). The luma low-pass, when enabled, filters the developed 8-bit luma plane in the
+//! caller ([`LumaFilter::plane`]).
+//!
+//! A path no stage changes is the declared law ([`ColourPath::is_declared`]): the caller keeps
+//! the declared development, bit for bit ([`ColourPath::ycbcr`]).
+//!
+//! # Evidence and limits
+//!
+//! Against the physical X-T50 1.32 (in-camera RAW conversion of a card RAF, strict emulator,
+//! every stage's words read from the registers the run programs):
+//!
+//! * The calibrated develop agrees with the camera's five film planes (PROVIA, CLASSIC CHROME,
+//!   NOSTALGIC Neg, ETERNA BLEACH BYPASS, ACROS) to a mean absolute Y error of 1.6 to 2.6
+//!   levels of 255, with Cb and Cr mean absolute errors of at most 3.6 levels.
+//! * What the model does not have: noise reduction, sharpening, film grain, the 4:2:2
+//!   rounding of each stage, and the sensor's own high-frequency detail (about 1.4x the model's
+//!   on the reference scene). The colour residual on film 9 is the extra-colour stage's bias:
+//!   the model's chroma spread is wider than the camera's.
+//! * The main tone curves are the firmware's 31 points interpolated linearly between points
+//!   (interpolating them as the cubic pieces their table describes was not closer against the
+//!   camera); the group 13 wrapper's two curves are the ten cubic Bezier pieces their step
+//!   fields and points describe.
+//! * The lens-shading field is fitted on luma: the camera's shading sits before its colour
+//!   matrix and chroma noise reduction, so the model's chroma error rises slightly on the
+//!   films whose colour residual is the extra-colour stage.
+//! * Nothing here was confirmed against another body's camera planes; on another body the same
+//!   model reads that body's own register words and its catalog calibration, if any. A body
+//!   whose card-RAW develop programs no first-set selector words selects no 3D table there:
+//!   the static `0xff960000` table stays the still-channel develop's.
 use fujimod_emulator_imaging::xtrans;
 use std::sync::{Arc, Mutex};
 
-/// Exposure of a RAW the still channel did not record — the in-camera RAW conversion of a
-/// card RAF — relative to the still channel's reference exposure (see the module notes): the
-/// camera's own level gain before its tone curve, measured against the physical X-T50's film
-/// planes (Session 41). A develop at the reference exposure 1.0 comes out 2.2x too dark.
-pub const CARD_RAW_EXPOSURE: f64 = 1.0 / CARD_RAW_LEVEL_GAIN;
-/// The camera's level gain of a card RAW before the programmed tone curve (`1/CARD_RAW_EXPOSURE`).
-pub const CARD_RAW_LEVEL_GAIN: f64 = 2.2;
-/// Calibrated X-T50 1.32 card-RAW level gain E with the 40-u16 gain row, the group 13 wrapper,
-/// the lens-shading field and the selective-colour stage (Session 43 row fit; refitted in
-/// Session 45d with the wrapper, and in Session 45l/45m to 0.58 with the field, whose mean is
-/// 1.108 — the v2-gray fit's own exposure, and the free 6-parameter plane fit's a = 0.5808 —
-/// and in Session 46c to **0.59** with the selective-colour stage, which darkens film-1 and
-/// film-4: emulator mean Y mean abs 2.010 / 1.984 / 1.974 / 1.986 / 2.012 / 2.114 / 2.266 at
-/// E 0.58 / 0.585 / 0.59 / 0.595 / 0.60 / 0.61 / 0.62).
-pub const XT50_CARD_RAW_LEVEL_GAIN: f64 = 0.59;
-/// Exposure (`1 / E`) that makes [`linear_levels`] produce `clip(round(lin_raw * E), 0, FULL)`.
-pub const XT50_CARD_RAW_EXPOSURE: f64 = 1.0 / XT50_CARD_RAW_LEVEL_GAIN;
+/// Measured calibration of a body's card-RAW develop: the level gain the camera applies to a
+/// RAW the still channel did not record, and the quadratic lens-shading field to use when the
+/// firmware's register words carry no radial table. The model itself is the same for every
+/// body (its stages are read from the registers the firmware programs); this is the per-body
+/// option a firmware catalog record declares as `picture_calibration`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CardRawCalibration {
+    /// Level gain E: the 14-bit linear level of a sample before the programmed pipeline is
+    /// `clip(round(lin_raw * E), 0, 16383)`.
+    pub level_gain: f64,
+    /// Fitted quadratic shading field `(c1, c2, c3, c4, c5)`; `None` for no field.
+    pub shading: Option<[f64; 5]>,
+}
 
-/// Coefficients `(c1, c2, c3, c4, c5)` of the X-T50 lens-shading (peripheral-illumination) field
-/// of the gated card-RAW profile: the v2-gray fit's shared field (Session 43 addendum 3, worker
-/// H), which the Session 45l free 6-parameter fit on the five camera planes confirmed
-/// (`(0.0024, -0.0002, 0.2339, 0.0196, -0.0088)`, these within 0.85-1.15x).
-pub const XT50_CARD_RAW_SHADING: [f64; 5] = [0.0021, -0.0002, 0.2760, 0.0205, -0.0086];
+impl Default for CardRawCalibration {
+    /// The neutral calibration: level gain 1 and no fitted shading field.
+    fn default() -> Self {
+        Self {
+            level_gain: 1.0,
+            shading: None,
+        }
+    }
+}
+
+impl CardRawCalibration {
+    /// Exposure `1 / E` that makes [`linear_levels`] produce `clip(round(lin_raw * E), 0, FULL)`.
+    pub fn exposure(&self) -> f64 {
+        1.0 / self.level_gain
+    }
+}
 
 /// RIFP word offset (from `0xffd02000`) of the firmware's focal/lens-dependent radial
 /// lens-shading table (`0xffd0509c`): 13 nodes of two interleaved Q11 curves, low half and
 /// high half of each 32-bit word, at isotropic `r^2 = k / 12` (k = 0..12) on the sensor
-/// frame; the 14th word at `+0x34` repeats the corner node (Session 48 worker D/F trace:
-/// 17.0, 25.1, 27.4, 44.0, 53.2 and 70.0 mm frames each program a distinct table, equal
-/// focal lengths byte-identical).
-pub const XT50_SHADING_TABLE: u64 = 0x309c;
-/// Number of radial nodes of [`XT50_SHADING_TABLE`] (`k = 0..12` at `r^2 = k / 12`).
-pub const XT50_SHADING_NODES: usize = 13;
+/// frame; the 14th word at `+0x34` repeats the corner node. Frames at 17.0, 25.1, 27.4,
+/// 44.0, 53.2 and 70.0 mm each program a distinct table; equal focal lengths are
+/// byte-identical.
+pub const RADIAL_SHADING_TABLE: u64 = 0x309c;
+/// Number of radial nodes of [`RADIAL_SHADING_TABLE`] (`k = 0..12` at `r^2 = k / 12`).
+pub const RADIAL_SHADING_NODES: usize = 13;
 
-/// Parse the traced X-T50 radial lens-shading table ([`XT50_SHADING_TABLE`]) from the RIFP
-/// words `word` (offsets from `0xffd02000`): 13 words, low and high 16-bit halves the two
-/// Q11 curves, reduced to their scalar average `0.5 * (low + high) / 2048` per node (1.0 =
-/// 2048). `None` when every word is zero (a path/firmware that does not program the table).
-/// The two curves differ by ~5-20 % at the edge; no colour-channel, axis or spatial split
-/// matched the camera planes (Session 48 worker F), so their average is the field.
-pub fn xt50_shading_table(word: impl Fn(u64) -> u32) -> Option<[f64; XT50_SHADING_NODES]> {
-    let words: [u32; XT50_SHADING_NODES] =
-        std::array::from_fn(|k| word(XT50_SHADING_TABLE + 4 * k as u64));
+/// Parse the radial lens-shading table ([`RADIAL_SHADING_TABLE`]) from the RIFP words `word`
+/// (offsets from `0xffd02000`): 13 words, low and high 16-bit halves the two Q11 curves,
+/// reduced to their scalar average `0.5 * (low + high) / 2048` per node (1.0 = 2048). `None`
+/// when every word is zero (a develop that programs no table). The two curves differ by
+/// ~5-20 % at the edge; the average is the field, since no colour-channel, axis or spatial
+/// split matched the camera planes better.
+pub fn radial_shading_table(word: impl Fn(u64) -> u32) -> Option<[f64; RADIAL_SHADING_NODES]> {
+    let words: [u32; RADIAL_SHADING_NODES] =
+        std::array::from_fn(|k| word(RADIAL_SHADING_TABLE + 4 * k as u64));
     if words.iter().all(|word| *word == 0) {
         return None;
     }
@@ -428,55 +210,59 @@ pub fn xt50_shading_table(word: impl Fn(u64) -> u32) -> Option<[f64; XT50_SHADIN
     }))
 }
 
-/// The lens-shading (peripheral-illumination) field of the gated X-T50 card-RAW profile: a
-/// smooth multiplicative gain on the linear level of every RAW sample. With no table
-/// ([`Shading::xt50`], the fallback for a path whose words do not carry
-/// [`XT50_SHADING_TABLE`]) it is the fitted quadratic field
-/// `shade(x, y) = exp(c1 u + c2 v + c3 u^2 + c4 v^2 + c5 u v)` with `u = (x - W/2) / (W/2)`,
-/// `v = (y - H/2) / (H/2)` on the sensor frame: 1.000 at the centre, 1.331 / 1.360 / 1.354 /
-/// 1.336 at the corners, mean 1.108. With the traced table ([`Shading::xt50_table`]) it is
-/// the piecewise-linear radial curve over isotropic
-/// `r^2 = ((x - W/2)^2 + (y - H/2)^2) / ((W/2)^2 + (H/2)^2)` (1 at the frame corners),
-/// nodes `k / 12` (`k = 0..12`). The camera applies it to the RAW-derived linear before its
-/// tone curve; with the stage on, the developed 14-bit level of a sample is
+/// The lens-shading (peripheral-illumination) field of a develop: a smooth multiplicative
+/// gain on the linear level of every RAW sample. With the radial table the firmware programs
+/// ([`Shading::radial`]) it is the piecewise-linear curve over isotropic
+/// `r^2 = ((x - W/2)^2 + (y - H/2)^2) / ((W/2)^2 + (H/2)^2)` (1 at the frame corners), nodes
+/// `k / 12` (`k = 0..12`). Without one, a body's catalog calibration may supply the fitted
+/// quadratic field ([`Shading::quadratic`]) `exp(c1 u + c2 v + c3 u^2 + c4 v^2 + c5 u v)` with
+/// `u = (x - W/2) / (W/2)` and `v = (y - H/2) / (H/2)` on the sensor frame.
+///
+/// The field is applied to the RAW-derived linear level before the programmed tone curve,
+/// with the exposure: the developed 14-bit level of a sample is
 /// `clip(round(lin_raw * at(x, y) * E), 0, FULL)` = `clip(round(lin_raw * gain(x, y)), 0, FULL)`
 /// with `lin_raw` the unclamped linear level ([`linear_levels_unclipped`]) and `E = 1 /
 /// exposure` ([`develop_422_line_unclipped`]). f64 field per sample pixel, one multiply per
-/// channel. Opt-in ([`ColourPath::with_shading`]); the default profile keeps no shading
-/// stage ([`Shading`] is `None`).
+/// channel. Opt-in ([`ColourPath::with_shading`]); without the stage [`ColourPath::shading`]
+/// is `None`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shading {
-    /// Coefficients `(c1, c2, c3, c4, c5)` of the quadratic form ([`XT50_CARD_RAW_SHADING`]).
+    /// Coefficients `(c1, c2, c3, c4, c5)` of the quadratic form; all zero when [`Shading::table`]
+    /// is set.
     pub c: [f64; 5],
     /// Half the sensor frame the field is defined on (pixels, lines): `u` and `v` run -1..1.
     pub half: [f64; 2],
     /// Exposure (`1 / E`) applied after the field and before the clip.
     pub exposure: f64,
-    /// Traced radial table ([`xt50_shading_table`]): 13 nodes at `r^2 = k / 12`; `None`
-    /// evaluates the quadratic form `c` instead.
-    pub table: Option<[f64; XT50_SHADING_NODES]>,
+    /// Radial table ([`radial_shading_table`]): 13 nodes at `r^2 = k / 12`; `None` evaluates
+    /// the quadratic form `c` instead.
+    pub table: Option<[f64; RADIAL_SHADING_NODES]>,
 }
 
 impl Shading {
-    /// The X-T50 card-RAW fallback field (`XT50_CARD_RAW_SHADING`) on a `width` x `lines`
-    /// sensor frame at the profile's exposure ([`XT50_CARD_RAW_EXPOSURE`]).
-    pub fn xt50(width: usize, lines: usize) -> Self {
-        Self {
-            c: XT50_CARD_RAW_SHADING,
+    /// The radial field of the RIFP shading table words (`word` offsets from `0xffd02000`) on
+    /// a `width` x `lines` sensor frame at `exposure`; `None` when the 13 words are zero.
+    pub fn radial(
+        width: usize,
+        lines: usize,
+        word: impl Fn(u64) -> u32,
+        exposure: f64,
+    ) -> Option<Self> {
+        radial_shading_table(word).map(|table| Self {
+            c: [0.0; 5],
             half: [width as f64 / 2.0, lines as f64 / 2.0],
-            exposure: XT50_CARD_RAW_EXPOSURE,
-            table: None,
-        }
-    }
-    /// The X-T50 card-RAW field from the RIFP shading table words ([`xt50_shading_table`]);
-    /// `None` when the 13 words are zero (the caller keeps [`Shading::xt50`]).
-    pub fn xt50_table(width: usize, lines: usize, word: impl Fn(u64) -> u32) -> Option<Self> {
-        xt50_shading_table(word).map(|table| Self {
-            c: XT50_CARD_RAW_SHADING,
-            half: [width as f64 / 2.0, lines as f64 / 2.0],
-            exposure: XT50_CARD_RAW_EXPOSURE,
+            exposure,
             table: Some(table),
         })
+    }
+    /// A fitted quadratic field `c` on a `width` x `lines` sensor frame at `exposure`.
+    pub fn quadratic(c: [f64; 5], width: usize, lines: usize, exposure: f64) -> Self {
+        Self {
+            c,
+            half: [width as f64 / 2.0, lines as f64 / 2.0],
+            exposure,
+            table: None,
+        }
     }
     /// The field alone at sample `x` of line `y` of the frame: the radial table interpolated
     /// linearly on `r^2` when `table` is set, otherwise the quadratic `exp` form (1.000 at
@@ -487,9 +273,9 @@ impl Shading {
             let dy = y as f64 - self.half[1];
             let r2 =
                 (dx * dx + dy * dy) / (self.half[0] * self.half[0] + self.half[1] * self.half[1]);
-            let last = (XT50_SHADING_NODES - 1) as f64;
+            let last = (RADIAL_SHADING_NODES - 1) as f64;
             let position = (r2 * last).clamp(0.0, last);
-            let index = (position.floor() as usize).min(XT50_SHADING_NODES - 2);
+            let index = (position.floor() as usize).min(RADIAL_SHADING_NODES - 2);
             let f = position - index as f64;
             table[index] + f * (table[index + 1] - table[index])
         } else {
@@ -1666,8 +1452,8 @@ const CHROMA_RATIO_RADIUS: i64 = 4;
 /// `Y = (Rbar + 2 Gbar + Bbar) / 4` while its colour ratio is the smoothed one. Clamped below
 /// at 0 only: the upper [`FULL`] clip is the caller's **post-gain** clip ([`develop_line`]),
 /// since the shading field and the exposure scale this level before the gain row; a pre-gain
-/// `FULL` clamp capped the highlights below the top curve (Session 47a). A black window
-/// (`Ybar` 0) keeps the bilinear channels.
+/// `FULL` clamp would cap the highlights below the top curve. A black window (`Ybar` 0) keeps
+/// the bilinear channels.
 fn chroma_ratio(bilinear: [f64; 3], window: [f64; 3]) -> [f64; 3] {
     let luma = |rgb: [f64; 3]| (rgb[0] + 2.0 * rgb[1] + rgb[2]) / 4.0;
     let (y, ybar) = (luma(bilinear), luma(window));
@@ -1718,8 +1504,8 @@ pub struct ColourPath {
     /// Opt-in colour-ratio chroma refinement of the bilinear channels ([`chroma_ratio`]); only
     /// meaningful with [`ColourPath::bilinear`].
     pub chroma_ratio: bool,
-    /// Opt-in lens-shading (peripheral-illumination) field of the gated X-T50 card-RAW profile
-    /// ([`Shading`]); `None` keeps the plain path.
+    /// Opt-in lens-shading (peripheral-illumination) field ([`Shading`]): the radial table the
+    /// run programs, or a catalog calibration's quadratic field; `None` keeps the plain path.
     pub shading: Option<Shading>,
 }
 
@@ -2056,7 +1842,7 @@ impl ColourPath {
             let law = if shading.table.is_some() {
                 ", 13-node radial table"
             } else {
-                ""
+                ", quadratic field"
             };
             parts.push(format!(
                 "lens shading field (E {:.2}, centre {:.3}, corner {:.3}{law})",
@@ -2206,11 +1992,10 @@ fn develop_line(
         // of the two outputs (the [`PairLaw::SharedAverage`] convention); the two stages are
         // enabled for disjoint films, so their order never arises.
         let shared = [(a[1] + b[1] + 1) >> 1, (a[2] + b[2] + 1) >> 1];
-        // The selective-colour node law (film-1/4) runs **before** the group 13 wrapper on the
-        // pair's shared chroma: worker A's offline order that measured best on the planes
-        // (film-1 2.83 / film-4 2.62 with selective colour first against 3.05 / 2.67 the other
-        // way round). The law changes no chroma, so the pair's average is the same before and
-        // after it.
+        // The selective-colour node law runs **before** the group 13 wrapper on the pair's
+        // shared chroma: it was the closer order against the camera planes (film-1 2.83 and
+        // film-4 2.62 mean absolute Y against 3.05 / 2.67 the other way round). The law changes
+        // no chroma, so the pair's average is the same before and after it.
         let (a, b) = match selective {
             Some(law) => {
                 let (y0, y1) = law.pair(a[0], b[0], shared[0], shared[1]);
@@ -2251,6 +2036,13 @@ fn develop_line(
 
 #[cfg(test)]
 mod tests {
+    /// The X-T50 1.32 catalog record's `picture_calibration` option, as test data: level gain
+    /// 0.59 and the fitted quadratic shading field.
+    const TEST_CALIBRATION: CardRawCalibration = CardRawCalibration {
+        level_gain: 0.59,
+        shading: Some([0.0021, -0.0002, 0.2760, 0.0205, -0.0086]),
+    };
+
     use super::*;
     use std::collections::BTreeMap;
 
@@ -2420,7 +2212,7 @@ mod tests {
 
     #[test]
     fn the_luma_bands_scale_chroma_by_the_output_luma() {
-        // PROVIA's luma bands as the emulator programs them (Session 42 RIFP W list).
+        // PROVIA's luma bands as the firmware programs them.
         let mut words = stock();
         words.insert(0x5258, 0xe6c0_8040);
         words.insert(0x525c, 0x00d0_0080);
@@ -2752,23 +2544,25 @@ mod tests {
     }
 
     #[test]
-    fn xt50_e_matches_the_calibrated_linear_and_clips_after_e() {
-        // Session 45l/45m: with the lens-shading field in the law E is 0.58, the v2-gray fit's
-        // own exposure (the field's mean is 1.108; 0.63 absorbed it). Session 46c: with the
-        // selective-colour stage in the film-1/4 develop pass E is 0.59 (the best mean Y mean
-        // abs of the five planes).
-        assert_eq!(XT50_CARD_RAW_LEVEL_GAIN, 0.59);
-        let levels = linear_levels(&xtrans::Response::xt5(XT50_CARD_RAW_EXPOSURE));
+    fn card_raw_calibration_exposure_matches_the_linear_and_clips_after_e() {
+        // The catalog calibration's level gain E is applied through an exposure of 1 / E:
+        // the table clips after the gain (raw above ~14040 for green clips at E 0.59).
+        let calibration = TEST_CALIBRATION;
+        assert_eq!(calibration.level_gain, 0.59);
+        let levels = linear_levels(&xtrans::Response::xt5(calibration.exposure()));
         assert_eq!(levels[1][12000], 13815);
         assert_eq!(levels[1][8192], 9022);
         assert_eq!(levels[1][14039], 16382);
         assert_eq!(levels[1][14040], 16383);
         assert_eq!(levels[1][16383], 16383);
-        // The default profile keeps the Session 41 2.2 gain.
-        let default = linear_levels(&xtrans::Response::xt5(CARD_RAW_EXPOSURE));
-        assert_eq!(default[1][4096], 14418);
-        assert_eq!(default[1][8192], 16383);
-        assert_ne!(default[1][12000], levels[1][12000]);
+        // A body without a calibration runs the neutral one: exposure 1.0 and no field, so the
+        // level is the RAW's own linear level.
+        let neutral = CardRawCalibration::default();
+        assert_eq!(neutral.exposure(), 1.0);
+        assert_eq!(neutral.shading, None);
+        let raw = linear_levels(&xtrans::Response::xt5(neutral.exposure()));
+        assert_ne!(raw[1][12000], levels[1][12000]);
+        assert!(raw[1][12000] > levels[1][12000]);
         // The unclamped table of the shading stage (exposure 1.0): `lin_raw`, no clip and no
         // rounding: the green sample at 12000 is 10976 * 16383 / 7679.5 = 23415.56, above FULL,
         // and raw 16383 reaches 32766.
@@ -2782,17 +2576,20 @@ mod tests {
         assert!(unclipped[2][12000] > unclipped[1][12000]);
     }
 
-    /// The lens-shading field of the gated profile: `exp(c1 u + c2 v + c3 u^2 + c4 v^2 + c5 uv)`
-    /// on the sensor frame, 1.000 at the centre and ~1.33-1.36 at the corners (worker L's
-    /// Session 45l fit: mean 1.108, corners ~1.36), monotone outwards, and the stage's gain is
-    /// the field over the exposure (`E` at the centre).
+    /// A fitted quadratic shading field (`CardRawCalibration::shading`):
+    /// `exp(c1 u + c2 v + c3 u^2 + c4 v^2 + c5 uv)` on the sensor frame, 1.000 at the centre and
+    /// ~1.33-1.36 at the corners (mean 1.108), monotone outwards, and the stage's gain is the
+    /// field over the exposure (`E` at the centre).
     #[test]
-    fn xt50_shading_field_is_the_fitted_peripheral_illumination() {
-        let field = Shading::xt50(7752, 5184);
+    fn quadratic_shading_field_is_a_smooth_peripheral_illumination() {
+        let c = TEST_CALIBRATION.shading.unwrap();
+        let exposure = TEST_CALIBRATION.exposure();
+        let field = Shading::quadratic(c, 7752, 5184, exposure);
         assert_eq!(field.c, [0.0021, -0.0002, 0.2760, 0.0205, -0.0086]);
-        assert_eq!(field.c, XT50_CARD_RAW_SHADING);
+        assert_eq!(field.c, c);
         assert_eq!(field.half, [3876.0, 2592.0]);
-        assert_eq!(field.exposure, XT50_CARD_RAW_EXPOSURE);
+        assert_eq!(field.exposure, exposure);
+        assert_eq!(field.table, None);
         assert_eq!(field.at(3876, 2592), 1.0, "the centre is unity");
         // The four corners of the 7752 x 5184 sensor frame.
         for (x, y, expected) in [
@@ -2813,22 +2610,22 @@ mod tests {
             last = shade;
         }
         // The stage's gain carries the exposure: E at the centre, field * E at a corner.
-        assert!((field.gain(3876, 2592) - XT50_CARD_RAW_LEVEL_GAIN).abs() < 1e-12);
-        assert!((field.gain(0, 0) - 1.3311 * XT50_CARD_RAW_LEVEL_GAIN).abs() < 5e-4);
+        assert!((field.gain(3876, 2592) - TEST_CALIBRATION.level_gain).abs() < 1e-12);
+        assert!((field.gain(0, 0) - 1.3311 * TEST_CALIBRATION.level_gain).abs() < 5e-4);
         // The field depends only on the normalised position: a smaller frame has the same
         // centre and corner values (u = v = -1 at pixel (0, 0)).
-        let small = Shading::xt50(24, 12);
+        let small = Shading::quadratic(c, 24, 12, exposure);
         assert_eq!(small.at(0, 0), field.at(0, 0));
         assert_eq!(small.at(12, 6), 1.0);
     }
 
-    /// The traced X-T50 radial shading table (`0xffd0509c..0xffd050d0`, 13 words of two
-    /// interleaved Q11 curves at `r^2 = k / 12`, the 14th word repeating the corner node): the
-    /// parse averages the low/high halves, uses the reference 27.4 mm DSCF0801 table words,
-    /// and a zero/absent table is `None` (the caller keeps the quadratic fallback).
+    /// The radial shading table the firmware programs (`0xffd0509c..0xffd050d0`, 13 words of
+    /// two interleaved Q11 curves at `r^2 = k / 12`, the 14th word repeating the corner node):
+    /// the parse averages the low/high halves, uses the reference 27.4 mm table words, and a
+    /// zero/absent table is `None` (the caller keeps the calibrated quadratic field).
     #[test]
-    fn xt50_shading_table_parses_the_rifp_words() {
-        // The traced DSCF0801 (27.4 mm) words at 0xffd0509c..0xffd050d0 (Session 48 worker F).
+    fn radial_shading_table_parses_the_rifp_words() {
+        // The reference DSCF0801 (27.4 mm) words at 0xffd0509c..0xffd050d0.
         const TRACED: [u32; 14] = [
             0x0800_0816,
             0x082c_0842,
@@ -2846,14 +2643,17 @@ mod tests {
             0x0db0_0db0,
         ];
         let word = |o: u64| {
-            if (XT50_SHADING_TABLE..XT50_SHADING_TABLE + 4 * 14).contains(&o) && o.is_multiple_of(4)
+            if (RADIAL_SHADING_TABLE..RADIAL_SHADING_TABLE + 4 * 14).contains(&o)
+                && o.is_multiple_of(4)
             {
-                TRACED[((o - XT50_SHADING_TABLE) / 4) as usize]
+                TRACED[((o - RADIAL_SHADING_TABLE) / 4) as usize]
             } else {
                 0
             }
         };
-        let table = xt50_shading_table(word).expect("traced table");
+        let exposure = TEST_CALIBRATION.exposure();
+        let c = TEST_CALIBRATION.shading.unwrap();
+        let table = radial_shading_table(word).expect("traced table");
         let expected = [
             4118.0, 4206.0, 4299.0, 4393.0, 4457.0, 4598.0, 4812.0, 5047.0, 5290.0, 5626.0, 6042.0,
             6560.0, 7008.0,
@@ -2871,46 +2671,47 @@ mod tests {
         let mut other = TRACED;
         other[13] = 0x1000_1000;
         let word2 = |o: u64| {
-            if (XT50_SHADING_TABLE..XT50_SHADING_TABLE + 4 * 14).contains(&o) && o.is_multiple_of(4)
+            if (RADIAL_SHADING_TABLE..RADIAL_SHADING_TABLE + 4 * 14).contains(&o)
+                && o.is_multiple_of(4)
             {
-                other[((o - XT50_SHADING_TABLE) / 4) as usize]
+                other[((o - RADIAL_SHADING_TABLE) / 4) as usize]
             } else {
                 0
             }
         };
-        assert_eq!(xt50_shading_table(word2), Some(table));
+        assert_eq!(radial_shading_table(word2), Some(table));
         // A synthetic table pins the low/high averaging: low 2048+100k, high 2048+50k.
         let synthetic = |o: u64| {
-            let Some(offset) = o.checked_sub(XT50_SHADING_TABLE) else {
+            let Some(offset) = o.checked_sub(RADIAL_SHADING_TABLE) else {
                 return 0;
             };
             let k = (offset / 4) as usize;
-            if k < XT50_SHADING_NODES && offset % 4 == 0 {
+            if k < RADIAL_SHADING_NODES && offset % 4 == 0 {
                 ((2048 + 50 * k as u32) << 16) | (2048 + 100 * k as u32)
             } else {
                 0
             }
         };
-        let parsed = xt50_shading_table(synthetic).expect("synthetic table");
+        let parsed = radial_shading_table(synthetic).expect("synthetic table");
         for (k, value) in parsed.iter().enumerate() {
             let expected = (2048.0 + 75.0 * k as f64) / 2048.0;
             assert!((value - expected).abs() < 1e-12, "synthetic node {k}");
         }
-        // Absent table: all words zero -> None, and the fallback constructor keeps `None`.
+        // Absent table: all words zero -> None, and a quadratic field carries no table.
         let empty = |_: u64| 0u32;
-        assert!(xt50_shading_table(empty).is_none());
-        assert!(Shading::xt50_table(7752, 5184, empty).is_none());
-        assert!(Shading::xt50(7752, 5184).table.is_none());
-        // A programmed table fills the field nodes and keeps the exposure/coefficients.
-        let field = Shading::xt50_table(7752, 5184, word).expect("traced field");
+        assert!(radial_shading_table(empty).is_none());
+        assert!(Shading::radial(7752, 5184, empty, exposure).is_none());
+        assert!(Shading::quadratic(c, 7752, 5184, exposure).table.is_none());
+        // A programmed table fills the field nodes; the coefficients stay zero.
+        let field = Shading::radial(7752, 5184, word, exposure).expect("radial field");
         assert_eq!(field.table, Some(table));
-        assert_eq!(field.c, XT50_CARD_RAW_SHADING);
+        assert_eq!(field.c, [0.0; 5]);
         assert_eq!(field.half, [3876.0, 2592.0]);
-        assert_eq!(field.exposure, XT50_CARD_RAW_EXPOSURE);
+        assert_eq!(field.exposure, exposure);
         assert!((field.at(3876, 2592) - table[0]).abs() < 1e-12);
         assert!((field.at(0, 0) - table[12]).abs() < 1e-12);
         assert!(
-            (field.gain(0, 0) - table[12] / XT50_CARD_RAW_EXPOSURE).abs() < 1e-12,
+            (field.gain(0, 0) - table[12] / exposure).abs() < 1e-12,
             "gain is the field over the exposure"
         );
         let described = path(&stock()).with_shading(field).describe();
@@ -2926,13 +2727,13 @@ mod tests {
     /// (y - H/2)^2) / ((W/2)^2 + (H/2)^2)` (1 at the corners), piecewise-linear over the 13
     /// nodes at `k / 12` and clamped at the ends; the quadratic fallback is unchanged.
     #[test]
-    fn xt50_shading_table_interpolates_on_isotropic_r_squared() {
+    fn radial_shading_table_interpolates_on_isotropic_r_squared() {
         // A linear node ramp `table[k] = k` makes `at = 12 * r^2` exactly everywhere.
-        let linear: [f64; XT50_SHADING_NODES] = std::array::from_fn(|k| k as f64);
+        let linear: [f64; RADIAL_SHADING_NODES] = std::array::from_fn(|k| k as f64);
         let field = Shading {
-            c: XT50_CARD_RAW_SHADING,
+            c: TEST_CALIBRATION.shading.unwrap(),
             half: [12.0, 12.0],
-            exposure: XT50_CARD_RAW_EXPOSURE,
+            exposure: TEST_CALIBRATION.exposure(),
             table: Some(linear),
         };
         // 24 x 24 frame: u = (x - 12)/12, v = (y - 12)/12, r^2 = (u^2 + v^2)/2.
@@ -2941,7 +2742,7 @@ mod tests {
         assert_eq!(field.at(24, 12), 6.0); // r^2 = 0.5 -> node 6
         assert_eq!(field.at(0, 0), 12.0); // corner r^2 = 1 -> node 12
         assert_eq!(field.at(24, 24), 12.0); // clamped at the corner node
-        assert!((field.gain(18, 18) - 3.0 * XT50_CARD_RAW_LEVEL_GAIN).abs() < 1e-12);
+        assert!((field.gain(18, 18) - 3.0 * TEST_CALIBRATION.level_gain).abs() < 1e-12);
         // 3:2 frame (width 24, lines 8 -> half (12, 4), diagonal squared 160): the physical
         // radius, not the normalised (u^2 + v^2)/2: (20, 12) has dx = 8, dy = 8 -> r^2 = 128/160.
         let aniso = Shading {
@@ -2957,26 +2758,30 @@ mod tests {
         assert!((aniso.at(12, 0) - 12.0 * 16.0 / 160.0).abs() < 1e-12); // vertical edge
         // Piecewise-linear between nodes: half [12, 0] (1-D), table[0] = 1, table[1] = 4;
         // x = 10 -> dx = -2 -> r^2 = 4/144 = 1/36 -> position 1/3 between nodes 0 and 1.
-        let mut kinked = [1.0; XT50_SHADING_NODES];
+        let mut kinked = [1.0; RADIAL_SHADING_NODES];
         kinked[1] = 4.0;
         let one_d = Shading {
-            c: XT50_CARD_RAW_SHADING,
+            c: TEST_CALIBRATION.shading.unwrap(),
             half: [12.0, 0.0],
-            exposure: XT50_CARD_RAW_EXPOSURE,
+            exposure: TEST_CALIBRATION.exposure(),
             table: Some(kinked),
         };
         assert!((one_d.at(10, 0) - 2.0).abs() < 1e-12, "{}", one_d.at(10, 0));
-        // The quadratic fallback still evaluates its own field (centre 1.000, corner 1.331).
-        let fallback = Shading::xt50(7752, 5184);
+        // The quadratic field still evaluates its own form (centre 1.000, corner 1.331).
+        let fallback = Shading::quadratic(
+            TEST_CALIBRATION.shading.unwrap(),
+            7752,
+            5184,
+            TEST_CALIBRATION.exposure(),
+        );
         assert_eq!(fallback.at(3876, 2592), 1.0);
         assert!((fallback.at(0, 0) - 1.3311).abs() < 5e-4);
     }
 
-    /// The shading stage is opt-in: the default profile, the declared law and a path built from
-    /// the gated profile's own words without `with_shading` keep `shading: None` and the
-    /// described path names the field when it is on.
+    /// The shading stage is opt-in: a path built from the words without `with_shading` keeps
+    /// `shading: None`, and the described path names the field when it is on.
     #[test]
-    fn xt50_shading_stage_is_opt_in_and_reported() {
+    fn shading_stage_is_opt_in_and_reported() {
         let plain = path(&stock());
         assert!(plain.shading.is_none());
         assert!(plain.is_declared());
@@ -2984,7 +2789,12 @@ mod tests {
         let bilinear = plain.clone().with_bilinear().with_chroma_ratio();
         assert!(bilinear.shading.is_none());
         assert!(!bilinear.describe().contains("lens shading"));
-        let shaded = bilinear.clone().with_shading(Shading::xt50(7752, 5184));
+        let shaded = bilinear.clone().with_shading(Shading::quadratic(
+            TEST_CALIBRATION.shading.unwrap(),
+            7752,
+            5184,
+            TEST_CALIBRATION.exposure(),
+        ));
         assert!(shaded.shading.is_some());
         assert_ne!(shaded, bilinear);
         assert!(!shaded.is_declared());
@@ -2993,8 +2803,7 @@ mod tests {
             described.contains("lens shading field (E 0.59, centre 1.000, corner 1.331"),
             "{described}"
         );
-        // A path from the firmware words never has a shading field: only the gated profile's
-        // builder adds it.
+        // A path from the firmware words never has a shading field: the caller adds it.
         let words = group13_words();
         let get = |o: u64| words.get(&o).copied().unwrap_or(0);
         assert!(path(&words).with_gain_row(get).shading.is_none());
@@ -3018,7 +2827,12 @@ mod tests {
         }
         let raw = xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0)).unwrap();
         let linear = linear_levels_unclipped(&xtrans::Response::xt5(1.0));
-        let field = Shading::xt50(width, lines);
+        let field = Shading::quadratic(
+            TEST_CALIBRATION.shading.unwrap(),
+            width,
+            lines,
+            TEST_CALIBRATION.exposure(),
+        );
         let shaded = path(&stock()).with_shading(field);
         // The 14-bit level of each channel of the pixel at sample x of line y (the frame is
         // flat, so every stencil site - and the whole-tile border fold - is sample 11000).
@@ -3070,8 +2884,8 @@ mod tests {
         );
     }
 
-    /// The traced radial-table variant of the stage applies the table over the exposure to
-    /// the unclamped linear level and clips after the gain, exactly like the quadratic field.
+    /// The radial-table field applies the table over the exposure to the unclamped linear
+    /// level and clips after the gain, exactly like the quadratic field.
     #[test]
     fn lens_shading_table_scales_the_linear_level_before_the_clip() {
         let (width, lines, pitch) = (24usize, 12usize, 64usize);
@@ -3087,10 +2901,10 @@ mod tests {
         let linear = linear_levels_unclipped(&xtrans::Response::xt5(1.0));
         // A flat table of 1.0: the field is 1.0 everywhere, the stage's gain is E = 0.59.
         let field = Shading {
-            c: XT50_CARD_RAW_SHADING,
+            c: TEST_CALIBRATION.shading.unwrap(),
             half: [width as f64 / 2.0, lines as f64 / 2.0],
-            exposure: XT50_CARD_RAW_EXPOSURE,
-            table: Some([1.0; XT50_SHADING_NODES]),
+            exposure: TEST_CALIBRATION.exposure(),
+            table: Some([1.0; RADIAL_SHADING_NODES]),
         };
         let shaded = path(&stock()).with_shading(field);
         assert_eq!(field.at(0, 0), 1.0);
@@ -3121,8 +2935,13 @@ mod tests {
                 );
             }
         }
-        // The same frame with the quadratic fallback differs at the corner (field 1.3311).
-        let fallback = path(&stock()).with_shading(Shading::xt50(width, lines));
+        // The same frame with a quadratic field differs at the corner (field 1.3311).
+        let fallback = path(&stock()).with_shading(Shading::quadratic(
+            TEST_CALIBRATION.shading.unwrap(),
+            width,
+            lines,
+            TEST_CALIBRATION.exposure(),
+        ));
         assert_ne!(
             develop_422_line_unclipped(&raw, &shaded, &linear, 0, width, |x| x),
             develop_422_line_unclipped(&raw, &fallback, &linear, 0, width, |x| x)
@@ -3272,10 +3091,9 @@ mod tests {
         assert!(sampled.iter().any(|v| *v != 0));
     }
 
-    /// The 62 words of the film-1/4 develop pass of the X-T50 1.32 emulator RAM
-    /// (`0xffd0b500..0xffd0b5f4`, offsets from `0xffd02000`), as read during the develop
-    /// (`s45d-01-group13-ram.json`): enable A 1, enable B 1, M1/M2 BT.601, M3, curve A (list
-    /// id 12) and curve B (id 13).
+    /// The 62 words of the film-1/4 develop pass (`0xffd0b500..0xffd0b5f4`, offsets from
+    /// `0xffd02000`), as the develop run reads them: enable A 1, enable B 1, M1/M2 BT.601, M3,
+    /// curve A (list id 12) and curve B (id 13).
     const GROUP13_FILM1: [u32; 62] = [
         0x00000001, 0x00000400, 0x0000059c, 0x1ea00400, 0x00001d25, 0x07170400, 0x00000000,
         0x02590132, 0x00000075, 0x1ead1f53, 0x00000200, 0x1e530200, 0x00001fad, 0x45577665,
@@ -3407,7 +3225,7 @@ mod tests {
 
     /// The group-4 luma-filter words of the film-12 (ACROS) develop pass: the header
     /// `0xffd07100` (bit 8 set) and the 8 kernel words `0xffd07214..0xffd07230`, offsets from
-    /// `0xffd02000` (Session 45j group-4 log).
+    /// `0xffd02000`.
     const ACROS_LUMA_KERNEL: [u32; 8] = [
         0x0094_0298,
         0x0799_0021,
@@ -4019,9 +3837,8 @@ mod tests {
         assert_eq!(out[2], (15.0f64 * gain).round() as i32 + 128);
     }
 
-    /// The traced film-1/4 selective-colour block (`0xffd08100..0xffd081a4`, 42 words, offsets
-    /// from `0xffd02000`) of the Session 44 develop state dump (film-1 runs 0/1 and film-4's
-    /// 2/3; the film-9/11/12 develop blocks are zero).
+    /// The film-1/4 selective-colour block (`0xffd08100..0xffd081a4`, 42 words, offsets from
+    /// `0xffd02000`) the develop run programs (the film-9/11/12 develop blocks are zero).
     const SELECTIVE_FILM1: [u32; 42] = [
         0x0000_0001,
         0x0000_0001,

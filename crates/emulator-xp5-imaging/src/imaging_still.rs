@@ -47,14 +47,16 @@
 //! exposure. X-T50 1.32 in-camera RAW CONVERSION: the two develop runs (mode 0x11221000, input
 //! 0x80200000, the card RAW) write their picture at 0xbb200000, inside the still RAW the capture
 //! left at 0xbb10d140, and each mode 0x10002002 run that follows reads that picture from
-//! 0xbb200000. The gated `xt50-132` card-RAW profile (`card_raw_gain_row`) develops that card
-//! RAW (the `raw.is_none()` RAW-input branch only) with the calibrated E, the opt-in 40-u16 gain
-//! row, the first-set 3D table selector, the opt-in processing group 13 wrapper
-//! (`0xffd0b500..0xffd0b5f4`, enabled by the firmware in the film-1/4 develop only; identity
-//! when its enable A is clear, so the film-9/11/12 runs are unchanged), the opt-in bilinear
-//! X-Trans demosaic and the opt-in 9 x 9 luma low-pass (`0xffd07100` bit 8, enabled by the
-//! firmware in the film-12 ACROS develop only, see `super::colour`'s module notes); every
-//! other run keeps the Session 41 path, the shared nearest-site demosaic and the static
+//! 0xbb200000. A card RAW (the `raw.is_none()` RAW-input branch) develops with the whole XP5
+//! colour model of `super::colour`: every stage of it reads the words this run programs (the
+//! gain row, the group 13 wrapper enabled in the film-1/4 develop only, the extra-colour bank
+//! of the film-9/11/12 develop, the selective-colour block of the film-1/4 develop, the 9 x 9
+//! luma low-pass enabled in the film-12 ACROS develop, the first-set 3D table selector and the
+//! radial lens-shading table), with the bilinear same-colour demosaic and its colour-ratio
+//! refinement. The body's catalog calibration (`picture_calibration`, [`super::colour::CardRawCalibration`])
+//! adds the level gain of the card RAW and the quadratic shading field the run uses when it
+//! programs no radial table; a firmware without one runs the neutral calibration. Every other
+//! run develops from the still RAW with the shared nearest-site demosaic and the static
 //! `0xff960000` LUT.
 //!
 //! Either way output pixel (x, y) takes input (crop x + x * crop width / output width, crop y +
@@ -957,7 +959,7 @@ pub fn rifp_run(
     raw: Option<StillRaw>,
     default_cfa: xtrans::Cfa,
 ) -> Result<YcPicture, String> {
-    rifp_run_with_lut(cx, word, raw, default_cfa, None, false)
+    rifp_run_with_lut(cx, word, raw, default_cfa, None, super::colour::CardRawCalibration::default())
 }
 
 /// One RIFP still run with an optional `0xff960000..0xff96d000` film 3D LUT memory.
@@ -967,7 +969,7 @@ pub fn rifp_run_with_lut(
     raw: Option<StillRaw>,
     default_cfa: xtrans::Cfa,
     film_lut: Option<&super::colour::FilmLutMemory>,
-    card_raw_gain_row: bool,
+    calibration: super::colour::CardRawCalibration,
 ) -> Result<YcPicture, String> {
     let output = u64::from(word(0x40)) | (u64::from(word(0x44) & 7) << 32);
     let out_pitch = (word(0x50) & 0xfffff) as usize;
@@ -979,7 +981,7 @@ pub fn rifp_run_with_lut(
         Some(out_pitch),
         None,
         film_lut,
-        card_raw_gain_row,
+        calibration,
         |cx, y, line| cx.ram_write(output + (y * out_pitch) as u64, line),
     )?;
     capture_run(cx, &word, output, out_pitch, out)?;
@@ -1173,7 +1175,7 @@ pub fn rifp_into_resz(
     default_cfa: xtrans::Cfa,
     job: &ReszJob,
 ) -> Result<(), String> {
-    rifp_into_resz_with_lut(cx, word, raw, default_cfa, job, None, false)
+    rifp_into_resz_with_lut(cx, word, raw, default_cfa, job, None, super::colour::CardRawCalibration::default())
 }
 
 /// [`rifp_into_resz`] with an optional `0xff960000..0xff96d000` film 3D LUT memory.
@@ -1184,7 +1186,7 @@ pub fn rifp_into_resz_with_lut(
     default_cfa: xtrans::Cfa,
     job: &ReszJob,
     film_lut: Option<&super::colour::FilmLutMemory>,
-    card_raw_gain_row: bool,
+    calibration: super::colour::CardRawCalibration,
 ) -> Result<(), String> {
     if job.two_plane() {
         let (width, lines) = pixels_lines(word(0x20));
@@ -1204,7 +1206,7 @@ pub fn rifp_into_resz_with_lut(
             None,
             Some(&sampling),
             film_lut,
-            card_raw_gain_row,
+            calibration,
             |cx, y, line| {
                 for (pair, yc) in line.as_chunks::<4>().0.iter().enumerate() {
                     luma[2 * pair..2 * pair + 2].copy_from_slice(&yc[..2]);
@@ -1229,7 +1231,7 @@ pub fn rifp_into_resz_with_lut(
         None,
         None,
         film_lut,
-        card_raw_gain_row,
+        calibration,
         |cx, y, line| stream.feed(cx, y, line),
     )?;
     stream.finish()
@@ -1284,7 +1286,7 @@ fn rifp_lines(
     out_pitch: Option<usize>,
     sampling: Option<&Sampling>,
     film_lut: Option<&super::colour::FilmLutMemory>,
-    card_raw_gain_row: bool,
+    calibration: super::colour::CardRawCalibration,
     mut emit: impl FnMut(&mut Cx<'_>, usize, &[u8]) -> Result<(), String>,
 ) -> Result<(usize, usize), String> {
     let address = |low, high| u64::from(word(low)) | (u64::from(word(high) & 7) << 32);
@@ -1321,19 +1323,9 @@ fn rifp_lines(
                         cfa: default_cfa,
                         // The exposure of the session's last still picture, if any (a RAF this
                         // run recorded); the file's own exposure is not read. A card RAW the
-                        // sensor channel never recorded develops at the calibrated card-RAW
-                        // exposure (see `super::colour`'s module notes); the gated X-T50 profile
-                        // uses the gain-row-calibrated E instead.
-                        exposure: raw.map_or_else(
-                            || {
-                                if card_raw_gain_row {
-                                    super::colour::XT50_CARD_RAW_EXPOSURE
-                                } else {
-                                    super::colour::CARD_RAW_EXPOSURE
-                                }
-                            },
-                            |r| r.exposure,
-                        ),
+                        // sensor channel never recorded develops at the body's calibrated card
+                        // RAW level gain (`picture_calibration`), or 1.0 without one.
+                        exposure: raw.map_or_else(|| calibration.exposure(), |r| r.exposure),
                     }
                 },
             )
@@ -1410,33 +1402,39 @@ fn rifp_lines(
         .map_err(|e| format!("{}: {e}", geometry()))?
         .with_response(xtrans::Response::xt5(r.exposure));
         // The colour path words of this run (RIFP sub-block pages); a path the firmware left
-        // at the declared law keeps the declared development. The gated X-T50 card-RAW profile
-        // enables the gain row and selects the first-set 3D table instead of the static
-        // `0xff960000` table.
+        // at the declared law keeps the declared development.
         let path = super::colour::ColourPath::from_words(word);
-        let path = if card_raw_gain_row && card_raw {
+        let path = if card_raw {
+            // A RAW the still channel did not record (the in-camera RAW conversion of a card
+            // RAF) runs the whole XP5 colour model on every body: each stage below reads the
+            // registers this run programs and is inert when its enable is clear or its words
+            // are the identity. The 3D table is the first-set selector's answer (the table its
+            // pointer names, or none); the lens-shading field is the radial table the run
+            // programs, else the body's calibrated quadratic field (`picture_calibration`),
+            // else none.
             let lut = super::colour::first_set_lut(word, |address, size| {
                 cx.ram_bytes(address, size).ok()
             });
-            path.with_gain_row(word)
+            let exposure = calibration.exposure();
+            let shading = super::colour::Shading::radial(raw.width(), raw.lines(), word, exposure)
+                .or_else(|| {
+                    calibration.shading.map(|c| {
+                        super::colour::Shading::quadratic(c, raw.width(), raw.lines(), exposure)
+                    })
+                });
+            let path = path
+                .with_gain_row(word)
                 .with_lut(lut)
                 .with_bilinear()
                 .with_group13(word)
                 .with_luma_filter(word)
                 .with_chroma_ratio()
-                // The lens-shading field of the sensor frame this run develops: the traced
-                // focal/lens-dependent RIFP radial table when programmed, else the fitted
-                // reference-scene quadratic field.
-                .with_shading(
-                    super::colour::Shading::xt50_table(raw.width(), raw.lines(), word)
-                        .unwrap_or_else(|| super::colour::Shading::xt50(raw.width(), raw.lines())),
-                )
-                // The extra-colour bank 0 of the film-9/11/12 develop passes (inert on the
-                // films whose header bit 14 is clear).
                 .with_extra_colour(word)
-                // The selective-colour node law of the film-1/4 develop passes (inert on the
-                // films whose block 0xffd08100 is zero).
-                .with_selective_colour(word)
+                .with_selective_colour(word);
+            match shading {
+                Some(shading) => path.with_shading(shading),
+                None => path,
+            }
         } else {
             path.with_lut(
                 film_lut.and_then(|mem| super::colour::FilmLut::from_words(|o| mem.word(o))),
@@ -1454,11 +1452,10 @@ fn rifp_lines(
                 ""
             }
         ));
-        // The linear level tables of the run. The gated X-T50 card-RAW profile's lens-shading
-        // stage multiplies the unclamped linear level of every sample by the field and the
-        // exposure before the clip (`colour`'s module notes), so it develops from the unclamped
-        // f64 table at exposure 1.0; every other path uses the rounded table at the run's own
-        // exposure.
+        // The linear level tables of the run. With a lens-shading stage the develop multiplies
+        // the unclamped linear level of every sample by the field and the exposure before the
+        // clip (`colour`'s module notes), so it uses the unclamped f64 table at exposure 1.0;
+        // a path without shading uses the rounded table at the run's own exposure.
         let (levels, linear) = if path.is_declared() {
             (None, None)
         } else if path.shading.is_some() {
@@ -1857,9 +1854,9 @@ mod tests {
     fn a_raw_input_mode_develops_a_raw_the_still_channel_did_not_write() {
         let colour = [40u8, 180, 90];
         let mut ram = vec![0u8; 0x4000];
-        // The mosaic uses the card-RAW exposure the develop applies to a RAW the still channel
-        // did not write, so the round trip is exact.
-        let lut = xtrans::Response::xt5(super::super::colour::CARD_RAW_EXPOSURE).mosaic_lut();
+        // The mosaic uses the exposure the neutral calibration develops a RAW the still channel
+        // did not write at (1.0), so the round trip is exact.
+        let lut = xtrans::Response::xt5(1.0).mosaic_lut();
         for y in 0..12 {
             xtrans::mosaic_line_with(
                 &colour.repeat(24),
@@ -1942,11 +1939,11 @@ mod tests {
     }
 
     /// A develop of a RAW the still channel did not write (the card RAF of an in-camera RAW
-    /// conversion) uses the calibrated card-RAW exposure, not the still channel's reference
-    /// exposure: the same samples come out `CARD_RAW_LEVEL_GAIN` (2.2x) brighter in the linear
-    /// level before the tone curve (Session 41 camera calibration).
+    /// conversion) develops at the body's catalog calibration: the level gain E scales the
+    /// linear level before the programmed tone curves, and without a calibration the develop
+    /// keeps the still channel's reference exposure 1.0.
     #[test]
-    fn a_card_raw_develops_at_the_calibrated_exposure() {
+    fn a_card_raw_develops_at_the_calibrated_level_gain() {
         let colour = [128u8, 128, 128];
         let mut ram = vec![0u8; 0x4000];
         for y in 0..12 {
@@ -1963,11 +1960,31 @@ mod tests {
             ..Default::default()
         };
         let words = rifp_words(RAM, RAM + 0x1000);
-        // RAW input mode, no still RAW record: the card-RAW develop.
+        // RAW input mode, no still RAW record: the card-RAW develop without a calibration
+        // (level gain 1.0) is the reference exposure.
         let card = |o: u64| if o == 0x08 { 0x1122_0000 } else { words(o) };
         rifp_run(&mut Cx::new(&mut host, 0, 0, 0), card, None).unwrap();
+        let neutral_level = host.ram[0x1000];
+        assert_eq!(
+            neutral_level, 128,
+            "no calibration keeps the sRGB byte at exposure 1.0"
+        );
+        // With a catalog calibration the linear level is scaled by E before the curves.
+        let calibration = crate::imaging::colour::CardRawCalibration {
+            level_gain: 0.59,
+            shading: None,
+        };
+        rifp_run_with_lut(
+            &mut Cx::new(&mut host, 0, 0, 0),
+            card,
+            None,
+            None,
+            calibration,
+        )
+        .unwrap();
         let card_level = host.ram[0x1000];
-        // The same samples through a still RAW record at the reference exposure 1.0.
+        // The same samples through a still RAW record at the reference exposure 1.0 are
+        // unchanged by the card RAW calibration.
         let record = StillRaw {
             address: RAM,
             pitch: 64,
@@ -1980,13 +1997,13 @@ mod tests {
         rifp_run(&mut Cx::new(&mut host, 0, 0, 0), card, Some(record)).unwrap();
         let record_level = host.ram[0x1000];
         assert_eq!(record_level, 128, "reference exposure keeps the sRGB byte");
-        let expect = xtrans::srgb_byte(
-            (xtrans::srgb_to_linear(colour[0]) * super::super::colour::CARD_RAW_LEVEL_GAIN).min(1.),
-        );
+        let expect =
+            xtrans::srgb_byte((xtrans::srgb_to_linear(colour[0]) * calibration.level_gain).min(1.));
         assert!(
             card_level.abs_diff(expect) <= 1,
-            "card {card_level} expected {expect} (record {record_level})"
+            "card {card_level} expected {expect} (neutral {neutral_level}, record {record_level})"
         );
+        assert_ne!(card_level, neutral_level);
     }
 
     /// Host check of the RAW conversion develop on a real file (not run by default; the file
@@ -2553,7 +2570,7 @@ mod tests {
             develop,
             movie: true,
             film_lut: None,
-            card_raw_gain_row: false,
+            calibration: crate::imaging::colour::CardRawCalibration::default(),
         });
         io.write(cx, 0xffd0104c, 4, 1);
         rifp
@@ -2602,7 +2619,7 @@ mod tests {
             develop: false,
             movie: true,
             film_lut: None,
-            card_raw_gain_row: false,
+            calibration: crate::imaging::colour::CardRawCalibration::default(),
         });
         let mut resz = resz().with_raw_movie_path(output.clone());
         let mut cx = Cx::new(&mut host, 0, 0, 0);
@@ -2854,7 +2871,7 @@ mod tests {
             develop: true,
             movie: false,
             film_lut: None,
-            card_raw_gain_row: false,
+            calibration: crate::imaging::colour::CardRawCalibration::default(),
         });
         let mut resz = resz();
         resz.rifp = Some(shared.clone());
@@ -3039,7 +3056,7 @@ mod tests {
             develop: false,
             movie: true,
             film_lut: None,
-            card_raw_gain_row: false,
+            calibration: crate::imaging::colour::CardRawCalibration::default(),
         });
         let mut resz = resz().with_movie_path(shared.clone());
         let mut cx = Cx::new(&mut host, 0, 0, 0);
@@ -3179,7 +3196,7 @@ mod tests {
             develop: true,
             movie: false,
             film_lut: None,
-            card_raw_gain_row: false,
+            calibration: crate::imaging::colour::CardRawCalibration::default(),
         });
         let mut resz = resz();
         resz.rifp = Some(shared.clone());
@@ -3302,7 +3319,7 @@ mod tests {
             develop: true,
             movie: false,
             film_lut: None,
-            card_raw_gain_row: false,
+            calibration: crate::imaging::colour::CardRawCalibration::default(),
         });
         let mut cx = Cx::new(&mut host, 0, 0, 0);
         io.write(&mut cx, 0xffd0104c, 4, 1);
@@ -3762,20 +3779,20 @@ mod tests {
     }
 
     /// Film-1 PROVIA's 40-u16 record (`s42-films-blocks.json` zones).
-    const XT50_FILM1_ROW: [u16; 40] = [
+    const FILM1_GAIN_ROW: [u16; 40] = [
         2190, 2185, 2179, 2174, 2169, 2164, 2159, 2148, 2138, 2129, 2109, 2091, 2073, 2038, 2006,
         1978, 1931, 1891, 1854, 1801, 1732, 1690, 1624, 1644, 1588, 1487, 1417, 1320, 1227, 1141,
         1066, 990, 925, 871, 766, 694, 640, 585, 548, 512,
     ];
 
-    fn xt50_set_row(words: &mut std::collections::BTreeMap<u64, u32>, points: &[u16; 40]) {
+    fn set_gain_row_words(words: &mut std::collections::BTreeMap<u64, u32>, points: &[u16; 40]) {
         for (i, pair) in points.chunks(2).enumerate() {
             let high = u32::from(pair.get(1).copied().unwrap_or(0));
             words.insert(0x4008 + 4 * i as u64, u32::from(pair[0]) | high << 16);
         }
     }
 
-    fn xt50_set_matrix(
+    fn set_matrix_words(
         words: &mut std::collections::BTreeMap<u64, u32>,
         at: u64,
         matrix: [[i32; 3]; 3],
@@ -3790,7 +3807,7 @@ mod tests {
         }
     }
 
-    fn xt50_table_bytes(green: bool) -> Vec<u8> {
+    fn table_bytes(green: bool) -> Vec<u8> {
         let mut bytes = vec![0u8; 0xb640];
         for b in 0..17usize {
             for g in 0..17usize {
@@ -3813,11 +3830,25 @@ mod tests {
         bytes
     }
 
-    fn xt50_develop_line(
+    /// The X-T50 1.32 catalog record's `picture_calibration` option, as test data: level gain
+    /// 0.59 with the fitted quadratic shading field.
+    const TEST_CALIBRATION: crate::imaging::colour::CardRawCalibration =
+        crate::imaging::colour::CardRawCalibration {
+            level_gain: 0.59,
+            shading: Some([0.0021, -0.0002, 0.2760, 0.0205, -0.0086]),
+        };
+    /// The neutral calibration a firmware without a `picture_calibration` option runs.
+    const NEUTRAL: crate::imaging::colour::CardRawCalibration =
+        crate::imaging::colour::CardRawCalibration {
+            level_gain: 1.0,
+            shading: None,
+        };
+
+    fn card_raw_line(
         template: &[u8],
         words: &std::collections::BTreeMap<u64, u32>,
         table: Option<&[u8]>,
-        card_raw_gain_row: bool,
+        calibration: crate::imaging::colour::CardRawCalibration,
         line_bytes: usize,
     ) -> Vec<u8> {
         let mut ram = template.to_vec();
@@ -3831,24 +3862,25 @@ mod tests {
         };
         let word = |o: u64| words.get(&o).copied().unwrap_or(0);
         let mut cx = Cx::new(&mut host, 0, 0, 0);
-        rifp_run_with_lut(&mut cx, word, None, None, card_raw_gain_row).unwrap();
+        rifp_run_with_lut(&mut cx, word, None, None, calibration).unwrap();
         host.ram[0x1000..0x1000 + line_bytes].to_vec()
     }
 
-    fn xt50_develop(
+    fn card_raw_pixel(
         template: &[u8],
         words: &std::collections::BTreeMap<u64, u32>,
         table: Option<&[u8]>,
-        card_raw_gain_row: bool,
+        calibration: crate::imaging::colour::CardRawCalibration,
     ) -> [u8; 4] {
-        let line = xt50_develop_line(template, words, table, card_raw_gain_row, 4);
+        let line = card_raw_line(template, words, table, calibration, 4);
         [line[0], line[1], line[2], line[3]]
     }
 
-    /// The gated X-T50 card-RAW profile applies the calibrated E, the film-1 gain row and the
-    /// first-set 3D table; the default profile keeps the old 2.2 exposure and ignores both.
+    /// A card-RAW develop applies the level gain and the fitted shading field of the catalog
+    /// calibration, the gain row the run programs and the first-set 3D table it selects; a
+    /// firmware without a calibration runs the same model with the neutral calibration.
     #[test]
-    fn the_gated_xt50_card_raw_profile_applies_row_e_and_selected_table() {
+    fn card_raw_develop_applies_the_gain_row_calibration_and_first_set_table() {
         // Flat raw samples 4096 on every CFA site.
         let mut template = vec![0u8; 0x10000];
         for chunk in template[..64 * 12].as_chunks_mut::<2>().0.iter_mut() {
@@ -3866,12 +3898,18 @@ mod tests {
         ] {
             words.insert(offset, value);
         }
-        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        set_gain_row_words(&mut words, &FILM1_GAIN_ROW);
 
         // Row + E + the lens-shading field, no 3D table selected. The 24 x 12 test frame's
         // pixel pair 0..1 sits at the frame corner (u = -1, v = -1, shade 1.3311).
         assert_eq!(
-            xt50_develop(&template, &words, None, true),
+            card_raw_pixel(&template, &words, None, TEST_CALIBRATION),
+            [222, 221, 139, 152]
+        );
+        // The neutral calibration (level gain 1.0, no fitted field) runs the same gain row on
+        // the same words and develops differently: the calibration is the option's doing.
+        assert_ne!(
+            card_raw_pixel(&template, &words, None, NEUTRAL),
             [222, 221, 139, 152]
         );
 
@@ -3883,47 +3921,44 @@ mod tests {
         words.insert(0x6034, ptr);
         words.insert(0x6038, 0);
         words.insert(0x603c, 1);
-        xt50_set_matrix(&mut words, 0x6004, to_rgb);
-        xt50_set_matrix(&mut words, 0x601c, to_ycbcr);
-        let green = xt50_table_bytes(true);
+        set_matrix_words(&mut words, 0x6004, to_rgb);
+        set_matrix_words(&mut words, 0x601c, to_ycbcr);
+        let green = table_bytes(true);
         // Table output constant green: Y=(601*255+512)>>10? In the model exact [150,44,21].
         assert_eq!(
-            xt50_develop(&template, &words, Some(&green), true),
+            card_raw_pixel(&template, &words, Some(&green), TEST_CALIBRATION),
             [150, 150, 44, 21]
         );
-        // Default profile with the same words: old 2.2 exposure, row/table ignored.
+        // The selector is the registers' doing: the same words select the same table without a
+        // calibration (a constant table gives the same output whatever the level was).
         assert_eq!(
-            xt50_develop(&template, &words, Some(&green), false),
-            [247, 247, 133, 134]
+            card_raw_pixel(&template, &words, Some(&green), NEUTRAL),
+            [150, 150, 44, 21]
         );
-        // Identity 8-bank table decodes and preserves the gated no-table result.
-        let identity = xt50_table_bytes(false);
+        // Identity 8-bank table decodes and preserves the no-table result.
+        let identity = table_bytes(false);
         assert_eq!(
-            xt50_develop(&template, &words, Some(&identity), true),
+            card_raw_pixel(&template, &words, Some(&identity), TEST_CALIBRATION),
             [222, 221, 139, 152]
         );
-        // The shading field is the gated profile's alone: the default profile's bytes are the
-        // same with and without the gated words (the gain row) and keep the 2.2 exposure.
-        assert_eq!(
-            xt50_develop(&template, &words, None, false),
-            [247, 247, 133, 134]
-        );
+        // The gain row is the registers' doing: without a calibration the row words still
+        // change the develop.
         let mut bare = words.clone();
         for i in 0..20u64 {
             bare.remove(&(0x4008 + 4 * i));
         }
-        assert_eq!(
-            xt50_develop(&template, &bare, None, false),
-            xt50_develop(&template, &words, None, false)
+        assert_ne!(
+            card_raw_pixel(&template, &bare, None, NEUTRAL),
+            card_raw_pixel(&template, &words, None, NEUTRAL)
         );
     }
 
-    /// The gated profile reads the traced 13-node radial lens-shading table from the RIFP
-    /// words `0xffd0509c..0xffd050cc` (13 words of two Q11 curves averaged at `r^2 = k/12`):
-    /// a programmed table replaces the quadratic field, while a zero/absent table keeps the
-    /// old quadratic field (the pinned `[222, 221, 139, 152]` of the test above).
+    /// A card-RAW develop reads the 13-node radial lens-shading table from the RIFP words
+    /// `0xffd0509c..0xffd050cc` (13 words of two Q11 curves averaged at `r^2 = k/12`): a
+    /// programmed table replaces the calibrated quadratic field, while a zero table keeps that
+    /// field (the pinned `[222, 221, 139, 152]` of the test above).
     #[test]
-    fn the_gated_xt50_card_raw_profile_uses_the_traced_shading_table() {
+    fn card_raw_develop_uses_the_programmed_radial_shading_table() {
         let mut template = vec![0u8; 0x10000];
         for chunk in template[..64 * 12].as_chunks_mut::<2>().0.iter_mut() {
             chunk.copy_from_slice(&4096u16.to_le_bytes());
@@ -3940,10 +3975,10 @@ mod tests {
         ] {
             words.insert(offset, value);
         }
-        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        set_gain_row_words(&mut words, &FILM1_GAIN_ROW);
         // Absent table: the quadratic fallback (corner field 1.3311).
         assert_eq!(
-            xt50_develop(&template, &words, None, true),
+            card_raw_pixel(&template, &words, None, TEST_CALIBRATION),
             [222, 221, 139, 152]
         );
         // Zero table words are also absent.
@@ -3951,7 +3986,7 @@ mod tests {
             words.insert(0x309c + 4 * k, 0);
         }
         assert_eq!(
-            xt50_develop(&template, &words, None, true),
+            card_raw_pixel(&template, &words, None, TEST_CALIBRATION),
             [222, 221, 139, 152]
         );
         // A flat table of 1.0 (Q11 2048 in both halves): the corner pixel takes the exposure
@@ -3959,7 +3994,7 @@ mod tests {
         for k in 0..13u64 {
             words.insert(0x309c + 4 * k, 0x0800_0800);
         }
-        let flat = xt50_develop(&template, &words, None, true);
+        let flat = card_raw_pixel(&template, &words, None, TEST_CALIBRATION);
         assert_ne!(flat, [222, 221, 139, 152]);
         assert_eq!(flat, [215, 215, 137, 156]);
         // The traced DSCF0801 (27.4 mm) table words from 0xffd0509c..0xffd050d0: the corner
@@ -3983,21 +4018,25 @@ mod tests {
         for (k, value) in TRACED.iter().enumerate() {
             words.insert(0x309c + 4 * k as u64, *value);
         }
-        let traced = xt50_develop(&template, &words, None, true);
+        let traced = card_raw_pixel(&template, &words, None, TEST_CALIBRATION);
         assert_ne!(traced, [222, 221, 139, 152]);
         assert_eq!(traced, [226, 224, 141, 150], "pin traced table");
-        // The default profile ignores the table too (same bytes as without the gated words).
-        assert_eq!(
-            xt50_develop(&template, &words, None, false),
-            [247, 247, 133, 134]
+        // The radial table is the registers' doing: a run without a calibration applies it too.
+        let mut no_table = words.clone();
+        for k in 0..13u64 {
+            no_table.insert(0x309c + 4 * k, 0);
+        }
+        assert_ne!(
+            card_raw_pixel(&template, &words, None, NEUTRAL),
+            card_raw_pixel(&template, &no_table, None, NEUTRAL)
         );
     }
 
-    /// The gated profile's colour-ratio stage clips only after the shading/exposure gain:
+    /// The colour-ratio stage clips only after the shading/exposure gain:
     /// a flat bright frame (raw 12000 = linear 23415, above FULL) reaches white, where a
-    /// pre-gain FULL clamp capped the curve below the top (Session 47a).
+    /// pre-gain FULL clamp would cap the curve below the top.
     #[test]
-    fn the_gated_xt50_card_raw_profile_reaches_white_above_full_before_the_gain() {
+    fn card_raw_develop_reaches_white_above_full_before_the_gain() {
         let mut template = vec![0u8; 0x10000];
         for chunk in template[..64 * 12].as_chunks_mut::<2>().0.iter_mut() {
             chunk.copy_from_slice(&12000u16.to_le_bytes());
@@ -4014,19 +4053,19 @@ mod tests {
         ] {
             words.insert(offset, value);
         }
-        xt50_set_row(&mut words, &XT50_FILM1_ROW);
-        let bright = xt50_develop(&template, &words, None, true);
+        set_gain_row_words(&mut words, &FILM1_GAIN_ROW);
+        let bright = card_raw_pixel(&template, &words, None, TEST_CALIBRATION);
         assert_eq!(
             bright[0], 255,
             "luma reaches white after the post-gain clip"
         );
     }
 
-    /// The gated X-T50 card-RAW profile demosaics with the bilinear same-colour average: a
+    /// A card-RAW develop demosaics with the bilinear same-colour average: a
     /// vertical RAW step develops to intermediate levels at the step, matching the manual
     /// bilinear develop, while the same profile without bilinear jumps.
     #[test]
-    fn the_gated_xt50_card_raw_profile_demosaics_a_step_with_bilinear() {
+    fn card_raw_develop_demosaics_a_step_with_bilinear() {
         let (width, lines, pitch) = (32usize, 12usize, 64usize);
         let step = |left: u16, right: u16| {
             let mut template = vec![0u8; 0x10000];
@@ -4051,22 +4090,40 @@ mod tests {
         ] {
             words.insert(offset, value);
         }
-        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        set_gain_row_words(&mut words, &FILM1_GAIN_ROW);
         let line_bytes = 4 * width / 2;
 
-        let flat_left = xt50_develop_line(&step(4096, 4096), &words, None, true, line_bytes);
-        let flat_right = xt50_develop_line(&step(8192, 8192), &words, None, true, line_bytes);
-        let gated = xt50_develop_line(&step(4096, 8192), &words, None, true, line_bytes);
+        let flat_left = card_raw_line(
+            &step(4096, 4096),
+            &words,
+            None,
+            TEST_CALIBRATION,
+            line_bytes,
+        );
+        let flat_right = card_raw_line(
+            &step(8192, 8192),
+            &words,
+            None,
+            TEST_CALIBRATION,
+            line_bytes,
+        );
+        let mixed = card_raw_line(
+            &step(4096, 8192),
+            &words,
+            None,
+            TEST_CALIBRATION,
+            line_bytes,
+        );
         assert!(flat_left[0] < flat_right[0]);
         // Pixels whose bilinear and radius-4 chroma-ratio windows stay inside one side
         // (0..11 and 21..31) develop to that side's flat colour; the pairs around the step
         // (pixels 14..17) mix both sides, so they differ from both flat lines.
-        assert_eq!(gated[..24], flat_left[..24], "left of the step");
-        assert_eq!(gated[44..], flat_right[44..], "right of the step");
-        assert_ne!(gated[28..36], flat_left[28..36], "step pair mixes");
-        assert_ne!(gated[28..36], flat_right[28..36], "step pair mixes");
+        assert_eq!(mixed[..24], flat_left[..24], "left of the step");
+        assert_eq!(mixed[44..], flat_right[44..], "right of the step");
+        assert_ne!(mixed[28..36], flat_left[28..36], "step pair mixes");
+        assert_ne!(mixed[28..36], flat_right[28..36], "step pair mixes");
 
-        // The same gated run without the bilinear option (the nearest-site law on the same
+        // The same run without the bilinear option (the nearest-site law on the same
         // gain row, E, table and lens-shading field) differs at the step: the interpolation is
         // the profile's doing.
         let word = |o: u64| words.get(&o).copied().unwrap_or(0);
@@ -4075,7 +4132,12 @@ mod tests {
         let linear = crate::imaging::colour::linear_levels_unclipped(&xtrans::Response::xt5(1.0));
         let path = crate::imaging::colour::ColourPath::from_words(word)
             .with_gain_row(word)
-            .with_shading(crate::imaging::colour::Shading::xt50(width, lines));
+            .with_shading(crate::imaging::colour::Shading::quadratic(
+                TEST_CALIBRATION.shading.unwrap(),
+                width,
+                lines,
+                TEST_CALIBRATION.exposure(),
+            ));
         let nearest = crate::imaging::colour::develop_422_line_unclipped(
             &raw,
             &path,
@@ -4092,22 +4154,22 @@ mod tests {
             width,
             |x| x,
         );
-        assert_eq!(gated, bilinear);
-        assert_ne!(gated, nearest);
+        assert_eq!(mixed, bilinear);
+        assert_ne!(mixed, nearest);
 
-        // The lens-shading field is the gated profile's: the same words through the default
-        // profile (2.2 exposure, no row, no field) keep the plain bilinear develop.
+        // The neutral calibration (level gain 1.0, no fitted field) develops the same words
+        // differently: the calibration is what the catalog record adds.
         assert_ne!(
-            xt50_develop_line(&template, &words, None, false, line_bytes),
-            gated
+            card_raw_line(&template, &words, None, NEUTRAL, line_bytes),
+            mixed
         );
     }
 
-    /// The gated X-T50 card-RAW profile applies the group-4 9 x 9 luma low-pass
+    /// A card-RAW develop applies the group-4 9 x 9 luma low-pass
     /// (`0xffd07100` bit 8, `0xffd07214..0xffd07232`): enabled, it filters the developed
     /// luma; the colour films' header (bit 8 clear) and the default profile leave it out.
     #[test]
-    fn the_gated_xt50_card_raw_profile_applies_the_luma_filter() {
+    fn card_raw_develop_applies_the_luma_filter() {
         // A 24 x 12 RAW with a bright 4-pixel stripe: the bilinear develop turns it into a
         // curved peak, which the 9 x 9 kernel moves.
         let (width, lines, pitch) = (24usize, 12usize, 64usize);
@@ -4131,9 +4193,9 @@ mod tests {
         ] {
             words.insert(offset, value);
         }
-        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        set_gain_row_words(&mut words, &FILM1_GAIN_ROW);
         let line_bytes = 4 * width / 2;
-        let plain = xt50_develop_line(&template, &words, None, true, line_bytes);
+        let plain = card_raw_line(&template, &words, None, TEST_CALIBRATION, line_bytes);
 
         // The ACROS group-4 words: header bit 8 set, the profile-5 kernel. (The header word
         // also sets the chroma-matrix switch, so the identity chroma matrix keeps the chroma
@@ -4156,7 +4218,7 @@ mod tests {
         {
             words.insert(0x5214 + 4 * i as u64, value);
         }
-        let filtered = xt50_develop_line(&template, &words, None, true, line_bytes);
+        let filtered = card_raw_line(&template, &words, None, TEST_CALIBRATION, line_bytes);
         // Pixels 0..2 and 21..23 keep a 9 x 9 window on the flat background: the filter
         // returns that luma; pixels 3..20 see the stripe and change.
         assert_eq!(filtered[..6], plain[..6], "far left");
@@ -4167,21 +4229,20 @@ mod tests {
         let mut off = words.clone();
         off.insert(0x5100, 0x3011_1415);
         assert_eq!(
-            xt50_develop_line(&template, &off, None, true, line_bytes),
+            card_raw_line(&template, &off, None, TEST_CALIBRATION, line_bytes),
             plain
         );
-        // Default profile: the luma words make no difference.
-        assert_eq!(
-            xt50_develop_line(&template, &words, None, false, line_bytes),
-            xt50_develop_line(&template, &off, None, false, line_bytes)
+        // Bit 8 decides without a calibration too: the same words filter there as well.
+        assert_ne!(
+            card_raw_line(&template, &words, None, NEUTRAL, line_bytes),
+            card_raw_line(&template, &off, None, NEUTRAL, line_bytes)
         );
     }
 
-    /// The gated X-T50 card-RAW profile applies the processing group 13 wrapper
-    /// (`0xffd0b500..0xffd0b5f4`) from the run's words; enable A clear leaves the develop
-    /// unchanged and the default profile ignores the words.
+    /// A card-RAW develop applies the processing group 13 wrapper (`0xffd0b500..0xffd0b5f4`)
+    /// from the run's words; enable A clear leaves the develop unchanged.
     #[test]
-    fn the_gated_xt50_card_raw_profile_applies_the_group13_wrapper() {
+    fn card_raw_develop_applies_the_group13_wrapper() {
         let mut template = vec![0u8; 0x10000];
         for chunk in template[..64 * 12].as_chunks_mut::<2>().0.iter_mut() {
             chunk.copy_from_slice(&4096u16.to_le_bytes());
@@ -4198,54 +4259,57 @@ mod tests {
         ] {
             words.insert(offset, value);
         }
-        xt50_set_row(&mut words, &XT50_FILM1_ROW);
-        let plain = xt50_develop(&template, &words, None, true);
+        set_gain_row_words(&mut words, &FILM1_GAIN_ROW);
+        let plain = card_raw_pixel(&template, &words, None, TEST_CALIBRATION);
 
         // The wrapper vector: enable A and B, M1/M2 BT.601, M3 half scale on the diagonal,
         // both curve point lists zero (identity fallback).
         words.insert(0x9500, 1);
         words.insert(0x95f4, 1);
-        xt50_set_matrix(
+        set_matrix_words(
             &mut words,
             0x9504,
             [[1024, 0, 1436], [1024, -352, -731], [1024, 1815, 0]],
         );
-        xt50_set_matrix(
+        set_matrix_words(
             &mut words,
             0x951c,
             [[306, 601, 117], [-173, -339, 512], [512, -429, -83]],
         );
-        xt50_set_matrix(
+        set_matrix_words(
             &mut words,
             0x9588,
             [[0x200, 0, 0], [0, 0x200, 0], [0, 0, 0x200]],
         );
-        let wrapped = xt50_develop(&template, &words, None, true);
+        let wrapped = card_raw_pixel(&template, &words, None, TEST_CALIBRATION);
         assert!(
             wrapped[0] < plain[0] && wrapped[1] < plain[1],
             "half-scale M3 darkens the patch: {plain:?} -> {wrapped:?}"
         );
 
-        // Enable A clear: the same words develop as the plain gated profile.
+        // Enable A clear: the same words develop as the plain run.
         words.insert(0x9500, 0);
-        assert_eq!(xt50_develop(&template, &words, None, true), plain);
+        assert_eq!(
+            card_raw_pixel(&template, &words, None, TEST_CALIBRATION),
+            plain
+        );
 
-        // Default profile: the wrapper words make no difference.
+        // Enable A decides without a calibration too.
         words.insert(0x9500, 1);
         let mut off = words.clone();
         off.insert(0x9500, 0);
-        assert_eq!(
-            xt50_develop(&template, &words, None, false),
-            xt50_develop(&template, &off, None, false)
+        assert_ne!(
+            card_raw_pixel(&template, &words, None, NEUTRAL),
+            card_raw_pixel(&template, &off, None, NEUTRAL)
         );
     }
 
-    /// The gated X-T50 card-RAW profile's extra-colour stage (Session 46a, group 4 g6): with the
+    /// A card-RAW develop's extra-colour stage (group 4 bit 14): with the
     /// film-9 bank-0 words and bit 14 of `0xffd07100` set the developed plane changes; the same
     /// words with bit 14 clear, and the default profile with the bit set, develop bit-identical
     /// lines. The stage moves chroma only, never the luma byte.
     #[test]
-    fn the_gated_xt50_card_raw_profile_applies_extra_colour() {
+    fn card_raw_develop_applies_extra_colour() {
         let (width, lines, pitch) = (32usize, 12usize, 64usize);
         // A chroma-rich frame: the CFA sites of one pair see strongly different levels.
         let mut template = vec![0u8; 0x10000];
@@ -4272,10 +4336,10 @@ mod tests {
         ] {
             words.insert(offset, value);
         }
-        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        set_gain_row_words(&mut words, &FILM1_GAIN_ROW);
         let line_bytes = 4 * width / 2;
         // No extra colour: the header has no bit 14 and bank 0 is empty.
-        let plain = xt50_develop_line(&template, &words, None, true, line_bytes);
+        let plain = card_raw_line(&template, &words, None, TEST_CALIBRATION, line_bytes);
 
         // The traced film-9 bank 0 (header 0x30115415, bit 14 set) and its off twin.
         let bank: [(u64, u32); 14] = [
@@ -4301,10 +4365,10 @@ mod tests {
         }
         let mut off = on.clone();
         off.insert(0x5100u64, 0x3011_1415);
-        let with = xt50_develop_line(&template, &on, None, true, line_bytes);
-        let without = xt50_develop_line(&template, &off, None, true, line_bytes);
+        let with = card_raw_line(&template, &on, None, TEST_CALIBRATION, line_bytes);
+        let without = card_raw_line(&template, &off, None, TEST_CALIBRATION, line_bytes);
         // Bit 14 clear: bit-identical to the run without any extra-colour words, and to the
-        // plain gated run (the bank words are inert on their own).
+        // plain run (the bank words are inert on their own).
         assert_eq!(without, plain);
         // Bit 14 set: the plane changes (chroma only).
         assert_ne!(with, plain);
@@ -4323,18 +4387,18 @@ mod tests {
             plain.len() / 4
         );
 
-        // The default (non-gated) profile ignores the extra-colour stage too: its line is the
-        // same with bit 14 set or clear and with or without the bank words.
-        let default_on = xt50_develop_line(&template, &on, None, false, line_bytes);
-        let default_off = xt50_develop_line(&template, &off, None, false, line_bytes);
-        let default_plain = xt50_develop_line(&template, &words, None, false, line_bytes);
-        assert_eq!(default_on, default_off);
-        assert_eq!(default_on, default_plain);
+        // Bit 14 is the register's decision: without a calibration the extra-colour words move
+        // the chroma as well, and the same words with bit 14 clear do not.
+        let neutral_on = card_raw_line(&template, &on, None, NEUTRAL, line_bytes);
+        let neutral_off = card_raw_line(&template, &off, None, NEUTRAL, line_bytes);
+        let neutral_plain = card_raw_line(&template, &words, None, NEUTRAL, line_bytes);
+        assert_eq!(neutral_plain, neutral_off);
+        assert_ne!(neutral_on, neutral_off);
     }
 
     /// The traced film-1/4 selective-colour block (`0xffd08100..0xffd081a4`, 42 words, offsets
     /// from `0xffd02000`): X100VI ordinary profile 12 under the node law.
-    const XT50_SELECTIVE_FILM1: [(u64, u32); 42] = [
+    const SELECTIVE_FILM1_WORDS: [(u64, u32); 42] = [
         (0x6100, 0x0000_0001),
         (0x6104, 0x0000_0001),
         (0x6108, 0x1f50_1e91),
@@ -4379,12 +4443,12 @@ mod tests {
         (0x61a4, 0x0200_0200),
     ];
 
-    /// The gated X-T50 card-RAW profile's selective-colour stage (film-1/4 develop pass): with
+    /// A card-RAW develop's selective-colour stage (film-1/4 develop pass): with
     /// the traced film-1 block the developed plane's luma moves and the chroma bytes stay; the
     /// zero block the film-9/11/12 develop passes carry does nothing, an enable-clear block
     /// does nothing, and the default profile is bit-identical with or without the words.
     #[test]
-    fn the_gated_xt50_card_raw_profile_applies_selective_colour() {
+    fn card_raw_develop_applies_selective_colour() {
         let (width, lines, pitch) = (32usize, 12usize, 64usize);
         // A chroma-rich, low-luma frame: the CFA sites of one pair see different levels, and
         // the developed luma sits where the Color Chrome / FX Blue row functions are non-zero
@@ -4409,16 +4473,16 @@ mod tests {
         ] {
             words.insert(offset, value);
         }
-        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        set_gain_row_words(&mut words, &FILM1_GAIN_ROW);
         let line_bytes = 4 * width / 2;
-        // No selective-colour words: the plain gated run.
-        let plain = xt50_develop_line(&template, &words, None, true, line_bytes);
+        // No selective-colour words: the plain run.
+        let plain = card_raw_line(&template, &words, None, TEST_CALIBRATION, line_bytes);
 
         let mut on = words.clone();
-        for (offset, value) in XT50_SELECTIVE_FILM1 {
+        for (offset, value) in SELECTIVE_FILM1_WORDS {
             on.insert(offset, value);
         }
-        let select = xt50_develop_line(&template, &on, None, true, line_bytes);
+        let select = card_raw_line(&template, &on, None, TEST_CALIBRATION, line_bytes);
         assert_ne!(select, plain, "the selective-colour law moved nothing");
 
         // Luma only: every pair keeps its chroma bytes, and no luma rises.
@@ -4445,23 +4509,23 @@ mod tests {
         // The film-9/11/12 develop state (the block all zero) changes nothing, and neither does
         // the same block with the enable cleared.
         let mut zero = words.clone();
-        for (offset, _) in XT50_SELECTIVE_FILM1 {
+        for (offset, _) in SELECTIVE_FILM1_WORDS {
             zero.insert(offset, 0);
         }
         assert_eq!(
-            xt50_develop_line(&template, &zero, None, true, line_bytes),
+            card_raw_line(&template, &zero, None, TEST_CALIBRATION, line_bytes),
             plain
         );
         let mut off = on.clone();
         off.insert(0x6100u64, 0);
         assert_eq!(
-            xt50_develop_line(&template, &off, None, true, line_bytes),
+            card_raw_line(&template, &off, None, TEST_CALIBRATION, line_bytes),
             plain
         );
 
-        // The default (non-gated) profile keeps the words inert.
-        let default_on = xt50_develop_line(&template, &on, None, false, line_bytes);
-        let default_plain = xt50_develop_line(&template, &words, None, false, line_bytes);
-        assert_eq!(default_on, default_plain);
+        // Enable bit 0 decides without a calibration too.
+        let neutral_on = card_raw_line(&template, &on, None, NEUTRAL, line_bytes);
+        let neutral_plain = card_raw_line(&template, &words, None, NEUTRAL, line_bytes);
+        assert_ne!(neutral_on, neutral_plain);
     }
 }

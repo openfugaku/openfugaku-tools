@@ -3072,6 +3072,7 @@ Firmware = TypedDict(
         "id": Required["str"],
         "installation": NotRequired["FirmwareInstallation | None"],
         "layouts": NotRequired["FirmwareLayouts | None"],
+        "picture_calibration": NotRequired["PictureCalibration | None"],
         "reset_release": NotRequired["HardwareResetRelease | None"],
         "schema": Required["int"],
         "start": NotRequired["RunStart | None"],
@@ -5460,6 +5461,11 @@ class PhysicalControlsVariant0(TypedDict, total=False):
     firmware_update: NotRequired[BootCombination]
     sd: NotRequired[BootCombination]
     service: NotRequired[BootCombination]
+
+
+class PictureCalibration(TypedDict, total=False):
+    card_raw_level_gain: Required[int]
+    card_raw_shading: NotRequired[list[int] | None]
 
 
 type PictureLayout = Literal["abgr8888-straight"]

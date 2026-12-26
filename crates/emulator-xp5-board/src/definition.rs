@@ -228,7 +228,7 @@ impl Definition {
             storage,
             serial_hold: None,
             film_lut: Default::default(),
-            card_raw_gain_row: false,
+            card_raw_calibration: None,
             alarm_controller: None,
             power_resource: None,
             clocks: fujimod_emulator_devices::xp5::panel_clocks::Clocks::new(),

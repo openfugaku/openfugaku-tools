@@ -154,9 +154,9 @@ pub struct StillPath {
     pub movie: bool,
     /// Shared `0xff960000..0xff96d000` film 3D LUT register pages, when wired on the board.
     pub film_lut: Option<super::colour::FilmLutMemory>,
-    /// The gated X-T50 1.32 card-RAW colour profile (gain row, calibrated E, first-set 3D
-    /// table selection).
-    pub card_raw_gain_row: bool,
+    /// The firmware's measured card-RAW calibration (level gain, fitted quadratic shading
+    /// field); the X-Processor 5 colour model itself is the same for every body.
+    pub calibration: super::colour::CardRawCalibration,
 }
 impl StillPath {
     /// The inline picture of a queued movie run with the RIFP words `r`, if it is one.
@@ -609,7 +609,7 @@ impl Device for Rifp {
                     still.sensor.cfa(),
                     &job,
                     still.film_lut.as_ref(),
-                    still.card_raw_gain_row,
+                    still.calibration,
                 )
             {
                 // As for the other movie starts: one the model cannot follow is logged.
@@ -654,7 +654,7 @@ impl Device for Rifp {
                     raw,
                     still.sensor.cfa(),
                     still.film_lut.as_ref(),
-                    still.card_raw_gain_row,
+                    still.calibration,
                 ) {
                     Ok(picture) => {
                         // The picture replaced those bytes: a still channel picture the model

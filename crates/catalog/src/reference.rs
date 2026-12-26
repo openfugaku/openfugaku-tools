@@ -3332,6 +3332,50 @@ impl ContentIdentity {
     }
 }
 
+/// Measured calibration of the emulator's picture pipeline for one firmware.
+///
+/// The model's stages (the gain row, the group 13 wrapper, the luma filter, the extra-colour
+/// and selective-colour blocks, the radial lens-shading table and the first-set 3D table) are
+/// read from the registers the firmware programs, so the same model runs on every body. This
+/// record holds only what a body's registers cannot tell: the level the camera applies to a
+/// RAW the still channel did not record, and the lens-shading field to use when the registers
+/// carry no radial table.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct PictureCalibration {
+    /// Level gain E of a card RAW (a RAW the still channel did not record): the 14-bit
+    /// linear level of a sample before the programmed pipeline is `clip(round(lin_raw * E),
+    /// 0, 16383)`.
+    pub card_raw_level_gain: f64,
+    /// Coefficients `(c1, c2, c3, c4, c5)` of the quadratic lens-shading field
+    /// `exp(c1 u + c2 v + c3 u^2 + c4 v^2 + c5 u v)` on the sensor frame (`u`, `v` running
+    /// -1..1), applied only when the firmware's register words carry no radial shading table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_raw_shading: Option<[f64; 5]>,
+}
+
+impl PictureCalibration {
+    /// Validate the calibration ranges.
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.card_raw_level_gain.is_finite() && self.card_raw_level_gain > 0.0) {
+            return Err("picture calibration level gain must be a positive number".into());
+        }
+        if let Some(shading) = self.card_raw_shading
+            && shading.iter().any(|c| !c.is_finite())
+        {
+            return Err("picture calibration shading coefficients must be finite".into());
+        }
+        Ok(())
+    }
+}
+
 /// A named firmware version and the content identities needed to run it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -3395,6 +3439,16 @@ pub struct Firmware {
         tsify(type = "FirmwareLayouts | null")
     )]
     pub layouts: Option<crate::firmware::FirmwareLayouts>,
+    /// Measured calibration of the emulator's picture pipeline for this firmware, when one
+    /// was measured on the camera. An option: without it the emulator runs the generic
+    /// model (no level gain, no fitted shading field). Which stages run is never selected
+    /// here; the registers the firmware programs decide that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "PictureCalibration | null")
+    )]
+    pub picture_calibration: Option<PictureCalibration>,
 }
 
 impl Firmware {
@@ -3476,6 +3530,11 @@ impl Firmware {
                     }
                 }
             }
+        }
+        if let Some(calibration) = &self.picture_calibration {
+            calibration
+                .validate()
+                .map_err(|error| format!("firmware {}: {error}", self.id))?;
         }
         Ok(())
     }

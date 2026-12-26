@@ -3434,7 +3434,7 @@ mod domain_selection_tests {
             storage: None,
             serial_hold: None,
             film_lut: Default::default(),
-            card_raw_gain_row: false,
+            card_raw_calibration: None,
             alarm_controller: None,
             power_resource: None,
             displays: Default::default(),
