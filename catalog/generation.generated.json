@@ -8308,8 +8308,13 @@
           "errors": []
         },
         "state": {
-          "status": "available",
-          "errors": []
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "state",
+              "reason": "Withheld: X-T50 1.32 publishes no readable state map, so camera-mount can exercise the firmware-without-a-memory-map refusal"
+            }
+          ]
         },
         "ui_setting_names": {
           "status": "available",
