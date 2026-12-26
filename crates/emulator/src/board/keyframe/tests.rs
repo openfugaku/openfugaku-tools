@@ -5,29 +5,6 @@ use fujimod_emulator_cpu::{Model, arm};
 use fujimod_emulator_devices::{Cx, Device, checkpoint::Checkpoint};
 use serde::{Deserialize, Serialize};
 
-#[test]
-fn polling_choice_is_per_board_and_restored_from_portable_keyframes() {
-    let mut source = board();
-    let mut other = board();
-    source.set_poll_loops(false).unwrap();
-    assert!(!source.poll_loops.get());
-    assert!(other.poll_loops.get());
-    let saved = source.checkpoint(None).unwrap();
-    source.set_poll_loops(true).unwrap();
-    source.restore_keyframe(&saved).unwrap();
-    assert!(
-        !source.poll_loops.get(),
-        "restore must retain the caller's polling choice"
-    );
-    let encoded = saved.export().unwrap();
-    let imported = other.import_keyframe(&encoded).unwrap();
-    other.restore_keyframe(&imported).unwrap();
-    assert!(
-        !other.poll_loops.get(),
-        "portable restore must retain the polling choice"
-    );
-}
-
 // Engine rebinding, adapted from justjake/fujimod#1147 (635e404bc5).
 #[test]
 fn a_portable_keyframe_rebinds_processor_states_and_monitors_to_a_receiver() {

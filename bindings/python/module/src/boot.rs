@@ -18,20 +18,16 @@ impl Boot for CatalogBoot {
             &inputs.configuration_id,
             &inputs.overlays,
         )?;
-        if inputs.handover && !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
-            return Err("handover requires an XP5 run configuration".into());
-        }
         if !inputs.flash_seeds.is_empty() && !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
             return Err("flash seeds require an XP5 run configuration".into());
         }
-        let execution_policy = inputs.execution_policy;
+        let execution_policy = inputs
+            .execution_policy
+            .as_deref()
+            .map(fujimod_emulator_cpu::ExecutionPolicy::parse)
+            .transpose()?;
         if execution_policy.is_some() && !matches!(resolved.inputs, Some(RunInputs::Xp5(_))) {
-            return Err("execution_policy requires an XP5 run configuration".into());
-        }
-        if (inputs.unicorn_workers.is_some() || inputs.poll_loops.is_some())
-            && !matches!(resolved.inputs, Some(RunInputs::Xp5(_)))
-        {
-            return Err("execution options require an XP5 run configuration".into());
+            return Err("an opening execution policy requires an XP5 run configuration".into());
         }
         if let Some(engine) = &inputs.engine {
             resolved.override_engine(
@@ -48,24 +44,6 @@ impl Boot for CatalogBoot {
             && inputs.data_cache_checked.is_empty()
         {
             boot::prefer_dynarmic(&mut resolved)?;
-        }
-        if inputs.handover
-            && !(resolved
-                .configuration
-                .execution
-                .as_ref()
-                .is_some_and(|execution| {
-                    fujimod_emulator::board::factory::aarch64_el3_bootstrap(execution.engine)
-                        .is_some()
-                })
-                && matches!(
-                    resolved.start,
-                    fujimod_catalog_configuration::RunStart::Rom
-                        | fujimod_catalog_configuration::RunStart::SdCard
-                        | fujimod_catalog_configuration::RunStart::Setup
-                ))
-        {
-            return Err("handover requires a Hypervisor ROM, SD-card or setup start".into());
         }
         if let Some((numerator, denominator)) = inputs.instruction_rate {
             let rate = RunInstructionRate {
@@ -169,16 +147,17 @@ impl Boot for CatalogBoot {
                             },
                         )
                     })
-                    .transpose()?;
-                boot::xp5::open_with_handover(resolved, startup, cache.as_ref())?.camera
-            } else {
-                boot::open_xp5(resolved, startup)?
-            };
-            // Startup configures the worker topology. Apply the policy to the live board as well.
-            camera
-                .session
-                .board
-                .set_execution_policy(execution_policy)?;
+                    .collect(),
+                    scene: inputs.scene,
+                    output: None,
+                    mode,
+                    quantum: inputs.quantum,
+                    execution_policy: execution_policy.unwrap_or_default(),
+                    camera_settings: inputs.camera_settings,
+                    flash_seeds: inputs.flash_seeds,
+                    handover: None,
+                },
+            )?;
             let inputs = camera.take_xp5_inputs()?;
             let latest_inputs = camera.take_xp5_latest_inputs();
             let read_limit = camera.read_limit;

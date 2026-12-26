@@ -17,17 +17,12 @@ struct Header<S, D, E> {
     next_core: usize,
     slice_left: usize,
     quantum: Option<usize>,
-    #[serde(default = "polling_enabled")]
-    poll_loops: bool,
     host_pause: bool,
     isolated_core: Option<usize>,
     hooks: Vec<usize>,
     mmio: Vec<(usize, u64, usize, u64)>,
     controllers: Vec<Option<usize>>,
     observations: Vec<(usize, Vec<u64>)>,
-}
-fn polling_enabled() -> bool {
-    true
 }
 impl Board {
     /// Whether any processor holds an exclusive reservation. An engine switch
@@ -139,7 +134,6 @@ impl Keyframe {
             next_core: self.next_core,
             slice_left: self.slice_left,
             quantum: self.quantum,
-            poll_loops: self.poll_loops,
             host_pause: self.host_pause,
             isolated_core: self.isolated_core,
             hooks: self.hooks.iter().map(|(core, _)| *core).collect(),
@@ -315,7 +309,6 @@ impl Board {
             next_core: header.next_core,
             slice_left: header.slice_left,
             quantum: header.quantum,
-            poll_loops: header.poll_loops,
             host_pause: header.host_pause,
             isolated_core: header.isolated_core,
             hooks: self.hook_wiring(),

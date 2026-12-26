@@ -134,7 +134,6 @@ impl CatalogStartup {
                     camera_settings: self.settings,
                     mode: Mode::Strict,
                     execution_policy: policy,
-                    execution_options: Default::default(),
                     manifest: None,
                     boot_rom: None,
                     cards: Default::default(),
