@@ -107,7 +107,8 @@
             "register": 84,
             "value": 1
           }
-        ]
+        ],
+        "frame_bytes": null
       },
       "flash_aperture": {
         "basis": "Borrowed from the X-T20 2.11 discovery inputs, not measured on an X100F. X-T20 basis: Declared discovery input: the update image from its flash offset; bytes past it read erased, including the configuration store at flash 0x3840000, which the firmware then rebuilds from its defaults.",
