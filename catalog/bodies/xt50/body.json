@@ -11,9 +11,6 @@
           "device": {
             "model": "sensor_command",
             "command_ticks": 1000,
-            "unit_reset_ticks": 1000,
-            "unit_sequence_ticks": 1000000,
-            "unit_irq": 168,
             "basis": "X-T50 1.32: 0x3235528 resets +0x400 and polls ready. Dust-reduction start 0x33a261c installs logical IRQ 0x81 (INTID 168), acknowledges +0x424 and starts +0x404; completion masks +0x428 and acknowledges +0x424. 1 us reset and 1 ms finite-operation latencies are virtual assumptions; electrical waveform and dust-removal mechanics are not modeled."
           }
         }
