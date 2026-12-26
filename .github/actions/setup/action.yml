@@ -56,27 +56,31 @@ runs:
         fi
         sudo apt-get -o Acquire::Retries=3 update
         sudo apt-get -o Acquire::Retries=3 install -y "${packages[@]}"
-    # Keep individual compiler reads and writes local. Only the main Rust
-    # test build saves a bundle, shared by Linux x64 builds across runs.
-    - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-      if: inputs.build == 'true'
+    # Self-hosted jobs reuse the mounted mbx store directly. Only disposable
+    # Linux x64 runners transfer a bundle between jobs.
     - shell: bash
       if: inputs.build == 'true'
       run: |
         {
-          echo "SCCACHE_DIR=$HOME/.cache/fujimod-sccache"
-          echo SCCACHE_CACHE_SIZE=1G
-          echo RUSTC_WRAPPER=sccache
           echo CARGO_INCREMENTAL=0
+          echo MBX_LEARNED_INCREMENTAL=0
+          # Keep the entire export group alive until the disposable job ends.
+          if [[ "${{ runner.environment }}" == github-hosted ]]; then
+            echo MBX_GC_AUTO=0
+          fi
         } >> "$GITHUB_ENV"
     - name: Restore compiler cache bundle
       id: compiler-cache
-      if: inputs.build == 'true' && runner.os == 'Linux' && runner.arch == 'X64'
+      if: inputs.build == 'true' && runner.environment == 'github-hosted' && runner.os == 'Linux' && runner.arch == 'X64'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ env.SCCACHE_DIR }}
-        key: sccache-disk-v1-linux-x64-${{ hashFiles('Cargo.lock', 'mise.toml') }}
-        restore-keys: sccache-disk-v1-linux-x64-
+        path: ${{ runner.temp }}/mbx-bundle
+        key: mbx-v1-linux-x64-${{ hashFiles('Cargo.lock', 'mise.toml') }}
+        restore-keys: mbx-v1-linux-x64-
+    - name: Import cached Rust compilations
+      if: steps.compiler-cache.outputs.cache-matched-key != ''
+      shell: bash
+      run: mise exec -- mbx cache import "$RUNNER_TEMP/mbx-bundle"
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       if: inputs.build == 'true'
       with:
