@@ -19800,6 +19800,17 @@
           ],
           "description": "Declared processed frame input."
         },
+        "pulse_pads": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetPulsePads"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared GPIO pads that follow tick timer pulse outputs."
+        },
         "sd_cards": {
           "description": "Declared SD cards in the slots of the SD hosts at power-on.",
           "items": {
@@ -19871,6 +19882,17 @@
             }
           ],
           "description": "Declared in-body stabilizer controller on a XPP serial port."
+        },
+        "stepper_driver": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetStepperDriver"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared stepper-motor driver on a serial port."
         },
         "still_development": {
           "anyOf": [
@@ -30038,6 +30060,52 @@
       ],
       "type": "object"
     },
+    "ResetPulsePads": {
+      "additionalProperties": false,
+      "description": "GPIO input pads that follow tick timer pulse outputs: high from each\npulse start for the pulse's duty.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "outputs": {
+          "description": "Each output: tick timer channel, then the GPIO bank, pin and external\ninterrupt line its pulses reach.",
+          "items": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "basis",
+        "outputs"
+      ],
+      "type": "object"
+    },
     "ResetRegisterChipInput": {
       "additionalProperties": false,
       "description": "A chip with one-byte register addresses: the first byte of a write selects a register,\nlater bytes write and reads return from it, and the register advances after each byte.\nOnly declared registers exist; an access to any other fails the run. At most 128\nregisters.",
@@ -31016,6 +31084,259 @@
         "name",
         "samples_per_cell",
         "signal_shift"
+      ],
+      "type": "object"
+    },
+    "ResetStepperDriver": {
+      "additionalProperties": false,
+      "description": "A stepper-motor driver on a serial port: 16-bit command words, per motor a\ncommand nibble with start bit 11, direction bit 10 and a 10-bit step count.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "motors": {
+          "description": "The driver's motors.",
+          "items": {
+            "$ref": "#/$defs/ResetStepperMotor"
+          },
+          "type": "array"
+        },
+        "port": {
+          "description": "Serial port base address.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "select": {
+          "description": "Chip-select bits of the port's register +0x10 that address the driver\nwhen it shares the port with another serial peer, such as the sub-CPU;\nwords sent without them reach that peer.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "step_ticks": {
+          "description": "Ticks per motor step.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
+        "port",
+        "step_ticks",
+        "motors"
+      ],
+      "type": "object"
+    },
+    "ResetStepperEncoder": {
+      "additionalProperties": false,
+      "description": "A two-phase position encoder turned by a stepper motor, counted by tick\ntimer channels.",
+      "properties": {
+        "counters": {
+          "description": "Tick timer channels that count the encoder, each with its rule.",
+          "items": {
+            "$ref": "#/$defs/ResetStepperEncoderCounter"
+          },
+          "type": "array"
+        },
+        "phases": {
+          "description": "GPIO bank and pin of phase A, then of phase B.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "steps_per_edge": {
+          "description": "Motor steps per encoder edge.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "phases",
+        "steps_per_edge",
+        "counters"
+      ],
+      "type": "object"
+    },
+    "ResetStepperEncoderCounter": {
+      "additionalProperties": false,
+      "description": "A tick timer channel counting a stepper encoder.",
+      "properties": {
+        "channel": {
+          "description": "Tick timer channel.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rule": {
+          "$ref": "#/$defs/StepperEncoderRule",
+          "description": "`every-edge`: one count up per edge of either phase; `phase-a`: one\ncount per phase A edge, up forward and down in reverse."
+        }
+      },
+      "required": [
+        "channel",
+        "rule"
+      ],
+      "type": "object"
+    },
+    "ResetStepperMotor": {
+      "additionalProperties": false,
+      "description": "One motor of a stepper-motor driver.",
+      "properties": {
+        "busy": {
+          "description": "GPIO bank, pin and external interrupt line that read high while it moves.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "command": {
+          "description": "Top four bits of the words that command this motor.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "encoder": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetStepperEncoder"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Two-phase position encoder the motor turns."
+        },
+        "home": {
+          "description": "Home sensor: bank, pin, external line, the position (forward steps\nfrom reset) at which it rises, and the lower or equal position below\nwhich it falls.",
+          "maxItems": 5,
+          "minItems": 5,
+          "prefixItems": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "int64",
+              "type": "integer"
+            },
+            {
+              "format": "int64",
+              "type": "integer"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "sensor": {
+          "description": "Position sensor: bank, pin, external line and steps between level changes.",
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "step_counter": {
+          "description": "Unsigned travel pulses: tick timer channel and motor steps per pulse.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "command"
       ],
       "type": "object"
     },
@@ -38707,6 +39028,14 @@
         "value"
       ],
       "type": "object"
+    },
+    "StepperEncoderRule": {
+      "description": "How a tick timer channel counts encoder edges.",
+      "enum": [
+        "every-edge",
+        "phase-a"
+      ],
+      "type": "string"
     },
     "StillEngineKind": {
       "description": "The still-processing engine a block runs.",

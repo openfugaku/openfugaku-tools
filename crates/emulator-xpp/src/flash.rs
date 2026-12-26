@@ -667,7 +667,15 @@ impl Device for FlashController {
         }
         for nor in self.nor.values_mut() {
             nor.advance(cx.now());
-            if let Some(due) = nor.next_deadline() {
+            // begin_array_write already queued this chip's completion. Every status
+            // poll reaches advance, so queuing it again here scales with poll count.
+            // Register writes have no matching ArrayWrite and still need their event.
+            if let Some(due) = nor.next_deadline()
+                && !self
+                    .array_write
+                    .as_ref()
+                    .is_some_and(|(_, write)| write.due == due)
+            {
                 cx.schedule(due, 0);
             }
         }
@@ -1171,6 +1179,24 @@ mod tests {
                 .unwrap()
                 .contains("Unsupported serial-flash command phases")
         );
+    }
+
+    #[test]
+    fn polling_does_not_duplicate_array_completion() {
+        let (mut d, aperture) = array_controller(vec![0; 0x2000]);
+        let mut h = RecordingHost::default();
+        put(&mut d, &mut h, 0x04, 0xf0001000);
+        command(&mut d, &mut h, 0x06, 0x18040, 0x01);
+        command(&mut d, &mut h, 0x21, 0x18047, 0x03);
+        let due = h.now + 10;
+        for _ in 0..8 {
+            assert_eq!(status(&mut d, &mut h), 1);
+        }
+        assert_eq!(h.events.iter().filter(|(_, at, _)| *at == due).count(), 1);
+        assert_eq!(aperture.read(WINDOW + 0x1000, 4).unwrap(), [0; 4]);
+        at(&mut d, &mut h, due);
+        assert_eq!(status(&mut d, &mut h), 0);
+        assert_eq!(aperture.read(WINDOW + 0x1000, 4).unwrap(), [0xff; 4]);
     }
 
     #[test]

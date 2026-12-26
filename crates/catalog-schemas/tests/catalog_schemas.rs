@@ -236,33 +236,34 @@ fn xt30_control_records_validate_physical_ownership_and_local_shutter_levels() {
     assert!(ids.validate(&missing, &connections).is_err());
 }
 
-#[test]
-fn xt20_control_links_complete_the_generated_inputs_and_validate() {
-    use fujimod_catalog_controls::{
-        ElectricalInput, FirmwareControlIds, FirmwareControlLinks, PhysicalControls,
-    };
+fn validated_control_links(
+    model: &str,
+    version: &str,
+) -> fujimod_catalog_controls::FirmwareControlIds {
+    use fujimod_catalog_controls::{FirmwareControlIds, FirmwareControlLinks, PhysicalControls};
     use std::collections::BTreeSet;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog");
     let read = |path: &str| -> Value {
         serde_json::from_slice(&fs::read(root.join(path)).unwrap()).unwrap()
     };
-    let body = read("bodies/xt20/body.json");
+    let body = read(&format!("bodies/{model}/body.json"));
     let physical =
-        PhysicalControls::decode_document(&read("bodies/xt20/controls.json"), "xt20 controls")
+        PhysicalControls::decode_document(&read(&format!("bodies/{model}/controls.json")), model)
             .unwrap();
+    let firmware = format!("firmware/{model}/{version}");
     let generated = FirmwareControlIds::decode_document(
-        &read("firmware/xt20/2.11/control-ids.generated.json"),
-        "xt20 generated control IDs",
+        &read(&format!("{firmware}/control-ids.generated.json")),
+        model,
     )
     .unwrap();
     let links: FirmwareControlLinks =
-        serde_json::from_value(read("firmware/xt20/2.11/control-links.json")).unwrap();
+        serde_json::from_value(read(&format!("{firmware}/control-links.json"))).unwrap();
     let selection = fujimod_catalog::ReferenceCatalog::load(&root)
         .unwrap()
-        .resolve_firmware("xt20-211")
+        .resolve_firmware(&format!("{model}-{}", version.replace('.', "")))
         .unwrap();
     let loaded =
-        FirmwareControlIds::decode_document(selection.control_ids.as_ref().unwrap(), "xt20")
+        FirmwareControlIds::decode_document(selection.control_ids.as_ref().unwrap(), model)
             .unwrap();
     let connections: BTreeSet<&str> = body["connections"]
         .as_array()
@@ -292,6 +293,77 @@ fn xt20_control_links_complete_the_generated_inputs_and_validate() {
         }
     }
 
+    loaded
+}
+
+#[test]
+fn x100f_control_links_resolve_shutter_buttons_and_focus_controls() {
+    use fujimod_catalog_controls::{ElectricalInput, facts::GpioScanner};
+
+    let loaded = validated_control_links("x100f", "2.12");
+    // S1 and S2 each have another, unwired callback row. Check the physical rows by ID.
+    let row = |id: &str, key: &str| {
+        let input = loaded.inputs.iter().find(|r| r.id == id).unwrap();
+        assert_eq!(input.debug_key.as_deref(), Some(key));
+        input.electrical.as_ref().unwrap()
+    };
+    for (id, key, pin) in [("row-1", "S1", 0), ("row-2", "S2", 1)] {
+        assert_eq!(
+            row(id, key),
+            &ElectricalInput::Gpio {
+                connection_id: format!("controls-gpio-0-{pin}"),
+                expected_level: false,
+                scanner: GpioScanner::Combined {
+                    source: pin,
+                    lower: 1,
+                    upper: 20 + pin as u16,
+                },
+            }
+        );
+    }
+    for (id, key, line) in [
+        ("row-25", "FUNCTION", "controls-gpio-0-14"),
+        ("row-92", "FUNCTION2", "controls-gpio-2-4"),
+    ] {
+        assert_eq!(
+            row(id, key),
+            &ElectricalInput::Gpio {
+                connection_id: line.to_owned(),
+                expected_level: false,
+                scanner: GpioScanner::Direct,
+            }
+        );
+    }
+    for (index, key) in ["8DIR_U", "8DIR_D", "8DIR_R", "8DIR_L"].iter().enumerate() {
+        let mut expected_levels = vec![true; 4];
+        expected_levels[index] = false;
+        assert_eq!(
+            row(&format!("row-{}", 13 + index), key),
+            &ElectricalInput::GpioContacts {
+                connection_id: "controls-contacts-11-4-11-3-11-12-11-5".to_owned(),
+                expected_levels,
+                callback: 0xc78680,
+            }
+        );
+    }
+    for (id, key, levels) in [
+        ("row-85", "MF_AF_A", [false, true]),
+        ("row-86", "MF_AF_C", [true, true]),
+        ("row-87", "MF_AF_M", [true, false]),
+    ] {
+        assert!(matches!(
+            row(id, key),
+            ElectricalInput::GpioContacts { connection_id, expected_levels, .. }
+                if connection_id == "controls-contacts-10-9-10-10" && expected_levels == &levels
+        ));
+    }
+}
+
+#[test]
+fn xt20_control_links_complete_the_generated_inputs_and_validate() {
+    use fujimod_catalog_controls::ElectricalInput;
+
+    let loaded = validated_control_links("xt20", "2.11");
     // The ladder keys, GPIO contacts and dial positions the links supply.
     let connection = |key: &str| {
         let input = loaded
