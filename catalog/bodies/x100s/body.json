@@ -2198,9 +2198,9 @@
           "input_levels": [
             3116,
             3,
-            4608,
-            15112,
-            32,
+            6656,
+            16200,
+            48,
             0,
             0,
             0,
@@ -2861,9 +2861,9 @@
             "0": 3116,
             "11": 0,
             "12": 128,
-            "2": 4608,
-            "3": 8968,
-            "4": 32
+            "2": 6656,
+            "3": 16200,
+            "4": 48
           },
           "profile_name": "Synthetic normal-power boot; shutter GPIO0.2/3, VIEW GPIO4.5 and viewfinder lever GPIO3.13 released high; ADC8/9 released at zero. Other lines remain borrowed and unmeasured."
         },
@@ -3213,6 +3213,38 @@
           "port": 3,
           "pin": 12,
           "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-4",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 4
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-2-11",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 2,
+          "pin": 11,
+          "active_level": false
         }
       ]
     }

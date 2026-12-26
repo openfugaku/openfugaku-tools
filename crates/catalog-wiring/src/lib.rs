@@ -2853,4 +2853,187 @@ mod tests {
         ));
         assert_eq!(wire.scanner_record.unwrap().physical, 28);
     }
+
+    #[test]
+    fn x100s_last_controls_resolve_their_firmware_inputs_and_rest_released() {
+        use fujimod_catalog_controls::AdcInterval;
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("x100s-121")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        let control = |id: &str| {
+            located
+                .controls
+                .iter()
+                .find(|row| row.id == id)
+                .unwrap_or_else(|| panic!("missing control {id}"))
+        };
+
+        let q = control("quick_menu_button");
+        assert_eq!(q.unavailable, None);
+        assert_eq!(q.keys, ["K_Q"]);
+        assert_eq!(q.action("press"), Some(&["K_Q".to_owned()][..]));
+        let super::WireKind::Adc {
+            channel: 9,
+            intervals,
+            ..
+        } = &q.input["K_Q"][0].kind
+        else {
+            panic!("expected Q button ADC9 wire");
+        };
+        let [AdcInterval::Literal { lower, upper, .. }] = intervals.as_slice() else {
+            panic!("expected one literal Q button band");
+        };
+        assert_eq!((*lower, *upper), (783, 825));
+
+        let drive = control("drive_button");
+        assert_eq!(drive.unavailable, None);
+        assert_eq!(drive.keys, ["row-9"]);
+        assert_eq!(drive.action("press"), Some(&["row-9".to_owned()][..]));
+        let wire = &drive.input["row-9"][0];
+        assert!(matches!(
+            wire.kind,
+            super::WireKind::Gpio {
+                port: 2,
+                pin: 11,
+                active_level: 0,
+            }
+        ));
+        assert_eq!(wire.scanner_record.unwrap().physical, 24);
+
+        let exposure = control("exposure_compensation_dial");
+        assert_eq!(exposure.unavailable, None);
+        assert_eq!(exposure.positions.len(), 13);
+        let expected_exposure = [
+            ("-2", "row-56", 14194u32, 14192u32),
+            ("-5/3", "row-55", 14190, 14188),
+            ("-4/3", "row-54", 14186, 14184),
+            ("-1", "row-53", 14182, 14180),
+            ("-2/3", "row-52", 14178, 14176),
+            ("-1/3", "row-51", 14174, 14172),
+            ("0", "row-50", 14170, 14168),
+            ("1/3", "row-49", 14166, 14164),
+            ("2/3", "row-48", 14162, 14160),
+            ("+1", "row-47", 14158, 14156),
+            ("4/3", "row-46", 14154, 14152),
+            ("5/3", "row-45", 14150, 14148),
+            ("+2", "row-44", 14146, 14144),
+        ];
+        for (position, key, lower, upper) in expected_exposure {
+            let entry = exposure
+                .positions
+                .iter()
+                .find(|entry| entry.position == position)
+                .unwrap_or_else(|| panic!("missing position {position}"));
+            assert_eq!(entry.keys, [key]);
+            assert_eq!(entry.active, Some(true));
+            let super::WireKind::Adc {
+                channel: 4,
+                intervals,
+                ..
+            } = &exposure.input[key][0].kind
+            else {
+                panic!("expected ADC4 wire for {position}");
+            };
+            let [
+                AdcInterval::ConfigurationU16 {
+                    lower: actual_lower,
+                    upper: actual_upper,
+                    ..
+                },
+            ] = intervals.as_slice()
+            else {
+                panic!("expected one configured band for {position}");
+            };
+            assert_eq!((*actual_lower, *actual_upper), (lower, upper), "{position}");
+        }
+
+        let shutter = control("shutter_speed_dial");
+        assert_eq!(shutter.unavailable, None);
+        assert_eq!(shutter.positions.len(), 14);
+        let expected_shutter = [
+            ("A", "row-30", 14082u32, 14080u32),
+            ("4000", "row-31", 14086, 14084),
+            ("2000", "row-32", 14090, 14088),
+            ("1000", "row-33", 14094, 14092),
+            ("500", "row-34", 14098, 14096),
+            ("250", "row-35", 14102, 14100),
+            ("125", "row-36", 14106, 14104),
+            ("60", "row-37", 14110, 14108),
+            ("30", "row-38", 14114, 14112),
+            ("15", "row-39", 14118, 14116),
+            ("8", "row-40", 14122, 14120),
+            ("4", "row-41", 14126, 14124),
+            ("2", "row-42", 14130, 14128),
+            ("B", "row-43", 14134, 14132),
+        ];
+        for (position, key, lower, upper) in expected_shutter {
+            let entry = shutter
+                .positions
+                .iter()
+                .find(|entry| entry.position == position)
+                .unwrap_or_else(|| panic!("missing position {position}"));
+            assert_eq!(entry.keys, [key]);
+            assert_eq!(entry.active, Some(true));
+            let super::WireKind::Adc {
+                channel: 3,
+                intervals,
+                ..
+            } = &shutter.input[key][0].kind
+            else {
+                panic!("expected ADC3 wire for {position}");
+            };
+            let [
+                AdcInterval::ConfigurationU16 {
+                    lower: actual_lower,
+                    upper: actual_upper,
+                    ..
+                },
+            ] = intervals.as_slice()
+            else {
+                panic!("expected one configured band for {position}");
+            };
+            assert_eq!((*actual_lower, *actual_upper), (lower, upper), "{position}");
+        }
+
+        let body: serde_json::Value =
+            serde_json::from_str(include_str!("../../../catalog/bodies/x100s/body.json")).unwrap();
+        let reset = &body["hardware"]["reset_inputs"]["inputs"]["gpio"]["gpio_inputs"];
+        let levels =
+            body["hardware"]["board"]["native_device_inputs"]["serial_gpio"]["input_levels"]
+                .as_array()
+                .unwrap();
+        for (port, level) in [(2usize, 6656u64), (3, 16200), (4, 48)] {
+            assert_eq!(
+                reset[port.to_string()].as_u64(),
+                Some(level),
+                "reset port {port}"
+            );
+            assert_eq!(levels[port].as_u64(), Some(level), "native port {port}");
+        }
+        // DRIVE (2-11), Fn (4-4), CMD_PUSH (3-10) and focus M (3-6) rest
+        // released high; focus S (3-7) stays low.
+        assert_eq!(
+            levels[2].as_u64().unwrap() >> 11 & 1,
+            1,
+            "DRIVE rests released"
+        );
+        assert_eq!(levels[4].as_u64().unwrap() >> 4 & 1, 1, "Fn rests released");
+        assert_eq!(
+            levels[3].as_u64().unwrap() >> 10 & 1,
+            1,
+            "CMD_PUSH rests released"
+        );
+        assert_eq!(
+            levels[3].as_u64().unwrap() >> 6 & 1,
+            1,
+            "focus M rests released"
+        );
+        assert_eq!(
+            levels[3].as_u64().unwrap() >> 7 & 1,
+            0,
+            "focus S stays selected"
+        );
+    }
 }
