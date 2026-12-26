@@ -44,6 +44,36 @@
       "name": "face",
       "address": 41773056,
       "size": 460800
+    },
+    {
+      "name": "render_surface_0",
+      "address": 42233856,
+      "size": 3145728
+    },
+    {
+      "name": "render_surface_1",
+      "address": 45379584,
+      "size": 3145728
+    },
+    {
+      "name": "render_surface_2",
+      "address": 48525312,
+      "size": 3145728
+    },
+    {
+      "name": "render_surface_3",
+      "address": 511921984,
+      "size": 3686400
+    },
+    {
+      "name": "render_surface_4",
+      "address": 520216384,
+      "size": 3686400
+    },
+    {
+      "name": "render_surface_5",
+      "address": 528510976,
+      "size": 3686400
     }
   ],
   "locator_failures": []
