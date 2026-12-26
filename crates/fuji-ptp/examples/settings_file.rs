@@ -104,6 +104,9 @@ fn main() -> Result<()> {
                 if let Some((old, new)) = plan.checksum_change() {
                     println!("Checksum {old:#06x} -> {new:#06x}");
                 }
+                if let Some((old, new)) = plan.upload_checksum_change() {
+                    println!("Upload checksum {old:#010x} -> {new:#010x}");
+                }
                 output.map(|_| plan.apply(&source)).transpose()?
             };
             if let (Some(path), Some(edited)) = (output, edited) {
@@ -129,7 +132,16 @@ fn main() -> Result<()> {
             print_look(legacy::Inspector::new(&load(path)?)?.inspect_look(slot.parse()?)?)?;
         }
         ["legacy-checksum", path] => {
-            let sum = legacy::Inspector::new(&load(path)?)?
+            let file = load(path)?;
+            let inspector = legacy::Inspector::new(&file)?;
+            if let Some(sum) = inspector.upload_checksum() {
+                println!(
+                    "Stored {:#010x}, upload requires {:#010x}",
+                    sum.stored, sum.computed
+                );
+                return Ok(());
+            }
+            let sum = inspector
                 .checksum()
                 .ok_or("no checksum rule for this layout")?;
             println!("Stored {:#06x}, computed {:#06x}", sum.stored, sum.computed);

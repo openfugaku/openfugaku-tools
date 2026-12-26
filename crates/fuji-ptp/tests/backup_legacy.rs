@@ -179,3 +179,151 @@ fn bounded_diffs_include_names_and_preserve_unknown_bytes() {
     let invalid = patch(&original, 31658 + 67, &[0xff]);
     assert!(Inspector::new(&invalid).unwrap().slot(1).is_err());
 }
+fn gfx50r() -> SettingsFile {
+    patch(&file("GFX 50R", 5660), 452, &[4])
+}
+#[test]
+fn gfx50r_needs_its_model_size_and_settings_version() {
+    let f = gfx50r();
+    let reader = Inspector::new(&f).unwrap();
+    assert_eq!(reader.layout(), Layout::GFX50R);
+    assert!(reader.firmware_evidence().contains("3.11"));
+    assert!(Inspector::new(&file("GFX 50R", 5660)).is_err());
+    assert!(Inspector::new(&patch(&f, 452, &[5])).is_err());
+    for model in ["GFX 50S", "GFX50R", "GFX 50R II"] {
+        assert!(Inspector::new(&patch(&file(model, 5660), 452, &[4])).is_err());
+    }
+    assert!(Inspector::new(&patch(&file("GFX 50R", 5661), 452, &[4])).is_err());
+    assert!(Inspector::new(&file("X100F", 5660)).unwrap().layout() == Layout::X100F);
+}
+#[test]
+fn gfx50r_is_the_x100f_layout_with_color_chrome_before_grain() {
+    let a = 3909 + 2 * 256;
+    let mut f = gfx50r();
+    for (at, raw) in [(a + 12, 2), (a + 13, 1), (a + 95, 1), (a + 7, 7)] {
+        f = patch(&f, at, &[raw]);
+    }
+    let f = patch(&f, a + 69, b"SYNTHETIC NAME\0");
+    let reader = Inspector::new(&f).unwrap();
+    let slot = reader.slot(3).unwrap();
+    assert_eq!(slot.name.as_deref(), Some("SYNTHETIC NAME"));
+    let at = |setting| slot.fields.iter().find(|f| f.setting == setting).unwrap();
+    assert_eq!(at(Setting::ColorChrome).offset, a + 12);
+    assert_eq!(at(Setting::ColorChrome).meaning.as_deref(), Some("STRONG"));
+    assert_eq!(at(Setting::Grain).offset, a + 13);
+    assert_eq!(at(Setting::Grain).raw, 1);
+    assert_eq!(at(Setting::SmoothSkin).meaning.as_deref(), Some("WEAK"));
+    let look = reader.inspect_look(3).unwrap();
+    assert_eq!(look.recipe.name, "SYNTHETIC NAME");
+    assert_eq!(look.recipe.settings[&Setting::Color], Value::Integer(-2));
+    assert!(look.unresolved.contains_key(&Setting::Grain));
+    let strong = patch(&f, a + 95, &[2]);
+    assert_eq!(
+        Inspector::new(&strong)
+            .unwrap()
+            .inspect_look(3)
+            .unwrap()
+            .unresolved[&Setting::SmoothSkin],
+        [2]
+    );
+    // A 26-byte name has no terminator before the next mapped field.
+    let full = patch(&f, a + 69, &[b'N'; 26]);
+    assert_eq!(
+        Inspector::new(&full)
+            .unwrap()
+            .slot(3)
+            .unwrap()
+            .name
+            .unwrap()
+            .len(),
+        26
+    );
+    assert!(
+        Inspector::new(&patch(&f, a + 69, &[0xff]))
+            .unwrap()
+            .slot(3)
+            .is_err()
+    );
+    let x100f = file("X100F", 5660);
+    assert!(
+        Inspector::new(&x100f)
+            .unwrap()
+            .slot(3)
+            .unwrap()
+            .name
+            .is_none()
+    );
+}
+#[test]
+fn gfx50r_kelvin_slots_read_the_shared_shift() {
+    let a = 3909;
+    let f = patch(&patch(&gfx50r(), 676, &[7, 11]), a - 33, &[8]);
+    let f = patch(&f, a - 32, &[12]);
+    let look = Inspector::new(&f).unwrap().inspect_look(1).unwrap();
+    assert_eq!(look.recipe.settings[&Setting::Kelvin], Value::Integer(4500));
+    assert_eq!(
+        look.recipe.settings[&Setting::WhiteBalanceRed],
+        Value::Integer(2)
+    );
+    assert_eq!(
+        look.recipe.settings[&Setting::WhiteBalanceBlue],
+        Value::Integer(-2)
+    );
+    // The other modes' pairs are unmeasured, and so is index 12 off the GFX 50R.
+    let daylight = patch(&f, a - 33, &[1]);
+    let look = Inspector::new(&daylight).unwrap().inspect_look(1).unwrap();
+    assert!(!look.recipe.settings.contains_key(&Setting::WhiteBalanceRed));
+    assert!(!look.unresolved.contains_key(&Setting::WhiteBalanceRed));
+    let out_of_range = patch(&f, 676, &[19]);
+    let look = Inspector::new(&out_of_range)
+        .unwrap()
+        .inspect_look(1)
+        .unwrap();
+    assert_eq!(look.unresolved[&Setting::WhiteBalanceRed], [19]);
+    let x100f = patch(&patch(&file("X100F", 5660), a - 33, &[8]), a - 32, &[12]);
+    let look = Inspector::new(&x100f).unwrap().inspect_look(1).unwrap();
+    assert_eq!(look.unresolved[&Setting::Kelvin], [12]);
+    assert!(!look.recipe.settings.contains_key(&Setting::WhiteBalanceRed));
+}
+#[test]
+fn gfx50r_upload_checksum_covers_the_settings_and_slots_only() {
+    let f = gfx50r();
+    let reader = Inspector::new(&f).unwrap();
+    assert!(reader.checksum().is_none());
+    // The settings version byte is the only nonzero byte summed.
+    assert_eq!(
+        reader.upload_checksum().unwrap(),
+        UploadChecksum {
+            stored: 0,
+            computed: 4
+        }
+    );
+    for (at, summed) in [
+        (167, false),
+        (168, true),
+        (3107, true),
+        (3719, true),
+        (3720, false),
+        (3867, false),
+        (3868, true),
+        (5659, true),
+    ] {
+        let sum = Inspector::new(&patch(&f, at, &[0xff]))
+            .unwrap()
+            .upload_checksum()
+            .unwrap();
+        assert_eq!(sum.computed, if summed { 4 + 0xff } else { 4 }, "{at}");
+    }
+    let stored = patch(&f, 3108, &[1, 2, 3, 4]);
+    let sum = Inspector::new(&stored).unwrap().upload_checksum().unwrap();
+    assert_eq!((sum.stored, sum.computed), (0x0403_0201, 4));
+    for model in ["X100F", "X-T3"] {
+        let len = if model == "X-T3" { 33404 } else { 5660 };
+        assert!(
+            Inspector::new(&file(model, len))
+                .unwrap()
+                .upload_checksum()
+                .is_none()
+        );
+    }
+}

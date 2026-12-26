@@ -326,8 +326,11 @@ mod tests {
 
     #[test]
     fn legacy_import_checks_the_xt3_checksum_and_preserves_unknown_grain_size() {
-        for (model, len) in [("X100F", 5660usize), ("X-T3", 33404)] {
+        for (model, len) in [("X100F", 5660usize), ("X-T3", 33404), ("GFX 50R", 5660)] {
             let mut bytes = vec![0; len];
+            if model == "GFX 50R" {
+                bytes[452] = 4;
+            }
             bytes[..20].copy_from_slice(b"FUJIFILMX-BACKUP0100");
             bytes[20..20 + model.len()].copy_from_slice(model.as_bytes());
             bytes[0x98..0x9c].copy_from_slice(&0xa8u32.to_le_bytes());

@@ -67,7 +67,7 @@ cannot be distinguished from the requested conversion by handle alone.
    Reconnect after interruption during I/O or `State::Uncertain`. Account for
    any late result before issuing another conversion.
 
-`recipe::from_native_look` converts an inspected X100F, X-T3, X-T5 or X100VI backup look
+`recipe::from_native_look` converts an inspected X100F, X-T3, GFX 50R, X-T5 or X100VI backup look
 to `Settings` when its reported fields are resolved and supported by D185.
 If the inspector reports unresolved bytes, review those fields before using
 `recipe::to_settings` with a deliberately edited recipe.
@@ -294,11 +294,11 @@ Not yet confirmed on a camera:
 [`photo-metadata`](../photo-metadata/README.md) for JPEG, RAF, HEIF and TIFF,
 the [XRFC converter](XRAW_RECIPE.md) for FP1/FP2/FP3, and
 [`fuji-ptp`](../fuji-ptp/SETTINGS.md) for a FujiKit look, portable SDK recipe
-or a single X100F, X-T3, X-T5 or X100VI backup slot. Look and slot numbers start at 1.
+or a single X100F, X-T3, GFX 50R, X-T5 or X100VI backup slot. Look and slot numbers start at 1.
 For an X-E5 film simulation dial position, use `Source::Xe5Dial` or
 `recipe_file xe5-dial FILE POSITION` with a position from 1 to 3. The dial
 uses its own [native file layout](../fuji-ptp/XE5_DIAL.md).
-Use `Source::LegacyBackup` or `recipe_file legacy FILE SLOT` for X100F and X-T3.
+Use `Source::LegacyBackup` or `recipe_file legacy FILE SLOT` for X100F, X-T3 and GFX 50R.
 The X-T3 and X-T5 imports check their respective sample checksum rules. For investigating
 other X-T5 files, use the read-only inspector directly. X100VI currently
 requires the 1.31 layout. Neither route authorizes restoring the source file.

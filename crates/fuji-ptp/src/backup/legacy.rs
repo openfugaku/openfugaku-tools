@@ -1,11 +1,13 @@
-//! X100F and X-T3 sample-layout inspection and reviewed offline editing. Firmware was not recorded
-//! by the public layout source. Numeric protocol facts are independently encoded
-//! from grawji 7cd98fe46b48ee0112b784b12019fbfd78a77838; see LEGACY_BACKUP.md.
+//! X100F, X-T3 and GFX 50R layout inspection and reviewed offline editing. Firmware was not recorded
+//! by the public X100F and X-T3 layout source. Numeric protocol facts are independently encoded
+//! from grawji 7cd98fe46b48ee0112b784b12019fbfd78a77838; the GFX 50R facts are an owner's
+//! controlled comparisons on firmware 3.11. See LEGACY_BACKUP.md.
 mod edit;
 use super::{NativeLook, SettingsFile};
 use crate::recipe::{Recipe, Setting, Value};
 pub use edit::{Consequence, EditPlan, NameEdit, SlotEdit};
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 pub const SOURCE: &str = "https://github.com/p5k369/grawji/blob/7cd98fe46b48ee0112b784b12019fbfd78a77838/src/grawji/camera/backup_recipe.py";
 
@@ -13,7 +15,16 @@ pub const SOURCE: &str = "https://github.com/p5k369/grawji/blob/7cd98fe46b48ee01
 pub enum Layout {
     X100F,
     XT3,
+    /// The X100F layout with Color Chrome inserted before Grain.
+    GFX50R,
 }
+/// GFX 50R: the settings layout version the measured files carry.
+const GFX50R_VERSION: (usize, u8) = (452, 4);
+/// GFX 50R: one red and blue shift pair per white balance mode, shared by
+/// every slot. Only the Kelvin pair's position is measured.
+const GFX50R_KELVIN_SHIFT: usize = 676;
+const GFX50R_SUM: Range<usize> = 3108..3112;
+const GFX50R_SUMMED: [Range<usize>; 2] = [168..3720, 3868..5660];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
     pub setting: Setting,
@@ -64,6 +75,13 @@ pub struct Checksum {
     /// Agreement with one published sample-layout rule, not authenticity.
     pub matches: bool,
 }
+/// The sum a GFX 50R requires of a file it is sent. Its own downloads need
+/// not carry it, so a difference says nothing about a downloaded file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UploadChecksum {
+    pub stored: u32,
+    pub computed: u32,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Difference {
     Field {
@@ -88,7 +106,10 @@ impl<'a> Inspector<'a> {
         let layout = match (file.model(), file.bytes().len()) {
             ("X100F", 5660) => Layout::X100F,
             ("X-T3", 33404) => Layout::XT3,
-            _ => return Err("not a documented X100F/X-T3 sample layout".into()),
+            ("GFX 50R", 5660) if file.bytes()[GFX50R_VERSION.0] == GFX50R_VERSION.1 => {
+                Layout::GFX50R
+            }
+            _ => return Err("not a documented X100F/X-T3/GFX 50R layout".into()),
         };
         Ok(Self { file, layout })
     }
@@ -96,14 +117,17 @@ impl<'a> Inspector<'a> {
         self.layout
     }
     pub fn firmware_evidence(&self) -> &'static str {
-        "Unrecorded in public layout source; sample layout only"
+        match self.layout {
+            Layout::X100F | Layout::XT3 => "Unrecorded in public layout source; sample layout only",
+            Layout::GFX50R => "Owner comparisons on firmware 3.11, settings layout version 4",
+        }
     }
     fn anchor(&self, slot: u8) -> Result<usize, String> {
         if !(1..=7).contains(&slot) {
             return Err("slot outside C1-C7".into());
         }
         Ok(match self.layout {
-            Layout::X100F => 3909,
+            Layout::X100F | Layout::GFX50R => 3909,
             Layout::XT3 => 31658,
         } + usize::from(slot - 1) * 256)
     }
@@ -123,6 +147,20 @@ impl<'a> Inspector<'a> {
                 (Shadow, a + 11),
                 (Grain, a + 12),
             ],
+            Layout::GFX50R => vec![
+                (FilmSimulation, a),
+                (WhiteBalance, a - 33),
+                (Kelvin, a - 32),
+                (NoiseReduction, a - 7),
+                (DynamicRange, a + 3),
+                (Color, a + 7),
+                (Sharpness, a + 9),
+                (Highlight, a + 10),
+                (Shadow, a + 11),
+                (ColorChrome, a + 12),
+                (Grain, a + 13),
+                (SmoothSkin, a + 95),
+            ],
             Layout::XT3 => vec![
                 (FilmSimulation, a),
                 (WhiteBalance, a - 34),
@@ -141,16 +179,22 @@ impl<'a> Inspector<'a> {
     }
     pub fn slot(&self, slot: u8) -> Result<Slot, String> {
         let a = self.anchor(slot)?;
-        let name = if self.layout == Layout::XT3 {
-            let bytes = &self.file.bytes()[a + 67..a + 83];
-            let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
-            if !bytes[..end].iter().all(|b| (0x20..=0x7e).contains(b)) {
-                return Err("unrecognized X-T3 slot name encoding".into());
-            }
-            Some(String::from_utf8(bytes[..end].to_vec()).unwrap())
-        } else {
-            None
+        // The GFX 50R name runs up to the next mapped field; its limit is unmeasured.
+        let name = match self.layout {
+            Layout::X100F => None,
+            Layout::XT3 => Some(a + 67..a + 83),
+            Layout::GFX50R => Some(a + 69..a + 95),
         };
+        let name = name
+            .map(|span| {
+                let bytes = &self.file.bytes()[span];
+                let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+                if !bytes[..end].iter().all(|b| (0x20..=0x7e).contains(b)) {
+                    return Err("unrecognized slot name encoding");
+                }
+                Ok(String::from_utf8(bytes[..end].to_vec()).unwrap())
+            })
+            .transpose()?;
         let fields = self
             .positions(slot)?
             .into_iter()
@@ -223,6 +267,17 @@ impl<'a> Inspector<'a> {
             };
             result.add(field.setting, &[field.raw], value);
         }
+        // A GFX 50R slot reads with its mode's shared shift, stored as 9 - shift.
+        if self.layout == Layout::GFX50R && wb == 8 {
+            for (setting, at) in [
+                (Setting::WhiteBalanceRed, GFX50R_KELVIN_SHIFT),
+                (Setting::WhiteBalanceBlue, GFX50R_KELVIN_SHIFT + 1),
+            ] {
+                let raw = self.file.bytes()[at];
+                let shift = (raw <= 18).then(|| Value::Integer(9 - i32::from(raw)));
+                result.add(setting, &[raw], shift);
+            }
+        }
         Ok(result)
     }
     /// X100F has no published whole-file checksum rule here: None is not proof
@@ -245,6 +300,23 @@ impl<'a> Inspector<'a> {
             stored,
             computed,
             matches: stored == computed,
+        })
+    }
+    /// The GFX 50R sum over the settings before the slots, its own four
+    /// bytes counted as zero, and every slot. None for the other layouts.
+    pub fn upload_checksum(&self) -> Option<UploadChecksum> {
+        if self.layout != Layout::GFX50R {
+            return None;
+        }
+        let b = self.file.bytes();
+        let computed = GFX50R_SUMMED
+            .into_iter()
+            .flatten()
+            .filter(|at| !GFX50R_SUM.contains(at))
+            .fold(0u32, |sum, at| sum.wrapping_add(u32::from(b[at])));
+        Some(UploadChecksum {
+            stored: u32::from_le_bytes(b[GFX50R_SUM].try_into().unwrap()),
+            computed,
         })
     }
     /// Mapped field/name differences only, not a complete-file or integrity diff.
@@ -313,6 +385,7 @@ fn decode(layout: Layout, setting: Setting, raw: u8) -> Option<Value> {
         }),
         // Only this index/temperature pair is explicitly measured by the source.
         Kelvin if raw == 10 => Some(Value::Integer(5000)),
+        Kelvin if raw == 12 && layout == Layout::GFX50R => Some(Value::Integer(4500)),
         NoiseReduction if raw <= 8 => Some(Value::Integer(i32::from(raw) - 4)),
         DynamicRange => match raw {
             0 => choice("AUTO"),
@@ -338,6 +411,12 @@ fn decode(layout: Layout, setting: Setting, raw: u8) -> Option<Value> {
             0 => "OFF",
             1 => "WEAK",
             2 => "STRONG",
+            _ => return None,
+        }),
+        // STRONG is unmeasured.
+        SmoothSkin => choice(match raw {
+            0 => "OFF",
+            1 => "WEAK",
             _ => return None,
         }),
         _ => None,

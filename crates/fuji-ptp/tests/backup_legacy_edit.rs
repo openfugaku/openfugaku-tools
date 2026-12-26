@@ -233,3 +233,111 @@ fn xt3_names_preserve_padding_and_require_explicit_bounded_ascii() {
             .is_err()
     );
 }
+fn gfx50r() -> SettingsFile {
+    patch(&file("GFX 50R"), 452, &[4])
+}
+#[test]
+fn gfx50r_edits_seal_the_candidate_whatever_the_source_stored() {
+    let a = 3909 + 256;
+    // A camera's own download after a restore: a stored sum the rule does not give.
+    let f = patch(&gfx50r(), 3108, &[0xa9, 0x31, 0, 0]);
+    let f = patch(&f, a - 32, &[10]);
+    let reader = Inspector::new(&f).unwrap();
+    let before = reader.upload_checksum().unwrap();
+    assert_ne!(before.stored, before.computed);
+    let plan = reader
+        .plan_edits(&[
+            edit(2, Setting::ColorChrome, Value::Choice("STRONG".into())),
+            edit(2, Setting::Grain, Value::Choice("OFF".into())),
+            edit(2, Setting::SmoothSkin, Value::Choice("WEAK".into())),
+            edit(2, Setting::WhiteBalance, Value::Choice("KELVIN".into())),
+            edit(2, Setting::Kelvin, Value::Integer(4500)),
+            edit(2, Setting::Sharpness, Value::Integer(-4)),
+        ])
+        .unwrap();
+    assert_eq!(plan.checksum_change(), None);
+    let out = plan.apply(&f).unwrap();
+    let after = Inspector::new(&out).unwrap().upload_checksum().unwrap();
+    assert_eq!(after.stored, after.computed);
+    assert_eq!(
+        plan.upload_checksum_change(),
+        Some((before.stored, after.stored))
+    );
+    assert_eq!(
+        [
+            out.bytes()[a + 12],
+            out.bytes()[a + 13],
+            out.bytes()[a + 95]
+        ],
+        [2, 2, 1]
+    );
+    assert_eq!(
+        [out.bytes()[a - 33], out.bytes()[a - 32], out.bytes()[a + 9]],
+        [8, 12, 8]
+    );
+    assert_eq!(out.bytes()[500], 173);
+    assert_eq!(out.body_identity(), f.body_identity());
+    assert!(!format!("{plan:?}").contains("SECRET"));
+    let changed: Vec<_> = (0..5660)
+        .filter(|at| f.bytes()[*at] != out.bytes()[*at])
+        .collect();
+    let mut expected = vec![3108, 3109, a - 33, a - 32, a + 9, a + 12, a + 13, a + 95];
+    expected.sort_unstable();
+    assert_eq!(changed, expected);
+    assert!(plan.apply(&patch(&f, 500, &[1])).is_err());
+    // A no-op still seals: the candidate is what a camera would accept.
+    let plan = reader
+        .plan_edits(&[edit(1, Setting::Sharpness, Value::Integer(4))])
+        .unwrap();
+    assert!(plan.changes().is_empty());
+    let sum = Inspector::new(&plan.apply(&f).unwrap())
+        .unwrap()
+        .upload_checksum()
+        .unwrap();
+    assert_eq!(sum.stored, sum.computed);
+}
+#[test]
+fn gfx50r_rejects_what_was_not_measured() {
+    let f = patch(&gfx50r(), 3909 - 32, &[10]);
+    let reader = Inspector::new(&f).unwrap();
+    for bad in [
+        edit(1, Setting::SmoothSkin, Value::Choice("STRONG".into())),
+        edit(1, Setting::FilmSimulation, Value::Choice("ETERNA".into())),
+        edit(1, Setting::WhiteBalanceRed, Value::Integer(2)),
+        edit(1, Setting::Grain, Value::Choice("WEAK SMALL".into())),
+    ] {
+        assert!(reader.plan_edits(&[bad]).is_err());
+    }
+    let kelvin = |value| {
+        reader.plan_edits(&[
+            edit(1, Setting::WhiteBalance, Value::Choice("KELVIN".into())),
+            edit(1, Setting::Kelvin, Value::Integer(value)),
+        ])
+    };
+    assert!(kelvin(5000).is_ok());
+    assert!(kelvin(4500).is_ok());
+    assert!(kelvin(4800).is_err());
+    let rename = [NameEdit {
+        slot: 1,
+        name: "NAME".into(),
+    }];
+    assert!(
+        reader
+            .plan_with_names(&[], &rename)
+            .unwrap_err()
+            .contains("unmeasured")
+    );
+    let x100f = file("X100F");
+    let reader = Inspector::new(&x100f).unwrap();
+    assert!(
+        reader
+            .plan_edits(&[edit(1, Setting::SmoothSkin, Value::Choice("WEAK".into()))])
+            .is_err()
+    );
+    assert!(
+        reader
+            .plan_with_names(&[], &rename)
+            .unwrap_err()
+            .contains("X100F")
+    );
+}

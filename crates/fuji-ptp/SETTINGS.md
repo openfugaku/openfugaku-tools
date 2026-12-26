@@ -387,7 +387,10 @@ Copying an active look leaves an already inactive destination size alone.
 
 `backup::legacy::Inspector::new(&file)` expects an X100F file of exactly 5,660 bytes
 or an X-T3 file of exactly 33,404 bytes after the normal `SettingsFile` header
-and payload bounds checks. The published samples have no recorded firmware
+and payload bounds checks. A [GFX 50R](LEGACY_BACKUP.md#gfx-50r) file of 5,660
+bytes with settings layout version 4 is read the same way: the X100F positions
+with Color Chrome before Grain, Smooth Skin, a name and, on a Kelvin slot, the
+shared white balance shift. The published samples have no recorded firmware
 version. See [reviewed offline edits](LEGACY_BACKUP.md) to create a local copy.
 For USB, use the original receipt or pass the exact edit plan to
 [`Backup::plan_restore`](RESTORE.md) on the current download.
@@ -406,7 +409,9 @@ grain strengths that lack a grain size. Grain OFF is unambiguous. For Kelvin,
 the only confirmed pair here is index 10 for 5000 K.
 
 `checksum()` compares the stored and computed X-T3 checksums. X100F returns
-`None` because the reference supplies no whole-file rule. `diff` compares
+`None` because the reference supplies no whole-file rule. GFX 50R returns
+`None` too: `upload_checksum()` gives the sum that camera requires of an
+upload, which its own downloads need not carry. `diff` compares
 mapped fields and names between two files of the same layout, ignoring body
 identity and unmapped bytes.
 
