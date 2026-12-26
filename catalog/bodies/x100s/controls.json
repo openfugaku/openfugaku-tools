@@ -728,8 +728,8 @@
           "label": "4"
         },
         {
-          "id": "2",
-          "label": "2"
+          "id": "T",
+          "label": "T"
         },
         {
           "id": "B",
@@ -840,7 +840,7 @@
               "asserted": true
             },
             {
-              "id": "2",
+              "id": "T",
               "key": {
                 "kind": "scanner_row",
                 "row": "row-42"

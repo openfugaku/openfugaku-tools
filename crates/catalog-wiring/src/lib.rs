@@ -2965,7 +2965,7 @@ mod tests {
             ("15", "row-39", 14118, 14116),
             ("8", "row-40", 14122, 14120),
             ("4", "row-41", 14126, 14124),
-            ("2", "row-42", 14130, 14128),
+            ("T", "row-42", 14130, 14128),
             ("B", "row-43", 14134, 14132),
         ];
         for (position, key, lower, upper) in expected_shutter {
@@ -3034,6 +3034,18 @@ mod tests {
             levels[3].as_u64().unwrap() >> 7 & 1,
             0,
             "focus S stays selected"
+        );
+        let adc = body["hardware"]["board"]["native_device_inputs"]["adc"]["samples"]
+            .as_array()
+            .unwrap();
+        let reset_adc = body["hardware"]["reset_inputs"]["inputs"]["power"]["adc_samples"]
+            .as_array()
+            .unwrap();
+        assert_eq!(adc[4].as_u64(), Some(486), "default exposure dial sample");
+        assert_eq!(
+            reset_adc[4].as_u64(),
+            Some(486),
+            "reset exposure dial sample"
         );
     }
 }
