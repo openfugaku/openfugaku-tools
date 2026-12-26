@@ -77,7 +77,7 @@
       "kernel_unit": "kernel",
       "loader_handoff": {
         "address": 63596,
-        "basis": "The X100V stock RAM capture observed the 0x5d0-byte loader boot-information block at 0x0000f86c and its identical kernel copy. The cold-boot word is a declared virtual input because its reset-time physical value was not sampled.",
+        "basis": "The X100V stock RAM capture observed the 0x5d0-byte loader boot-information block at 0x0000f86c and its identical kernel copy, with the NOR manufacturer word 0x20 in both. The cold-boot word is a declared virtual input because its reset-time physical value was not sampled.",
         "fill": 0,
         "size": 1488,
         "words": [
@@ -85,6 +85,11 @@
             "name": "Virtual cold-boot reason at +0x140",
             "offset": 320,
             "value": 4
+          },
+          {
+            "name": "Observed NOR manufacturer at +0x5cc",
+            "offset": 1484,
+            "value": 32
           }
         ]
       },
