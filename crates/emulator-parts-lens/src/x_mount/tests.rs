@@ -1962,6 +1962,7 @@ fn catalog_lenses_load_and_invented_records_match_the_generator() {
             && description.id != "xf23mmf1.4-r-lens"
             && description.id != "xf50mmf1.0-r-wr-lens"
             && description.id != "xc16-50-lens"
+            && description.id != "xf70-300-lens"
         {
             continue;
         }
@@ -2010,7 +2011,7 @@ fn catalog_lenses_load_and_invented_records_match_the_generator() {
             }
         }
     }
-    assert_eq!(seen, 7);
+    assert_eq!(seen, 8);
 }
 
 fn synthetic_page(seed: u8) -> Vec<u8> {
