@@ -102,7 +102,8 @@ power zoom, which bodies drive through its zoom motor.
 
 A body's catalog can name its default lens part. For an EXR II body, the
 camera description's `lens` field accepts a path to a lens part directory or
-to its description file, relative to the camera description.
+to its description file, relative to the camera description. An X-Processor 5
+body takes a catalog lens part there, in place of its own lens.
 
 Python's `Board.open_camera(..., lens=...)` uses the same lens path.
 

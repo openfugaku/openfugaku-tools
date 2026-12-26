@@ -183,3 +183,17 @@ fn cards_are_accepted_by_the_slots_a_body_declares() {
     request.cards.sd_card_2 = Some(Default::default());
     plan(&library, &request).expect("X-T5 has a second SD slot");
 }
+
+#[test]
+fn a_lens_part_is_accepted_where_the_start_fits_it() {
+    let library = Library::without_directory().expect("bundled catalog");
+    let mut request = Request::new("xt5", FirmwareChoice::Newest);
+    request.lens = Some("catalog/parts/xf70-300-lens".into());
+    plan(&library, &request).expect("an X-Processor 5 start fits a lens part");
+    let mut request = Request::new("xt4", FirmwareChoice::Newest);
+    request.lens = Some("catalog/parts/xf70-300-lens".into());
+    assert_eq!(
+        plan(&library, &request).err().unwrap().detail,
+        "a lens description is not modeled for X-Processor 4 yet"
+    );
+}

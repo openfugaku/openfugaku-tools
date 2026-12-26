@@ -301,7 +301,8 @@ pub struct Request {
     pub phone: Option<serde_json::Map<String, serde_json::Value>>,
     /// The lens part folder (its `part.json` and records) or a standalone lens
     /// description file beside its records, for an EXR II body's X-mount
-    /// connector. `None`: an empty mount.
+    /// connector (`None`: an empty mount), or a catalog lens part for an
+    /// X-Processor 5 body (`None`: the body's own lens).
     pub lens: Option<std::path::PathBuf>,
     /// Internal flash and SD card kept from an earlier open, for a power-on.
     pub kept: KeptMedia,
@@ -807,7 +808,7 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
             "a virtual phone on an MT5931 network is unavailable for {processor}"
         )));
     }
-    if request.lens.is_some() && path != StartupPath::Exr2 {
+    if request.lens.is_some() && path == StartupPath::Application {
         return Err(refuse(format!(
             "a lens description is not modeled for {processor} yet"
         )));
