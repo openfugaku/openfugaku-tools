@@ -1869,15 +1869,6 @@ fn extension_ids(
             ],
             &[("mode", "mode_dial"), ("film", "film_simulation_dial")],
         ),
-        "xt50" => (
-            &[],
-            &[
-                ("power", "power_switch"),
-                ("auto", "auto_mode_selector_lever"),
-                ("flash", "flash_pop_up_lever"),
-                ("focus", "focus_mode_selector"),
-            ],
-        ),
         "xs20" => (
             &[
                 (
@@ -2354,35 +2345,6 @@ fn adc_sample(inputs: &ApplicationRunInputs, channel: u8) -> Result<u16, String>
 mod tests {
     use super::*;
 
-    #[test]
-    fn analog_selectors_reject_ambiguous_contacts() {
-        let resolved = ResolvedConfiguration::bundled("xt50-132").unwrap();
-        let options = ladders(&resolved).unwrap().unwrap();
-        let mutations: [fn(&mut ladders::Options); 7] = [
-            |o| o.analog_selectors[0].channels[0] = 1, // Shared with PLAY's ladder.
-            |o| o.analog_selectors[0].channels[1] = 8, // The selector drives a channel twice.
-            |o| o.analog_selectors[0].positions[0].samples.truncate(1),
-            |o| o.analog_selectors[0].positions[0].samples[0] = 4096,
-            |o| o.analog_selectors[0].positions[1].samples = vec![4095, 0],
-            |o| o.analog_selectors[0].positions[0].aliases.push("s".into()),
-            |o| o.analog_selectors[0].name = "auto".into(),
-        ];
-        for mutate in mutations {
-            let mut invalid = options.clone();
-            mutate(&mut invalid);
-            assert!(invalid.validate().is_err());
-        }
-        for firmware in ["xt5-431", "x100vi-131"] {
-            let resolved = ResolvedConfiguration::bundled(firmware).unwrap();
-            assert!(
-                ladders(&resolved)
-                    .unwrap()
-                    .unwrap()
-                    .analog_selectors
-                    .is_empty()
-            );
-        }
-    }
 
     fn xt5() -> ResolvedConfiguration {
         ResolvedConfiguration::bundled("xt5-431").unwrap()

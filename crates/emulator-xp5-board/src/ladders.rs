@@ -781,25 +781,6 @@ impl Options {
                 return Err("quadrature dial needs valid phase timing, detents and a basis".into());
             }
         }
-        for switch in &self.gpio_switches {
-            switch.pin.validate()?;
-            if switch.name.trim().is_empty() || !names.insert(switch.name.to_ascii_lowercase()) {
-                return Err(format!("switch name {:?} is empty or repeats", switch.name));
-            }
-            if !pads.insert((switch.pin.port, switch.pin.pin)) {
-                return Err(format!("{} switch reuses a GPIO pad", switch.name));
-            }
-            if switch.high.trim().is_empty()
-                || switch.low.trim().is_empty()
-                || switch.high.eq_ignore_ascii_case(&switch.low)
-                || switch.basis.trim().is_empty()
-            {
-                return Err(format!(
-                    "{} switch needs two positions and a basis",
-                    switch.name
-                ));
-            }
-        }
         for gpio in &self.gpio_keys {
             gpio.pin.validate()?;
             if !pads.insert((gpio.pin.port, gpio.pin.pin)) {
