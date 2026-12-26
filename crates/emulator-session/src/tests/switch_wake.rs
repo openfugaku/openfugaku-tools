@@ -166,7 +166,9 @@ fn switch_wakes_an_idle_board_with_its_card_and_nand() {
         session.retain_nand("nand", medium).unwrap();
 
         let fresh_scene = scene_bytes(&session);
-        session.sensor_rgb("scene", 1, 1, &[9, 8, 7], 1000.).unwrap();
+        session
+            .sensor_rgb("scene", 1, 1, &[9, 8, 7], 1000.)
+            .unwrap();
         let scene = scene_bytes(&session);
         assert_ne!(scene, fresh_scene);
         let before = session.checkpoint(None).unwrap();
