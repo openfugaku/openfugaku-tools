@@ -24,10 +24,14 @@ fn main() {
     let progress: fujimod_webrtc::Progress = std::sync::Arc::new(move |step: &str| {
         println!("{:6.2}s  {step}", started.elapsed().as_secs_f64());
     });
-    match futures_lite::future::block_on(fujimod_usb_proxy::Client::connect_with_policy(
-        &url, "", progress, policy,
-    )) {
-        Ok(_) => println!("BRIDGE READY: WebRTC and proxy handshake work; no USB request sent"),
+    match futures_lite::future::block_on(async {
+        let mut client =
+            fujimod_usb_proxy::Client::connect_with_policy(&url, "", progress, policy).await?;
+        // The program exits next: wait for the goodbye so the owner sees it.
+        client.close().await;
+        Ok::<_, fujimod_usb_proxy::Error>(())
+    }) {
+        Ok(()) => println!("BRIDGE READY: WebRTC and proxy handshake work; no USB request sent"),
         Err(error) => {
             println!("BRIDGE FAILED: {error}");
             std::process::exit(1);
