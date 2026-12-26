@@ -950,7 +950,7 @@ mod tests {
         }
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
         let mut graph = DeviceGraph::new();
-        register_all(&mut graph, &windows, &pins, None).unwrap();
+        register_all(&mut graph, &windows, &pins, None, Default::default()).unwrap();
         // Sensor register 0x01 = 35 and shutter line 0x18 = 64, sent at 0x204.
         let mut host = RecordingHost {
             ram: vec![0x81, 0, 1, 35, 0, 0, 0, 0, 0x81, 0, 0x18, 64, 0, 0, 0, 0],
