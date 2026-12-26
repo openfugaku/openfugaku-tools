@@ -865,7 +865,7 @@ mod tests {
             }
             let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
             let mut graph = DeviceGraph::new();
-            register_all(&mut graph, &windows, &pins, None).unwrap();
+            register_all(&mut graph, &windows, &pins, None, false).unwrap();
             let sensor = graph.at(SENSOR).unwrap();
             let receiver = graph.at(0xff940000).unwrap();
             let mut host = RecordingHost::default();

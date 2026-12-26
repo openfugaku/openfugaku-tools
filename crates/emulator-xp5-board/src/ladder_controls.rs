@@ -110,7 +110,6 @@ pub fn ladders(resolved: &ResolvedConfiguration) -> Result<Option<ladders::Optio
         front_dial: None,
         fn_dial: None,
         gpio_keys: Vec::new(),
-        gpio_switches: Vec::new(),
         coupled_contacts: Vec::new(),
     };
     extension(body, &mut options, inputs)?;
@@ -223,62 +222,6 @@ fn extension(
     inputs: &ApplicationRunInputs,
 ) -> Result<(), String> {
     match body {
-        "xt50" => {
-            options.analog_selectors.push(ladders::AnalogSelector {
-                name: "focus".into(),
-                channels: vec![8, 9],
-                positions: [
-                    ("S", "AF-S", [4095, 0]),
-                    ("C", "AF-C", [0, 0]),
-                    ("M", "MF", [0, 4095]),
-                ]
-                .into_iter()
-                .map(|(label, alias, samples)| ladders::AnalogPosition {
-                    label: label.into(),
-                    aliases: vec![alias.into()],
-                    samples: samples.into(),
-                })
-                .collect(),
-                basis: "X-T50 1.32 decoder 0x14f7a04 compares ADC 8/9 with factory \
-                    values cfg3834/cfg3836 (2048) and hysteresis cfg38d0/cfg38d2 (1024). \
-                    Physical keys 0x52/0x53/0x54 select AF-S/AF-C/MF for high-low, \
-                    low-low and low-high respectively. Rail samples are outside the \
-                    1536..2560 hysteresis bands. MF is verified in the stock overlay."
-                    .into(),
-            });
-            options.gpio_switches.push(ladders::GpioSwitch {
-                name: "auto".into(),
-                pin: Pin { port: 15, pin: 7 },
-                high: "AUTO".into(),
-                low: "manual".into(),
-                basis: "X-T50 1.32 scanner table 0x1d4cbc0 rows 67/68 read GPIO 15.7 \
-                        high/low for physical keys 0x12b/0x12c. Decoder 0x1252734 names \
-                        them KEY_CODE_SR_AUTO and KEY_CODE_SR_MANUAL."
-                    .into(),
-            });
-            options.gpio_switches.push(ladders::GpioSwitch {
-                name: "flash".into(),
-                pin: Pin { port: 13, pin: 5 },
-                high: "raised".into(),
-                low: "closed".into(),
-                basis: "X-T50 1.32 scanner row 69 at 0x1d4d688 (physical key 0x4e, \
-                        KEY_CODE_FLASH_POPUP) selects GPIO 13.5 asserted high: a high pad \
-                        reports the built-in flash raised, a low pad reports it closed."
-                    .into(),
-            });
-            options.switches.push(ladders::RegisterSwitch {
-                name: "power".into(),
-                register: 0,
-                bit: 10,
-                set: "OFF".into(),
-                clear: "ON".into(),
-                basis: "X-T50 1.32 scanner row 14 (physical POWER 0x18) reads the inverted \
-                        bit 10 of power-controller register 0. Callback 0x14f6e88; \
-                        register sampled by 0x14f8b98."
-                    .into(),
-            });
-            Ok(())
-        }
         "xt5" => xt5_extension(options),
         "x100vi" => x100vi_extension(options, inputs),
         "xe5" => xe5_extension(options),

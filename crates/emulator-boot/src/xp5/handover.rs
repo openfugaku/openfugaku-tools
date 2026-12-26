@@ -302,7 +302,9 @@ pub(crate) fn open(
             state.system_register(0xc600).unwrap_or(0),
             state.system_register(0xc080).unwrap_or(0),
         );
-        states.push(Some(Arc::<[u8]>::from(Portable::new(state, None)?.encode()?)));
+        states.push(Some(Arc::<[u8]>::from(
+            Portable::new(state, None)?.encode()?,
+        )));
     }
     let handover_tick = board.now();
     let instructions: u64 = board.instruction_counts().iter().sum();

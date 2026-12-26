@@ -210,6 +210,7 @@ impl Session {
                     companion: None,
                     serial_hold: None,
                     film_lut: Default::default(),
+                    card_raw_gain_row: false,
                     alarm_controller: None,
                     power_resource: None,
                     storage: None,

@@ -200,17 +200,6 @@ pub struct RegisterSwitch {
     pub basis: String,
 }
 
-/// A two-position switch driving an external GPIO input.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GpioSwitch {
-    pub name: String,
-    pub pin: Pin,
-    pub high: String,
-    pub low: String,
-    pub basis: String,
-}
-
 /// One physical selector position driving several independent ADC inputs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -326,8 +315,6 @@ pub struct Options {
     pub coded_dials: Vec<CodedDial>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub switches: Vec<RegisterSwitch>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub gpio_switches: Vec<GpioSwitch>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub analog_selectors: Vec<AnalogSelector>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
