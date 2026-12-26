@@ -28,6 +28,7 @@ pub fn register_all(
     windows: &[DeviceWindow],
     pins: &fujimod_emulator_devices::xp5::pins::SharedPins,
     film_lut: Option<fujimod_emulator_xp5_imaging::imaging::colour::FilmLutMemory>,
+    card_raw_gain_row: bool,
 ) -> Result<(), String> {
     for w in windows.iter().filter(|w| {
         matches!(
@@ -387,6 +388,7 @@ pub fn register_all(
                     develop: still_path,
                     movie: movie_path,
                     film_lut: still_path.then(|| film_lut.clone()).flatten(),
+                    card_raw_gain_row,
                 })
             } else {
                 device
@@ -699,6 +701,7 @@ mod tests {
             &windows,
             &fujimod_emulator_devices::xp5::pins::Pins::shared(),
             None,
+            false,
         )
         .unwrap();
         let mut moved = windows[1].clone();
@@ -709,6 +712,7 @@ mod tests {
                 &[moved],
                 &fujimod_emulator_devices::xp5::pins::Pins::shared(),
                 None,
+                false,
             )
             .is_err()
         );
@@ -734,7 +738,7 @@ mod tests {
         });
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
         let mut graph = DeviceGraph::new();
-        register_all(&mut graph, &windows, &pins, None).unwrap();
+        register_all(&mut graph, &windows, &pins, None, false).unwrap();
         assert!(graph.nodes.iter().all(|node| node.bus_view.is_none()));
         let view = BusView::new(0xf000_0000, 0x1000_0000, 0x2_0000_0000).unwrap();
         assign_bus_view(&mut graph, &windows, view).unwrap();
@@ -783,17 +787,17 @@ mod tests {
         assert_eq!(windows.len(), 1);
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
         let mut graph = DeviceGraph::new();
-        register_all(&mut graph, &windows, &pins, None).unwrap();
+        register_all(&mut graph, &windows, &pins, None, false).unwrap();
         assert!(graph.at(STATISTICS_BASE).is_ok());
         let mut ram = windows.clone();
         ram[0]
             .options
             .insert("ram".into(), toml::Value::Boolean(true));
         let mut graph = DeviceGraph::new();
-        register_all(&mut graph, &ram, &pins, None).unwrap();
+        register_all(&mut graph, &ram, &pins, None, false).unwrap();
         assert!(graph.at(STATISTICS_BASE).is_err());
         ram[0].options.insert("ram".into(), toml::Value::Integer(1));
-        assert!(register_all(&mut DeviceGraph::new(), &ram, &pins, None).is_err());
+        assert!(register_all(&mut DeviceGraph::new(), &ram, &pins, None, false).is_err());
     }
 
     /// The sensor gates come only from `{register, mask}` tables on the window: no option is
@@ -816,7 +820,7 @@ mod tests {
             .options
             .insert("read_gate".into(), toml::Value::Boolean(false));
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
-        assert!(register_all(&mut DeviceGraph::new(), &windows, &pins, None).is_err());
+        assert!(register_all(&mut DeviceGraph::new(), &windows, &pins, None, false).is_err());
     }
 
     /// The X-T5 4.31 manifest's 0xff983000 window registers as the advanced-filter scaler, and
@@ -836,10 +840,10 @@ mod tests {
             Some(204)
         );
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
-        register_all(&mut DeviceGraph::new(), &windows, &pins, None).unwrap();
+        register_all(&mut DeviceGraph::new(), &windows, &pins, None, false).unwrap();
         let mut moved = windows[0].clone();
         moved.base = 0xff984000;
-        assert!(register_all(&mut DeviceGraph::new(), &[moved], &pins, None).is_err());
+        assert!(register_all(&mut DeviceGraph::new(), &[moved], &pins, None, false).is_err());
     }
 
     /// X-S20 3.30 switches to the viewfinder with no eye at it: the sensor sleeps and the links
@@ -857,7 +861,7 @@ mod tests {
             }
             let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
             let mut graph = DeviceGraph::new();
-            register_all(&mut graph, &windows, &pins, None).unwrap();
+            register_all(&mut graph, &windows, &pins, None, false).unwrap();
             let sensor = graph.at(SENSOR).unwrap();
             let receiver = graph.at(0xff940000).unwrap();
             let mut host = RecordingHost::default();

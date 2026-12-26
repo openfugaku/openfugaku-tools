@@ -1,5 +1,5 @@
 use super::*;
-use arm64::checkpoint::{SYSTEM, State as ArchitecturalState};
+use arm64::checkpoint::{Portable, SYSTEM, State as ArchitecturalState};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -40,11 +40,13 @@ impl Saved {
     }
 
     /// Accept this engine's document or another engine's portable state
-    /// ([`ArchitecturalState::encode_portable`]), as an engine switch hands
-    /// over. Both pass the same checks; state this core cannot hold is refused.
+    /// ([`Portable::encode`]), as an engine switch hands over. Both pass the
+    /// same checks; state this core cannot hold is refused. A portable state
+    /// carrying an explicit Cortex-A53 model is accepted for its architectural
+    /// core state; this engine does not keep the model.
     pub(super) fn import(core: &Core, bytes: &[u8]) -> Result<Box<dyn Snapshot>, String> {
-        let state = match ArchitecturalState::decode_portable(bytes)? {
-            Some(state) => state,
+        let state = match Portable::decode(bytes)? {
+            Some(portable) => portable.state().clone(),
             None => Self::decode_document(bytes)?,
         };
         state.validate(core)?;

@@ -25,7 +25,7 @@ use fujimod_emulator_devices::parts::pins::Pin;
 
 /// Catalog control identities, including pad directions, and the emulator key
 /// that presses each. A ladder rung on any other identity is refused.
-const CONTROL_KEYS: [(&str, Key); 34] = [
+const CONTROL_KEYS: [(&str, Key); 35] = [
     ("afon_button", Key::AfOn),
     ("fn_button", Key::Fn1),
     ("iso_button", Key::Iso),
@@ -59,6 +59,7 @@ const CONTROL_KEYS: [(&str, Key); 34] = [
     ("play_button", Key::Play),
     ("q_button", Key::Quick),
     ("ael_button", Key::AeLock),
+    ("ae_lock_button", Key::AeLock),
     ("ael_afl_button", Key::AeLock),
     ("af_ae_lock_button", Key::AeLock),
     ("viewfinder_selector", Key::ViewMode),
@@ -103,6 +104,8 @@ pub fn ladders(resolved: &ResolvedConfiguration) -> Result<Option<ladders::Optio
         dials: Vec::new(),
         coded_dials: Vec::new(),
         switches: Vec::new(),
+        gpio_switches: Vec::new(),
+        analog_selectors: Vec::new(),
         rear_dial: None,
         front_dial: None,
         fn_dial: None,
@@ -226,6 +229,7 @@ fn extension(
         "xh2s" => xh2s_extension(options, adc_sample(inputs, 3)?),
         "xs20" => xs20_extension(options, adc_sample(inputs, 8)?),
         "xm5" => xm5_extension(options, adc_sample(inputs, 7)?),
+        "xt50" => xt50_extension(options),
         _ => Ok(()),
     }
 }
@@ -537,6 +541,401 @@ configuration blob after a strict boot."
             "row 45, physical 58, event 22 (POP), GPIO 0.8",
         ),
     ];
+    Ok(())
+}
+
+const XT50_GPIO: &str = "X-T50 1.32 scanner row 74 (physical key 85, FUNCTION2, event 8255): kind 2, source \
+983048 = 0xf0008 = port 15 pin 8, upper field 0 (the kind 2 branch at 0x14f7fe4 posts the row while the pin equals \
+the upper field), so the Fn2 contact is active low; control-ids.generated.json";
+
+const XT50_REAR_PRESS: &str = "X-T50 1.32 scanner row 91 (physical key 104, CMD_PUSH, event 37) callback \
+0x14f7670 returns 1 while the word at 0x217489c is zero and GPIO 0.13 reads 0: it calls the pin reader 0x1474f18 \
+with selector 0xd (port 0 pin 13) and compares with zero. Active low; the gate word 0x217489c is the encoder's \
+busy state on this body and is zero at the run's power-on.";
+
+const XT50_FRONT_PRESS: &str = "X-T50 1.32 scanner row 70 (physical key 81, CMD2_PUSH, event 69) callback \
+0x14f834c calls 0x14fb170(2) and, when that returns zero, reads GPIO 0.14 through the pin reader 0x1474f18 with \
+selector 0xe and compares with zero. Active low.";
+
+const XT50_FOCUS: &str = "X-T50 1.32 scanner rows 71, 72 and 73 (physical keys 83, 82 and 84; MF_AF_C, MF_AF_A and \
+MF_AF_M) share the callback 0x14f7a04, which reads two 12-bit samples: 0x21744f0 (channel 8) and 0x21744f2 \
+(channel 9). It compares each with cfg_u16_read 0x3834 (2048) plus or minus half of 0x38d0 (1024) and 0x3836 \
+(2048) plus or minus half of 0x38d2 (1024), so a channel reads high above 2560 and low below 1536. The callback \
+remembers the key it last accepted at 0x1d4db44 and biases its comparisons on it: ROW 71 (C) accepts channel 8 \
+not above 2560 with channel 9 not above 2560, ROW 72 (S) accepts channel 8 above 2560 with channel 9 below 1536, \
+and ROW 73 (M) accepts channel 8 not above 2560 with channel 9 above 2560. With the (channel 8, channel 9) codes \
+S = high/low, C = low/low and M = low/high each scan pass reports exactly its own key, and the rails high/high \
+report none, so the model's low 0 and high 4095 select those three positions.";
+
+const XT50_DIALS: &str = "X-T50 1.32 scanner rows 29..48 and 49..65 (kind 1, ADC channels 7 and 13, table \
+0x1d4cbc0): each row names two configuration offsets, read through cfg_u16_read 0x158435c as inclusive band \
+low/high, and the row's debug key in control-ids.generated.json names the exposure compensation or shutter speed \
+stop it carries (E-D=0, E-D-0.3 .. E-D-3.0, E-D=C, E-D+3.0 .. E-D+0.3; S-A, S-1/4000 .. S-1/1, S-T, S-B). \
+The samples are the band midpoints; the body's idle samples (4095 on both channels) read the neutral 0 stop \
+and A. Row 55 (physical key 65, event 12328, band 2423..2663 between 1/125 and 1/250) has no debug key and no \
+X-T50 catalog shutter position: it is declared as 180 so the dial's bands cover the channel.";
+
+const XT50_FILM: &str = "X-T50 1.32 scanner rows 17..28 (kind 1, ADC channel 3, table 0x1d4cbc0): \
+twelve inclusive bands from the row configuration tags, 0..503 (row 17), 504..835 (row 18), 836..1164 (row 19), \
+1165..1492 (row 20), 1493..1821 (row 21), 1822..2153 (row 22), 2154..2489 (row 23), 2490..2830 (row 24), \
+2831..3179 (row 25), 3180..3537 (row 26), 3538..3906 (row 27), 3907..4095 (row 28). The scanner translates the \
+rows' physical keys 27, 36, 35, 34, 33, 32, 31, 30, 38, 29, 28 and 37 to UI events 20543, 20542, 20541, 20540, \
+20551, 20550, 20549, 20548, 20547, 20546, 20545 and 20544 (control-ids.generated.json). \
+ui_apply_film_dial_selection 0x140ee20 calls ui_effective_film_dial_key 0x140cb3c (event list at 0x16e11a8) and \
+maps the events to MODE_FSIM values through ui_input_set_fsim 0x13d836c (stores 0x28948dc): event 20540=0 \
+MODE_FSIM_STD (PROVIA), 20541=3 F2 (Velvia), 20542=1 F1b (ASTIA), 20543=13 CLASSIC_CHROME, 20544=22 REALA, \
+20545=19 SUPERIA (CLASSIC Neg.), 20546=21 AMERICAN_NEW_COLOR (NOSTALGIC Neg.), 20547=saved \
+UI_SETP_FSIM_DIAL_ACROS, 20548=saved FS1, 20549=saved FS2, 20550=saved FS3, 20551=saved UI_SETP_FILM_SIM \
+(C). fuji_film_name 0x12045d4 names the MODE_FSIM enum (MODE_FSIM_STD=0, F1b=1, F2=3, CLASSIC_CHROME=13, \
+ACROS_N=14, SUPERIA=19, AMERICAN_NEW_COLOR=21, REALA=22); the firmware name/value table is at 0x350a188. \
+Strict emulator probe of 2026-12-20 with a placeholder film dial: active MODE_FSIM at 0x28948dc read 13 at \
+band 0, 1 at band 1, 3 at band 2, 0 at band 3, 0 at C (saved UI_SETP_FILM_SIM default), 7 at FS3, 12 at FS2, \
+11 at FS1, 14 at ACROS, 21 at band 9, 19 at band 10 and 22 at the idle band 11 (ADC 4001..4095, row 28). \
+The body's idle sample 4095 reads REALA ACE.";
+
+const XT50_AUTO_LEVER: &str = "X-T50 1.32 auto mode selector lever: scanner rows 67 and 68 (physical keys 299 and 300,\n\
+events 8226 (0x2022 AUTO) and 8227 (0x2023 manual)) are kind 2 with source 983047 = 0xf0007 (port 15 pin 7)\n\
+and upper fields 1 and 0, so the scanner posts row 67 while GPIO 15.7 reads high and row 68 while it reads low:\n\
+the lever is one pad, not two contacts (control-ids.generated.json). Probe 222 of 2026-12-20: GPIO 15.7 low\n\
+gives record mode 0x21 (PROGRAM, the manual P/S/A/M position) and high gives record mode 1 (SR AUTO).\n\
+fujimod/catalog/bodies/xt50/body.json declares the pad's reset level low, so the body powers on in manual.";
+
+const XT50_FLASH_LEVER: &str = "X-T50 1.32 flash pop-up lever: scanner row 69 (physical key 78, POP, event 22) is kind 2 with\n\
+source 851973 = 0xd0005 (port 13 pin 5) and upper field 1, so the scanner posts the row while GPIO 13.5 reads\n\
+high. Probe A17 of 2026-12-20: the pad low reads flash_pop_status 1 (POPDOWN), flash kind 0, single pattern 5\n\
+(OFF) and TTL 0; the pad high restores the raised, TTL pose. body.json declares the pad's reset level low, so\n\
+the body powers on with the flash lowered.";
+
+const XT50_REAR_COUNT: &str = "X-T50 1.32 rear command dial: 0x14f8b98, called from the scanner pass 0x14f8d2c, reads\n\
+power-controller register 0x36 through serial_register_read_cached 0x14c86f8 and takes the low nibble as a\n\
+signed step count (bits 2..0 magnitude, bit 3 sign; 0x14f8c2c). For each step it posts physical key 0x66\n\
+(102, CMD_LEFT) or 0x67 (103, CMD_RIGHT) pressed through the key-event entry 0x14f83ac, then reloads the busy\n\
+word 0x217489c that the rear-press callback 0x14f7670 tests. Configuration byte 0x3809 bit 3 inverts the\n\
+direction (0x14f8c3c); it is 0 in the default page, so a positive count posts 0x66. The X-E5 1.12 wires the\n\
+same register and layout (0x1525ae0).";
+
+const XT50_FRONT_GRAY: &str = "X-T50 1.32 front command dial: dial_poll 0x14fa818 walks the two scanner records at\n\
+0x1d4dc00 and 0x1d4dc28 (stride 0x28), whose physical keys are 0x4f (79) and 0x50 (80); both name the sample\n\
+descriptor 0x1d4db48 (mode 0 at +0x38) whose 0x1d4dbb0 pair word reads pins 9 and 10 (port 0 pins 9 and 10)\n\
+through gpio_pin_read 0x1474f18 inside key_dial_sample_phases 0x14fb3e4: phase = level(0.9) << 1 |\n\
+level(0.10) (0x14fb440..0x14fb44c). The record callback 0x14fba8c runs the phase state machine at 0x1d4dbd8\n\
+(0x14fbad0, 0x14fbbbc, 0x14fbbf8, 0x14fbd08, 0x14fbdc4) which reports physical 0x4f or 0x50 through 0x14fbc80;\n\
+the generated event translation sends them to event 71 (CMD2_R) and 70 (CMD2_L). The pads read high at rest\n\
+(phase 3), the X-E5 1.12 and X-M5 1.30 front-dial layout on the same two pins. Strict probe probeF-dials of\n\
+2026-12-21: the cycle 3, 1, 0, 2, 3 posted physical 79 and the cycle 3, 2, 0, 1, 3 posted 80, so a positive\n\
+detent (FRONT+, the CMD2_R key 79 that the X-S20 3.30 and X-M5 1.30 name increase) steps the phase backwards:\n\
+edges_per_step -4. At 2 ms per edge both detents reached the key handler once each.";
+
+/// The X-T50's ADC 1, 2 and 11 push-button wires, the focus-stick diagonals and
+/// the focus-mode selector's two-channel code. The catalog carries one rung per
+/// control held alone; the combined presses and the diagonal stick directions
+/// are added here. The auto mode selector lever and the flash pop-up lever are
+/// the body's two single-pad switches, and the command dials are the counted
+/// power-controller register and the Gray pair on GPIO 0.9 and 0.10.
+fn xt50_extension(options: &mut ladders::Options) -> Result<(), String> {
+    fn ladder(options: &mut ladders::Options, channel: u8) -> Result<&mut ladders::Ladder, String> {
+        options
+            .ladders
+            .iter_mut()
+            .find(|ladder| ladder.wire == ladders::Wire::Adc { channel })
+            .ok_or_else(|| format!("the X-T50 catalog ladders lack ADC {channel}"))
+    }
+    let set = |keys: &[Key], low: u16, high: u16, basis: String| ladders::ContactSet {
+        keys: keys.to_vec(),
+        position: None,
+        band_low: low,
+        band_high: high,
+        sample: midpoint(low, high),
+        basis,
+    };
+    let rung = |key, low, high, basis: &str| ladders::Rung {
+        key,
+        band_low: low,
+        band_high: high,
+        sample: midpoint(low, high),
+        basis: basis.into(),
+    };
+    // ADC 1: DRIVE/PLAY/Q callback 0x14f7870 accepts three shared bands (tags
+    // 0x3841..0x384f) beside the three exclusive catalog rungs.
+    ladder(options, 1)?.sets.extend([
+        set(
+            &[Key::Delete, Key::Quick],
+            1701,
+            1879,
+            "Callback 0x14f7870: DRIVE reads tags 0x3843 (1701) low and 0x3841 (1879) high, and K_Q accepts the \
+same pair (0x14f78fc, 0x14f796c), so 1701..1879 is DRIVE+Q; control-ids.generated.json".into(),
+        ),
+        set(
+            &[Key::Play, Key::Quick],
+            1880,
+            2101,
+            "Callback 0x14f7870: K_PLAY reads tags 0x3847 (1880) low and 0x3845 (2101) high, and K_Q accepts the \
+same pair (0x14f78d8, 0x14f7948), so 1880..2101 is PLAY+Q; control-ids.generated.json".into(),
+        ),
+        set(
+            &[Key::Delete, Key::Play],
+            2326,
+            2617,
+            "Callback 0x14f7870: DRIVE reads tags 0x384f (2326) low and 0x384d (2617) high, and K_PLAY accepts \
+the same pair (0x14f78d8, 0x14f7948), so 2326..2617 is DRIVE+PLAY; control-ids.generated.json".into(),
+        ),
+    ]);
+    // ADC 2: MENU/OK, DISP/BACK and the AE-L button share tags 0x38ad..0x38bb.
+    // The focus-stick press (physical key 0x5d) accepts only the low band
+    // 0..788; the high bands belong to physical key 0x5a (AE-L).
+    ladder(options, 2)?.sets.extend([
+        set(
+            &[Key::Menu, Key::AeLock],
+            1701,
+            1879,
+            "Callback 0x14f76a4: EXE_M (physical key 0x5b) reads tags 0x38af (1701) low and 0x38ad (1879) high, and the AE-L key (physical key 0x5a) accepts the same pair (0x14f7834, 0x14f7848), so 1701..1879 is MENU+AE-L; control-ids.generated.json".into(),
+        ),
+        set(
+            &[Key::Menu, Key::Back],
+            1880,
+            2101,
+            "Callback 0x14f76a4: EXE_M reads tags 0x38b3 (1880) low and 0x38b1 (2101) high, and DISP_B accepts the same pair (0x14f7700, 0x14f77c4), so 1880..2101 is MENU+BACK; control-ids.generated.json".into(),
+        ),
+        set(
+            &[Key::Back, Key::AeLock],
+            2326,
+            2617,
+            "Callback 0x14f76a4: DISP_B reads tags 0x38bb (2326) low and 0x38b9 (2617) high, and the AE-L key accepts the same pair (0x14f7810, 0x14f7820), so 2326..2617 is BACK+AE-L; control-ids.generated.json"
+                .into(),
+        ),
+    ]);
+    // ADC 14: the four focus-stick diagonals, scanner rows 83..90.
+    ladder(options, 14)?.rungs.extend([
+        rung(
+            Key::StickDownLeft,
+            2326,
+            2617,
+            "X-T50 1.32 scanner row 85 (physical 96, 8DIR_L_D, event 65) names configuration offsets 14455 (0x3877, \
+halfword 2326) and 14453 (0x3875, halfword 2617) against scanner source 14.",
+        ),
+        rung(
+            Key::StickDownRight,
+            1767,
+            2101,
+            "X-T50 1.32 scanner row 87 (physical 98, 8DIR_R_D, event 63) names configuration offsets 14447 (0x386f, \
+halfword 1767) and 14445 (0x386d, halfword 2101) against scanner source 14.",
+        ),
+        rung(
+            Key::StickUpLeft,
+            1253,
+            1442,
+            "X-T50 1.32 scanner row 89 (physical 100, 8DIR_L_U, event 67) names configuration offsets 14439 (0x3867, \
+halfword 1253) and 14437 (0x3865, halfword 1442) against scanner source 14.",
+        ),
+        rung(
+            Key::StickUpRight,
+            1109,
+            1252,
+            "X-T50 1.32 scanner row 90 (physical 101, 8DIR_R_U, event 61) names configuration offsets 14435 (0x3863, \
+halfword 1109) and 14433 (0x3861, halfword 1252) against scanner source 14.",
+        ),
+    ]);
+    options.gpio_keys = vec![
+        ladders::GpioKey {
+            key: Key::Fn2,
+            pin: Pin { port: 15, pin: 8 },
+            active_high: false,
+            basis: XT50_GPIO.into(),
+        },
+        ladders::GpioKey {
+            key: Key::RearPush,
+            pin: Pin { port: 0, pin: 13 },
+            active_high: false,
+            basis: XT50_REAR_PRESS.into(),
+        },
+        ladders::GpioKey {
+            key: Key::FrontPush,
+            pin: Pin { port: 0, pin: 14 },
+            active_high: false,
+            basis: XT50_FRONT_PRESS.into(),
+        },
+    ];
+    options.coded_dials.push(ladders::CodedDial {
+        name: "focus".into(),
+        aliases: vec!["focus_mode_selector".into(), "af".into()],
+        channels: vec![8, 9],
+        low: 0,
+        high: 4095,
+        positions: vec![
+            ladders::CodedPosition {
+                label: "S".into(),
+                aliases: vec!["AF-S".into()],
+                levels: vec![true, false],
+            },
+            ladders::CodedPosition {
+                label: "C".into(),
+                aliases: vec!["AF-C".into()],
+                levels: vec![false, false],
+            },
+            ladders::CodedPosition {
+                label: "M".into(),
+                aliases: vec!["MF".into()],
+                levels: vec![false, true],
+            },
+        ],
+        basis: XT50_FOCUS.into(),
+    });
+    // Two more latched position dials: exposure compensation on ADC 7 and shutter
+    // speed on ADC 13 (scanner rows 29..48 and 49..65).
+    let dial = |name: &str,
+                aliases: &[&str],
+                channel,
+                entries: &[(&str, &[&str], u16, u16, bool)],
+                basis: &str| {
+        ladders::PositionDial {
+            name: name.into(),
+            aliases: aliases.iter().map(|alias| (*alias).to_owned()).collect(),
+            channel,
+            positions: positions(entries),
+            basis: basis.into(),
+        }
+    };
+    options.dials.extend([
+        dial(
+            "ev",
+            &["exposure", "exposure_compensation_dial"],
+            7,
+            &[
+                ("0", &["=0", "−0"], 3992, 4095, false),
+                ("-0.3", &["−0.3", "-1/3"], 3783, 3991, false),
+                ("-0.7", &["−0.7", "-2/3"], 3576, 3782, false),
+                ("-1", &["−1"], 3369, 3575, false),
+                ("-1.3", &["−1.3", "-1 1/3"], 3163, 3368, false),
+                ("-1.7", &["−1.7", "-1 2/3"], 2957, 3162, false),
+                ("-2", &["−2"], 2751, 2956, false),
+                ("-2.3", &["−2.3", "-2 1/3"], 2547, 2750, false),
+                ("-2.7", &["−2.7", "-2 2/3"], 2342, 2546, false),
+                ("-3", &["−3"], 2138, 2341, false),
+                ("C", &[], 1934, 2137, false),
+                ("+3", &[], 1730, 1933, false),
+                ("+2.7", &["+2 2/3"], 1526, 1729, false),
+                ("+2.3", &["+2 1/3"], 1323, 1525, false),
+                ("+2", &[], 1119, 1322, false),
+                ("+1.7", &["+1 2/3"], 915, 1118, false),
+                ("+1.3", &["+1 1/3"], 712, 914, false),
+                ("+1", &[], 507, 711, false),
+                ("+0.7", &["+2/3"], 303, 506, false),
+                ("+0.3", &["+1/3"], 100, 302, false),
+            ],
+            XT50_DIALS,
+        ),
+        dial(
+            "ss",
+            &["shutter", "shutter_speed_dial"],
+            13,
+            &[
+                ("A", &["AUTO"], 3957, 4095, false),
+                ("4000", &["1/4000"], 3683, 3956, false),
+                ("2000", &["1/2000"], 3418, 3682, false),
+                ("1000", &["1/1000"], 3160, 3417, false),
+                ("500", &["1/500"], 2909, 3159, false),
+                ("250", &["1/250"], 2664, 2908, false),
+                ("180", &["1/180"], 2423, 2663, false),
+                ("125", &["1/125"], 2187, 2422, false),
+                ("60", &["1/60"], 1953, 2186, false),
+                ("30", &["1/30"], 1721, 1952, false),
+                ("15", &["1/15"], 1492, 1720, false),
+                ("8", &["1/8"], 1262, 1491, false),
+                ("4", &["1/4"], 1033, 1261, false),
+                ("2", &["1/2"], 803, 1032, false),
+                ("1", &["1S", "1 sec"], 571, 802, false),
+                ("T", &[], 336, 570, false),
+                ("B", &[], 100, 335, false),
+            ],
+            XT50_DIALS,
+        ),
+        dial(
+            "film",
+            &["fsim", "film_simulation", "film_simulation_dial"],
+            3,
+            &[
+                ("reala_ace", &["REALA ACE", "REALA"], 3907, 4095, false),
+                (
+                    "classic_neg",
+                    &["CLASSIC Neg.", "CLASSIC Neg"],
+                    3538,
+                    3906,
+                    false,
+                ),
+                (
+                    "nostalgic_neg",
+                    &["NOSTALGIC Neg.", "NOSTALGIC Neg"],
+                    3180,
+                    3537,
+                    false,
+                ),
+                ("acros", &["ACROS"], 2831, 3179, false),
+                ("FS1", &[], 2490, 2830, false),
+                ("FS2", &[], 2154, 2489, false),
+                ("FS3", &[], 1822, 2153, false),
+                ("C (Custom)", &["C", "Custom"], 1493, 1821, false),
+                (
+                    "provia",
+                    &["PROVIA/STANDARD", "PROVIA", "STD"],
+                    1165,
+                    1492,
+                    false,
+                ),
+                (
+                    "velvia",
+                    &["Velvia/VIVID", "VELVIA", "VIVID"],
+                    836,
+                    1164,
+                    false,
+                ),
+                ("astia", &["ASTIA/SOFT", "ASTIA", "SOFT"], 504, 835, false),
+                (
+                    "classic_chrome",
+                    &["CLASSIC CHROME", "Classic Chrome", "CHROME"],
+                    0,
+                    503,
+                    false,
+                ),
+            ],
+            XT50_FILM,
+        ),
+    ]);
+    // The auto mode selector lever (GPIO 15.7) and the flash pop-up lever
+    // (GPIO 13.5) are each one pad whose level the scanner reads as two rows.
+    options.gpio_switches = vec![
+        ladders::GpioSwitch {
+            name: "auto".into(),
+            pin: Pin { port: 15, pin: 7 },
+            high: "AUTO".into(),
+            low: "manual".into(),
+            initial: "manual".into(),
+            basis: XT50_AUTO_LEVER.into(),
+        },
+        ladders::GpioSwitch {
+            name: "flash".into(),
+            pin: Pin { port: 13, pin: 5 },
+            high: "raised".into(),
+            low: "lowered".into(),
+            initial: "lowered".into(),
+            basis: XT50_FLASH_LEVER.into(),
+        },
+    ];
+    // The rear dial is the power controller's counted register 0x36 and the
+    // front dial the Gray pair on GPIO 0.9 and 0.10.
+    options.rear_dial = Some(ladders::CommandDial::Counting(ladders::CountingDial {
+        register: 0x36,
+        front_high_nibble: false,
+        basis: XT50_REAR_COUNT.into(),
+    }));
+    options.front_dial = Some(ladders::QuadratureDial {
+        outputs: ladders::QuadratureOutputs::Gpio {
+            pins: [Pin { port: 0, pin: 9 }, Pin { port: 0, pin: 10 }],
+        },
+        rest_phase: 3,
+        edge_period_ms: 2,
+        edges_per_step: -4,
+        basis: XT50_FRONT_GRAY.into(),
+    });
     Ok(())
 }
 
@@ -1611,6 +2010,50 @@ fn extension_ids(
                 ("power", "power_switch"),
             ],
         ),
+        "xt50" => (
+            &[
+                (
+                    Key::StickUpLeft,
+                    "focus_stick.up_left",
+                    "Focus stick up-left",
+                ),
+                (
+                    Key::StickUpRight,
+                    "focus_stick.up_right",
+                    "Focus stick up-right",
+                ),
+                (
+                    Key::StickDownLeft,
+                    "focus_stick.down_left",
+                    "Focus stick down-left",
+                ),
+                (
+                    Key::StickDownRight,
+                    "focus_stick.down_right",
+                    "Focus stick down-right",
+                ),
+                (Key::Fn2, "fn2_button", "Fn2 button"),
+                (Key::AfOn, "af_on_button", "AFON button"),
+                (
+                    Key::RearPush,
+                    "rear_command_dial.press",
+                    "Rear command dial press",
+                ),
+                (
+                    Key::FrontPush,
+                    "front_command_dial.press",
+                    "Front command dial press",
+                ),
+            ],
+            &[
+                ("auto", "auto_mode_selector_lever"),
+                ("ev", "exposure_compensation_dial"),
+                ("film", "film_simulation_dial"),
+                ("flash", "flash_pop_up_lever"),
+                ("focus", "focus_mode_selector"),
+                ("ss", "shutter_speed_dial"),
+            ],
+        ),
         _ => (&[], &[]),
     }
 }
@@ -1654,7 +2097,7 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         Some(control)
             if matches!(
                 body.as_str(),
-                "xt5" | "x100vi" | "xh2" | "xh2s" | "xs20" | "xe5" | "xm5"
+                "xt50" | "xt5" | "x100vi" | "xh2" | "xh2s" | "xs20" | "xe5" | "xm5"
             ) =>
         {
             Some((
@@ -1938,12 +2381,14 @@ mod tests {
     fn every_mapped_identity_is_a_catalog_control() {
         let bodies = [
             ("xt5-431", "xt5"),
+            ("xt50-132", "xt50"),
             ("xh2-530", "xh2"),
             ("xh2-533", "xh2"),
             ("xh2s-730", "xh2s"),
             ("xe5-112", "xe5"),
             ("xs20-330", "xs20"),
             ("x100vi-131", "x100vi"),
+            ("xt50-132", "xt50"),
         ]
         .map(|(configuration, body)| {
             let document = ResolvedConfiguration::bundled(configuration)
@@ -2447,6 +2892,223 @@ mod tests {
         assert!(
             error.contains("channel 14 sample 1604 holds focus_stick.up"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn xt50_ladders_become_the_ladder_wiring() {
+        let resolved = ResolvedConfiguration::bundled("xt50-132").unwrap();
+        let options = ladders(&resolved).unwrap().unwrap();
+        let wires: Vec<_> = options.ladders.iter().map(|ladder| ladder.wire).collect();
+        assert_eq!(
+            wires,
+            [1, 2, 11, 14].map(|channel| ladders::Wire::Adc { channel })
+        );
+        // 13 catalog rungs plus the four focus-stick diagonals of the board table.
+        assert_eq!(
+            options
+                .ladders
+                .iter()
+                .map(|ladder| ladder.rungs.len())
+                .sum::<usize>(),
+            17
+        );
+        let rung = |key: Key| {
+            options
+                .ladders
+                .iter()
+                .flat_map(|ladder| &ladder.rungs)
+                .find(|rung| rung.key == key)
+                .map(|rung| (rung.band_low, rung.band_high, rung.sample))
+                .unwrap()
+        };
+        assert_eq!(rung(Key::Quick), (2102, 2325, 2213));
+        assert_eq!(rung(Key::Delete), (2618, 3066, 2842));
+        assert_eq!(rung(Key::Play), (3067, 3750, 3408));
+        assert_eq!(rung(Key::Menu), (2102, 2325, 2213));
+        assert_eq!(rung(Key::StickPush), (0, 788, 394));
+        assert_eq!(rung(Key::AeLock), (2618, 3066, 2842));
+        assert_eq!(rung(Key::Back), (3067, 3750, 3408));
+        assert_eq!(rung(Key::Fn1), (3067, 3750, 3408));
+        assert_eq!(rung(Key::AfOn), (2326, 3066, 2696));
+        assert_eq!(rung(Key::StickUp), (1443, 1766, 1604));
+        assert_eq!(rung(Key::StickRight), (2102, 2325, 2213));
+        assert_eq!(rung(Key::StickLeft), (2618, 3066, 2842));
+        assert_eq!(rung(Key::StickDown), (3067, 3750, 3408));
+        assert_eq!(rung(Key::StickDownLeft), (2326, 2617, 2471));
+        assert_eq!(rung(Key::StickDownRight), (1767, 2101, 1934));
+        assert_eq!(rung(Key::StickUpLeft), (1253, 1442, 1347));
+        assert_eq!(rung(Key::StickUpRight), (1109, 1252, 1180));
+        // Three combined presses on each of the two push-button wires.
+        let sets = |channel: u8| {
+            options
+                .ladders
+                .iter()
+                .find(|ladder| ladder.wire == ladders::Wire::Adc { channel })
+                .unwrap()
+                .sets
+                .len()
+        };
+        assert_eq!((sets(1), sets(2), sets(11), sets(14)), (3, 3, 0, 0));
+        let pins: Vec<_> = options
+            .gpio_keys
+            .iter()
+            .map(|gpio| (gpio.key, gpio.pin.port, gpio.pin.pin, gpio.active_high))
+            .collect();
+        assert_eq!(
+            pins,
+            [
+                (Key::Fn2, 15, 8, false),
+                (Key::RearPush, 0, 13, false),
+                (Key::FrontPush, 0, 14, false),
+            ]
+        );
+        // The focus-mode selector: a two-channel code on ADC 8 and 9 whose
+        // power-on samples (channel 8 high, 9 low) read AF-S.
+        let focus = &options.coded_dials[0];
+        assert_eq!(
+            (focus.name.as_str(), focus.channels.as_slice()),
+            ("focus", &[8, 9][..])
+        );
+        let codes: Vec<(&str, &[bool])> = focus
+            .positions
+            .iter()
+            .map(|position| (position.label.as_str(), position.levels.as_slice()))
+            .collect();
+        assert_eq!(
+            codes,
+            [
+                ("S", &[true, false][..]),
+                ("C", &[false, false][..]),
+                ("M", &[false, true][..]),
+            ]
+        );
+        let mut run = ResolvedConfiguration::bundled("xt50-132").unwrap();
+        let adc: Vec<u16> = (0..15)
+            .map(|channel| adc_sample(inputs(&mut run), channel).unwrap())
+            .collect();
+        assert_eq!(focus.position_at(&adc).unwrap().label, "S");
+        // Three latched position dials: exposure compensation on ADC 7, shutter
+        // speed on ADC 13 and film simulation on ADC 3. No switches and no
+        // command-dial encoder were located.
+        let dials: Vec<(&str, u8, usize)> = options
+            .dials
+            .iter()
+            .map(|dial| (dial.name.as_str(), dial.channel, dial.positions.len()))
+            .collect();
+        assert_eq!(dials, [("ev", 7, 20), ("ss", 13, 17), ("film", 3, 12)]);
+        let band = |dial: &str, label: &str| {
+            let found = options
+                .dials
+                .iter()
+                .find(|item| item.name == dial)
+                .unwrap()
+                .positions
+                .iter()
+                .find(|position| position.label == label)
+                .unwrap();
+            (found.band_low, found.band_high, found.sample)
+        };
+        assert_eq!(band("ev", "0"), (3992, 4095, 4043));
+        assert_eq!(band("ev", "-3"), (2138, 2341, 2239));
+        assert_eq!(band("ev", "+3"), (1730, 1933, 1831));
+        assert_eq!(band("ev", "C"), (1934, 2137, 2035));
+        assert_eq!(band("ss", "A"), (3957, 4095, 4026));
+        assert_eq!(band("ss", "4000"), (3683, 3956, 3819));
+        assert_eq!(band("ss", "250"), (2664, 2908, 2786));
+        assert_eq!(band("ss", "1"), (571, 802, 686));
+        assert_eq!(band("ss", "T"), (336, 570, 453));
+        assert_eq!(band("ss", "B"), (100, 335, 217));
+        assert_eq!(band("film", "reala_ace"), (3907, 4095, 4001));
+        assert_eq!(band("film", "classic_neg"), (3538, 3906, 3722));
+        assert_eq!(band("film", "nostalgic_neg"), (3180, 3537, 3358));
+        assert_eq!(band("film", "acros"), (2831, 3179, 3005));
+        assert_eq!(band("film", "FS1"), (2490, 2830, 2660));
+        assert_eq!(band("film", "FS2"), (2154, 2489, 2321));
+        assert_eq!(band("film", "FS3"), (1822, 2153, 1987));
+        assert_eq!(band("film", "C (Custom)"), (1493, 1821, 1657));
+        assert_eq!(band("film", "provia"), (1165, 1492, 1328));
+        assert_eq!(band("film", "velvia"), (836, 1164, 1000));
+        assert_eq!(band("film", "astia"), (504, 835, 669));
+        assert_eq!(band("film", "classic_chrome"), (0, 503, 251));
+        // The body's idle samples read 0 on ADC 7, A on ADC 13 and REALA ACE on ADC 3.
+        assert!(options.switches.is_empty());
+        let switches: Vec<_> = options
+            .gpio_switches
+            .iter()
+            .map(|switch| {
+                (
+                    switch.name.as_str(),
+                    switch.pin.port,
+                    switch.pin.pin,
+                    switch.high.as_str(),
+                    switch.low.as_str(),
+                    switch.initial.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            switches,
+            [
+                ("auto", 15, 7, "AUTO", "manual", "manual"),
+                ("flash", 13, 5, "raised", "lowered", "lowered"),
+            ]
+        );
+        // The rear dial is the power controller's counted register 0x36 and the
+        // front dial the Gray pair on GPIO 0.9 and 0.10, as on the X-E5.
+        match options.rear_dial.as_ref().unwrap() {
+            ladders::CommandDial::Counting(dial) => {
+                assert_eq!((dial.register, dial.front_high_nibble), (0x36, false));
+            }
+            other => panic!("the X-T50 rear dial is not counted: {other:?}"),
+        }
+        let front = options.front_dial.as_ref().unwrap();
+        assert_eq!(
+            front.outputs,
+            ladders::QuadratureOutputs::Gpio {
+                pins: [Pin { port: 0, pin: 9 }, Pin { port: 0, pin: 10 }]
+            }
+        );
+        // A positive detent is the cycle 3, 1, 0, 2, 3, the one probeF-dials saw post
+        // physical 79 (CMD2_R): the X-M5's FRONT+ key.
+        assert_eq!((front.rest_phase, front.edges_per_step), (3, -4));
+        let names = panel_names(&ResolvedConfiguration::bundled("xt50-132").unwrap()).unwrap();
+        assert_eq!(
+            names.shutter.unwrap().1,
+            [Pin { port: 0, pin: 0 }, Pin { port: 0, pin: 1 }]
+        );
+        assert_eq!(names.positions["focus"].0, "focus_mode_selector");
+        assert_eq!(names.positions["ev"].0, "exposure_compensation_dial");
+        assert_eq!(names.positions["ss"].0, "shutter_speed_dial");
+        assert_eq!(names.positions["film"].0, "film_simulation_dial");
+        assert_eq!(names.positions["auto"].0, "auto_mode_selector_lever");
+        assert_eq!(names.positions["flash"].0, "flash_pop_up_lever");
+        assert_eq!(names.keys[&Key::AfOn].0, "af_on_button");
+        assert_eq!(names.keys[&Key::Quick].0, "quick_menu_button");
+        assert_eq!(names.keys[&Key::Fn1].0, "fn1_button");
+        assert_eq!(names.keys[&Key::Fn2].0, "fn2_button");
+        assert_eq!(names.keys[&Key::AeLock].0, "ae_lock_button");
+        assert_eq!(names.keys[&Key::RearPush].0, "rear_command_dial.press");
+        assert_eq!(names.keys[&Key::FrontPush].0, "front_command_dial.press");
+        assert!(
+            extension_ids("xt50")
+                .1
+                .contains(&("focus", "focus_mode_selector"))
+        );
+        assert!(
+            extension_ids("xt50")
+                .1
+                .contains(&("ev", "exposure_compensation_dial"))
+        );
+        assert!(
+            extension_ids("xt50")
+                .1
+                .contains(&("ss", "shutter_speed_dial"))
+        );
+        assert!(
+            extension_ids("xt50")
+                .1
+                .contains(&("film", "film_simulation_dial"))
         );
     }
 

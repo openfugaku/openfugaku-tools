@@ -182,6 +182,7 @@ mod tests {
             alarm_controller: Some(SPI),
             power_resource: Some("power-rail".into()),
             film_lut: Default::default(),
+            card_raw_gain_row: false,
         };
         let (session, inputs) = boot::open(OpenOptions {
             definition: json!({"fixture": "power-cycle"}),
@@ -193,6 +194,7 @@ mod tests {
             resources,
             engine: RunEngine::Unicorn,
             execution_policy: fujimod_emulator_cpu::ExecutionPolicy::Exact,
+            execution_options: Default::default(),
             interrupts: None,
             aprofile: vec![],
             images: vec![],

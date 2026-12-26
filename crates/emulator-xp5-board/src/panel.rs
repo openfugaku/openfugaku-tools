@@ -39,7 +39,7 @@ pub struct Nodes {
 /// Catalog identities and labels of the body's controls.
 pub struct Names {
     pub keys: BTreeMap<Key, (String, String)>,
-    /// Latched dials and register switches by model name.
+    /// Latched dials and switches by model name.
     pub positions: BTreeMap<String, (String, String)>,
     /// The shutter button and its half- and full-press pads.
     pub shutter: Option<((String, String), [Pin; 2])>,
@@ -73,6 +73,8 @@ pub struct Idle<'a> {
     pub adc: &'a [u16],
     /// The power controller's current value of a register.
     pub register: &'a dyn Fn(u8) -> Result<u16, String>,
+    /// The level a GPIO input pad currently presents.
+    pub gpio: &'a dyn Fn(Pin) -> Result<bool, String>,
 }
 
 pub use fujimod_emulator_session::inputs::Panel;
@@ -366,6 +368,60 @@ pub fn compile(
                 .collect(),
         });
     }
+    for selector in &options.analog_selectors {
+        let (id, label) = names
+            .positions
+            .get(&selector.name)
+            .ok_or_else(|| format!("selector {} has no catalog control", selector.name))?;
+        let samples: Vec<_> = selector
+            .channels
+            .iter()
+            .map(|&channel| {
+                idle.adc
+                    .get(usize::from(channel))
+                    .copied()
+                    .ok_or_else(|| format!("missing ADC {channel} for {}", selector.name))
+            })
+            .collect::<Result<_, _>>()?;
+        let initial = selector
+            .positions
+            .iter()
+            .find(|position| position.samples == samples)
+            .ok_or_else(|| {
+                format!(
+                    "{} has no position for initial samples {samples:?}",
+                    selector.name
+                )
+            })?;
+        controls.push(Control {
+            id: id.clone(),
+            label: label.clone(),
+            kind: "switch".into(),
+            positions: selector.positions.iter().map(|p| p.label.clone()).collect(),
+            initial: initial.label.clone(),
+            unavailable: None,
+        });
+        circuits.push(Circuit {
+            controls: vec![id.clone()],
+            cases: selector
+                .positions
+                .iter()
+                .map(|position| Case {
+                    positions: vec![position.label.clone()],
+                    signals: selector
+                        .channels
+                        .iter()
+                        .zip(&position.samples)
+                        .map(|(&channel, &value)| Signal::Analog {
+                            node: nodes.adc.clone(),
+                            channel: usize::from(channel),
+                            value,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        });
+    }
     for switch in &options.switches {
         let (id, label) = names
             .positions
@@ -446,6 +502,30 @@ pub fn compile(
         circuits.push(Circuit {
             controls: ids,
             cases,
+        });
+    }
+    for switch in &options.gpio_switches {
+        let (id, label) = names
+            .positions
+            .get(&switch.name)
+            .ok_or_else(|| format!("switch {} has no catalog control", switch.name))?;
+        controls.push(Control {
+            id: id.clone(),
+            label: label.clone(),
+            kind: "dial".into(),
+            positions: vec![switch.low.clone(), switch.high.clone()],
+            initial: switch.initial.clone(),
+            unavailable: None,
+        });
+        circuits.push(Circuit {
+            controls: vec![id.clone()],
+            cases: [(false, &switch.low), (true, &switch.high)]
+                .into_iter()
+                .map(|(level, position)| Case {
+                    positions: vec![position.clone()],
+                    signals: vec![gpio(switch.pin, level)],
+                })
+                .collect(),
         });
     }
     if let Some(((id, label), [half, full])) = &names.shutter {
@@ -773,6 +853,7 @@ pub fn connect(
         &Idle {
             adc: &samples,
             register: &register,
+            gpio: &|pin| inputs.gpio_level(usize::from(pin.port), usize::from(pin.pin)),
         },
         ticks_per_second,
     )?;
@@ -816,6 +897,7 @@ mod tests {
             &Idle {
                 adc: &adc,
                 register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
             },
             1_000_000_000,
         )
@@ -857,6 +939,7 @@ mod tests {
             &Idle {
                 adc: &adc,
                 register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
             },
             1_000_000_000,
         )
@@ -1051,6 +1134,7 @@ mod tests {
         };
         // The body's power-on samples: mode dial at its stock position, film dial at PROVIA.
         let idle = Idle {
+            gpio: &|_| Ok(false),
             adc: &[
                 2713, 4095, 4095, 4095, 4095, 0, 0, 4095, 0, 0, 4095, 4095, 4095, 4095, 4095,
             ],
@@ -1108,6 +1192,7 @@ mod tests {
                 &Idle {
                     adc: &[4095; 15],
                     register: &|_| Ok(0),
+                    gpio: &|_| Ok(true),
                 },
                 1_000_000_000,
             )
@@ -1205,6 +1290,7 @@ mod tests {
             &Idle {
                 adc: &[4095; 15],
                 register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
             },
             1_000_000_000,
         )
@@ -1329,6 +1415,7 @@ mod tests {
             &Idle {
                 adc: &adc,
                 register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
             },
             1_000_000_000,
         )
@@ -1403,6 +1490,7 @@ mod tests {
         let idle = Idle {
             adc: &adc,
             register: &|_| Ok(0),
+            gpio: &|_| Ok(true),
         };
         let panel = compile(&options, &names, &nodes, &idle, 1_000_000_000).unwrap();
         let input = panel
@@ -1461,6 +1549,7 @@ mod tests {
             &Idle {
                 adc: &[4095; 15],
                 register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
             },
             1_000_000_000,
         )
@@ -1528,6 +1617,7 @@ mod tests {
             &Idle {
                 adc: &[4095; 15],
                 register: &|_| Ok(0),
+                gpio: &|_| Ok(true),
             },
             1_000_000_000,
         )

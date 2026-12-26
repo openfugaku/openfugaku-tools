@@ -40,6 +40,23 @@
 //!   output does not depend on the colour gains or, until it clips, on the exposure.
 //! * PostYC (any other input): the input is a packed 4:2:2 picture, copied.
 //!
+//! A run that writes its picture over a still picture the sensor model recorded replaces that
+//! record from the written line on ([`fujimod_emulator_sensor_input::sensor::Sensor::overwrite_still_raw`],
+//! called by [`super::preview`]): the guest reused the RAW buffer, so a later run whose input is
+//! there reads the picture, not RAW, while a RAW from elsewhere still inherits the record's
+//! exposure. X-T50 1.32 in-camera RAW CONVERSION: the two develop runs (mode 0x11221000, input
+//! 0x80200000, the card RAW) write their picture at 0xbb200000, inside the still RAW the capture
+//! left at 0xbb10d140, and each mode 0x10002002 run that follows reads that picture from
+//! 0xbb200000. The gated `xt50-132` card-RAW profile (`card_raw_gain_row`) develops that card
+//! RAW (the `raw.is_none()` RAW-input branch only) with the calibrated E, the opt-in 40-u16 gain
+//! row, the first-set 3D table selector, the opt-in processing group 13 wrapper
+//! (`0xffd0b500..0xffd0b5f4`, enabled by the firmware in the film-1/4 develop only; identity
+//! when its enable A is clear, so the film-9/11/12 runs are unchanged), the opt-in bilinear
+//! X-Trans demosaic and the opt-in 9 x 9 luma low-pass (`0xffd07100` bit 8, enabled by the
+//! firmware in the film-12 ACROS develop only, see `super::colour`'s module notes); every
+//! other run keeps the Session 41 path, the shared nearest-site demosaic and the static
+//! `0xff960000` LUT.
+//!
 //! Either way output pixel (x, y) takes input (crop x + x * crop width / output width, crop y +
 //! y * crop lines / output lines), nearest neighbour. Every run, banded or not, is handled on
 //! its own; the last output is kept ([`YcOutput`]) for RESZ.
@@ -938,7 +955,7 @@ pub fn rifp_run(
     word: impl Fn(u64) -> u32,
     raw: Option<StillRaw>,
 ) -> Result<YcPicture, String> {
-    rifp_run_with_lut(cx, word, raw, None)
+    rifp_run_with_lut(cx, word, raw, None, false)
 }
 
 /// One RIFP still run with an optional `0xff960000..0xff96d000` film 3D LUT memory.
@@ -947,6 +964,7 @@ pub fn rifp_run_with_lut(
     word: impl Fn(u64) -> u32,
     raw: Option<StillRaw>,
     film_lut: Option<&super::colour::FilmLutMemory>,
+    card_raw_gain_row: bool,
 ) -> Result<YcPicture, String> {
     let output = u64::from(word(0x40)) | (u64::from(word(0x44) & 7) << 32);
     let out_pitch = (word(0x50) & 0xfffff) as usize;
@@ -957,6 +975,7 @@ pub fn rifp_run_with_lut(
         Some(out_pitch),
         None,
         film_lut,
+        card_raw_gain_row,
         |cx, y, line| cx.ram_write(output + (y * out_pitch) as u64, line),
     )?;
     capture_run(cx, &word, output, out_pitch, out)?;
@@ -1147,7 +1166,7 @@ pub fn rifp_into_resz(
     raw: Option<StillRaw>,
     job: &ReszJob,
 ) -> Result<(), String> {
-    rifp_into_resz_with_lut(cx, word, raw, job, None)
+    rifp_into_resz_with_lut(cx, word, raw, job, None, false)
 }
 
 /// [`rifp_into_resz`] with an optional `0xff960000..0xff96d000` film 3D LUT memory.
@@ -1157,6 +1176,7 @@ pub fn rifp_into_resz_with_lut(
     raw: Option<StillRaw>,
     job: &ReszJob,
     film_lut: Option<&super::colour::FilmLutMemory>,
+    card_raw_gain_row: bool,
 ) -> Result<(), String> {
     if job.two_plane() {
         let (width, lines) = pixels_lines(word(0x20));
@@ -1175,6 +1195,7 @@ pub fn rifp_into_resz_with_lut(
             None,
             Some(&sampling),
             film_lut,
+            card_raw_gain_row,
             |cx, y, line| {
                 for (pair, yc) in line.as_chunks::<4>().0.iter().enumerate() {
                     luma[2 * pair..2 * pair + 2].copy_from_slice(&yc[..2]);
@@ -1191,9 +1212,16 @@ pub fn rifp_into_resz_with_lut(
     }
     let (_, _, _, out) = rifp_window(&word);
     let mut stream = job.stream(cx, out)?;
-    rifp_lines(cx, &word, raw, None, None, film_lut, |cx, y, line| {
-        stream.feed(cx, y, line)
-    })?;
+    rifp_lines(
+        cx,
+        &word,
+        raw,
+        None,
+        None,
+        film_lut,
+        card_raw_gain_row,
+        |cx, y, line| stream.feed(cx, y, line),
+    )?;
     stream.finish()
 }
 
@@ -1244,11 +1272,13 @@ fn rifp_lines(
     out_pitch: Option<usize>,
     sampling: Option<&Sampling>,
     film_lut: Option<&super::colour::FilmLutMemory>,
+    card_raw_gain_row: bool,
     mut emit: impl FnMut(&mut Cx<'_>, usize, &[u8]) -> Result<(), String>,
 ) -> Result<(usize, usize), String> {
     let address = |low, high| u64::from(word(low)) | (u64::from(word(high) & 7) << 32);
     let (input, pitch) = (address(0x0c, 0x10), word(0x1c) as usize);
     let output = address(0x40, 0x44);
+    let card_raw = raw.is_none();
     let ((width, lines), origin, crop, out) = match sampling {
         Some(sampling) => {
             let size = pixels_lines(word(0x20));
@@ -1277,8 +1307,20 @@ fn rifp_lines(
                         // started; taken as the first sample of this input.
                         phase: xtrans::XT5_RAF_SITE,
                         // The exposure of the session's last still picture, if any (a RAF this
-                        // run recorded); the file's own exposure is not read.
-                        exposure: raw.map_or(1., |r| r.exposure),
+                        // run recorded); the file's own exposure is not read. A card RAW the
+                        // sensor channel never recorded develops at the calibrated card-RAW
+                        // exposure (see `super::colour`'s module notes); the gated X-T50 profile
+                        // uses the gain-row-calibrated E instead.
+                        exposure: raw.map_or_else(
+                            || {
+                                if card_raw_gain_row {
+                                    super::colour::XT50_CARD_RAW_EXPOSURE
+                                } else {
+                                    super::colour::CARD_RAW_EXPOSURE
+                                }
+                            },
+                            |r| r.exposure,
+                        ),
                     }
                 },
             )
@@ -1354,9 +1396,38 @@ fn rifp_lines(
         .map_err(|e| format!("{}: {e}", geometry()))?
         .with_response(xtrans::Response::xt5(r.exposure));
         // The colour path words of this run (RIFP sub-block pages); a path the firmware left
-        // at the declared law keeps the declared development.
-        let path = super::colour::ColourPath::from_words(word)
-            .with_lut(film_lut.and_then(|mem| super::colour::FilmLut::from_words(|o| mem.word(o))));
+        // at the declared law keeps the declared development. The gated X-T50 card-RAW profile
+        // enables the gain row and selects the first-set 3D table instead of the static
+        // `0xff960000` table.
+        let path = super::colour::ColourPath::from_words(word);
+        let path = if card_raw_gain_row && card_raw {
+            let lut = super::colour::first_set_lut(word, |address, size| {
+                cx.ram_bytes(address, size).ok()
+            });
+            path.with_gain_row(word)
+                .with_lut(lut)
+                .with_bilinear()
+                .with_group13(word)
+                .with_luma_filter(word)
+                .with_chroma_ratio()
+                // The lens-shading field of the sensor frame this run develops: the traced
+                // focal/lens-dependent RIFP radial table when programmed, else the fitted
+                // reference-scene quadratic field.
+                .with_shading(
+                    super::colour::Shading::xt50_table(raw.width(), raw.lines(), word)
+                        .unwrap_or_else(|| super::colour::Shading::xt50(raw.width(), raw.lines())),
+                )
+                // The extra-colour bank 0 of the film-9/11/12 develop passes (inert on the
+                // films whose header bit 14 is clear).
+                .with_extra_colour(word)
+                // The selective-colour node law of the film-1/4 develop passes (inert on the
+                // films whose block 0xffd08100 is zero).
+                .with_selective_colour(word)
+        } else {
+            path.with_lut(
+                film_lut.and_then(|mem| super::colour::FilmLut::from_words(|o| mem.word(o))),
+            )
+        };
         cx.log(&format!(
             "{} develops {} RAW at site {phase:?}, exposure {:.3} x reference; colour path: {}{}",
             geometry(),
@@ -1369,19 +1440,93 @@ fn rifp_lines(
                 ""
             }
         ));
-        let levels = (!path.is_declared())
-            .then(|| super::colour::linear_levels(&xtrans::Response::xt5(r.exposure)));
-        for y in 0..out.1 {
-            let line_y = sampling.map_or(origin.1 + y * crop.1 / out.1, |s| s.rows[y]);
-            let column =
-                |x: usize| sampling.map_or(origin.0 + x * crop.0 / out.0, |s| s.columns[x]);
-            let line = match &levels {
-                Some(levels) => {
-                    super::colour::develop_422_line(&raw, &path, levels, line_y, out.0, column)
-                }
-                None => xtrans::develop_422_line(&raw, line_y, out.0, column),
+        // The linear level tables of the run. The gated X-T50 card-RAW profile's lens-shading
+        // stage multiplies the unclamped linear level of every sample by the field and the
+        // exposure before the clip (`colour`'s module notes), so it develops from the unclamped
+        // f64 table at exposure 1.0; every other path uses the rounded table at the run's own
+        // exposure.
+        let (levels, linear) = if path.is_declared() {
+            (None, None)
+        } else if path.shading.is_some() {
+            (
+                None,
+                Some(super::colour::linear_levels_unclipped(
+                    &xtrans::Response::xt5(1.0),
+                )),
+            )
+        } else {
+            (
+                Some(super::colour::linear_levels(&xtrans::Response::xt5(
+                    r.exposure,
+                ))),
+                None,
+            )
+        };
+        let developed =
+            |line_y: usize, pixels: usize, column: &dyn Fn(usize) -> usize| match &linear {
+                Some(linear) => super::colour::develop_422_line_unclipped(
+                    &raw, &path, linear, line_y, pixels, column,
+                ),
+                None => super::colour::develop_422_line(
+                    &raw,
+                    &path,
+                    levels.as_ref().expect("levels of the plain path"),
+                    line_y,
+                    pixels,
+                    column,
+                ),
             };
-            emit(cx, y, &line)?;
+        match (
+            path.luma_filter.as_ref(),
+            levels.is_some() || linear.is_some(),
+        ) {
+            // The 9 x 9 luma low-pass (`0xffd07100` bit 8, the ACROS develop pass) filters the
+            // developed 8-bit luma plane, so the run develops its whole output picture first
+            // and emits the filtered lines afterwards.
+            (Some(filter), true) => {
+                let (pixels, height) = out;
+                let mut luma = vec![0u8; pixels * height];
+                let mut chroma = vec![0u8; pixels * height];
+                for y in 0..height {
+                    let line_y = sampling.map_or(origin.1 + y * crop.1 / height, |s| s.rows[y]);
+                    let column = |x: usize| {
+                        sampling.map_or(origin.0 + x * crop.0 / pixels, |s| s.columns[x])
+                    };
+                    let line = developed(line_y, pixels, &column);
+                    for (pair, yc) in line.as_chunks::<4>().0.iter().enumerate() {
+                        let at = y * pixels + 2 * pair;
+                        luma[at] = yc[0];
+                        luma[at + 1] = yc[1];
+                        chroma[at] = yc[2];
+                        chroma[at + 1] = yc[3];
+                    }
+                }
+                let filtered = filter.plane(&luma, pixels, height);
+                let mut line = vec![0u8; 2 * pixels];
+                for y in 0..height {
+                    for pair in 0..pixels / 2 {
+                        let at = y * pixels + 2 * pair;
+                        line[4 * pair] = filtered[at];
+                        line[4 * pair + 1] = filtered[at + 1];
+                        line[4 * pair + 2] = chroma[at];
+                        line[4 * pair + 3] = chroma[at + 1];
+                    }
+                    emit(cx, y, &line)?;
+                }
+            }
+            _ => {
+                for y in 0..out.1 {
+                    let line_y = sampling.map_or(origin.1 + y * crop.1 / out.1, |s| s.rows[y]);
+                    let column =
+                        |x: usize| sampling.map_or(origin.0 + x * crop.0 / out.0, |s| s.columns[x]);
+                    let line = if levels.is_some() || linear.is_some() {
+                        developed(line_y, out.0, &column)
+                    } else {
+                        xtrans::develop_422_line(&raw, line_y, out.0, column)
+                    };
+                    emit(cx, y, &line)?;
+                }
+            }
         }
     } else if sampling.is_some() {
         return Err(format!(
@@ -1692,7 +1837,9 @@ mod tests {
     fn a_raw_input_mode_develops_a_raw_the_still_channel_did_not_write() {
         let colour = [40u8, 180, 90];
         let mut ram = vec![0u8; 0x4000];
-        let lut = xtrans::Response::xt5(1.).mosaic_lut();
+        // The mosaic uses the card-RAW exposure the develop applies to a RAW the still channel
+        // did not write, so the round trip is exact.
+        let lut = xtrans::Response::xt5(super::super::colour::CARD_RAW_EXPOSURE).mosaic_lut();
         for y in 0..12 {
             xtrans::mosaic_line_with(
                 &colour.repeat(24),
@@ -1747,6 +1894,54 @@ mod tests {
         assert!(
             (i32::from(half) - i32::from(straight) / 2).abs() <= 1,
             "{half} {straight}"
+        );
+    }
+
+    /// A develop of a RAW the still channel did not write (the card RAF of an in-camera RAW
+    /// conversion) uses the calibrated card-RAW exposure, not the still channel's reference
+    /// exposure: the same samples come out `CARD_RAW_LEVEL_GAIN` (2.2x) brighter in the linear
+    /// level before the tone curve (Session 41 camera calibration).
+    #[test]
+    fn a_card_raw_develops_at_the_calibrated_exposure() {
+        let colour = [128u8, 128, 128];
+        let mut ram = vec![0u8; 0x4000];
+        for y in 0..12 {
+            xtrans::mosaic_line_with(
+                &colour.repeat(24),
+                (y, 0),
+                &mut ram[y * 64..y * 64 + 48],
+                &xtrans::Response::xt5(1.).mosaic_lut(),
+            );
+        }
+        let mut host = RecordingHost {
+            ram_base: RAM,
+            ram,
+            ..Default::default()
+        };
+        let words = rifp_words(RAM, RAM + 0x1000);
+        // RAW input mode, no still RAW record: the card-RAW develop.
+        let card = |o: u64| if o == 0x08 { 0x1122_0000 } else { words(o) };
+        rifp_run(&mut Cx::new(&mut host, 0, 0, 0), card, None).unwrap();
+        let card_level = host.ram[0x1000];
+        // The same samples through a still RAW record at the reference exposure 1.0.
+        let record = StillRaw {
+            address: RAM,
+            pitch: 64,
+            width: 24,
+            lines: 12,
+            packed12: false,
+            exposure: 1.,
+            ..Default::default()
+        };
+        rifp_run(&mut Cx::new(&mut host, 0, 0, 0), card, Some(record)).unwrap();
+        let record_level = host.ram[0x1000];
+        assert_eq!(record_level, 128, "reference exposure keeps the sRGB byte");
+        let expect = xtrans::srgb_byte(
+            (xtrans::srgb_to_linear(colour[0]) * super::super::colour::CARD_RAW_LEVEL_GAIN).min(1.),
+        );
+        assert!(
+            card_level.abs_diff(expect) <= 1,
+            "card {card_level} expected {expect} (record {record_level})"
         );
     }
 
@@ -2138,6 +2333,7 @@ mod tests {
             develop,
             movie: true,
             film_lut: None,
+            card_raw_gain_row: false,
         });
         io.write(cx, 0xffd0104c, 4, 1);
         rifp
@@ -2186,6 +2382,7 @@ mod tests {
             develop: false,
             movie: true,
             film_lut: None,
+            card_raw_gain_row: false,
         });
         let mut resz = resz().with_raw_movie_path(output.clone());
         let mut cx = Cx::new(&mut host, 0, 0, 0);
@@ -2437,6 +2634,7 @@ mod tests {
             develop: true,
             movie: false,
             film_lut: None,
+            card_raw_gain_row: false,
         });
         let mut resz = resz();
         resz.rifp = Some(shared.clone());
@@ -2621,6 +2819,7 @@ mod tests {
             develop: false,
             movie: true,
             film_lut: None,
+            card_raw_gain_row: false,
         });
         let mut resz = resz().with_movie_path(shared.clone());
         let mut cx = Cx::new(&mut host, 0, 0, 0);
@@ -2760,6 +2959,7 @@ mod tests {
             develop: true,
             movie: false,
             film_lut: None,
+            card_raw_gain_row: false,
         });
         let mut resz = resz();
         resz.rifp = Some(shared.clone());
@@ -2791,6 +2991,167 @@ mod tests {
             assert_eq!(&host.ram[at..at + 24], [y, y, cb, cr].repeat(6).as_slice());
         }
         assert_eq!(shared.get().map(|p| p.address), Some(RAM + 0x1000));
+    }
+
+    /// One queued RIFP run on the device: program its words and start it, then let it end.
+    #[allow(clippy::too_many_arguments)]
+    fn run_rifp(
+        rifp: &mut super::super::preview::Preview,
+        host: &mut RecordingHost,
+        mode: u32,
+        input: u64,
+        pitch: u32,
+        size: (u32, u32),
+        output: u64,
+        out_pitch: u32,
+    ) {
+        for (o, v) in [
+            (0x08, mode),
+            (0x0c, input as u32),
+            (0x10, (input >> 32) as u32),
+            (0x1c, pitch),
+            (0x20, size.1 << 16 | size.0),
+            (0x40, output as u32),
+            (0x44, (output >> 32) as u32),
+            (0x50, out_pitch),
+        ] {
+            let mut cx = Cx::new(&mut *host, 0, 0, 0);
+            rifp.write(&mut cx, 0xffd02000 + o, 4, u64::from(v));
+            assert!(cx.refusal().is_none());
+        }
+        let mut cx = Cx::new(&mut *host, 0, 0, 0);
+        rifp.write(&mut cx, 0xffd02004, 4, 1);
+        assert!(cx.refusal().is_none());
+        drop(cx);
+        host.now = rifp.next_deadline(0).expect("a scheduled run end");
+        let mut cx = Cx::new(&mut *host, 0, 0, 0);
+        rifp.advance(&mut cx);
+        assert!(cx.refusal().is_none());
+    }
+
+    /// X-T50 1.32 in-camera RAW CONVERSION on the devices. The card RAW (a RAW the still
+    /// channel did not write, mode 0x11221000) develops to a picture at an address inside the
+    /// still RAW the capture left; the two mode 0x10002002 runs that follow read that picture.
+    /// The picture replaced the RAW bytes, so the copies read the picture, not RAW, and the
+    /// develop still inherits the record's exposure.
+    #[test]
+    fn a_picture_written_over_the_still_raw_is_copied_not_developed() {
+        use super::super::preview::{Io, Preview, StillPath};
+        const STILL: usize = 0x000;
+        const CARD: usize = 0x800;
+        let colour = [40u8, 180, 90];
+        let exposure = 1.25;
+        let response = xtrans::Response::xt5(exposure);
+        let mut ram = vec![0u8; 0x4000];
+        for base in [STILL, CARD] {
+            for y in 0..12 {
+                xtrans::mosaic_line_with(
+                    &colour.repeat(24),
+                    (y, 0),
+                    &mut ram[base + y * 64..base + y * 64 + 48],
+                    &response.mosaic_lut(),
+                );
+            }
+        }
+        let mut host = RecordingHost {
+            ram_base: RAM,
+            ram,
+            ..Default::default()
+        };
+        let sensor = fujimod_emulator_sensor_input::sensor::Sensor::new(None, Default::default());
+        sensor.record_derived_raw(StillRaw {
+            address: RAM + STILL as u64,
+            pitch: 64,
+            width: 24,
+            lines: 12,
+            packed12: false,
+            phase: (0, 0),
+            exposure,
+        });
+        let shared = YcOutput::default();
+        let mut io = Io::default();
+        let mut rifp = Preview::new(
+            true,
+            io.clone(),
+            &toml::from_str("completion_us=100\nsource_luma=128").unwrap(),
+        )
+        .unwrap()
+        .with_still_path(StillPath {
+            sensor: sensor.clone(),
+            output: shared.clone(),
+            develop: true,
+            movie: false,
+            film_lut: None,
+            card_raw_gain_row: false,
+        });
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        io.write(&mut cx, 0xffd0104c, 4, 1);
+        drop(cx);
+        // Run 0: the card RAW develops (mode 0x11221000) to 0x100, inside the still RAW at 0
+        // (24x12, pitch 64): the picture covers lines 4..16 of that RAW.
+        run_rifp(
+            &mut rifp,
+            &mut host,
+            0x1122_1000,
+            RAM + CARD as u64,
+            64,
+            (24, 12),
+            RAM + 0x100,
+            64,
+        );
+        let [y, cb, cr] = xtrans::ycbcr_jfif(colour).map(|v| v as u8);
+        for line in 0..12 {
+            let at = 0x100 + line * 64;
+            assert_eq!(&host.ram[at..at + 48], [y, y, cb, cr].repeat(12).as_slice());
+        }
+        // The record kept the lines before the picture and its exposure.
+        let record = sensor.still_raw().unwrap();
+        assert_eq!((record.lines, record.exposure), (4, exposure));
+        // Run 1: mode 0x10002002 from the picture: a copy of the picture's bytes.
+        run_rifp(
+            &mut rifp,
+            &mut host,
+            0x1000_2002,
+            RAM + 0x100,
+            64,
+            (24, 12),
+            RAM + 0x2000,
+            64,
+        );
+        for line in 0..12 {
+            let (to, from) = (0x2000 + line * 64, 0x100 + line * 64);
+            assert_eq!(host.ram[to..to + 48], host.ram[from..from + 48]);
+        }
+        // Run 2: the card RAW develops again, at the record's exposure, to 0x1000.
+        run_rifp(
+            &mut rifp,
+            &mut host,
+            0x1122_1000,
+            RAM + CARD as u64,
+            64,
+            (24, 12),
+            RAM + 0x1000,
+            64,
+        );
+        for line in 0..12 {
+            let (to, from) = (0x1000 + line * 64, 0x100 + line * 64);
+            assert_eq!(host.ram[to..to + 48], host.ram[from..from + 48]);
+        }
+        // Run 3: mode 0x10002002 from that picture: copied byte for byte.
+        run_rifp(
+            &mut rifp,
+            &mut host,
+            0x1000_2002,
+            RAM + 0x1000,
+            64,
+            (24, 12),
+            RAM + 0x3000,
+            64,
+        );
+        for line in 0..12 {
+            let (to, from) = (0x3000 + line * 64, 0x1000 + line * 64);
+            assert_eq!(host.ram[to..to + 48], host.ram[from..from + 48]);
+        }
     }
 
     /// RZL2: the RESZ layout with the address words 4 bytes lower and no inline source. Two
@@ -3178,5 +3539,709 @@ mod tests {
         let resz = resz();
         resz.rifp.as_ref().unwrap().set(Some(picture));
         resz
+    }
+
+    /// Film-1 PROVIA's 40-u16 record (`s42-films-blocks.json` zones).
+    const XT50_FILM1_ROW: [u16; 40] = [
+        2190, 2185, 2179, 2174, 2169, 2164, 2159, 2148, 2138, 2129, 2109, 2091, 2073, 2038, 2006,
+        1978, 1931, 1891, 1854, 1801, 1732, 1690, 1624, 1644, 1588, 1487, 1417, 1320, 1227, 1141,
+        1066, 990, 925, 871, 766, 694, 640, 585, 548, 512,
+    ];
+
+    fn xt50_set_row(words: &mut std::collections::BTreeMap<u64, u32>, points: &[u16; 40]) {
+        for (i, pair) in points.chunks(2).enumerate() {
+            let high = u32::from(pair.get(1).copied().unwrap_or(0));
+            words.insert(0x4008 + 4 * i as u64, u32::from(pair[0]) | high << 16);
+        }
+    }
+
+    fn xt50_set_matrix(
+        words: &mut std::collections::BTreeMap<u64, u32>,
+        at: u64,
+        matrix: [[i32; 3]; 3],
+    ) {
+        for (row, values) in matrix.iter().enumerate() {
+            for (column, value) in values.iter().enumerate() {
+                let index = 4 * row + column;
+                let word = at + (index as u64 / 2) * 4;
+                let shift = (index % 2) * 16;
+                *words.entry(word).or_default() |= ((*value as u32) & 0x1fff) << shift;
+            }
+        }
+    }
+
+    fn xt50_table_bytes(green: bool) -> Vec<u8> {
+        let mut bytes = vec![0u8; 0xb640];
+        for b in 0..17usize {
+            for g in 0..17usize {
+                for r in 0..17usize {
+                    let bank = ((b & 1) << 2) | ((g & 1) << 1) | (r & 1);
+                    let index = (b >> 1) * 81 + (g >> 1) * 9 + (r >> 1);
+                    let off = (bank * 729 + index) * 8;
+                    let axis = |i: usize| (i as f64 * 4095.0 / 16.0).round() as u32;
+                    let node = if green {
+                        [0, 4095, 0]
+                    } else {
+                        [axis(r), axis(g), axis(b)]
+                    };
+                    let w0 = node[0] | node[1] << 16;
+                    bytes[off..off + 4].copy_from_slice(&w0.to_le_bytes());
+                    bytes[off + 4..off + 8].copy_from_slice(&node[2].to_le_bytes());
+                }
+            }
+        }
+        bytes
+    }
+
+    fn xt50_develop_line(
+        template: &[u8],
+        words: &std::collections::BTreeMap<u64, u32>,
+        table: Option<&[u8]>,
+        card_raw_gain_row: bool,
+        line_bytes: usize,
+    ) -> Vec<u8> {
+        let mut ram = template.to_vec();
+        if let Some(table) = table {
+            ram[0x2000..0x2000 + table.len()].copy_from_slice(table);
+        }
+        let mut host = RecordingHost {
+            ram_base: RAM,
+            ram,
+            ..Default::default()
+        };
+        let word = |o: u64| words.get(&o).copied().unwrap_or(0);
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        rifp_run_with_lut(&mut cx, word, None, None, card_raw_gain_row).unwrap();
+        host.ram[0x1000..0x1000 + line_bytes].to_vec()
+    }
+
+    fn xt50_develop(
+        template: &[u8],
+        words: &std::collections::BTreeMap<u64, u32>,
+        table: Option<&[u8]>,
+        card_raw_gain_row: bool,
+    ) -> [u8; 4] {
+        let line = xt50_develop_line(template, words, table, card_raw_gain_row, 4);
+        [line[0], line[1], line[2], line[3]]
+    }
+
+    /// The gated X-T50 card-RAW profile applies the calibrated E, the film-1 gain row and the
+    /// first-set 3D table; the default profile keeps the old 2.2 exposure and ignores both.
+    #[test]
+    fn the_gated_xt50_card_raw_profile_applies_row_e_and_selected_table() {
+        // Flat raw samples 4096 on every CFA site.
+        let mut template = vec![0u8; 0x10000];
+        for chunk in template[..64 * 12].as_chunks_mut::<2>().0.iter_mut() {
+            chunk.copy_from_slice(&4096u16.to_le_bytes());
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, 64),
+            (0x20, 12 << 16 | 24),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 48),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+
+        // Row + E + the lens-shading field, no 3D table selected. The 24 x 12 test frame's
+        // pixel pair 0..1 sits at the frame corner (u = -1, v = -1, shade 1.3311).
+        assert_eq!(
+            xt50_develop(&template, &words, None, true),
+            [222, 221, 139, 152]
+        );
+
+        // Enable the first-set selector with a synthetic constant-green table at RAM+0x2000.
+        let to_rgb = [[1024, 0, 1436], [1024, -352, -731], [1024, 1815, 0]];
+        let to_ycbcr = [[306, 601, 117], [-173, -339, 512], [512, -429, -83]];
+        let ptr = (RAM + 0x2000) as u32;
+        words.insert(0x6000, 1);
+        words.insert(0x6034, ptr);
+        words.insert(0x6038, 0);
+        words.insert(0x603c, 1);
+        xt50_set_matrix(&mut words, 0x6004, to_rgb);
+        xt50_set_matrix(&mut words, 0x601c, to_ycbcr);
+        let green = xt50_table_bytes(true);
+        // Table output constant green: Y=(601*255+512)>>10? In the model exact [150,44,21].
+        assert_eq!(
+            xt50_develop(&template, &words, Some(&green), true),
+            [150, 150, 44, 21]
+        );
+        // Default profile with the same words: old 2.2 exposure, row/table ignored.
+        assert_eq!(
+            xt50_develop(&template, &words, Some(&green), false),
+            [247, 247, 133, 134]
+        );
+        // Identity 8-bank table decodes and preserves the gated no-table result.
+        let identity = xt50_table_bytes(false);
+        assert_eq!(
+            xt50_develop(&template, &words, Some(&identity), true),
+            [222, 221, 139, 152]
+        );
+        // The shading field is the gated profile's alone: the default profile's bytes are the
+        // same with and without the gated words (the gain row) and keep the 2.2 exposure.
+        assert_eq!(
+            xt50_develop(&template, &words, None, false),
+            [247, 247, 133, 134]
+        );
+        let mut bare = words.clone();
+        for i in 0..20u64 {
+            bare.remove(&(0x4008 + 4 * i));
+        }
+        assert_eq!(
+            xt50_develop(&template, &bare, None, false),
+            xt50_develop(&template, &words, None, false)
+        );
+    }
+
+    /// The gated profile reads the traced 13-node radial lens-shading table from the RIFP
+    /// words `0xffd0509c..0xffd050cc` (13 words of two Q11 curves averaged at `r^2 = k/12`):
+    /// a programmed table replaces the quadratic field, while a zero/absent table keeps the
+    /// old quadratic field (the pinned `[222, 221, 139, 152]` of the test above).
+    #[test]
+    fn the_gated_xt50_card_raw_profile_uses_the_traced_shading_table() {
+        let mut template = vec![0u8; 0x10000];
+        for chunk in template[..64 * 12].as_chunks_mut::<2>().0.iter_mut() {
+            chunk.copy_from_slice(&4096u16.to_le_bytes());
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, 64),
+            (0x20, 12 << 16 | 24),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 48),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        // Absent table: the quadratic fallback (corner field 1.3311).
+        assert_eq!(
+            xt50_develop(&template, &words, None, true),
+            [222, 221, 139, 152]
+        );
+        // Zero table words are also absent.
+        for k in 0..13u64 {
+            words.insert(0x309c + 4 * k, 0);
+        }
+        assert_eq!(
+            xt50_develop(&template, &words, None, true),
+            [222, 221, 139, 152]
+        );
+        // A flat table of 1.0 (Q11 2048 in both halves): the corner pixel takes the exposure
+        // E = 0.59 instead of the quadratic corner field 1.3311.
+        for k in 0..13u64 {
+            words.insert(0x309c + 4 * k, 0x0800_0800);
+        }
+        let flat = xt50_develop(&template, &words, None, true);
+        assert_ne!(flat, [222, 221, 139, 152]);
+        assert_eq!(flat, [215, 215, 137, 156]);
+        // The traced DSCF0801 (27.4 mm) table words from 0xffd0509c..0xffd050d0: the corner
+        // node is 1.7109; the 14th word (a duplicate) is ignored.
+        const TRACED: [u32; 14] = [
+            0x0800_0816,
+            0x082c_0842,
+            0x0858_0873,
+            0x0889_08a0,
+            0x089e_08cb,
+            0x08e1_0915,
+            0x0950_097c,
+            0x09b7_0a00,
+            0x0a3a_0a70,
+            0x0ad9_0b21,
+            0x0b88_0c12,
+            0x0c7a_0d26,
+            0x0db0_0db0,
+            0x0db0_0db0,
+        ];
+        for (k, value) in TRACED.iter().enumerate() {
+            words.insert(0x309c + 4 * k as u64, *value);
+        }
+        let traced = xt50_develop(&template, &words, None, true);
+        assert_ne!(traced, [222, 221, 139, 152]);
+        assert_eq!(traced, [226, 224, 141, 150], "pin traced table");
+        // The default profile ignores the table too (same bytes as without the gated words).
+        assert_eq!(
+            xt50_develop(&template, &words, None, false),
+            [247, 247, 133, 134]
+        );
+    }
+
+    /// The gated profile's colour-ratio stage clips only after the shading/exposure gain:
+    /// a flat bright frame (raw 12000 = linear 23415, above FULL) reaches white, where a
+    /// pre-gain FULL clamp capped the curve below the top (Session 47a).
+    #[test]
+    fn the_gated_xt50_card_raw_profile_reaches_white_above_full_before_the_gain() {
+        let mut template = vec![0u8; 0x10000];
+        for chunk in template[..64 * 12].as_chunks_mut::<2>().0.iter_mut() {
+            chunk.copy_from_slice(&12000u16.to_le_bytes());
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, 64),
+            (0x20, 12 << 16 | 24),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 48),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        let bright = xt50_develop(&template, &words, None, true);
+        assert_eq!(
+            bright[0], 255,
+            "luma reaches white after the post-gain clip"
+        );
+    }
+
+    /// The gated X-T50 card-RAW profile demosaics with the bilinear same-colour average: a
+    /// vertical RAW step develops to intermediate levels at the step, matching the manual
+    /// bilinear develop, while the same profile without bilinear jumps.
+    #[test]
+    fn the_gated_xt50_card_raw_profile_demosaics_a_step_with_bilinear() {
+        let (width, lines, pitch) = (32usize, 12usize, 64usize);
+        let step = |left: u16, right: u16| {
+            let mut template = vec![0u8; 0x10000];
+            for y in 0..lines {
+                for x in 0..width {
+                    let value = if x < width / 2 { left } else { right };
+                    let i = y * pitch + 2 * x;
+                    template[i..i + 2].copy_from_slice(&value.to_le_bytes());
+                }
+            }
+            template
+        };
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, pitch as u32),
+            (0x20, (lines as u32) << 16 | width as u32),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 2 * width as u32),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        let line_bytes = 4 * width / 2;
+
+        let flat_left = xt50_develop_line(&step(4096, 4096), &words, None, true, line_bytes);
+        let flat_right = xt50_develop_line(&step(8192, 8192), &words, None, true, line_bytes);
+        let gated = xt50_develop_line(&step(4096, 8192), &words, None, true, line_bytes);
+        assert!(flat_left[0] < flat_right[0]);
+        // Pixels whose bilinear and radius-4 chroma-ratio windows stay inside one side
+        // (0..11 and 21..31) develop to that side's flat colour; the pairs around the step
+        // (pixels 14..17) mix both sides, so they differ from both flat lines.
+        assert_eq!(gated[..24], flat_left[..24], "left of the step");
+        assert_eq!(gated[44..], flat_right[44..], "right of the step");
+        assert_ne!(gated[28..36], flat_left[28..36], "step pair mixes");
+        assert_ne!(gated[28..36], flat_right[28..36], "step pair mixes");
+
+        // The same gated run without the bilinear option (the nearest-site law on the same
+        // gain row, E, table and lens-shading field) differs at the step: the interpolation is
+        // the profile's doing.
+        let word = |o: u64| words.get(&o).copied().unwrap_or(0);
+        let template = step(4096, 8192);
+        let raw = xtrans::Raw::new(&template, pitch, width, lines, (0, 0)).unwrap();
+        let linear = crate::imaging::colour::linear_levels_unclipped(&xtrans::Response::xt5(1.0));
+        let path = crate::imaging::colour::ColourPath::from_words(word)
+            .with_gain_row(word)
+            .with_shading(crate::imaging::colour::Shading::xt50(width, lines));
+        let nearest = crate::imaging::colour::develop_422_line_unclipped(
+            &raw,
+            &path,
+            &linear,
+            0,
+            width,
+            |x| x,
+        );
+        let bilinear = crate::imaging::colour::develop_422_line_unclipped(
+            &raw,
+            &path.with_bilinear().with_chroma_ratio(),
+            &linear,
+            0,
+            width,
+            |x| x,
+        );
+        assert_eq!(gated, bilinear);
+        assert_ne!(gated, nearest);
+
+        // The lens-shading field is the gated profile's: the same words through the default
+        // profile (2.2 exposure, no row, no field) keep the plain bilinear develop.
+        assert_ne!(
+            xt50_develop_line(&template, &words, None, false, line_bytes),
+            gated
+        );
+    }
+
+    /// The gated X-T50 card-RAW profile applies the group-4 9 x 9 luma low-pass
+    /// (`0xffd07100` bit 8, `0xffd07214..0xffd07232`): enabled, it filters the developed
+    /// luma; the colour films' header (bit 8 clear) and the default profile leave it out.
+    #[test]
+    fn the_gated_xt50_card_raw_profile_applies_the_luma_filter() {
+        // A 24 x 12 RAW with a bright 4-pixel stripe: the bilinear develop turns it into a
+        // curved peak, which the 9 x 9 kernel moves.
+        let (width, lines, pitch) = (24usize, 12usize, 64usize);
+        let mut template = vec![0u8; 0x10000];
+        for y in 0..lines {
+            for x in 0..width {
+                let value: u16 = if (10..14).contains(&x) { 16000 } else { 4096 };
+                let i = y * pitch + 2 * x;
+                template[i..i + 2].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, pitch as u32),
+            (0x20, (lines as u32) << 16 | width as u32),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 2 * width as u32),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        let line_bytes = 4 * width / 2;
+        let plain = xt50_develop_line(&template, &words, None, true, line_bytes);
+
+        // The ACROS group-4 words: header bit 8 set, the profile-5 kernel. (The header word
+        // also sets the chroma-matrix switch, so the identity chroma matrix keeps the chroma
+        // of the plain develop.)
+        words.insert(0x5100, 0x3011_5115);
+        words.insert(0x5234, 0x0400);
+        words.insert(0x5238, 0x0400);
+        for (i, value) in [
+            0x0094_0298u32,
+            0x0799_0021,
+            0x0010_07e9,
+            0x000c_0037,
+            0x0005_07f7,
+            0x07fc_07ed,
+            0x07fe_0003,
+            0x0000_0001,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            words.insert(0x5214 + 4 * i as u64, value);
+        }
+        let filtered = xt50_develop_line(&template, &words, None, true, line_bytes);
+        // Pixels 0..2 and 21..23 keep a 9 x 9 window on the flat background: the filter
+        // returns that luma; pixels 3..20 see the stripe and change.
+        assert_eq!(filtered[..6], plain[..6], "far left");
+        assert_eq!(filtered[42..], plain[42..], "far right");
+        assert_ne!(filtered[6..42], plain[6..42], "over the stripe");
+
+        // Bit 8 clear (the colour films' header 0x30111415): the stage is inert.
+        let mut off = words.clone();
+        off.insert(0x5100, 0x3011_1415);
+        assert_eq!(
+            xt50_develop_line(&template, &off, None, true, line_bytes),
+            plain
+        );
+        // Default profile: the luma words make no difference.
+        assert_eq!(
+            xt50_develop_line(&template, &words, None, false, line_bytes),
+            xt50_develop_line(&template, &off, None, false, line_bytes)
+        );
+    }
+
+    /// The gated X-T50 card-RAW profile applies the processing group 13 wrapper
+    /// (`0xffd0b500..0xffd0b5f4`) from the run's words; enable A clear leaves the develop
+    /// unchanged and the default profile ignores the words.
+    #[test]
+    fn the_gated_xt50_card_raw_profile_applies_the_group13_wrapper() {
+        let mut template = vec![0u8; 0x10000];
+        for chunk in template[..64 * 12].as_chunks_mut::<2>().0.iter_mut() {
+            chunk.copy_from_slice(&4096u16.to_le_bytes());
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, 64),
+            (0x20, 12 << 16 | 24),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 48),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        let plain = xt50_develop(&template, &words, None, true);
+
+        // The wrapper vector: enable A and B, M1/M2 BT.601, M3 half scale on the diagonal,
+        // both curve point lists zero (identity fallback).
+        words.insert(0x9500, 1);
+        words.insert(0x95f4, 1);
+        xt50_set_matrix(
+            &mut words,
+            0x9504,
+            [[1024, 0, 1436], [1024, -352, -731], [1024, 1815, 0]],
+        );
+        xt50_set_matrix(
+            &mut words,
+            0x951c,
+            [[306, 601, 117], [-173, -339, 512], [512, -429, -83]],
+        );
+        xt50_set_matrix(
+            &mut words,
+            0x9588,
+            [[0x200, 0, 0], [0, 0x200, 0], [0, 0, 0x200]],
+        );
+        let wrapped = xt50_develop(&template, &words, None, true);
+        assert!(
+            wrapped[0] < plain[0] && wrapped[1] < plain[1],
+            "half-scale M3 darkens the patch: {plain:?} -> {wrapped:?}"
+        );
+
+        // Enable A clear: the same words develop as the plain gated profile.
+        words.insert(0x9500, 0);
+        assert_eq!(xt50_develop(&template, &words, None, true), plain);
+
+        // Default profile: the wrapper words make no difference.
+        words.insert(0x9500, 1);
+        let mut off = words.clone();
+        off.insert(0x9500, 0);
+        assert_eq!(
+            xt50_develop(&template, &words, None, false),
+            xt50_develop(&template, &off, None, false)
+        );
+    }
+
+    /// The gated X-T50 card-RAW profile's extra-colour stage (Session 46a, group 4 g6): with the
+    /// film-9 bank-0 words and bit 14 of `0xffd07100` set the developed plane changes; the same
+    /// words with bit 14 clear, and the default profile with the bit set, develop bit-identical
+    /// lines. The stage moves chroma only, never the luma byte.
+    #[test]
+    fn the_gated_xt50_card_raw_profile_applies_extra_colour() {
+        let (width, lines, pitch) = (32usize, 12usize, 64usize);
+        // A chroma-rich frame: the CFA sites of one pair see strongly different levels.
+        let mut template = vec![0u8; 0x10000];
+        for y in 0..lines {
+            for x in 0..width {
+                let value = 1200u16 + 700 * (x as u16 % 5) + 500 * (y as u16 % 3);
+                let i = y * pitch + 2 * x;
+                template[i..i + 2].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, pitch as u32),
+            (0x20, (lines as u32) << 16 | width as u32),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 2 * width as u32),
+            (0x4004, 0x000c_0e06),
+            // The identity chroma 2 x 2 the header's bit 4 selects (so the header swap below
+            // leaves the chroma stage off in both runs).
+            (0x5234, 0x0000_0400),
+            (0x5238, 0x0000_0400),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        let line_bytes = 4 * width / 2;
+        // No extra colour: the header has no bit 14 and bank 0 is empty.
+        let plain = xt50_develop_line(&template, &words, None, true, line_bytes);
+
+        // The traced film-9 bank 0 (header 0x30115415, bit 14 set) and its off twin.
+        let bank: [(u64, u32); 14] = [
+            (0x5300, 0x079b_01f6),
+            (0x5304, 0x01f6_0065),
+            (0x5308, 0x00b5_0112),
+            (0x530c, 0x0000_01a0),
+            (0x5310, 0x0e25_0000),
+            (0x5314, 0x0000_0ef5),
+            (0x5318, 0x0100_0100),
+            (0x531c, 0x000e_00df),
+            (0x5320, 0x00c8_2800),
+            (0x5324, 0),
+            (0x5328, 0),
+            (0x532c, 0x0100_0100),
+            (0x5330, 0x0000_0100),
+            (0x5334, 0x0064_001e),
+        ];
+        let mut on = words.clone();
+        on.insert(0x5100u64, 0x3011_5415);
+        for (offset, value) in bank {
+            on.insert(offset, value);
+        }
+        let mut off = on.clone();
+        off.insert(0x5100u64, 0x3011_1415);
+        let with = xt50_develop_line(&template, &on, None, true, line_bytes);
+        let without = xt50_develop_line(&template, &off, None, true, line_bytes);
+        // Bit 14 clear: bit-identical to the run without any extra-colour words, and to the
+        // plain gated run (the bank words are inert on their own).
+        assert_eq!(without, plain);
+        // Bit 14 set: the plane changes (chroma only).
+        assert_ne!(with, plain);
+        let mut moved_chroma = 0;
+        for (i, pair) in plain.chunks(4).enumerate() {
+            let other = &with[4 * i..4 * i + 4];
+            assert_eq!(pair[0], other[0], "pixel {} luma", 2 * i);
+            assert_eq!(pair[1], other[1], "pixel {} luma", 2 * i + 1);
+            if pair[2] != other[2] || pair[3] != other[3] {
+                moved_chroma += 1;
+            }
+        }
+        assert!(moved_chroma > 0, "no pair moved its chroma");
+        eprintln!(
+            "extra colour moved {moved_chroma} of {} pairs",
+            plain.len() / 4
+        );
+
+        // The default (non-gated) profile ignores the extra-colour stage too: its line is the
+        // same with bit 14 set or clear and with or without the bank words.
+        let default_on = xt50_develop_line(&template, &on, None, false, line_bytes);
+        let default_off = xt50_develop_line(&template, &off, None, false, line_bytes);
+        let default_plain = xt50_develop_line(&template, &words, None, false, line_bytes);
+        assert_eq!(default_on, default_off);
+        assert_eq!(default_on, default_plain);
+    }
+
+    /// The traced film-1/4 selective-colour block (`0xffd08100..0xffd081a4`, 42 words, offsets
+    /// from `0xffd02000`): X100VI ordinary profile 12 under the node law.
+    const XT50_SELECTIVE_FILM1: [(u64, u32); 42] = [
+        (0x6100, 0x0000_0001),
+        (0x6104, 0x0000_0001),
+        (0x6108, 0x1f50_1e91),
+        (0x610c, 0x1f17_0000),
+        (0x6110, 0x1da8_0258),
+        (0x6114, 0x0000_0000),
+        (0x6118, 0x02d0_0000),
+        (0x611c, 0x0000_1df0),
+        (0x6120, 0x00fa_a011),
+        (0x6124, 0x00fa_e0a0),
+        (0x6128, 0x00fa_e0a0),
+        (0x612c, 0x00fa_a011),
+        (0x6130, 0x00fa_a011),
+        (0x6134, 0x00fa_a011),
+        (0x6138, 0x071b_0000),
+        (0x613c, 0x0000_0000),
+        (0x6140, 0x0400_0000),
+        (0x6144, 0x0000_0000),
+        (0x6148, 0x0400_0000),
+        (0x614c, 0x0000_0000),
+        (0x6150, 0x071b_0000),
+        (0x6154, 0x0000_0000),
+        (0x6158, 0x071b_0000),
+        (0x615c, 0x0000_0000),
+        (0x6160, 0x071b_0000),
+        (0x6164, 0x0000_0000),
+        (0x6168, 0x008f_0080),
+        (0x616c, 0x0000_0000),
+        (0x6170, 0x0380_0100),
+        (0x6174, 0x0000_0000),
+        (0x6178, 0x0380_0100),
+        (0x617c, 0x0000_0000),
+        (0x6180, 0x008f_0080),
+        (0x6184, 0x0000_0000),
+        (0x6188, 0x008f_0080),
+        (0x618c, 0x0000_0000),
+        (0x6190, 0x008f_0080),
+        (0x6194, 0x0000_0000),
+        (0x6198, 0x0053_002f),
+        (0x619c, 0x00c2_009c),
+        (0x61a0, 0x011e_015b),
+        (0x61a4, 0x0200_0200),
+    ];
+
+    /// The gated X-T50 card-RAW profile's selective-colour stage (film-1/4 develop pass): with
+    /// the traced film-1 block the developed plane's luma moves and the chroma bytes stay; the
+    /// zero block the film-9/11/12 develop passes carry does nothing, an enable-clear block
+    /// does nothing, and the default profile is bit-identical with or without the words.
+    #[test]
+    fn the_gated_xt50_card_raw_profile_applies_selective_colour() {
+        let (width, lines, pitch) = (32usize, 12usize, 64usize);
+        // A chroma-rich, low-luma frame: the CFA sites of one pair see different levels, and
+        // the developed luma sits where the Color Chrome / FX Blue row functions are non-zero
+        // (both gates fall to zero above x 160 / 224, so a bright frame would drop nothing).
+        let mut template = vec![0u8; 0x10000];
+        for y in 0..lines {
+            for x in 0..width {
+                let value = 1024u16 + 40 + 150 * (x as u16 % 5) + 100 * (y as u16 % 3);
+                let i = y * pitch + 2 * x;
+                template[i..i + 2].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, pitch as u32),
+            (0x20, (lines as u32) << 16 | width as u32),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 2 * width as u32),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        xt50_set_row(&mut words, &XT50_FILM1_ROW);
+        let line_bytes = 4 * width / 2;
+        // No selective-colour words: the plain gated run.
+        let plain = xt50_develop_line(&template, &words, None, true, line_bytes);
+
+        let mut on = words.clone();
+        for (offset, value) in XT50_SELECTIVE_FILM1 {
+            on.insert(offset, value);
+        }
+        let select = xt50_develop_line(&template, &on, None, true, line_bytes);
+        assert_ne!(select, plain, "the selective-colour law moved nothing");
+
+        // Luma only: every pair keeps its chroma bytes, and no luma rises.
+        let mut moved = 0;
+        for (i, pair) in plain.chunks(4).enumerate() {
+            let other = &select[4 * i..4 * i + 4];
+            assert_eq!(pair[2], other[2], "pair {} Cb", i);
+            assert_eq!(pair[3], other[3], "pair {} Cr", i);
+            assert!(
+                other[0] <= pair[0] && other[1] <= pair[1],
+                "pair {} luma rises",
+                i
+            );
+            if other[0] != pair[0] || other[1] != pair[1] {
+                moved += 1;
+            }
+        }
+        assert!(moved > 0, "no pair moved its luma");
+        eprintln!(
+            "selective colour moved the luma of {moved} of {} pairs",
+            plain.len() / 4
+        );
+
+        // The film-9/11/12 develop state (the block all zero) changes nothing, and neither does
+        // the same block with the enable cleared.
+        let mut zero = words.clone();
+        for (offset, _) in XT50_SELECTIVE_FILM1 {
+            zero.insert(offset, 0);
+        }
+        assert_eq!(
+            xt50_develop_line(&template, &zero, None, true, line_bytes),
+            plain
+        );
+        let mut off = on.clone();
+        off.insert(0x6100u64, 0);
+        assert_eq!(
+            xt50_develop_line(&template, &off, None, true, line_bytes),
+            plain
+        );
+
+        // The default (non-gated) profile keeps the words inert.
+        let default_on = xt50_develop_line(&template, &on, None, false, line_bytes);
+        let default_plain = xt50_develop_line(&template, &words, None, false, line_bytes);
+        assert_eq!(default_on, default_plain);
     }
 }

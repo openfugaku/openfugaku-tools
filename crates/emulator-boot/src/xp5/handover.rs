@@ -18,7 +18,10 @@ use super::{Handover, Startup};
 use fujimod_catalog_configuration::{RunEngine, RunStart};
 use fujimod_catalog_resolution::ResolvedConfiguration;
 use fujimod_emulator::board::{Board, bus::Mode};
-use fujimod_emulator_cpu::{ExecutionPolicy, Model, Register, arm64::checkpoint::State};
+use fujimod_emulator_cpu::{
+    ExecutionPolicy, Model, Register,
+    arm64::checkpoint::{Portable, State},
+};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -299,7 +302,9 @@ pub(crate) fn open(
             state.system_register(0xc600).unwrap_or(0),
             state.system_register(0xc080).unwrap_or(0),
         );
-        states.push(Some(Arc::<[u8]>::from(state.encode_portable()?)));
+        states.push(Some(Arc::<[u8]>::from(
+            Portable::new(state, None)?.encode()?,
+        )));
     }
     let handover_tick = board.now();
     let instructions: u64 = board.instruction_counts().iter().sum();

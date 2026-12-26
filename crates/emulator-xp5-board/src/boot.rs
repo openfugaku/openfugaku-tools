@@ -2982,6 +2982,7 @@ pub struct OpenOptions {
     pub resources: xp5_board::Resources,
     pub engine: RunEngine,
     pub execution_policy: fujimod_emulator_cpu::ExecutionPolicy,
+    pub execution_options: factory::ExecutionOptions,
     pub interrupts: Option<InterruptMap>,
     pub aprofile: Vec<(usize, aprofile::Config)>,
     pub images: Vec<MemoryImage>,
@@ -3110,10 +3111,16 @@ pub fn a53_el1_only(
 /// and session, with the inputs that drive its keys and GPIO pins. Firmware
 /// selection and byte identity policy belong to caller.
 pub fn open(
-    options: OpenOptions,
+    mut options: OpenOptions,
 ) -> Result<(fujimod_emulator_session::Session, crate::session::Inputs), String> {
     let policy = options.execution_policy;
-    let mut factory_options = factory::Options::new(options.engine);
+    if options.execution_options.unicorn_workers && options.engine != RunEngine::Unicorn {
+        return Err("Unicorn workers require the Unicorn engine".into());
+    }
+    options.definition["execution_options"] =
+        serde_json::to_value(options.execution_options).map_err(|error| error.to_string())?;
+    let mut factory_options =
+        factory::Options::new(options.engine).with_execution_options(options.execution_options);
     let hvf = options.engine == RunEngine::Hypervisor;
     // A handover source keeps its A53 cores off Dynarmic A64; its M4 still
     // follows `companion_backend`.
@@ -3434,6 +3441,7 @@ mod domain_selection_tests {
             storage: None,
             serial_hold: None,
             film_lut: Default::default(),
+            card_raw_gain_row: false,
             alarm_controller: None,
             power_resource: None,
             displays: Default::default(),
@@ -3880,6 +3888,53 @@ mod dram_tests {
 }
 
 #[cfg(test)]
+mod movdc_stop_tests {
+    use super::device_windows;
+    use fujimod_catalog_resolution::ResolvedConfiguration;
+
+    fn stops(resolved: &ResolvedConfiguration) -> Vec<(String, bool)> {
+        device_windows(resolved, &super::catalog_dram(resolved))
+            .unwrap()
+            .into_iter()
+            .filter(|window| window.kind == "movdc")
+            .map(|window| {
+                let stop = window
+                    .options
+                    .get("stop_at_frame_end")
+                    .and_then(toml::Value::as_bool);
+                (format!("{:#x}", window.base), stop == Some(true))
+            })
+            .collect()
+    }
+
+    /// Only the MOVDC blocks a body lists in `frame_end_stop_blocks` stop at the frame end.
+    #[test]
+    fn only_listed_movdc_blocks_stop_at_the_frame_end() {
+        let mut resolved = ResolvedConfiguration::bundled("xt5-431").unwrap();
+        let unlisted = stops(&resolved);
+        assert!(!unlisted.is_empty() && unlisted.iter().all(|(_, stop)| !stop));
+        let hardware = resolved
+            .reference
+            .body
+            .hardware
+            .as_mut()
+            .expect("X-T5 body hardware");
+        hardware.frame_end_stop_blocks = vec!["movdc1".into()];
+        let movdc1 = resolved
+            .reference
+            .soc
+            .blocks
+            .iter()
+            .find(|block| block.id == "movdc1")
+            .unwrap()
+            .base;
+        for (base, stop) in stops(&resolved) {
+            assert_eq!(stop, base == format!("{movdc1:#x}"), "{base}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod image_sensor_tests {
     use super::device_windows;
     use fujimod_catalog_resolution::ResolvedConfiguration;
@@ -4017,7 +4072,7 @@ mod gpio_feedback_tests {
 
     #[test]
     fn declared_bodies_feed_the_sensor_power_enable_back_to_its_pad() {
-        for firmware in ["x100vi-131", "xt5-431"] {
+        for firmware in ["x100vi-131", "xt5-431", "xt50-132"] {
             let wire = &feedback(&resolved(firmware)).unwrap()[0];
             assert_eq!(
                 (
@@ -4140,6 +4195,10 @@ mod gpio_feedback_tests {
         );
         assert_eq!(
             sd_detect(&resolved("xs20-330")).unwrap(),
+            serde_json::json!({"port": 11, "pin": 12, "active_high": false})
+        );
+        assert_eq!(
+            sd_detect(&resolved("xt50-132")).unwrap(),
             serde_json::json!({"port": 11, "pin": 12, "active_high": false})
         );
         // A body that declares no slot leaves the host without a detect pad.

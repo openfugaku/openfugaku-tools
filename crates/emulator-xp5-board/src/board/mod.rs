@@ -55,6 +55,8 @@ pub struct Resources {
     pub power: Option<fujimod_emulator_devices::xp5::power_rail::PowerRail>,
     /// Shared `0xff960000..0xff96d000` film 3D LUT pages (`bringup-stub` -> `StillPath`).
     pub film_lut: fujimod_emulator_xp5_imaging::imaging::colour::FilmLutMemory,
+    /// X-T50 1.32 card-RAW colour profile (gain row, calibrated E, first-set 3D table).
+    pub card_raw_gain_row: bool,
 }
 
 struct FilmLutStub {
@@ -971,6 +973,7 @@ pub fn register_all(
         windows,
         &resources.pins,
         Some(resources.film_lut.clone()),
+        resources.card_raw_gain_row,
     )?;
     let mut aperture = false;
     for w in windows.iter().filter(|w| w.kind == "flash-storage") {

@@ -229,6 +229,63 @@ fn nearest() -> &'static [[[(i64, i64); 3]; 6]; 6] {
     })
 }
 
+/// Radius, in sites, of the opt-in linear ("bilinear") same-colour interpolation stencil
+/// ([`bilinear_stencil`]).
+pub const BILINEAR_RADIUS: i64 = 2;
+
+/// One term of a linear same-colour interpolation stencil: the (line, sample) offset of a
+/// site of the colour from the developed pixel and the weight of its sample.
+pub type BilinearTerm = (i64, i64, f64);
+
+/// The opt-in linear ("bilinear") same-colour interpolation stencil of the tile site `(tile_y,
+/// tile_x)` for `color`: every site of that colour within [`BILINEAR_RADIUS`] of the pixel,
+/// weighted by inverse squared distance `1 / (dy^2 + dx^2)` and normalised to sum one. This is
+/// the radius-2 distance-weighted same-colour average measured in Session 42
+/// (`wsl/s42_demosaic.py`: PROVIA Cr mean abs 3.39 -> 2.37 with Y unchanged). The default law
+/// stays [`nearest`]; the stencil is opt-in so other bodies keep the declared development.
+fn bilinear() -> &'static [[[Vec<BilinearTerm>; 3]; 6]; 6] {
+    static STENCILS: OnceLock<[[[Vec<BilinearTerm>; 3]; 6]; 6]> = OnceLock::new();
+    STENCILS.get_or_init(|| {
+        std::array::from_fn(|y| {
+            std::array::from_fn(|x| {
+                std::array::from_fn(|color| {
+                    let mut points: Vec<BilinearTerm> = Vec::new();
+                    for dy in -BILINEAR_RADIUS..=BILINEAR_RADIUS {
+                        for dx in -BILINEAR_RADIUS..=BILINEAR_RADIUS {
+                            if (dy, dx) == (0, 0) || dy.abs().max(dx.abs()) > BILINEAR_RADIUS {
+                                continue;
+                            }
+                            let (sy, sx) = (
+                                (y as i64 + dy).rem_euclid(6) as usize,
+                                (x as i64 + dx).rem_euclid(6) as usize,
+                            );
+                            if usize::from(XTRANS[sy][sx]) == color {
+                                points.push((dy, dx, 1. / (dy * dy + dx * dx) as f64));
+                            }
+                        }
+                    }
+                    let total: f64 = points.iter().map(|p| p.2).sum();
+                    for point in &mut points {
+                        point.2 /= total;
+                    }
+                    points
+                })
+            })
+        })
+    })
+}
+
+/// The linear same-colour interpolation stencil of the pixel at sample `x` of line `y` of a
+/// window whose first sample is tile site `phase`, for `color`.
+pub fn bilinear_stencil(
+    phase: (usize, usize),
+    x: usize,
+    y: usize,
+    color: usize,
+) -> &'static [BilinearTerm] {
+    &bilinear()[(y + phase.0) % 6][(x + phase.1) % 6][color]
+}
+
 /// Line `line` of a mosaic whose first sample is tile site (0, 0): `rgb` holds `width` sRGB
 /// pixels (3 bytes each), `out` receives `width` little-endian 16-bit samples.
 pub fn mosaic_line(rgb: &[u8], line: usize, out: &mut [u8]) {
@@ -418,6 +475,53 @@ impl<'a> Raw<'a> {
     pub fn sites(&self, x: usize, y: usize) -> [u16; 3] {
         let site = &nearest()[(y + self.phase.0) % 6][(x + self.phase.1) % 6];
         [0, 1, 2].map(|c| self.sample(y as i64 + site[c].0, x as i64 + site[c].1))
+    }
+    /// For each color (red, green, blue) of the pixel at sample `x` of line `y`, the linear
+    /// interpolation of its same-colour sites ([`bilinear_stencil`]): each stencil site's raw
+    /// sample mapped through `value(color, sample)`, weighted and summed (not rounded).
+    pub fn sites_bilinear(
+        &self,
+        x: usize,
+        y: usize,
+        value: impl Fn(usize, u16) -> f64,
+    ) -> [f64; 3] {
+        [0, 1, 2].map(|c| {
+            bilinear_stencil(self.phase, x, y, c)
+                .iter()
+                .map(|&(dy, dx, weight)| {
+                    weight * value(c, self.sample(y as i64 + dy, x as i64 + dx))
+                })
+                .sum()
+        })
+    }
+    /// For each color (red, green, blue) of the pixel at sample `x` of line `y`, the uniform
+    /// mean of that colour's samples within `radius`: every site of the colour in the
+    /// `(2 radius + 1)` square window, its sample mapped through `value(color, sample)` (not
+    /// rounded). This is the smoothed same-colour average `Cbar` of the X70-law colour ratio
+    /// (`chroma = Y * Cbar / Ybar`), where [`Raw::sites_bilinear`] is the sharp interpolation.
+    pub fn sites_window(
+        &self,
+        x: usize,
+        y: usize,
+        radius: i64,
+        value: impl Fn(usize, u16) -> f64,
+    ) -> [f64; 3] {
+        let (tile_y, tile_x) = (
+            y as i64 + self.phase.0 as i64,
+            x as i64 + self.phase.1 as i64,
+        );
+        let (mut sums, mut counts) = ([0f64; 3], [0usize; 3]);
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                let color = usize::from(
+                    XTRANS[(tile_y + dy).rem_euclid(6) as usize]
+                        [(tile_x + dx).rem_euclid(6) as usize],
+                );
+                sums[color] += value(color, self.sample(y as i64 + dy, x as i64 + dx));
+                counts[color] += 1;
+            }
+        }
+        std::array::from_fn(|c| sums[c] / counts[c] as f64)
     }
     /// sRGB of the pixel at sample `x` of line `y`, from the nearest site of each color.
     pub fn rgb(&self, x: usize, y: usize) -> [u8; 3] {
@@ -622,5 +726,151 @@ mod tests {
     fn a_short_window_refuses() {
         assert!(Raw::new(&[0; 71], 12, 6, 6, (0, 0)).is_err());
         assert!(Raw::new(&[0; 200], 10, 6, 6, (0, 0)).is_err());
+    }
+
+    fn raw_of(
+        width: usize,
+        lines: usize,
+        pitch: usize,
+        f: impl Fn(usize, usize) -> u16,
+    ) -> Vec<u8> {
+        let mut bytes = vec![0u8; pitch * lines];
+        for y in 0..lines {
+            for x in 0..width {
+                let i = y * pitch + 2 * x;
+                bytes[i..i + 2].copy_from_slice(&f(x, y).to_le_bytes());
+            }
+        }
+        bytes
+    }
+
+    /// Every bilinear stencil is a non-empty, normalised average of same-colour sites within
+    /// the radius; the nearest law it is opt-in beside is unchanged.
+    #[test]
+    fn the_bilinear_stencil_is_a_normalised_same_colour_average() {
+        for y in 0..6 {
+            for x in 0..6 {
+                for color in 0..3 {
+                    let stencil = bilinear_stencil((0, 0), x, y, color);
+                    assert!(!stencil.is_empty(), "site ({y}, {x}) colour {color}");
+                    let total: f64 = stencil.iter().map(|t| t.2).sum();
+                    assert!((total - 1.).abs() < 1e-12, "weights sum {total}");
+                    for &(dy, dx, weight) in stencil {
+                        assert!((dy, dx) != (0, 0));
+                        assert!(dy.abs().max(dx.abs()) <= BILINEAR_RADIUS);
+                        assert!(weight > 0.);
+                        let (sy, sx) = (
+                            (y as i64 + dy).rem_euclid(6) as usize,
+                            (x as i64 + dx).rem_euclid(6) as usize,
+                        );
+                        assert_eq!(usize::from(XTRANS[sy][sx]), color);
+                    }
+                }
+            }
+        }
+        // The nearest-site law is untouched: it reads the site `nearest()` declares, not the
+        // bilinear average.
+        let (width, lines, pitch) = (24usize, 12usize, 64usize);
+        let bytes = raw_of(width, lines, pitch, |x, y| (1000 + 40 * y + 3 * x) as u16);
+        let raw = Raw::new(&bytes, pitch, width, lines, (0, 0)).unwrap();
+        let (x, y) = (7usize, 5usize);
+        let site = &nearest()[y % 6][x % 6];
+        let expected = [0, 1, 2].map(|c| {
+            raw.sample_at(
+                (x as i64 + site[c].1) as usize,
+                (y as i64 + site[c].0) as usize,
+            )
+        });
+        assert_eq!(raw.sites(x, y), expected);
+        let bilinear: [f64; 3] = raw.sites_bilinear(x, y, |_, s| f64::from(s));
+        assert!(
+            bilinear
+                .iter()
+                .zip(expected)
+                .any(|(b, n)| (b - f64::from(n)).abs() > 1.)
+        );
+    }
+
+    /// The bilinear average keeps a flat gray field exact and blends across horizontal,
+    /// vertical and diagonal steps (it does not jump like the nearest-site law).
+    #[test]
+    fn the_bilinear_sampler_blends_gray_and_steps() {
+        let (width, lines, pitch) = (24usize, 12usize, 64usize);
+        // Flat gray: every colour, every pixel (borders included, through the tile fold).
+        let flat = raw_of(width, lines, pitch, |_, _| 5000);
+        let raw = Raw::new(&flat, pitch, width, lines, (0, 0)).unwrap();
+        for y in 0..lines {
+            for x in 0..width {
+                let got = raw.sites_bilinear(x, y, |_, s| f64::from(s));
+                assert_eq!(
+                    got.map(|v| v.round() as u16),
+                    [5000; 3],
+                    "flat pixel ({x}, {y})"
+                );
+            }
+        }
+
+        let interpolate = |raw: &Raw<'_>, x: usize, y: usize| -> [f64; 3] {
+            raw.sites_bilinear(x, y, |_, s| f64::from(s))
+        };
+        let level = |v: [f64; 3]| v.map(|x| x.round() as i64);
+
+        // Horizontal step at line 6: lines inside a side develop exactly; the rows beside the
+        // step mix the two sides for every colour.
+        let horizontal = raw_of(width, lines, pitch, |_, y| if y < 6 { 1000 } else { 9000 });
+        let raw = Raw::new(&horizontal, pitch, width, lines, (0, 0)).unwrap();
+        for x in 2..width - 2 {
+            for y in [1usize, 2, 3] {
+                assert_eq!(level(interpolate(&raw, x, y)), [1000; 3], "top ({x}, {y})");
+            }
+            for y in [9usize, 10] {
+                assert_eq!(
+                    level(interpolate(&raw, x, y)),
+                    [9000; 3],
+                    "bottom ({x}, {y})"
+                );
+            }
+            for y in [5usize, 6] {
+                for (c, v) in interpolate(&raw, x, y).into_iter().enumerate() {
+                    assert!(
+                        v > 1000. && v < 9000.,
+                        "horizontal edge colour {c} at ({x}, {y}): {v}"
+                    );
+                }
+            }
+        }
+
+        // Vertical step at sample 12.
+        let vertical = raw_of(width, lines, pitch, |x, _| if x < 12 { 1000 } else { 9000 });
+        let raw = Raw::new(&vertical, pitch, width, lines, (0, 0)).unwrap();
+        for (x, want) in [(9usize, 1000i64), (14, 9000), (15, 9000)] {
+            assert_eq!(level(interpolate(&raw, x, 5)), [want; 3], "vertical x={x}");
+        }
+        for x in [10usize, 11, 12, 13] {
+            for (c, v) in interpolate(&raw, x, 5).into_iter().enumerate() {
+                assert!(
+                    v > 1000. && v < 9000.,
+                    "vertical edge colour {c} at ({x}, 5): {v}"
+                );
+            }
+        }
+        // And the nearest-site law still jumps at the same step (no blending).
+        let nearest: Vec<u16> = (9..14).map(|x| raw.sites(x, 5)[0]).collect();
+        assert!(nearest.iter().all(|v| *v == 1000 || *v == 9000));
+        assert!(nearest.contains(&1000) && nearest.contains(&9000));
+
+        // Diagonal step: x + y < 20.
+        let diagonal = raw_of(
+            width,
+            lines,
+            pitch,
+            |x, y| if x + y < 20 { 1000 } else { 9000 },
+        );
+        let raw = Raw::new(&diagonal, pitch, width, lines, (0, 0)).unwrap();
+        assert_eq!(level(interpolate(&raw, 4, 4)), [1000; 3]);
+        assert_eq!(level(interpolate(&raw, 16, 10)), [9000; 3]);
+        let mixed = interpolate(&raw, 10, 10);
+        assert!(mixed.iter().any(|v| *v > 1000. && *v < 9000.));
+        assert!(mixed.iter().all(|v| (1000. ..=9000.).contains(v)));
     }
 }

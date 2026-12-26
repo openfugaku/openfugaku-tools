@@ -10,9 +10,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-/// Functional upper bound for one sensor DMA frame (256 MiB: accommodates
-/// 102 MP medium-format 16-bit RAW frames at ~204 MiB while refusing runaway
-/// guest strides or heights).
+/// Functional upper bound for one sensor DMA frame (256 MiB: accommodates 102 MP medium-format 16-bit RAW
+/// frames at ~204 MiB while refusing runaway guest strides or heights).
 const MAX_FUNCTIONAL_DMA_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -39,10 +38,9 @@ pub struct SensorState {
     /// First DMA lane to finish an interleaved movie frame, with its completion tick.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     movie_field: Option<(usize, u64, StillRaw)>,
-    /// Pictures the still channel wrote before [`SensorState::still_raw`], oldest first, at
-    /// most [`EARLIER_STILL_RAWS`], none overlapping a later one. A multi-frame drive mode (the
-    /// X-T5 4.31 HDR writes three exposures to three buffers) develops each of them after the
-    /// last one was written.
+    /// Pictures the still channel wrote before [`SensorState::still_raw`], oldest first, at most
+    /// [`EARLIER_STILL_RAWS`], none overlapping a later one. A multi-frame drive mode (the X-T5 4.31 HDR writes
+    /// three exposures to three buffers) develops each of them after the last one was written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier_still_raws: Vec<StillRaw>,
     /// How many still pictures were written at each buffer address.
@@ -51,45 +49,43 @@ pub struct SensorState {
     /// The still channel's destination was programmed and no frame has used it yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub still_programmed: bool,
-    /// The still channel's second destination ([`SECOND_LANE`]) was programmed and no frame has
-    /// used it yet.
+    /// The still channel's second destination ([`SECOND_LANE`]) was programmed and no frame has used it yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub second_programmed: bool,
     /// The unit's run word (+0x404 bit 0) was set and no frame has started since.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unit_running: bool,
-    /// With an [`ExposureLaw`]: the sensor reads out a still picture (see
-    /// [`ExposureLaw::still`]).
+    /// With an [`ExposureLaw`]: the sensor reads out a still picture (see [`ExposureLaw::still`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub still_readout: bool,
-    /// With an [`ExposureLaw`]: the relative exposure ([`Exposure::relative`]) of the last live
-    /// frame, which a still read-out's exposure follows.
+    /// With an [`ExposureLaw`]: the relative exposure ([`Exposure::relative`]) of the last live frame, which a
+    /// still read-out's exposure follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_exposure: Option<f64>,
-    /// With a [`FrameTiming`] or a [`GeneratorTiming`]: the tick the last frame of the timed
-    /// readout ended (see [`Sensor::next_frame_end`]); none outside that readout.
+    /// With a [`FrameTiming`] or a [`GeneratorTiming`]: the tick the last frame of the timed readout ended (see
+    /// [`Sensor::next_frame_end`]); none outside that readout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timed_frame_end: Option<u64>,
-    /// With a [`GeneratorTiming`]: the timing generator's frame length and line length words
-    /// (sensor command block +0x194 and +0x198), as the firmware last wrote them.
+    /// With a [`GeneratorTiming`]: the timing generator's frame length and line length words (sensor command
+    /// block +0x194 and +0x198), as the firmware last wrote them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generator: Option<[u32; 2]>,
-    /// The sensor command block's timing generator runs (see [`Sensor::generator_running`]).
-    /// The command block keeps the word, so a restore takes the bit from it.
+    /// The sensor command block's timing generator runs (see [`Sensor::generator_running`]). The command block
+    /// keeps the word, so a restore takes the bit from it.
     #[serde(skip)]
     pub generator_running: bool,
-    /// The receiver's frame clock in any readout: the last frame start it delivered, with that
-    /// frame's period and active (read-out) length (see [`Sensor::next_delivered_frame_end`]); none
-    /// while no frame is being delivered.
+    /// The receiver's frame clock in any readout: the last frame start it delivered, with that frame's period
+    /// and active (read-out) length (see [`Sensor::next_delivered_frame_end`]); none while no frame is being
+    /// delivered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_clock: Option<FrameClock>,
-    /// The firmware holds the sensor's read-out (see [`Sensor::set_readout_held`]): frames
-    /// go on, but they end with no end-of-frame timing line.
+    /// The firmware holds the sensor's read-out (see [`Sensor::set_readout_held`]): frames go on, but they end
+    /// with no end-of-frame timing line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub readout_held: bool,
 }
-/// A receiver frame start and the frame's length, noted by the receiver as it delivers the
-/// frame ([`Sensor::note_frame_start`]).
+/// A receiver frame start and the frame's length, noted by the receiver as it delivers the frame
+/// ([`Sensor::note_frame_start`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FrameClock {
     pub start: u64,
@@ -127,8 +123,8 @@ impl Default for SensorState {
     }
 }
 impl SensorState {
-    /// Make `picture` the last still channel picture; the previous one joins the earlier ones,
-    /// which drop any picture it overlaps and keep the newest [`EARLIER_STILL_RAWS`].
+    /// Make `picture` the last still channel picture; the previous one joins the earlier ones, which drop any
+    /// picture it overlaps and keep the newest [`EARLIER_STILL_RAWS`].
     pub fn record_still_raw(&mut self, picture: StillRaw) {
         if let Some(previous) = self.still_raw.take() {
             self.earlier_still_raws.push(previous);
@@ -146,75 +142,84 @@ impl SensorState {
         *self.still_writes.entry(picture.address).or_default() += 1;
         self.still_raw = Some(picture);
     }
+    /// A picture at `address`, `pitch`, `lines` was written over guest memory by another block (see
+    /// [`Sensor::overwrite_still_raw`]): a still channel picture the write overlaps no longer holds its RAW
+    /// from the overwritten line on, so its record keeps only the lines before the write and later readers of
+    /// the overwritten bytes no longer develop them as RAW. The record itself stays, with its tile site and
+    /// exposure, so a RAW read from elsewhere (the card, in RAW conversion) still develops at the session's
+    /// exposure.
+    pub fn overwrite_still_raw(&mut self, address: u64, pitch: u64, lines: u32) {
+        if pitch == 0 || lines == 0 {
+            return;
+        }
+        let end = address.saturating_add(pitch.saturating_mul(u64::from(lines)));
+        for picture in self
+            .still_raw
+            .iter_mut()
+            .chain(self.earlier_still_raws.iter_mut())
+        {
+            if picture.pitch != 0 && picture.address < end && address < picture.end() {
+                picture.truncate_at(address);
+            }
+        }
+    }
 }
 #[derive(Clone, Copy)]
 pub struct ImageRoutes {
     pub dma: Option<[u32; 2]>,
     pub timing: [u32; 2],
-    /// Each DMA channel's +0x18 word is its line stride in bytes; otherwise
-    /// lines are packed (width x 2 bytes).
+    /// Each DMA channel's +0x18 word is its line stride in bytes; otherwise lines are packed (width x 2 bytes).
     pub line_stride: bool,
-    /// An interrupt line pulsed at every frame start, with no enable or status
-    /// word in the window (see [`Sensor::timing`]).
+    /// An interrupt line pulsed at every frame start, with no enable or status word in the window (see
+    /// [`Sensor::timing`]).
     pub frame_start_pulse: Option<u32>,
 }
 /// A RAW DMA channel that writes the still scene (opt-in, [`Sensor::with_still_channel`]).
 ///
-/// X-T5 4.31 RAW DMA unit 3 is channel 1 of the 0xff948000 block (setters 0x1351560,
-/// 0x1352834; unit 2 is channel 0). Its words, relative to the window:
+/// X-T5 4.31 RAW DMA unit 3 is channel 1 of the 0xff948000 block (setters 0x1351560, 0x1352834; unit 2 is
+/// channel 0). Its words, relative to the window: +0xc0 bit 0 enable, sampled at each frame start as for
+/// every channel; +0xc4 = start << 16 | samples a line, +0xc8 = start << 16 | lines (0x1351560 writes u16
+/// [+2] / [+6] in bits 15..0 and [+0] / [+4] in bits 30..16, counts at most 0x4000). The horizontal/vertical
+/// roles follow the X-T3 channel (+0x44 samples, +0x48 lines); the start fields select the crop of the sensor
+/// frame, which a scene does not have, so they are kept but not applied. +0xcc bits 2..0 / +0xd0: destination
+/// address bits 34..32 / 31..0. +0xd4 bits 2..0 / +0xd8: line pitch in bytes (high / low; the high word must be
+/// 0). +0xdc bits 18..16: format code 0..5 (from the job config, 0x1352834); bits 15..0 a byte of the config,
+/// not decoded. The pitch selects the sample layout: from 1.5 up to (not including) 2 bytes a sample it is
+/// packed 12-bit lines, as on the live-view channels (two samples in three bytes,
+/// [`fujimod_emulator_imaging::xtrans::pack12_line`]), whatever the code; the log line names the code.
+/// Otherwise only the codes in `sixteen_bit_codes` are modelled, as 14-bit samples in 16-bit little-endian
+/// containers; the others refuse. X-T5 4.31 still capture programs code 5 with pitch 0x3d80 for 7776 samples
+/// (7872 x 2 bytes, an aligned 16-bit stride); after a MOVIE -> STILL mode switch it programs pitch 0x2d90
+/// (11664 = 7776 x 1.5 bytes) for the same 7776 samples: packed 12-bit. +0xe0 interrupt enable, +0xe4 status
+/// (write one to clear), INTID 163. The ISR 0x1350d94 handles bit 1 and bit 0 alike (both run the unit's
+/// frame callback).
 ///
-/// * +0xc0 bit 0 enable, sampled at each frame start as for every channel.
-/// * +0xc4 = start << 16 | samples a line, +0xc8 = start << 16 | lines (0x1351560 writes
-///   u16 [+2] / [+6] in bits 15..0 and [+0] / [+4] in bits 30..16, counts at most 0x4000). The
-///   horizontal/vertical roles follow the X-T3 channel (+0x44 samples, +0x48 lines); the start
-///   fields select the crop of the sensor frame, which a scene does not have, so they are kept
-///   but not applied.
-/// * +0xcc bits 2..0 / +0xd0: destination address bits 34..32 / 31..0.
-/// * +0xd4 bits 2..0 / +0xd8: line pitch in bytes (high / low; the high word must be 0).
-/// * +0xdc bits 18..16: format code 0..5 (from the job config, 0x1352834); bits 15..0 a byte of
-///   the config, not decoded. The pitch selects the sample layout: from 1.5 up to (not
-///   including) 2 bytes a sample it is packed 12-bit lines, as on the live-view channels (two
-///   samples in three bytes, [`fujimod_emulator_imaging::xtrans::pack12_line`]), whatever the
-///   code; the log line names the code. Otherwise only the codes in `sixteen_bit_codes` are
-///   modelled, as 14-bit samples in 16-bit little-endian containers; the others refuse.
-///   X-T5 4.31 still capture programs code 5 with pitch 0x3d80 for 7776 samples (7872 x 2
-///   bytes, an aligned 16-bit stride); after a MOVIE -> STILL mode switch it programs pitch
-///   0x2d90 (11664 = 7776 x 1.5 bytes) for the same 7776 samples: packed 12-bit.
-/// * +0xe0 interrupt enable, +0xe4 status (write one to clear), INTID 163. The ISR 0x1350d94
-///   handles bit 1 and bit 0 alike (both run the unit's frame callback).
+/// Arming. The channel stays enabled through live view (+0xc0 bit 0, 0x13514dc), so the enable alone does not
+/// mark the still frame. A capture programs the unit through 0x2c69fa4: 0x1352834 (call 0x2c6a068) writes
+/// +0xdc, +0xcc/+0xd0 and +0xd4/+0xd8, then 0x13522dc (call 0x2c6a094) claims the unit, clears +0xe4
+/// (0x1350c6c, 0xf) and, with a frame callback, enables the frame interrupts in +0xe0 (0x1350f6c at 0x1352420:
+/// bits 0, 2, 3, and bit 1 when +0xf4 bit 0 is set); without one it clears them (0x135238c); 0x13514dc then
+/// sets the enable (0x2c6b1a8). The model therefore writes a frame only when all hold at its end: the frame
+/// began enabled, +0xd0 was written since the last written frame, and +0xe0 enables bit 0 or bit 1. It then
+/// writes the [`StillChannel::scene`] once, line by line as X-Trans samples, site (0, 0) at the destination
+/// ([`fujimod_emulator_imaging::xtrans::mosaic_line`]), sets +0xe4 bit 1 (bit 0 when +0xe0 enables only bit 0)
+/// and raises the line while +0xe0 enables it. Other frames write nothing and set no status; the next +0xd0
+/// write arms the channel again. +0xf0 (line-count interrupt) is not modelled.
 ///
-/// Arming. The channel stays enabled through live view (+0xc0 bit 0, 0x13514dc), so the
-/// enable alone does not mark the still frame. A capture programs the unit through
-/// 0x2c69fa4: 0x1352834 (call 0x2c6a068) writes +0xdc, +0xcc/+0xd0 and +0xd4/+0xd8, then
-/// 0x13522dc (call 0x2c6a094) claims the unit, clears +0xe4 (0x1350c6c, 0xf) and, with a
-/// frame callback, enables the frame interrupts in +0xe0 (0x1350f6c at 0x1352420: bits 0, 2,
-/// 3, and bit 1 when +0xf4 bit 0 is set); without one it clears them (0x135238c); 0x13514dc
-/// then sets the enable (0x2c6b1a8). The model therefore writes a frame only when all hold at
-/// its end: the frame began enabled, +0xd0 was written since the last written frame, and
-/// +0xe0 enables bit 0 or bit 1. It then writes the [`StillChannel::scene`] once, line by
-/// line as X-Trans samples, site (0, 0) at the destination
-/// ([`fujimod_emulator_imaging::xtrans::mosaic_line`]), sets +0xe4 bit 1 (bit 0 when +0xe0
-/// enables only bit 0) and raises the line while +0xe0 enables it. Other frames write
-/// nothing and set no status; the next +0xd0 write arms the channel again.
-/// +0xf0 (line-count interrupt) is not modelled.
+/// Levels. The samples follow the X-T5 sensor response ([`fujimod_emulator_imaging::xtrans::Response::xt5`]):
+/// black 1024, the colour gains of the X-T5 daylight white balance, and the exposure of the sensor's
+/// [`ExposureHandle`] ([`Sensor::exposure`]) at the end of the frame, which the picture keeps
+/// ([`StillRaw::exposure`]) so each frame of a multi-frame capture develops with its own. With `optical_black`,
+/// a 16-bit frame larger than twice the margins holds the scene only in its active area: the first
+/// `optical_black.0` samples of every line and the first `optical_black.1` lines are optical black (1024), and
+/// the scene is rendered at the size of the rest, site (0, 0) still at the destination.
 ///
-/// Levels. The samples follow the X-T5 sensor response
-/// ([`fujimod_emulator_imaging::xtrans::Response::xt5`]): black 1024, the colour gains of the
-/// X-T5 daylight white balance, and the exposure of the sensor's [`ExposureHandle`]
-/// ([`Sensor::exposure`]) at the end of the frame, which the picture keeps
-/// ([`StillRaw::exposure`]) so each frame of a multi-frame capture develops with its own.
-/// With `optical_black`, a 16-bit frame larger than twice the margins holds the scene only
-/// in its active area: the first `optical_black.0` samples of every line and the first
-/// `optical_black.1` lines are optical black (1024), and the scene is rendered at the size of
-/// the rest, site (0, 0) still at the destination.
-///
-/// Two units. X-H2S 7.30 reads one still frame out through both RAW DMA units, each with every
-/// other line: 6300x2154 16-bit samples at pitch 0x6300, unit 3 at 0x17ca0c638 and unit 2 half
-/// a pitch (0x3180) further. That exact shape ([`Sensor::still_unit_picture`]) is one picture
-/// of twice the lines at half the pitch: each unit writes its own lines of one scene, and the
-/// still channel records the whole picture.
-/// The picture a sensor sees on its board, given a device context: normally
-/// [`fujimod_emulator_imaging::frame::still_scene`], the board's picture or colour bars.
+/// Two units. X-H2S 7.30 reads one still frame out through both RAW DMA units, each with every other line:
+/// 6300x2154 16-bit samples at pitch 0x6300, unit 3 at 0x17ca0c638 and unit 2 half a pitch (0x3180) further.
+/// That exact shape ([`Sensor::still_unit_picture`]) is one picture of twice the lines at half the pitch: each
+/// unit writes its own lines of one scene, and the still channel records the whole picture. The picture a
+/// sensor sees on its board, given a device context: normally [`fujimod_emulator_imaging::frame::still_scene`],
+/// the board's picture or colour bars.
 pub type ScenePicker = fn(&Cx<'_>) -> Arc<Scene>;
 
 #[derive(Clone, Copy)]
@@ -224,33 +229,31 @@ pub struct StillChannel {
     pub sixteen_bit_codes: u8,
     /// The picture the sensor sees.
     pub scene: ScenePicker,
-    /// Optical black margins (samples on the left, lines on top) of a 16-bit frame. X-T5
-    /// 4.31: still capture writes 7776x5250 and RIFP develops 7752x5184 from sample 24 of line
-    /// 66 (input 0xbb10d1e0 in the RAW at 0xbb00f6b0, pitch 0x3d80), so (24, 66).
+    /// Optical black margins (samples on the left, lines on top) of a 16-bit frame. X-T5 4.31: still capture
+    /// writes 7776x5250 and RIFP develops 7752x5184 from sample 24 of line 66 (input 0xbb10d1e0 in the RAW at
+    /// 0xbb00f6b0, pitch 0x3d80), so (24, 66).
     pub optical_black: (u32, u32),
 }
 /// Full read-outs that carry the host scene (opt-in, [`Sensor::with_scene_readout`]).
 ///
-/// The XP4 sensor writes its still read-out through an ordinary RAW DMA channel: X-T4 2.12
-/// writes 6276x4212 16-bit samples (format code 4) through channel 0 at 0x47497fd0, pitch
-/// 0x31e0, while live view writes 6240x86 strips through the same channel. Without this
-/// option every frame is the synthetic ramp. With it, a 16-bit frame of at least
-/// `min_lines` lines holds the scene instead, as X-Trans samples with site (0, 0) at the
-/// destination and `optical_black` margins (samples on the left, lines on top) at black
-/// level, at the levels of the still channel ([`StillChannel`]); the frame is recorded as
-/// the last still picture ([`Sensor::still_raw_at`]), so a develop engine can find it.
-/// Shorter and packed 12-bit frames keep the ramp.
+/// The XP4 sensor writes its still read-out through an ordinary RAW DMA channel: X-T4 2.12 writes 6276x4212
+/// 16-bit samples (format code 4) through channel 0 at 0x47497fd0, pitch 0x31e0, while live view writes 6240x86
+/// strips through the same channel. Without this option every frame is the synthetic ramp. With it, a 16-bit
+/// frame of at least `min_lines` lines holds the scene instead, as X-Trans samples with site (0, 0) at the
+/// destination and `optical_black` margins (samples on the left, lines on top) at black level, at the levels of
+/// the still channel ([`StillChannel`]); the frame is recorded as the last still picture
+/// ([`Sensor::still_raw_at`]), so a develop engine can find it. Shorter and packed 12-bit frames keep the ramp.
 #[derive(Clone, Copy)]
 pub struct SceneReadout {
     /// The picture the sensor sees.
     pub scene: ScenePicker,
-    /// Optical black margins (samples on the left, lines on top). X-T4 2.12 develops
-    /// 6256 samples a line from sample 24 of line 36 of its read-out, so (24, 36).
+    /// Optical black margins (samples on the left, lines on top). X-T4 2.12 develops 6256 samples a line from
+    /// sample 24 of line 36 of its read-out, so (24, 36).
     pub optical_black: (u32, u32),
     /// The shortest frame (in lines) that is a still read-out.
     pub min_lines: u32,
-    /// The sensor's daylight white balance (green, red, blue levels) when it isn't the X-T5
-    /// model's: the colour response of [`xtrans::Response::daylight`].
+    /// The sensor's daylight white balance (green, red, blue levels) when it isn't the X-T5 model's: the colour
+    /// response of [`xtrans::Response::daylight`].
     pub daylight: Option<[u16; 3]>,
 }
 /// Where the still channel wrote its last picture.
@@ -263,8 +266,8 @@ pub struct StillRaw {
     /// Packed 12-bit lines (two samples in three bytes) instead of 16-bit containers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub packed12: bool,
-    /// X-Trans tile site (line, sample) of the first sample: (0, 0) for a still channel
-    /// picture; a RIFP RAW-to-RAW copy of a crop keeps the crop's site.
+    /// X-Trans tile site (line, sample) of the first sample: (0, 0) for a still channel picture; a RIFP
+    /// RAW-to-RAW copy of a crop keeps the crop's site.
     #[serde(default, skip_serializing_if = "is_origin")]
     pub phase: (u8, u8),
     /// Exposure relative to the reference ([`Exposure::relative`]) the samples were taken at.
@@ -292,12 +295,11 @@ impl Default for StillRaw {
 }
 /// Still channel pictures kept besides the last one ([`SensorState::earlier_still_raws`]).
 pub const EARLIER_STILL_RAWS: usize = 7;
-/// The word offsets, from the channel base, of a RAW DMA channel's second destination. Its
-/// words repeat the first destination's (+0x0c, +0x10, +0x14, +0x18 and the size at +0x04 /
-/// +0x08) at +0x34 higher: size +0x38 / +0x3c, address +0x40 (bits 34..32) / +0x44, pitch
-/// +0x48 (high, zero) / +0x4c, and its enable is bit 0 of +0x50. X-S20 3.30 burst programming
-/// writes them with the first destination, then walks the first destination through the other
-/// lines of an interleaved picture (four pitch-wide fields at line pitch four times the
+/// The word offsets, from the channel base, of a RAW DMA channel's second destination. Its words repeat the
+/// first destination's (+0x0c, +0x10, +0x14, +0x18 and the size at +0x04 / +0x08) at +0x34 higher: size +0x38 /
+/// +0x3c, address +0x40 (bits 34..32) / +0x44, pitch +0x48 (high, zero) / +0x4c, and its enable is bit 0 of
+/// +0x50. X-S20 3.30 burst programming writes them with the first destination, then walks the first destination
+/// through the other lines of an interleaved picture (four pitch-wide fields at line pitch four times the
 /// packed line); roles decoded from its accessor functions and the observed writes.
 struct SecondLane {
     width: u64,
@@ -327,18 +329,27 @@ impl StillRaw {
     fn overlaps(&self, other: &StillRaw) -> bool {
         self.address < other.end() && other.address < self.end()
     }
+    /// Keep only the whole lines before `address`: the bytes from `address` on were written over
+    /// ([`SensorState::overwrite_still_raw`]).
+    fn truncate_at(&mut self, address: u64) {
+        if self.pitch == 0 {
+            return;
+        }
+        let lines = address.saturating_sub(self.address) / self.pitch;
+        if lines < u64::from(self.lines) {
+            self.lines = lines.min(u64::from(u32::MAX)) as u32;
+        }
+    }
 }
 /// The frame length of one decoded sensor readout (opt-in, [`Sensor::with_frame_timing`]).
 ///
-/// X-T5 4.31: the S1 contrast AF switches the sensor to a fast readout (firmware readout mode
-/// 0x113, sensor register 0x01 = 0x07) and plans its scan in frames of that readout: the AF
-/// frame period [0x44a37d8] comes from 0x3032cfc, which takes the mode's row of the table at
-/// 0x36d9fb8 (row 96: 386 lines of 432 clocks at 72 MHz = 6 us a line, 2316 us) and lengthens
-/// it for the exposure (2593 us = 432 lines). The sensor's frame-length register (0x18 low,
-/// 0x19 high) counts line pairs less two: 191 for the 386-line base frame, then 214 for the
-/// 432-line frame. Frames of that readout therefore last (value + 2) x 2 lines of 6 us. The
-/// other readouts' line lengths are not decoded; their frames keep the device's stand-in
-/// period.
+/// X-T5 4.31: the S1 contrast AF switches the sensor to a fast readout (firmware readout mode 0x113, sensor
+/// register 0x01 = 0x07) and plans its scan in frames of that readout: the AF frame period [0x44a37d8] comes
+/// from 0x3032cfc, which takes the mode's row of the table at 0x36d9fb8 (row 96: 386 lines of 432 clocks at 72
+/// MHz = 6 us a line, 2316 us) and lengthens it for the exposure (2593 us = 432 lines). The sensor's
+/// frame-length register (0x18 low, 0x19 high) counts line pairs less two: 191 for the 386-line base frame,
+/// then 214 for the 432-line frame. Frames of that readout therefore last (value + 2) x 2 lines of 6 us. The
+/// other readouts' line lengths are not decoded; their frames keep the device's stand-in period.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameTiming {
     /// The value of sensor register 0x01 that selects the decoded readout.
@@ -346,17 +357,16 @@ pub struct FrameTiming {
     /// The length of one line of that readout in ticks (nanoseconds).
     pub line_ticks: u64,
 }
-/// The frame length the sensor command block's timing generator programs, followed in one
-/// sensor readout (opt-in, [`Sensor::with_generator_timing`]).
+/// The frame length the sensor command block's timing generator programs, followed in one sensor readout
+/// (opt-in, [`Sensor::with_generator_timing`]).
 ///
-/// X-T4 2.12: each time the firmware sets a sensor mode it writes the generator's frame
-/// length in lines (+0x194, bits 15..0) and its line length in sensor clocks (+0x198, bits
-/// 15..0), then repeats them in a second bank at +0x1a0. The 4K 23.98P record writes 7176
-/// lines of 418 clocks, movie live view 5744 lines of 418 clocks (the 29.988 frames a second
-/// of the firmware's mode table at 72 MHz). Only frames of the declared readout (sensor
-/// register 0x01) follow the generator, and not the still read-out, whose shutter line
-/// (the 16-bit word at `shutter`) is 0 or 1: the mechanical shutter times that one. Other
-/// frames keep the device's stand-in period.
+/// X-T4 2.12: each time the firmware sets a sensor mode it writes the generator's frame length in lines
+/// (+0x194, bits 15..0) and its line length in sensor clocks (+0x198, bits 15..0), then repeats them in a
+/// second bank at +0x1a0. The 4K 23.98P record writes 7176 lines of 418 clocks, movie live view 5744 lines of
+/// 418 clocks (the 29.988 frames a second of the firmware's mode table at 72 MHz). Only frames of the declared
+/// readout (sensor register 0x01) follow the generator, and not the still read-out, whose shutter line (the
+/// 16-bit word at `shutter`) is 0 or 1: the mechanical shutter times that one. Other frames keep the device's
+/// stand-in period.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GeneratorTiming {
     /// The value of sensor register 0x01 that selects the timed readout.
@@ -367,23 +377,21 @@ pub struct GeneratorTiming {
     pub clock_hz: u64,
     /// The device tick rate.
     pub ticks_per_second: u64,
-    /// The frame length in lines (+0x194, bits 15..0) with which the generator waits for the
-    /// display's frame instead of ending its frames itself (see [`Sensor::waits_for_display`]).
+    /// The frame length in lines (+0x194, bits 15..0) with which the generator waits for the display's frame
+    /// instead of ending its frames itself (see [`Sensor::waits_for_display`]).
     pub display_synced_lines: Option<u16>,
 }
-/// The frame clock of each display output as (a frame start, frame period) in ticks; `None`
-/// while the output is stopped. The display controllers write it, and a sensor that waits for
-/// the display reads it.
+/// The frame clock of each display output as (a frame start, frame period) in ticks; `None` while the output is
+/// stopped. The display controllers write it, and a sensor that waits for the display reads it.
 pub type DisplayFrameClock = Arc<Mutex<[Option<(u64, u64)>; 2]>>;
-/// The sensor chip's register gates, facts of the chip (the catalog's image-sensor part).
-/// Each is `(register, mask)`.
+/// The sensor chip's register gates, facts of the chip (the catalog's image-sensor part). Each is `(register,
+/// mask)`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Gates {
-    /// A register read packet needs these bits set; otherwise the read fails. Absent, reads
-    /// are not gated.
+    /// A register read packet needs these bits set; otherwise the read fails. Absent, reads are not gated.
     pub read: Option<(u16, u8)>,
-    /// These bits are set at reset and hold the sensor in standby: it streams once it has been
-    /// programmed and they are clear. Absent, it streams once programmed.
+    /// These bits are set at reset and hold the sensor in standby: it streams once it has been programmed and
+    /// they are clear. Absent, it streams once programmed.
     pub standby: Option<(u16, u8)>,
 }
 #[derive(Clone)]
@@ -420,13 +428,13 @@ impl Sensor {
             None,
         )
     }
-    /// Raise `irq` as an edge at the first frame start after the unit's run word (+0x404 bit 0,
-    /// [`UNIT_RUN`]) is set. Set it before the sensor is cloned into its devices.
+    /// Raise `irq` as an edge at the first frame start after the unit's run word (+0x404 bit 0, [`UNIT_RUN`])
+    /// is set. Set it before the sensor is cloned into its devices.
     ///
-    /// INFERRED, not read from a register: the firmware registers a callback on this line before
-    /// it sets the word (X-S20 3.30 0x303f778: timer unit 0x27, logical interrupt 0x81 = INTID
-    /// 168, callback 0x303f758 posts imaging event 0x159e) and a 20 s software timer that posts
-    /// event 0x159f instead. Which event ends the wait, and what raises the line, was not read.
+    /// INFERRED, not read from a register: the firmware registers a callback on this line before it sets the
+    /// word (X-S20 3.30 0x303f778: timer unit 0x27, logical interrupt 0x81 = INTID 168, callback 0x303f758
+    /// posts imaging event 0x159e) and a 20 s software timer that posts event 0x159f instead. Which event ends
+    /// the wait, and what raises the line, was not read.
     pub fn with_unit_done_interrupt(mut self, irq: u32) -> Self {
         self.10 = Some(irq);
         self
@@ -437,15 +445,15 @@ impl Sensor {
             self.0.lock().unwrap().unit_running = run;
         }
     }
-    /// Let the frame length follow the sensor command block's timing generator in one readout
-    /// (see [`GeneratorTiming`]). Set it before the sensor is cloned into its devices.
+    /// Let the frame length follow the sensor command block's timing generator in one readout (see
+    /// [`GeneratorTiming`]). Set it before the sensor is cloned into its devices.
     pub fn with_generator_timing(mut self, timing: GeneratorTiming) -> Self {
         self.9 = Some(timing);
         self
     }
-    /// The sensor command block's timing generator words +0x180..+0x1b0 were written: the
-    /// sensor follows the generator's run bit (+0x184 bit 0), and with a [`GeneratorTiming`]
-    /// it keeps the frame length (+0x194) and line length (+0x198).
+    /// The sensor command block's timing generator words +0x180..+0x1b0 were written: the sensor follows the
+    /// generator's run bit (+0x184 bit 0), and with a [`GeneratorTiming`] it keeps the frame length (+0x194)
+    /// and line length (+0x198).
     pub fn generator_write(&self, offset: u64, value: u32) {
         if offset == GENERATOR_RUN {
             self.0.lock().unwrap().generator_running = value & 1 != 0;
@@ -459,28 +467,25 @@ impl Sensor {
     }
     /// The sensor command block's timing generator runs: its run bit (+0x184 bit 0) is set.
     ///
-    /// X-S10 3.11: 0x0233936c starts the generator (+0x188 = 0, then +0x184 = 1) and
-    /// 0x023393b8 stops it (+0x184 = 0); the sensor control code of the mailbox 0x47 task calls
-    /// both. Opening the menu puts the sensor in standby (register 0 bit 0) and stops the
-    /// receiver link with the generator still running, and the task's mode change goes on
-    /// counting timing callbacks (GIC 100 and 102).
+    /// X-S10 3.11: 0x0233936c starts the generator (+0x188 = 0, then +0x184 = 1) and 0x023393b8 stops it
+    /// (+0x184 = 0); the sensor control code of the mailbox 0x47 task calls both. Opening the menu puts the
+    /// sensor in standby (register 0 bit 0) and stops the receiver link with the generator still running, and
+    /// the task's mode change goes on counting timing callbacks (GIC 100 and 102).
     pub fn generator_running(&self) -> bool {
         self.0.lock().unwrap().generator_running
     }
-    /// The firmware holds or releases the sensor's read-out through a pad the body declares
-    /// (the XP4 board's `imaging_readout_hold`). While held, frames still start, with their
-    /// frame-start timing line and pulse, but they end with no end-of-frame timing line
-    /// (timing route 1, pending bits 2 and 3).
+    /// The firmware holds or releases the sensor's read-out through a pad the body declares (the XP4 board's
+    /// `imaging_readout_hold`). While held, frames still start, with their frame-start timing line and pulse,
+    /// but they end with no end-of-frame timing line (timing route 1, pending bits 2 and 3).
     ///
-    /// X-T3 5.11: in a slow live view, such as power save, the AE task reads the sensor out
-    /// once every few frames. 0x020a1c24, a frame-start callback (GIC 101), counts frames
-    /// from 1 up to the period it keeps in 0x2e6c7cd. The end-of-frame callback (GIC 100,
-    /// list 0x011a2374, callback 0x0209c94c) restarts the count at 0 through 0x02097f9c, and
-    /// 0x0209d53c then holds pad 4.5 (logical pad 8, 0x020cf9f0) high as a GPIO output and
-    /// counts 1. One frame before the period ends, 0x020a1c24 masks the end-of-frame
-    /// callbacks (0x011a2c28) and releases the pad to its function (0x020cfa24). The count can
-    /// reach the period only if no end-of-frame line comes while the pad holds the sensor.
-    /// The pad's role is INFERRED from that cycle, not measured.
+    /// X-T3 5.11: in a slow live view, such as power save, the AE task reads the sensor out once every few
+    /// frames. 0x020a1c24, a frame-start callback (GIC 101), counts frames from 1 up to the period it keeps in
+    /// 0x2e6c7cd. The end-of-frame callback (GIC 100, list 0x011a2374, callback 0x0209c94c) restarts the count
+    /// at 0 through 0x02097f9c, and 0x0209d53c then holds pad 4.5 (logical pad 8, 0x020cf9f0) high as a GPIO
+    /// output and counts 1. One frame before the period ends, 0x020a1c24 masks the end-of-frame callbacks
+    /// (0x011a2c28) and releases the pad to its function (0x020cfa24). The count can reach the period only if
+    /// no end-of-frame line comes while the pad holds the sensor. The pad's role is INFERRED from that cycle,
+    /// not measured.
     pub fn set_readout_held(&self, held: bool) {
         self.0.lock().unwrap().readout_held = held;
     }
@@ -488,27 +493,27 @@ impl Sensor {
     pub fn readout_held(&self) -> bool {
         self.0.lock().unwrap().readout_held
     }
-    /// Let the frame length follow the sensor's registers in one decoded readout (see
-    /// [`FrameTiming`]). Set it before the sensor is cloned into its devices.
+    /// Let the frame length follow the sensor's registers in one decoded readout (see [`FrameTiming`]). Set it
+    /// before the sensor is cloned into its devices.
     pub fn with_frame_timing(mut self, timing: FrameTiming) -> Self {
         self.5 = Some(timing);
         self
     }
-    /// The length of the current frame in ticks: in the decoded readout ([`FrameTiming`]) the
-    /// programmed frame length, otherwise `stand_in` (the device's configured period).
+    /// The length of the current frame in ticks: in the decoded readout ([`FrameTiming`]) the programmed frame
+    /// length, otherwise `stand_in` (the device's configured period).
     pub fn frame_ticks(&self, stand_in: u64) -> u64 {
         let s = self.0.lock().unwrap();
         self.timed_frame_ticks(&s).unwrap_or(stand_in)
     }
-    /// The generator is programmed to wait for the display's frame: its frame length is the
-    /// declared [`GeneratorTiming::display_synced_lines`].
+    /// The generator is programmed to wait for the display's frame: its frame length is the declared
+    /// [`GeneratorTiming::display_synced_lines`].
     pub fn waits_for_display(&self) -> bool {
         let limit = self.9.and_then(|timing| timing.display_synced_lines);
         let generator = self.0.lock().unwrap().generator;
         limit.is_some() && limit.map(u32::from) == generator.map(|[frame, _]| frame & 0xffff)
     }
-    /// The programmed frame length while the decoded readout ([`FrameTiming`]) or the readout
-    /// timed by the generator ([`GeneratorTiming`]) is selected.
+    /// The programmed frame length while the decoded readout ([`FrameTiming`]) or the readout timed by the
+    /// generator ([`GeneratorTiming`]) is selected.
     fn timed_frame_ticks(&self, s: &SensorState) -> Option<u64> {
         if let Some(timing) = self.9 {
             return Self::generator_frame_ticks(timing, s);
@@ -539,16 +544,16 @@ impl Sensor {
             / u128::from(timing.clock_hz.max(1));
         u64::try_from(ticks).ok().filter(|t| *t > 0)
     }
-    /// A frame of the sensor ended at `at` (its receiver's end of frame). In a timed readout
-    /// ([`FrameTiming`], [`GeneratorTiming`]) the sensor keeps the tick, so that models which process its
-    /// frames can follow them ([`Sensor::next_frame_end`]); in any other readout it forgets it.
+    /// A frame of the sensor ended at `at` (its receiver's end of frame). In a timed readout ([`FrameTiming`],
+    /// [`GeneratorTiming`]) the sensor keeps the tick, so that models which process its frames can follow them
+    /// ([`Sensor::next_frame_end`]); in any other readout it forgets it.
     pub fn note_frame_end(&self, at: u64) {
         let mut s = self.0.lock().unwrap();
         s.timed_frame_end = self.timed_frame_ticks(&s).map(|_| at);
     }
     /// In a timed readout ([`FrameTiming`], [`GeneratorTiming`]), after a frame of it has ended: the end of the
-    /// first of its frames that ends after `after`, at the programmed frame length from the
-    /// last one. `None` otherwise: the caller keeps its own stand-in clock.
+    /// first of its frames that ends after `after`, at the programmed frame length from the last one. `None`
+    /// otherwise: the caller keeps its own stand-in clock.
     pub fn next_frame_end(&self, after: u64) -> Option<u64> {
         let s = self.0.lock().unwrap();
         let frame = self.timed_frame_ticks(&s)?;
@@ -559,8 +564,8 @@ impl Sensor {
         let frames = (after - last) / frame + 1;
         last.checked_add(frames.checked_mul(frame)?)
     }
-    /// The receiver started delivering a frame at `at`: it lasts `period` ticks to the next
-    /// start and is read out for its first `active` ticks. Noted in every readout, timed or not.
+    /// The receiver started delivering a frame at `at`: it lasts `period` ticks to the next start and is read
+    /// out for its first `active` ticks. Noted in every readout, timed or not.
     pub fn note_frame_start(&self, at: u64, period: u64, active: u64) {
         self.0.lock().unwrap().frame_clock = (period > 0 && active > 0 && active < period)
             .then_some(FrameClock {
@@ -573,9 +578,8 @@ impl Sensor {
     pub fn forget_frames(&self) {
         self.0.lock().unwrap().frame_clock = None;
     }
-    /// The start of the last frame the receiver delivers that starts at or before `at`, from its
-    /// frame clock ([`Sensor::note_frame_start`]) in any readout; `None` while no frame is being
-    /// delivered.
+    /// The start of the last frame the receiver delivers that starts at or before `at`, from its frame clock
+    /// ([`Sensor::note_frame_start`]) in any readout; `None` while no frame is being delivered.
     pub fn delivered_frame_start(&self, at: u64) -> Option<u64> {
         let FrameClock { start, period, .. } = self.0.lock().unwrap().frame_clock?;
         if at >= start {
@@ -584,9 +588,9 @@ impl Sensor {
             start.checked_sub((start - at).div_ceil(period) * period)
         }
     }
-    /// The end of the first frame the receiver delivers that ends after `after`, from its frame
-    /// clock ([`Sensor::note_frame_start`]) in any readout; `None` while no frame is being
-    /// delivered. Unlike [`Sensor::next_frame_end`] it does not need a decoded frame length.
+    /// The end of the first frame the receiver delivers that ends after `after`, from its frame clock
+    /// ([`Sensor::note_frame_start`]) in any readout; `None` while no frame is being delivered. Unlike
+    /// [`Sensor::next_frame_end`] it does not need a decoded frame length.
     pub fn next_delivered_frame_end(&self, after: u64) -> Option<u64> {
         let clock = self.0.lock().unwrap().frame_clock?;
         let first = clock.start.checked_add(clock.active)?;
@@ -596,26 +600,25 @@ impl Sensor {
         let frames = (after - first) / clock.period + 1;
         first.checked_add(frames.checked_mul(clock.period)?)
     }
-    /// The exposure the sensor's programming selects ([`Command`] updates it from the gain
-    /// registers, see [`exposure_of`]); shared with every clone, so other models (statistics,
-    /// live view) can read it.
+    /// The exposure the sensor's programming selects ([`Command`] updates it from the gain registers, see
+    /// [`exposure_of`]); shared with every clone, so other models (statistics, live view) can read it.
     pub fn exposure(&self) -> ExposureHandle {
         self.4.clone()
     }
-    /// Let the exposure follow the sensor's shutter and gain registers as `law` decodes them
-    /// instead of [`exposure_of`]. Set it before the sensor is cloned into its devices.
+    /// Let the exposure follow the sensor's shutter and gain registers as `law` decodes them instead of
+    /// [`exposure_of`]. Set it before the sensor is cloned into its devices.
     pub fn with_exposure_law(mut self, law: ExposureLaw) -> Self {
         self.8 = Some(Arc::new(law));
         self
     }
-    /// Whether the sensor reads out a still picture ([`ExposureLaw::still`]); always false
-    /// without an exposure law.
+    /// Whether the sensor reads out a still picture ([`ExposureLaw::still`]); always false without an exposure
+    /// law.
     pub fn still_readout(&self) -> bool {
         self.0.lock().unwrap().still_readout
     }
-    /// Set the shared exposure ([`Sensor::exposure`]) from `state`'s registers: through the
-    /// exposure law when there is one (a live frame's exposure is remembered for the next
-    /// still read-out, when `remember` is set), otherwise [`exposure_of`].
+    /// Set the shared exposure ([`Sensor::exposure`]) from `state`'s registers: through the exposure law when
+    /// there is one (a live frame's exposure is remembered for the next still read-out, when `remember` is
+    /// set), otherwise [`exposure_of`].
     fn program_exposure(&self, state: &mut SensorState, remember: bool) -> Exposure {
         let exposure = match self.8.as_deref() {
             None => exposure_of(&state.registers),
@@ -645,19 +648,31 @@ impl Sensor {
     pub fn relative_exposure(&self) -> f64 {
         self.4.lock().map_or(1., |e| e.relative())
     }
-    /// Record a picture another block derived from a still channel picture (a RIFP RAW-to-RAW
-    /// copy), so later readers of its address develop it like a still channel picture.
+    /// Record a picture another block derived from a still channel picture (a RIFP RAW-to-RAW copy), so later
+    /// readers of its address develop it like a still channel picture.
     pub fn record_derived_raw(&self, picture: StillRaw) {
         self.0.lock().unwrap().record_still_raw(picture);
     }
-    /// Make one RAW DMA channel the still channel (see [`StillChannel`]). Set it before the
-    /// sensor is cloned into its devices.
+    /// Another block wrote a picture to `address` (pitch `pitch`, `lines` lines) over guest memory: a still
+    /// channel picture recorded there no longer holds its RAW from the overwritten line on
+    /// ([`SensorState::overwrite_still_raw`]), so a later reader of those bytes develops the picture the guest
+    /// wrote there, not the RAW. X-T50 1.32 RAW CONVERSION writes its developed picture at 0xbb200000, inside
+    /// the still RAW the capture left at 0xbb10d140, and then copies that picture (mode 0x10002002) instead of
+    /// RAW.
+    pub fn overwrite_still_raw(&self, address: u64, pitch: u64, lines: u32) {
+        self.0
+            .lock()
+            .unwrap()
+            .overwrite_still_raw(address, pitch, lines);
+    }
+    /// Make one RAW DMA channel the still channel (see [`StillChannel`]). Set it before the sensor is cloned
+    /// into its devices.
     pub fn with_still_channel(mut self, still: StillChannel) -> Self {
         self.3 = Some(still);
         self
     }
-    /// Let full 16-bit read-outs carry the host scene (see [`SceneReadout`]). Set it before
-    /// the sensor is cloned into its devices.
+    /// Let full 16-bit read-outs carry the host scene (see [`SceneReadout`]). Set it before the sensor is
+    /// cloned into its devices.
     pub fn with_scene_readout(mut self, readout: SceneReadout) -> Self {
         self.7 = Some(readout);
         self
@@ -682,9 +697,8 @@ impl Sensor {
     pub fn still_raw(&self) -> Option<StillRaw> {
         self.0.lock().unwrap().still_raw
     }
-    /// The latest still channel picture (the last one, then the earlier ones) whose pitch is
-    /// `pitch` and whose lines hold `address`; otherwise the last picture, as
-    /// [`Sensor::still_raw`].
+    /// The latest still channel picture (the last one, then the earlier ones) whose pitch is `pitch` and whose
+    /// lines hold `address`; otherwise the last picture, as [`Sensor::still_raw`].
     pub fn still_raw_at(&self, address: u64, pitch: u64) -> Option<StillRaw> {
         let s = self.0.lock().unwrap();
         s.still_raw
@@ -694,8 +708,8 @@ impl Sensor {
             .copied()
             .or(s.still_raw)
     }
-    /// The still picture that holds `address`: its buffer address and how many pictures were
-    /// written there. The count changes when a new picture reuses the buffer.
+    /// The still picture that holds `address`: its buffer address and how many pictures were written there. The
+    /// count changes when a new picture reuses the buffer.
     pub fn still_written_at(&self, address: u64) -> Option<(u64, u64)> {
         let s = self.0.lock().unwrap();
         let picture = s
@@ -787,16 +801,13 @@ impl Sensor {
             cx.set_irq(irq, false);
         }
     }
-    /// Frame start: a RAW DMA channel samples its enable bit as a frame
-    /// begins and transfers exactly the frames that began enabled. A channel
-    /// enabled mid-frame waits for the next frame start, and one disabled
-    /// mid-frame still completes the frame in progress.
-    /// X-T3 5.11 basis: the still handler (imgdc state 4, on the message
-    /// from the frame-start interrupt GIC 102) enables channel 0 during a
-    /// frame. State 5 then expects the next frame-start message (MOVDC stop
-    /// request, RAW stop request, which clears the enable) before the
-    /// channel's completion message ends the still. The sampling point is
-    /// inferred from that sequence, not measured.
+    /// Frame start: a RAW DMA channel samples its enable bit as a frame begins and transfers exactly the frames
+    /// that began enabled. A channel enabled mid-frame waits for the next frame start, and one disabled
+    /// mid-frame still completes the frame in progress. X-T3 5.11 basis: the still handler (imgdc state 4, on
+    /// the message from the frame-start interrupt GIC 102) enables channel 0 during a frame. State 5 then
+    /// expects the next frame-start message (MOVDC stop request, RAW stop request, which clears the enable)
+    /// before the channel's completion message ends the still. The sampling point is inferred from that
+    /// sequence, not measured.
     pub fn frame_start(&self, channel: usize) {
         if self.1.and_then(|r| r.dma).is_none() {
             return;
@@ -805,8 +816,8 @@ impl Sensor {
         let base = [0x40, 0xc0][channel];
         s.armed[channel] = s.image.get(&base).copied().unwrap_or(0) & 1 != 0;
     }
-    /// Two compatible RAW12 lanes with destinations one half-stride apart
-    /// describe alternate rows of the same frame.
+    /// Two compatible RAW12 lanes with destinations one half-stride apart describe alternate rows of the same
+    /// frame.
     fn movie_picture(
         &self,
         s: &SensorState,
@@ -847,11 +858,11 @@ impl Sensor {
             exposure: self.relative_exposure(),
         })
     }
-    /// The picture two 16-bit RAW DMA units write together when the still channel is modelled
-    /// (see [`StillChannel`]): equal size and pitch, destinations half a pitch apart, and half
-    /// a pitch holds a line. The unit at the lower address has the even lines: only then does
-    /// one reader at half the pitch see the lines in order. X-H2S 7.30 RIFP reads so, from line
-    /// 132 and sample 36 of the lower address up to the last line of both units.
+    /// The picture two 16-bit RAW DMA units write together when the still channel is modelled (see
+    /// [`StillChannel`]): equal size and pitch, destinations half a pitch apart, and half a pitch holds a line.
+    /// The unit at the lower address has the even lines: only then does one reader at half the pitch see the
+    /// lines in order. X-H2S 7.30 RIFP reads so, from line 132 and sample 36 of the lower address up to the
+    /// last line of both units.
     fn still_unit_picture(&self, s: &SensorState, channel: usize) -> Option<StillRaw> {
         let still = self.3?;
         let reg = |o| s.image.get(&o).copied().unwrap_or(0);
@@ -1260,29 +1271,25 @@ struct State {
     generation: u64,
     pending: Option<Vec<[u8; 8]>>,
     deadline: Option<u64>,
-    /// Trigger channels 0x280 + n * 0x40 (n < 6): the busy-until deadline of
-    /// each channel whose start bit (+4) is set.
+    /// Trigger channels 0x280 + n * 0x40 (n < 6): the busy-until deadline of each channel whose start bit (+4)
+    /// is set.
     #[serde(default)]
     channels: BTreeMap<u64, u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unit_deadline: Option<u64>,
 }
-/// Trigger channel blocks: X-T5 4.31 programs 0x288 (0x100), 0x28c (a count),
-/// 0x290/0x294 (1) and starts the channel with 0x284 = 1, then its REC task
-/// polls 0x284 bit 0 (p5 0x2eb7bc0 loop through image 4 0x1356ae0) until it
-/// clears before it continues the live-view start; the same for 0x2c0. The
-/// blocks have the shape of the 0x200 command block. Only the start/busy bit
-/// is modeled: it clears after the command latency. What the channels drive
-/// on the sensor (likely trigger/sync lines) is unknown.
+/// Trigger channel blocks: X-T5 4.31 programs 0x288 (0x100), 0x28c (a count), 0x290/0x294 (1) and starts the
+/// channel with 0x284 = 1, then its REC task polls 0x284 bit 0 (p5 0x2eb7bc0 loop through image 4 0x1356ae0)
+/// until it clears before it continues the live-view start; the same for 0x2c0. The blocks have the shape of
+/// the 0x200 command block. Only the start/busy bit is modeled: it clears after the command latency. What the
+/// channels drive on the sensor (likely trigger/sync lines) is unknown.
 const CHANNEL_BASE: u64 = 0x280;
-/// The sensor command block's timing generator run word (bit 0); see
-/// [`Sensor::generator_running`].
+/// The sensor command block's timing generator run word (bit 0); see [`Sensor::generator_running`].
 const GENERATOR_RUN: u64 = 0x184;
-/// Write `scene` into the frame at `address` (line pitch `pitch`) as X-Trans samples with
-/// site (0, 0) at `address`, at the X-T5 sensor response for `exposure`: 16-bit containers,
-/// or packed 12-bit lines. A 16-bit frame larger than twice the `optical_black` margins
-/// (samples on the left, lines on top) holds black there and the scene, rendered at the
-/// size of the rest, in its active area. Returns the margins used.
+/// Write `scene` into the frame at `address` (line pitch `pitch`) as X-Trans samples with site (0, 0) at
+/// `address`, at the X-T5 sensor response for `exposure`: 16-bit containers, or packed 12-bit lines. A 16-bit
+/// frame larger than twice the `optical_black` margins (samples on the left, lines on top) holds black there
+/// and the scene, rendered at the size of the rest, in its active area. Returns the margins used.
 fn write_scene(
     cx: &mut Cx<'_>,
     scene: &fujimod_emulator_imaging::frame::Scene,
@@ -1329,10 +1336,10 @@ fn write_scene(
     )?;
     Ok((left, top))
 }
-/// Write the lines of `scene` that RAW DMA unit `channel`, with its destination at `address`,
-/// has in the 16-bit `picture` two units write together ([`Sensor::still_unit_picture`]): the
-/// even lines at the picture's address, otherwise the odd ones. The margins are those of the
-/// whole picture, as in [`write_scene`]. Returns the margins used.
+/// Write the lines of `scene` that RAW DMA unit `channel`, with its destination at `address`, has in the 16-bit
+/// `picture` two units write together ([`Sensor::still_unit_picture`]): the even lines at the picture's
+/// address, otherwise the odd ones. The margins are those of the whole picture, as in [`write_scene`]. Returns
+/// the margins used.
 fn write_unit_lines(
     cx: &mut Cx<'_>,
     scene: &Scene,
@@ -1378,9 +1385,9 @@ fn write_unit_lines(
     ));
     Ok((left, top))
 }
-/// Write the lines of `scene` that belong to one field of an interleaved packed 12-bit
-/// picture: the picture has `lines * fields` lines, and field `field` holds every `fields`-th
-/// one starting at `field`, written at `address` and then every `pitch` bytes.
+/// Write the lines of `scene` that belong to one field of an interleaved packed 12-bit picture: the picture has
+/// `lines * fields` lines, and field `field` holds every `fields`-th one starting at `field`, written at
+/// `address` and then every `pitch` bytes.
 fn write_field(
     cx: &mut Cx<'_>,
     scene: &fujimod_emulator_imaging::frame::Scene,
@@ -1406,13 +1413,12 @@ fn write_field(
         },
     )
 }
-/// Line `y` of frame `frame` of the explicit RAW14 moving ramp (the normal REC14 profile) into
-/// `out`: sample `x` is `(31 x + 17 y + 131 frame) mod 2^14`. `out` holds the whole line: two
-/// bytes a sample (16-bit little-endian containers) or, with `packed12`, three bytes for each
-/// pair of samples (the ramp's top 12 bits, little-endian). Only the low 14 bits of each term
-/// matter, so the line offset is reduced once and each sample is computed from its index alone
-/// in 32-bit arithmetic, which the compiler vectorizes. [`Sensor::frame`] writes every movie
-/// live-view line through here (7776 samples a line, every frame): about 2.5 ms a frame
+/// Line `y` of frame `frame` of the explicit RAW14 moving ramp (the normal REC14 profile) into `out`: sample
+/// `x` is `(31 x + 17 y + 131 frame) mod 2^14`. `out` holds the whole line: two bytes a sample (16-bit
+/// little-endian containers) or, with `packed12`, three bytes for each pair of samples (the ramp's top 12 bits,
+/// little-endian). Only the low 14 bits of each term matter, so the line offset is reduced once and each sample
+/// is computed from its index alone in 32-bit arithmetic, which the compiler vectorizes. [`Sensor::frame`]
+/// writes every movie live-view line through here (7776 samples a line, every frame): about 2.5 ms a frame
 /// instead of 9-12 ms with per-sample `Vec` pushes.
 fn ramp_line(y: u32, frame: u64, packed12: bool, out: &mut [u8]) {
     let offset = (u64::from(y)
@@ -1438,14 +1444,12 @@ fn ramp_line(y: u32, frame: u64, packed12: bool, out: &mut [u8]) {
 const CHANNEL_STRIDE: u64 = 0x40;
 const CHANNEL_COUNT: u64 = 6;
 const CHANNEL_TOKEN: u64 = 1 << 62;
-/// Input buffer configuration: two eight-word blocks at 0x440 and 0x460.
-/// X-T5 4.31 writes each block in order through one setter (0x1354dd8 for
-/// 0x440, 0x135529c for 0x460, both called from 0x2eb89e4) after a range check
-/// that ends in "IBUF MAX ERROR."; matching getters (0x1355760, 0x13558ac) read
-/// the eight words back with the same field masks. Word 0 holds bit 0 (enable),
-/// bit 8 (mode) and a 15-bit value at bit 16; words 1..7 hold two 9-bit values
-/// at bits 0 and 16. The words are stored and read back; nothing polls them and
-/// what they configure is unknown. Bits outside these fields are refused.
+/// Input buffer configuration: two eight-word blocks at 0x440 and 0x460. X-T5 4.31 writes each block in order
+/// through one setter (0x1354dd8 for 0x440, 0x135529c for 0x460, both called from 0x2eb89e4) after a range
+/// check that ends in "IBUF MAX ERROR."; matching getters (0x1355760, 0x13558ac) read the eight words back with
+/// the same field masks. Word 0 holds bit 0 (enable), bit 8 (mode) and a 15-bit value at bit 16; words 1..7
+/// hold two 9-bit values at bits 0 and 16. The words are stored and read back; nothing polls them and what they
+/// configure is unknown. Bits outside these fields are refused.
 const INPUT_BUFFER: std::ops::RangeInclusive<u64> = 0x440..=0x47c;
 fn input_buffer_mask(o: u64) -> u32 {
     if o & 0x1f == 0 {
@@ -1454,18 +1458,17 @@ fn input_buffer_mask(o: u64) -> u32 {
         0x01ff_01ff
     }
 }
-/// Input buffer size words at 0x480 and 0x4c0 and their flag words at 0x484 and 0x4c4 (X100VI 1.31;
-/// the same eight-word blocks' neighbors). The setters (0x143fa44, 0x143f2ac, 0x143f678) each read
-/// the word once, replace bit 0 with a boolean and bits 16 to 26 with a size of at most 0x400
-/// (else "IBUF MAX ERROR.") and write it back; the getter 0x143fb58 reads it once. 0x143fbec reads
-/// bits 0 and 1 of the flag words; no writer of them is known. Nothing polls any of these words and
-/// what they configure is unknown. The power-on values are unverified; they read 0 here.
+/// Input buffer size words at 0x480 and 0x4c0 and their flag words at 0x484 and 0x4c4 (X100VI 1.31; the same
+/// eight-word blocks' neighbors). The setters (0x143fa44, 0x143f2ac, 0x143f678) each read the word once,
+/// replace bit 0 with a boolean and bits 16 to 26 with a size of at most 0x400 (else "IBUF MAX ERROR.") and
+/// write it back; the getter 0x143fb58 reads it once. 0x143fbec reads bits 0 and 1 of the flag words; no writer
+/// of them is known. Nothing polls any of these words and what they configure is unknown. The power-on values
+/// are unverified; they read 0 here.
 const INPUT_BUFFER_SIZE_WORDS: [u64; 2] = [0x480, 0x4c0];
 const INPUT_BUFFER_FLAG_WORDS: [u64; 2] = [0x484, 0x4c4];
-/// Enable word at 0x120 (X100VI 1.31): the setter 0x143e754 writes a boolean (0 or 1, else
-/// 0xffffffe2) with one plain write and the getter 0x143e7b4 reads it once and keeps bit 0; no
-/// other function touches it and nothing polls it. What it enables is unknown, and the power-on
-/// value is unverified; it reads 0 here.
+/// Enable word at 0x120 (X100VI 1.31): the setter 0x143e754 writes a boolean (0 or 1, else 0xffffffe2) with one
+/// plain write and the getter 0x143e7b4 reads it once and keeps bit 0; no other function touches it and nothing
+/// polls it. What it enables is unknown, and the power-on value is unverified; it reads 0 here.
 const ENABLE_WORD: u64 = 0x120;
 fn plain_word_mask(o: u64) -> Option<u32> {
     if o == ENABLE_WORD {
@@ -1483,15 +1486,14 @@ fn channel(o: u64) -> Option<u64> {
         .contains(&o)
         .then(|| (o - CHANNEL_BASE) / CHANNEL_STRIDE * CHANNEL_STRIDE + CHANNEL_BASE)
 }
-/// Analog gain of a 12-bit gain code: 4095 / (4095 - code), the law of the X-Trans sensor
-/// family (fujimod `emulator-parts-sensor` xtrans16). `None` for a code of 4095 or more.
+/// Analog gain of a 12-bit gain code: 4095 / (4095 - code), the law of the X-Trans sensor family (fujimod
+/// `emulator-parts-sensor` xtrans16). `None` for a code of 4095 or more.
 pub fn analog_gain(code: u16) -> Option<f64> {
     (code < 4095).then(|| 4095. / f64::from(4095 - code))
 }
 
-/// The two 12-bit gain codes of the X-T5 4.31 sensor: registers 0x38 (bits 7..0) / 0x39
-/// (bits 11..8) and 0x3a / 0x3b. Stock 0x3029b58 writes them in that order (codes from
-/// 0x302e1dc), then 0xbb, 0x37 and flushes.
+/// The two 12-bit gain codes of the X-T5 4.31 sensor: registers 0x38 (bits 7..0) / 0x39 (bits 11..8) and 0x3a /
+/// 0x3b. Stock 0x3029b58 writes them in that order (codes from 0x302e1dc), then 0xbb, 0x37 and flushes.
 pub fn gain_codes(registers: &BTreeMap<u16, u8>) -> [u16; 2] {
     let r = |a: u16| u16::from(registers.get(&a).copied().unwrap_or(0));
     [
@@ -1500,10 +1502,10 @@ pub fn gain_codes(registers: &BTreeMap<u16, u8>) -> [u16; 2] {
     ]
 }
 
-/// The exposure the sensor registers select. Gain: the first code of [`gain_codes`] (a code
-/// of 0 is unity gain). Shutter: not decoded (candidates are registers 0x29..0x2e and the
-/// live AE APEX words; see [`Command`]), so the integration time is the reference's
-/// ([`Exposure::REFERENCE`]): the exposure follows the gain alone.
+/// The exposure the sensor registers select. Gain: the first code of [`gain_codes`] (a code of 0 is unity
+/// gain). Shutter: not decoded (candidates are registers 0x29..0x2e and the live AE APEX words; see
+/// [`Command`]), so the integration time is the reference's ([`Exposure::REFERENCE`]): the exposure follows the
+/// gain alone.
 pub fn exposure_of(registers: &BTreeMap<u16, u8>) -> Exposure {
     let [code, _] = gain_codes(registers);
     Exposure {
@@ -1514,13 +1516,12 @@ pub fn exposure_of(registers: &BTreeMap<u16, u8>) -> Exposure {
 
 /// How a sensor's registers set its exposure (opt-in, [`Sensor::with_exposure_law`]).
 ///
-/// X-T4 2.12: the gain code is registers 0x30 (bits 7..0) / 0x31 (bits 11..8), written as
-/// 4095 / (4095 - code) ([`analog_gain`]; 0x24132a8 turns the AE's gain into the code). The
-/// electronic shutter is 0x18 / 0x19: the line the exposure starts at, so a frame of `lines`
-/// lines exposes `lines - shutter` of them (0x24176cc). The live frame lengths are the
-/// firmware's own, per readout (0x2417958 holds them in sixteenths of a line), not the frame
-/// length register 0x02 / 0x03 (4180 in live view). A frame with a shutter line of 0 or 1 is
-/// the still read-out: the mechanical shutter times it, which this law doesn't decode.
+/// X-T4 2.12: the gain code is registers 0x30 (bits 7..0) / 0x31 (bits 11..8), written as 4095 / (4095 - code)
+/// ([`analog_gain`]; 0x24132a8 turns the AE's gain into the code). The electronic shutter is 0x18 / 0x19: the
+/// line the exposure starts at, so a frame of `lines` lines exposes `lines - shutter` of them (0x24176cc). The
+/// live frame lengths are the firmware's own, per readout (0x2417958 holds them in sixteenths of a line), not
+/// the frame length register 0x02 / 0x03 (4180 in live view). A frame with a shutter line of 0 or 1 is the
+/// still read-out: the mechanical shutter times it, which this law doesn't decode.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExposureLaw {
     /// Register of the 12-bit gain code's bits 7..0; the next register holds bits 11..8.
@@ -1529,13 +1530,13 @@ pub struct ExposureLaw {
     pub shutter: u16,
     /// Register whose value selects the readout.
     pub readout: u16,
-    /// The frame length (lines) of each readout the law knows, by the value of `readout`.
-    /// Another readout keeps the reference integration time (the exposure follows the gain).
+    /// The frame length (lines) of each readout the law knows, by the value of `readout`. Another readout keeps
+    /// the reference integration time (the exposure follows the gain).
     pub readout_lines: Vec<(u8, u32)>,
     /// Exposed lines that integrate as long as [`Exposure::REFERENCE`].
     pub reference_lines: u32,
-    /// A register the firmware writes when it programs the sensor; until it has, a zero shutter
-    /// line isn't a still read-out.
+    /// A register the firmware writes when it programs the sensor; until it has, a zero shutter line isn't a
+    /// still read-out.
     pub programmed: u16,
     /// A still read-out's exposure over the last live frame's.
     pub still_relative: f64,
@@ -1545,8 +1546,8 @@ impl ExposureLaw {
         let r = |a: u16| u16::from(registers.get(&a).copied().unwrap_or(0));
         r(low) | r(low.wrapping_add(1)) << 8
     }
-    /// Whether the registers select the still read-out: the sensor is programmed and the
-    /// exposure starts at line 0 or 1.
+    /// Whether the registers select the still read-out: the sensor is programmed and the exposure starts at
+    /// line 0 or 1.
     pub fn still(&self, registers: &BTreeMap<u16, u8>) -> bool {
         registers.contains_key(&self.programmed) && Self::word(registers, self.shutter) <= 1
     }
@@ -1568,19 +1569,17 @@ impl ExposureLaw {
     }
 }
 
-/// Guest address of the live AE APEX words (0x4b73ff0 + 0x540..+0x54c, stored by
-/// 0x300df88..0x300dfb4), a shutter candidate that [`Command`] logs.
+/// Guest address of the live AE APEX words (0x4b73ff0 + 0x540..+0x54c, stored by 0x300df88..0x300dfb4), a
+/// shutter candidate that [`Command`] logs.
 const AE_APEX: u64 = 0x4b73ff0 + 0x540;
 /// Lines of `sensor exposure:` before the log goes quiet.
 const EXPOSURE_LOG_LIMIT: u32 = 200;
 
-/// X-T5 4.32 live-view shutdown writes zero to sensor unit control
-/// (`0xff948400`) after its sensor command finishes, then polls bit 0.
-/// A zero write stops the unit and sets its acknowledgement bit. The model
-/// completes the stop in the write because the unit has no deferred stop work.
-/// X-S20 3.30 makes the same request on the REC exit to power off and spins
-/// without a timeout (0x2edb6dc through setter 0x135a0a4 and getter 0x135a0dc);
-/// X-H2S 7.30 does at 0x3284d18 through 0x1678a00 and 0x1678a38.
+/// X-T5 4.32 live-view shutdown writes zero to sensor unit control (`0xff948400`) after its sensor command
+/// finishes, then polls bit 0. A zero write stops the unit and sets its acknowledgement bit. The model
+/// completes the stop in the write because the unit has no deferred stop work. X-S20 3.30 makes the same
+/// request on the REC exit to power off and spins without a timeout (0x2edb6dc through setter 0x135a0a4 and
+/// getter 0x135a0dc); X-H2S 7.30 does at 0x3284d18 through 0x1678a00 and 0x1678a38.
 const UNIT_CONTROL: u64 = 0x400;
 const UNIT_STOPPED: u32 = 1;
 // X-S10 3.11 writes 1 to +0x424 and +0x404 during sensor cleaning. A
@@ -1593,18 +1592,17 @@ const UNIT_IRQ_STATUS: u64 = 0x428;
 const UNIT_COMPLETION: u32 = 1;
 const UNIT_TOKEN: u64 = CHANNEL_TOKEN | UNIT_CONTROL;
 
-/// Sensor unit configuration block (XP5). X-H2S 7.30 programs a config block
-/// at 0x400..0x42c (writer 0x1678a00). The configuration words latch. The same
-/// firmware's table blocks at 0x440..0x47c (set 0x1675eac, reset 0x1676370)
-/// and per-unit control words at 0x480 (unit 2) and 0x4c0 (unit 3; bit 0
-/// enable, bits 16..26 a count of at most 0x400, read-modify-written by
-/// 0x167538c and read back by 0x16754a0) are the input buffer words above.
+/// Sensor unit configuration block (XP5). X-H2S 7.30 programs a config block at 0x400..0x42c (writer
+/// 0x1678a00). The configuration words latch. The same firmware's table blocks at 0x440..0x47c (set 0x1675eac,
+/// reset 0x1676370) and per-unit control words at 0x480 (unit 2) and 0x4c0 (unit 3; bit 0 enable, bits 16..26 a
+/// count of at most 0x400, read-modify-written by 0x167538c and read back by 0x16754a0) are the input buffer
+/// words above.
 fn unit_latch(o: u64) -> bool {
     matches!(o, 0x400..=0x42c)
 }
 
-/// Sensor unit run word (XP5): bit 0 set by the setter 0x135a10c (X-S20 3.30), the last write of
-/// the configuration at imaging state 0x303f778 ([`Sensor::with_unit_done_interrupt`]).
+/// Sensor unit run word (XP5): bit 0 set by the setter 0x135a10c (X-S20 3.30), the last write of the
+/// configuration at imaging state 0x303f778 ([`Sensor::with_unit_done_interrupt`]).
 const UNIT_RUN: u64 = 0x404;
 pub struct Command {
     base: u64,
@@ -1636,10 +1634,9 @@ impl Command {
             exposure_log: (String::new(), 0),
         })
     }
-    /// Set the sensor's exposure ([`Sensor::exposure`]) from its registers ([`exposure_of`])
-    /// and, when the gain codes, the shutter candidate registers (0x29..0x2e), the frame
-    /// timing registers (0x16..0x19) or the live AE APEX words changed, log them as
-    /// `sensor exposure: ...` so a run shows which candidate follows the AE.
+    /// Set the sensor's exposure ([`Sensor::exposure`]) from its registers ([`exposure_of`]) and, when the gain
+    /// codes, the shutter candidate registers (0x29..0x2e), the frame timing registers (0x16..0x19) or the live
+    /// AE APEX words changed, log them as `sensor exposure: ...` so a run shows which candidate follows the AE.
     fn update_exposure(&mut self, cx: &mut Cx<'_>, registers: &BTreeMap<u16, u8>) {
         let exposure = {
             let mut state = self.sensor.0.lock().unwrap();
@@ -1683,25 +1680,25 @@ impl Command {
         }
         self.exposure_log.0 = line;
     }
-    /// Let words of the window that have no modeled meaning read back their last write
-    /// (zero before one) instead of failing the access.
+    /// Let words of the window that have no modeled meaning read back their last write (zero before one)
+    /// instead of failing the access.
     pub fn with_retained_words(mut self) -> Self {
         self.retain_unmodeled = true;
         self
     }
-    /// Like `with_retained_words`, for the words below the trigger channel blocks at 0x280, for
-    /// a window that ends after them (0x400). X-T4 2.12 programs channels 0, 1, 3 and 4 with
-    /// 0x40100 and a zero count during a still exposure, starts them, and polls +0x284 bit 0
-    /// (reader 0x117eb6c, loop 0x22a4bb0) until it clears before it goes on; as words that keep
-    /// their last write the bit never cleared and the camera never returned to live view.
+    /// Like `with_retained_words`, for the words below the trigger channel blocks at 0x280, for a window that
+    /// ends after them (0x400). X-T4 2.12 programs channels 0, 1, 3 and 4 with 0x40100 and a zero count during
+    /// a still exposure, starts them, and polls +0x284 bit 0 (reader 0x117eb6c, loop 0x22a4bb0) until it clears
+    /// before it goes on; as words that keep their last write the bit never cleared and the camera never
+    /// returned to live view.
     pub fn with_retained_words_and_channels(mut self) -> Self {
         self.retain_unmodeled = true;
         self.retain_limit = CHANNEL_BASE;
         self
     }
-    /// Like `with_retained_words`, for every unmodeled word of the 4 KiB window. The X-T5 4.31
-    /// application (0x1354f00..) writes a table of 9-bit coordinate pairs to +0x440..+0x484 and
-    /// uses +0x4c0..+0x4e8; their meaning is unknown, so they only read back their last write.
+    /// Like `with_retained_words`, for every unmodeled word of the 4 KiB window. The X-T5 4.31 application
+    /// (0x1354f00..) writes a table of 9-bit coordinate pairs to +0x440..+0x484 and uses +0x4c0..+0x4e8; their
+    /// meaning is unknown, so they only read back their last write.
     pub fn with_retained_window(mut self) -> Self {
         self.retain_unmodeled = true;
         self.retain_limit = 0x1000;
@@ -2374,6 +2371,52 @@ mod tests {
             state.earlier_still_raws[EARLIER_STILL_RAWS - 1],
             picture(0x2_8000_0000)
         );
+    }
+
+    /// A picture written over a still RAW (the X-T50 1.32 RAW CONVERSION writes its developed
+    /// picture at 0xbb200000, inside the still RAW at 0xbb10d140) leaves the record only the
+    /// lines before the write, with its exposure; a write over the whole record leaves none,
+    /// and an unrelated write changes nothing.
+    #[test]
+    fn a_picture_written_over_a_still_raw_truncates_its_record() {
+        let raw = StillRaw {
+            address: 0xbb10d140,
+            pitch: 0x3d80,
+            width: 7752,
+            lines: 5184,
+            packed12: false,
+            phase: (3, 2),
+            exposure: 1.5,
+        };
+        let sensor = Sensor::new(None, gates((0, 0)));
+        sensor.record_derived_raw(raw);
+        // A picture elsewhere (below the RAW, and one that ends where the RAW starts).
+        sensor.overwrite_still_raw(0x80200000, 0x3d80, 5184);
+        sensor.overwrite_still_raw(0xbb10d140 - 0x3d80 * 5184, 0x3d80, 5184);
+        assert_eq!(sensor.still_raw(), Some(raw));
+        // Two lines into the RAW: the record keeps those two lines and its exposure and site.
+        sensor.overwrite_still_raw(0xbb10d140 + 2 * 0x3d80, 0x100, 7);
+        assert_eq!(sensor.still_raw(), Some(StillRaw { lines: 2, ..raw }));
+        assert_eq!(
+            sensor.still_raw_at(0xbb10d140, 0x3d80),
+            Some(StillRaw { lines: 2, ..raw })
+        );
+        // The overwritten address is no longer in it; an unknown input still gets the record
+        // (for its exposure).
+        assert_eq!(
+            sensor.still_raw_at(0xbb10d140 + 2 * 0x3d80, 0x3d80),
+            Some(StillRaw { lines: 2, ..raw })
+        );
+        assert!(
+            !sensor
+                .still_raw()
+                .unwrap()
+                .contains(0xbb10d140 + 2 * 0x3d80, 0x3d80)
+        );
+        // A write over the first line leaves no lines at all.
+        sensor.overwrite_still_raw(0xbb10d140, 0x3d80, 5184);
+        assert_eq!(sensor.still_raw(), Some(StillRaw { lines: 0, ..raw }));
+        assert!(!sensor.still_raw().unwrap().contains(0xbb10d140, 0x3d80));
     }
     /// Gain register writes set the shared exposure (gain 4095 / (4095 - code), first code);
     /// a snapshot restore recomputes it from the registers.
