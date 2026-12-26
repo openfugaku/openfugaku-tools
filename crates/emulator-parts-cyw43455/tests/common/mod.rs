@@ -24,5 +24,6 @@ pub fn ap() -> AccessPoint {
             mac: PC,
             bridge: vec![],
         }),
+        outage: None,
     }
 }

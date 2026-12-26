@@ -774,6 +774,7 @@ fn simulated_phone_joins_and_exchanges_protected_ethernet_through_command_port()
         wpa2_passphrase: None,
         ntp: None,
         pc: None,
+        outage: None,
     };
     let mut server = Network::default();
     phone.poll_network(&mut radio, 1).unwrap();
