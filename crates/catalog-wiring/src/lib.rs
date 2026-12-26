@@ -1398,12 +1398,17 @@ pub fn analog_key(selection: &ResolvedSelection, name: &str) -> Result<Option<An
             None => return Ok(None),
         },
     };
+    // A conjunction term alone asserts nothing: its input needs every term at
+    // once. The X100V 3.01 focus lever rests centred on channel 2 inside the
+    // stick press's channel 2 term (0xe66..0xfff); avoiding that term parked a
+    // released lever in the up-right band, which then read as held.
     let others = located
         .controls
         .iter()
         .flat_map(|control| &control.input)
         .filter(|(key, _)| !key.eq_ignore_ascii_case(name))
         .flat_map(|(_, wires)| wires)
+        .filter(|wire| !matches!(wire.kind, WireKind::AdcConjunction { .. }))
         .flat_map(|wire| wire.kind.analog_terms())
         .filter(|(other, _)| other == channel)
         .map(|(_, interval)| interval.clone())

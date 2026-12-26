@@ -1059,6 +1059,105 @@ impl FirmwareColor {
     }
 }
 
+/// The X-Processor 4 live-view color unit's words (offsets within its page,
+/// 0xfff68000 on the X100V 3.01) as the tone and YCbCr pages of
+/// [`FirmwareColor`]: the same stages, at other places.
+///
+/// Read (X100V 3.01, the words of a PROVIA and a Velvia live view, which
+/// differ only in the stages below): the brightness weights 6, 14, 12 at
+/// +0x200 and the 40 gain points at +0x204 (the tone page's +0x004/+0x008);
+/// the film's 3x3 Q10 matrix at +0x300 (rows sum to 1024, the tone page's
+/// +0x204); the curve segment widths at +0x400/+0x404 and the R, G, B curves
+/// at +0x408, +0x448, +0x488 (the tone page's +0x21c and +0x224, same
+/// spacing); the RGB to YCbCr matrix at +0x500 in the tone matrix's row
+/// layout (the JFIF one: 306, 601, 117 / -173, -339, 512 / 512, -429, -83);
+/// the 2x2 chroma matrix at +0x534/+0x538 (Velvia's is larger) and the luma
+/// bounds and bands at +0x554 and +0x558 (the YCbCr page's +0x238 and
+/// +0x258, the same distance from the matrix; the bands join continuously).
+/// Declared: the switches, which are not decoded here (the chroma matrix and
+/// the bands apply as programmed, the matrix always), and that the stages
+/// chain as in the still law. The identity grid the firmware loads at
+/// 0xfff60000..0xfff67fff for every film is not applied.
+fn live_view_pages(words: &BTreeMap<u64, u32>) -> (BTreeMap<u64, u32>, BTreeMap<u64, u32>) {
+    let w = |o: u64| words.get(&o).copied().unwrap_or(0);
+    let mut tone = BTreeMap::new();
+    let put = |page: &mut BTreeMap<u64, u32>, at: u64, value: u32| {
+        if value != 0 {
+            page.insert(at, value);
+        }
+    };
+    put(&mut tone, TONE_WEIGHTS, w(0x200));
+    for i in 0..20 {
+        put(&mut tone, TONE_GAIN + 4 * i, w(0x204 + 4 * i));
+    }
+    for i in 0..6 {
+        put(&mut tone, TONE_MATRIX + 4 * i, w(0x300 + 4 * i));
+    }
+    put(&mut tone, TONE_WIDTHS, w(0x400));
+    put(&mut tone, TONE_WIDTHS + 4, w(0x404));
+    for (slot, at) in TONE_CURVES.iter().enumerate() {
+        for i in 0..16 {
+            put(&mut tone, at + 4 * i, w(0x408 + 0x40 * slot as u64 + 4 * i));
+        }
+    }
+    let mut ycbcr = BTreeMap::new();
+    let halves: [u32; 9] = std::array::from_fn(|k| {
+        let (row, col) = (k / 3, k % 3);
+        let o = 0x500 + 8 * row as u64;
+        let word = if col == 2 {
+            w(o + 4)
+        } else {
+            w(o) >> (16 * col)
+        };
+        word & 0x1fff
+    });
+    for (k, half) in halves.iter().enumerate() {
+        let at = YCBCR_MATRIX + 4 * (k / 2) as u64;
+        let value = ycbcr.get(&at).copied().unwrap_or(0) | half << (16 * (k % 2));
+        put(&mut ycbcr, at, value);
+    }
+    put(&mut ycbcr, YCBCR_SWITCHES, CHROMA_SWITCH | BANDS_SWITCH);
+    put(&mut ycbcr, CHROMA_MATRIX[0], w(0x534));
+    put(&mut ycbcr, CHROMA_MATRIX[1], w(0x538));
+    put(&mut ycbcr, LUMA_BOUNDS, w(0x554));
+    for i in 0..5 {
+        put(&mut ycbcr, LUMA_BANDS + 4 * i, w(0x558 + 4 * i));
+    }
+    (tone, ycbcr)
+}
+
+/// The live-view color unit's constant chroma toning, (Cb, Cr) in 8-bit
+/// steps, added after the law of [`live_view_color`].
+///
+/// Read (X100V 3.01): +0xca0 holds two 10-bit chroma levels centred on 512,
+/// Cr low and Cb high. ACROS programs 512, 512; SEPIA 563 (Cr) and 460 (Cb),
+/// the still SEPIA toning (Cb -108, Cr 105 at scale 0x200, see
+/// [`ycbcr_offset`]) within rounding; PROVIA and Velvia leave it unwritten.
+/// Declared: the 10-bit to 8-bit scale and that the toning is constant in
+/// luma. An unwritten word tones nothing.
+pub fn live_view_toning(words: &BTreeMap<u64, u32>) -> [f64; 2] {
+    let w = words.get(&0xca0).copied().unwrap_or(0);
+    if w == 0 {
+        return [0.0; 2];
+    }
+    let level = |v: u32| (f64::from(v & 0x3ff) - 512.0) / 4.0;
+    [level(w >> 16), level(w)]
+}
+
+/// The live-view color law of the unit's words (see [`live_view_pages`]):
+/// the gain by brightness, the matrix, the curves, the YCbCr matrix, the
+/// chroma matrix and the luma bands. Unprogrammed words refuse.
+pub fn live_view_color(words: &BTreeMap<u64, u32>) -> Result<FirmwareColor, String> {
+    let (tone, ycbcr) = live_view_pages(words);
+    if (0..3).any(|s| (0..16).all(|i| !tone.contains_key(&(TONE_CURVES[s] + 4 * i)))) {
+        return Err("the live-view color unit's curves are not programmed".into());
+    }
+    Ok(FirmwareColor::from_words(&tone, &ycbcr)?
+        .with_tone_gain(&tone)
+        .with_chroma_matrix(&ycbcr)
+        .with_luma_bands(&ycbcr))
+}
+
 /// Packed 4:2:2 lines (Y0 Y1 Cb Cr, `2 * width` bytes rounded up to a pair)
 /// developed from `lines` lines of little-endian u16 X-Trans samples, `stride`
 /// bytes apart, whose first sample is the tile site `phase` (line, sample),
@@ -1360,6 +1459,127 @@ pub fn yc_row(layout: YcLayout, upper: &[[u16; 3]], lower: &[[u16; 3]]) -> Vec<u
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Consecutive words from an offset.
+    type Runs = &'static [(u64, &'static [u32])];
+    /// X100V 3.01 live-view color unit words (0xfff68200..0xfff68568) of a
+    /// PROVIA and a Velvia live view, read from the emulated camera. The curve at
+    /// +0x408 is all three colors': +0x448 and +0x488 hold it too.
+    const X100V_PROVIA: Runs = &[
+        (
+            0x200,
+            &[
+                0xc0e06, 0x3660366, 0x3660366, 0x3660366, 0x3660366, 0x3660366, 0x3660366,
+                0x3660366, 0x3660366, 0x3660366, 0x3660366, 0x3660366, 0x34e036a, 0x3240340,
+                0x3000312, 0x2e302ee, 0x2d402dc, 0x2c802cf, 0x28e02b4, 0x23f0266, 0x2000217,
+            ],
+        ),
+        (
+            0x300,
+            &[0x1fb8041b, 0x2d, 0x4701fc5, 0x1fcb, 0x1f360049, 0x481],
+        ),
+        (
+            0x400,
+            &[
+                0x76665433, 0x66, 0x4430000, 0x58d048c, 0x7800699, 0xa7c0878, 0xe760c99,
+                0x155e1244, 0x1da31811, 0x254021db, 0x2b6428aa, 0x30092dad, 0x336d31c3, 0x38dc369b,
+                0x3bdb3add, 0x3da63cca, 0x3f4b3e82, 0x3fff,
+            ],
+        ),
+        (0x4d0, &[0x3fff]),
+        (
+            0x500,
+            &[
+                0x2590132, 0x75, 0x1ead1f53, 0x200, 0x1e530200, 0x1fad, 0x10001,
+            ],
+        ),
+        (
+            0x534,
+            &[
+                0x1fe10455, 0x6f05ae, 0x78502814, 0x80, 0x80, 0x80, 0x80, 0x80, 0xe6c08040,
+                0xd00080, 0xe00040, 0x1000000, 0x13007c0, 0x1dc0700,
+            ],
+        ),
+    ];
+    const X100V_VELVIA: Runs = &[
+        (
+            0x200,
+            &[
+                0xc0e06, 0x274026c, 0x286027f, 0x298028e, 0x2ae029f, 0x2cb02be, 0x2fd02e6,
+                0x3370310, 0x3620350, 0x37c0374, 0x37e037e, 0x36a0372, 0x34e0356, 0x3240340,
+                0x3000312, 0x2e302ee, 0x2d402dc, 0x2c802cf, 0x28e02b4, 0x23f0266, 0x2000217,
+            ],
+        ),
+        (
+            0x300,
+            &[0x1fad0401, 0x52, 0x4c51fb5, 0x1f86, 0x1fce0031, 0x401],
+        ),
+        (
+            0x400,
+            &[
+                0x76665433, 0x66, 0x2f0000, 0x30e00ae, 0x5260474, 0x8130633, 0xce90aba, 0x158811c8,
+                0x1e6c1885, 0x24e121cf, 0x2a2927d9, 0x2e962c63, 0x32bb30a8, 0x39f836ef, 0x3d5d3c41,
+                0x3ee33e40, 0x3fe73f85, 0x3fff,
+            ],
+        ),
+        (0x4d0, &[0x3fff]),
+        (
+            0x500,
+            &[
+                0x2590132, 0x75, 0x1ead1f53, 0x200, 0x1e530200, 0x1fad, 0x10001,
+            ],
+        ),
+        (
+            0x534,
+            &[
+                0x1f78050c, 0xe3087d, 0x78502814, 0x80, 0x80, 0x80, 0x80, 0x80, 0xe6c08040,
+                0xb5012c, 0x1000000, 0x1000000, 0x1000000, 0x1000000,
+            ],
+        ),
+    ];
+
+    #[test]
+    fn x100v_live_view_color_develops_the_programmed_film() {
+        let law = |runs: Runs| {
+            let mut words = BTreeMap::new();
+            for (offset, run) in runs {
+                words.extend((*offset..).step_by(4).zip(run.iter().copied()));
+            }
+            for i in (0..64).step_by(4) {
+                let point = words[&(0x408 + i)];
+                words.extend([(0x448 + i, point), (0x488 + i, point)]);
+            }
+            live_view_color(&words).unwrap()
+        };
+        let (provia, velvia) = (law(X100V_PROVIA), law(X100V_VELVIA));
+        // Greys stay neutral and brighten with the level in both films.
+        let grey = |c: &FirmwareColor, v: u16| c.pixel([v; 3]);
+        for film in [&provia, &velvia] {
+            assert_eq!(grey(film, 3000)[1..], [128, 128]);
+            assert!(grey(film, 3000)[0] < grey(film, 8000)[0]);
+        }
+        // Velvia's matrix and chroma matrix move every primary further from
+        // neutral than PROVIA's, in the bytes the output keeps.
+        let chroma =
+            |p: [i32; 3]| (p[1].clamp(0, 255) - 128).pow(2) + (p[2].clamp(0, 255) - 128).pow(2);
+        for rgb in [
+            [12000, 2000, 2000],
+            [2000, 12000, 2000],
+            [2000, 2000, 12000],
+        ] {
+            assert!(
+                chroma(velvia.pixel(rgb)) > chroma(provia.pixel(rgb)),
+                "{rgb:?}"
+            );
+        }
+        // Unprogrammed curves refuse.
+        assert!(live_view_color(&BTreeMap::new()).is_err());
+        // SEPIA tones its neutral chroma towards yellow-red, ACROS does not.
+        let toning = |w: u32| live_view_toning(&[(0xca0, w)].into_iter().collect());
+        assert_eq!(toning(0x0200_0200), [0.0, 0.0]);
+        assert_eq!(toning(0x01cc_0233), [-13.0, 12.75]);
+        assert_eq!(live_view_toning(&BTreeMap::new()), [0.0, 0.0]);
+    }
 
     /// The two color pages' words as the X-T3 5.11 firmware programmed them
     /// for the still of a bring-up capture run (offsets within each page).

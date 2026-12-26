@@ -787,16 +787,13 @@ impl Sensor {
             cx.set_irq(irq, false);
         }
     }
-    /// Frame start: a RAW DMA channel samples its enable bit as a frame
-    /// begins and transfers exactly the frames that began enabled. A channel
-    /// enabled mid-frame waits for the next frame start, and one disabled
-    /// mid-frame still completes the frame in progress.
-    /// X-T3 5.11 basis: the still handler (imgdc state 4, on the message
-    /// from the frame-start interrupt GIC 102) enables channel 0 during a
-    /// frame. State 5 then expects the next frame-start message (MOVDC stop
-    /// request, RAW stop request, which clears the enable) before the
-    /// channel's completion message ends the still. The sampling point is
-    /// inferred from that sequence, not measured.
+    /// Frame start: a RAW DMA channel samples its enable bit as a frame begins and transfers
+    /// exactly the frames that began enabled. A channel enabled mid-frame waits for the next frame
+    /// start, and one disabled mid-frame still completes the frame in progress. X-T3 5.11 basis:
+    /// the still handler (imgdc state 4, on the message from the frame-start interrupt GIC 102)
+    /// enables channel 0 during a frame. State 5 then expects the next frame-start message (MOVDC
+    /// stop request, RAW stop request, which clears the enable) before the channel's completion
+    /// message ends the still. The sampling point is inferred from that sequence, not measured.
     pub fn frame_start(&self, channel: usize) {
         if self.1.and_then(|r| r.dma).is_none() {
             return;
@@ -1539,6 +1536,9 @@ pub struct ExposureLaw {
     pub programmed: u16,
     /// A still read-out's exposure over the last live frame's.
     pub still_relative: f64,
+    /// The frame-length register (low byte first) and the still's length, for a sensor whose still
+    /// keeps a nonzero shutter line (X100V 3.01: 0x02 = 4458, 4180 in live view; shutter line 256).
+    pub still_frame_length: Option<(u16, u16)>,
 }
 impl ExposureLaw {
     fn word(registers: &BTreeMap<u16, u8>, low: u16) -> u16 {
@@ -1546,9 +1546,12 @@ impl ExposureLaw {
         r(low) | r(low.wrapping_add(1)) << 8
     }
     /// Whether the registers select the still read-out: the sensor is programmed and the
-    /// exposure starts at line 0 or 1.
+    /// exposure starts at line 0 or 1, or the frame length is the declared still length.
     pub fn still(&self, registers: &BTreeMap<u16, u8>) -> bool {
-        registers.contains_key(&self.programmed) && Self::word(registers, self.shutter) <= 1
+        let word = |low| Self::word(registers, low);
+        let still = |(low, lines)| word(low) == lines;
+        registers.contains_key(&self.programmed)
+            && (word(self.shutter) <= 1 || self.still_frame_length.is_some_and(still))
     }
     /// The exposure of a live frame the registers select.
     pub fn live(&self, registers: &BTreeMap<u16, u8>) -> Exposure {
@@ -1574,30 +1577,27 @@ const AE_APEX: u64 = 0x4b73ff0 + 0x540;
 /// Lines of `sensor exposure:` before the log goes quiet.
 const EXPOSURE_LOG_LIMIT: u32 = 200;
 
-/// X-T5 4.32 live-view shutdown writes zero to sensor unit control
-/// (`0xff948400`) after its sensor command finishes, then polls bit 0.
-/// A zero write stops the unit and sets its acknowledgement bit. The model
-/// completes the stop in the write because the unit has no deferred stop work.
-/// X-S20 3.30 makes the same request on the REC exit to power off and spins
-/// without a timeout (0x2edb6dc through setter 0x135a0a4 and getter 0x135a0dc);
-/// X-H2S 7.30 does at 0x3284d18 through 0x1678a00 and 0x1678a38.
+/// X-T5 4.32 live-view shutdown writes zero to sensor unit control (`0xff948400`) after its sensor
+/// command finishes, then polls bit 0. A zero write stops the unit and sets its acknowledgement
+/// bit. The model completes the stop in the write because the unit has no deferred stop work. X-S20
+/// 3.30 makes the same request on the REC exit to power off and spins without a timeout (0x2edb6dc
+/// through setter 0x135a0a4 and getter 0x135a0dc); X-H2S 7.30 does at 0x3284d18 through 0x1678a00
+/// and 0x1678a38.
 const UNIT_CONTROL: u64 = 0x400;
 const UNIT_STOPPED: u32 = 1;
-// X-S10 3.11 writes 1 to +0x424 and +0x404 during sensor cleaning. A
-// completion on GIC 104 runs its handler, which acknowledges with +0x428 = 1
-// and restores +0x424 = 1 before shutdown continues. Use the declared command
-// latency for completion. The sensor unit's physical work is unmeasured.
+// X-S10 3.11 writes 1 to +0x424 and +0x404 during sensor cleaning. A completion on GIC 104 runs its
+// handler, which acknowledges with +0x428 = 1 and restores +0x424 = 1 before shutdown continues.
+// Use the declared command latency for completion. The sensor unit's physical work is unmeasured.
 const UNIT_START: u64 = 0x404;
 const UNIT_IRQ_ENABLE: u64 = 0x424;
 const UNIT_IRQ_STATUS: u64 = 0x428;
 const UNIT_COMPLETION: u32 = 1;
 const UNIT_TOKEN: u64 = CHANNEL_TOKEN | UNIT_CONTROL;
 
-/// Sensor unit configuration block (XP5). X-H2S 7.30 programs a config block
-/// at 0x400..0x42c (writer 0x1678a00). The configuration words latch. The same
-/// firmware's table blocks at 0x440..0x47c (set 0x1675eac, reset 0x1676370)
-/// and per-unit control words at 0x480 (unit 2) and 0x4c0 (unit 3; bit 0
-/// enable, bits 16..26 a count of at most 0x400, read-modify-written by
+/// Sensor unit configuration block (XP5). X-H2S 7.30 programs a config block at 0x400..0x42c
+/// (writer 0x1678a00). The configuration words latch. The same firmware's table blocks at
+/// 0x440..0x47c (set 0x1675eac, reset 0x1676370) and per-unit control words at 0x480 (unit 2) and
+/// 0x4c0 (unit 3; bit 0 enable, bits 16..26 a count of at most 0x400, read-modify-written by
 /// 0x167538c and read back by 0x16754a0) are the input buffer words above.
 fn unit_latch(o: u64) -> bool {
     matches!(o, 0x400..=0x42c)
@@ -2275,6 +2275,7 @@ mod tests {
             reference_lines: 500,
             programmed: 0x02,
             still_relative: 0.15,
+            still_frame_length: None,
         });
         let program = |writes: &[(u16, u8)], remember: bool| {
             let mut state = sensor.0.lock().unwrap();
@@ -2312,6 +2313,39 @@ mod tests {
         *sensor.exposure().lock().unwrap() = Exposure::default();
         let restored = sensor.program_exposure(&mut saved, false);
         assert_eq!(restored, exposure);
+    }
+
+    /// The X100V 3.01 still read-out keeps shutter line 256 and lengthens the frame (0x02 /
+    /// 0x03 from 4180 to 4458): with a declared still frame length that frame is the still,
+    /// and returning to the live length is live again.
+    #[test]
+    fn a_declared_still_frame_length_selects_the_still_readout() {
+        let sensor = Sensor::new(None, Gates::default()).with_exposure_law(ExposureLaw {
+            gain: 0x30,
+            shutter: 0x18,
+            readout: 0x48,
+            readout_lines: vec![(7, 1547)],
+            reference_lines: 500,
+            programmed: 0x02,
+            still_relative: 0.25,
+            still_frame_length: Some((0x02, 4458)),
+        });
+        let program = |writes: &[(u16, u8)]| {
+            let mut state = sensor.0.lock().unwrap();
+            for &(register, value) in writes {
+                state.registers.insert(register, value);
+            }
+            (
+                sensor.program_exposure(&mut state, true),
+                state.still_readout,
+            )
+        };
+        let (live, still) = program(&[(0x02, 0x54), (0x03, 0x10), (0x48, 7), (0x18, 0), (0x19, 1)]);
+        assert!(!still);
+        let (exposure, still) = program(&[(0x02, 0x6a), (0x03, 0x11)]);
+        assert!(still);
+        assert!((exposure.relative() - live.relative() * 0.25).abs() < 1e-12);
+        assert!(!program(&[(0x02, 0x54), (0x03, 0x10)]).1);
     }
 
     /// Three exposures in three buffers (the X-T5 4.31 HDR): a reader finds the picture its

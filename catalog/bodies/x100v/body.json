@@ -6,51 +6,78 @@
   "dram_bytes": 536870912,
   "hardware": {
     "board": {
+      "block_overrides": [
+        {
+          "block_id": "spi0",
+          "device": {
+            "model": "spi",
+            "parent_clock_ticks": 1,
+            "basis": "X100V 3.01 drives its focus and iris stepper-driver IC through this controller (driver 0x11e0eb0..0x11e1198: 16-bit frames, register address in the top bits). Other XP4 bodies use it for the X-mount lens link."
+          }
+        }
+      ],
       "dram_basis": "The captured X100V 3.01 stock address window contains distinct readable data through 0x3fffffff; this declares a 512 MiB execution bound and does not assert physical DRAM density."
     },
     "reset_inputs": {
       "adc_input": {
-        "basis": "Declared virtual XP4 startup samples; physical X100V idle samples are unmeasured.",
+        "basis": "Measured on a real X100V 3.01 on 2026-10-21: the firmware's ADC sample array at 0x1579320 (channels 0..11) in a RAM capture taken in service mode, with no key pressed in the firmware's key scanner. Channels 0, 10 and 11 are the thermistors (thermal monitor 0x1139a04): one camera's readings, not calibrated temperatures. The key ladders on channels 2, 3 and 8 rest above every key's band. The aperture ring (channel 4) is at A (band 0x52..0x11d), the sensitivity ring (channel 5, bands from configuration offset 0x3748) at its third position, shown as ISO AUTO, the shutter-speed dial (channel 6) at its sixteenth position, A, and the exposure compensation dial (channel 7) at 0 (band 0x784..0x83f). The bands in that camera's configuration (base *0x159edb4) equal the update's. The signal on channel 9 is not identified.",
         "samples": [
-          2048,
-          2048,
-          4095,
-          4095,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          2048,
-          2048
+          2397,
+          2095,
+          4090,
+          3801,
+          196,
+          492,
+          3749,
+          2017,
+          4062,
+          17,
+          2264,
+          2059
         ]
       },
       "gpio_input": {
-        "basis": "Declared virtual XP4 startup levels; physical X100V idle levels are unmeasured.",
+        "basis": "X100V 3.01 GPIO keys (0x108f6ec) are active low with pull-ups; every pad rests high with no control held. Pad 10.9 rests low and 10.8 high: the focus position photo-interrupter outputs (external interrupts 0xf, falling, GIC 177 and 0xe, rising, GIC 161) read as at home, so the focus home search (0x11e047c) finds it at once. Those two levels are declared: at the power-on of a real X100V the loader's port sample (boot information 0x00..0x3c) held 10.8 low and 10.9 high, before the application drives the lens. The key pads' idle levels agree with a real X100V 3.01, whose key scanner (0x150fcb8) reads no key pressed in a RAM capture. Pad 9.8 rests low, as in that port sample: the imaging start handler 0x20f0294 reads it through pin-table index 1 (0x11a8bc8(1), table 0x14b8180 entry 0x90008) and initializes the imaging receiver driver (0x2126e7c) only while it reads low; with it high, REC start after first-start setup left imgdc waiting for a receiver callback that was never registered. The X-S10, X-T4, X-T30 and X-E4 records also declare pad 9.8 low. Its signal is not identified. Pad 10.4 rests low, also as in that port sample: the key scanner's CARD row (row-0, kind_2, source 0xa0004) reads it as the card-detect switch, active low, the same pad as the X-T4's card-detect; with it low the camera sees the declared card in its slot.",
         "levels": [
-          8,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          20,
-          6,
-          0,
-          0,
-          0,
-          3
+          65535,
+          65535,
+          65535,
+          65535,
+          65535,
+          65535,
+          65535,
+          65535,
+          65535,
+          65279,
+          65007,
+          65535,
+          65535,
+          65535,
+          65535,
+          65535
         ]
       },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Declared, not measured: an empty 8 GiB SDHC card with high speed, formatted as one FAT32 partition from sector 8192 with 32 KiB clusters, as on the X-T4, X-T3 and X-E4. The X100V has one SD slot (UHS-I); the slot's host is declared as sd-host-0 (0xfffc4000, GIC 230), the X-T4 slot 1 host.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294721536
+        }
+      ],
       "kernel_unit": "kernel",
       "loader_handoff": {
         "address": 63596,
-        "basis": "The X100V stock RAM capture observed the 0x5d0-byte loader boot-information block at 0x0000f86c and its identical kernel copy. The cold-boot word is a declared virtual input because its reset-time physical value was not sampled.",
+        "basis": "The X100V stock RAM capture observed the 0x5d0-byte loader boot-information block at 0x0000f86c and its identical kernel copy, with the NOR manufacturer word 0x20 in both. The cold-boot word is a declared virtual input because its reset-time physical value was not sampled.",
         "fill": 0,
         "size": 1488,
         "words": [
@@ -58,13 +85,25 @@
             "name": "Virtual cold-boot reason at +0x140",
             "offset": 320,
             "value": 4
+          },
+          {
+            "name": "Observed NOR manufacturer at +0x5cc",
+            "offset": 1484,
+            "value": 32
           }
         ]
       },
       "processed_frame_input": {
         "basis": "Declared virtual X100V processed-frame input.",
         "frame_period_ticks": 1000000,
-        "luma": 81
+        "luma": 81,
+        "live_color": {
+          "basis": "X100V 3.01 programs the live-view color unit 0xfff68000 (inside the stage words 0xfff60000..0xfff69000) in bursts on menu open, film-simulation preview and menu exit; a PROVIA and a Velvia live view differ in 71 words, 70 of them this page's film matrix (+0x300), tone curves (+0x408/+0x448/+0x488), chroma matrix (+0x534) and luma bands (+0x558), read in the emulated camera with --watch-writes. The page's stages are the still tone and YCbCr pages' at other places (fujimod_emulator_xpp::development::live_view_pages).",
+          "base": 4294344704
+        },
+        "movie_packed10": {
+          "basis": "X100V 3.01 records FHD movies (DRIVE > MOVIE, default 1920x1080) through MOVDC 0xfff72000 with +08 = 0x101, +18 = 0x0437077f (1920x1080), +d4 = 0x10050000 and +d8 = 0x10000002, the X-T3 5.11 FHD recording format, read in the emulated camera when recording starts."
+        }
       },
       "sensor_input": {
         "basis": "Declared virtual X100V sensor-statistics scene; physical sensor timing is unmeasured.",
@@ -90,62 +129,673 @@
         },
         "jedec_id": 2145056
       },
-      "spi_inputs": {
+      "xp4_storage_dma_audio": {
+        "basis": "X100V 3.01 plays the shutter sound on a full press: storage DMA channel 7 sends 0x1680-byte (5760-byte) blocks on a linked descriptor list (+0x24 bit 0) to serial audio port 0 (0xfff4f004), the X-T3 5.11 playback send. Without this declaration the channel refuses its start (Unsupported XP4 DMA extent/repeat) right after S2. Channels 4 and 8 are the X-T3/X-T4 movie sound rings, declared the same way. The byte rate is the X-T3's (48 kHz, two 32-bit slots, 384000 bytes/s) and the end-of-list interrupt its driver's; neither is measured on the X100V.",
+        "channels": [
+          4,
+          7,
+          8
+        ],
+        "bytes_per_second": 384000,
+        "irq_at_end": true
+      },
+      "xp4_video": {
+        "basis": "X100V 3.01 video unit at 0xffe00000 (the page base is the literal at 0x147f460); without it the first movie recording faults on its reset write to +0x50 (CPU3, unmapped 0xffe00050). Interrupt line 138, queue pages at VPU address 0x10079000, the 1 ms answer delay and the X-T3 message protocol are the X-T4 2.12 declaration's, not located in the X100V driver; with them an emulated FHD recording (DRIVE > MOVIE) wrote DSCF0001.MOV, an X100V 1920x1080 29.97p avc1/lpcm QuickTime file of 30 stand-in frames, which needs the doorbell answers and their interrupt. The encoder is H.264, the stock default movie format.",
+        "base": 4292870144,
+        "irq": 138,
+        "ticks": 54000,
+        "queues": 268931072,
+        "encoder": "h264"
+      },
+      "xp4_still_develop": {
+        "basis": "X100V 3.01 still capture (REC, S1 then S2): sensor RAW DMA channel 0 writes one full frame of 6276 x 4212 16-bit samples (format code 4 at +0x5c) at 0x6397dfd0 with a pitch of 0x31e0, where live view writes 6240 x 346 strips on the same channel: the X-T4 2.12 still frame, from the same 26 MP X-Trans 4 sensor. The optical-black margin (24 samples, 36 lines), file site, daylight levels (the X-T4 RAF's 302 617 486), statistics cell counts and optical-black level are the X-T4's and are not measured on the X100V. Sensor exposure: the X100V programs the X-T4's registers (gain code 0x30 / 0x31, shutter line 0x18 / 0x19, readout 0x48 = 7 in live view) and the live law reproduces its exposure (code 0x608, line 626: 2.957 references). Its still read-out differs: the shutter line stays 256 and the frame length 0x02 / 0x03 goes from 4180 to 4458 (0x116a) for the still frame, so that length selects the still read-out (the leaf shutter times it). Fitted, not decoded: the still exposes 1.3 times the last live frame, the factor at which the PROVIA JPEG of the colour-bar scene renders the white bar at 232 and the grey ramp from 8 to 236, as live view shows them (0.15, the X-T4's focal-plane factor, renders the white bar at 81).",
+        "optical_black": [
+          24,
+          36
+        ],
+        "min_lines": 1024,
+        "file_site": [
+          0,
+          0
+        ],
+        "sensor_daylight": [
+          302,
+          617,
+          486
+        ],
+        "statistics_cell_samples": 756,
+        "still_statistics_cell_samples": 1548,
+        "sensor_exposure": {
+          "gain_register": 48,
+          "shutter_register": 24,
+          "readout_register": 72,
+          "readout_lines": [
+            [
+              7,
+              1547
+            ],
+            [
+              3,
+              1701
+            ]
+          ],
+          "reference_lines": 500,
+          "programmed_register": 2,
+          "still_permille": 1300,
+          "still_frame_length": [
+            2,
+            4458
+          ]
+        },
+        "optical_black_level": 512
+      },
+      "xp4_sensor_frame_timing": {
+        "basis": "X100V 3.01 FHD 29.97P movie (focus selector M, full press from movie standby). The sensor runs from the sensor command block's timing generator as on the X-T4 2.12: in movie standby and while recording the firmware selects sensor readout 5 (register 0x01 = 5, read from the emulated sensor's registers mid-recording) and writes a frame length of 4566 lines at +0x194 (0x000211d6) and a line length of 526 sensor clocks at +0x198 (0x001b020e), repeated at +0x19c/+0x1a0 (writes at 0x5aa20 from 0x106ac48..0x106add0). At the X-T4's 72 MHz sensor clock that is 33.36 ms a frame, 29.98 frames a second. With the stand-in frame period the movie pipeline took one frame every 74 ms, so each second of recording held about 13.5 frames of the 29.97P file. The still read-out keeps the stand-in period through the X-T4's shutter line register (0x18). The 72 MHz clock is the X-T4 mode table's, not measured on the X100V.",
+        "readout": 5,
+        "shutter_register": 24,
+        "clock_hz": 72000000
+      },
+      "gpio_interrupts": {
+        "basis": "X100V 3.01 external interrupt table 0x14b80e0 (3 bytes: line, polarity 1 falling / 2 rising, GPIO bank) and GIC descriptors 0x1400214. Banks and polarities are the firmware's; pins are declared (unmeasured): shutter done 12.8 -> GIC 179, focus step 7.8 -> GIC 174, focus position 10.8 -> GIC 161 (high) and 10.9 -> GIC 177 (low). Iris step (external interrupt 0x14, GIC 172) names no bank; pad 7.9 is its declared stand-in. Shutter button: emulated X100V 3.01 enables GIC 167 and 168 on CPU 0 in REC, the X-T3/X-T4/X-S10 shutter lines; scanner rows 2 (S1) and 3 (S2) are the same kind_4 interrupt-kind rows as theirs, so S1 pad 0.0 and S2 pad 0.1 are routed there active low. Without the routes a held S1 reached no key event.",
+        "routes": [
+          {
+            "port": 12,
+            "pin": 8,
+            "line": 179,
+            "active_high": false
+          },
+          {
+            "port": 7,
+            "pin": 8,
+            "line": 174,
+            "active_high": false
+          },
+          {
+            "port": 7,
+            "pin": 9,
+            "line": 172,
+            "active_high": false
+          },
+          {
+            "port": 10,
+            "pin": 8,
+            "line": 161,
+            "active_high": true
+          },
+          {
+            "port": 10,
+            "pin": 9,
+            "line": 177,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 0,
+            "line": 167,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 1,
+            "line": 168,
+            "active_high": false
+          }
+        ]
+      },
+      "countdown_dials": {
+        "basis": "Command dials of X100V 3.01, as on the X-T3: the dial table holds the rear dial (CMD_LEFT/CMD_RIGHT) and the front dial (CMD2_L/CMD2_R), read from countdown channels 2 and 4 (in a separate QEMU model of the board running 3.01, turning either channel posts those keys in the firmware log). Edges per detent, counting direction and edge pacing are not measured: one firmware step is one edge, 1 ms apart.",
+        "dials": [
+          {
+            "control": "rear_command_dial",
+            "channel": 2,
+            "phase_ticks": 54000,
+            "rest_phase": 0
+          },
+          {
+            "control": "front_command_dial",
+            "channel": 4,
+            "phase_ticks": 54000,
+            "rest_phase": 0
+          }
+        ]
+      },
+      "byte_i2c_inputs": {
         "1": {
-          "basis": "Declared virtual XP4 startup inputs; physical X100V SPI levels and power-controller values are unmeasured.",
+          "basis": "X100V 3.01 addresses seven-bit 0x36 (0x6c), 0x39 (0x72, the eye-sensor proximity part on other bodies) and 0x1c (0x38) on byte I2C bus 1 (0xfff3e000, interrupt 66); the battery fuel gauge at 0x36 is the X-S10/X-T3 part and the only peer modeled. Transactions to 0x39 and 0x1c are not acknowledged.",
+          "register_chips": [
+            {
+              "address": 54,
+              "registers": [
+                [
+                  4,
+                  99
+                ],
+                [
+                  5,
+                  136
+                ],
+                [
+                  10,
+                  0
+                ],
+                [
+                  11,
+                  0
+                ],
+                [
+                  12,
+                  0
+                ],
+                [
+                  13,
+                  0
+                ],
+                [
+                  14,
+                  0
+                ],
+                [
+                  15,
+                  0
+                ],
+                [
+                  24,
+                  0
+                ],
+                [
+                  25,
+                  0
+                ],
+                [
+                  26,
+                  0
+                ],
+                [
+                  27,
+                  0
+                ],
+                [
+                  62,
+                  0
+                ],
+                [
+                  63,
+                  0
+                ],
+                [
+                  64,
+                  0
+                ],
+                [
+                  65,
+                  0
+                ],
+                [
+                  66,
+                  0
+                ],
+                [
+                  67,
+                  0
+                ],
+                [
+                  68,
+                  0
+                ],
+                [
+                  69,
+                  0
+                ],
+                [
+                  70,
+                  0
+                ],
+                [
+                  71,
+                  0
+                ],
+                [
+                  72,
+                  0
+                ],
+                [
+                  73,
+                  0
+                ],
+                [
+                  74,
+                  0
+                ],
+                [
+                  75,
+                  0
+                ],
+                [
+                  76,
+                  0
+                ],
+                [
+                  77,
+                  0
+                ],
+                [
+                  78,
+                  0
+                ],
+                [
+                  79,
+                  0
+                ],
+                [
+                  80,
+                  0
+                ],
+                [
+                  81,
+                  0
+                ],
+                [
+                  82,
+                  0
+                ],
+                [
+                  83,
+                  0
+                ],
+                [
+                  84,
+                  0
+                ],
+                [
+                  85,
+                  0
+                ],
+                [
+                  86,
+                  0
+                ],
+                [
+                  87,
+                  0
+                ],
+                [
+                  88,
+                  0
+                ],
+                [
+                  89,
+                  0
+                ],
+                [
+                  90,
+                  0
+                ],
+                [
+                  91,
+                  0
+                ],
+                [
+                  92,
+                  0
+                ],
+                [
+                  93,
+                  0
+                ],
+                [
+                  94,
+                  0
+                ],
+                [
+                  95,
+                  0
+                ],
+                [
+                  96,
+                  0
+                ],
+                [
+                  97,
+                  0
+                ],
+                [
+                  98,
+                  0
+                ],
+                [
+                  99,
+                  0
+                ],
+                [
+                  100,
+                  0
+                ],
+                [
+                  101,
+                  0
+                ],
+                [
+                  102,
+                  0
+                ],
+                [
+                  103,
+                  0
+                ],
+                [
+                  104,
+                  0
+                ],
+                [
+                  105,
+                  0
+                ],
+                [
+                  106,
+                  0
+                ],
+                [
+                  107,
+                  0
+                ],
+                [
+                  108,
+                  0
+                ],
+                [
+                  109,
+                  0
+                ],
+                [
+                  110,
+                  0
+                ],
+                [
+                  111,
+                  0
+                ],
+                [
+                  112,
+                  0
+                ],
+                [
+                  113,
+                  0
+                ],
+                [
+                  114,
+                  0
+                ],
+                [
+                  115,
+                  0
+                ],
+                [
+                  116,
+                  0
+                ],
+                [
+                  117,
+                  0
+                ],
+                [
+                  118,
+                  0
+                ],
+                [
+                  119,
+                  0
+                ],
+                [
+                  120,
+                  0
+                ],
+                [
+                  121,
+                  0
+                ],
+                [
+                  122,
+                  0
+                ],
+                [
+                  123,
+                  0
+                ],
+                [
+                  124,
+                  0
+                ],
+                [
+                  125,
+                  0
+                ],
+                [
+                  126,
+                  0
+                ],
+                [
+                  127,
+                  0
+                ],
+                [
+                  128,
+                  0
+                ],
+                [
+                  129,
+                  0
+                ],
+                [
+                  130,
+                  0
+                ],
+                [
+                  131,
+                  0
+                ],
+                [
+                  132,
+                  0
+                ],
+                [
+                  133,
+                  0
+                ],
+                [
+                  134,
+                  0
+                ],
+                [
+                  135,
+                  0
+                ],
+                [
+                  136,
+                  0
+                ],
+                [
+                  137,
+                  0
+                ],
+                [
+                  138,
+                  0
+                ],
+                [
+                  139,
+                  0
+                ],
+                [
+                  140,
+                  0
+                ],
+                [
+                  141,
+                  0
+                ],
+                [
+                  142,
+                  0
+                ],
+                [
+                  143,
+                  0
+                ],
+                [
+                  144,
+                  0
+                ],
+                [
+                  145,
+                  0
+                ],
+                [
+                  146,
+                  0
+                ],
+                [
+                  147,
+                  0
+                ],
+                [
+                  148,
+                  0
+                ],
+                [
+                  149,
+                  0
+                ],
+                [
+                  150,
+                  0
+                ],
+                [
+                  151,
+                  0
+                ],
+                [
+                  152,
+                  0
+                ],
+                [
+                  153,
+                  0
+                ],
+                [
+                  154,
+                  0
+                ],
+                [
+                  155,
+                  0
+                ],
+                [
+                  156,
+                  0
+                ],
+                [
+                  157,
+                  0
+                ],
+                [
+                  158,
+                  0
+                ],
+                [
+                  159,
+                  0
+                ]
+              ],
+              "basis": "Registers 4 and 5 hold the charge word 0x6388 (99.5 percent in the MAX1704x-type gauge's 1/256 percent units) that a real X100V 3.01 kept at 0x157dca2 in a RAM capture. The other registers are the X-S10 3.11 gauge's start-up and charge-tracking set (0x0a, 0x0c, 0x0e, 0x18, 0x1a, 0x3e and the 0x40-0x9f table), declared zero."
+            }
+          ]
+        }
+      },
+      "spi_inputs": {
+        "0": {
+          "basis": "Focus and iris stepper driver of X100V 3.01 (same driver family as the shutter IC; tasks focus 0x4a and iris 0x4b). The firmware enables channels with 0x2cXX words and counts step-block interrupts: external interrupt 0x10 (port 7, falling, GIC 174) for focus and 0x14 (GIC 172) for iris. Each task registers its interrupt only while it moves, so both step clocks run freely from the first channel enable. The IC returns no data.",
           "level": "low",
-          "power_checksum_registers": {
-            "basis": "Declared virtual values follow the checked XP4 ROM-start harness. Register 16 supplies cold-boot reason 4 and register 25 reports USB power status 0x10; physical X100V values are unmeasured.",
+          "motor_driver": {
+            "basis": "Declared step-block clocks: 1 ms period, 10 us active-low pulses on pads 7.8 (focus) and 7.9 (iris). Pads, period and width are not measured.",
+            "clocks": [
+              {
+                "count_mask": 511,
+                "mask": 65024,
+                "pad": {
+                  "active_high": false,
+                  "pin": 8,
+                  "port": 7
+                },
+                "period_ticks": 54000,
+                "pulse_ticks": 540,
+                "value": 11264
+              },
+              {
+                "count_mask": 511,
+                "mask": 65024,
+                "pad": {
+                  "active_high": false,
+                  "pin": 9,
+                  "port": 7
+                },
+                "period_ticks": 54000,
+                "pulse_ticks": 540,
+                "value": 11264
+              }
+            ]
+          }
+        },
+        "1": {
+          "basis": "Declared virtual X100V startup input; the physical SPI level is unmeasured.",
+          "level": "low",
+          "power_registers": {
+            "ambient_celsius": 25,
+            "basis": "The X100V 3.01 power driver (0x10bead0, SPI device 0x11) clocks 24-bit frames, reg << 2 | bank << 1 | write, then 16 data bits, as the X-T3 power controller. Register 0 bit 15 is the ready flag polled after power-up (0x10bfb24); register 3 is the battery thermistor and register 4 the battery voltage (above 0x3eb counts as external power, 0x10bfea4). Registers 0, 3 and 4 are a real X100V 3.01's, from the driver's copies at 0x157dc14, 0x157dc1a and 0x157dc1c in a RAM capture taken in service mode with the power switch ON and a charged battery (register 0 bit 11 differs between two copies). The other inputs are declared. Register 24 is the accessory status word read after the 0x0400 request to register 23 (key driver 0x10d0dec); 0 declares nothing attached. Power-off (emulated, power switch OFF: register 0 bit 10 set): the firmware writes the profile words 48..55 (55 ends 0xaa) and then register 18 = 0x10ff, the hold release the X-S10 writes as 0x97; the body's power supply drops there and retains 48..55. At power-on the loader places those eight words in its boot-information block at +0x148: the kernel keeps its copy at 0x82afc, adjusts it (bytes 0x154..0x157, byte 15 the negated byte sum) and writes it back to registers 48..55 through 0x10c00dc; with a zero header the cold start repeats first-start setup.",
             "chip_select": {
               "active_high": true,
               "pin": 5,
               "port": 12
             },
-            "disable_writes": [
-              {
-                "register": 25,
-                "value": 0
-              }
-            ],
             "inputs": {
-              "0": 64511,
-              "14": 0,
-              "16": 4,
+              "0": 39082,
+              "1": 0,
+              "16": 0,
               "2": 0,
-              "25": 16,
-              "29": 65535,
-              "3": 520,
-              "30": 65535,
+              "21": 1,
+              "24": 0,
+              "27": 0,
+              "3": 451,
+              "32": 0,
               "34": 0,
               "35": 0,
-              "36": 41472,
-              "37": 0,
-              "38": 0,
-              "4": 640,
-              "42": 0,
-              "43": 0,
-              "44": 0,
-              "45": 0
+              "4": 735,
+              "5": 2,
+              "6": 0
             },
-            "retained_registers": [
-              2,
-              14,
-              18,
-              29,
-              30,
-              36,
-              37,
-              38,
-              42,
-              43,
-              44,
-              45
-            ]
+            "rtc_basis": "Explicit unset RTC as the X-T3 declaration: control 32 = 0 (stopped), seconds 34/35 = 0; the counter advances from guest ticks at the declared 54 MHz timebase once started.",
+            "rtc_ticks_per_second": 54000000
           }
         },
         "2": {
-          "basis": "Virtual X100V startup input with MISO held low. The physical SPI level is unmeasured.",
-          "level": "low"
+          "basis": "Leaf-shutter stepper driver of X100V 3.01 (driver 0x11e0eb0..0x11e1198, task fshut). The 0xa000 word holds bit 11 direction, bit 10 and bits 9..0 the step count; a non-zero count starts a move, and when it ends the driver signals external interrupt 0x1b (table 0x14b80e0: port 12, falling), GIC 179, whose handler 0x11e7728 sends fshut message 0x1771. The IC returns no data. The pad pin and the 100 us per count are declared, not measured.",
+          "level": "low",
+          "motor_driver": {
+            "basis": "Declared shutter move timing (100 us per count, 10 us done pulse on pad 12.8, active low).",
+            "moves": [
+              {
+                "count_mask": 1023,
+                "done": {
+                  "active_high": false,
+                  "pin": 8,
+                  "port": 12
+                },
+                "pulse_ticks": 540,
+                "register": 10,
+                "ticks_per_count": 5400
+              }
+            ]
+          }
         },
         "3": {
           "basis": "Virtual X100V startup input with MISO held low. The physical SPI level is unmeasured.",
@@ -210,10 +860,43 @@
       }
     }
   },
+  "power_supply": {
+    "resource": "power-controller",
+    "serial_hold": {
+      "controller": "spi1",
+      "register": 18,
+      "off_value": 4351,
+      "retained_registers": [
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55
+      ],
+      "loader_offset": 328
+    },
+    "switch": {
+      "control": "power_switch",
+      "on": "ON"
+    }
+  },
   "storage_slots": [
     {
       "id": "sd_card",
       "basis": "X100V specifications: one SD card slot (UHS-I)."
+    }
+  ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "xp4-sd"
+    },
+    {
+      "kind": "flash",
+      "resource": "xp4-serial-flash"
     }
   ],
   "connections": [
@@ -231,6 +914,192 @@
       "evidence": {
         "kind": "stand-in"
       }
+    },
+    {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-13",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 13,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 14,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 2
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-4",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 4
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-7",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 7
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-8",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 8
+        }
+      ]
+    },
+    {
+      "id": "x100v-rear-dial-count",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "countdown_timer",
+          "block_id": "countdown-timer-control",
+          "channel": 2,
+          "rest_phase": 0
+        }
+      ]
+    },
+    {
+      "id": "x100v-front-dial-count",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "countdown_timer",
+          "block_id": "countdown-timer-control",
+          "channel": 4,
+          "rest_phase": 0
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 6
+        }
+      ]
+    },
+    {
+      "id": "controls-contacts-15-2-15-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 2,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 3,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-6-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 6,
+          "pin": 1,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-6-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 6,
+          "pin": 2,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "power-switch-status",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "serial_status",
+          "block_id": "spi1",
+          "register": 0,
+          "mask": 1024
+        }
+      ]
     }
   ],
   "parts": [

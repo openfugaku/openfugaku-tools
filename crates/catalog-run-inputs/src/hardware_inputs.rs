@@ -811,6 +811,36 @@ pub struct ProcessedFrameInput {
     pub frame_period_ticks: u64,
     /// Declared luma.
     pub luma: u64,
+    /// The processor's live-view color unit, whose programmed film law the
+    /// processed frames carry (opt-in). Absent, they carry the shared raster
+    /// law.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_color: Option<LiveColorInput>,
+    /// The movie outputs also write MOVDC output format 1 (`+08 = 0x101`, 10-bit
+    /// 4:2:2 lines), which the firmware programs while it records FHD movies.
+    /// Absent, that format is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub movie_packed10: Option<MoviePacked10Input>,
+}
+
+/// The firmware's FHD movie recording programs the packed 10-bit MOVDC output.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct MoviePacked10Input {
+    /// Declared basis.
+    pub basis: String,
+}
+
+/// A live-view color unit's page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LiveColorInput {
+    /// Declared basis.
+    pub basis: String,
+    /// The page's base address.
+    pub base: u64,
 }
 
 /// Declared statistics scene facts.
@@ -1152,6 +1182,81 @@ pub struct FixedSpiInputs {
     /// Declared in-body stabilizer controller on this port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stabilizer_link: Option<StabilizerLink>,
+    /// Declared stepper-motor driver on this port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motor_driver: Option<MotorDriver>,
+}
+
+/// Declared stepper-motor driver behind one SPI port: it takes 16-bit words
+/// whose top four bits select a register and reports on GPIO input pads
+/// (see `fujimod_emulator_xp4_io::motor_driver`). Its timing is declared.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetMotorDriver"))]
+pub struct MotorDriver {
+    /// Declared basis.
+    pub basis: String,
+    /// Counted moves that pulse a done pad when they end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moves: Option<Vec<MotorMove>>,
+    /// Free-running pads started by the first matching word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clocks: Option<Vec<MotorClock>>,
+}
+
+/// One GPIO input pad a motor driver drives, with its asserted level.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetMotorPad"))]
+pub struct MotorPad {
+    /// Level of the pad while the driver asserts it.
+    pub active_high: bool,
+    /// Pin within the bank.
+    pub pin: u64,
+    /// GPIO bank.
+    pub port: u64,
+}
+
+/// A counted move: a word of `register` with non-zero `count_mask` bits
+/// starts it; `done` pulses after `ticks_per_count` per count.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetMotorMove"))]
+pub struct MotorMove {
+    /// The word's count bits.
+    pub count_mask: u64,
+    /// Pad pulsed when the move ends.
+    pub done: MotorPad,
+    /// Virtual ticks the done pad stays asserted.
+    pub pulse_ticks: u64,
+    /// Register: the word's top four bits.
+    pub register: u64,
+    /// Virtual ticks per count.
+    pub ticks_per_count: u64,
+}
+
+/// A free-running pad: the first word with `word & mask == value` and a
+/// non-zero `count_mask` field starts it; it pulses once per period.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetMotorClock"))]
+pub struct MotorClock {
+    /// Bits of which at least one must be set to start the clock.
+    pub count_mask: u64,
+    /// Word bits compared with `value`.
+    pub mask: u64,
+    /// The driven pad.
+    pub pad: MotorPad,
+    /// Virtual ticks per period.
+    pub period_ticks: u64,
+    /// Virtual ticks the pad stays asserted in each period.
+    pub pulse_ticks: u64,
+    /// Word value that starts the clock.
+    pub value: u64,
 }
 
 /// One GPIO pad.
@@ -1911,7 +2016,8 @@ pub struct Xp4StillDevelop {
 
 /// How a still develop's sensor registers set its exposure: a frame of a
 /// known readout exposes its length less the shutter line, at the analog gain
-/// 4095 / (4095 - code); a frame whose shutter line is 0 or 1 is the still
+/// 4095 / (4095 - code); a frame whose shutter line is 0 or 1 (or, with
+/// `still_frame_length`, whose frame length is the still's) is the still
 /// read-out, which the mechanical shutter times.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1933,6 +2039,12 @@ pub struct Xp4SensorExposure {
     pub programmed_register: u16,
     /// The still read-out's exposure in thousandths of the last live frame's.
     pub still_permille: u32,
+    /// A frame-length selector for bodies whose still read-out keeps a
+    /// nonzero shutter line: [register of the frame length's low byte (the
+    /// next holds the high byte), still frame length]. While those registers
+    /// hold that length the frame is the still read-out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub still_frame_length: Option<[u32; 2]>,
 }
 
 impl Xp4StillDevelop {
@@ -1964,7 +2076,10 @@ impl Xp4StillDevelop {
                     .iter()
                     .any(|&[mode, lines]| mode > 0xff || lines == 0)
                 || law.reference_lines == 0
-                || law.still_permille == 0)
+                || law.still_permille == 0
+                || law.still_frame_length.is_some_and(|[register, lines]| {
+                    register > 0xffff || lines == 0 || lines > 0xffff
+                }))
         {
             return Err("XP4 sensor exposure needs readouts of 8-bit values and positive lines, reference lines and still exposure".into());
         }

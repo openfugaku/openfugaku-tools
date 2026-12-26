@@ -367,7 +367,13 @@ pub fn schedule_positions(
     }
     use fujimod_emulator_session::contact_driver::Scheduled;
     let changes = parse_settings(&settings.join(","))?;
-    fujimod_emulator_controls::connect_provisional(session, selection, ticks_per_second)?;
+    // A run resumed past the firmware's configuration load (a REC snapshot) gets the
+    // calibrated panel, as a camera opened to REC does; before the load only the
+    // provisional panel exists, whose calibrated ADC bands cannot be driven yet.
+    if fujimod_emulator_controls::connect(session, selection, ticks_per_second).is_err() {
+        session.controls = None;
+        fujimod_emulator_controls::connect_provisional(session, selection, ticks_per_second)?;
+    }
     let start = session.board.now();
     for change in changes {
         let at = start.saturating_add(duration_ticks(

@@ -65,6 +65,10 @@ pub trait Input: Send {
     fn supply_is_off(&self) -> bool {
         false
     }
+    /// The words the connected supply retains while off, in its declared order.
+    fn retained_words(&self) -> Option<Vec<u16>> {
+        None
+    }
     /// A part whose external input moves a mounted lens's aperture ring.
     fn lens_aperture_ring(
         &self,
@@ -318,6 +322,9 @@ impl Spi {
     }
     pub fn supply_is_off(&self) -> bool {
         self.input.supply_is_off()
+    }
+    pub fn retained_words(&self) -> Option<Vec<u16>> {
+        self.input.retained_words()
     }
     /// Check that the DMA and controller still describe the same word.
     pub fn dma_verify(&self, start: u64, end: u64, progress: DmaProgress) -> Result<(), String> {

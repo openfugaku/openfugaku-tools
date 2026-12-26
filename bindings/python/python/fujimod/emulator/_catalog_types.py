@@ -4498,6 +4498,11 @@ type LensProtocol = Literal["banked", "three-byte", "mixed-width", "dc-zoom"]
 type LensStopResponse = Literal["settled"]
 
 
+class LiveColorInput(TypedDict, total=False):
+    base: Required[int]
+    basis: Required[str]
+
+
 class LoaderHandoff(TypedDict, total=False):
     address: Required[int]
     fill: Required[int]
@@ -4680,6 +4685,10 @@ class MicrocontrollerAssembly(TypedDict, total=False):
     part_id: Required[str]
     select_connection_id: Required[str]
     word_bits: Required[int]
+
+
+class MoviePacked10Input(TypedDict, total=False):
+    basis: Required[str]
 
 
 class NamedRange(TypedDict, total=False):
@@ -5967,6 +5976,7 @@ class ResetExternalInputs(TypedDict, total=False):
 class ResetFixedSpiInputs(TypedDict, total=False):
     basis: Required[str]
     level: Required[str]
+    motor_driver: NotRequired[ResetMotorDriver | None]
     power_checksum_registers: NotRequired[ResetPowerChecksumRegisters | None]
     power_registers: NotRequired[ResetPowerRegisters | None]
     stabilizer_link: NotRequired[ResetStabilizerLink | None]
@@ -6134,6 +6144,35 @@ class ResetLoaderHandoff(TypedDict, total=False):
     words: Required[list[ResetWords]]
 
 
+class ResetMotorClock(TypedDict, total=False):
+    count_mask: Required[int]
+    mask: Required[int]
+    pad: Required[ResetMotorPad]
+    period_ticks: Required[int]
+    pulse_ticks: Required[int]
+    value: Required[int]
+
+
+class ResetMotorDriver(TypedDict, total=False):
+    basis: Required[str]
+    clocks: NotRequired[list[ResetMotorClock] | None]
+    moves: NotRequired[list[ResetMotorMove] | None]
+
+
+class ResetMotorMove(TypedDict, total=False):
+    count_mask: Required[int]
+    done: Required[ResetMotorPad]
+    pulse_ticks: Required[int]
+    register: Required[int]
+    ticks_per_count: Required[int]
+
+
+class ResetMotorPad(TypedDict, total=False):
+    active_high: Required[bool]
+    pin: Required[int]
+    port: Required[int]
+
+
 class ResetPadLevel(TypedDict, total=False):
     level: Required[int]
     pin: Required[int]
@@ -6204,7 +6243,9 @@ class ResetPowerRegisters(TypedDict, total=False):
 class ResetProcessedFrameInput(TypedDict, total=False):
     basis: Required[str]
     frame_period_ticks: Required[int]
+    live_color: NotRequired[LiveColorInput | None]
     luma: Required[int]
+    movie_packed10: NotRequired[MoviePacked10Input | None]
 
 
 class ResetRegisterChipInput(TypedDict, total=False):
@@ -6473,6 +6514,7 @@ class ResetXp4SensorExposure(TypedDict, total=False):
     readout_register: Required[int]
     reference_lines: Required[int]
     shutter_register: Required[int]
+    still_frame_length: NotRequired[list[int] | None]
     still_permille: Required[int]
 
 
@@ -7899,6 +7941,7 @@ class SerialRoute(TypedDict, total=False):
 
 class SerialSupplyHold(TypedDict, total=False):
     controller: Required[str]
+    loader_offset: NotRequired[int | None]
     off_value: Required[int]
     register: Required[int]
     retained_registers: NotRequired[list[int]]

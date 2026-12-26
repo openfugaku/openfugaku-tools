@@ -86,6 +86,7 @@ pub(crate) fn build(
         power_spi_bank_inputs,
         power_spi_eye_commit,
         stabilizer_link,
+        motor_drivers,
         xp4_lens_link,
         checksum_power_spi,
         checksum_power_inputs,
@@ -100,6 +101,7 @@ pub(crate) fn build(
         imaging_still_scene,
         movdc,
         movdc_packed10,
+        live_color,
         sd_clocks,
         sd_hosts,
         register_banks,
@@ -610,11 +612,15 @@ pub(crate) fn build(
             )?;
     }
     if !movdc.is_empty() {
-        devices
-            .get_or_insert_with(devices::Devices::empty)
-            .movdc(movdc, movdc_packed10)?;
+        devices.get_or_insert_with(devices::Devices::empty).movdc(
+            movdc,
+            movdc_packed10,
+            live_color,
+        )?;
     } else if movdc_packed10 {
         return Err("movdc_packed10 needs a declared MOVDC output".to_owned());
+    } else if live_color.is_some() {
+        return Err("live_color needs a declared MOVDC output".to_owned());
     }
     if let Some((base, irq)) = dmp {
         use fujimod_emulator_ip_dmp::smaph::PixmapReadback;
@@ -738,6 +744,11 @@ pub(crate) fn build(
         devices
             .get_or_insert_with(devices::Devices::empty)
             .stabilizer_link(config)?;
+    }
+    for config in motor_drivers {
+        devices
+            .get_or_insert_with(devices::Devices::empty)
+            .motor_driver(config)?;
     }
     let aperture_ring = xp4_lens_link
         .map(|config| {

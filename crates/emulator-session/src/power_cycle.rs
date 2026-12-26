@@ -273,6 +273,11 @@ impl Session {
                 next.logic_input(&name, high)?;
             }
             cycle.builder.after_media_restored(&mut next)?;
+            // The scene is the world in front of the lens, not camera state:
+            // the restarted imaging models keep showing it.
+            if let Some(scene) = self.board.host_scene() {
+                next.board.install_host_scene(scene);
+            }
             if let Some(panel) = &self.controls {
                 let mut positions = self.initial_positions.clone();
                 if let Some(driver) = &self.contact_driver {

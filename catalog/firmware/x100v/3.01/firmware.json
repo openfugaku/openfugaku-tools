@@ -8,8 +8,9 @@
     "kind": "loader"
   },
   "dram_address_space": {
-    "limit_bytes": 536870912,
-    "basis": "Declared 512 MiB execution bound within the captured X100V 3.01 stock address window; physical DRAM density is not asserted."
+    "limit_bytes": 4026531840,
+    "bus_limit_bytes": 4294967296,
+    "basis": "Still capture in emulated X100V 3.01 (REC, S1 then S2) programs sensor RAW channel 0 for a 6276x4212 16-bit frame at 0x6397dfd0 with pitch 0x31e0 (ending near 0x69f6a000), above the 512 MiB first declared here; live view stays below 0x0d000000. The limits are the X-T4 2.12 sibling's: 0xf0000000 for processors and 0x100000000 for bus masters. A real X100V has at least 1 GiB: in a RAM capture of the first 1 GiB, no sampled 4 KiB page repeats 256 or 512 MiB higher."
   },
   "update": {
     "size": 50137164,
@@ -21,5 +22,11 @@
       "sha256": "2a8b69986dd3fad0b73808c44e0834fa95c7b4e4f84e6c8664d4b0a82f7b24a4"
     },
     "address": 4293918720
+  },
+  "generated_facts": {
+    "cfgdata_location": {
+      "address": 22670772,
+      "kind": "pointer"
+    }
   }
 }

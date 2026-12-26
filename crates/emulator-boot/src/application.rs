@@ -202,6 +202,9 @@ impl CatalogStartup {
 #[derive(Default)]
 pub struct Startup {
     pub update: crate::FirmwareFile,
+    /// An XP4 boot ROM. With `ffinit.bin` on the card and a ROM start record,
+    /// the start runs the card from the ROM instead of the firmware's images.
+    pub boot_rom: Option<crate::FirmwareFile>,
     /// A caller's startup plan in place of the firmware's catalog application
     /// startup.
     pub plan: Option<PathBuf>,
@@ -908,6 +911,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         None => catalog_start(resolved, update)?,
     };
     let mut profile_registers = Vec::new();
+    let mut profile_header = Vec::new();
     let camera_settings = if startup.camera_settings.is_empty() {
         Value::Null
     } else {
@@ -922,6 +926,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
             )?;
             profile_registers =
                 install_profile_header(resolved, &mut document.board, &mut images, &header)?;
+            profile_header = header;
             placed
         } else if matches!(document.board, Plan::Xp4 { .. }) {
             crate::journal_settings::place(resolved, nor, &startup.camera_settings)?
@@ -929,14 +934,28 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
             return Err("X-Processor Pro settings need catalog application startup".into());
         }
     };
-    // The first boot and any cold restart use the same immutable images.
-    let images: BootImages = images.into();
     let mut files = document.card_files;
     for (name, bytes) in crate::media::read_files(&startup.card_files)? {
         if files.insert(name.clone(), bytes).is_some() {
             return Err(format!("SD card file {name} supplied twice"));
         }
     }
+    let rom_start = match startup.boot_rom {
+        Some(rom) if startup.plan.is_none() && crate::xp4_rom_start::on_card(files.keys()) => {
+            let rom = rom.read(crate::firmware_file::MAX_BYTES)?;
+            let start = crate::xp4_rom_start::RomStart::new(&resolved.reference, &rom)?;
+            let Plan::Xp4 { registers, labels } = &mut document.board else {
+                return Err("only XP4 bodies start from a card's ffinit.bin".into());
+            };
+            registers.fill(vec![(fujimod_emulator_cpu::arm::PC, start.entry)]);
+            labels.clear();
+            images = vec![(start.entry, rom)];
+            Some(start)
+        }
+        _ => None,
+    };
+    // The first boot and any cold restart use the same immutable images.
+    let images: BootImages = images.into();
     let card_image = startup
         .card_image
         .map(|path| {
@@ -985,6 +1004,8 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                 None => (files, Vec::new()),
             };
             let inputs = Xp4Inputs {
+                rom_start,
+                profile_header,
                 profile_registers,
                 registers,
                 labels,
@@ -1229,6 +1250,74 @@ fn xpp_session(
     Ok(session)
 }
 
+/// A cold restart of a body whose power supply hold declares `loader_offset`:
+/// its loader copies the words the power controller retained while off into the
+/// handoff block at that offset, and an application start has no loader, so the
+/// restart places them there itself. This is the power-cycle counterpart of the
+/// settings profile header a first start places at the profile's own
+/// `loader_offset` (`install_profile_header`). Evidence: X100V 3.01 retains
+/// registers 48..55 and its kernel writes them back from its copy of the block
+/// (base 0x82afc, + 0x148) at 0x10c00dc; with a zero header the cold start
+/// repeats first-start setup.
+fn loader_retained_words(
+    session: &Session,
+    resolved: &ResolvedConfiguration,
+    images: &[(u64, Vec<u8>)],
+) -> Result<Vec<(u64, Vec<u8>)>, String> {
+    let mut images = images.to_vec();
+    let Some(hold) = resolved
+        .reference
+        .body
+        .power_supply
+        .as_ref()
+        .and_then(|supply| supply.serial_hold.as_ref())
+    else {
+        return Ok(images);
+    };
+    let Some(offset) = hold.loader_offset else {
+        return Ok(images);
+    };
+    let controller = resolved
+        .reference
+        .soc
+        .blocks
+        .iter()
+        .find(|block| block.id == hold.controller)
+        .ok_or_else(|| format!("Unknown power controller {}", hold.controller))?;
+    let words = xp4::shared::retained_power_words(session, controller.base)?
+        .ok_or("power controller retains no supply words")?;
+    let address = resolved
+        .reference
+        .application_startup
+        .as_ref()
+        .ok_or("retained loader words need a catalog startup record")?
+        .loader_handoff
+        .address;
+    place_handoff_words(&mut images, address, offset, &words)?;
+    Ok(images)
+}
+
+/// Writes `words` as little-endian u16s at `offset` into the image loaded at `handoff`.
+fn place_handoff_words(
+    images: &mut [(u64, Vec<u8>)],
+    handoff: u64,
+    offset: u64,
+    words: &[u16],
+) -> Result<(), String> {
+    let (_, block) = images
+        .iter_mut()
+        .find(|(base, _)| *base == handoff)
+        .ok_or("retained loader words need the loader handoff image")?;
+    let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let start = usize::try_from(offset).map_err(|_| "loader offset is too large")?;
+    block
+        .get_mut(start..)
+        .and_then(|rest| rest.get_mut(..bytes.len()))
+        .ok_or("retained loader words are outside the loader handoff")?
+        .copy_from_slice(&bytes);
+    Ok(())
+}
+
 impl ColdBoot for Xp4Restart {
     fn build(
         &mut self,
@@ -1241,7 +1330,13 @@ impl ColdBoot for Xp4Restart {
             &self.inputs,
             Some((tick, counts, &retained)),
         )?;
-        initialize_application(&mut session, &self.resolved, &self.images, self.inputs.mode)?;
+        // After a ROM start the card's own loader reads the retained registers.
+        let images = if self.inputs.rom_start.is_some() {
+            self.images.to_vec()
+        } else {
+            loader_retained_words(&session, &self.resolved, &self.images)?
+        };
+        initialize_application(&mut session, &self.resolved, &images, self.inputs.mode)?;
         let name = &self
             .resolved
             .reference
@@ -1258,6 +1353,10 @@ impl ColdBoot for Xp4Restart {
 /// The caller-owned inputs of an XP4 board: firmware-side reset state,
 /// entry labels, flash contents and SD card media.
 struct Xp4Inputs {
+    /// The card starts the camera through its boot ROM.
+    rom_start: Option<crate::xp4_rom_start::RomStart>,
+    /// The settings header, which a ROM start's first stage reads itself.
+    profile_header: Vec<u8>,
     profile_registers: Vec<(u8, u16)>,
     registers: Vec<Vec<(Register, u64)>>,
     labels: Vec<u64>,
@@ -1270,6 +1369,53 @@ struct Xp4Inputs {
     quantum: usize,
 }
 
+/// Profile header words start in the power controller's registers. A checksum
+/// controller declares its register file, so each word replaces a declared input.
+/// A plain power controller (`power_spi`) takes them as initial inputs when its
+/// supply hold retains those registers through power-off, as the X100V's holds
+/// registers 48..55: the state of a controller that kept a profile while off.
+fn place_profile_registers(
+    resolved: &ResolvedConfiguration,
+    definition: &mut Value,
+    registers: &[(u8, u16)],
+) -> Result<(), String> {
+    if let Some(inputs) = definition
+        .get_mut("checksum_power_spi")
+        .and_then(|peer| peer.get_mut(5))
+        .and_then(Value::as_object_mut)
+    {
+        for &(register, word) in registers {
+            let input = inputs
+                .get_mut(&register.to_string())
+                .ok_or_else(|| format!("power controller has no profile register {register}"))?;
+            *input = json!(word);
+        }
+        return Ok(());
+    }
+    let retained = resolved
+        .reference
+        .body
+        .power_supply
+        .as_ref()
+        .and_then(|supply| supply.serial_hold.as_ref())
+        .map(|hold| hold.retained_registers.as_slice())
+        .unwrap_or_default();
+    let inputs = definition
+        .get_mut("power_spi")
+        .and_then(|peer| peer.get_mut(5))
+        .and_then(Value::as_object_mut)
+        .ok_or("profile header needs an SPI power controller")?;
+    for &(register, word) in registers {
+        if !retained.contains(&register) {
+            return Err(format!(
+                "power controller does not retain profile register {register}"
+            ));
+        }
+        inputs.insert(register.to_string(), json!(word));
+    }
+    Ok(())
+}
+
 /// An XP4 run on the shared board. The board comes from the catalog; the
 /// declared instruction rate is each core's.
 fn xp4_session(
@@ -1277,7 +1423,11 @@ fn xp4_session(
     inputs: &Xp4Inputs,
     epoch: Option<(u64, Vec<u64>, &[u8])>,
 ) -> Result<Session, String> {
-    let processors = &resolved.reference.soc.processors;
+    let mut reference = std::borrow::Cow::Borrowed(&resolved.reference);
+    if let Some(start) = &inputs.rom_start {
+        start.map_memory(reference.to_mut());
+    }
+    let processors = &reference.soc.processors;
     if inputs.registers.len() != processors.len() {
         return Err("XP4 startup plan core count differs from the selected SoC".into());
     }
@@ -1294,16 +1444,12 @@ fn xp4_session(
     let mut definition =
         xp4::catalog::definition(resolved, inputs.registers.clone(), &inputs.labels)?;
     if !inputs.profile_registers.is_empty() {
-        let inputs_map = definition
-            .get_mut("checksum_power_spi")
-            .and_then(|peer| peer.get_mut(5))
-            .and_then(Value::as_object_mut)
-            .ok_or("profile header needs a checksum SPI power controller")?;
-        for &(register, word) in &inputs.profile_registers {
-            let input = inputs_map
-                .get_mut(&register.to_string())
-                .ok_or_else(|| format!("power controller has no profile register {register}"))?;
-            *input = json!(word);
+        place_profile_registers(resolved, &mut definition, &inputs.profile_registers)?;
+    }
+    if let Some(start) = &inputs.rom_start {
+        start.apply(&reference, &mut definition)?;
+        if inputs.profile_registers.is_empty() {
+            start.place_header(&mut definition, &inputs.profile_header)?;
         }
     }
     if let Some(card) = &inputs.second_card {
@@ -1316,7 +1462,7 @@ fn xp4_session(
         denominator: rate.1,
     };
     let execution = crate::graph::assemble_with_starts(
-        &resolved.reference,
+        &reference,
         resolved.dram_address_space_limit_bytes()?,
         rate,
         None,
@@ -1375,6 +1521,9 @@ fn xp4_session(
             },
             retained,
         )?;
+    }
+    if inputs.rom_start.is_none() && inputs.flash.is_some() {
+        xp4::shared::configure_flash_geometry(&mut session)?;
     }
     Ok(session)
 }
@@ -1498,6 +1647,33 @@ mod tests {
         io::{Read, Seek, SeekFrom, Write},
     };
 
+    /// The retained words land little-endian, in order, at the offset of the handoff
+    /// image only (X100V 3.01: the words of power registers 48..55 at + 0x148).
+    #[test]
+    fn retained_words_are_placed_in_the_handoff_image_at_its_offset() {
+        let mut images = vec![(0x1000, vec![0u8; 8]), (0x82afc, vec![0u8; 0x160])];
+        let words = [0, 0, 0x07d0, 0xff01, 0x8000, 0x03e8, 0x001c, 0xf8aa];
+        place_handoff_words(&mut images, 0x82afc, 0x148, &words).unwrap();
+        assert_eq!(images[0].1, [0; 8]);
+        let block = &images[1].1;
+        assert_eq!(
+            block[0x148..0x158],
+            [
+                0, 0, 0, 0, 0xd0, 0x07, 0x01, 0xff, 0, 0x80, 0xe8, 0x03, 0x1c, 0, 0xaa, 0xf8
+            ]
+        );
+        assert!(
+            block[..0x148]
+                .iter()
+                .chain(&block[0x158..])
+                .all(|&b| b == 0)
+        );
+        // Words past the end of the block, or a missing handoff image, are refused.
+        assert!(place_handoff_words(&mut images, 0x82afc, 0x158, &words).is_err());
+        assert!(place_handoff_words(&mut images, 0x82afc, u64::MAX, &words).is_err());
+        assert!(place_handoff_words(&mut images, 0x2000, 0, &words).is_err());
+    }
+
     #[test]
     fn application_lens_selection_is_local_to_the_requested_mount() {
         let request = |value| {
@@ -1564,6 +1740,35 @@ mod tests {
             images[0].1.truncate(335);
             assert!(install_profile_header(&resolved, &mut plan, &mut images, &header).is_err());
         }
+    }
+
+    /// The X100V keeps a sixteen-byte header in power registers 48..55 of a plain
+    /// power controller, which takes the words as initial inputs because its supply
+    /// hold retains those registers; a register it does not retain is refused.
+    #[test]
+    fn x100v_profile_header_starts_in_its_retained_power_registers() {
+        let resolved = ResolvedConfiguration::from_records("x100v-301").unwrap();
+        let startup = resolved.reference.application_startup.as_ref().unwrap();
+        let mut images = [(startup.loader_handoff.address, startup.handoff_block())];
+        let mut plan = Plan::Xp4 {
+            registers: Vec::new(),
+            labels: Vec::new(),
+        };
+        let header: Vec<u8> = (1..=16).collect();
+        let words = install_profile_header(&resolved, &mut plan, &mut images, &header).unwrap();
+        assert_eq!(images[0].1[0x148..0x158], header[..]);
+        assert_eq!(words.len(), 8);
+        assert_eq!((words[0], words[7]), ((48, 0x0201), (55, 0x100f)));
+        let mut definition = json!({"power_spi": [0, false, 12, 5, true, {"0": 64511}, 54000000]});
+        place_profile_registers(&resolved, &mut definition, &words).unwrap();
+        let inputs = &definition["power_spi"][5];
+        assert_eq!(
+            (inputs["0"].clone(), inputs["48"].clone()),
+            (json!(64511), json!(0x0201))
+        );
+        assert_eq!(inputs["55"], json!(0x100f));
+        assert!(place_profile_registers(&resolved, &mut definition, &[(18, 1)]).is_err());
+        assert!(place_profile_registers(&resolved, &mut json!({}), &words).is_err());
     }
 
     #[test]
@@ -1850,6 +2055,8 @@ mod shared_board_tests {
         let session = xp4_session(
             &resolved,
             &Xp4Inputs {
+                rom_start: None,
+                profile_header: Vec::new(),
                 profile_registers: Vec::new(),
                 registers,
                 labels,

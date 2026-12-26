@@ -277,6 +277,10 @@ pub struct Definition {
     /// Requires GPIO wiring.
     #[serde(default)]
     pub stabilizer_link: Option<fujimod_emulator_xp4_io::stabilizer_link::Config>,
+    /// Stepper-motor drivers as SPI controllers' inputs, reporting on GPIO
+    /// pads (see `fujimod_emulator_xp4_io::motor_driver`). Requires GPIO wiring.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub motor_drivers: Vec<fujimod_emulator_xp4_io::motor_driver::Config>,
     /// The body-wired X-mount lens behind an XP4 SPI controller.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xp4_lens_link: Option<fujimod_emulator_xp4_io::lens_link::Config>,
@@ -352,6 +356,12 @@ pub struct Definition {
     /// by default.
     #[serde(default)]
     pub movdc_packed10: bool,
+    /// The live-view color unit's page (opt-in, see `crate::live_color`): its words read
+    /// back their last write and the declared MOVDC outputs paint their scene with the film
+    /// law they program. Absent, the page is plain register storage and the outputs paint
+    /// with the shared raster law.
+    #[serde(default)]
+    pub live_color: Option<u64>,
     #[serde(default)]
     pub sd_clocks: Vec<(u64, u64)>,
     /// SD hosts with the card in their slot; each owns its page, clock halfword included.
@@ -494,6 +504,10 @@ pub struct SensorExposure {
     pub reference_lines: u32,
     pub programmed_register: u16,
     pub still_permille: u32,
+    /// Frame-length register and the still read-out's length, when the still
+    /// keeps a nonzero shutter line.
+    #[serde(default)]
+    pub still_frame_length: Option<(u16, u16)>,
 }
 
 /// A command dial whose quadrature phases drive a countdown timer channel's

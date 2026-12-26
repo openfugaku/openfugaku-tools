@@ -935,6 +935,23 @@ pub fn byte_i2c_register_input(
     }
 }
 
+/// The words the power controller's supply retains, in declared order.
+pub fn retained_power_words(
+    session: &fujimod_emulator_session::Session,
+    controller: u64,
+) -> Result<Option<Vec<u16>>, String> {
+    let node = session.node(spi_node_name(controller))?;
+    session
+        .board
+        .with_device::<Connected<fujimod_emulator_xp4_io::spi::Spi>, _>(node, |spi| {
+            Ok(spi
+                .0
+                .lock()
+                .map_err(|_| "XP4 SPI lock poisoned")?
+                .retained_words())
+        })?
+}
+
 /// Completed NOR contents, without controller or processor state.
 pub fn nor_medium(session: &fujimod_emulator_session::Session) -> Result<Vec<u8>, String> {
     session
@@ -981,6 +998,22 @@ pub fn set_power_input(
         }
     }
     Err(format!("No XP4 serial part declares input word {register}"))
+}
+
+/// Leave the NOR controller describing its array, as the loader an application start skips does.
+pub fn configure_flash_geometry(
+    session: &mut fujimod_emulator_session::Session,
+) -> Result<(), String> {
+    let node = serial_flash(session)?;
+    session
+        .board
+        .edit_device::<Connected<SerialFlashController>, _>(node, |flash| {
+            flash
+                .0
+                .lock()
+                .map_err(|_| "NOR controller lock poisoned")?
+                .configure_geometry()
+        })
 }
 
 /// Reset NOR program observation, refusing unsettled commands.

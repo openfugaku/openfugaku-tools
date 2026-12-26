@@ -129,6 +129,25 @@ fn configuration_offsets(interval: &AdcInterval) -> Vec<u32> {
     offsets
 }
 
+/// Whether the configuration block holds calibrated bands. Firmware can publish its address
+/// before loading it (X100V 3.01 fills it with 0xff, then 0x00, first): every band then reads
+/// as filler.
+fn bands_loaded(located: &Located, calibration: &dyn Calibration) -> bool {
+    let mut offsets = located
+        .controls
+        .iter()
+        .flat_map(|row| row.input.values().flatten())
+        .flat_map(|wire| wire.kind.analog_terms())
+        .flat_map(|(_, interval)| configuration_offsets(interval))
+        .peekable();
+    offsets.peek().is_none()
+        || offsets.any(|offset| {
+            calibration
+                .bytes(offset, 2)
+                .is_some_and(|band| band != [0, 0] && band != [0xff, 0xff])
+        })
+}
+
 impl Checks<'_> {
     fn check(&self, address: u64, bytes: Vec<u8>) -> Result<Check, String> {
         Ok(Check {
@@ -589,6 +608,12 @@ fn connect_with(
             .calibration
             .map(|location| LiveCalibration::new(session, location))
             .transpose()?;
+        if calibration
+            .as_ref()
+            .is_some_and(|block| !bands_loaded(&located, block))
+        {
+            return Err("the firmware has not loaded its configuration yet".into());
+        }
         compile(
             &located,
             &session.definition,
@@ -663,6 +688,37 @@ mod tests {
             }],
             expected_result: Some(1),
         }
+    }
+
+    #[test]
+    fn a_configuration_block_of_filler_is_not_loaded() {
+        let located = |interval| Located {
+            controls: vec![button(
+                "menu",
+                "MENU",
+                WireKind::Adc {
+                    channel: 2,
+                    intervals: vec![interval],
+                    expected_result: Some(1),
+                },
+                0,
+            )],
+            scanner_stable_offset: None,
+            calibration: None,
+            analog_levels: 4096,
+        };
+        let calibrated = located(AdcInterval::ConfigurationU16 {
+            lower: 2,
+            upper: 0,
+            when: None,
+            unless: Vec::new(),
+        });
+        assert!(!super::bands_loaded(&calibrated, &vec![0xff; 4]));
+        assert!(!super::bands_loaded(&calibrated, &vec![0x00; 4]));
+        assert!(!super::bands_loaded(&calibrated, &vec![0xff, 0xff, 0, 0]));
+        assert!(super::bands_loaded(&calibrated, &vec![0xff, 0x0f, 0, 0]));
+        // A panel without calibrated bands has nothing to wait for.
+        assert!(super::bands_loaded(&located(literal(0, 9)), &vec![0xff; 4]));
     }
 
     #[test]

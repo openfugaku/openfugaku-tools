@@ -1,0 +1,104 @@
+{
+  "$schema": "https://fujimod.com/schemas/rom-start.generated.schema.json",
+  "schema": 1,
+  "firmware_id": "x100v-301",
+  "update_sha256": "18351a9a552c06ec9c70483abca1b74ab2a29fa139f19aef244e178045323591",
+  "boot_rom": {
+    "sha256": "2a8b69986dd3fad0b73808c44e0834fa95c7b4e4f84e6c8664d4b0a82f7b24a4",
+    "basis": "The X100V boot ROM window 0xfff00000..0xfff08000, read from an X100V, is this reference; it is registered in firmware.json.",
+    "evidence": [
+      {
+        "kind": "measured",
+        "firmware_ids": [
+          "x100v-301"
+        ]
+      }
+    ]
+  },
+  "boot_strap": {
+    "block_id": "boot-strap",
+    "sd_card_word": 0,
+    "serial_flash_word": 24,
+    "basis": "The ROM selects the card when bits 0x18 are clear. Both words are declared virtual inputs following the X-T3 and X-E4; the physical X100V strap is unmeasured.",
+    "evidence": [
+      {
+        "kind": "stand-in"
+      }
+    ]
+  },
+  "last_write_banks": [
+    {
+      "base": 4294185984,
+      "end": 4294189056,
+      "basis": "Virtual last-write words above the GPIO model used by the first-stage setup, following the X-E4; physical behavior is unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    },
+    {
+      "base": 4211081216,
+      "end": 4211085312,
+      "basis": "Virtual last-write page used by the first-stage setup, following the X-E4; physical behavior is unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    },
+    {
+      "base": 4282384384,
+      "end": 4282916864,
+      "basis": "Virtual setup window following the X-T3 and X-E4; physical behavior is unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    },
+    {
+      "base": 4282920960,
+      "end": 4283432960,
+      "basis": "Virtual setup window following the X-T3 and X-E4, without the modeled still DSP page; physical behavior is unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    }
+  ],
+  "fixed_words": [
+    {
+      "base": 4284497920,
+      "words": [
+        {
+          "offset": 1100,
+          "value": 2097184
+        },
+        {
+          "offset": 1568,
+          "value": 2097184
+        }
+      ],
+      "basis": "Virtual DRAM training results following the X-T3 and X-E4; physical X100V values are unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    }
+  ],
+  "power_inputs": [
+    {
+      "register": 16,
+      "value": 4,
+      "basis": "The X100V loader reads register 16 (0x13e0) and stores it unchanged as the boot reason at boot-information offset 0x140 (0x86c), like the X-S10 loader; reason 4 is the cold start the X100V run configuration declares. No physical X100V value is measured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    }
+  ]
+}

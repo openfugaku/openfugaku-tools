@@ -40,7 +40,7 @@ const EXPECTED: &[(&str, Expected)] = &[
     ("x100f-212", Gap(NO_DRAM)),
     ("x100s-121", Started(Exr2)),
     ("x100t-111", Rec(Exr2)),
-    ("x100v-301", Gap(PLAN)),
+    ("x100v-301", Started(Application)),
     ("x100vi-131", Started(Xp5)),
     ("x20-103", Rec(Exr2)),
     ("x30-103", Rec(Exr2)),

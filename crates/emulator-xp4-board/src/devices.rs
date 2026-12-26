@@ -1281,7 +1281,30 @@ impl Devices {
         &mut self,
         outputs: Vec<(u64, u32, u64, u64, u8)>,
         packed10: bool,
+        live_color: Option<u64>,
     ) -> Result<(), String> {
+        let color = match live_color {
+            Some(base) => {
+                let end = base + crate::live_color::SIZE;
+                if self
+                    .windows
+                    .iter()
+                    .any(|&(lo, hi, _)| base < hi && lo < end)
+                {
+                    return Err("Overlapping XP4 live-view color page".into());
+                }
+                let model = Arc::new(Mutex::new(crate::live_color::LiveColor::new(base)?));
+                let id = self.models.len();
+                self.windows.push((base, end, id));
+                self.models.push(Some(Box::new(Connected(model.clone()))));
+                // It never has a deadline.
+                self.deadline_inputs.insert(id, Vec::new());
+                let source: fujimod_emulator_xp4_display::movdc::ColorSource =
+                    Arc::new(move || model.lock().ok()?.cube());
+                Some(source)
+            }
+            None => None,
+        };
         for (base, irq, reset, period, luma) in outputs {
             if self
                 .windows
@@ -1294,6 +1317,9 @@ impl Devices {
                 fujimod_emulator_xp4_display::movdc::Movdc::new(base, irq, reset, period, luma)?;
             if packed10 {
                 model = model.accept_packed10();
+            }
+            if let Some(color) = &color {
+                model = model.with_color(color.clone());
             }
             // The output processes the frames the imaging receiver delivers, in any readout.
             // It takes its run bit at each of their starts.
@@ -1396,6 +1422,7 @@ impl Devices {
                 reference_lines: law.reference_lines,
                 programmed: law.programmed_register,
                 still_relative: f64::from(law.still_permille) / 1000.,
+                still_frame_length: law.still_frame_length,
             }),
             None => sensor,
         };
@@ -1835,6 +1862,22 @@ impl Devices {
         let link = fujimod_emulator_xp4_io::stabilizer_link::StabilizerLink::new(pins, config)?;
         self.pin_peers.push(self.models.len());
         self.spi_input(base, Box::new(link))
+    }
+    /// A stepper-motor driver behind an SPI controller: its input peer,
+    /// which drives its report pads through the GPIO bank.
+    pub fn motor_driver(
+        &mut self,
+        config: fujimod_emulator_xp4_io::motor_driver::Config,
+    ) -> Result<(), String> {
+        let pins = self
+            .pins
+            .as_ref()
+            .ok_or("The motor driver requires physical GPIO wiring")?
+            .clone();
+        let base = config.base;
+        let driver = fujimod_emulator_xp4_io::motor_driver::MotorDriver::new(pins, config)?;
+        self.pin_peers.push(self.models.len());
+        self.spi_input(base, Box::new(driver))
     }
     /// Attach the X-mount lens to its declared SPI and GPIO controllers.
     pub fn xp4_lens_link(

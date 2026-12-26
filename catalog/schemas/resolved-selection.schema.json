@@ -21317,6 +21317,27 @@
         }
       ]
     },
+    "LiveColorInput": {
+      "additionalProperties": false,
+      "description": "A live-view color unit's page.",
+      "properties": {
+        "base": {
+          "description": "The page's base address.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "basis",
+        "base"
+      ],
+      "type": "object"
+    },
     "LoaderHandoff": {
       "additionalProperties": false,
       "description": "The boot-information block the loader leaves for the kernel.",
@@ -22289,6 +22310,20 @@
         "channel",
         "word_bits",
         "select_connection_id"
+      ],
+      "type": "object"
+    },
+    "MoviePacked10Input": {
+      "additionalProperties": false,
+      "description": "The firmware's FHD movie recording programs the packed 10-bit MOVDC output.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "basis"
       ],
       "type": "object"
     },
@@ -28297,6 +28332,17 @@
           "description": "Declared level.",
           "type": "string"
         },
+        "motor_driver": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetMotorDriver"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared stepper-motor driver on this port."
+        },
         "power_checksum_registers": {
           "anyOf": [
             {
@@ -29316,6 +29362,159 @@
       ],
       "type": "object"
     },
+    "ResetMotorClock": {
+      "additionalProperties": false,
+      "description": "A free-running pad: the first word with `word & mask == value` and a\nnon-zero `count_mask` field starts it; it pulses once per period.",
+      "properties": {
+        "count_mask": {
+          "description": "Bits of which at least one must be set to start the clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mask": {
+          "description": "Word bits compared with `value`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pad": {
+          "$ref": "#/$defs/ResetMotorPad",
+          "description": "The driven pad."
+        },
+        "period_ticks": {
+          "description": "Virtual ticks per period.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pulse_ticks": {
+          "description": "Virtual ticks the pad stays asserted in each period.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "description": "Word value that starts the clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count_mask",
+        "mask",
+        "pad",
+        "period_ticks",
+        "pulse_ticks",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ResetMotorDriver": {
+      "additionalProperties": false,
+      "description": "Declared stepper-motor driver behind one SPI port: it takes 16-bit words\nwhose top four bits select a register and reports on GPIO input pads\n(see `fujimod_emulator_xp4_io::motor_driver`). Its timing is declared.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "clocks": {
+          "description": "Free-running pads started by the first matching word.",
+          "items": {
+            "$ref": "#/$defs/ResetMotorClock"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "moves": {
+          "description": "Counted moves that pulse a done pad when they end.",
+          "items": {
+            "$ref": "#/$defs/ResetMotorMove"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "basis"
+      ],
+      "type": "object"
+    },
+    "ResetMotorMove": {
+      "additionalProperties": false,
+      "description": "A counted move: a word of `register` with non-zero `count_mask` bits\nstarts it; `done` pulses after `ticks_per_count` per count.",
+      "properties": {
+        "count_mask": {
+          "description": "The word's count bits.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "done": {
+          "$ref": "#/$defs/ResetMotorPad",
+          "description": "Pad pulsed when the move ends."
+        },
+        "pulse_ticks": {
+          "description": "Virtual ticks the done pad stays asserted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "register": {
+          "description": "Register: the word's top four bits.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ticks_per_count": {
+          "description": "Virtual ticks per count.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count_mask",
+        "done",
+        "pulse_ticks",
+        "register",
+        "ticks_per_count"
+      ],
+      "type": "object"
+    },
+    "ResetMotorPad": {
+      "additionalProperties": false,
+      "description": "One GPIO input pad a motor driver drives, with its asserted level.",
+      "properties": {
+        "active_high": {
+          "description": "Level of the pad while the driver asserts it.",
+          "type": "boolean"
+        },
+        "pin": {
+          "description": "Pin within the bank.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "description": "GPIO bank.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "active_high",
+        "pin",
+        "port"
+      ],
+      "type": "object"
+    },
     "ResetPadLevel": {
       "additionalProperties": false,
       "description": "Declared gpio gpio facts.",
@@ -29795,11 +29994,33 @@
           "minimum": 0,
           "type": "integer"
         },
+        "live_color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LiveColorInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The processor's live-view color unit, whose programmed film law the\nprocessed frames carry (opt-in). Absent, they carry the shared raster\nlaw."
+        },
         "luma": {
           "description": "Declared luma.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "movie_packed10": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MoviePacked10Input"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The movie outputs also write MOVDC output format 1 (`+08 = 0x101`, 10-bit\n4:2:2 lines), which the firmware programs while it records FHD movies.\nAbsent, that format is refused."
         }
       },
       "required": [
@@ -31350,7 +31571,7 @@
     },
     "ResetXp4SensorExposure": {
       "additionalProperties": false,
-      "description": "How a still develop's sensor registers set its exposure: a frame of a\nknown readout exposes its length less the shutter line, at the analog gain\n4095 / (4095 - code); a frame whose shutter line is 0 or 1 is the still\nread-out, which the mechanical shutter times.",
+      "description": "How a still develop's sensor registers set its exposure: a frame of a\nknown readout exposes its length less the shutter line, at the analog gain\n4095 / (4095 - code); a frame whose shutter line is 0 or 1 (or, with\n`still_frame_length`, whose frame length is the still's) is the still\nread-out, which the mechanical shutter times.",
       "properties": {
         "gain_register": {
           "description": "Register of the 12-bit gain code's bits 7..0 (the next holds bits 11..8).",
@@ -31399,6 +31620,20 @@
           "maximum": 65535,
           "minimum": 0,
           "type": "integer"
+        },
+        "still_frame_length": {
+          "description": "A frame-length selector for bodies whose still read-out keeps a\nnonzero shutter line: [register of the frame length's low byte (the\nnext holds the high byte), still frame length]. While those registers\nhold that length the frame is the still read-out.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "still_permille": {
           "description": "The still read-out's exposure in thousandths of the last live frame's.",
@@ -35363,6 +35598,15 @@
         "controller": {
           "description": "SoC block carrying the power-controller endpoint.",
           "type": "string"
+        },
+        "loader_offset": {
+          "description": "Byte offset in the loader handoff block where the boot loader places the\nretained registers, as little-endian words in declared order, at power-on.\nAn application start has no loader, so the emulator copies them there.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "off_value": {
           "format": "uint16",
