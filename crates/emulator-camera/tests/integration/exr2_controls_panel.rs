@@ -180,7 +180,8 @@ fn xt1_control_panel_surface_is_wired_and_drivable_from_rec() {
     }
 
     // BLOCKED until the facts are regenerated: wired, but unclaimed.
-    for id in ["focus_assist_button"] {
+    {
+        let id = "focus_assist_button";
         let control = input(id);
         assert!(
             !control.supported,
