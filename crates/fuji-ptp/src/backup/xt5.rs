@@ -9,12 +9,12 @@ pub const SOURCE: &str = "https://github.com/KyleOndy/dotfiles/blob/c3455dda025d
 const FIRST: usize = 0x7c00;
 const LAST: usize = FIRST + 6 * 0x400;
 
-/// Checksum agreement with the published sample's bias, not authenticity or
-/// independent evidence that this body/firmware uses the same checksum rule.
+/// Agreement with the sum that X-T5 4.31 and 4.32 check before a restore. It
+/// detects accidents; it is not authenticity or permission to restore the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checksum {
-    pub stored: u16,
-    pub computed: u16,
+    pub stored: u32,
+    pub computed: u32,
     pub matches: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,17 +96,16 @@ impl<'a> Inspector<'a> {
         }
         Ok(String::from_utf8(bytes[..end].to_vec()).unwrap())
     }
+    /// Byte sum of the payload without the checksum itself and without the
+    /// block before C1, as read in the 4.31 and 4.32 firmware (0x12e3cc4).
     pub fn checksum(&self) -> Checksum {
         let bytes = self.file.bytes();
-        let stored = u16::from_le_bytes([bytes[0xe8], bytes[0xe9]]);
-        let computed = bytes
-            .iter()
-            .enumerate()
-            .skip(0xa8)
-            .filter(|(at, _)| !(0xe8..0xec).contains(at) && !(0x7b1e..0x7b29).contains(at))
-            .fold(0xf936u16, |sum, (_, byte)| {
-                sum.wrapping_add(u16::from(*byte))
-            });
+        let stored = u32::from_le_bytes(bytes[0xe8..0xec].try_into().unwrap());
+        let computed: u32 = [&bytes[0xa8..0xe8], &bytes[0xec..0x7b15], &bytes[0x7b7c..]]
+            .into_iter()
+            .flatten()
+            .map(|byte| u32::from(*byte))
+            .sum();
         Checksum {
             stored,
             computed,

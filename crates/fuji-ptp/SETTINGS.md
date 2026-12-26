@@ -293,13 +293,18 @@ inspection is bounded to indices 0–6 (12800–200). `diff` compares mapped fie
 values only, requires identical body/layout headers, and excludes names,
 unmapped bytes and checksum changes.
 
-`checksum()` reports the stored low u16 at `0xE8`, the computed value and whether
-they match. The published sample rule sums payload bytes from `0xA8`, excludes
-all four bytes `0xE8..0xEC` and lens bytes `0x7B1E..0x7B29`, and adds `0xF936`
-modulo 65536. A match is agreement with that rule, not authenticity or independent
-validation of another camera/firmware's checksum behavior.
+`checksum()` reports the stored u32 at `0xE8`, the computed value and whether
+they match. The value is the sum of the bytes `0xA8..0x7B15` and
+`0x7B7C..0x977C`, with the four checksum bytes taken as zero. The 103 bytes
+between the two ranges are not counted. This was read in the firmware of X-T5
+4.31 and 4.32, where the check (`0x12e3cc4`) and the two routines that write the
+value (`0x12e3b0c`, `0x12dabe8`) agree. No other version was read. The helios
+notes describe the same field as a u16 with a fixed bias of `0xF936`, but the
+bias depends on the uncounted bytes: a 4.32 file needs `0xFF19`
+([#1655](https://github.com/openfugaku/openfugaku-tools/issues/1655)). A match is
+not authenticity.
 
-These facts come from the MIT-licensed helios
+The layout and field facts come from the MIT-licensed helios
 [format notes](https://github.com/KyleOndy/dotfiles/blob/c3455dda025d9c834d5a357bdb9e8923743a05c6/nix/pkgs/helios/FUJI_BLOB_FORMAT.md)
 and [reader](https://github.com/KyleOndy/dotfiles/blob/c3455dda025d9c834d5a357bdb9e8923743a05c6/nix/pkgs/helios/fuji_backup.py).
 The source records X-T5 observations but no exact firmware version. The inspector
