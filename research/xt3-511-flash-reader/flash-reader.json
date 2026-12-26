@@ -1,0 +1,136 @@
+{
+  "payload": {
+    "kind": "xp4-stock-query",
+    "schema": 1,
+    "firmware_id": "xt3-511",
+    "firmware_sha256": "9f2c75fd8a16a1d71b9218f6dbd3144b1f11820bcecd3a9608c8cda9f25f95a3",
+    "stock_reader": 17257324,
+    "stock_reader_symbol": "stock flash reader",
+    "callback": {
+      "table": 47742220,
+      "offset": 12,
+      "original": 31363904,
+      "checks": [
+        {
+          "address": 31265136,
+          "size": 236,
+          "sha256": "9a8e9aebdbf22f3cd17d4a9313fdb4bb05f53105855526d3ccaab999d95be7b5"
+        },
+        {
+          "address": 31263264,
+          "size": 64,
+          "sha256": "f0bcb87748495a09182def223f73af2a15a643edc982f5423ad81e0237783de9"
+        },
+        {
+          "address": 17445700,
+          "size": 84,
+          "sha256": "66970186ee267be7382ef8169702be9107ced1b0e84ee467862c54d70564ee3a"
+        },
+        {
+          "address": 17445784,
+          "size": 80,
+          "sha256": "ff7790a11898efa953f32f51a04d374a542f8e85258cc44e5c1fae204f79214c"
+        },
+        {
+          "address": 17440064,
+          "size": 80,
+          "sha256": "60a994eb05850476d6c63280bbcced8b0f7fcc3470f8dc46516603feb1676c2c"
+        },
+        {
+          "address": 17440980,
+          "size": 72,
+          "sha256": "e4df463e2c1f6c89264fe43e81c73a98eda9236dd1892b92db13e537165c2fa0"
+        },
+        {
+          "address": 30991108,
+          "size": 252,
+          "sha256": "72944df7784f350a5a9c467b9adb13a3a41b1dbe0bd292465ab1ca3eb1364a2d"
+        },
+        {
+          "address": 30994024,
+          "size": 196,
+          "sha256": "c26f2693c4e5e84ffff257405abde75c503bfd3de5a4169b40e9657c09a45a1a"
+        },
+        {
+          "address": 30997360,
+          "size": 144,
+          "sha256": "fffeb89e72783e39d3fefaa292574e463b2c1a2da01b23eb409f14ecd8913f99"
+        },
+        {
+          "address": 31007072,
+          "size": 40,
+          "sha256": "e47f6af52fa0c592c15b33c2be43727ad74071be22194abd943ba232b35d8bbe"
+        },
+        {
+          "address": 31314524,
+          "size": 40,
+          "sha256": "20ad83ffaae32b4a620a2ed5bf103bed8a3f4829d1fa4b6b937dfcc766c44d10"
+        },
+        {
+          "address": 30992088,
+          "size": 52,
+          "sha256": "82d680da35e199be8abad7f4180a111dd128fc64e91c6153a3b040da5bff664d"
+        },
+        {
+          "address": 31363904,
+          "size": 624,
+          "sha256": "b5562d31d06d3bde771da8e23129dc616144a909ef0ad52fe9cc8ce12a7d3c10"
+        },
+        {
+          "address": 30998660,
+          "size": 16,
+          "sha256": "f52d8aa121164b6c5ba2e55a666c3570de9f476c6c30cada02d4e09e9294aa99"
+        },
+        {
+          "address": 30998836,
+          "size": 20,
+          "sha256": "30eb8bed3919c91a537a85f67620dfbf37a78803dbb579d2546137fa7dc9107e"
+        },
+        {
+          "address": 30992140,
+          "size": 52,
+          "sha256": "fd8d195a69e3ab7f1ea4fb72ba93c30a87131e866fa973f2fd509d0b05c87a1c"
+        },
+        {
+          "address": 31007072,
+          "size": 144,
+          "sha256": "cb76c830651f601e7a53b7eeb388abea4b4a79398a4795fd08da23f4f47fa2aa"
+        }
+      ]
+    },
+    "checks": [
+      {
+        "address": 17256376,
+        "size": 948,
+        "sha256": "9803e52a7d5f534724717c3e9d211ae6d99f4917bd52edcd0d39a7db9d04cb35"
+      },
+      {
+        "address": 17257324,
+        "size": 772,
+        "sha256": "fcb0d08e1af1ccb287d9905c7dc9e099462b1f9447116ad66a84a3902726d70c"
+      },
+      {
+        "address": 17255928,
+        "size": 324,
+        "sha256": "3759e1da1ed2bec55578d4de0b5851aac026ca4f26883c84ecfe9b55eaeb6549"
+      },
+      {
+        "address": 17258504,
+        "size": 296,
+        "sha256": "2dbb30ac4fabf7f310c9f51bb216be58d43696b366512ab98e802bd9b22b05b5"
+      },
+      {
+        "address": 17261516,
+        "size": 40,
+        "sha256": "e1e1c28dacb063a12e42e75e118d6a83cd2cece4c15af7f5c7c19d2c95edfca9"
+      },
+      {
+        "address": 17253516,
+        "size": 144,
+        "sha256": "d5baf4faed8c9db3dc63c66a04eb09c5a38d6472da3c46328fd4a291ee0b3e15"
+      }
+    ],
+    "control_sha256": "67c86eecee7628fbf9158fc134f3e807203b089edf2e21fd0dd3b4edfe0984d1",
+    "update_size": 50135624
+  }
+}

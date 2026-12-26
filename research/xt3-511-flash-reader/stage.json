@@ -1,0 +1,19 @@
+{
+  "catalog": "/Users/fast_zombie/src/x70view/fujimod/catalog",
+  "runtime": "/Users/fast_zombie/src/x70view/build/xt3-flash-reader/runtime",
+  "selections": [
+    {
+      "firmware_id": "xt3-511",
+      "update": "/Users/fast_zombie/src/x70view/firmware/xt3/5.11/original/FWUP0019.DAT",
+      "load_map": "/Users/fast_zombie/src/x70view/firmware/xt3/5.11/update-load-map.json",
+      "callback": "/Users/fast_zombie/src/x70view/build/xt3-flash-reader/callback.json",
+      "bulk": "/Users/fast_zombie/src/x70view/fujimod/catalog/firmware/xt3/5.11/bulk.generated.json",
+      "manifest": "/Users/fast_zombie/src/x70view/build/xt3-flash-reader/manifest.json",
+      "command": [],
+      "display": {
+        "id": "xt3-511",
+        "sha256": "9f2c75fd8a16a1d71b9218f6dbd3144b1f11820bcecd3a9608c8cda9f25f95a3"
+      }
+    }
+  ]
+}
