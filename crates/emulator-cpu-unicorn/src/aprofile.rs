@@ -1172,6 +1172,19 @@ impl Execution {
             self.synced.set(room as i64);
             self.manual.set(Some(span));
         }
+        // A pause requested since the check above, most often while waiting
+        // for credit, also makes the engine's block-entry exit test end the
+        // run before this block runs. Stop here so the debit just made is
+        // dropped instead of counted for a block that never ran.
+        if self
+            .pause_requested
+            .as_ref()
+            .is_some_and(|pause| pause.load(Ordering::Acquire) != 0)
+        {
+            self.stopped.set(true);
+            self.reset();
+            return self.cpu.stop();
+        }
         Ok(())
     }
     fn instruction(&self, address: u64, size: u32) -> Result<(), String> {
@@ -1816,6 +1829,73 @@ mod interactive_tests {
             [0x1000, 0x1004, 0x1008].repeat(3)
         );
         assert_eq!(value(&cpu, Register::X(0)), 24);
+    }
+
+    /// A pause can arrive after `enter` checked for one and before the block
+    /// it admits runs, most often while the core waits for credit (#1752).
+    /// The engine then leaves at the block's entry test, so none of the
+    /// debited block may be counted. An owner block hook, which `enter` calls
+    /// after its pause check, requests the pause at that point.
+    #[cfg(not(target_os = "emscripten"))]
+    #[test]
+    fn a_pause_requested_while_a_block_is_admitted_counts_none_of_it() {
+        struct Request {
+            pause: Arc<AtomicU32>,
+            identity: Identity,
+            calls: Cell<u32>,
+        }
+        unsafe fn request_pause(_: Block, data: *mut c_void) {
+            let request = unsafe { &*data.cast::<Request>() };
+            request.calls.set(request.calls.get() + 1);
+            request.pause.store(1, Ordering::Release);
+            crate::Library::request_pause(request.identity).unwrap();
+        }
+        for policy in [ExecutionPolicy::Interactive, ExecutionPolicy::Exact] {
+            let raw = crate::test_support::library()
+                .open(Model::ArmV8A, 1 << 20)
+                .unwrap();
+            let cpu = Core::new_parallel_worker(
+                raw,
+                Memory::default(),
+                Arc::default(),
+                Some(Arc::default()),
+            )
+            .unwrap();
+            set(&cpu, Register::Pstate, 0x3cd);
+            cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+            // Four ADDs and a branch to itself: one block of five entries.
+            let code = [
+                0x9100_0400u32,
+                0x9100_0400,
+                0x9100_0400,
+                0x9100_0400,
+                0x1400_0000,
+            ];
+            let bytes: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();
+            cpu.write_memory(0x1000, &bytes).unwrap();
+            cpu.set_execution_policy(policy).unwrap();
+            let request = Request {
+                pause: cpu.execution.pause_requested.clone().unwrap(),
+                identity: cpu.identity(),
+                calls: Cell::new(0),
+            };
+            unsafe {
+                cpu.install_hook(Hook::Block {
+                    callback: request_pause,
+                    data: (&request as *const Request).cast_mut().cast(),
+                    range: HookRange::Inclusive {
+                        begin: 0x1000,
+                        end: 0x1000,
+                    },
+                })
+                .unwrap();
+            }
+            run(&cpu, 0x1000, 64);
+            assert_eq!(request.calls.get(), 1, "{policy:?}");
+            assert_eq!(cpu.instruction_progress(), Some(0), "{policy:?}");
+            assert_eq!(value(&cpu, Register::Pc), 0x1000, "{policy:?}");
+            assert_eq!(value(&cpu, Register::X(0)), 0, "{policy:?}");
+        }
     }
 
     #[test]
