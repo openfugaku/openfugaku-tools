@@ -40,6 +40,7 @@ fn saved_original_bytes_round_trip_in_a_separate_session() {
         for (model, size) in [
             ("X100F", 5660),
             ("X-T3", 33404),
+            ("X-Pro2", 5628),
             ("X-T5", 0x977c),
             ("X-E5", 4096),
             ("X-S20", 8192),
@@ -125,6 +126,7 @@ fn unknown_body_empty_identity_bad_size_and_checksum_never_upload() {
         for (model, size) in [
             ("unknown", 5660),
             ("X100F", 5661),
+            ("X-Pro2", 5629),
             ("X-T3", 33404),
             ("X-S20", 4096),
             ("X-E5", 0xa8),
@@ -164,7 +166,11 @@ fn sharpness() -> Recipe {
 #[test]
 fn reviewed_legacy_edit_requires_matching_approval_and_new_sessions() {
     block_on(async {
-        for (model, len, at) in [("X100F", 5660, 3909 + 9), ("X-T3", 33404, 31658 + 11)] {
+        for (model, len, at) in [
+            ("X100F", 5660, 3909 + 9),
+            ("X-T3", 33404, 31658 + 11),
+            ("X-Pro2", 5628, 3877 + 9),
+        ] {
             let caps = capability(model);
             let current = acquire(&caps, synthetic(model, len)).await;
             let edit = legacy::Inspector::new(current.file())

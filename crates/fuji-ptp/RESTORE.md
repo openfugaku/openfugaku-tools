@@ -15,10 +15,10 @@ compatibility with a specific firmware release.
 
 | `RestoreRequest`            | Replacement                                                                                                                                |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Original(saved, &receipt)` | A saved native download with its trusted receipt from the same body and firmware. Supports X100F, X-T3, X-T5, X-S20, X-E5 and X100VI 1.31. |
+| `Original(saved, &receipt)` | A saved native download with its trusted receipt from the same body and firmware (X100F, X-T3, X-Pro2, X-T5, X-S20, X-E5, or X100VI 1.31). |
 | `X100viFields(&edits)`      | Checked field encodings on X100VI 1.31.                                                                                                    |
 | `X100viRecipe(&edit)`       | [Supported portable recipe settings](X100VI_RECIPE.md) on X100VI 1.31.                                                                     |
-| `LegacyBanks(&edit)`        | [X100F or X-T3 custom bank changes](LEGACY_BACKUP.md).                                                                                     |
+| `LegacyBanks(&edit)`        | [X100F, X-T3 or X-Pro2 custom bank changes](LEGACY_BACKUP.md).                                                                             |
 | `Xe5Dial(&edit)`            | [X-E5 FS1–FS3](XE5_DIAL.md). These are separate from the C banks.                                                                          |
 
 A reviewed edit plan must match the current download byte for byte, including
