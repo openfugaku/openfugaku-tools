@@ -1060,3 +1060,6 @@ mod tests {
         assert_eq!(b.instruction_counts(), [20]);
     }
 }
+
+#[cfg(test)]
+mod event_tests;
