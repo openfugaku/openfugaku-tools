@@ -1,0 +1,44 @@
+// Quick menu (Q): 4 x 4 fields without tiles, name quiet, value large; the selected field has the gold mark.
+#pragma once
+#include "toolkit.h"
+#include "values.h"
+static u16 named;  // fields whose name is already in this picture
+static void field_text(El* e, u32 id, int x, int y, int h, u32 c, int bold) {
+  El* k = text_element(e, id, x, y, h, c, 0, bold);
+  k->a28 = (u32)h << 16 | 128;
+  draw(k);
+  text_bold = 0;
+}
+static El* quick_menu(El* e, int x, int y) {
+  u32 b = e->image & 0xffffff;
+  int s = x / 160, z = (y - 84) / 87, x0 = LEFT + s * 148, y0 = 84 + z * 87;
+  if (e->type == 14 && e->w == 640) {
+    named = 0;
+    return box(e, 0, 0, 640, 480, 0, 100);
+  }
+  if (e->type == 14 && e->w == 160) return box(e, x0 - 15, y0 + 43, 3, 20, GOLD, 100);
+  if (b == 0xbbf) return 0;  // "ISO": already part of the value
+  if ((e->image >> 24) != 0xff || !b || s < 0 || s > 3 || z < 0 || z > 3) return 0;
+  int l;
+  const char* t = name(NAMES_TILE, b, &l);
+  u32 c = locked(rgb(e)) ? DIM : BRIGHT;
+  if (!t) {
+    El* k = copy(e);
+    place(k, x0 - (k->w - 72) / 2, y0 + 28);
+    color(k, c);
+    return k;
+  }  // an unknown symbol stays
+  int n = 0;
+  while (n < l && t[n] != '\t') n++;
+  if (n && !(named >> (4 * z + s) & 1)) {
+    named |= 1 << (4 * z + s);
+    field_text(e, store_text_n(t, n), x0, y0 + 8, S_FIELD, c == DIM ? DIM : MUTED, 0);
+  }
+  if (n + 1 < l) {
+    u32 id = store_text_n(t + n + 1, l - n - 1);
+    int h = 32;
+    while (h > 20 && text_width(slot_text(id), h, 0) > 130) h--;
+    field_text(e, id, x0, y0 + 29 + (32 - h) * 78 / 100, h, c, 0);
+  }
+  return 0;
+}

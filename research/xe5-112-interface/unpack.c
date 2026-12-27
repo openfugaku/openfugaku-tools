@@ -1,0 +1,163 @@
+// Unpacks type, icons and texts (LZMA, raw stream, lc 0, lp 0, pb 0) from the free area to their place in an image of
+// the firmware. The firmware reloads its images at start-up, so this happens at the first drawing and is checked at
+// every one.
+#include "element.h"
+#define DATA_PLACE ((u8*)0x8c5000UL)
+extern u8 data_end[];
+extern const u8 data_packed[];
+__attribute__((section(".data.sum"))) volatile u32 data_sum = 1;  // set by build.py
+extern int splash_on;
+typedef u16 W;
+static const u8* input;
+static u32 range, value;
+static int get_bit(W* p) {
+  if (range < 1u << 24) {
+    range <<= 8;
+    value = value << 8 | *input++;
+  }
+  u32 g = (range >> 11) * *p;
+  if (value < g) {
+    range = g;
+    *p += (2048 - *p) >> 5;
+    return 0;
+  }
+  range -= g;
+  value -= g;
+  *p -= *p >> 5;
+  return 1;
+}
+static u32 tree(W* p, int n) {
+  u32 m = 1;
+  for (int i = n; i; i--) m = m << 1 | get_bit(p + m);
+  return m - (1u << n);
+}
+static u32 reverse_tree(W* p, int n) {
+  u32 m = 1, r = 0;
+  for (int i = 0; i < n; i++) {
+    int b = get_bit(p + m);
+    m = m << 1 | b;
+    r |= (u32)b << i;
+  }
+  return r;
+}
+static u32 long_mark(W* p) {
+  if (!get_bit(p)) return tree(p + 2, 3);
+  if (!get_bit(p + 1)) return 8 + tree(p + 10, 3);
+  return 16 + tree(p + 18, 8);
+}
+#define LIT 1200
+static void unpack(u8* z, u8* end, W* p) {  // p: room for the probabilities
+  for (int i = 0; i < LIT + 768; i++) p[i] = 1024;
+  W *is_match = p, *is_rep = p + 12, *r0 = p + 24, *r1 = p + 36, *r2 = p + 48, *r0l = p + 60, *len = p + 80,
+    *rep_len = p + 360, *pos_slot = p + 640, *special = p + 900, *off = p + 1040;
+  const u8* start = z;
+  input = data_packed + 1;
+  range = 0xffffffff;
+  value = 0;
+  for (int i = 0; i < 4; i++) value = value << 8 | *input++;
+  u32 s = 0, d0 = 0, d1 = 0, d2 = 0, d3 = 0;
+  while (z < end) {
+    if (!get_bit(is_match + s)) {
+      W* l = p + LIT;
+      u32 m = 1;
+      if (s >= 7) {
+        u32 v = z[-(long)d0 - 1];
+        do {
+          u32 vb = v >> 7 & 1;
+          v <<= 1;
+          u32 b = get_bit(l + ((1 + vb) << 8) + m);
+          m = m << 1 | b;
+          if (vb != b) break;
+        } while (m < 256);
+      }
+      while (m < 256) m = m << 1 | get_bit(l + m);
+      *z++ = m;
+      s = s < 4 ? 0 : s < 10 ? s - 3 : s - 6;
+      continue;
+    }
+    u32 n;
+    if (get_bit(is_rep + s)) {
+      if (!get_bit(r0 + s)) {
+        if (!get_bit(r0l + s)) {
+          s = s < 7 ? 9 : 11;
+          *z = z[-(long)d0 - 1];
+          z++;
+          continue;
+        }
+      } else {
+        u32 t;
+        if (!get_bit(r1 + s)) t = d1;
+        else {
+          if (!get_bit(r2 + s)) t = d2;
+          else {
+            t = d3;
+            d3 = d2;
+          }
+          d2 = d1;
+        }
+        d1 = d0;
+        d0 = t;
+      }
+      n = long_mark(rep_len);
+      s = s < 7 ? 8 : 11;
+    } else {
+      d3 = d2;
+      d2 = d1;
+      d1 = d0;
+      n = long_mark(len);
+      s = s < 7 ? 7 : 10;
+      u32 k = tree(pos_slot + (n < 4 ? n : 3) * 64, 6);
+      d0 = k;
+      if (k >= 4) {
+        int f = (k >> 1) - 1;
+        d0 = (2 | (k & 1)) << f;
+        if (k < 14) d0 += reverse_tree(special + d0 - k, f);
+        else {
+          u32 r = 0;
+          for (int i = f - 4; i; i--) {
+            if (range < 1u << 24) {
+              range <<= 8;
+              value = value << 8 | *input++;
+            }
+            range >>= 1;
+            u32 b = value >= range;
+            if (b) value -= range;
+            r = r << 1 | b;
+          }
+          d0 += (r << 4) + reverse_tree(off, 4);
+        }
+      }
+      if (d0 >= (u64)(z - start)) return;  // end of the stream, or a damaged one that points before the data
+    }
+    for (n += 2; n && z < end; n--) {
+      *z = z[-(long)d0 - 1];
+      z++;
+    }
+  }
+}
+static int sum_matches(void) {
+  u32 s = 0;
+  for (const u32* p = (const u32*)DATA_PLACE; p < (const u32*)data_end; p++) s += *p;
+  return s == data_sum;
+}
+static int g;
+int data_ready(void) { return g > 0; }
+// Called while drawing: 1 = all there. The last four bytes of the data are a marker: if it is missing, the place was
+// overwritten and is filled again. If that fails, the whole interface stays off and the camera shows its usual one. The
+// table entry of the canister then points to its neighbour
+int ensure_data(void) {
+  static int tries;
+  if (g > 0 && ((volatile u32*)data_end)[-1] == 0x46555245) return 1;
+  if (g < 0) return 0;
+  g = 0;
+  if (tries++ < 20) {
+    unpack(DATA_PLACE, data_end, (W*)(((u64)data_end + 255) & ~255UL));
+    g = sum_matches();
+    *(volatile u64*)(0x68d2c8UL + 16 * 0xa97 + 8) = *(volatile u64*)(0x68d2c8UL + 16 * 0xa96 + 8);
+  }
+  if (!g) {
+    g = -1;
+    splash_on = 0;
+  }
+  return g > 0;
+}

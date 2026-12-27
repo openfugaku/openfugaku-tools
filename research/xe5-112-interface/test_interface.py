@@ -1,0 +1,126 @@
+"""Checks that need no camera and no firmware. The build tests are skipped without clang and ld.lld."""
+
+import json
+import lzma
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import build  # noqa: E402
+import icons  # noqa: E402
+
+LLD = shutil.which("ld.lld") or ""
+CLANG = shutil.which("clang") or ""
+
+
+class IconTests(unittest.TestCase):
+    def test_drawings_stay_inside_the_grid(self) -> None:
+        for name, (drawing, _) in icons.ICONS.items():
+            for command in drawing:
+                if command == icons.FINE:
+                    continue
+                with self.subTest(icon=name, command=command):
+                    self.assertTrue(all(0 <= value <= 24 for value in command[1:]))
+
+    def test_no_image_number_has_two_drawings(self) -> None:
+        numbers = [number for _, images in icons.ICONS.values() for number in images]
+        self.assertEqual(len(numbers), len(set(numbers)))
+
+
+class PackTests(unittest.TestCase):
+    def test_marker_and_stream(self) -> None:
+        constants = bytearray(bytes(range(200)) + bytes(56)) * 3
+        unpacked, stream = build.pack(constants)
+        self.assertEqual(unpacked, bytes(constants[:-4]) + build.MARKER)
+        decoder = lzma.LZMADecompressor(
+            format=lzma.FORMAT_RAW, filters=[build.LZMA_FILTER]
+        )
+        self.assertEqual(decoder.decompress(stream, len(unpacked)), unpacked)
+
+    def test_constants_without_room_for_the_marker_are_refused(self) -> None:
+        for constants in (bytearray(255), bytearray(b"\1" * 256)):
+            with self.assertRaises(SystemExit):
+                build.pack(constants)
+
+
+class PaletteTests(unittest.TestCase):
+    def test_words(self) -> None:
+        words = {word["address"]: word for word in build.palette_words()}
+        self.assertEqual(len(words), 3 * len(build.COLORS))
+        gold = words[build.PALETTES[0] + 4 * 47]
+        self.assertEqual((gold["old"], gold["new"]), (0x640010B9, 0x646AA8C9))
+        self.assertEqual(words[build.PALETTES[2] + 4 * 47]["new"], 0x644A768D)
+
+
+def branch_target(address: int, word: int) -> int:
+    offset = word & 0x3FFFFFF
+    return address + 4 * (offset - (1 << 26) if offset >> 25 else offset)
+
+
+@unittest.skipUnless(CLANG and LLD, "needs clang and ld.lld")
+class BuildTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.directory = pathlib.Path(tempfile.mkdtemp())
+        cls.addClassCleanup(shutil.rmtree, cls.directory)
+        cls.result = build.build(cls.directory / "a", CLANG, LLD)
+        cls.patch = json.loads((cls.directory / "a/interface.json").read_text())
+
+    def test_two_builds_are_equal(self) -> None:
+        build.build(self.directory / "b", CLANG, LLD)
+        for name in ("interface.json", "interface.bin"):
+            with self.subTest(file=name):
+                self.assertEqual(
+                    (self.directory / "a" / name).read_bytes(),
+                    (self.directory / "b" / name).read_bytes(),
+                )
+
+    def test_everything_fits_the_free_area(self) -> None:
+        self.assertLessEqual(self.result["end"], build.FREE_AREA_END)
+        self.assertLessEqual(build.FREE_AREA + self.result["code"], build.FREE_AREA_END)
+
+    def test_every_hook_leads_into_the_payload(self) -> None:
+        words = {word["address"]: word for word in self.patch["words"]}
+        self.assertEqual(len(words), len(self.patch["words"]))
+        for address, *_ in build.ENTRIES + build.CALLS:
+            with self.subTest(address=hex(address)):
+                target = branch_target(address, words[address]["new"])
+                self.assertTrue(
+                    build.FREE_AREA <= target < build.FREE_AREA + self.result["code"]
+                )
+
+    def test_redirected_calls_name_their_stock_target(self) -> None:
+        words = {word["address"]: word for word in self.patch["words"]}
+        for address, stock, _ in build.CALLS:
+            with self.subTest(address=hex(address)):
+                self.assertEqual(branch_target(address, words[address]["old"]), stock)
+
+    def test_the_log_build_leaves_room_for_the_log(self) -> None:
+        result = build.build(self.directory / "log", CLANG, LLD, log=True)
+        self.assertLessEqual(result["end"], build.KEY_LOG)
+
+
+class GeneratedTests(unittest.TestCase):
+    def test_font_table(self) -> None:
+        """The checked-in table is current; needs fontTools and Geist-variable.ttf beside this file."""
+        font = HERE / "Geist-variable.ttf"
+        if not font.exists():
+            self.skipTest("Geist-variable.ttf is not here")
+        with tempfile.TemporaryDirectory() as directory:
+            fresh = pathlib.Path(directory) / "font.generated.h"
+            subprocess.run(
+                [sys.executable, HERE / "font.py", font, fresh],
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
+            self.assertEqual(fresh.read_text(), (HERE / "font.generated.h").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
