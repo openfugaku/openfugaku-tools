@@ -6233,6 +6233,73 @@
       ],
       "type": "object"
     },
+    "CmdCallback": {
+      "additionalProperties": false,
+      "description": "The stock command callback a host borrows to enter installed code: the\ncallback slot, the stock value it holds, the stub area the host writes into,\nand the cache maintenance that makes the call coherent. A debug-console\nrestart and an installed X-Processor 5 runtime both reach stock code this\nway, so both carry the same facts.",
+      "properties": {
+        "data_cache_clean": {
+          "description": "Stock routine that cleans the data cache on every core.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "instruction_cache_sync": {
+          "description": "Stock routine that invalidates the instruction cache.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ready_words": {
+          "description": "Words showing the stock cache maintenance is ready on every core.",
+          "items": {
+            "$ref": "#/$defs/WordValue"
+          },
+          "type": "array"
+        },
+        "slot": {
+          "description": "Command callback slot (a pointer the console calls for `CMD`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stock_callback": {
+          "description": "Stock callback value the slot must hold and gets back.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stub_area": {
+          "description": "Unused executable area for the stub; it must read as zero.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stub_bytes": {
+          "description": "Bytes of the stub area.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "translation": {
+          "description": "Translation entries that keep the stub area executable.",
+          "items": {
+            "$ref": "#/$defs/WordValue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "slot",
+        "stock_callback",
+        "stub_area",
+        "stub_bytes",
+        "translation",
+        "ready_words",
+        "data_cache_clean",
+        "instruction_cache_sync"
+      ],
+      "type": "object"
+    },
     "CodeCheck": {
       "additionalProperties": false,
       "description": "Stock code bytes identified by their SHA-256.",
@@ -22070,20 +22137,13 @@
               "type": "integer"
             },
             "callback": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
+              "$ref": "#/$defs/CmdCallback"
             },
             "code_checks": {
               "items": {
                 "$ref": "#/$defs/CodeCheck"
               },
               "type": "array"
-            },
-            "data_cache_clean": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
             },
             "kind": {
               "const": "xp5_runtime",
@@ -22094,9 +22154,8 @@
             "kind",
             "arena_address",
             "arena_bytes",
-            "callback",
-            "data_cache_clean",
             "build",
+            "callback",
             "code_checks"
           ],
           "type": "object"

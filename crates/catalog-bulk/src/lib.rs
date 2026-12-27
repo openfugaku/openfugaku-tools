@@ -230,6 +230,54 @@ pub struct CodeCheck {
     pub sha256: String,
 }
 
+/// An exact memory word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify)
+)]
+pub struct WordValue {
+    /// Address of the word.
+    pub address: u64,
+    /// Bytes in the word: 4 or 8.
+    pub size: u32,
+    /// Value, little-endian.
+    pub value: u64,
+}
+
+/// The stock command callback a host borrows to enter installed code: the
+/// callback slot, the stock value it holds, the stub area the host writes into,
+/// and the cache maintenance that makes the call coherent. A debug-console
+/// restart and an installed X-Processor 5 runtime both reach stock code this
+/// way, so both carry the same facts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify)
+)]
+pub struct CmdCallback {
+    /// Command callback slot (a pointer the console calls for `CMD`).
+    pub slot: u64,
+    /// Stock callback value the slot must hold and gets back.
+    pub stock_callback: u64,
+    /// Unused executable area for the stub; it must read as zero.
+    pub stub_area: u64,
+    /// Bytes of the stub area.
+    pub stub_bytes: u32,
+    /// Translation entries that keep the stub area executable.
+    pub translation: Vec<WordValue>,
+    /// Words showing the stock cache maintenance is ready on every core.
+    pub ready_words: Vec<WordValue>,
+    /// Stock routine that cleans the data cache on every core.
+    pub data_cache_clean: u64,
+    /// Stock routine that invalidates the instruction cache.
+    pub instruction_cache_sync: u64,
+}
+
 /// Ranges captured together, such as a quick scope while a control is held
 /// and a full scope once per session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -3,7 +3,7 @@ use crate::{
     ff80::{SessionState, framing::RequestKind},
     testing::{Peer, peer_session},
 };
-use fujimod_catalog_card::{StockHeap, StockSdk};
+use fujimod_catalog_card::{CmdCallback, CodeCheck, StockHeap, StockSdk, WordValue, Xp5Runtime};
 use futures_lite::future::block_on;
 use std::{
     collections::BTreeMap,
@@ -26,6 +26,12 @@ const MALLOC: u32 = 0x9200;
 const FREE: u32 = 0x9300;
 /// The buffer the card operations take from a 64 KiB heap.
 const LARGE: usize = 32768;
+/// An installed X-Processor 5 runtime: a 64 KiB arena at 0x200000, and the stock
+/// callback slot and data-cache clean the provider borrows, pinned below it.
+const RUNTIME_ARENA: u32 = 0x200000;
+const RUNTIME_ARENA_BYTES: u32 = 0x10000;
+const CALLBACK_SLOT: u32 = 0x80000;
+const DATA_CACHE_CLEAN: u32 = 0x80040;
 
 #[derive(Default)]
 struct Camera {
@@ -667,6 +673,78 @@ fn profile() -> FirmwareCard {
             end_of_directory_status: 6,
         })),
     }
+}
+/// A code check with a stand-in hash: the geometry checks never read code bytes.
+fn code_check(name: &str, address: u32, size: u64) -> CodeCheck {
+    CodeCheck {
+        name: name.into(),
+        address: u64::from(address),
+        size,
+        sha256: format!("{:x}", Sha256::digest([0; 32])),
+    }
+}
+/// The model with an installed X-Processor 5 runtime provider whose arena sits
+/// above the stock callback slot and code the installer borrows.
+fn runtime_profile() -> FirmwareCard {
+    let mut card = profile();
+    card.mechanism = Mechanism::Xp5Runtime(Box::new(Xp5Runtime {
+        arena_address: RUNTIME_ARENA,
+        arena_bytes: RUNTIME_ARENA_BYTES,
+        build: 0x1234,
+        callback: CmdCallback {
+            slot: u64::from(CALLBACK_SLOT),
+            stock_callback: 0x80010,
+            stub_area: 0x80080,
+            stub_bytes: 0x40,
+            translation: vec![WordValue {
+                address: 0x80090,
+                size: 4,
+                value: 0,
+            }],
+            ready_words: vec![WordValue {
+                address: 0x800a0,
+                size: 4,
+                value: 0,
+            }],
+            data_cache_clean: u64::from(DATA_CACHE_CLEAN),
+            instruction_cache_sync: 0x800c0,
+        },
+        code_checks: vec![code_check("callback_slot", 0x80000, 0x100)],
+    }));
+    card
+}
+fn runtime(card: &mut FirmwareCard) -> &mut Xp5Runtime {
+    let Mechanism::Xp5Runtime(runtime) = &mut card.mechanism else {
+        panic!()
+    };
+    runtime
+}
+#[test]
+fn an_xp5_runtime_arena_is_accepted_and_refused_by_geometry() {
+    // A 64 KiB arena outside the stock code the provider borrows is accepted.
+    runtime_profile().validate().unwrap();
+
+    // A zero address names no arena.
+    let mut zero = runtime_profile();
+    runtime(&mut zero).arena_address = 0;
+    assert!(zero.validate().is_err());
+
+    // An arena too small to hold a provider image is refused.
+    let mut small = runtime_profile();
+    runtime(&mut small).arena_bytes = 4096;
+    assert!(small.validate().is_err());
+
+    // Stock code the installer relies on cannot sit inside the arena.
+    let mut in_arena = runtime_profile();
+    runtime(&mut in_arena)
+        .code_checks
+        .push(code_check("over_arena", RUNTIME_ARENA, 0x20));
+    assert!(in_arena.validate().is_err());
+
+    // The borrowed callback slot cannot sit inside the arena either.
+    let mut slot_in_arena = runtime_profile();
+    runtime(&mut slot_in_arena).callback.slot = u64::from(RUNTIME_ARENA);
+    assert!(slot_in_arena.validate().is_err());
 }
 fn camera() -> Arc<Mutex<Camera>> {
     let mut c = Camera::default();

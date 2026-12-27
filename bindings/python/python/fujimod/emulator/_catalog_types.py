@@ -1382,6 +1382,17 @@ class ClockRegisters(TypedDict, total=False):
     low: Required[int]
 
 
+class CmdCallback(TypedDict, total=False):
+    data_cache_clean: Required[int]
+    instruction_cache_sync: Required[int]
+    ready_words: Required[list[WordValue]]
+    slot: Required[int]
+    stock_callback: Required[int]
+    stub_area: Required[int]
+    stub_bytes: Required[int]
+    translation: Required[list[WordValue]]
+
+
 class CodeCheck(TypedDict, total=False):
     address: Required[int]
     name: Required[str]
@@ -4610,9 +4621,8 @@ class MechanismVariant2(TypedDict, total=False):
     arena_address: Required[int]
     arena_bytes: Required[int]
     build: Required[int]
-    callback: Required[int]
+    callback: Required[CmdCallback]
     code_checks: Required[list[CodeCheck]]
-    data_cache_clean: Required[int]
     kind: Required[Literal["xp5_runtime"]]
 
 
