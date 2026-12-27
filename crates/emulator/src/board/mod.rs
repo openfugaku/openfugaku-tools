@@ -2690,6 +2690,7 @@ impl Board {
             }
             s.active_slice = Some(slice);
             let entered = s.instructions[core];
+            let irq_entries = s.armv7a_irq_entries(&*self.cpus[core], core);
             s.mprofile_loops.begin_run(core, entered + budget as u64);
             drop(s);
             self.sync_store_hook(core)?;
@@ -2865,6 +2866,15 @@ impl Board {
                 .is_some_and(|events| events.take())
             {
                 s.hint(core, fujimod_emulator_cpu::Hint::SendEvent);
+            }
+            // An IRQ this ARMv7-A processor took in the run sets its Event
+            // Register, as the exception return will: the code it returns to
+            // may have missed an event while the handler ran. The entry is an
+            // instruction boundary of the run, so the register does not
+            // depend on where the engine's runs end.
+            if irq_entries.is_some_and(|before| s.armv7a_irq_entries(&**cpu, core) != Some(before))
+            {
+                s.events[core] = true;
             }
             s.active_slice = None;
             s.mprofile_loops.end_run();
@@ -4181,6 +4191,48 @@ impl State {
             && self.window_events.is_none()
             && !self.waiting_event.contains(&true)
     }
+    /// IRQ entries of an ARMv7-A processor so far, by the board and by its
+    /// engine; `None` for other processors.
+    fn armv7a_irq_entries(&self, cpu: &dyn Cpu, core: usize) -> Option<u64> {
+        self.armv7a[core].as_ref()?;
+        Some(self.armv7a_entries[core].irq + cpu.exception_entries().unwrap_or_default().irq)
+    }
+    /// Whether the interrupt controller signals IRQ or FIQ to an ARMv7-A
+    /// processor at this instant. A pending interrupt is a WFE wake-up event
+    /// even while CPSR masks it, so a WFE executed now does not suspend. The
+    /// answer is read from the controller, with this processor's timer
+    /// outputs as of now, and not from the pins last pushed: it must not
+    /// depend on when the board last settled.
+    fn armv7a_interrupt_pending(&mut self, core: usize) -> bool {
+        if self.armv7a[core].is_none() {
+            return false;
+        }
+        let now = self.timeline.now();
+        let outputs = match self.aprofile[core].as_ref().map(|p| p.outputs(now)) {
+            Some(Ok(outputs)) => Some(outputs),
+            Some(Err(error)) => {
+                self.fail(error);
+                return false;
+            }
+            None => None,
+        };
+        let Some(interrupts) = self.interrupts.as_mut().filter(|g| core < g.cores) else {
+            return false;
+        };
+        let pending = (|| {
+            for (line, level) in outputs.into_iter().flatten() {
+                interrupts.gic.set_ppi(core, line as usize, level)?;
+            }
+            interrupts.gic.pins(core)
+        })();
+        match pending {
+            Ok((irq, fiq)) => irq || fiq,
+            Err(error) => {
+                self.fail(error);
+                false
+            }
+        }
+    }
     fn hint(&mut self, core: usize, hint: fujimod_emulator_cpu::Hint) {
         use fujimod_emulator_cpu::Hint;
         self.settled.clear();
@@ -4196,7 +4248,7 @@ impl State {
                 self.waiting_event[core] = false;
             }
             Hint::WaitForEvent => {
-                let latched = self.events[core];
+                let latched = self.events[core] || self.armv7a_interrupt_pending(core);
                 self.waiting[core] = self
                     .window_events
                     .as_ref()
@@ -4789,8 +4841,14 @@ impl State {
                     changed = true;
                 }
                 if pins.0 || pins.1 {
-                    settled &=
-                        !self.waiting[core] && !self.waiting_event[core] && self.events[core];
+                    // An ARMv7-A processor's Event Register is set when it
+                    // takes the IRQ, and its WFE reads the controller: a
+                    // level latched here would depend on when the board
+                    // settles, which differs between engines.
+                    let latches = self.armv7a[core].is_none();
+                    settled &= !self.waiting[core]
+                        && !self.waiting_event[core]
+                        && (self.events[core] || !latches);
                     self.waiting[core] = false;
                     if self.waiting_event[core] {
                         self.waiting_event[core] = false;
@@ -4798,7 +4856,7 @@ impl State {
                         if let Some(events) = &self.window_events {
                             events.wake(core);
                         }
-                    } else {
+                    } else if latches {
                         self.events[core] = true;
                     }
                 }
