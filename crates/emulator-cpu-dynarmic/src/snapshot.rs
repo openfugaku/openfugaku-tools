@@ -10,6 +10,9 @@ const CP15_WORDS: usize = 1 << 14;
 pub(super) struct Saved {
     owner: Identity,
     state: State,
+    /// Kept by a snapshot of this process only; an exported snapshot starts
+    /// without a Thumb-state reservation.
+    thumb_reservation: Option<armv7a::ValueReservation>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -44,6 +47,7 @@ impl Saved {
         let entries = core.exception_entries.get();
         Ok(Box::new(Self {
             owner: core.identity,
+            thumb_reservation: core.shared.thumb_reservation.get(),
             state: State {
                 regs: std::array::from_fn(|i| unsafe {
                     ffi::dynarmic_get_reg(core.inst, i as u32)
@@ -103,6 +107,7 @@ impl Saved {
         Ok(Box::new(Self {
             owner: core.identity,
             state,
+            thumb_reservation: None,
         }))
     }
 
@@ -111,11 +116,12 @@ impl Saved {
         if snapshot.owner() != core.identity {
             return Err("Dynarmic CPU snapshot belongs to another processor".into());
         }
-        let state = &snapshot
+        let saved = snapshot
             .as_any()
             .downcast_ref::<Self>()
-            .ok_or("invalid Dynarmic snapshot type")?
-            .state;
+            .ok_or("invalid Dynarmic snapshot type")?;
+        let state = &saved.state;
+        core.shared.thumb_reservation.set(saved.thumb_reservation);
         if let (Some(current), Some(saved)) = (&core.shared.rprofile, &state.rprofile) {
             current.validate(saved, |address, bytes| core.shared.has_mmio(address, bytes))?;
             current.restore(saved);
@@ -207,6 +213,7 @@ mod tests {
         let fixture = Saved {
             owner: source.identity,
             state,
+            thumb_reservation: None,
         };
         source.restore(&fixture).unwrap();
         source.coprocessor(ttbr0, Some(0x4000)).unwrap();

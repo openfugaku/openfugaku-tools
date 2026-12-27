@@ -14,16 +14,16 @@ use serde_json::{Value, json};
 
 const DISTRIBUTOR: u64 = 0x10000;
 const CPU_INTERFACE: u64 = 0x18000;
-const DATA: u64 = 0x3000;
+pub(super) const DATA: u64 = 0x3000;
 /// The shared interrupt the test device drives; it targets core 0.
 const DEVICE_LINE: u32 = 32;
 /// Supervisor mode with IRQs taken, and with IRQs masked.
-const IRQS_ON: u32 = 0x53;
+pub(super) const IRQS_ON: u32 = 0x53;
 const IRQS_MASKED: u32 = 0xd3;
 const QUANTUM: usize = 8;
 
 const WFE: u32 = 0xe320_f002;
-const WFI: u32 = 0xe320_f003;
+pub(super) const WFI: u32 = 0xe320_f003;
 /// ADD r3,r3,#1: counts how far the program got.
 const COUNT: u32 = 0xe283_3001;
 /// STR r1,[r0,#0xf00]: writes r1 to the distributor's GICD_SGIR.
@@ -39,7 +39,7 @@ const HANDLER: [u32; 4] = [0xe286_6001, ACKNOWLEDGE, END, 0xe25e_f004];
 const SGI_TO_SELF: u32 = 0x0200_0001;
 
 #[derive(Clone, Copy)]
-enum Drive {
+pub(super) enum Drive {
     Pulse,
     Level(bool),
 }
@@ -69,11 +69,11 @@ impl Device for Line {
     }
 }
 
-struct Program<'a> {
-    cpsr: u32,
+pub(super) struct Program<'a> {
+    pub(super) cpsr: u32,
     /// The value the program writes to the distributor.
-    r1: u32,
-    words: &'a [u32],
+    pub(super) r1: u32,
+    pub(super) words: &'a [u32],
 }
 
 fn engines() -> Vec<&'static str> {
@@ -88,7 +88,7 @@ fn engines() -> Vec<&'static str> {
     engines
 }
 /// Every engine, with many instructions per engine run and with one.
-fn runs() -> Vec<(&'static str, u64)> {
+pub(super) fn runs() -> Vec<(&'static str, u64)> {
     engines()
         .into_iter()
         .flat_map(|engine| [(engine, 1000), (engine, 1)])
@@ -97,7 +97,7 @@ fn runs() -> Vec<(&'static str, u64)> {
 
 /// Exact Cortex-A7 cores on a GICv2 whose interrupts are all enabled. Core n
 /// starts at 0x1000 * (n + 1); all share the handler at the IRQ vector.
-fn board(engine: &str, programs: &[Program], line: &[(u64, Drive)]) -> Board {
+pub(super) fn board(engine: &str, programs: &[Program], line: &[(u64, Drive)]) -> Board {
     let cores = programs.len();
     let processors: Vec<_> = programs
         .iter()
@@ -179,7 +179,7 @@ fn board(engine: &str, programs: &[Program], line: &[(u64, Drive)]) -> Board {
 
 /// Run up to `total` board instructions, `step` per call, or until every core
 /// waits with nothing left to wake it.
-fn run_to(board: &mut Board, total: u64, step: u64) {
+pub(super) fn run_to(board: &mut Board, total: u64, step: u64) {
     loop {
         let before: u64 = board.instruction_counts().iter().sum();
         if before >= total {
@@ -194,14 +194,14 @@ fn run_to(board: &mut Board, total: u64, step: u64) {
     }
 }
 
-fn register(board: &Board, core: usize, register: Register) -> u64 {
+pub(super) fn register(board: &Board, core: usize, register: Register) -> u64 {
     scalar(board.cpu(core).unwrap(), register).unwrap()
 }
 
 /// Everything the engines must agree on: the board's saved state (timeline,
 /// instruction counts, waits, Event Registers, controller), each core's
 /// registers and the shared data words.
-fn everything(board: &Board) -> (Value, Vec<u64>, [u8; 8]) {
+pub(super) fn everything(board: &Board) -> (Value, Vec<u64>, [u8; 8]) {
     let mut registers = vec![];
     for core in 0..board.instruction_counts().len() {
         registers.extend(arm::CORE.iter().map(|&r| register(board, core, r)));

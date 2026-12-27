@@ -231,6 +231,153 @@ pub fn execute_exclusive_at(
     Ok(ExclusiveExecution::Completed)
 }
 
+/// What a processor's own value-checked monitor holds after a
+/// load-exclusive: the virtual address and the value that was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ValueReservation {
+    pub address: u32,
+    pub value: u64,
+}
+
+/// Execute a decoded, condition-passing exclusive against the processor's
+/// own value-checked monitor, as Unicorn runs the ones it translates itself
+/// (Thumb state on a board that performs the ARM-state ones): a
+/// store-exclusive succeeds when the reservation names its virtual address
+/// and memory still holds the value the load-exclusive read. Only a
+/// store-exclusive or CLREX of this kind ends the reservation. An exception
+/// entry or return, an ARM-state exclusive on the cluster monitor and other
+/// processors' stores of the same value do not. A store to another address
+/// fails without a memory access. One to the reserved address always writes:
+/// the new value, or the value it found when that is not the one loaded. The
+/// cluster monitor sees either as an ordinary store.
+pub fn execute_value_checked_exclusive_at(
+    cpu: &dyn Cpu,
+    word: u32,
+    offset: u32,
+    cpsr: u32,
+    reservation: &std::cell::Cell<Option<ValueReservation>>,
+    monitors: &exclusive::Shared,
+) -> Result<ExclusiveExecution, String> {
+    let scalar = |register| {
+        let mut bytes = [0; 8];
+        cpu.read_register(register, &mut bytes)?;
+        Ok::<u64, String>(u64::from_le_bytes(bytes))
+    };
+    let set = |register, value: u64| cpu.write_register(register, &(value as u32).to_le_bytes());
+    if word == CLREX {
+        reservation.set(None);
+        return Ok(ExclusiveExecution::Completed);
+    }
+    if cpsr & 0x200 != 0 {
+        return Err("big-endian ARMv7-A exclusives are unsupported".into());
+    }
+    let load = word & (1 << 20) != 0;
+    let rn = ((word >> 16) & 15) as usize;
+    let rd = ((word >> 12) & 15) as usize;
+    let rt = (word & 15) as usize;
+    let size = match (word >> 21) & 3 {
+        0 => 4,
+        1 => 8,
+        2 => 1,
+        _ => 2,
+    };
+    let pair = |r: usize| size == 8 && (r & 1 != 0 || r > 12);
+    if rn == 15
+        || rd == 15
+        || (load && pair(rd))
+        || (!load && (rt == 15 || rd == rn || rd == rt || pair(rt) || (size == 8 && rd == rt + 1)))
+    {
+        return Err(format!("unpredictable ARMv7-A exclusive {word:#010x}"));
+    }
+    let address = (scalar(arm::CORE[rn])? as u32).wrapping_add(offset);
+    let held = reservation.get();
+    if !load && held.map(|held| held.address) != Some(address) {
+        reservation.set(None);
+        set(arm::CORE[rd], 1)?;
+        return Ok(ExclusiveExecution::Completed);
+    }
+    if !u64::from(address).is_multiple_of(size as u64) {
+        return Err(format!("unaligned ARMv7-A exclusive at {address:#x}"));
+    }
+    let access = if load { Access::Read } else { Access::Write };
+    let fault = if let Some(permitted) = cpu.mpu_check(u64::from(address), size, access)? {
+        permitted.err().map(|status| DataAbort {
+            address,
+            status,
+            access,
+        })
+    } else {
+        exclusive_data_abort(
+            address,
+            access,
+            cpsr,
+            |crn, crm, opc2| {
+                cpu.coprocessor(
+                    arm::Coprocessor {
+                        cp: 15,
+                        wide: false,
+                        secure: 0,
+                        crn,
+                        crm,
+                        opc1: 0,
+                        opc2,
+                    },
+                    None,
+                )
+                .map(|value| value as u32)
+            },
+            |address| {
+                let mut bytes = [0; 4];
+                cpu.read_memory(u64::from(address), &mut bytes)?;
+                Ok(u32::from_le_bytes(bytes))
+            },
+        )?
+    };
+    if let Some(fault) = fault {
+        // The abort is taken before the instruction touches the monitor.
+        return Ok(ExclusiveExecution::DataAbort(fault));
+    }
+    let mapped = cpu.translate(u64::from(address), access)?;
+    // Refuses an access that is not to memory, as the cluster monitor does.
+    let physical = cpu.exclusive_address(mapped, size, access)?;
+    let mut bytes = [0; 8];
+    cpu.read_virtual(u64::from(address), Access::Read, &mut bytes[..size])?;
+    let now = u64::from_le_bytes(bytes);
+    if load {
+        reservation.set(Some(ValueReservation {
+            address,
+            value: now,
+        }));
+        set(arm::CORE[rd], now & 0xffff_ffff)?;
+        if size == 8 {
+            set(arm::CORE[rd + 1], now >> 32)?;
+        }
+    } else {
+        reservation.set(None);
+        let mask = if size == 8 {
+            u64::MAX
+        } else {
+            (1 << (8 * size)) - 1
+        };
+        let success = held.is_some_and(|held| held.value & mask == now);
+        if success {
+            let mut value = scalar(arm::CORE[rt])? & 0xffff_ffff;
+            if size == 8 {
+                value |= (scalar(arm::CORE[rt + 1])? & 0xffff_ffff) << 32;
+            }
+            cpu.write_memory(mapped, &value.to_le_bytes()[..size])?;
+        }
+        // A failed compare writes back what it read: memory keeps its bytes,
+        // and reservations on them end as for any store.
+        monitors
+            .lock()
+            .map_err(|_| "exclusive monitors poisoned")?
+            .written(Some((physical, size)))?;
+        set(arm::CORE[rd], u64::from(!success))?;
+    }
+    Ok(ExclusiveExecution::Completed)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DataAbort {
     pub address: u32,

@@ -4,7 +4,7 @@
 //! board-owned coprocessor reads, exclusives against the cluster monitor,
 //! the VFP access check) through each operation's ARM encoding.
 use super::{Core, ExecutionError, ffi, status::ReturnState};
-use fujimod_emulator_cpu::{arm::thumb, armv7a};
+use fujimod_emulator_cpu::{Model, arm::thumb, armv7a};
 
 /// ITSTATE bits of the CPSR.
 pub(super) const IT: u32 = 0x0600_fc00;
@@ -162,14 +162,31 @@ impl Core {
                 let Some(context) = context.filter(|_| self.board_owns_instructions.get()) else {
                     return Ok(Step::Jit { boundary: false });
                 };
-                match armv7a::execute_exclusive_at(
-                    self,
-                    word,
-                    offset,
-                    cpsr,
-                    context.owner,
-                    &context.monitors,
-                )? {
+                let executed = if self.model == Model::CortexA7 {
+                    // Unicorn runs a Cortex-A7's Thumb exclusives on its own
+                    // value-checked monitor, which the cluster monitor and
+                    // exception entries leave alone: a reservation taken in
+                    // Thumb state survives an interrupt whose handler takes
+                    // ARM-state locks.
+                    armv7a::execute_value_checked_exclusive_at(
+                        self,
+                        word,
+                        offset,
+                        cpsr,
+                        &self.shared.thumb_reservation,
+                        &context.monitors,
+                    )?
+                } else {
+                    armv7a::execute_exclusive_at(
+                        self,
+                        word,
+                        offset,
+                        cpsr,
+                        context.owner,
+                        &context.monitors,
+                    )?
+                };
+                match executed {
                     armv7a::ExclusiveExecution::Completed => {
                         self.shared.refresh_exclusive_stores()?;
                     }

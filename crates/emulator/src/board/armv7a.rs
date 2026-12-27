@@ -1063,3 +1063,5 @@ mod tests {
 
 #[cfg(test)]
 mod event_tests;
+#[cfg(test)]
+mod thumb_exclusive_tests;

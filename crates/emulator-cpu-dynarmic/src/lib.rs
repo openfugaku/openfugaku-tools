@@ -561,6 +561,9 @@ struct CoreShared {
     /// reservation and never takes the shared monitor lock.
     local_exclusive: Cell<bool>,
     local_reservation: Cell<Option<(u64, usize)>>,
+    /// A Cortex-A7's Thumb-state exclusives on a board that performs the
+    /// ARM-state ones: its own value-checked reservation, as on Unicorn.
+    thumb_reservation: Cell<Option<armv7a::ValueReservation>>,
     /// Raised by `CodeTracker` only when a brand-new backing page becomes watched.
     /// Used as the JIT store guard on Cortex-A7 during `window_write_pages`, where
     /// exclusive reservations are already protected per-page via `direct_pages`.
@@ -3214,6 +3217,7 @@ impl Core {
             exclusive_value: Cell::new(0),
             local_exclusive: Cell::new(false),
             local_reservation: Cell::new(None),
+            thumb_reservation: Cell::new(None),
             code_watch_guard: Default::default(),
             store_gate: RefCell::new(None),
             thumb_transfer_rejected: Cell::new(false),

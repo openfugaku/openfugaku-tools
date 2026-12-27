@@ -306,7 +306,7 @@ fn thumb_system_operations_match_unicorn() {
 }
 
 #[test]
-fn thumb_exclusives_use_the_cluster_monitor_like_unicorn() {
+fn thumb_exclusives_use_the_cores_own_monitor_like_unicorn() {
     let mut logs = [Box::default(), Box::default()];
     let cpus = backends(EXCLUSIVE, &mut logs);
     let monitors = exclusive::Shared::default();
@@ -323,8 +323,9 @@ fn thumb_exclusives_use_the_cluster_monitor_like_unicorn() {
         })
         .unwrap();
     }
-    let reservation = monitors.lock().unwrap().reservation(owner);
-    assert!(reservation.is_some());
+    // The reservation is the core's own: the cluster monitor, which holds
+    // the ARM-state ones, has none.
+    assert_eq!(monitors.lock().unwrap().reservation(owner), None);
     for cpu in &cpus {
         cpu.run(Run {
             begin: (get(&**cpu, Register::Pc) | 1).into(),
@@ -339,6 +340,44 @@ fn thumb_exclusives_use_the_cluster_monitor_like_unicorn() {
     let status = |r: usize| get(&*cpus[1], arm::CORE[r]);
     assert_eq!([status(3), status(5), status(8), status(10)], [0, 1, 0, 0]);
     assert_eq!(monitors.lock().unwrap().reservation(owner), None);
+}
+
+#[test]
+fn a_snapshot_keeps_a_thumb_reservation() {
+    let mut logs = [Box::default(), Box::default()];
+    let [_, dynarmic] = backends(EXCLUSIVE, &mut logs);
+    let monitors = exclusive::Shared::default();
+    let owner = monitors.lock().unwrap().register(64).unwrap();
+    dynarmic.set_armv7a_owner_exclusives(true).unwrap();
+    dynarmic.set_armv7a_exclusive_context(monitors, owner);
+    let steps = |begin: u32, instructions| {
+        dynarmic
+            .run(Run {
+                begin: begin.into(),
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(instructions),
+            })
+            .unwrap();
+    };
+    // Through the first LDREX, then its ADDS and STREX.
+    steps(CODE, 3);
+    let saved = dynarmic.snapshot(None).unwrap();
+    let pc = get(&*dynarmic, Register::Pc) | 1;
+    let word = u64::from(get(&*dynarmic, arm::CORE[2])) + 4;
+    let mut loaded = [0; 4];
+    dynarmic.read_memory(word, &mut loaded).unwrap();
+    steps(pc, 2);
+    assert_eq!(get(&*dynarmic, arm::CORE[3]), 0);
+    // Without a reservation the STREX fails.
+    dynarmic.write_memory(word, &loaded).unwrap();
+    steps(pc, 2);
+    assert_eq!(get(&*dynarmic, arm::CORE[3]), 1);
+    // The snapshot brings the reservation back with the registers.
+    dynarmic.restore(&*saved).unwrap();
+    dynarmic.write_memory(word, &loaded).unwrap();
+    steps(pc, 2);
+    assert_eq!(get(&*dynarmic, arm::CORE[3]), 0);
 }
 
 #[test]
