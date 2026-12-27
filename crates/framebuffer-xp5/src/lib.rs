@@ -1,6 +1,6 @@
 //! XP5 display DMA geometry. Emulator encoding is explicit and never inferred on hardware.
 pub mod emulator_codec;
-use fujimod_framebuffer::raster::{Alpha, PixelOrder, Plane};
+use fujimod_framebuffer::raster::{Alpha, PixelOrder, Plane, ZebraMode, ZebraOverlay};
 use serde::Deserialize;
 
 /// Pixel interpretation of a linear publication from the emulator converter.
@@ -134,9 +134,47 @@ pub struct Decoder<'a> {
     pub formats: [Encoding; 4],
     pub converted_osd: ConvertedOsd,
 }
+fn ycbcr10_to_rgba(word: u32) -> [u8; 4] {
+    let y = ((word & 0x3ff) >> 2) as i32;
+    let cb = (((word >> 10) & 0x3ff) >> 2) as i32 - 128;
+    let cr = (((word >> 20) & 0x3ff) >> 2) as i32 - 128;
+    let r = (y + ((359 * cr + 128) >> 8)).clamp(0, 255) as u8;
+    let g = (y - ((88 * cb + 183 * cr + 128) >> 8)).clamp(0, 255) as u8;
+    let b = (y + ((454 * cb + 128) >> 8)).clamp(0, 255) as u8;
+    [r, g, b, 255]
+}
 impl Decoder<'_> {
     fn r(&self, o: u64) -> u32 {
         self.regs[o as usize / 4]
+    }
+    fn r_opt(&self, o: u64) -> u32 {
+        self.regs.get(o as usize / 4).copied().unwrap_or(0)
+    }
+    /// XP5 per-plane hardware zebra / highlight-alert block at picture base +0x30..+0x40:
+    /// +0x30: bits[1:0] mode (0=off, 1=zebra right, 2=zebra left, 3=solid highlight alert),
+    ///        bits[23:16] stripe pitch in pixels;
+    /// +0x38: bits[9:0] min_y10, bits[25:16] max_y10;
+    /// +0x3c/+0x40: 10-bit packed YCbCr replacement colors `(Cr10<<20)|(Cb10<<10)|Y10`.
+    fn decode_zebra(&self, a: u64) -> Option<ZebraOverlay> {
+        let ctrl = self.r_opt(a + 0x30);
+        let mode = match ctrl & 3 {
+            1 => ZebraMode::Right,
+            2 => ZebraMode::Left,
+            3 => ZebraMode::Solid,
+            _ => return None,
+        };
+        let range = self.r_opt(a + 0x38);
+        let min_y10 = (range & 0x3ff) as u16;
+        let max_y10 = ((range >> 16) & 0x3ff) as u16;
+        let pitch = (((ctrl >> 16) & 0xff) as u8).max(1);
+        Some(ZebraOverlay {
+            mode,
+            min_y10,
+            max_y10,
+            pitch,
+            color1: ycbcr10_to_rgba(self.r_opt(a + 0x3c)),
+            color2: ycbcr10_to_rgba(self.r_opt(a + 0x40)),
+        })
     }
     pub fn planes(
         &self,
@@ -251,6 +289,9 @@ impl Decoder<'_> {
                 order,
                 alpha: Alpha::Straight,
                 plane_alpha: 255,
+                flip_x: false,
+                flip_y: false,
+                zebra: self.decode_zebra(a),
             });
         }
         for n in 0..2 {
@@ -358,6 +399,13 @@ impl Decoder<'_> {
                     (order, h.stride)
                 }
             };
+            // Bits 16..17 on converted OSD planes select hardware H/V mirror
+            // (0x30001 = 180-degree flip used by vertical 90° HUD scanout).
+            let (flip_x, flip_y) = if raw_order.is_none() {
+                ((ctrl >> 16) & 1 != 0, (ctrl >> 17) & 1 != 0)
+            } else {
+                (false, false)
+            };
             planes.push(Plane {
                 address,
                 stride,
@@ -373,6 +421,9 @@ impl Decoder<'_> {
                 order,
                 alpha,
                 plane_alpha: 255,
+                flip_x,
+                flip_y,
+                zebra: None,
             });
         }
         Ok((planes, messages))
@@ -675,5 +726,74 @@ mod tests {
         regs[0x370 / 4] = 8;
         let error = decode(0, &regs).unwrap_err();
         assert!(error.contains("address-high"), "{error}");
+    }
+
+    #[test]
+    fn converted_osd_control_bits_select_horizontal_and_vertical_flip() {
+        const PRIMARY: u64 = 0x1000;
+        const SECONDARY: u64 = 0x2000;
+        let pixels = [128, 10, 20, 30];
+        let header = emulator_codec::encode(PRIMARY, 1, 1, &pixels).unwrap();
+        let mut regs = vec![0; REGISTER_BYTES / 4];
+        regs[8 / 4] = 1 << 20;
+        let osd = 0x58 / 4;
+        regs[osd + 1] = PRIMARY as u32;
+        regs[osd + 3] = SECONDARY as u32;
+        regs[osd + 4] = 0x30001; // bits 16..17: flip_x + flip_y (180-degree mirror)
+        regs[osd + 6] = 1 | 1 << 16;
+        regs[osd + 8] = 1 | 1 << 16;
+        regs[osd + 9] = 4096 | 4096 << 16;
+        let decoder = Decoder {
+            bank: 1,
+            regs: &regs,
+            formats: [Encoding::EmulatorConverted; 4],
+            converted_osd: ConvertedOsd::default(),
+        };
+        let (planes, _) = decoder
+            .planes(|address, size| match (address, size) {
+                (SECONDARY, emulator_codec::HEADER_BYTES) => Ok(header.to_vec()),
+                _ => panic!("unexpected read {address:#x} + {size}"),
+            })
+            .unwrap();
+        assert_eq!(planes.len(), 1);
+        assert!(planes[0].flip_x);
+        assert!(planes[0].flip_y);
+    }
+
+    #[test]
+    fn picture_zebra_and_highlight_alert_registers_decode_colors_and_bounds() {
+        let mut regs = regs_with(1, 2, &playback_preview());
+        assert_eq!(decode(1, &regs).unwrap()[0].zebra, None);
+
+        // Live View Highlight Alert on bank1 group2 (base 0x3fc, zebra 0x42c..0x43c)
+        regs[0x42c / 4] = 0x000a_0103; // pitch=10, mode=3 (Solid)
+        regs[0x430 / 4] = 0x0000_0001;
+        regs[0x434 / 4] = 0x03ff_03f0; // [1008..=1023]
+        regs[0x438 / 4] = 0x2008_0000; // 10-bit YCbCr black (0, 512, 512)
+        regs[0x43c / 4] = 0x2008_03fc; // 10-bit YCbCr white (1020, 512, 512)
+        let zebra = decode(1, &regs).unwrap()[0].zebra.unwrap();
+        assert_eq!(
+            zebra,
+            ZebraOverlay {
+                mode: ZebraMode::Solid,
+                min_y10: 0x3f0,
+                max_y10: 0x3ff,
+                pitch: 10,
+                color1: [0, 0, 0, 255],
+                color2: [255, 255, 255, 255],
+            }
+        );
+
+        regs[0x42c / 4] = 0x0008_0101;
+        assert_eq!(
+            decode(1, &regs).unwrap()[0].zebra.unwrap().mode,
+            ZebraMode::Right
+        );
+        assert_eq!(decode(1, &regs).unwrap()[0].zebra.unwrap().pitch, 8);
+        regs[0x42c / 4] = 0x0008_0102;
+        assert_eq!(
+            decode(1, &regs).unwrap()[0].zebra.unwrap().mode,
+            ZebraMode::Left
+        );
     }
 }

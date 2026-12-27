@@ -191,6 +191,9 @@ impl Decoder<'_> {
             order,
             alpha: Default::default(),
             plane_alpha: alpha,
+            flip_x: false,
+            flip_y: false,
+            zebra: None,
         }))
     }
 }

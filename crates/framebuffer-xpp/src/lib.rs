@@ -172,6 +172,9 @@ impl Decoder<'_> {
                 order: PixelOrder::YyCbCr,
                 alpha: Default::default(),
                 plane_alpha: 255,
+                flip_x: false,
+                flip_y: false,
+                zebra: None,
             };
             capture.video = Some(
                 raster::capture(

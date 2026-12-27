@@ -52,6 +52,63 @@ pub enum Alpha {
     Premultiplied,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZebraMode {
+    /// Diagonal stripes leaning right (`/`), alternating `color1` and `color2`.
+    Right,
+    /// Diagonal stripes leaning left (`\`), alternating `color1` and `color2`.
+    Left,
+    /// Solid fill with `color1` (used by Live View / Playback Highlight Alert).
+    Solid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZebraOverlay {
+    pub mode: ZebraMode,
+    /// 10-bit luma bounds `[min_y10, max_y10]` (`0..=1023`), compared against `y_full << 2`.
+    pub min_y10: u16,
+    pub max_y10: u16,
+    /// Diagonal stripe width in pixels (at least 1).
+    pub pitch: u8,
+    /// Primary replacement RGBA color (solid fill for `Solid`, even stripe for `Right`/`Left`).
+    pub color1: [u8; 4],
+    /// Secondary replacement RGBA color (odd stripe for `Right`/`Left`).
+    pub color2: [u8; 4],
+}
+
+impl ZebraOverlay {
+    #[inline(always)]
+    fn sample(self, y8: u8, x: usize, y: usize) -> Option<[u8; 4]> {
+        // Expand studio-range Y (16..=235, matching PixelOrder::YyCbCr::rgba) to full-range
+        // 8-bit luma (0..=255), then zero-pad to 10-bit (y_full << 2, max 1020 < 0x3ff) so
+        // XP5 thresholds (e.g. 0x3f0..=0x3ff ON vs 0x3ff..=0x3ff OFF) match accurately.
+        let y_full = (((i32::from(y8) - 16).max(0) * 298 + 128) >> 8).clamp(0, 255) as u16;
+        let y10 = y_full << 2;
+        if y10 < self.min_y10 || y10 > self.max_y10 {
+            return None;
+        }
+        let pitch = usize::from(self.pitch.max(1));
+        Some(match self.mode {
+            ZebraMode::Solid => self.color1,
+            ZebraMode::Right => {
+                if ((x + y) / pitch).is_multiple_of(2) {
+                    self.color1
+                } else {
+                    self.color2
+                }
+            }
+            ZebraMode::Left => {
+                let diag = x.wrapping_add(pitch * 16384).wrapping_sub(y);
+                if (diag / pitch).is_multiple_of(2) {
+                    self.color1
+                } else {
+                    self.color2
+                }
+            }
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plane {
     pub address: u64,
@@ -71,6 +128,11 @@ pub struct Plane {
     /// One alpha for the whole plane, applied on top of each pixel's own
     /// alpha. 255 leaves the pixels' alpha unchanged.
     pub plane_alpha: u8,
+    /// Mirror source samples horizontally / vertically across the source rectangle.
+    pub flip_x: bool,
+    pub flip_y: bool,
+    /// Optional hardware luma-range zebra / highlight-alert overlay (YUV planes).
+    pub zebra: Option<ZebraOverlay>,
 }
 /// Rows captured at the existing scanout phase, before any host composition.
 #[derive(PartialEq)]
@@ -163,6 +225,7 @@ pub fn capture_into(
     let mut pixels = vec![0; rows.len() * row_bytes];
     if !pixels.is_empty()
         && !nv12
+        && !p.flip_y
         && row_start == 0
         && row_bytes == p.stride as usize
         && p.sampling
@@ -185,11 +248,15 @@ pub fn capture_into(
     let mut luma = vec![0; if nv12 { columns } else { 0 }];
     let mut chroma = vec![0; luma.len()];
     for (y, row) in rows.zip(pixels.chunks_exact_mut(row_bytes)) {
-        let sy = p.source_y
-            + p.sampling.map_or_else(
-                || (y - p.work_y) * p.source_height / p.work_height,
-                |q| (y - p.work_y) * q[1] / 4096,
-            );
+        let sampled_y = p.sampling.map_or_else(
+            || (y - p.work_y) * p.source_height / p.work_height,
+            |q| (y - p.work_y) * q[1] / 4096,
+        );
+        let sy = if p.flip_y {
+            p.source_y + p.source_height.saturating_sub(1).saturating_sub(sampled_y)
+        } else {
+            p.source_y + sampled_y
+        };
         let address = p
             .address
             .checked_add(sy as u64 * p.stride as u64)
@@ -322,6 +389,8 @@ pub fn composite_snapshot(
     let yuv = matches!(p.order, PixelOrder::YyCbCr | PixelOrder::Nv12 { .. });
     let shown_width = p.work_width.min(width) as usize;
     if yuv
+        && !p.flip_x
+        && p.zebra.is_none()
         && p.plane_alpha == 255
         && p.sampling.is_none_or(|q| q[0] == 4096)
         && p.source_x == 0
@@ -379,6 +448,7 @@ pub fn composite_snapshot(
     // The unscaled fast path blends as `blend` does for an opaque plane; a
     // plane-wide alpha (`plane_alpha`) takes the general path below.
     if !yuv
+        && !p.flip_x
         && p.plane_alpha == 255
         && p.sampling.is_none_or(|q| q[0] == 4096)
         && p.source_width == p.work_width
@@ -424,21 +494,29 @@ pub fn composite_snapshot(
             let sample = p
                 .sampling
                 .map_or_else(|| x * p.source_width / p.work_width, |q| x * q[0] / 4096);
-            (sample + source_phase) as usize
+            let sx = if p.flip_x {
+                p.source_width.saturating_sub(1).saturating_sub(sample)
+            } else {
+                sample
+            };
+            (sx + source_phase) as usize
         })
         .collect();
     let output_rows = rgba
         .chunks_exact_mut(width as usize * 4)
         .skip(p.work_y as usize);
     let output_span = p.work_x as usize * 4..end as usize * 4;
-    for (row, output) in s.rows().zip(output_rows) {
+    for (row_idx, (row, output)) in s.rows().zip(output_rows).enumerate() {
         let (pixels, _) = output[output_span.clone()].as_chunks_mut::<4>();
         if yuv {
-            for (&column, out) in columns.iter().zip(pixels) {
+            let canvas_y = p.work_y as usize + row_idx;
+            for (col_idx, (&column, out)) in columns.iter().zip(pixels).enumerate() {
                 let pair = (column & !1) * 2;
+                let y8 = row[pair + (column & 1)];
                 let color = p
-                    .order
-                    .rgba(&[row[pair + (column & 1)], row[pair + 2], row[pair + 3]]);
+                    .zebra
+                    .and_then(|z| z.sample(y8, p.work_x as usize + col_idx, canvas_y))
+                    .unwrap_or_else(|| p.order.rgba(&[y8, row[pair + 2], row[pair + 3]]));
                 if p.plane_alpha == 255 {
                     *out = color;
                 } else {
@@ -518,6 +596,9 @@ mod tests {
             order: PixelOrder::Abgr,
             alpha: Alpha::Straight,
             plane_alpha: 255,
+            flip_x: false,
+            flip_y: false,
+            zebra: None,
         };
         let source = [
             [0, 0, 0, 0],
@@ -570,6 +651,9 @@ mod tests {
             order: PixelOrder::Abgr,
             alpha: Alpha::Premultiplied,
             plane_alpha: 255,
+            flip_x: false,
+            flip_y: false,
+            zebra: None,
         };
         for (source, background, expected) in [
             ([0, 3, 2, 1], [20, 100, 200, 10], [20, 100, 200, 10]),
@@ -605,6 +689,9 @@ mod tests {
             order: PixelOrder::YyCbCr,
             alpha: Alpha::Straight,
             plane_alpha: 255,
+            flip_x: false,
+            flip_y: false,
+            zebra: None,
         };
         let read = |at: u64, bytes: usize| Ok(rows.as_flattened()[at as usize..][..bytes].to_vec());
         for (width, height) in [(2, 2), (3, 2), (4, 3), (6, 4)] {
@@ -639,6 +726,9 @@ mod tests {
             order: PixelOrder::Bgra,
             alpha: Alpha::Straight,
             plane_alpha: 255,
+            flip_x: false,
+            flip_y: false,
+            zebra: None,
         };
         let pixels = [0, 0, 0, 0, 15, 30, 90, 255, 45, 120, 60, 128];
         let read = |at: u64, out: &mut [u8]| {
@@ -692,6 +782,9 @@ mod tests {
             order: PixelOrder::Bgra,
             alpha: Alpha::Straight,
             plane_alpha: 255,
+            flip_x: false,
+            flip_y: false,
+            zebra: None,
         };
         let memory = [15, 30, 90, 255, 15, 30, 90, 255, 15, 30, 91, 255];
         let at = |address| {
@@ -739,6 +832,9 @@ mod tests {
             order,
             alpha: Alpha::Straight,
             plane_alpha,
+            flip_x: false,
+            flip_y: false,
+            zebra: None,
         };
         let blend = |order, alpha, bytes: [u8; 4]| {
             let mut rgba = [0, 0, 0, 255].repeat(2);
@@ -765,5 +861,176 @@ mod tests {
         for n in 0u32..=65534 {
             assert_eq!(div255(n), (n / 255) as u8, "mismatch at {n}");
         }
+    }
+
+    #[test]
+    fn flip_x_and_flip_y_rotate_source_plane_180_degrees() {
+        let source = [
+            // row 0: red, green
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            // row 1: blue, white
+            [0, 0, 255, 255],
+            [255, 255, 255, 255],
+        ]
+        .concat();
+        let plane = Plane {
+            address: 0,
+            stride: 8,
+            source_x: 0,
+            source_y: 0,
+            source_width: 2,
+            source_height: 2,
+            sampling: Some([4096, 4096]),
+            work_x: 0,
+            work_y: 0,
+            work_width: 2,
+            work_height: 2,
+            order: PixelOrder::Rgba,
+            alpha: Alpha::Straight,
+            plane_alpha: 255,
+            flip_x: true,
+            flip_y: true,
+            zebra: None,
+        };
+        let mut out = [0u8; 16];
+        composite(
+            |addr, len| Ok(source[addr as usize..][..len].to_vec()),
+            plane,
+            2,
+            2,
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            [
+                255, 255, 255, 255, 0, 0, 255, 255, // row 0: white, blue
+                0, 255, 0, 255, 255, 0, 0, 255, // row 1: green, red
+            ]
+        );
+    }
+
+    #[test]
+    fn zebra_solid_highlight_alert_and_diagonal_stripes() {
+        // 4x2 studio-range YyCbCr frame: x=0..1 white (Y=235 -> full 255),
+        // x=2 mid-gray (Y=126 -> full 128), x=3 black (Y=16 -> full 0)
+        let row = [235u8, 235, 128, 128, 126, 16, 128, 128];
+        let rows = [row, row].concat();
+        let base = Plane {
+            address: 0,
+            stride: 8,
+            source_x: 0,
+            source_y: 0,
+            source_width: 4,
+            source_height: 2,
+            sampling: Some([4096, 4096]),
+            work_x: 0,
+            work_y: 0,
+            work_width: 4,
+            work_height: 2,
+            order: PixelOrder::YyCbCr,
+            alpha: Alpha::Straight,
+            plane_alpha: 255,
+            flip_x: false,
+            flip_y: false,
+            zebra: None,
+        };
+        let read = |at: u64, n: usize| Ok(rows[at as usize..][..n].to_vec());
+
+        // Solid highlight alert ON (0x3f0..=0x3ff): Y=255 becomes black; mid-gray & black untouched
+        let mut on = vec![0u8; 4 * 2 * 4];
+        composite(
+            read,
+            Plane {
+                zebra: Some(ZebraOverlay {
+                    mode: ZebraMode::Solid,
+                    min_y10: 0x3f0,
+                    max_y10: 0x3ff,
+                    pitch: 10,
+                    color1: [0, 0, 0, 255],
+                    color2: [255, 255, 255, 255],
+                }),
+                ..base
+            },
+            4,
+            2,
+            &mut on,
+        )
+        .unwrap();
+        assert_eq!(&on[0..4], &[0, 0, 0, 255]);
+        assert_eq!(&on[4..8], &[0, 0, 0, 255]);
+        assert_eq!(&on[8..12], &[128, 128, 128, 255]);
+        assert_eq!(&on[12..16], &[0, 0, 0, 255]);
+
+        // Solid highlight alert OFF blink phase (0x3ff..=0x3ff): Y=255 stays white
+        let mut off = vec![0u8; 4 * 2 * 4];
+        composite(
+            read,
+            Plane {
+                zebra: Some(ZebraOverlay {
+                    mode: ZebraMode::Solid,
+                    min_y10: 0x3ff,
+                    max_y10: 0x3ff,
+                    pitch: 10,
+                    color1: [0, 0, 0, 255],
+                    color2: [255, 255, 255, 255],
+                }),
+                ..base
+            },
+            4,
+            2,
+            &mut off,
+        )
+        .unwrap();
+        assert_eq!(&off[0..4], &[255, 255, 255, 255]);
+
+        // Diagonal Right stripes (pitch=1): (0,0)=color1, (1,0)=color2, (0,1)=color2, (1,1)=color1
+        let mut diag = vec![0u8; 4 * 2 * 4];
+        composite(
+            read,
+            Plane {
+                zebra: Some(ZebraOverlay {
+                    mode: ZebraMode::Right,
+                    min_y10: 0x3f0,
+                    max_y10: 0x3ff,
+                    pitch: 1,
+                    color1: [255, 0, 0, 255],
+                    color2: [0, 0, 255, 255],
+                }),
+                ..base
+            },
+            4,
+            2,
+            &mut diag,
+        )
+        .unwrap();
+        assert_eq!(&diag[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&diag[4..8], &[0, 0, 255, 255]);
+        assert_eq!(&diag[16..20], &[0, 0, 255, 255]);
+        assert_eq!(&diag[20..24], &[255, 0, 0, 255]);
+
+        // Shadow range (0..=12): alerts Y=0 pixel only with cyan
+        let mut shadow = vec![0u8; 4 * 2 * 4];
+        composite(
+            read,
+            Plane {
+                zebra: Some(ZebraOverlay {
+                    mode: ZebraMode::Solid,
+                    min_y10: 0,
+                    max_y10: 12,
+                    pitch: 10,
+                    color1: [0, 255, 255, 255],
+                    color2: [255, 255, 255, 255],
+                }),
+                ..base
+            },
+            4,
+            2,
+            &mut shadow,
+        )
+        .unwrap();
+        assert_eq!(&shadow[0..4], &[255, 255, 255, 255]);
+        assert_eq!(&shadow[12..16], &[0, 255, 255, 255]);
     }
 }
