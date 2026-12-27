@@ -50,14 +50,14 @@ export function otherScreens(body: string): OtherScreen[] {
 }
 
 /** Bodies whose hand-arranged panel also places controls the session does not wire. */
-const SHOWS_UNWIRED: ReadonlySet<string> = new Set(['xh2', 'xs20', 'xt3', 'xt30ii']);
+const SHOWS_UNWIRED: ReadonlySet<string> = new Set(['x100vi', 'xh2', 'xs20', 'xt3', 'xt30ii']);
 
 /**
  * Build the panel from the native session's own input catalog: the body's
  * hand-arranged panel (packages/emulator-ui/src/panels/<body>.json, shared
- * with the web app) when its inputs are in the session. The X-H2, X-S20 and
- * X-T30 II layouts also show controls that are still unwired, using the
- * renderer’s disabled state.
+ * with the web app) when its inputs are in the session. The X100VI, X-H2,
+ * X-S20, X-T3 and X-T30 II layouts also show controls that are still unwired,
+ * using the renderer’s disabled state.
  */
 export function nativePanel(
   body: string,

@@ -3,6 +3,8 @@ import type { ControlInput } from 'fujimod/emulator';
 import { expect, test } from 'vite-plus/test';
 import catalog from '../../../packages/emulator-ui/src/ui/fixtures/catalog-inputs.json';
 import controls from '../../../catalog/bodies/x70/controls.json';
+import x100viControls from '../../../catalog/bodies/x100vi/controls.json';
+import x100viPanel from '@fujimod/emulator-ui/panels/x100vi.json';
 import xh2Controls from '../../../catalog/bodies/xh2/controls.json';
 import xh2Panel from '@fujimod/emulator-ui/panels/xh2.json';
 import xs20Controls from '../../../catalog/bodies/xs20/controls.json';
@@ -32,6 +34,11 @@ test('a body without a hand-arranged panel gets the default layout', () => {
     combos: [],
     layout: [],
   });
+});
+
+test('the X100VI panel keeps controls the session has yet to wire', () => {
+  const panel = nativePanel('x100vi', [], x100viControls as PhysicalControls);
+  expect(panel.layout).toEqual(x100viPanel.layout);
 });
 
 test('the X-H2 panel keeps controls the session has yet to wire', () => {

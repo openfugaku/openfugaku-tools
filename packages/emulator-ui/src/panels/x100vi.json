@@ -1,0 +1,197 @@
+{
+  "schema": 1,
+  "body": "x100vi",
+  "detentSounds": {
+    "aperture_ring": "soft",
+    "exposure_compensation_dial": "crisp",
+    "control_ring": "fine",
+    "focus_ring": "fine",
+    "front_command_dial": "compact",
+    "rear_command_dial": "compact"
+  },
+  "layout": [
+    {
+      "kind": "grid",
+      "className": "g2",
+      "children": [
+        {
+          "kind": "control",
+          "id": "exposure_compensation_dial",
+          "variant": "dial",
+          "caption": "EV",
+          "labels": {
+            "0": "±0"
+          }
+        },
+        {
+          "kind": "control",
+          "id": "aperture_ring",
+          "variant": "dial",
+          "caption": "APERTURE"
+        },
+        {
+          "kind": "control",
+          "id": "control_ring",
+          "variant": "ticks",
+          "caption": "CONTROL RING"
+        },
+        {
+          "kind": "control",
+          "id": "focus_ring",
+          "variant": "ticks",
+          "caption": "FOCUS RING"
+        }
+      ]
+    },
+    {
+      "kind": "space"
+    },
+    {
+      "kind": "grid",
+      "className": "g2",
+      "children": [
+        {
+          "kind": "control",
+          "id": "shutter_button",
+          "variant": "shutter",
+          "caption": "SHUTTER"
+        },
+        {
+          "kind": "control",
+          "id": "power_switch",
+          "variant": "segment",
+          "operation": "power",
+          "caption": "POWER",
+          "labels": {
+            "ON": "ON",
+            "OFF": "OFF"
+          }
+        },
+        {
+          "kind": "control",
+          "id": "front_command_dial",
+          "variant": "ticks",
+          "caption": "FRONT DIAL"
+        },
+        {
+          "kind": "control",
+          "id": "focus_mode_selector",
+          "variant": "segment",
+          "caption": "FOCUS",
+          "labels": {
+            "S": "S",
+            "C": "C",
+            "M": "M"
+          }
+        },
+        {
+          "kind": "row",
+          "className": "pairrow",
+          "children": [
+            {
+              "kind": "control",
+              "id": "fn1_button",
+              "variant": "key",
+              "face": ["Fn1"]
+            },
+            {
+              "kind": "control",
+              "id": "fn2_button",
+              "variant": "key",
+              "face": ["Fn2"]
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "id": "viewfinder_selector",
+          "variant": "key",
+          "caption": "VIEW",
+          "face": ["OVF", "EVF"]
+        }
+      ]
+    },
+    {
+      "kind": "divider"
+    },
+    {
+      "kind": "grid",
+      "className": "back",
+      "children": [
+        {
+          "kind": "column",
+          "className": "c1",
+          "children": [
+            {
+              "kind": "grid",
+              "className": "side-keys",
+              "children": [
+                {
+                  "kind": "control",
+                  "id": "drive_delete_button",
+                  "variant": "key",
+                  "face": ["DRIVE", "DELETE"]
+                },
+                {
+                  "kind": "control",
+                  "id": "af_ae_lock_button",
+                  "variant": "key",
+                  "face": ["AEL", "AFL"]
+                },
+                {
+                  "kind": "control",
+                  "id": "playback_button",
+                  "variant": "key",
+                  "icon": "playback"
+                },
+                {
+                  "kind": "control",
+                  "id": "disp_back_button",
+                  "variant": "key",
+                  "face": ["DISP", "BACK"]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "column",
+          "className": "c2 clusters",
+          "children": [
+            {
+              "kind": "control",
+              "id": "rear_command_dial",
+              "variant": "ticks",
+              "caption": "REAR DIAL"
+            },
+            {
+              "kind": "control",
+              "id": "quick_menu_button",
+              "variant": "key",
+              "face": ["Q"]
+            },
+            {
+              "kind": "dpad",
+              "id": "focus_stick",
+              "caption": "FOCUS LEVER",
+              "bindings": {
+                "up": "focus_stick.up",
+                "down": "focus_stick.down",
+                "left": "focus_stick.left",
+                "right": "focus_stick.right",
+                "center": "focus_stick"
+              }
+            },
+            {
+              "kind": "control",
+              "id": "menu_ok_button",
+              "variant": "key",
+              "face": ["MENU", "OK"]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "combos": []
+}
