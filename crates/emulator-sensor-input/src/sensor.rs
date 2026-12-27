@@ -2368,6 +2368,7 @@ mod tests {
             lines: 5184,
             packed12: false,
             phase: (3, 2),
+            cfa: Cfa::XTrans,
             exposure: 1.5,
         };
         let sensor = Sensor::new(None, gates((0, 0)));

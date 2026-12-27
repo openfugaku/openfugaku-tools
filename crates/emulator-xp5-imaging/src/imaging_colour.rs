@@ -2825,7 +2825,8 @@ mod tests {
         {
             chunk.copy_from_slice(&11000u16.to_le_bytes());
         }
-        let raw = xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0)).unwrap();
+        let raw =
+            xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0), xtrans::Cfa::XTrans).unwrap();
         let linear = linear_levels_unclipped(&xtrans::Response::xt5(1.0));
         let field = Shading::quadratic(
             TEST_CALIBRATION.shading.unwrap(),
@@ -2897,7 +2898,8 @@ mod tests {
         {
             chunk.copy_from_slice(&11000u16.to_le_bytes());
         }
-        let raw = xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0)).unwrap();
+        let raw =
+            xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0), xtrans::Cfa::XTrans).unwrap();
         let linear = linear_levels_unclipped(&xtrans::Response::xt5(1.0));
         // A flat table of 1.0: the field is 1.0 everywhere, the stage's gain is E = 0.59.
         let field = Shading {
@@ -3019,7 +3021,8 @@ mod tests {
         for y in 0..lines {
             xtrans::mosaic_line(&flat, y, &mut bytes[y * pitch..y * pitch + 2 * width]);
         }
-        let raw = xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0)).unwrap();
+        let raw =
+            xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0), xtrans::Cfa::XTrans).unwrap();
         let levels = linear_levels(&xtrans::Response::NEUTRAL);
         let plain = path(&stock());
         let bilinear = plain.clone().with_bilinear();
@@ -3049,7 +3052,8 @@ mod tests {
         for y in 0..lines {
             xtrans::mosaic_line(&picture, y, &mut bytes[y * pitch..y * pitch + 2 * width]);
         }
-        let raw = xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0)).unwrap();
+        let raw =
+            xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0), xtrans::Cfa::XTrans).unwrap();
         let levels = linear_levels(&xtrans::Response::NEUTRAL);
         let plain = path(&stock());
         let bilinear = plain.clone().with_bilinear();
@@ -3174,7 +3178,8 @@ mod tests {
         for y in 0..lines {
             xtrans::mosaic_line(&picture, y, &mut bytes[y * pitch..y * pitch + 2 * width]);
         }
-        let raw = xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0)).unwrap();
+        let raw =
+            xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0), xtrans::Cfa::XTrans).unwrap();
         let levels = linear_levels(&xtrans::Response::NEUTRAL);
         let plain = path(&stock());
         let bilinear = plain.clone().with_bilinear();
@@ -3504,7 +3509,8 @@ mod tests {
         for y in 0..lines {
             xtrans::mosaic_line(&picture, y, &mut bytes[y * pitch..y * pitch + 2 * width]);
         }
-        let raw = xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0)).unwrap();
+        let raw =
+            xtrans::Raw::new(&bytes, pitch, width, lines, (0, 0), xtrans::Cfa::XTrans).unwrap();
         let levels = linear_levels(&xtrans::Response::NEUTRAL);
         let words = group13_words();
         let get = |o: u64| words.get(&o).copied().unwrap_or(0);

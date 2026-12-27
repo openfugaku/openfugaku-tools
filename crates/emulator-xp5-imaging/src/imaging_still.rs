@@ -959,7 +959,14 @@ pub fn rifp_run(
     raw: Option<StillRaw>,
     default_cfa: xtrans::Cfa,
 ) -> Result<YcPicture, String> {
-    rifp_run_with_lut(cx, word, raw, default_cfa, None, super::colour::CardRawCalibration::default())
+    rifp_run_with_lut(
+        cx,
+        word,
+        raw,
+        default_cfa,
+        None,
+        super::colour::CardRawCalibration::default(),
+    )
 }
 
 /// One RIFP still run with an optional `0xff960000..0xff96d000` film 3D LUT memory.
@@ -1175,7 +1182,15 @@ pub fn rifp_into_resz(
     default_cfa: xtrans::Cfa,
     job: &ReszJob,
 ) -> Result<(), String> {
-    rifp_into_resz_with_lut(cx, word, raw, default_cfa, job, None, super::colour::CardRawCalibration::default())
+    rifp_into_resz_with_lut(
+        cx,
+        word,
+        raw,
+        default_cfa,
+        job,
+        None,
+        super::colour::CardRawCalibration::default(),
+    )
 }
 
 /// [`rifp_into_resz`] with an optional `0xff960000..0xff96d000` film 3D LUT memory.
@@ -1425,12 +1440,17 @@ fn rifp_lines(
             let path = path
                 .with_gain_row(word)
                 .with_lut(lut)
-                .with_bilinear()
                 .with_group13(word)
                 .with_luma_filter(word)
-                .with_chroma_ratio()
                 .with_extra_colour(word)
                 .with_selective_colour(word);
+            // The bilinear same-colour stencil and the colour-ratio refinement are the
+            // X-Trans law of this calibration; a Bayer window keeps the nearest-site law.
+            let path = if raw.cfa() == xtrans::Cfa::XTrans {
+                path.with_bilinear().with_chroma_ratio()
+            } else {
+                path
+            };
             match shading {
                 Some(shading) => path.with_shading(shading),
                 None => path,
@@ -1963,7 +1983,13 @@ mod tests {
         // RAW input mode, no still RAW record: the card-RAW develop without a calibration
         // (level gain 1.0) is the reference exposure.
         let card = |o: u64| if o == 0x08 { 0x1122_0000 } else { words(o) };
-        rifp_run(&mut Cx::new(&mut host, 0, 0, 0), card, None).unwrap();
+        rifp_run(
+            &mut Cx::new(&mut host, 0, 0, 0),
+            card,
+            None,
+            xtrans::Cfa::XTrans,
+        )
+        .unwrap();
         let neutral_level = host.ram[0x1000];
         assert_eq!(
             neutral_level, 128,
@@ -1978,6 +2004,7 @@ mod tests {
             &mut Cx::new(&mut host, 0, 0, 0),
             card,
             None,
+            xtrans::Cfa::XTrans,
             None,
             calibration,
         )
@@ -1994,7 +2021,13 @@ mod tests {
             exposure: 1.,
             ..Default::default()
         };
-        rifp_run(&mut Cx::new(&mut host, 0, 0, 0), card, Some(record)).unwrap();
+        rifp_run(
+            &mut Cx::new(&mut host, 0, 0, 0),
+            card,
+            Some(record),
+            xtrans::Cfa::XTrans,
+        )
+        .unwrap();
         let record_level = host.ram[0x1000];
         assert_eq!(record_level, 128, "reference exposure keeps the sRGB byte");
         let expect =
@@ -3303,6 +3336,7 @@ mod tests {
             lines: 12,
             packed12: false,
             phase: (0, 0),
+            cfa: Default::default(),
             exposure,
         });
         let shared = YcOutput::default();
@@ -3862,7 +3896,7 @@ mod tests {
         };
         let word = |o: u64| words.get(&o).copied().unwrap_or(0);
         let mut cx = Cx::new(&mut host, 0, 0, 0);
-        rifp_run_with_lut(&mut cx, word, None, None, calibration).unwrap();
+        rifp_run_with_lut(&mut cx, word, None, xtrans::Cfa::XTrans, None, calibration).unwrap();
         host.ram[0x1000..0x1000 + line_bytes].to_vec()
     }
 
@@ -4128,7 +4162,8 @@ mod tests {
         // the profile's doing.
         let word = |o: u64| words.get(&o).copied().unwrap_or(0);
         let template = step(4096, 8192);
-        let raw = xtrans::Raw::new(&template, pitch, width, lines, (0, 0)).unwrap();
+        let raw =
+            xtrans::Raw::new(&template, pitch, width, lines, (0, 0), xtrans::Cfa::XTrans).unwrap();
         let linear = crate::imaging::colour::linear_levels_unclipped(&xtrans::Response::xt5(1.0));
         let path = crate::imaging::colour::ColourPath::from_words(word)
             .with_gain_row(word)

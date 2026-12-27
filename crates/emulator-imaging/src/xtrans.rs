@@ -580,6 +580,10 @@ impl<'a> Raw<'a> {
             inverse: None,
         })
     }
+    /// The color filter array mosaic pattern of this window.
+    pub fn cfa(&self) -> Cfa {
+        self.cfa
+    }
     /// A window of packed 12-bit samples ([`pack12_line`]) for color filter array `cfa`;
     /// otherwise as [`Raw::new`].
     pub fn packed12(
@@ -1031,7 +1035,7 @@ mod tests {
         // bilinear average.
         let (width, lines, pitch) = (24usize, 12usize, 64usize);
         let bytes = raw_of(width, lines, pitch, |x, y| (1000 + 40 * y + 3 * x) as u16);
-        let raw = Raw::new(&bytes, pitch, width, lines, (0, 0)).unwrap();
+        let raw = Raw::new(&bytes, pitch, width, lines, (0, 0), Cfa::XTrans).unwrap();
         let (x, y) = (7usize, 5usize);
         let site = &nearest()[y % 6][x % 6];
         let expected = [0, 1, 2].map(|c| {
@@ -1057,7 +1061,7 @@ mod tests {
         let (width, lines, pitch) = (24usize, 12usize, 64usize);
         // Flat gray: every colour, every pixel (borders included, through the tile fold).
         let flat = raw_of(width, lines, pitch, |_, _| 5000);
-        let raw = Raw::new(&flat, pitch, width, lines, (0, 0)).unwrap();
+        let raw = Raw::new(&flat, pitch, width, lines, (0, 0), Cfa::XTrans).unwrap();
         for y in 0..lines {
             for x in 0..width {
                 let got = raw.sites_bilinear(x, y, |_, s| f64::from(s));
@@ -1077,7 +1081,7 @@ mod tests {
         // Horizontal step at line 6: lines inside a side develop exactly; the rows beside the
         // step mix the two sides for every colour.
         let horizontal = raw_of(width, lines, pitch, |_, y| if y < 6 { 1000 } else { 9000 });
-        let raw = Raw::new(&horizontal, pitch, width, lines, (0, 0)).unwrap();
+        let raw = Raw::new(&horizontal, pitch, width, lines, (0, 0), Cfa::XTrans).unwrap();
         for x in 2..width - 2 {
             for y in [1usize, 2, 3] {
                 assert_eq!(level(interpolate(&raw, x, y)), [1000; 3], "top ({x}, {y})");
@@ -1101,7 +1105,7 @@ mod tests {
 
         // Vertical step at sample 12.
         let vertical = raw_of(width, lines, pitch, |x, _| if x < 12 { 1000 } else { 9000 });
-        let raw = Raw::new(&vertical, pitch, width, lines, (0, 0)).unwrap();
+        let raw = Raw::new(&vertical, pitch, width, lines, (0, 0), Cfa::XTrans).unwrap();
         for (x, want) in [(9usize, 1000i64), (14, 9000), (15, 9000)] {
             assert_eq!(level(interpolate(&raw, x, 5)), [want; 3], "vertical x={x}");
         }
@@ -1125,7 +1129,7 @@ mod tests {
             pitch,
             |x, y| if x + y < 20 { 1000 } else { 9000 },
         );
-        let raw = Raw::new(&diagonal, pitch, width, lines, (0, 0)).unwrap();
+        let raw = Raw::new(&diagonal, pitch, width, lines, (0, 0), Cfa::XTrans).unwrap();
         assert_eq!(level(interpolate(&raw, 4, 4)), [1000; 3]);
         assert_eq!(level(interpolate(&raw, 16, 10)), [9000; 3]);
         let mixed = interpolate(&raw, 10, 10);
