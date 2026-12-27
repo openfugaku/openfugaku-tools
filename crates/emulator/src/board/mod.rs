@@ -4502,11 +4502,9 @@ impl State {
         } = self;
         settled.clear();
         #[cfg(not(target_os = "emscripten"))]
-        let (overlap_dma, deferred_signals) = overlap.as_mut().map_or((None, None), |effects| {
-            (Some(&mut effects.dma), Some(&mut effects.signals))
+        let (overlap_writes, deferred_signals) = overlap.as_mut().map_or((None, None), |effects| {
+            (Some(&mut effects.writes), Some(&mut effects.signals))
         });
-        #[cfg(target_os = "emscripten")]
-        let overlap_dma = None;
         let mut host = Services {
             execution_policy: *execution_policy,
             device_workers: *device_workers,
@@ -4541,8 +4539,9 @@ impl State {
                 .map(|(core, _)| core)
                 .or_else(|| active_slice.map(|s| s.core)),
             accessor_tick: accessor.map(|(_, tick)| tick),
-            pending_dma: overlap_dma
-                .or_else(|| accessor.and_then(|_| parallel.as_mut().map(|epoch| &mut epoch.dma))),
+            pending_dma: accessor.and_then(|_| parallel.as_mut().map(|epoch| &mut epoch.dma)),
+            #[cfg(not(target_os = "emscripten"))]
+            overlap_writes,
             #[cfg(not(target_os = "emscripten"))]
             deferred_signals,
             memory_access: *memory_access,
@@ -4626,7 +4625,7 @@ impl State {
             for (physical, bytes) in domain.take_written() {
                 #[cfg(not(target_os = "emscripten"))]
                 if let Some(effects) = self.overlap.as_mut() {
-                    effects.domain_writes.push((owner, physical, bytes));
+                    effects.writes.push((owner, physical, bytes));
                     continue;
                 }
                 self.memory
@@ -5710,6 +5709,9 @@ struct Services<'a> {
     active_core: Option<usize>,
     accessor_tick: Option<u64>,
     pending_dma: Option<&'a mut Vec<(u64, u64, Vec<u8>)>>,
+    /// Set while the next window's processors run beside this settlement.
+    #[cfg(not(target_os = "emscripten"))]
+    overlap_writes: Option<&'a mut Vec<windows::OverlapWrite>>,
     #[cfg(not(target_os = "emscripten"))]
     deferred_signals: Option<&'a mut Vec<parallel_bus::Effect>>,
     memory_access: bool,
@@ -5726,11 +5728,7 @@ impl Services<'_> {
     #[cfg(not(target_os = "emscripten"))]
     fn defer_core_signal(&mut self, cpu: usize, effect: parallel_bus::Effect) -> bool {
         if let Some(signals) = self.deferred_signals.as_mut()
-            && (self.mprofile.get(cpu).is_none_or(Option::is_none)
-                || self
-                    .pending_dma
-                    .as_ref()
-                    .is_some_and(|writes| !writes.is_empty()))
+            && self.mprofile.get(cpu).is_none_or(Option::is_none)
         {
             signals.push(effect);
             true
@@ -5938,6 +5936,10 @@ impl Host for Services<'_> {
     }
     fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
         self.check_dma_read(address, out.len())?;
+        #[cfg(not(target_os = "emscripten"))]
+        if self.overlap_writes.is_some() {
+            return self.memory.read_dma_concurrent(address, out);
+        }
         if let Some(dma) = self.pending_dma.as_ref() {
             self.memory.read_dma_concurrent(address, out)?;
             let end = address.saturating_add(out.len() as u64);
@@ -5984,10 +5986,6 @@ impl Host for Services<'_> {
         }
         let tick = self.now();
         if let Some(dma) = self.pending_dma.as_mut() {
-            #[cfg(not(target_os = "emscripten"))]
-            if self.deferred_signals.is_some() {
-                self.memory.check_dma_write(address, bytes.len())?;
-            }
             dma.push((tick, address, bytes.to_vec()));
             return Ok(());
         }
@@ -6005,8 +6003,14 @@ impl Host for Services<'_> {
             })
             .and_then(|core| self.mprofile[core].as_ref());
         let mut can_finish_slice = profile.is_some();
+        // Processors running beside this settlement can read the device's completion before they
+        // stop. The bytes land now, ahead of it; the processors hear of the write once stopped.
+        #[cfg(not(target_os = "emscripten"))]
+        let overlapped = self.overlap_writes.is_some();
+        #[cfg(target_os = "emscripten")]
+        let overlapped = false;
         let notify = if self.execution_policy == ExecutionPolicy::Interactive
-            && self.memory.window_dma_tracking
+            && (self.memory.window_dma_tracking || overlapped)
         {
             &[]
         } else {
@@ -6015,6 +6019,10 @@ impl Host for Services<'_> {
         let result =
             self.memory
                 .write_dma(notify, self.exclusive, address, bytes, |physical, size| {
+                    #[cfg(not(target_os = "emscripten"))]
+                    if let Some(writes) = self.overlap_writes.as_deref_mut() {
+                        writes.push((usize::MAX, physical, size));
+                    }
                     if can_finish_slice {
                         can_finish_slice =
                             profile.is_some_and(|p| !p.lock().maps_physical(physical, size));

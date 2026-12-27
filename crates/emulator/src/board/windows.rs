@@ -80,26 +80,29 @@ enum WindowPass {
     },
 }
 
+/// RAM written beside running processors: the core that knows of it, or `usize::MAX` for a device,
+/// then the physical address and the size.
+#[cfg(not(target_os = "emscripten"))]
+pub(super) type OverlapWrite = (usize, u64, usize);
+
+/// What a settlement beside the next window's processors tells them once they stop: its signals
+/// and where it wrote RAM. The bytes themselves are in memory already.
 #[cfg(not(target_os = "emscripten"))]
 #[derive(Default)]
 pub(super) struct OverlapEffects {
-    pub(super) dma: Vec<parallel_bus::DmaWrite>,
     pub(super) signals: Vec<parallel_bus::Effect>,
-    pub(super) domain_writes: Vec<(usize, u64, usize)>,
+    pub(super) writes: Vec<OverlapWrite>,
 }
 
 #[cfg(not(target_os = "emscripten"))]
 impl OverlapEffects {
     fn publish(self, state: &mut State, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
-        for (owner, physical, bytes) in self.domain_writes {
+        for (owner, physical, bytes) in self.writes {
             state
                 .memory
                 .note_domain_write(cpus, owner, physical, bytes)?;
         }
         state.with_host(cpus, |bus, host| {
-            for (_, address, bytes) in self.dma {
-                host.ram_write(address, &bytes)?;
-            }
             for signal in self.signals {
                 signal.apply(bus, host)?;
             }
@@ -326,16 +329,12 @@ impl Board {
                     && !state.memory.watching_writes()
                     && state.bus.try_lend_worker_devices();
                 if host_devices {
-                    let previous_writes = carried
-                        .as_mut()
-                        .map_or_else(Vec::new, |effects| std::mem::take(&mut effects.dma));
                     self.window_services.begin(
                         state.memory.dma_view(),
                         state.device_workers,
                         state.bus.len(),
                         state.timeline.device_events_through(end),
                         &state.mprofile,
-                        previous_writes,
                     );
                 }
             }
@@ -373,12 +372,11 @@ impl Board {
         #[cfg(target_os = "emscripten")]
         let dma_poll_stop = false;
         #[cfg(not(target_os = "emscripten"))]
-        let (previous_writes, worker_effects, sources) = if host_devices {
+        let (worker_effects, sources) = if host_devices {
             let sources = state.bus.recover_worker_devices();
-            let (previous, effects) = self.window_services.finish(&mut state.mprofile);
-            (previous, effects, sources)
+            (self.window_services.finish(&mut state.mprofile), sources)
         } else {
-            (Vec::new(), Vec::new(), Vec::new())
+            (Vec::new(), Vec::new())
         };
         state.active_slice = None;
         state.code_run = RunCode::Unknown;
@@ -393,10 +391,7 @@ impl Board {
             end
         };
         #[cfg(not(target_os = "emscripten"))]
-        if let Some(mut effects) = carried {
-            if host_devices {
-                effects.dma = previous_writes;
-            }
+        if let Some(effects) = carried {
             effects.publish(&mut state, &self.cpus)?;
             if allow_overlap {
                 // Deliver the preceding window's signals after joining this
@@ -1186,8 +1181,11 @@ impl State {
         // Device events due by the accessor's tick (a command that completes
         // a few ticks after it starts) fire before the access, as between
         // ordered slices; otherwise a poll sees the device frozen at the
-        // window's start until the window ends.
+        // window's start until the window ends. Devices lent to the window
+        // cannot advance here: their port declined the access, so no device
+        // owns the address and the bus answers without one.
         if tick > self.timeline.now()
+            && !self.bus.worker_devices_lent()
             && let Some(end) = self.parallel.as_ref().and_then(|epoch| epoch.fixed_end)
         {
             self.advance_devices(cpus, tick.min(end))?;
@@ -1455,6 +1453,86 @@ mod tests {
         assert_eq!(report.devices[0].base, Some(PORT));
         assert_eq!(report.devices[0].accesses, 1);
         assert_eq!(report.devices[0].samples, 1);
+    }
+
+    /// Its event copies one byte, then shows completion in a status word and by interrupt.
+    struct Copier(bool);
+    impl Device for Copier {
+        fn name(&self) -> &'static str {
+            "window-copier"
+        }
+        fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+            u64::from(self.0)
+        }
+        fn write(&mut self, cx: &mut Cx<'_>, _: u64, _: u8, _: u64) {
+            cx.unmodeled();
+        }
+        fn event(&mut self, cx: &mut Cx<'_>, _: u64) {
+            if let Err(error) = cx.ram_write(0x5000, &[7]) {
+                cx.fail(error);
+            }
+            self.0 = true;
+            cx.set_irq(40, true);
+        }
+    }
+
+    /// The next window's processors run beside this settlement and may read the status word before
+    /// the interrupt reaches them, so the byte must already be in memory.
+    #[test]
+    fn a_settlement_beside_running_processors_lands_device_data_at_once() {
+        let mut bus = Bus::new(bus::Mode::Strict);
+        bus.register(PORT, 4096, Box::new(Copier(false))).unwrap();
+        let board = fixed_window_board(bus);
+        let mut state = board.state.borrow_mut();
+        state
+            .timeline
+            .schedule(Target::DeviceEvent(0), 50, 1)
+            .unwrap();
+        state.overlap = Some(OverlapEffects::default());
+        state
+            .finish_worker_window(&board.cpus, 100, Vec::new(), Vec::new())
+            .unwrap();
+        let mut byte = [0];
+        state.memory.read_host(0x5000, &mut byte).unwrap();
+        assert_eq!(byte, [7]);
+        let effects = state.overlap.take().unwrap();
+        assert!(matches!(
+            effects.signals[..],
+            [parallel_bus::Effect::SpiLevel(40, true)]
+        ));
+    }
+
+    /// A device with one deadline, which passes before the program's store.
+    struct Timed(Option<u64>);
+    impl Device for Timed {
+        fn name(&self) -> &'static str {
+            "window-timed"
+        }
+        fn read(&mut self, cx: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+            cx.unmodeled();
+            0
+        }
+        fn write(&mut self, cx: &mut Cx<'_>, _: u64, _: u8, _: u64) {
+            cx.unmodeled();
+        }
+        fn next_deadline(&self, _: u64) -> Option<u64> {
+            self.0
+        }
+        fn advance(&mut self, _: &mut Cx<'_>) {
+            self.0 = None;
+        }
+    }
+
+    /// The mapped page is larger than its device. A store past the device is refused by address;
+    /// it must not advance the devices, which the window's workers hold.
+    #[test]
+    fn fixed_window_refuses_a_store_beside_a_device_with_a_due_deadline() {
+        let mut bus = Bus::new(bus::Mode::Strict);
+        bus.register(PORT, 4096, Box::new(Timed(Some(1)))).unwrap();
+        let mut board = fixed_window_board(bus);
+        set(board.cpu(0).unwrap(), Register::X(1), PORT + 0x1638).unwrap();
+        let error = board.run_until(100, 8).unwrap_err();
+        assert!(error.contains("unmodeled MMIO write4 at 0x9638"), "{error}");
     }
 
     /// A board with an armed read watch runs its processors one at a time: its hooks read board
