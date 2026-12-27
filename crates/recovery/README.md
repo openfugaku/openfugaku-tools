@@ -566,7 +566,7 @@ The compiled loader is `assets/sd-boot-v2-xp5-loader.generated.bin`; its `.json`
 offsets the packager binds. The loader starts on the page the recipe's `extension_alignment` gives.
 A recipe whose `card_loader` is `xe5` gets `assets/sd-boot-v2-xp5-xe5-loader.generated.bin`, the
 same sources built for size: the X-E5's setup leaves 30,720 bytes of SRAM, less than the standard
-loader. That build keeps the SD host as the boot ROM left it and reads FAT32 only. A recipe whose
+loader. That build keeps the SD host as the boot ROM left it and reads FAT32 and exFAT. A recipe whose
 `card_loader` is `xm5` is refused: no loader is built for it. This startup has not run on a camera.
 
 `sd-boot-v2-stage1 FIRMWARE DAT NEW_DIRECTORY` builds the board's `ffsys.bin`
