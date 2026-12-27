@@ -1,9 +1,10 @@
 //! Bounded background partial evaluation. Every queued configuration has an
 //! equivalent generic pipeline already available to the execution owner.
 use super::{DrawState, FragmentProgram, cached_pipeline, gpu_vertex};
+use fujimod_emulator_gpu::ProcessGlobal;
 use std::{
     collections::HashSet,
-    sync::{Mutex, OnceLock, mpsc},
+    sync::{Mutex, mpsc},
 };
 
 struct Task {
@@ -16,7 +17,7 @@ struct Compiler {
     requested: HashSet<([u8; 32], FragmentProgram)>,
     sender: mpsc::Sender<Task>,
 }
-static COMPILER: OnceLock<Mutex<Compiler>> = OnceLock::new();
+static COMPILER: ProcessGlobal<Mutex<Compiler>> = ProcessGlobal::new();
 const MAX_SPECIALIZATIONS: usize = 64;
 
 pub(super) fn request(

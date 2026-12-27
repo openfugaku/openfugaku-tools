@@ -4,8 +4,7 @@
 //! samples paint, applies color state and blends against the destination.
 
 use super::{Bank, Gradient, Texture};
-use fujimod_emulator_gpu::GpuSurface;
-use std::sync::OnceLock;
+use fujimod_emulator_gpu::{GpuSurface, ProcessGlobal};
 use wgpu::util::DeviceExt;
 
 struct Gpu {
@@ -420,7 +419,7 @@ fn reg(regs: &Bank, index: u16) -> Result<u32, String> {
         .ok_or_else(|| format!("SMAPH paint missing register {index:#x}"))
 }
 
-static GPU: OnceLock<Result<Option<Gpu>, String>> = OnceLock::new();
+static GPU: ProcessGlobal<Result<Option<Gpu>, String>> = ProcessGlobal::new();
 
 fn shared_gpu() -> Result<Option<&'static Gpu>, String> {
     let context = match fujimod_emulator_gpu::context() {

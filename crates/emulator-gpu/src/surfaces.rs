@@ -8,7 +8,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, OnceLock},
+    sync::{Arc, Mutex, MutexGuard},
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
@@ -511,7 +511,77 @@ impl GpuContext {
     }
 }
 
-static GPU_CONTEXT: OnceLock<Result<GpuContext, String>> = OnceLock::new();
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+fn current_pid() -> u32 {
+    std::process::id()
+}
+
+#[cfg(not(all(unix, not(target_arch = "wasm32"))))]
+fn current_pid() -> u32 {
+    1
+}
+
+/// A lazily initialized global scoped to one OS process.
+///
+/// After `fork()`, the child sees a different PID, forgets the parent's stored
+/// `&'static T` reference (without running `T::drop` on inherited GPU/driver
+/// handles or dead background-thread channels), and initializes a fresh `T`
+/// for the child process.
+pub struct ProcessGlobal<T: 'static> {
+    state: Mutex<Option<(u32, &'static T)>>,
+}
+
+impl<T: 'static> ProcessGlobal<T> {
+    pub const fn new() -> Self {
+        Self {
+            state: Mutex::new(None),
+        }
+    }
+
+    pub fn get(&self) -> Option<&'static T> {
+        let pid = current_pid();
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.and_then(|(owner, value)| (owner == pid).then_some(value))
+    }
+
+    pub fn get_or_init(&self, init: impl FnOnce() -> T) -> &'static T {
+        let pid = current_pid();
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((owner, value)) = *guard {
+            if owner == pid {
+                return value;
+            }
+            // Different OS process (post-fork child): forget the parent's reference
+            // without running T::drop against inherited driver state.
+            let _ = guard.take();
+        }
+        let value: &'static T = Box::leak(Box::new(init()));
+        *guard = Some((pid, value));
+        value
+    }
+
+    pub fn set(&self, value: T) -> Result<(), T> {
+        let pid = current_pid();
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((owner, _)) = *guard {
+            if owner == pid {
+                return Err(value);
+            }
+            let _ = guard.take();
+        }
+        let leaked: &'static T = Box::leak(Box::new(value));
+        *guard = Some((pid, leaked));
+        Ok(())
+    }
+}
+
+impl<T: 'static> Default for ProcessGlobal<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+static GPU_CONTEXT: ProcessGlobal<Result<GpuContext, String>> = ProcessGlobal::new();
 
 pub fn context() -> Result<&'static GpuContext, String> {
     #[cfg(not(target_arch = "wasm32"))]
@@ -1981,5 +2051,59 @@ mod tests {
                 (key.guest_address + pixel_offset as u64 + 2, 1)
             ]
         );
+    }
+
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[test]
+    fn process_global_reinitializes_without_dropping_parent_after_fork() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct Guard {
+            pid: u32,
+            dropped: &'static AtomicBool,
+        }
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.dropped.store(true, Ordering::SeqCst);
+            }
+        }
+
+        static DROPPED: AtomicBool = AtomicBool::new(false);
+        static GLOBAL: ProcessGlobal<Guard> = ProcessGlobal::new();
+        let parent_pid = std::process::id();
+        let parent_val = GLOBAL.get_or_init(|| Guard {
+            pid: parent_pid,
+            dropped: &DROPPED,
+        });
+        assert_eq!(parent_val.pid, parent_pid);
+        assert_eq!(GLOBAL.get().map(|g| g.pid), Some(parent_pid));
+
+        unsafe extern "C" {
+            fn fork() -> i32;
+            fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+            fn _exit(code: i32) -> !;
+        }
+        let pid = unsafe { fork() };
+        assert!(pid >= 0, "fork failed");
+        if pid == 0 {
+            // Child must not see parent's value, must not drop it, and must reinit for its own PID.
+            let child_pid = std::process::id();
+            let ok = child_pid != parent_pid
+                && GLOBAL.get().is_none()
+                && GLOBAL
+                    .get_or_init(|| Guard {
+                        pid: child_pid,
+                        dropped: &DROPPED,
+                    })
+                    .pid
+                    == child_pid
+                && !DROPPED.load(Ordering::SeqCst);
+            unsafe { _exit(if ok { 0 } else { 1 }) };
+        }
+        let mut status: i32 = -1;
+        assert_eq!(unsafe { waitpid(pid, &mut status, 0) }, pid);
+        assert_eq!(status, 0, "child failed fork-safety assertion");
+        assert_eq!(GLOBAL.get().map(|g| g.pid), Some(parent_pid));
+        assert!(!DROPPED.load(Ordering::SeqCst));
     }
 }

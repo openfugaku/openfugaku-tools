@@ -6,7 +6,8 @@
 use super::Engine;
 #[cfg(test)]
 use super::raster;
-use std::sync::{Mutex, OnceLock};
+use fujimod_emulator_gpu::ProcessGlobal;
+use std::sync::Mutex;
 use wgpu::util::DeviceExt;
 
 const REGISTER_WORDS: usize = 0x500;
@@ -263,7 +264,7 @@ fn encode_words(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|word| word.to_le_bytes()).collect()
 }
 
-static GPU: OnceLock<Result<Mutex<Gpu>, String>> = OnceLock::new();
+static GPU: ProcessGlobal<Result<Mutex<Gpu>, String>> = ProcessGlobal::new();
 
 /// Run one or more fragments through the host compute implementation.
 ///
