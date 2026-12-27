@@ -586,6 +586,20 @@ const BANK1: &[u64] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exported_registers_round_trip_without_publishing_a_frame() {
+        let mut display = Display::new(0xff9a0000, Clocks::default(), Config::default()).unwrap();
+        display.state.deadline = Some(1234);
+        display.state.regs[3] = u32::MAX;
+        let before = display.checkpoint().unwrap();
+        let publication = display.needs_publication;
+        let mut sink = fujimod_emulator_devices::test_host::state_export::Memory::default();
+        let exported = display.export_state(&mut sink).unwrap();
+        assert!(serde_json::to_vec(&exported).unwrap().len() < 1000);
+        assert_eq!(sink.expand(exported), display.save());
+        assert_eq!(display.checkpoint().unwrap(), before);
+        assert_eq!(display.needs_publication, publication);
+    }
     use fujimod_emulator_devices::Host;
     use fujimod_emulator_devices::graphics::scanout::Frame;
 
@@ -713,6 +727,22 @@ mod tests {
             write(&mut d, &mut h, base + o, v);
         }
         (d, h)
+    }
+    #[test]
+    fn restore_checkpoint_republishes_the_restored_screen() {
+        let (mut d, mut h) = setup(0);
+        d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).unwrap();
+        assert_eq!(h.frames.len(), 1, "the first programmed scanout publishes");
+        d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).unwrap();
+        assert_eq!(h.frames.len(), 1, "the same image is not published twice");
+        let saved = d.checkpoint().unwrap();
+        d.restore_checkpoint(&saved).unwrap();
+        d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).unwrap();
+        assert_eq!(
+            h.frames.len(),
+            2,
+            "a restored keyframe republishes its screen once"
+        );
     }
     #[test]
     fn programmed_panel_timings_and_pll_cadence() {
