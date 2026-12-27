@@ -159,4 +159,16 @@ mod tests {
         assert_eq!(bytes.len(), 88);
         assert!(branch(gate.reader.address as u64, gate.region + ENTRY, false).is_ok());
     }
+
+    #[test]
+    fn the_xe5_gate_is_declared_and_builds_a_valid_veneer() {
+        let gate = bundled("xe5-112").unwrap().unwrap();
+        assert_eq!(gate.reader.address, 0x015b_57b0);
+        assert_eq!(gate.map_key.address, 0x015b_5724);
+        assert_eq!(gate.configuration_pointer, 0x0229_9ab8);
+        assert_eq!(gate.region, 0x00f3_0000);
+        let bytes = region(&gate, 0xa9be_7bfd).unwrap();
+        assert_eq!(bytes.len(), 88);
+        assert!(branch(gate.reader.address as u64, gate.region + ENTRY, false).is_ok());
+    }
 }

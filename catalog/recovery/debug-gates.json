@@ -28,5 +28,20 @@
     },
     "configuration_pointer": 34718152,
     "region": 14811136
+  },
+  {
+    "firmware_id": "xe5-112",
+    "reader": {
+      "address": 22763440,
+      "size": 40,
+      "sha256": "2d497e8c9688b9ef808a098e77117c59eb07b5e3b85c76201c2ce8b8ecc93e2a"
+    },
+    "map_key": {
+      "address": 22763300,
+      "size": 84,
+      "sha256": "ba437c578f54a5512d2232780a3bdbbf1ecfb8b4e3e6de0ff31295638c892a6a"
+    },
+    "configuration_pointer": 36281016,
+    "region": 15925248
   }
 ]

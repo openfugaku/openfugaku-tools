@@ -477,9 +477,10 @@ unused RAM region in
 both functions against the update and refuses a firmware that declares nothing.
 The reader must be in code the startup loads from the SD card.
 
-Only the X-S20 3.30 declares a gate. Its files have started a camera. Start it
-with the USB cable unplugged and connect the cable once the camera is ready:
-with the mode dial on Movie and the cable attached at start, the camera froze.
+The X-S20 3.30, X100VI 1.31 and X-E5 1.12 declare a gate. The X-S20 and X100VI
+files have started a camera; the X-E5 files have not yet. Start it with the USB
+cable unplugged and connect the cable once the camera is ready: with the mode
+dial on Movie and the cable attached at start, the X-S20 froze.
 
 ## Green LED card
 
