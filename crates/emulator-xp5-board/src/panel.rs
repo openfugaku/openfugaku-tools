@@ -1493,6 +1493,22 @@ mod tests {
             pin: Pin { port: 0, pin: 0 },
             high: false
         }));
+        let rear_push = switches
+            .transition("rear_command_dial.press", "pressed")
+            .unwrap();
+        assert!(rear_push.signals().unwrap().contains(&Signal::Gpio {
+            node: "gpio".into(),
+            pin: Pin { port: 0, pin: 13 },
+            high: false
+        }));
+        let front_push = switches
+            .transition("front_command_dial.press", "pressed")
+            .unwrap();
+        assert!(front_push.signals().unwrap().contains(&Signal::Gpio {
+            node: "gpio".into(),
+            pin: Pin { port: 0, pin: 14 },
+            high: false
+        }));
         let dials: Vec<_> = panel
             .confirmation
             .interfaces
