@@ -87,6 +87,31 @@ fn malformed_gpx_is_rejected() {
         .replace("00:00:10Z", "00:00:00Z");
     assert!(Track::from_gpx(duplicate.as_bytes()).is_err());
 }
+#[test]
+fn encoded_text_is_refused_only_where_it_is_read() {
+    let gpx = std::str::from_utf8(GPX).unwrap();
+    for name in [
+        "Walk &amp; ride",
+        "Bob&#39;s walk",
+        "<![CDATA[Walk & ride]]>",
+    ] {
+        let xml = gpx.replace("<trk>", &format!("<trk><name>{name}</name>"));
+        let track = Track::from_gpx(xml.as_bytes()).unwrap();
+        assert_eq!(track.interpolate(5, 10).unwrap().latitude, 15.0);
+    }
+    for (plain, encoded) in [
+        ("<ele>5</ele>", "<ele>&#53;</ele>"),
+        ("<ele>5</ele>", "<ele><![CDATA[5]]></ele>"),
+        ("00:00:00Z", "00:00:00&#90;"),
+        ("<gpx", "&amp;<gpx"),
+    ] {
+        let xml = gpx.replace(plain, encoded);
+        assert_eq!(
+            Track::from_gpx(xml.as_bytes()).unwrap_err(),
+            Error::Unsupported("GPX text encoding")
+        );
+    }
+}
 
 #[test]
 fn matches_subsecond_fixes_within_one_second() {

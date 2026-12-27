@@ -61,6 +61,8 @@ those options. Leave it unset for ordinary batches.
 `Track::from_gpx` imports GPX track points and keeps segment boundaries: it never
 interpolates across separate segments. XML size, nesting and point counts are
 bounded. Points require strictly increasing timestamps with an explicit UTC offset. Missing elevation stays missing.
+Entities and CDATA sections are refused in a point's time and elevation and
+skipped everywhere else, such as in a track name.
 
 `Track::geotag(bytes, GeotagOptions)` accepts an optional explicit capture time,
 fallback UTC offset, camera clock correction, maximum track interval and existing

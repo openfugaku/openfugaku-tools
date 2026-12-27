@@ -169,7 +169,9 @@ impl Track {
                     return Err(invalid());
                 }
                 Event::Eof => break,
-                Event::CData(_) | Event::GeneralRef(_) => {
+                // Only a point's time and elevation are read, so a name or
+                // description may hold an entity or a CDATA section.
+                Event::CData(_) | Event::GeneralRef(_) if !field.is_empty() || stack.is_empty() => {
                     return Err(Error::Unsupported("GPX text encoding"));
                 }
                 _ => {}
