@@ -2867,11 +2867,11 @@ impl Board {
             {
                 s.hint(core, fujimod_emulator_cpu::Hint::SendEvent);
             }
-            // An IRQ this ARMv7-A processor took in the run sets its Event
-            // Register, as the exception return will: the code it returns to
-            // may have missed an event while the handler ran. The entry is an
-            // instruction boundary of the run, so the register does not
-            // depend on where the engine's runs end.
+            // An IRQ the processor took in the run sets its Event Register
+            // under `armv7a_exact_events`: the code the handler returns to
+            // may have missed an event meanwhile. The entry is an instruction
+            // boundary of the run, so the register does not depend on where
+            // the engine's runs end.
             if irq_entries.is_some_and(|before| s.armv7a_irq_entries(&**cpu, core) != Some(before))
             {
                 s.events[core] = true;
@@ -4191,41 +4191,36 @@ impl State {
             && self.window_events.is_none()
             && !self.waiting_event.contains(&true)
     }
-    /// IRQ entries of an ARMv7-A processor so far, by the board and by its
-    /// engine; `None` for other processors.
-    fn armv7a_irq_entries(&self, cpu: &dyn Cpu, core: usize) -> Option<u64> {
-        self.armv7a[core].as_ref()?;
-        Some(self.armv7a_entries[core].irq + cpu.exception_entries().unwrap_or_default().irq)
+    /// Whether this processor's Event Register follows the exact ARMv7-A
+    /// rule: set when the processor takes an IRQ, and a WFE that reads the
+    /// interrupt controller. Both are instants of the guest program, so the
+    /// result does not depend on where an engine's runs end. Other
+    /// processors, and every processor under the interactive policy, keep
+    /// the latch `push_pins` takes from the pin level.
+    fn armv7a_exact_events(&self, core: usize) -> bool {
+        self.armv7a[core].is_some() && self.execution_policy == ExecutionPolicy::Exact
     }
-    /// Whether the interrupt controller signals IRQ or FIQ to an ARMv7-A
-    /// processor at this instant. A pending interrupt is a WFE wake-up event
-    /// even while CPSR masks it, so a WFE executed now does not suspend. The
-    /// answer is read from the controller, with this processor's timer
-    /// outputs as of now, and not from the pins last pushed: it must not
-    /// depend on when the board last settled.
+    /// IRQ entries so far of a processor under `armv7a_exact_events`, by the
+    /// board and by its engine; `None` for any other processor.
+    fn armv7a_irq_entries(&self, cpu: &dyn Cpu, core: usize) -> Option<u64> {
+        self.armv7a_exact_events(core).then(|| {
+            self.armv7a_entries[core].irq + cpu.exception_entries().unwrap_or_default().irq
+        })
+    }
+    /// Whether the interrupt controller signals IRQ or FIQ to a processor
+    /// under `armv7a_exact_events` at this instant. A WFE executed now does
+    /// not suspend, whatever CPSR masks: the architecture permits a WFE to
+    /// return early, and the pin-level latch this replaces ignored the masks
+    /// too. The answer comes from the controller and not from the pins last
+    /// pushed, so it does not depend on when the board last settled.
     fn armv7a_interrupt_pending(&mut self, core: usize) -> bool {
-        if self.armv7a[core].is_none() {
+        if !self.armv7a_exact_events(core) {
             return false;
         }
-        let now = self.timeline.now();
-        let outputs = match self.aprofile[core].as_ref().map(|p| p.outputs(now)) {
-            Some(Ok(outputs)) => Some(outputs),
-            Some(Err(error)) => {
-                self.fail(error);
-                return false;
-            }
-            None => None,
-        };
-        let Some(interrupts) = self.interrupts.as_mut().filter(|g| core < g.cores) else {
+        let Some(interrupts) = self.interrupts.as_ref().filter(|g| core < g.cores) else {
             return false;
         };
-        let pending = (|| {
-            for (line, level) in outputs.into_iter().flatten() {
-                interrupts.gic.set_ppi(core, line as usize, level)?;
-            }
-            interrupts.gic.pins(core)
-        })();
-        match pending {
+        match interrupts.gic.pins(core) {
             Ok((irq, fiq)) => irq || fiq,
             Err(error) => {
                 self.fail(error);
@@ -4841,11 +4836,11 @@ impl State {
                     changed = true;
                 }
                 if pins.0 || pins.1 {
-                    // An ARMv7-A processor's Event Register is set when it
-                    // takes the IRQ, and its WFE reads the controller: a
-                    // level latched here would depend on when the board
-                    // settles, which differs between engines.
-                    let latches = self.armv7a[core].is_none();
+                    // Under `armv7a_exact_events` the Event Register is set
+                    // when the processor takes the IRQ, and its WFE reads
+                    // the controller: a level latched here would depend on
+                    // when the board settles, which differs between engines.
+                    let latches = !self.armv7a_exact_events(core);
                     settled &= !self.waiting[core]
                         && !self.waiting_event[core]
                         && (self.events[core] || !latches);
