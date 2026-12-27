@@ -31,6 +31,10 @@ of about 17 to 23 minutes. Going lower needs the Rust and TypeScript fixes too.
 
 ### 1. The Python job never hits the compiler cache
 
+These runs used sccache. `main` switched to mbx on 27 December 2026. Its shared
+bundle still comes from the `ci`-profile Rust test build, so the profile still
+decides whether the Python job can reuse it.
+
 Only the Rust test build on `main` saves a compiler cache, and it compiles with
 the `ci` Cargo profile. sccache keys each compile on its flags, so a job using
 another profile finds nothing. Run 52096547776:
