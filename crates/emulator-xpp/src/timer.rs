@@ -24,8 +24,7 @@
 //! [`PulseOutputs`]; which pad is declared.
 use fujimod_emulator_xp4_io::interval_timers::Counter;
 use serde::{Deserialize, Serialize};
-use std::cell::OnceCell;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Register window size in bytes.
 pub const WINDOW: u32 = 0x200;
@@ -193,7 +192,7 @@ pub struct TickTimers {
     // Repeated scheduler queries see the same minimum until a counter
     // starts, stops, reloads from a count write or expires.
     #[serde(skip)]
-    next_event: OnceCell<Option<u64>>,
+    next_event: OnceLock<Option<u64>>,
     /// External input channels shared with their physical sources.
     #[serde(default, skip_serializing_if = "CounterInputs::is_unused")]
     inputs: CounterInputs,
@@ -221,7 +220,7 @@ impl TickTimers {
             irqs,
             configuration: vec![0; CHANNELS],
             retained: vec![[0; 2]; CHANNELS],
-            next_event: OnceCell::new(),
+            next_event: OnceLock::new(),
             inputs: CounterInputs::default(),
             outputs: PulseOutputs::default(),
         })
