@@ -46,6 +46,30 @@ impl SoftwareInterruptWork {
     }
 }
 
+/// The cores (one bit each) with runnable or active software interrupts.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SoftwareInterrupts {
+    /// Cores with an interrupt that was sent to them alone.
+    pub unicast: u64,
+    /// Cores that have yet to take an interrupt that was sent to several.
+    pub pending: u64,
+    /// Cores that handle an interrupt that was sent to several.
+    pub active: u64,
+}
+
+impl SoftwareInterrupts {
+    /// The widest delivery scope among them.
+    pub fn work(self) -> SoftwareInterruptWork {
+        if self.pending | self.active != 0 {
+            SoftwareInterruptWork::Multicast
+        } else if self.unicast != 0 {
+            SoftwareInterruptWork::Unicast
+        } else {
+            SoftwareInterruptWork::None
+        }
+    }
+}
+
 /// An Arm GIC with a distributor, redistributors and CPU interfaces.
 pub trait InterruptController: Send {
     fn distributor_class(&self) -> crate::bus::DeviceClass {
@@ -62,9 +86,19 @@ pub trait InterruptController: Send {
     fn sgi_pending(&self, _core: usize) -> Result<bool, String> {
         Ok(false)
     }
+    /// The cores with runnable or active software interrupts.
+    fn software_interrupts(&self) -> SoftwareInterrupts {
+        SoftwareInterrupts::default()
+    }
     /// The widest delivery scope of runnable or active software interrupts.
     fn software_interrupt_work(&self) -> SoftwareInterruptWork {
-        SoftwareInterruptWork::None
+        self.software_interrupts().work()
+    }
+    /// The cores (one bit each) that still handle a multicast software
+    /// interrupt which another recipient has already ended. A controller that
+    /// window workers share follows this.
+    fn late_recipients(&self) -> u64 {
+        0
     }
     /// The interrupt `core`'s CPU interface would signal now, or None.
     fn eligible(&self, core: usize) -> Result<Option<usize>, String>;

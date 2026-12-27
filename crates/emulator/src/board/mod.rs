@@ -638,6 +638,9 @@ pub struct Board {
     shooting_screen_observer: Option<ShootingScreenObserver>,
     access_histogram: Option<access_histogram::SharedStatistics>,
     run_wakeup: fujimod_emulator_cpu::RunWakeup,
+    /// Passes in a row that held the peers of late software interrupt
+    /// recipients without one of these ending the interrupt.
+    fruitless_holds: Cell<u32>,
     // Native hooks hold raw pointers into each box; boxing keeps them stable as the Vec grows.
     #[allow(clippy::vec_box)]
     bindings: Vec<Box<Binding>>,
@@ -1200,6 +1203,7 @@ impl Board {
         }));
         let mut board = Self {
             run_wakeup: Default::default(),
+            fruitless_holds: Cell::new(0),
             host_pause,
             progress_observer: None,
             shooting_screen_observer: None,

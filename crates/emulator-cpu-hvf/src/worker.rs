@@ -2402,6 +2402,12 @@ impl Processor {
                         && let Some(stop) = self.window_interrupt_register(trap.syndrome)?
                     {
                         if stop {
+                            // The peers' admission ends with this access. The
+                            // owner may take longer to notice than they need
+                            // to act on it.
+                            if let Some(cohort) = &start {
+                                cohort.close()?;
+                            }
                             return Ok(Exit::Stopped);
                         }
                         continue;

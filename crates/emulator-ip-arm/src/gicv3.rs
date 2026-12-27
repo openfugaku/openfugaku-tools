@@ -17,7 +17,7 @@
 //!   accesses still use the Secure register view. ICC_BPR1_EL1 and
 //!   ICC_CTLR_EL1 are banked. Non-secure Group 0 register access and
 //!   EL3 acknowledgment are refused.
-use fujimod_emulator_devices::gic::SoftwareInterruptWork;
+use fujimod_emulator_devices::gic::SoftwareInterrupts;
 use fujimod_emulator_devices::gic::{ProcessorSecurity, SecurityStates};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1099,19 +1099,20 @@ impl fujimod_emulator_devices::gic::InterruptController for Gic {
     fn sgi_pending(&self, core: usize) -> Result<bool, String> {
         Gic::sgi_pending(self, core)
     }
-    fn software_interrupt_work(&self) -> SoftwareInterruptWork {
-        let mut work = SoftwareInterruptWork::None;
-        for bank in &self.state.private {
+    fn software_interrupts(&self) -> SoftwareInterrupts {
+        let mut cores = SoftwareInterrupts::default();
+        for (core, bank) in self.state.private.iter().enumerate() {
             for (id, line) in bank[..16].iter().enumerate() {
-                if line.active || line.enabled && line.pending() {
-                    if self.state.multicast & (1 << id) != 0 {
-                        return SoftwareInterruptWork::Multicast;
-                    }
-                    work = SoftwareInterruptWork::Unicast;
-                }
+                let pending = line.enabled && line.pending();
+                let set = match self.state.multicast & (1 << id) != 0 {
+                    false => &mut cores.unicast,
+                    true if pending => &mut cores.pending,
+                    true => &mut cores.active,
+                };
+                *set |= u64::from(pending || line.active) << core;
             }
         }
-        work
+        cores
     }
     fn set_spi(&mut self, id: usize, high: bool) -> Result<(), String> {
         Gic::set_spi(self, id, high)
@@ -1246,6 +1247,7 @@ mod tests {
         assert!(g.system(0, 0xf667, Some(4)).is_err());
     }
     use super::*;
+    use fujimod_emulator_devices::gic::SoftwareInterruptWork;
     fn enabled(affinities: Vec<u32>) -> Gic {
         let mut g = Gic::new(affinities, 512, SecurityStates::One).unwrap();
         g.distributor(0, 4, Some(7)).unwrap();
@@ -1429,6 +1431,27 @@ mod tests {
         assert_eq!(g.software_interrupt_work(), SoftwareInterruptWork::None);
         g.system(0, 0xc65f, Some(0x2)).unwrap();
         assert_eq!(g.software_interrupt_work(), SoftwareInterruptWork::Unicast);
+    }
+    #[test]
+    fn software_interrupts_tell_who_has_yet_to_take_and_who_handles_an_sgi() {
+        use fujimod_emulator_devices::gic::InterruptController;
+        let mut g = enabled(vec![0, 1, 2, 3]);
+        for core in 0..4 {
+            g.redistributor(core, 0x10100, 4, Some(3)).unwrap();
+        }
+        let cores = |g: &Gic| {
+            let cores = g.software_interrupts();
+            [cores.unicast, cores.pending, cores.active]
+        };
+        g.system(0, 0xc65f, Some(0xe)).unwrap();
+        assert_eq!(cores(&g), [0, 0b1110, 0]);
+        g.system(2, 0xc640, None).unwrap();
+        assert_eq!(cores(&g), [0, 0b1010, 0b0100]);
+        // Core 2 gets the next request while it handles the last one.
+        g.system(0, 0xc65f, Some(0xe)).unwrap();
+        assert_eq!(cores(&g), [0, 0b1110, 0]);
+        g.system(3, 0xc65f, Some((1 << 24) | 1)).unwrap();
+        assert_eq!(cores(&g), [1, 0b1110, 0]);
     }
     #[test]
     fn sgi_affinity_broadcast_groups_and_private_banks() {

@@ -1,7 +1,7 @@
 use super::InterruptRegisters;
 use fujimod_emulator_cpu::{InterruptPins, InterruptRegisterPort};
 use fujimod_emulator_devices::gic::{
-    InterruptController, ProcessorSecurity, SoftwareInterruptWork,
+    InterruptController, ProcessorSecurity, SoftwareInterruptWork, SoftwareInterrupts,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -28,9 +28,31 @@ pub(in crate::board) struct SharedGic {
 struct Model {
     controller: Box<dyn InterruptController>,
     admitted_software_work: Option<SoftwareInterruptWork>,
+    /// The cores that still handle a multicast software interrupt which
+    /// another recipient has already ended.
+    late: u64,
 }
 
 impl Model {
+    /// Run a guest access. Also returns whether it changes what the processors
+    /// of a window pass were admitted for, which ends the pass.
+    fn access<T>(
+        &mut self,
+        f: impl FnOnce(&mut dyn InterruptController) -> Result<T, String>,
+    ) -> Result<(T, bool), String> {
+        let (before, late) = (self.controller.software_interrupts(), self.late);
+        let result = f(&mut *self.controller)?;
+        let after = self.controller.software_interrupts();
+        self.late = if after.pending != 0 {
+            0 // Not every recipient has taken it yet.
+        } else if before.active & !after.active != 0 {
+            after.active
+        } else {
+            late & after.active
+        };
+        let changed = after.work() != before.work() || self.late != late;
+        Ok((result, changed))
+    }
     fn awaiting_software_interrupt_grants(&self) -> bool {
         self.admitted_software_work
             .is_some_and(|admitted| admitted < self.controller.software_interrupt_work())
@@ -47,6 +69,7 @@ impl SharedGic {
             model: Arc::new(Mutex::new(Model {
                 controller,
                 admitted_software_work: None,
+                late: 0,
             })),
             pins: pins.into(),
             registers,
@@ -85,11 +108,10 @@ impl SharedGic {
         value: Option<u64>,
     ) -> Option<Result<(u64, bool), String>> {
         let target = self.registers.select(self.pins.len(), core, address)?;
-        Some(self.update(|model| {
-            let before = model.software_interrupt_work();
-            let result = target.access(model, size, value)?;
+        Some(self.update_state(|state| {
+            let result = state.access(|model| target.access(model, size, value))?;
             self.guest_accessed.store(true, Ordering::Release);
-            Ok((result, model.software_interrupt_work() != before))
+            Ok(result)
         }))
     }
 
@@ -118,6 +140,13 @@ impl SharedGic {
         f: impl FnOnce(&mut dyn InterruptController) -> Result<T, String>,
     ) -> Result<T, String> {
         self.update_state(|model| f(&mut *model.controller))
+    }
+
+    fn guest<T>(
+        &self,
+        f: impl FnOnce(&mut dyn InterruptController) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.update_state(|model| model.access(f).map(|(result, _)| result))
     }
 
     fn update_state<T>(
@@ -175,15 +204,10 @@ impl InterruptRegisterPort for RegisterPort {
             if state.awaiting_software_interrupt_grants() {
                 return Ok(None);
             }
-            let model = &mut *state.controller;
-            let before = model.software_interrupt_work();
-            let result = model.system_from(
-                self.core,
-                register,
-                value,
-                ProcessorSecurity { el3, non_secure },
-            )?;
-            Ok(Some((result, model.software_interrupt_work() != before)))
+            let security = ProcessorSecurity { el3, non_secure };
+            state
+                .access(|model| model.system_from(self.core, register, value, security))
+                .map(Some)
         })
     }
 }
@@ -195,12 +219,11 @@ impl InterruptController for SharedGic {
     fn sgi_pending(&self, core: usize) -> Result<bool, String> {
         self.model.lock().unwrap().controller.sgi_pending(core)
     }
-    fn software_interrupt_work(&self) -> SoftwareInterruptWork {
-        self.model
-            .lock()
-            .unwrap()
-            .controller
-            .software_interrupt_work()
+    fn software_interrupts(&self) -> SoftwareInterrupts {
+        self.model.lock().unwrap().controller.software_interrupts()
+    }
+    fn late_recipients(&self) -> u64 {
+        self.model.lock().unwrap().late
     }
     fn eligible(&self, core: usize) -> Result<Option<usize>, String> {
         self.model.lock().unwrap().controller.eligible(core)
@@ -224,7 +247,7 @@ impl InterruptController for SharedGic {
         value: Option<u64>,
         source: ProcessorSecurity,
     ) -> Result<u64, String> {
-        self.update(|model| model.system_from(core, register, value, source))
+        self.guest(|model| model.system_from(core, register, value, source))
     }
     fn tracks_processor_security(&self) -> bool {
         self.model
@@ -247,7 +270,7 @@ impl InterruptController for SharedGic {
         size: u8,
         value: Option<u64>,
     ) -> Result<u64, String> {
-        self.update(|model| model.distributor(core, offset, size, value))
+        self.guest(|model| model.distributor(core, offset, size, value))
     }
     fn cpu_interface(
         &mut self,
@@ -256,7 +279,7 @@ impl InterruptController for SharedGic {
         size: u8,
         value: Option<u64>,
     ) -> Result<u64, String> {
-        self.update(|model| model.cpu_interface(core, offset, size, value))
+        self.guest(|model| model.cpu_interface(core, offset, size, value))
     }
     fn redistributor(
         &mut self,
@@ -266,13 +289,16 @@ impl InterruptController for SharedGic {
         size: u8,
         value: Option<u64>,
     ) -> Result<u64, String> {
-        self.update(|model| model.redistributor(issuer, core, offset, size, value))
+        self.guest(|model| model.redistributor(issuer, core, offset, size, value))
     }
     fn save(&self) -> Value {
         self.model.lock().unwrap().controller.save()
     }
     fn restore(&mut self, state: &Value) -> Result<(), String> {
-        self.update(|model| model.restore(state))
+        self.update_state(|model| {
+            model.late = 0;
+            model.controller.restore(state)
+        })
     }
     fn boxed_clone(&self) -> Box<dyn InterruptController> {
         self.model.lock().unwrap().controller.boxed_clone()
@@ -408,6 +434,55 @@ mod tests {
                 Some((1023, false))
             );
         }
+    }
+
+    #[test]
+    fn recipients_are_late_once_another_has_ended_a_multicast_interrupt() {
+        let mut controller = Gic::new(vec![0, 1, 2, 3], 64, SecurityStates::One).unwrap();
+        controller.distributor(0, 4, Some(7)).unwrap();
+        for core in 1..4 {
+            controller.redistributor(core, 0x14, 4, Some(0)).unwrap();
+            controller.redistributor(core, 0x10100, 4, Some(1)).unwrap();
+            controller.system(core, 0xc230, Some(255)).unwrap();
+            controller.system(core, 0xc666, Some(1)).unwrap();
+        }
+        let mut controller = SharedGic::new(
+            Box::new(controller),
+            (0..4).map(|_| Arc::default()).collect(),
+            InterruptRegisters::GicV3 {
+                distributor: 0,
+                redistributor: 0x20000,
+                stride: 0x20000,
+            },
+        );
+        // Whether each access ends the pass, and who is late after it.
+        let access = |controller: &SharedGic, core, register, value| {
+            let port = controller.register_port(core).unwrap();
+            let (_, stop) = port.access(register, value, false, false).unwrap().unwrap();
+            (stop, controller.late_recipients())
+        };
+        let send = |controller: &SharedGic| access(controller, 0, 0xc65f, Some(0xe));
+        let take = |controller: &SharedGic, core| access(controller, core, 0xc640, None);
+        let end = |controller: &SharedGic, core| access(controller, core, 0xc641, Some(0));
+        assert_eq!(send(&controller), (true, 0));
+        for core in 1..4 {
+            assert_eq!(take(&controller, core), (false, 0));
+        }
+        assert_eq!(end(&controller, 2), (true, 0b1010));
+        assert_eq!(end(&controller, 1), (true, 0b1000));
+        // The next request starts over, also when a recipient ends the last
+        // one only now.
+        assert_eq!(send(&controller), (true, 0));
+        assert_eq!(end(&controller, 3), (false, 0));
+        for core in 1..4 {
+            assert_eq!(take(&controller, core), (false, 0));
+        }
+        assert_eq!(end(&controller, 1), (true, 0b1100));
+        let saved = controller.save();
+        controller.restore(&saved).unwrap();
+        assert_eq!(controller.late_recipients(), 0);
+        assert_eq!(end(&controller, 2), (true, 0b1000));
+        assert_eq!(end(&controller, 3), (true, 0));
     }
 
     #[test]
