@@ -443,8 +443,9 @@ impl FirmwareCard {
                     || runtime.build == 0
                     || callback.slot % 4 != 0
                     || callback.data_cache_clean % 4 != 0
-                    || !pinned(callback.slot)
+                    || !pinned(callback.stock_callback)
                     || !pinned(callback.data_cache_clean)
+                    || !pinned(callback.instruction_cache_sync)
                 {
                     return Err("Invalid X-Processor 5 runtime card geometry".into());
                 }

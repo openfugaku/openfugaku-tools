@@ -26,12 +26,15 @@ const MALLOC: u32 = 0x9200;
 const FREE: u32 = 0x9300;
 /// The buffer the card operations take from a 64 KiB heap.
 const LARGE: usize = 32768;
-/// An installed X-Processor 5 runtime: a 64 KiB arena at 0x200000, and the stock
-/// callback slot and data-cache clean the provider borrows, pinned below it.
+/// An installed X-Processor 5 runtime: a 64 KiB arena at 0x200000, the stock
+/// callback slot (a pointer cell in RAM) and the stock routines the provider
+/// borrows, which one code check pins below the arena.
 const RUNTIME_ARENA: u32 = 0x200000;
 const RUNTIME_ARENA_BYTES: u32 = 0x10000;
-const CALLBACK_SLOT: u32 = 0x80000;
-const DATA_CACHE_CLEAN: u32 = 0x80040;
+const CALLBACK_SLOT: u32 = 0x60000;
+const STOCK_CALLBACK: u64 = 0x80010;
+const DATA_CACHE_CLEAN: u64 = 0x80040;
+const INSTRUCTION_CACHE_SYNC: u64 = 0x800c0;
 
 #[derive(Default)]
 struct Camera {
@@ -684,7 +687,8 @@ fn code_check(name: &str, address: u32, size: u64) -> CodeCheck {
     }
 }
 /// The model with an installed X-Processor 5 runtime provider whose arena sits
-/// above the stock callback slot and code the installer borrows.
+/// above the stock callback slot and the code the installer borrows. The slot
+/// is a RAM pointer cell, so no code check covers it.
 fn runtime_profile() -> FirmwareCard {
     let mut card = profile();
     card.mechanism = Mechanism::Xp5Runtime(Box::new(Xp5Runtime {
@@ -693,7 +697,7 @@ fn runtime_profile() -> FirmwareCard {
         build: 0x1234,
         callback: CmdCallback {
             slot: u64::from(CALLBACK_SLOT),
-            stock_callback: 0x80010,
+            stock_callback: STOCK_CALLBACK,
             stub_area: 0x80080,
             stub_bytes: 0x40,
             translation: vec![WordValue {
@@ -706,10 +710,10 @@ fn runtime_profile() -> FirmwareCard {
                 size: 4,
                 value: 0,
             }],
-            data_cache_clean: u64::from(DATA_CACHE_CLEAN),
-            instruction_cache_sync: 0x800c0,
+            data_cache_clean: DATA_CACHE_CLEAN,
+            instruction_cache_sync: INSTRUCTION_CACHE_SYNC,
         },
-        code_checks: vec![code_check("callback_slot", 0x80000, 0x100)],
+        code_checks: vec![code_check("callback_routines", 0x80000, 0x100)],
     }));
     card
 }
@@ -741,7 +745,13 @@ fn an_xp5_runtime_arena_is_accepted_and_refused_by_geometry() {
         .push(code_check("over_arena", RUNTIME_ARENA, 0x20));
     assert!(in_arena.validate().is_err());
 
-    // The borrowed callback slot cannot sit inside the arena either.
+    // Every stock routine the provider borrows must sit inside a code check.
+    let mut unpinned = runtime_profile();
+    runtime(&mut unpinned).callback.stock_callback = 0x30000;
+    assert!(unpinned.validate().is_err());
+
+    // The borrowed callback slot cannot sit inside the arena either; nothing
+    // pins it, so the overlap check has to catch it.
     let mut slot_in_arena = runtime_profile();
     runtime(&mut slot_in_arena).callback.slot = u64::from(RUNTIME_ARENA);
     assert!(slot_in_arena.validate().is_err());
