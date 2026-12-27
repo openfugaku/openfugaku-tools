@@ -933,23 +933,20 @@ impl Sensor {
         }
         if let Some((picture, scene)) = movie.zip(self.6) {
             let parity = usize::from(address != picture.address);
-            let lut = xtrans::Response::xt5(picture.exposure).mosaic_lut();
-            let mut samples = vec![0u8; width as usize * 2];
-            let mut bytes = vec![0u8; line as usize];
             let scene = scene(cx);
-            fujimod_emulator_imaging::frame::render_rgb_lines(
-                &scene,
-                width as usize,
-                picture.lines as usize,
-                |y, rgb| {
-                    if y % 2 != parity {
-                        return Ok(());
-                    }
-                    xtrans::mosaic_line_with(rgb, (y, 0), &mut samples, &lut);
-                    xtrans::pack12_line(&samples, &mut bytes);
-                    cx.ram_write(address + stride * (y / 2) as u64, &bytes)
-                },
-            )?;
+            xtrans::MosaicFrame {
+                address,
+                pitch: stride,
+                width,
+                lines: picture.lines,
+                packed12: true,
+                optical_black: (0, 0),
+                response: xtrans::Response::xt5(picture.exposure),
+                cfa: Cfa::XTrans,
+                interleave: (2, parity),
+                compact: true,
+            }
+            .write(cx, &scene)?;
             if s.movie_field.take() == Some((1 - channel, cx.now(), picture)) {
                 s.movie_raws.retain(|r| !r.overlaps(&picture));
                 if s.movie_raws.len() == EARLIER_STILL_RAWS + 1 {
@@ -974,22 +971,24 @@ impl Sensor {
         } else if let Some(readout) = self.7.filter(|r| !packed12 && height >= r.min_lines) {
             let exposure = self.relative_exposure();
             let scene = (readout.scene)(cx);
-            let (left, top) = write_scene(
-                cx,
-                &scene,
-                (address, stride),
-                (width, height),
-                false,
-                readout.optical_black,
-                {
-                    let lit = exposure * fujimod_emulator_imaging::frame::scene_luminance(cx);
-                    readout.daylight.map_or_else(
-                        || xtrans::Response::xt5(lit),
-                        |levels| xtrans::Response::daylight(levels, lit),
-                    )
-                },
-                readout.cfa,
-            )?;
+            let lit = exposure * fujimod_emulator_imaging::frame::scene_luminance(cx);
+            let response = readout.daylight.map_or_else(
+                || xtrans::Response::xt5(lit),
+                |levels| xtrans::Response::daylight(levels, lit),
+            );
+            let (left, top) = xtrans::MosaicFrame {
+                address,
+                pitch: stride,
+                width,
+                lines: height,
+                packed12: false,
+                optical_black: readout.optical_black,
+                response,
+                cfa: readout.cfa,
+                interleave: (1, 0),
+                compact: false,
+            }
+            .write(cx, &scene)?;
             s.record_still_raw(StillRaw {
                 address,
                 pitch: stride,
@@ -1120,26 +1119,23 @@ impl Sensor {
                     .div_euclid(i128::from(stride))
                     .rem_euclid(i128::from(fields)) as u32
             };
-            write_field(
-                cx,
-                &scene,
-                (address, pitch),
-                (width, lines),
-                (fields, field_of(address)),
+            let field_frame = |address, width, lines, field| xtrans::MosaicFrame {
+                address,
+                pitch,
+                width,
+                lines: lines * fields,
+                packed12: true,
+                optical_black: (0, 0),
                 response,
-                still.cfa,
-            )?;
+                cfa: still.cfa,
+                interleave: (fields as usize, field as usize),
+                compact: true,
+            };
+            field_frame(address, width, lines, field_of(address)).write(cx, &scene)?;
             let second = s.second_programmed && second_lines != 0;
             if second {
-                write_field(
-                    cx,
-                    &scene,
-                    (second_address, pitch),
-                    (second_width.min(width), second_lines),
-                    (fields, 0),
-                    response,
-                    still.cfa,
-                )?;
+                field_frame(second_address, second_width.min(width), second_lines, 0)
+                    .write(cx, &scene)?;
                 s.second_programmed = false;
             }
             let picture = StillRaw {
@@ -1165,16 +1161,19 @@ impl Sensor {
             )?;
             (left, top, picture, false)
         } else {
-            let (left, top) = write_scene(
-                cx,
-                &scene,
-                (address, pitch),
-                (width, lines),
+            let still_frame = |address, pitch, width, lines| xtrans::MosaicFrame {
+                address,
+                pitch,
+                width,
+                lines,
                 packed12,
-                still.optical_black,
+                optical_black: still.optical_black,
                 response,
-                still.cfa,
-            )?;
+                cfa: still.cfa,
+                interleave: (1, 0),
+                compact: false,
+            };
+            let (left, top) = still_frame(address, pitch, width, lines).write(cx, &scene)?;
             // The second destination, when it is enabled and was programmed since it last
             // received a frame: it takes the same scene beside the first.
             let second = match second_lane {
@@ -1189,16 +1188,7 @@ impl Sensor {
                             if packed12 { "packed 12-bit" } else { "16-bit" }
                         ));
                     }
-                    write_scene(
-                        cx,
-                        &scene,
-                        (address, pitch),
-                        (width, lines),
-                        packed12,
-                        still.optical_black,
-                        response,
-                        still.cfa,
-                    )?;
+                    still_frame(address, pitch, width, lines).write(cx, &scene)?;
                     s.second_programmed = false;
                     true
                 }
@@ -1282,63 +1272,8 @@ const CHANNEL_BASE: u64 = 0x280;
 /// The sensor command block's timing generator run word (bit 0); see
 /// [`Sensor::generator_running`].
 const GENERATOR_RUN: u64 = 0x184;
-/// Write `scene` into the frame at `address` (line pitch `pitch`) as `cfa` samples with
-/// site (0, 0) at `address`, at `response`: 16-bit containers, or packed 12-bit lines. A
-/// 16-bit frame larger than twice the `optical_black` margins (samples on the left, lines on
-/// top) holds black there and the scene, rendered at the size of the rest, in its active area.
-/// Returns the margins used.
-#[allow(clippy::too_many_arguments)]
-fn write_scene(
-    cx: &mut Cx<'_>,
-    scene: &fujimod_emulator_imaging::frame::Scene,
-    (address, pitch): (u64, u64),
-    (width, lines): (u32, u32),
-    packed12: bool,
-    optical_black: (u32, u32),
-    response: xtrans::Response,
-    cfa: Cfa,
-) -> Result<(usize, usize), String> {
-    let lut = response.mosaic_lut();
-    let (left, top) = match optical_black {
-        (left, top) if !packed12 && width > 2 * left && lines > 2 * top => {
-            (left as usize, top as usize)
-        }
-        _ => (0, 0),
-    };
-    let line = if packed12 {
-        fujimod_emulator_imaging::xtrans::packed12_bytes(width as usize)
-    } else {
-        width as usize * 2
-    };
-    let mut samples = vec![0u8; width as usize * 2];
-    let black = xtrans::BLACK.to_le_bytes().repeat(width as usize);
-    for y in 0..top {
-        cx.ram_write(address + pitch * y as u64, &black)?;
-    }
-    samples[..2 * left].copy_from_slice(&black[..2 * left]);
-    let mut packed = vec![0u8; if packed12 { line } else { 0 }];
-    fujimod_emulator_imaging::frame::render_rgb_lines(
-        scene,
-        width as usize - left,
-        lines as usize - top,
-        |y, rgb| {
-            let y = y + top;
-            xtrans::mosaic_line_cfa(cfa, rgb, (y, left), &mut samples[2 * left..], &lut);
-            let bytes = if packed12 {
-                xtrans::pack12_line(&samples, &mut packed);
-                &packed
-            } else {
-                &samples
-            };
-            cx.ram_write(address + pitch * y as u64, bytes)
-        },
-    )?;
-    Ok((left, top))
-}
-/// Write the lines of `scene` that RAW DMA unit `channel`, with its destination at `address`,
-/// has in the 16-bit `picture` two units write together ([`Sensor::still_unit_picture`]): the
-/// even lines at the picture's address, otherwise the odd ones. The margins are those of the
-/// whole picture, as in [`write_scene`]. Returns the margins used.
+/// Write the even or odd lines of `scene` that RAW DMA unit `channel` owns in a two-unit 16-bit
+/// `picture` ([`Sensor::still_unit_picture`]). Returns the optical-black margins used.
 fn write_unit_lines(
     cx: &mut Cx<'_>,
     scene: &Scene,
@@ -1348,72 +1283,32 @@ fn write_unit_lines(
     optical_black: (u32, u32),
     cfa: Cfa,
 ) -> Result<(usize, usize), String> {
-    let (width, lines) = (picture.width as usize, picture.lines as usize);
-    let (left, top) = (optical_black.0 as usize, optical_black.1 as usize);
-    let (left, top) = if width > 2 * left && lines > 2 * top {
-        (left, top)
-    } else {
-        (0, 0)
-    };
     let parity = usize::from(address != picture.address);
-    let line_address = |y: usize| picture.address + picture.pitch * y as u64;
     let lit = picture.exposure * fujimod_emulator_imaging::frame::scene_luminance(cx);
-    let lut = xtrans::Response::xt5(lit).mosaic_lut();
-    let mut samples = xtrans::BLACK.to_le_bytes().repeat(width);
-    for y in (parity..top).step_by(2) {
-        cx.ram_write(line_address(y), &samples)?;
+    let margins = xtrans::MosaicFrame {
+        address: picture.address,
+        pitch: picture.pitch,
+        width: picture.width,
+        lines: picture.lines,
+        packed12: false,
+        optical_black,
+        response: xtrans::Response::xt5(lit),
+        cfa,
+        interleave: (2, parity),
+        compact: false,
     }
-    fujimod_emulator_imaging::frame::render_rgb_lines(
-        scene,
-        width - left,
-        lines - top,
-        |y, rgb| {
-            let y = y + top;
-            if y % 2 != parity {
-                return Ok(());
-            }
-            xtrans::mosaic_line_cfa(cfa, rgb, (y, left), &mut samples[2 * left..], &lut);
-            cx.ram_write(line_address(y), &samples)
-        },
-    )?;
+    .write(cx, scene)?;
     cx.log(&format!(
-        "RAW DMA channel {channel}: {} lines of one {width}x{lines} {} 16-bit scene at {:#x} \
+        "RAW DMA channel {channel}: {} lines of one {}x{} {} 16-bit scene at {:#x} \
          pitch {:#x}, written by two units",
         ["even", "odd"][parity],
+        picture.width,
+        picture.lines,
         cfa.label(),
         picture.address,
         picture.pitch
     ));
-    Ok((left, top))
-}
-/// Write the lines of `scene` that belong to one field of an interleaved packed 12-bit
-/// picture: the picture has `lines * fields` lines, and field `field` holds every `fields`-th
-/// one starting at `field`, written at `address` and then every `pitch` bytes.
-fn write_field(
-    cx: &mut Cx<'_>,
-    scene: &fujimod_emulator_imaging::frame::Scene,
-    (address, pitch): (u64, u64),
-    (width, lines): (u32, u32),
-    (fields, field): (u32, u32),
-    response: xtrans::Response,
-    cfa: Cfa,
-) -> Result<(), String> {
-    let lut = response.mosaic_lut();
-    let mut samples = vec![0u8; width as usize * 2];
-    let mut packed = vec![0u8; fujimod_emulator_imaging::xtrans::packed12_bytes(width as usize)];
-    fujimod_emulator_imaging::frame::render_rgb_lines(
-        scene,
-        width as usize,
-        (lines * fields) as usize,
-        |y, rgb| {
-            if y % fields as usize != field as usize {
-                return Ok(());
-            }
-            xtrans::mosaic_line_cfa(cfa, rgb, (y, 0), &mut samples, &lut);
-            xtrans::pack12_line(&samples, &mut packed);
-            cx.ram_write(address + pitch * (y / fields as usize) as u64, &packed)
-        },
-    )
+    Ok(margins)
 }
 /// Line `y` of frame `frame` of the explicit RAW14 moving ramp (the normal REC14 profile) into
 /// `out`: sample `x` is `(31 x + 17 y + 131 frame) mod 2^14`. `out` holds the whole line: two
@@ -3111,15 +3006,21 @@ mod tests {
                     ram_base: BASE,
                     ..Default::default()
                 };
-                super::write_scene(
+                xtrans::MosaicFrame {
+                    address: BASE,
+                    pitch: pitch as u64,
+                    width,
+                    lines,
+                    packed12: false,
+                    optical_black: black,
+                    response: xtrans::Response::xt5(1.),
+                    cfa: Cfa::XTrans,
+                    interleave: (1, 0),
+                    compact: false,
+                }
+                .write(
                     &mut Cx::new(&mut whole, 0, 0, 0),
                     &fujimod_emulator_imaging::frame::Scene::Bars,
-                    (BASE, pitch as u64),
-                    (width, lines),
-                    false,
-                    black,
-                    xtrans::Response::xt5(1.),
-                    Cfa::XTrans,
                 )
                 .unwrap();
                 assert!(host.ram == whole.ram, "units {units:x?} black {black:?}");

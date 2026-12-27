@@ -83,6 +83,15 @@ impl Cfa {
             Self::BayerRggb => nearest_bayer()[line % 2][column % 2],
         }
     }
+
+    /// Samples contributed to AE plane `plane` (0 = R, 1 = Gr, 2 = B, 3 = Gb) of a cell with
+    /// `area` samples.
+    pub const fn ae_plane_samples(self, area: u32, plane: usize) -> u32 {
+        match self {
+            Self::XTrans => area * [2, 5, 2, 5][plane] / 9,
+            Self::BayerRggb => area / 4,
+        }
+    }
 }
 /// Tile site (line, sample) of the first sample of an X-T5 RAF payload, and of the sensor
 /// frame it is cut from. The X-T5 4.31 RAF strip is 7872 x 5196 little-endian 16-bit samples;
@@ -343,6 +352,75 @@ fn mosaic_line_sites(
     {
         let c = usize::from(cfa.color(line, x + column));
         *container = sample(c, pixel[c]).to_le_bytes();
+    }
+}
+
+/// Geometry and sensor parameters for writing a mosaicked [`crate::frame::Scene`] to guest RAM.
+#[derive(Clone, Copy, Debug)]
+pub struct MosaicFrame {
+    pub address: u64,
+    pub pitch: u64,
+    pub width: u32,
+    pub lines: u32,
+    pub packed12: bool,
+    pub optical_black: (u32, u32),
+    pub response: Response,
+    pub cfa: Cfa,
+    /// Write lines `y % step == phase` (`(1, 0)` writes every line).
+    pub interleave: (usize, usize),
+    /// When true, line `y` lands at row `y / step` (interleaved fields); otherwise at row `y`.
+    pub compact: bool,
+}
+
+impl MosaicFrame {
+    /// Write `scene` into guest RAM according to this frame layout, returning the optical-black
+    /// margins `(left, top)` used.
+    pub fn write(
+        self,
+        cx: &mut fujimod_emulator_devices::Cx<'_>,
+        scene: &crate::frame::Scene,
+    ) -> Result<(usize, usize), String> {
+        let (step, phase) = self.interleave;
+        let lut = self.response.mosaic_lut();
+        let (left, top) = match self.optical_black {
+            (l, t) if !self.packed12 && self.width > 2 * l && self.lines > 2 * t => {
+                (l as usize, t as usize)
+            }
+            _ => (0, 0),
+        };
+        let line_addr =
+            |y: usize| self.address + self.pitch * (if self.compact { y / step } else { y }) as u64;
+        let mut samples = BLACK.to_le_bytes().repeat(self.width as usize);
+        for y in (phase..top).step_by(step) {
+            cx.ram_write(line_addr(y), &samples)?;
+        }
+        let mut packed = vec![
+            0u8;
+            if self.packed12 {
+                packed12_bytes(self.width as usize)
+            } else {
+                0
+            }
+        ];
+        crate::frame::render_rgb_lines(
+            scene,
+            self.width as usize - left,
+            self.lines as usize - top,
+            |y, rgb| {
+                let y = y + top;
+                if y % step != phase {
+                    return Ok(());
+                }
+                mosaic_line_cfa(self.cfa, rgb, (y, left), &mut samples[2 * left..], &lut);
+                if self.packed12 {
+                    pack12_line(&samples, &mut packed);
+                    cx.ram_write(line_addr(y), &packed)
+                } else {
+                    cx.ram_write(line_addr(y), &samples)
+                }
+            },
+        )?;
+        Ok((left, top))
     }
 }
 

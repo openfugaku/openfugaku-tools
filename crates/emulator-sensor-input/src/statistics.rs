@@ -660,10 +660,7 @@ impl Scene {
                 }
                 for (plane, channel) in [0, 1, 2, 1].into_iter().enumerate() {
                     let samples = if ae {
-                        match cfa {
-                            xtrans::Cfa::XTrans => self.ae_cell_area * [2, 5, 2, 5][plane] / 9,
-                            xtrans::Cfa::BayerRggb => self.ae_cell_area / 4,
-                        }
+                        cfa.ae_plane_samples(self.ae_cell_area, plane)
                     } else {
                         self.samples_per_cell
                     };
