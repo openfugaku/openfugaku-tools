@@ -10,9 +10,10 @@ const CP15_WORDS: usize = 1 << 14;
 pub(super) struct Saved {
     owner: Identity,
     state: State,
-    /// Kept by a snapshot of this process only; an exported snapshot starts
-    /// without a Thumb-state reservation.
-    thumb_reservation: Option<armv7a::ValueReservation>,
+    /// Kept by a snapshot of this process only. An imported snapshot has
+    /// none and leaves the processor's Thumb-state reservation as it is, as
+    /// Unicorn's does.
+    thumb_reservation: Option<Option<armv7a::ValueReservation>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -47,7 +48,7 @@ impl Saved {
         let entries = core.exception_entries.get();
         Ok(Box::new(Self {
             owner: core.identity,
-            thumb_reservation: core.shared.thumb_reservation.get(),
+            thumb_reservation: Some(core.shared.thumb_reservation.get()),
             state: State {
                 regs: std::array::from_fn(|i| unsafe {
                     ffi::dynarmic_get_reg(core.inst, i as u32)
@@ -121,7 +122,9 @@ impl Saved {
             .downcast_ref::<Self>()
             .ok_or("invalid Dynarmic snapshot type")?;
         let state = &saved.state;
-        core.shared.thumb_reservation.set(saved.thumb_reservation);
+        if let Some(kept) = saved.thumb_reservation {
+            core.shared.thumb_reservation.set(kept);
+        }
         if let (Some(current), Some(saved)) = (&core.shared.rprofile, &state.rprofile) {
             current.validate(saved, |address, bytes| core.shared.has_mmio(address, bytes))?;
             current.restore(saved);

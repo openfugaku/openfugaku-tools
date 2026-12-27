@@ -3690,6 +3690,18 @@ impl Core {
         true
     }
 
+    /// An exception entry ends the core's reservation, except for a
+    /// Cortex-A7 whose exclusives the board performs: Unicorn's entries
+    /// leave the cluster monitor alone there, so a STREX after a handler
+    /// that ran no exclusive and stored nothing to the word still succeeds.
+    fn end_reservation_at_exception(&self) -> Result<(), String> {
+        if self.model == Model::CortexA7 && self.board_owns_instructions.get() {
+            self.shared.local_reservation.set(None);
+            return Ok(());
+        }
+        self.shared.clear_reservation()
+    }
+
     /// Take the data abort an exclusive reported, in either instruction set.
     fn enter_exclusive_abort(
         &self,
@@ -3704,7 +3716,7 @@ impl Core {
                 )
             },
         )?;
-        self.shared.clear_reservation()?;
+        self.end_reservation_at_exception()?;
         self.count_abort_entry(fault.access);
         self.shared.notify_exception(arm::Exception::DataAbort);
         self.last_progress.set(self.last_progress.get() + 1);
@@ -3824,7 +3836,7 @@ impl Core {
         access: Access,
     ) -> Result<(), ExecutionError> {
         armv7a::abort::enter_reported(self, address, status, access)?;
-        self.shared.clear_reservation()?;
+        self.end_reservation_at_exception()?;
         self.count_abort_entry(access);
         self.shared.notify_exception(arm::Exception::DataAbort);
         Ok(())
@@ -5178,7 +5190,7 @@ impl Cpu for Core {
                     && self.shared.irq.get()
                     && armv7a::enter_irq(self)?
                 {
-                    self.shared.clear_reservation()?;
+                    self.end_reservation_at_exception()?;
                     let mut entries = self.exception_entries.get();
                     entries.irq += 1;
                     self.exception_entries.set(entries);
@@ -5190,7 +5202,7 @@ impl Cpu for Core {
             self.shared
                 .flush_changed_code(std::mem::take(&mut check_context));
             if std::mem::take(&mut check_irq) && self.shared.irq.get() && armv7a::enter_irq(self)? {
-                self.shared.clear_reservation()?;
+                self.end_reservation_at_exception()?;
                 let mut entries = self.exception_entries.get();
                 entries.irq += 1;
                 self.exception_entries.set(entries);
@@ -5350,7 +5362,7 @@ impl Cpu for Core {
                         Ok(next) => Ok(first | next << 16),
                         Err(status) => {
                             armv7a::abort::enter_reported(self, second, status, Access::Fetch)?;
-                            self.shared.clear_reservation()?;
+                            self.end_reservation_at_exception()?;
                             self.shared.notify_exception(arm::Exception::PrefetchAbort);
                             return Ok(Exit::Stopped);
                         }
@@ -5361,7 +5373,7 @@ impl Cpu for Core {
                 Ok(word) => word,
                 Err(status) => {
                     armv7a::abort::enter_reported(self, pc, status, Access::Fetch)?;
-                    self.shared.clear_reservation()?;
+                    self.end_reservation_at_exception()?;
                     self.count_abort_entry(Access::Fetch);
                     self.shared.notify_exception(arm::Exception::PrefetchAbort);
                     return Ok(Exit::Stopped);
@@ -5675,7 +5687,7 @@ impl Cpu for Core {
             if let Some((address, status, access)) = self.shared.abort.take() {
                 armv7a::abort::enter_reported(self, address, status, access)
                     .map_err(|error| format!("ARMv7 abort at {pc:#010x}, {access:?} {address:#010x}, FSR {status:#04x}: {error}"))?;
-                self.shared.clear_reservation()?;
+                self.end_reservation_at_exception()?;
                 self.count_abort_entry(access);
                 self.shared.notify_exception(if access == Access::Fetch {
                     arm::Exception::PrefetchAbort

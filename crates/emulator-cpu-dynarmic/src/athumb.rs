@@ -25,6 +25,10 @@ pub(super) enum Mapped {
     Coprocessor(u32),
     /// LDREX/STREX of any width, or CLREX, and the base offset.
     Exclusive(u32, u32),
+    /// LDREXD or STREXD whose second register is not the one after an even
+    /// first, which ARM cannot encode: the word with the first, and the
+    /// second register.
+    ExclusivePair(u32, u8),
 }
 
 /// The addressing and writeback bits of an RFE or SRS in its ARM encoding.
@@ -74,6 +78,12 @@ pub(super) fn arm_encoding(first: u16, second: u16) -> Option<Mapped> {
         (0xe8d0, 0x4f) if rt2 == 15 => return exclusive(0xe1d0_0f9f | rt << 12, 0),
         (0xe8d0, 0x5f) if rt2 == 15 => return exclusive(0xe1f0_0f9f | rt << 12, 0),
         (0xe8d0, 0x7f) if pair => return exclusive(0xe1b0_0f9f | rt << 12, 0),
+        (0xe8d0, 0x7f) => {
+            return Some(Mapped::ExclusivePair(
+                0xe1b0_0f9f | rn << 16 | rt << 12,
+                rt2 as u8,
+            ));
+        }
         (0xe8c0, low) if rt2 == 15 && matches!(low >> 4, 4 | 5) => {
             let op = if low >> 4 == 4 {
                 0xe1c0_0f90
@@ -84,6 +94,12 @@ pub(super) fn arm_encoding(first: u16, second: u16) -> Option<Mapped> {
         }
         (0xe8c0, low) if low >> 4 == 7 && pair => {
             return exclusive(0xe1a0_0f90 | (s & 15) << 12 | rt, 0);
+        }
+        (0xe8c0, low) if low >> 4 == 7 => {
+            return Some(Mapped::ExclusivePair(
+                0xe1a0_0f90 | rn << 16 | (s & 15) << 12 | rt,
+                rt2 as u8,
+            ));
         }
         _ => (),
     }
@@ -155,14 +171,22 @@ impl Core {
             self.retire_thumb(next, true);
             return Ok(Step::Retired { boundary: false });
         }
+        let own_monitor = self.model == Model::CortexA7;
         match mapped {
-            Mapped::Exclusive(word, offset) => {
+            // Only the core's own monitor takes a pair ARM cannot encode.
+            Mapped::ExclusivePair(..) if !own_monitor => Ok(Step::Jit { boundary: false }),
+            Mapped::Exclusive(..) | Mapped::ExclusivePair(..) => {
+                let (word, offset, second) = match mapped {
+                    Mapped::ExclusivePair(word, second) => (word, 0, Some(usize::from(second))),
+                    Mapped::Exclusive(word, offset) => (word, offset, None),
+                    _ => unreachable!(),
+                };
                 // The board performs exclusives in ARM state only.
                 let context = self.shared.exclusive.borrow().clone();
                 let Some(context) = context.filter(|_| self.board_owns_instructions.get()) else {
                     return Ok(Step::Jit { boundary: false });
                 };
-                let executed = if self.model == Model::CortexA7 {
+                let executed = if own_monitor {
                     // Unicorn runs a Cortex-A7's Thumb exclusives on its own
                     // value-checked monitor, which the cluster monitor and
                     // exception entries leave alone: a reservation taken in
@@ -172,6 +196,7 @@ impl Core {
                         self,
                         word,
                         offset,
+                        second,
                         cpsr,
                         &self.shared.thumb_reservation,
                         &context.monitors,
@@ -378,9 +403,18 @@ mod tests {
             exclusive(0xf3bf, 0x8f2f),
             Some(Mapped::Exclusive(armv7a::CLREX, 0))
         );
-        // TBB [r1, r2] shares the space; an odd LDREXD pair has no ARM form.
+        // TBB [r1, r2] shares the space.
         assert_eq!(exclusive(0xe8d1, 0xf002), None);
-        assert_eq!(exclusive(0xe8d1, 0x347f), None);
+        // A pair ARM cannot encode keeps its second register beside the
+        // word: LDREXD r3, r4, [r1] and STREXD r4, r3, r5, [r1].
+        assert_eq!(
+            exclusive(0xe8d1, 0x347f),
+            Some(Mapped::ExclusivePair(0xe1b1_3f9f, 4))
+        );
+        assert_eq!(
+            exclusive(0xe8c1, 0x3574),
+            Some(Mapped::ExclusivePair(0xe1a1_4f93, 5))
+        );
         for (first, second) in [(0xe851, 0x2f02), (0xe841, 0x2302), (0xe8c1, 0x2374)] {
             let Some(Mapped::Exclusive(word, _)) = exclusive(first, second) else {
                 unreachable!()

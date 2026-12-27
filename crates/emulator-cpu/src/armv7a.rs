@@ -250,10 +250,15 @@ pub struct ValueReservation {
 /// fails without a memory access. One to the reserved address always writes:
 /// the new value, or the value it found when that is not the one loaded. The
 /// cluster monitor sees either as an ordinary store.
+///
+/// `word` is the exclusive's ARM encoding. Thumb names the second register
+/// of a doubleword freely: `second` is that register when it is not the one
+/// after the first.
 pub fn execute_value_checked_exclusive_at(
     cpu: &dyn Cpu,
     word: u32,
     offset: u32,
+    second: Option<usize>,
     cpsr: u32,
     reservation: &std::cell::Cell<Option<ValueReservation>>,
     monitors: &exclusive::Shared,
@@ -281,11 +286,18 @@ pub fn execute_value_checked_exclusive_at(
         2 => 1,
         _ => 2,
     };
-    let pair = |r: usize| size == 8 && (r & 1 != 0 || r > 12);
+    // The transferred registers, low word first, and the Thumb encodings'
+    // limits: no SP or PC among them, a status register that is none of the
+    // others, and two different registers for a doubleword load.
+    let first = if load { rd } else { rt };
+    let other = (size == 8).then(|| second.unwrap_or(first + 1));
+    let general = |r: usize| r != 13 && r < 15;
     if rn == 15
-        || rd == 15
-        || (load && pair(rd))
-        || (!load && (rt == 15 || rd == rn || rd == rt || pair(rt) || (size == 8 && rd == rt + 1)))
+        || !general(rd)
+        || !general(first)
+        || other.is_some_and(|other| !general(other))
+        || (load && other == Some(first))
+        || (!load && (rd == rn || rd == first || other == Some(rd)))
     {
         return Err(format!("unpredictable ARMv7-A exclusive {word:#010x}"));
     }
@@ -349,24 +361,29 @@ pub fn execute_value_checked_exclusive_at(
             value: now,
         }));
         set(arm::CORE[rd], now & 0xffff_ffff)?;
-        if size == 8 {
-            set(arm::CORE[rd + 1], now >> 32)?;
+        if let Some(other) = other {
+            set(arm::CORE[other], now >> 32)?;
         }
     } else {
         reservation.set(None);
+        let kept = held.map_or(0, |held| held.value);
         let mask = if size == 8 {
             u64::MAX
         } else {
             (1 << (8 * size)) - 1
         };
-        let success = held.is_some_and(|held| held.value & mask == now);
-        if success {
+        // The store happens when the bytes of this width match. The status
+        // compares what was read with the whole kept value (its low word
+        // below a doubleword), so a STREX narrower than its LDREX stores and
+        // still reports failure unless the upper bytes loaded were zero.
+        if kept & mask == now {
             let mut value = scalar(arm::CORE[rt])? & 0xffff_ffff;
-            if size == 8 {
-                value |= (scalar(arm::CORE[rt + 1])? & 0xffff_ffff) << 32;
+            if let Some(other) = other {
+                value |= (scalar(arm::CORE[other])? & 0xffff_ffff) << 32;
             }
             cpu.write_memory(mapped, &value.to_le_bytes()[..size])?;
         }
+        let success = now == if size == 8 { kept } else { kept & 0xffff_ffff };
         // A failed compare writes back what it read: memory keeps its bytes,
         // and reservations on them end as for any store.
         monitors

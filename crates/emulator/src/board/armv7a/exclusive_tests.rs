@@ -1,6 +1,7 @@
-//! A Cortex-A7's Thumb-state exclusives give the same results on every CPU
-//! engine. Unicorn runs them on its own value-checked monitor, apart from
-//! the cluster monitor the board keeps for the ARM-state ones.
+//! A Cortex-A7's exclusives give the same results on every CPU engine. The
+//! board performs the ARM-state ones on the cluster monitor, which exception
+//! entries leave alone. Unicorn runs the Thumb-state ones on its own
+//! value-checked monitor.
 use super::event_tests::{Program, board, everything, register, run_to, runs};
 use super::*;
 
@@ -60,11 +61,16 @@ fn check(words: &[u32], r1: u32, expected: Left) {
 
 /// The same for a program that starts with `cpsr`.
 fn check_from(cpsr: u32, words: &[u32], r1: u32, expected: Left) {
+    check_with(cpsr, &HANDLER, words, r1, expected);
+}
+
+/// The same with `handler` at the IRQ vector.
+fn check_with(cpsr: u32, handler: &[u32], words: &[u32], r1: u32, expected: Left) {
     let mut states = vec![];
     for run @ (engine, step) in runs() {
         let program = Program { cpsr, r1, words };
         let mut board = board(engine, std::slice::from_ref(&program), &[]);
-        let handler: Vec<_> = HANDLER.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let handler: Vec<_> = handler.iter().flat_map(|w| w.to_le_bytes()).collect();
         board.write_physical(0x18, &handler).unwrap();
         board
             .cpu(0)
@@ -264,4 +270,113 @@ fn a_failing_thumb_strex_and_a_peers_arm_state_reservation_agree_on_every_engine
     // Recorded from Unicorn: the failing STREX writes the loaded word back,
     // which ends the peer's reservation.
     assert_eq!((states[0].1, states[0].2), (1, 7));
+}
+
+/// An IRQ entry does not end an ARM-state reservation: a handler that runs no
+/// exclusive and stores nothing to the reserved word leaves the STREX to
+/// succeed.
+#[test]
+fn an_arm_state_reservation_outlives_an_interrupt() {
+    check_with(
+        0x53,
+        &[
+            0xe286_6001, // ADD r6,r6,#1
+            0xe594_500c, // LDR r5,[r4,#0xc]
+            0xe584_5010, // STR r5,[r4,#0x10]
+            0xe25e_f004, // SUBS pc,lr,#4
+        ],
+        &[
+            0xe192_3f9f, // LDREX r3,[r2]
+            0xe580_1f00, // STR r1,[r0,#0xf00]: the SGI
+            0xe283_3001, // ADD r3,r3,#1
+            0xe182_8f93, // STREX r8,r3,[r2]
+            WFI,
+        ],
+        SGI_TO_SELF,
+        Left {
+            results: [0, 5],
+            handled: 1,
+            word: 1,
+        },
+    );
+}
+
+/// The handler's own exclusive pair on another word ends the reservation,
+/// as any store-exclusive of the core does.
+#[test]
+fn an_arm_state_reservation_ends_at_the_handlers_store_exclusive() {
+    check(
+        &[
+            TO_ARM,
+            0xe192_3f9f, // LDREX r3,[r2]
+            0xe580_1f00, // STR r1,[r0,#0xf00]: the SGI
+            0xe283_3001, // ADD r3,r3,#1
+            0xe182_8f93, // STREX r8,r3,[r2]
+            WFI,
+        ],
+        SGI_TO_SELF,
+        Left {
+            results: [1, 5],
+            handled: 1,
+            word: 0,
+        },
+    );
+}
+
+/// A narrower STREX than the LDREX stores when the low bytes still match,
+/// yet reports failure unless the whole loaded value fits its width: the
+/// status compares the bytes it read with the value the LDREX kept.
+#[test]
+fn a_narrower_thumb_strex_stores_and_reports_as_unicorn_does() {
+    for (initial, status) in [(0x1234_5678u32, 1), (0x78, 0)] {
+        let mut states = vec![];
+        for run @ (engine, step) in runs() {
+            let program = Program {
+                cpsr: THUMB,
+                r1: 0x99,
+                // LDREX r3,[r2]; STREXB r8,r1,[r2]
+                words: &[LOAD, pair(0xe8c2, 0x1f48), TO_ARM, WFI],
+            };
+            let mut board = board(engine, std::slice::from_ref(&program), &[]);
+            board.write_physical(DATA, &initial.to_le_bytes()).unwrap();
+            run_to(&mut board, 1000, step);
+            assert_eq!(
+                board.state()["waiting"],
+                serde_json::json!([true]),
+                "{run:?}"
+            );
+            let mut word = [0; 4];
+            board.read_physical(DATA, &mut word).unwrap();
+            assert_eq!(
+                (register(&board, 0, arm::CORE[8]), u32::from_le_bytes(word)),
+                (status, initial & !0xff | 0x99),
+                "{run:?} from {initial:#x}"
+            );
+            states.push((run, everything(&board)));
+        }
+        for (run, state) in &states[1..] {
+            assert_eq!(state, &states[0].1, "{run:?} against {:?}", states[0].0);
+        }
+    }
+}
+
+/// Thumb LDREXD and STREXD name their two registers freely.
+#[test]
+fn a_thumb_doubleword_pair_need_not_be_consecutive_registers() {
+    check(
+        &[
+            pair(0xe8d2, 0x357f), // LDREXD r3,r5,[r2]
+            INCREMENT,
+            pair(0xe8c2, 0x3578), // STREXD r8,r3,r5,[r2]
+            pair(0xe8c2, 0x3579), // STREXD r9,r3,r5,[r2]
+            TO_ARM,
+            WFI,
+        ],
+        0,
+        Left {
+            results: [0, 1],
+            handled: 0,
+            word: 1,
+        },
+    );
 }
