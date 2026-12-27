@@ -1566,13 +1566,11 @@ fn xp4_session(
             inputs.card_profile_header.as_deref(),
         )?;
     } else if let Some(header) = inputs.card_profile_header.as_deref() {
-        let power_key = if definition.get("power_spi").is_some_and(|v| !v.is_null()) {
-            "power_spi"
-        } else {
-            "checksum_power_spi"
-        };
+        // Only a plain power controller keeps the settings header in registers
+        // 48..=55. A checksum controller has other words there, the X-T4's
+        // battery readings among them; `profile_registers` holds its header.
         if let Some(regs) = definition
-            .get_mut(power_key)
+            .get_mut("power_spi")
             .and_then(Value::as_array_mut)
             .and_then(|arr| arr.get_mut(5))
             .and_then(Value::as_object_mut)
@@ -1889,7 +1887,10 @@ fn apply_xp4_rom_boot(
             for input in &facts.power_inputs {
                 regs.insert(input.register.to_string(), json!(input.value));
             }
-            if let Some(header) = card_profile_header {
+            // As in `xp4_session`, a checksum controller has other words there.
+            if let Some(header) = card_profile_header
+                && power_key == "power_spi"
+            {
                 for (index, &chunk) in header.as_chunks::<2>().0.iter().enumerate() {
                     let key = (0x30 + index).to_string();
                     let word = u16::from_le_bytes(chunk);
@@ -2398,6 +2399,62 @@ mod tests {
         rom[..4].copy_from_slice(&0xeaff_fffeu32.to_le_bytes());
         session.board.write_physical(0xfff0_0000, &rom).unwrap();
         session.board.run_for_instructions(16, 16).unwrap();
+    }
+
+    /// Registers 48..=55 keep the settings header on a plain power controller
+    /// only. The X-T4's checksum controller answers battery readings at 48 and 49.
+    #[test]
+    fn settings_header_leaves_checksum_power_inputs_as_declared() {
+        let catalog = fujimod_catalog::reference::ReferenceCatalog::bundled().unwrap();
+        let header: Vec<u8> = (1..=16).collect();
+        for (id, controller) in [
+            ("xt3-511", "power_spi"),
+            ("xt30-201", "power_spi"),
+            ("x100v-301", "power_spi"),
+            ("xt4-212", "checksum_power_spi"),
+            ("xs10-311", "checksum_power_spi"),
+            ("xe4-201", "checksum_power_spi"),
+            ("xt30ii-204", "checksum_power_spi"),
+        ] {
+            let resolved = ResolvedConfiguration::from_records(id).unwrap();
+            let registers =
+                vec![vec![(Register::Pc, 0xfff0_0000)]; resolved.reference.soc.processors.len()];
+            let body = xp4::catalog::definition(&resolved, registers.clone(), &[]).unwrap();
+            let declared = body[controller][5].as_object().expect(id);
+            for rom_start in [None, catalog.rom_start(id).cloned()] {
+                let (session, _) = xp4_session(
+                    &resolved,
+                    &Xp4Inputs {
+                        profile_registers: Vec::new(),
+                        registers: registers.clone(),
+                        labels: Vec::new(),
+                        flash: None,
+                        card_files: Vec::new(),
+                        media: Vec::new(),
+                        second_card: None,
+                        rom_start,
+                        card_profile_header: Some(header.clone()),
+                        mode: Mode::Strict,
+                        engine: RunEngine::Unicorn,
+                        quantum: 1000,
+                        execution_policy: fujimod_emulator_cpu::ExecutionPolicy::Exact,
+                    },
+                    None,
+                )
+                .unwrap();
+                let served = &session.definition["devices"][controller][5];
+                for (register, word) in (48..).zip(header.as_chunks::<2>().0) {
+                    let register = register.to_string();
+                    let kept = json!(u16::from_le_bytes(*word));
+                    let expected = if controller == "power_spi" {
+                        Some(&kept)
+                    } else {
+                        declared.get(&register)
+                    };
+                    assert_eq!(served.get(&register), expected, "{id} register {register}");
+                }
+            }
+        }
     }
 
     /// The X100V's record serves a card's first stage the SD card strap, its
