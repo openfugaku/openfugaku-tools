@@ -483,7 +483,6 @@ fn unmask_at_the_end_of_a_run(unmask: u32) -> Vec<(&'static str, Vec<Vec<Seen>>)
     after_each(&[program], &[], QUANTUM, &[3, 1, 1000])
 }
 #[test]
-#[ignore = "Unicorn enters an IRQ at the end of the run that unmasks it, Dynarmic at the start of the next"]
 fn an_irq_unmasked_by_a_runs_last_instruction_is_entered_in_the_same_run() {
     for unmask in UNMASK {
         assert_engines_agree(&unmask_at_the_end_of_a_run(unmask));
@@ -538,7 +537,6 @@ fn unmask_at_the_end_of_a_slice(
 const PEER: [u32; 5] = [COUNT, COUNT, COUNT, COUNT, WFI];
 const WITHDRAWING_PEER: [u32; 5] = [DISABLE, COUNT, COUNT, COUNT, WFI];
 #[test]
-#[ignore = "Unicorn enters an IRQ at the end of the slice that unmasks it, Dynarmic at the start of the next"]
 fn an_irq_unmasked_by_a_slices_last_instruction_is_entered_in_the_same_slice() {
     for unmask in UNMASK {
         assert_engines_agree(&unmask_at_the_end_of_a_slice(
@@ -558,7 +556,6 @@ fn an_irq_unmasked_by_a_slices_last_instruction_is_handled_the_same() {
 }
 /// Core 1's slice disables the interrupt before core 0 goes on.
 #[test]
-#[ignore = "Unicorn runs the handler, which reads ID 1023; Dynarmic does not take the withdrawn IRQ"]
 fn an_irq_a_peer_withdraws_after_a_slice_unmasks_it_is_handled_the_same() {
     for unmask in UNMASK {
         assert_same_result(unmask_at_the_end_of_a_slice(
@@ -600,7 +597,6 @@ fn an_irq_unmasked_at_a_device_deadline_is_handled_the_same() {
 }
 /// The deadline lowers the line in the instant after the unmasking.
 #[test]
-#[ignore = "Unicorn runs the handler, which reads ID 1023; Dynarmic does not take the withdrawn IRQ"]
 fn an_irq_a_device_withdraws_at_the_deadline_that_ends_the_run_is_handled_the_same() {
     for unmask in UNMASK {
         assert_same_result(unmask_at_a_device_deadline(false, unmask));

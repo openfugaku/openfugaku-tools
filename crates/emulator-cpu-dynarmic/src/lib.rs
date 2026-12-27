@@ -3370,7 +3370,11 @@ impl Core {
         // does. The condition flags are UNKNOWN at reset, so a program may
         // not depend on them, but a board must read the same CPSR from
         // either engine before its first instruction.
-        let reset_bits = if model == Model::CortexA7 { 0x4000_0100 } else { 0 };
+        let reset_bits = if model == Model::CortexA7 {
+            0x4000_0100
+        } else {
+            0
+        };
         unsafe { ffi::dynarmic_set_cpsr(inst, 0xd3 | reset_bits | (u32::from(thumb_only) << 5)) };
         if model == Model::CortexA7 {
             // Cortex-A7 MPCore TRM DDI0464F Table 4-3: ACTLR and CPACR
@@ -5160,6 +5164,23 @@ impl Cpu for Core {
                 break ffi::DynarmicExitReason::Stopped;
             }
             if remaining() == 0 {
+                // A Cortex-A7 takes an IRQ that the run's last instruction
+                // left pending and unmasked before the run ends, as Unicorn
+                // does at the block entry that finds its budget spent. Left
+                // to the next run, the entry would wait for the peers' turns
+                // or a device deadline, either of which may withdraw the
+                // interrupt, and the program would go another way.
+                if self.model == Model::CortexA7
+                    && self.shared.irq.get()
+                    && armv7a::enter_irq(self)?
+                {
+                    self.shared.clear_reservation()?;
+                    let mut entries = self.exception_entries.get();
+                    entries.irq += 1;
+                    self.exception_entries.set(entries);
+                    self.shared.notify_exception(arm::Exception::Irq);
+                    return Ok(Exit::Stopped);
+                }
                 break ffi::DynarmicExitReason::Timeout;
             }
             self.shared
