@@ -1,0 +1,127 @@
+{
+  "$schema": "https://fujimod.com/schemas/restart.generated.schema.json",
+  "schema": 2,
+  "id": "gfx100ii-251-restart",
+  "firmware_id": "gfx100ii-251",
+  "product": "GFX100 II",
+  "internal_version": "2.66",
+  "code_alias": 0,
+  "code_checks": [
+    {
+      "name": "power_off_sender",
+      "address": 51198704,
+      "size": 248,
+      "sha256": "c6527618c1e3d433435e540e7f1ccceeeb6d280b0d3849052d6df4a0554e27ff"
+    },
+    {
+      "name": "power_off",
+      "address": 52637248,
+      "size": 340,
+      "sha256": "167d2385c59562dfc8f0d4a071fbd7b019781a4cbdb5a23fbf15b400e54446b4"
+    },
+    {
+      "name": "power_cut",
+      "address": 21452008,
+      "size": 632,
+      "sha256": "df0f76ea4fbe2aee6c180af26a4c19685117dd1f331196e98e0344ca3841c946"
+    },
+    {
+      "name": "console_handler",
+      "address": 21139400,
+      "size": 300,
+      "sha256": "329fb5214f5206c2f6a5aec9bd067aeaefe3489b9cf9bcedaef73c583237c259"
+    },
+    {
+      "name": "console_callback",
+      "address": 50692128,
+      "size": 768,
+      "sha256": "25b0dc5939d9ce97039740cde770a0057f1ec708592830c65b22afd234593ab2"
+    },
+    {
+      "name": "data_cache_clean",
+      "address": 22835928,
+      "size": 264,
+      "sha256": "63ca3a574574fe8cdf81b49ca62cefde4d9c2a1d392247018d2131a2a6d427f9"
+    },
+    {
+      "name": "instruction_cache_sync",
+      "address": 374904,
+      "size": 380,
+      "sha256": "da344f492ec3bd2a4a75c92be95d1a1e36b0977a233f63c12163047201bfedcf"
+    }
+  ],
+  "mechanism": {
+    "transport": {
+      "kind": "console_callback",
+      "slot": 35443920,
+      "stock_callback": 50692128,
+      "stub_area": 2162624,
+      "stub_bytes": 64,
+      "translation": [
+        {
+          "address": 712344,
+          "size": 8,
+          "value": 1081344
+        },
+        {
+          "address": 1081344,
+          "size": 8,
+          "value": 1093635
+        },
+        {
+          "address": 1093640,
+          "size": 8,
+          "value": 2098697
+        }
+      ],
+      "ready_words": [
+        {
+          "address": 31329752,
+          "size": 4,
+          "value": 1
+        },
+        {
+          "address": 31329756,
+          "size": 4,
+          "value": 15
+        },
+        {
+          "address": 38157208,
+          "size": 4,
+          "value": 655361
+        }
+      ],
+      "data_cache_clean": 22836148,
+      "instruction_cache_sync": 374928
+    },
+    "sender": 51198704,
+    "request": 135,
+    "request_offset": 0,
+    "deadline_offset": 4,
+    "parameter_bytes": 12,
+    "ui": {
+      "mode_address": 43779048,
+      "mode_size": 4,
+      "rec_mode": 3,
+      "pending_mode_address": null,
+      "menu_active_address": null
+    },
+    "power_off": {
+      "entry": 52637248,
+      "halt": 52637584,
+      "power_cut": 21452008,
+      "request_deadline_offset": 8,
+      "alarm": {
+        "seconds": [
+          37,
+          38
+        ],
+        "enable": 18,
+        "enable_value": 257
+      },
+      "deadline_parameter": null,
+      "rollover_parameter": 5,
+      "fixed_interval": null
+    }
+  }
+}
