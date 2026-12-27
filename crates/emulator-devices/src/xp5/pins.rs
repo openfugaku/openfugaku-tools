@@ -30,6 +30,25 @@ pub enum PadModel {
     /// (data at +0) and from a setup program that sets +4 and clears +8 to make a pin an output.
     DataLatch,
 }
+/// Step pulses that a motor driver sends at an even rate between two board times.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PulseBatch {
+    pub start: u64,
+    pub end: u64,
+    pub pulses: u32,
+}
+impl PulseBatch {
+    /// The pulses sent by board time `now`.
+    pub fn sent(&self, now: u64) -> u32 {
+        if now >= self.end {
+            return self.pulses;
+        }
+        let Some(elapsed) = now.checked_sub(self.start) else {
+            return 0;
+        };
+        (u128::from(self.pulses) * u128::from(elapsed) / u128::from(self.end - self.start)) as u32
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Pins {
     #[serde(default)]
@@ -37,8 +56,12 @@ pub struct Pins {
     pub ports: Vec<Port>,
     pub global: u16,
     pub special: u32,
+    /// Step pulses of the focus motor's ended batches.
     #[serde(default)]
     pub focus_pulses: u64,
+    /// The focus motor's running batch.
+    #[serde(default)]
+    pub focus_batch: Option<PulseBatch>,
 }
 /// The GPIO pin state that the controller, its drivers and its inputs share.
 pub struct PinBank {
@@ -140,6 +163,7 @@ impl Default for Pins {
             global: 0,
             special: 0,
             focus_pulses: 0,
+            focus_batch: None,
         }
     }
 }
@@ -168,6 +192,11 @@ impl Pins {
     /// access its bus between deselection and selection.
     pub fn output_rising_edges(&self, port: usize, pin: usize) -> u64 {
         self.ports[port].output_rising_edges[pin]
+    }
+    /// Every step pulse the focus motor was sent by board time `now`.
+    pub fn focus_pulses_at(&self, now: u64) -> u64 {
+        let running = self.focus_batch.map_or(0, |batch| batch.sent(now));
+        self.focus_pulses.wrapping_add(u64::from(running))
     }
     pub fn level(&self, port: usize, pin: usize) -> u32 {
         (self.word(port) >> pin) & 1
@@ -208,5 +237,30 @@ mod tests {
         // With no output enabled, every pin follows its pad whatever +8 holds.
         pins.ports[0].registers[1] = 0;
         assert_eq!(pins.word(0), 0xffee);
+    }
+
+    #[test]
+    fn the_running_focus_batch_adds_its_pulses_evenly() {
+        let mut pins = Pins {
+            focus_pulses: 100,
+            ..Pins::default()
+        };
+        assert_eq!(pins.focus_pulses_at(5_000), 100);
+        pins.focus_batch = Some(PulseBatch {
+            start: 1_000,
+            end: 2_600,
+            pulses: 16,
+        });
+        for (now, expected) in [
+            (0, 100),
+            (1_000, 100),
+            (1_099, 100),
+            (1_100, 101),
+            (1_800, 108),
+            (2_600, 116),
+            (9_000, 116),
+        ] {
+            assert_eq!(pins.focus_pulses_at(now), expected, "at {now}");
+        }
     }
 }

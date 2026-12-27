@@ -15,12 +15,11 @@ use fujimod_emulator_xp5_imaging::imaging::{STATISTICS_BANK_SIZE, STATISTICS_BAS
 
 /// The low end of the built-in lens's focus travel in motor pulses from the home threshold
 /// (`imaging_focus`, position 0). X100VI 1.31, S1 in AF-S with a scene focus distance: the
-/// stock contrast scan reverses lowest at about -185 (the focus driver's absolute position,
-/// which reads 256 below the motor position, goes down to -441).
-const FOCUS_LOW_END: i32 = -200;
-/// The focus travel in pulses from [`FOCUS_LOW_END`]. X100VI 1.31: the same AF-S scan asks for
-/// one move of 3128 pulses; the travel covers it with a margin. A functional value, not a
-/// decoded lens limit.
+/// stock contrast scan reverses lowest at -461 and highest at 2882, after the lens homed on a
+/// cold start.
+const FOCUS_LOW_END: i32 = -480;
+/// The focus travel in pulses from [`FOCUS_LOW_END`]; it covers that scan with a margin, so
+/// the picture keeps changing over all of it. A functional value, not a decoded lens limit.
 const FOCUS_TRAVEL_PULSES: i32 = 3400;
 
 pub fn register_all(
@@ -57,11 +56,10 @@ pub fn register_all(
             // built-in lens's focus motor, so contrast statistics change as the stock AF moves
             // it. Lens units are motor pulses from FOCUS_LOW_END; the travel is
             // FOCUS_TRAVEL_PULSES (see the constants).
-            let motor = actuator.position();
+            let motor = actuator.path();
             fujimod_emulator_imaging::focus::attach_lens(
-                move |_| {
-                    let pulses = motor.load(std::sync::atomic::Ordering::Relaxed);
-                    (pulses - FOCUS_LOW_END).clamp(0, FOCUS_TRAVEL_PULSES) as u16
+                move |now| {
+                    (motor.position(now) - FOCUS_LOW_END).clamp(0, FOCUS_TRAVEL_PULSES) as u16
                 },
                 0,
                 FOCUS_TRAVEL_PULSES as u16,

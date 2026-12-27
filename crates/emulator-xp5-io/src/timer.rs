@@ -1,6 +1,7 @@
 //! X100VI 48 MHz general/PWM and reload timers (ff908000), plus six
 //! extended general channels (ff909000). Finder logical17 uses general6/IRQ42.
-//! External capture inputs are not synthesized.
+//! The focus motor's two pulse counters (`focus_counter`) are the only external
+//! capture inputs; others are not synthesized.
 use arc_swap::ArcSwap;
 use fujimod_emulator_devices::bus::FastReadWord;
 use fujimod_emulator_devices::checkpoint::Checkpoint;
@@ -62,6 +63,27 @@ impl General {
     }
 }
 
+/// The counts per focus motor pulses, as a (counts, pulses) ratio, of a general channel that
+/// counts the focus motor instead of the 48 MHz clock; `None` for any other channel or control
+/// word. X100VI 1.31 clears both counters at the start of every lens move.
+///
+/// * Channel 9 (control 0xf; logical18/selector33) counts one in eight pulses: the firmware
+///   scales the captured low13 bits by8 to compare with lens steps at the end of the move.
+/// * Channel 5 (control 0xd) is read once in every AF frame. The contrast scan takes the lens
+///   position of each frame from it, and so the position it returns to after the peak; while it
+///   stood still, AF-S stopped at the same place for every subject. Its ratio is calibrated, not
+///   documented: the target is linear in the count (9 to 1320 counts, at two motor speeds), and
+///   13 counts per 24 pulses put it on the peak at every distance: within 0.4% of the travel
+///   with a slowed motor, and without bias at the speed of the motor model.
+///   Between moves the channel is an ordinary one-shot delay (control 0x10).
+fn focus_counter(channel: usize, control: u32) -> Option<(u64, u64)> {
+    match (channel, control & 0xf) {
+        (9, mode) if mode & 3 == 3 => Some((1, 8)),
+        (5, 0xd) => Some((13, 24)),
+        _ => None,
+    }
+}
+
 /// Extended-timer general-channel words (initial count, period, first and second
 /// compare) shared read-only with models of what the PWM outputs drive.
 pub type PwmOutputs = std::sync::Arc<std::sync::Mutex<[[u32; 4]; 6]>>;
@@ -107,7 +129,7 @@ impl TimerFastView {
         }
         if let Some((n, w)) = self.general_register(offset) {
             let g = &self.general[n];
-            if n == 9 && w == 0 && g.control & 3 == 3 && self.has_focus_capture {
+            if w == 0 && self.has_focus_capture && focus_counter(n, g.control).is_some() {
                 return None;
             }
             if w == 0 && g.count.enabled {
@@ -202,7 +224,7 @@ impl Timer {
     }
     fn schedule_general(&self, cx: &mut Cx<'_>, n: usize) {
         let g = &self.general[n];
-        if self.focus_capture.is_some() && n == 9 && g.control & 3 == 3 {
+        if self.focus_capture.is_some() && focus_counter(n, g.control).is_some() {
             return; // External pulse capture, not a free-running48MHz timer.
         }
         // Boot enables some unconfigured PWM channels with both period words
@@ -370,17 +392,14 @@ impl Device for Timer {
             return (g.control | ((g.pending as u32) << 16)) as u64;
         }
         if let Some((n, w)) = self.general_register(offset) {
-            if n == 9
-                && w == 0
-                && self.general[n].control & 3 == 3
+            if w == 0
                 && let Some(pins) = &self.focus_capture
+                && let Some((counts, pulses)) = focus_counter(n, self.general[n].control)
             {
-                // Logical18/selector33 -> general9. The timer scales
-                // the captured low13 bits by8 to compare with lens steps.
-                let pulses = pins.lock().unwrap().focus_pulses;
-                return self.general[n].words[0]
-                    .wrapping_add((pulses.wrapping_sub(self.general[n].capture_origin) / 8) as u32)
-                    as u64;
+                let g = &self.general[n];
+                let sent = pins.lock().unwrap().focus_pulses_at(cx.now());
+                let sent = sent.wrapping_sub(g.capture_origin);
+                return g.words[0].wrapping_add((sent * counts / pulses) as u32) as u64;
             }
             // While a general channel runs, word 0 reads its live down-count.
             // X-T5 4.31 stage0's microsecond delay (0xFF80196C) polls 0x110
@@ -485,10 +504,10 @@ impl Device for Timer {
             g.words[w] = value;
             if w == 0 {
                 g.count.value = value;
-                if n == 9
+                if matches!(n, 5 | 9)
                     && let Some(pins) = &self.focus_capture
                 {
-                    g.capture_origin = pins.lock().unwrap().focus_pulses;
+                    g.capture_origin = pins.lock().unwrap().focus_pulses_at(cx.now());
                 }
             }
             if w == 1 {
@@ -711,6 +730,64 @@ mod tests {
         restored.write(&mut Cx::new(&mut host, 0, 0, 0), 0x190, 4, 0);
         assert_eq!(restored.read(&mut Cx::new(&mut host, 0, 0, 0), 0x190, 4), 0);
     }
+    /// Channel 5 is the lens position counter of the AF scan while the firmware moves the lens
+    /// (control 0xd), and a 48 MHz one-shot between moves (control 0x10).
+    #[test]
+    fn focus_position_counter_follows_the_running_batch_and_returns_to_the_clock() {
+        use fujimod_emulator_devices::xp5::pins::{Pins, PulseBatch};
+        let pins = Pins::shared();
+        pins.lock().unwrap().focus_pulses = 1_000;
+        let mut timer = Timer::new(0).with_focus_capture(pins.clone());
+        let mut host = Host::default();
+        // The start of a lens move, as X100VI 1.31 programs it.
+        for (o, v) in [
+            (0x24, 0xd),
+            (0x150, 0),
+            (0x154, 0),
+            (0x158, u32::MAX),
+            (0x15c, u32::MAX),
+            (0, 0x10001 << 5),
+        ] {
+            timer.write(&mut Cx::new(&mut host, 0, 0, 0), o, 4, u64::from(v));
+        }
+        assert!(host.events.is_empty());
+        // One batch has ended, and the next is half way.
+        pins.lock().unwrap().focus_pulses += 24;
+        pins.lock().unwrap().focus_batch = Some(PulseBatch {
+            start: 1_000_000,
+            end: 3_000_000,
+            pulses: 96,
+        });
+        let mut read_at = |timer: &mut Timer, ns| {
+            host.now = Duration::from_nanos(ns);
+            timer.read(&mut Cx::new(&mut host, 0, 0, 0), 0x150, 4)
+        };
+        assert_eq!(read_at(&mut timer, 1_000_000), 13);
+        assert_eq!(read_at(&mut timer, 2_000_000), 13 + 26);
+        assert_eq!(read_at(&mut timer, 3_000_000), 13 + 52);
+        // The next move counts from the pulses sent when it clears the counter.
+        host.now = Duration::from_nanos(2_000_000);
+        timer.write(&mut Cx::new(&mut host, 0, 0, 0), 0x150, 4, 0);
+        host.now = Duration::from_nanos(3_000_000);
+        assert_eq!(timer.read(&mut Cx::new(&mut host, 0, 0, 0), 0x150, 4), 26);
+        // A 10 ms delay between moves runs from the clock and expires.
+        for (o, v) in [
+            (0, 0x10000 << 5),
+            (0x24, 0x10010),
+            (0x150, 480_000),
+            (0x154, 479_999),
+            (0, 0x10001 << 5),
+        ] {
+            timer.write(&mut Cx::new(&mut host, 0, 0, 0), o, 4, v);
+        }
+        let (at, ..) = *host.events.last().unwrap();
+        assert_eq!(at.as_millis(), 13);
+        host.now = Duration::from_millis(8);
+        assert_eq!(
+            timer.read(&mut Cx::new(&mut host, 0, 0, 0), 0x150, 4),
+            240_000
+        );
+    }
     #[test]
     fn running_general_word0_reads_the_live_count() {
         let mut timer = Timer::new(0);
@@ -923,9 +1000,12 @@ mod tests {
         timer.event(&mut Cx::new(&mut h, 0, 0, 0), token);
         assert_parity(&mut timer, &mut h, None);
 
-        // Focus capture on channel 9 declines +0x190 to owner.
+        // Focus capture on channel 9 declines +0x190 to owner, and on channel 5 +0x150.
         timer.write(&mut Cx::new(&mut h, 0, 0, 0), base + 0x34, 4, 3);
         assert_parity(&mut timer, &mut h, Some(0x190));
+        timer.write(&mut Cx::new(&mut h, 0, 0, 0), base + 0x34, 4, 0);
+        timer.write(&mut Cx::new(&mut h, 0, 0, 0), base + 0x24, 4, 0xd);
+        assert_parity(&mut timer, &mut h, Some(0x150));
 
         // JSON restore and binary checkpoint restore keep the shared fast view in sync.
         timer.restore(&initial_json).unwrap();
