@@ -487,8 +487,8 @@ mod tests {
                 .map(|o| o.next),
             Some(0x2004)
         );
-        // MSR CPSR_c leaves the reset A bit (CPSR bits 8-15) alone.
-        assert_eq!(cpu.cpsr(), 0x1d2);
+        // MSR CPSR_c leaves the reset A bit (CPSR bits 8-15) and Z alone.
+        assert_eq!(cpu.cpsr(), 0x4000_01d2);
         assert_eq!(cpu.reg(13), 0);
 
         cpu.set_reg(13, 0x3000);

@@ -7078,7 +7078,7 @@ mod tests {
             Exit::Stopped
         ));
         assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 15) }, 0x10);
-        assert_eq!(cpu.spsr().unwrap(), 0x1d3);
+        assert_eq!(cpu.spsr().unwrap(), 0x4000_01d3);
         assert_eq!(cpu.coprocessor(cp(5), None).unwrap(), 5);
         assert_eq!(cpu.coprocessor(cp(6), None).unwrap(), 0x0200_0000);
         let entries_after = cpu.exception_entries().unwrap();
@@ -7120,7 +7120,7 @@ mod tests {
         ));
 
         assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 15) }, 0x0c);
-        assert_eq!(cpu.spsr().unwrap(), 0x1d3);
+        assert_eq!(cpu.spsr().unwrap(), 0x4000_01d3);
         assert_eq!(cpu.coprocessor(cp(5, 1), None).unwrap(), 5);
         assert_eq!(cpu.coprocessor(cp(6, 2), None).unwrap(), 0x0200_0000);
         let entries_after = cpu.exception_entries().unwrap();
@@ -9543,7 +9543,8 @@ mod tests {
     fn a_self_branch_can_only_use_the_current_instruction_budget() {
         use fujimod_emulator_cpu::loops::LoopMode;
 
-        for (word, condition) in [(0xeaff_fffeu32, true), (0x0aff_fffe, false)] {
+        // B to itself, and BNE to itself: a Cortex-A7 resets with Z set.
+        for (word, condition) in [(0xeaff_fffeu32, true), (0x1aff_fffe, false)] {
             let run = |mode| {
                 let cpu = Core::new(Model::CortexA7).unwrap();
                 cpu.map_zeroed(0x1000, 4096, 7).unwrap();
