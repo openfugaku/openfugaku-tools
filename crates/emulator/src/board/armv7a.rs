@@ -594,6 +594,45 @@ mod tests {
         assert_eq!(word(4), 0x5a, "{backend}: the failed condition left r1");
         assert_eq!(board.instruction_counts(), [5], "{backend}");
     }
+    /// The CPSR of a Cortex-A7 whose board description sets only its PC: the
+    /// engine's reset value, which a boot-ROM start runs from.
+    fn reset_cpsr(backend: &str) -> u64 {
+        let graph: factory::Graph = serde_json::from_value(json!({
+            "processors":[{
+                "model":"cortex-a7", "cpu_backend":backend, "released":true,
+                "mprofile":null, "rprofile":null, "registers":[["Pc",0x1000]]
+            }],
+            "ram":[{"base":0,"size":0x4000}],
+            "mappings":[{"core":0,"address":0,"physical":0,"size":0x4000,"permissions":7}],
+            "dma_mappings":[{"address":0,"physical":0,"size":0x4000,"permissions":3}],
+            "peripherals":[],"decoders":[],"instructions_per_tick":[1,1]
+        }))
+        .unwrap();
+        let board = graph
+            .build(
+                factory::Options::new(RunEngine::Unicorn)
+                    .with_translation_cache_size_bytes(1 << 20),
+                Bus::new(Mode::Strict),
+                None,
+            )
+            .unwrap();
+        scalar(board.cpu(0).unwrap(), Register::Pstate).unwrap()
+    }
+    /// Supervisor mode with IRQ, FIQ and asynchronous aborts masked, and Z
+    /// set. The flags are UNKNOWN at reset; the engines must still agree.
+    #[test]
+    fn a_cortex_a7_resets_to_one_cpsr() {
+        assert_eq!(reset_cpsr("unicorn"), 0x4000_01d3);
+    }
+    #[cfg(all(
+        feature = "dynarmic",
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    #[test]
+    fn a_dynarmic_cortex_a7_resets_to_the_same_cpsr() {
+        assert_eq!(reset_cpsr("dynarmic"), reset_cpsr("unicorn"));
+    }
     /// Two exact Cortex-A7s with r2 = 0x3000 and a program each, at 0x1000 and
     /// 0x2000.
     fn two_cores(backend: &str, programs: [&[u32]; 2]) -> Board {

@@ -3366,9 +3366,12 @@ impl Core {
             .direct_code_watches
             .set(unsafe { ffi::dynarmic_code_watch_pages(inst) });
         // Reset state: Supervisor, IRQ and FIQ masked; ARMv7-A also masks
-        // asynchronous aborts (CPSR.A), as Unicorn's Cortex-A7 does.
-        let abort_mask = if model == Model::CortexA7 { 0x100 } else { 0 };
-        unsafe { ffi::dynarmic_set_cpsr(inst, 0xd3 | abort_mask | (u32::from(thumb_only) << 5)) };
+        // asynchronous aborts (CPSR.A) and has Z set, as Unicorn's Cortex-A7
+        // does. The condition flags are UNKNOWN at reset, so a program may
+        // not depend on them, but a board must read the same CPSR from
+        // either engine before its first instruction.
+        let reset_bits = if model == Model::CortexA7 { 0x4000_0100 } else { 0 };
+        unsafe { ffi::dynarmic_set_cpsr(inst, 0xd3 | reset_bits | (u32::from(thumb_only) << 5)) };
         if model == Model::CortexA7 {
             // Cortex-A7 MPCore TRM DDI0464F Table 4-3: ACTLR and CPACR
             // reset to zero when the FPU and Advanced SIMD are implemented.
@@ -9596,6 +9599,12 @@ mod tests {
     fn cortex_a7_resets_with_asynchronous_aborts_masked() {
         let cpu = Core::new(Model::CortexA7).unwrap();
         assert_eq!(cpu.cpsr() & 0x1ff, 0x1d3);
+    }
+
+    #[test]
+    fn cortex_a7_resets_with_z_set() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        assert_eq!(cpu.cpsr(), 0x4000_01d3);
     }
 
     #[test]
