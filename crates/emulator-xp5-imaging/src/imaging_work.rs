@@ -7,9 +7,13 @@
 //!   the output format, bit 8 and bit 12 two flags. The caller maps the saclac per-channel
 //!   format words [0x4ba5c68 + 0x54/0x64/0x74] to it (0x2e9a9f0..0x2e9ab68). Live view writes
 //!   0x100 (format 0, packed 4:2:2, one plane); the FHD movie channel 2 writes 0x101 (format 1)
-//!   with a second address. Format 1 is modeled as 8-bit two-plane 4:2:0 with interleaved Cb,Cr
-//!   (the H.264 encoder's input format); the half-height chroma is inferred from that consumer,
-//!   not from a MOVDC-side proof. Formats 2 and 3 are refused.
+//!   with a second address. Format 1 is two-plane 4:2:2: a Y plane and a plane of interleaved
+//!   Cb,Cr with as many lines. X100VI 1.31 4K 16:9 reads its picture (RIFP) from 0xe700 bytes
+//!   into both planes, which is line 11 of the stride 0x1500 in each, and the scaler after RIFP
+//!   has the 4:2:2 source class in every movie mode. The samples are probably 10-bit, three in
+//!   a word: the strides (0xc00 for 1920 pixels, 0x1500 for 3876) hold them, that source class
+//!   is a 10-bit one, and XP4's MOVDC writes 10-bit 4:2:2 for the same +08 0x101. The model
+//!   writes 8-bit samples, and its RIFP reads them. Formats 2 and 3 are refused.
 //! * Address setter 0x1361804: plane 0 address bits 34..32 -> +c0, bits 31..0 -> +c4; plane 1
 //!   address -> +c8/+cc; one stride -> +d0 for both planes. It requires both addresses
 //!   8-byte aligned and below 0x7fffffff0, and the stride a multiple of 4.
@@ -22,7 +26,10 @@
 //!   n started, not in the one written while it was in progress. For the two-plane output
 //!   (format 1) the model latches +c0..+cc at the start and at each frame end for the next
 //!   frame; a start with no plane 0 address programmed yet takes the words at the frame end
-//!   instead. The packed live-view output (format 0) gets the same write pattern from the
+//!   instead. On the sensor's frame clock the next frame starts after the vertical blanking,
+//!   and an address written before that is its own: X100VI 1.31 (FHD and 4K) writes A1 0.5 to
+//!   1.2 ms after the end of the first frame and gives it to RIFP as the second. The packed
+//!   live-view output (format 0) gets the same write pattern from the
 //!   same driver, so it probably latches too, but which buffer the driver shows after each
 //!   frame is not traced: the model still writes those frames to the address in the words at
 //!   the frame end. A latch there would put every live-view frame on the panel one frame
@@ -46,6 +53,19 @@
 //!   same output and refuses 0 and 4..15.
 //! * +f0 (setter 0x1361c84): a 4-bit value per frame from the parameter byte +0x1d8 / +0x230 /
 //!   +0x288 (channel 0 / 1 / 2). Live view and AF-S both write 0xb; other values are refused.
+//!
+//! The fourth MOVDC channel (0xff973000, INTID 174; the catalog declares it as a reset gate) has
+//! a register file of its own. X100VI 1.31 records the movie sizes 4K 16:9 and DCI 4K 17:9 from
+//! it, where the 4K HQ sizes use the sensor RAW; its register writes there:
+//! * +00 and +04 bit 0: ready and start, as in the other channels.
+//! * +08 0x101 and the planes +18/+1c, +20/+24 (bits 34..32 / 31..0) with one stride +28
+//!   (0x1500): the two-plane output of the others. RIFP reads these planes as its input.
+//! * +10 lines - 1 << 16 | pixels - 1: 0x8bb0f23 (3876x2236) in 4K 16:9, more bits than the others'
+//!   +18 has. +0c holds pixels - 1 again and +14 is 0.
+//! * +2c bit 28 enables the output: 0x50000 before the start and after the stop, 0x10050000
+//!   between them. The stop reads +30 next, then resets the channel.
+//! * +38 = 3 clears the cause after a reset and in every completion interrupt; +3c bit 0 enables
+//!   the interrupt. Nothing reads the cause: that it is +34 is inferred from the order of the words.
 //!
 //! MOVRSZ (X-T5 4.31 0xff982000, driver 0x2c4419c..0x2c44e64, logical IRQ 0x6e = INTID 200).
 //! The parameter block of set 0x2c44264 (static evidence) programs:
@@ -127,6 +147,10 @@ struct State {
     /// checkpoints taken before the latch existed: that frame takes the words at its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     latched: Option<[u32; 4]>,
+    /// MOVDC: the tick the latched frame starts at. The words written before it are its own.
+    /// Absent in checkpoints taken before this was modeled: that frame has started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    frame_start: Option<u64>,
 }
 impl State {
     fn r(&self, o: u64) -> u32 {
@@ -137,6 +161,49 @@ impl State {
 struct Snapshot<T> {
     state: T,
 }
+
+/// Where a MOVDC channel has its registers (module notes).
+struct Channel {
+    /// The output size and the bits that the model accepts in it.
+    size: u64,
+    size_bits: u32,
+    /// The address of plane 0 (high, low), of plane 1 (high, low) and the stride: five words.
+    output: u64,
+    /// Bit 28 enables the output; `idle` reads 0x100 while it is clear.
+    enable: u64,
+    idle: u64,
+    cause: u64,
+    clear: u64,
+    irq_enable: u64,
+    /// The bits of the three cause words.
+    events: u32,
+}
+/// The first three channels.
+const CHANNEL: Channel = Channel {
+    size: 0x18,
+    size_bits: 0x07ff_07ff,
+    output: 0xc0,
+    enable: 0xd4,
+    idle: 0xdc,
+    cause: 0xe0,
+    clear: 0xe4,
+    irq_enable: 0xe8,
+    events: 7,
+};
+const FOURTH_CHANNEL: Channel = Channel {
+    size: 0x10,
+    size_bits: 0x0fff_0fff,
+    output: 0x18,
+    enable: 0x2c,
+    idle: 0x30,
+    cause: 0x34,
+    clear: 0x38,
+    irq_enable: 0x3c,
+    events: 3,
+};
+/// The window of the fourth MOVDC channel, which is a reset gate ([`Work::reset`]) on a board
+/// that declares no other channel.
+pub const FOURTH_CHANNEL_BASE: u64 = 0xff973000;
 
 pub struct Work {
     base: u64,
@@ -156,7 +223,7 @@ pub struct Work {
 }
 impl Work {
     pub fn reset(base: u64) -> Result<Self, String> {
-        if !matches!(base, 0xff950000 | 0xff973000) {
+        if !matches!(base, 0xff950000 | FOURTH_CHANNEL_BASE) {
             return Err("invalid imaging reset gate".into());
         }
         Ok(Self {
@@ -179,7 +246,11 @@ impl Work {
         Self::source(base, Kind::Resize, latency_us, None)
     }
     fn source(base: u64, kind: Kind, interval_us: u64, luma: Option<u8>) -> Result<Self, String> {
-        if (kind == Kind::Movdc && !matches!(base, 0xff970000 | 0xff971000 | 0xff972000))
+        if (kind == Kind::Movdc
+            && !matches!(
+                base,
+                0xff970000 | 0xff971000 | 0xff972000 | FOURTH_CHANNEL_BASE
+            ))
             || (kind == Kind::Resize && base != 0xff982000)
             || luma.is_some_and(|n| !(16..=235).contains(&n))
         {
@@ -239,13 +310,27 @@ impl Work {
         self.frame_clock = Some(sensor);
         self
     }
-    /// The tick a frame that starts at `now` completes.
-    fn frame_end(&self, now: u64) -> Option<u64> {
-        let sensor = self.frame_clock.as_ref();
-        match sensor.and_then(|sensor| sensor.first_delivered_frame_end(now)) {
-            Some(end) => end.checked_add(1),
-            None => now.checked_add(self.interval_ns),
+    /// The ticks at which the first whole frame from `now` on starts and completes.
+    fn frame(&self, now: u64) -> Option<(u64, u64)> {
+        let delivered = self.frame_clock.as_ref().and_then(|sensor| {
+            let end = sensor.first_delivered_frame_end(now)?;
+            Some((sensor.delivered_frame_start(end)?, end))
+        });
+        match delivered {
+            Some((start, end)) => Some((start, end.checked_add(1)?)),
+            None => Some((now, now.checked_add(self.interval_ns)?)),
         }
+    }
+    fn channel(&self) -> &'static Channel {
+        if self.base == FOURTH_CHANNEL_BASE {
+            &FOURTH_CHANNEL
+        } else {
+            &CHANNEL
+        }
+    }
+    /// MOVDC: the four address words as they are programmed now.
+    fn addresses(&self) -> [u32; 4] {
+        [0, 4, 8, 0xc].map(|o| self.state.r(self.channel().output + o))
     }
     fn retained(&self, size: u8, o: u64) -> bool {
         self.retain_words && size == 4 && o & 3 == 0 && o < 0x1000 && !self.known(o)
@@ -284,14 +369,19 @@ impl Work {
         }
         Ok(state)
     }
-    /// MOVDC: latch the output addresses for the frame that starts now, if its output is
+    /// MOVDC: latch the output addresses for the frame that starts at `start`, if its output is
     /// two-plane (+08 bits 1..0 = 1, module notes).
-    fn latch(&mut self) {
-        self.state.latched = (self.kind == Kind::Movdc && self.state.r(8) & 3 == 1)
-            .then(|| [0xc0, 0xc4, 0xc8, 0xcc].map(|o| self.state.r(o)));
+    fn latch(&mut self, start: u64) {
+        self.state.latched =
+            (self.kind == Kind::Movdc && self.state.r(8) & 3 == 1).then(|| self.addresses());
+        self.state.frame_start = self.state.latched.is_some().then_some(start);
+    }
+    fn unlatch(&mut self) {
+        self.state.latched = None;
+        self.state.frame_start = None;
     }
     fn cancel_frame(&mut self) {
-        self.state.latched = None;
+        self.unlatch();
         self.state.frame_deadline = None;
         self.state.frame_generation = self.state.frame_generation.wrapping_add(1);
     }
@@ -300,12 +390,12 @@ impl Work {
             if !self.ready() {
                 return Err("imaging work started while reset is active".into());
             }
-            let at = self
-                .frame_end(cx.now())
+            let (start, at) = self
+                .frame(cx.now())
                 .ok_or("imaging frame deadline overflow")?;
             self.state.frame_generation = self.state.frame_generation.wrapping_add(1);
             self.state.frame_deadline = Some(at);
-            self.latch();
+            self.latch(start);
             cx.schedule(at, self.state.frame_generation | (1 << 63));
         }
         Ok(())
@@ -316,44 +406,51 @@ impl Work {
                 .source_luma
                 .ok_or("MOVDC has no declared frame source")?;
             // Output format +08 bits 1..0 (setter 0x13609d8): 0 is packed 4:2:2 (live view),
-            // 1 is 8-bit two-plane 4:2:0 with the Cb,Cr plane at +c8/+cc (the FHD movie
-            // encoder feed). Other formats are refused.
+            // 1 is two-plane 4:2:2 with the Cb,Cr plane at +c8/+cc (the movie channels, module
+            // notes). Other formats are refused.
             let format = self.state.r(8) & 3;
-            // +d8 bits 3..0: 1 in live view, 2 or 3 after S1 (module notes); same output.
-            let d8 = self.state.r(0xd8);
+            let channel = self.channel();
+            let size = self.state.r(channel.size);
             // The addresses latched at the frame start (module notes).
-            let current = [0xc0, 0xc4, 0xc8, 0xcc].map(|o| self.state.r(o));
             let [high, low, chroma_high, chroma_low] = match self.state.latched {
                 Some(latched) if latched[0] != 0 || latched[1] != 0 => latched,
-                _ => current,
+                _ => self.addresses(),
             };
-            if self.state.r(0xf0) != 0xb
-                || d8 & !0xf != 0x10030000
-                || !matches!(d8 & 0xf, 1..=3)
-                || self.state.r(0x18) & !0x07ff07ff != 0
-                || high > 7
-                || format > 1
-                || (format == 1 && chroma_high > 7)
-            {
-                return Err(format!(
-                    "unsupported MOVDC output mode/size/address: +08 {:#x} +18 {:#x} +c0 {:#x} +c8 {:#x} +d8 {:#x} +f0 {:#x}",
-                    self.state.r(8),
-                    self.state.r(0x18),
-                    high,
-                    chroma_high,
-                    self.state.r(0xd8),
-                    self.state.r(0xf0)
-                ));
+            if self.base == FOURTH_CHANNEL_BASE {
+                let (mode, enable) = (self.state.r(8), self.state.r(channel.enable));
+                if mode != 0x101 || size & !channel.size_bits != 0 || high > 7 || chroma_high > 7 {
+                    return Err(format!(
+                        "unsupported output mode/size/address of the fourth MOVDC channel: +08 {mode:#x} \
+                         +10 {size:#x} +18 {high:#x} +20 {chroma_high:#x} +2c {enable:#x}"
+                    ));
+                }
+            } else {
+                // +d8 bits 3..0: 1 in live view, 2 or 3 after S1 (module notes); same output.
+                let d8 = self.state.r(0xd8);
+                if self.state.r(0xf0) != 0xb
+                    || d8 & !0xf != 0x10030000
+                    || !matches!(d8 & 0xf, 1..=3)
+                    || size & !channel.size_bits != 0
+                    || high > 7
+                    || format > 1
+                    || (format == 1 && chroma_high > 7)
+                {
+                    return Err(format!(
+                        "unsupported MOVDC output mode/size/address: +08 {:#x} +18 {size:#x} +c0 {high:#x} \
+                         +c8 {chroma_high:#x} +d8 {d8:#x} +f0 {:#x}",
+                        self.state.r(8),
+                        self.state.r(0xf0)
+                    ));
+                }
             }
-            let size = self.state.r(0x18);
-            let width = (size & 0x7ff) + 1;
-            let height = ((size >> 16) & 0x7ff) + 1;
+            let width = (size & 0xffff) + 1;
+            let height = (size >> 16) + 1;
             let address = (u64::from(high) << 32) | u64::from(low);
             if address == 0 || address & 7 != 0 {
                 return Err("MOVDC output DMA requires a nonzero 8-byte-aligned address".into());
             }
             // One stride serves both planes: the address setter 0x1361804 writes only +d0.
-            let stride = self.state.r(0xd0);
+            let stride = self.state.r(channel.output + 0x10);
             let layout = if format == 0 {
                 YuvLayout::Packed422
             } else {
@@ -363,7 +460,7 @@ impl Work {
                         "MOVDC two-plane output requires a nonzero 8-byte-aligned chroma address, not {chroma:#x}"
                     ));
                 }
-                YuvLayout::TwoPlane420 {
+                YuvLayout::TwoPlane422 {
                     chroma,
                     chroma_stride: stride,
                 }
@@ -581,7 +678,7 @@ impl Work {
             Kind::Reset => {
                 matches!(o, 0 | 4)
                     || (self.base == 0xff950000 && PLAIN_RESET_WORDS.iter().any(|r| r.contains(&o)))
-                    || (self.base == 0xff973000 && SECOND_GATE_PLAIN_WORDS.contains(&o))
+                    || (self.base == FOURTH_CHANNEL_BASE && SECOND_GATE_PLAIN_WORDS.contains(&o))
             }
             Kind::Resize => matches!(
                 o,
@@ -606,6 +703,7 @@ impl Work {
                     | 0x60
                     | 0x64
             ),
+            Kind::Movdc if self.base == FOURTH_CHANNEL_BASE => o <= 0x40,
             Kind::Movdc => {
                 o <= 0xb8
                     || matches!(
@@ -660,6 +758,8 @@ impl Device for Work {
     fn name(&self) -> &'static str {
         match self.kind {
             Kind::Reset => "imaging-reset",
+            // The kind of its window: the catalog declares a reset gate.
+            Kind::Movdc if self.base == FOURTH_CHANNEL_BASE => "imaging-reset",
             Kind::Movdc => "movdc",
             Kind::Resize => "imaging-resize",
         }
@@ -674,8 +774,18 @@ impl Device for Work {
             cx.unmodeled();
             return 0;
         }
+        let channel = self.channel();
         match (self.kind, o) {
             (_, 0) => u64::from(self.ready()),
+            (Kind::Movdc, o) if o == channel.cause => u64::from(self.state.pending),
+            (Kind::Movdc, o) if o == channel.irq_enable => u64::from(self.state.irq_enable),
+            (Kind::Movdc, o) if o == channel.idle => {
+                if self.state.r(channel.enable) & (1 << 28) == 0 {
+                    0x100
+                } else {
+                    0
+                }
+            }
             (Kind::Resize, 0x54) => {
                 if self.ready() && self.state.frame_deadline.is_none() {
                     0x10001
@@ -683,15 +793,8 @@ impl Device for Work {
                     0
                 }
             }
-            (Kind::Resize, 0x58) | (Kind::Movdc, 0xe0) => u64::from(self.state.pending),
-            (Kind::Resize, 0x60) | (Kind::Movdc, 0xe8) => u64::from(self.state.irq_enable),
-            (Kind::Movdc, 0xdc) => {
-                if self.state.r(0xd4) & (1 << 28) == 0 {
-                    0x100
-                } else {
-                    0
-                }
-            }
+            (Kind::Resize, 0x58) => u64::from(self.state.pending),
+            (Kind::Resize, 0x60) => u64::from(self.state.irq_enable),
             _ => u64::from(self.state.r(o)),
         }
     }
@@ -707,6 +810,7 @@ impl Device for Work {
             cx.unmodeled();
             return;
         }
+        let channel = self.channel();
         match (self.kind, o) {
             (_, 0) => {
                 self.state.regs.insert(0, v);
@@ -740,16 +844,30 @@ impl Device for Work {
                     }
                 }
             }
-            (Kind::Movdc, 0xe4) | (Kind::Resize, 0x5c) => {
-                self.state.pending &= !(v & if self.kind == Kind::Movdc { 7 } else { 1 });
+            (Kind::Movdc, o) if o == channel.clear => {
+                self.state.pending &= !(v & channel.events);
                 self.irq(cx);
             }
-            (Kind::Movdc, 0xe8) | (Kind::Resize, 0x60) => {
-                self.state.irq_enable = v & if self.kind == Kind::Movdc { 7 } else { 1 };
+            (Kind::Movdc, o) if o == channel.irq_enable => {
+                self.state.irq_enable = v & channel.events;
+                self.irq(cx);
+            }
+            (Kind::Resize, 0x5c) => {
+                self.state.pending &= !(v & 1);
+                self.irq(cx);
+            }
+            (Kind::Resize, 0x60) => {
+                self.state.irq_enable = v & 1;
                 self.irq(cx);
             }
             _ => {
                 self.state.regs.insert(o, v);
+                // An address written before the frame starts is that frame's own.
+                if self.state.latched.is_some()
+                    && self.state.frame_start.is_some_and(|at| cx.now() < at)
+                {
+                    self.state.latched = Some(self.addresses());
+                }
             }
         }
     }
@@ -769,15 +887,15 @@ impl Device for Work {
                 return;
             }
             if self.kind == Kind::Movdc && self.state.r(4) & 1 != 0 {
-                let Some(next) = self.frame_end(at) else {
+                let Some((start, next)) = self.frame(at) else {
                     cx.fail("MOVDC frame deadline overflow");
                     return;
                 };
                 self.state.frame_deadline = Some(next);
-                self.latch();
+                self.latch(start);
                 cx.schedule(next, self.state.frame_generation | (1 << 63));
             } else {
-                self.state.latched = None;
+                self.unlatch();
                 self.state.regs.insert(4, 0);
             }
         }
@@ -1118,10 +1236,10 @@ mod tests {
         assert!(host.irqs.contains(&(171, true)));
     }
     /// Format 1 (+08 bits 1..0, the FHD movie channel) writes a Y plane at +c0/+c4 and a
-    /// half-height Cb,Cr plane at +c8/+cc, both with the +d0 stride. Without a picture the
-    /// flat source gives Y = luma and Cb = Cr = 128.
+    /// Cb,Cr plane of as many lines at +c8/+cc, both with the +d0 stride. Without a picture
+    /// the flat source gives Y = luma and Cb = Cr = 128.
     #[test]
-    fn movdc_two_plane_output_writes_luma_and_half_height_chroma_planes() {
+    fn movdc_two_plane_output_writes_a_chroma_line_for_each_luma_line() {
         let mut work = Work::movdc(BASE, 1000, 100).unwrap();
         let mut host = RecordingHost {
             ram_base: 0x1_0000_0100,
@@ -1130,7 +1248,7 @@ mod tests {
         };
         setup(&mut work, &mut host, 0xb);
         let mut cx = Cx::new(&mut host, 0, 0, 0);
-        // 8x3, stride 12: chroma at 0x1_0000_0200 gets ceil(3 / 2) = 2 lines.
+        // 8x3, stride 12: chroma at 0x1_0000_0200.
         for (o, v) in [
             (8, 0x101),
             (0x18, (2 << 16) | 7),
@@ -1149,14 +1267,14 @@ mod tests {
             assert_eq!(&host.ram[16 + y * 12 + 8..16 + y * 12 + 12], &[0x55; 4]);
         }
         assert!(host.ram[16 + 36..0x100].iter().all(|v| *v == 0x55));
-        for y in 0..2 {
+        for y in 0..3 {
             assert_eq!(&host.ram[0x100 + y * 12..0x100 + y * 12 + 8], &[128; 8]);
             assert_eq!(
                 &host.ram[0x100 + y * 12 + 8..0x100 + y * 12 + 12],
                 &[0x55; 4]
             );
         }
-        assert!(host.ram[0x100 + 24..].iter().all(|v| *v == 0x55));
+        assert!(host.ram[0x100 + 36..].iter().all(|v| *v == 0x55));
         assert_eq!(work.save()["state"]["frames"], 1);
         assert!(host.irqs.contains(&(171, true)));
     }
@@ -1190,6 +1308,112 @@ mod tests {
             assert_eq!(work.save()["state"]["frames"], 0);
         }
     }
+    /// X100VI 1.31, 4K 16:9: the fourth channel puts the sensor's frames out as two planes, has
+    /// its own registers and raises INTID 174. The driver writes the next address after a frame's
+    /// end, in the vertical blanking: that is the address of the next frame.
+    #[test]
+    fn the_fourth_movdc_channel_fills_the_address_programmed_before_each_sensor_frame() {
+        use fujimod_emulator_sensor_input::sensor::Gates;
+        let sensor = Sensor::new(None, Gates::default());
+        let mut work = Work::movdc(FOURTH_CHANNEL_BASE, 1000, 100)
+            .unwrap()
+            .with_frame_clock(sensor.clone());
+        assert_eq!(work.name(), "imaging-reset");
+        let mut host = RecordingHost {
+            ram_base: 0x1_0000_0000,
+            ram: vec![0x55; 0x400],
+            ..Default::default()
+        };
+        fn write(work: &mut Work, host: &mut RecordingHost, o: u64, v: u64) {
+            let mut cx = Cx::new(host, 0, 0, 0);
+            work.write(&mut cx, FOURTH_CHANNEL_BASE + o, 4, v);
+            assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
+        }
+        fn read(work: &mut Work, host: &mut RecordingHost, o: u64) -> u64 {
+            work.read(&mut Cx::new(host, 0, 0, 0), FOURTH_CHANNEL_BASE + o, 4)
+        }
+        // 8x4 pictures at stride 16: Y at 0x100 * n and C 0x80 after it.
+        let planes = |work: &mut Work, host: &mut RecordingHost, n: u64| {
+            for (o, v) in [
+                (0x18, 1),
+                (0x1c, 0x100 * n),
+                (0x20, 1),
+                (0x24, 0x100 * n + 0x80),
+                (0x28, 16),
+            ] {
+                write(work, host, o, v);
+            }
+        };
+        let filled = |host: &RecordingHost| {
+            let picture = |n: usize| {
+                let at = |line: usize| &host.ram[0x100 * n + 16 * line..][..16];
+                let line = |luma: u8| [[luma; 8], [0x55; 8]].concat();
+                (0..4).all(|y| at(y) == line(100)) && (8..12).all(|y| at(y) == line(128))
+            };
+            (0..4).filter(|n| picture(*n)).collect::<Vec<_>>()
+        };
+        for (o, v) in [
+            (0x38, 3),
+            (0x08, 0x101),
+            (0x0c, 7),
+            (0x14, 0),
+            (0x10, 3 << 16 | 7),
+            (0x2c, 0x5_0000),
+            (0x3c, 1),
+        ] {
+            write(&mut work, &mut host, o, v);
+        }
+        planes(&mut work, &mut host, 0);
+        assert_eq!(read(&mut work, &mut host, 0x30), 0x100);
+        write(&mut work, &mut host, 0x2c, 0x1005_0000);
+        assert_eq!(read(&mut work, &mut host, 0x30), 0);
+        // Frames start at 0, 100, 200, ... and end 70 ticks later: the first whole one at 100.
+        sensor.note_frame_start(0, 100, 70);
+        host.now = 50;
+        write(&mut work, &mut host, 4, 1);
+        for n in 0..3u64 {
+            let end = 171 + 100 * n;
+            assert_eq!(work.next_deadline(0), Some(end));
+            host.now = end;
+            work.advance(&mut Cx::new(&mut host, 0, 0, 0));
+            assert_eq!(filled(&host), (0..=n as usize).collect::<Vec<_>>());
+            assert_eq!(host.irqs.last(), Some(&(174, true)));
+            assert_eq!(read(&mut work, &mut host, 0x34), 1);
+            host.now = end + 10;
+            planes(&mut work, &mut host, n + 1);
+            write(&mut work, &mut host, 0x38, 3);
+            assert_eq!(host.irqs.last(), Some(&(174, false)));
+            // An address written during the frame is the following frame's.
+            host.now = end + 40;
+            write(&mut work, &mut host, 0x1c, 0x380);
+            write(&mut work, &mut host, 0x1c, 0x100 * (n + 1));
+        }
+        write(&mut work, &mut host, 0x1c, 0x380);
+        host.now = 471;
+        work.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        assert_eq!(filled(&host), [0, 1, 2, 3]);
+        // The stop.
+        write(&mut work, &mut host, 0x2c, 0x5_0000);
+        assert_eq!(read(&mut work, &mut host, 0x30), 0x100);
+        write(&mut work, &mut host, 0, 0);
+        assert_eq!(work.next_deadline(0), None);
+        assert_eq!(host.irqs.last(), Some(&(174, false)));
+
+        // Another mode, and words past the known ones, are refused.
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        work.write(&mut cx, FOURTH_CHANNEL_BASE + 0x44, 4, 1);
+        assert!(cx.refusal().is_some());
+        let mut work = Work::movdc(FOURTH_CHANNEL_BASE, 1000, 100).unwrap();
+        planes(&mut work, &mut host, 0);
+        write(&mut work, &mut host, 0x10, 3 << 16 | 7);
+        write(&mut work, &mut host, 0x08, 0x100);
+        write(&mut work, &mut host, 4, 1);
+        host.now += 1_000_000;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        work.advance(&mut cx);
+        assert!(cx.refusal().unwrap().contains("+08 0x100"));
+    }
+
     /// While the receiver delivers frames, the output completes just after the end of each one
     /// that starts after it; otherwise it keeps its interval.
     #[test]

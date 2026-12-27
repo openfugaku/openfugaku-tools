@@ -86,7 +86,8 @@
 //! With the movie path ([`Resz::with_movie_path`], see [`super::movie`]) a start with
 //! destination class 2 (+0x10 bits 5..4) and a second destination plane writes two-plane
 //! 8-bit 4:2:0: Y at +0xe4 / +0xe8, interleaved Cb, Cr at +0xec / +0xf0, both at the pitch
-//! +0xf4 ([`ReszJob::scale_two_plane`]). Its source is the second-plane pair of the source
+//! +0xf4 ([`ReszJob::scale_two_plane`]). Classes 3 and 1 are the 10-bit 4:2:0 and 4:2:2 of H.265
+//! movies. Its source is the second-plane pair of the source
 //! words, or, for an inline start (below), the RIFP run that follows it in the queue: that
 //! run's two-plane inline picture, or its developed RAW lines. X-T5 4.31 FHD recording
 //! programs +0x10 = 0x10000121 (queue bit 28, source class 1, destination class 2), 1920x1080
@@ -165,6 +166,7 @@
 //! and the table the setter loads) is not applied: the destination is the scaled source.
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{Cx, Device};
+use fujimod_emulator_imaging::frame::{ten_bit_bytes, ten_bit_line, ten_bit_sample};
 use fujimod_emulator_imaging::xtrans;
 use fujimod_emulator_sensor_input::sensor::StillRaw;
 use fujimod_emulator_xp5_io::completion_stub::CompletionStub;
@@ -173,14 +175,14 @@ use serde_json::Value;
 use std::sync::{Arc, Mutex};
 
 /// A picture in guest memory: packed 4:2:2 at `address`, or, with `chroma`, two-plane 8-bit
-/// 4:2:0 (a Y plane at `address` and an interleaved Cb, Cr plane at `chroma`, both at `pitch`).
+/// 4:2:2 (a Y plane at `address` and an interleaved Cb, Cr plane at `chroma`, both at `pitch`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct YcPicture {
     pub address: u64,
     pub pitch: u64,
     pub width: u32,
     pub lines: u32,
-    /// The chroma plane of a two-plane 4:2:0 picture (the movie path's RIFP inline stream).
+    /// The chroma plane of a two-plane picture (the movie path's RIFP inline stream).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chroma: Option<u64>,
 }
@@ -218,7 +220,7 @@ impl YcOutput {
             .unwrap()
             .deferred
             .as_ref()
-            .is_some_and(ReszJob::two_plane)
+            .is_some_and(ReszJob::movie_planes)
     }
     /// RIFP: the RESZ job waiting for the run that just ended, if any.
     pub fn take_deferred(&self) -> Option<ReszJob> {
@@ -343,7 +345,7 @@ impl ReszPlan {
     }
 }
 
-/// What a start with a two-plane 4:2:0 destination reads.
+/// What a start with a two-plane destination reads.
 enum TwoPlaneSource {
     /// Its source planes, or, for an inline start, this two-plane RIFP inline picture.
     Picture(Option<YcPicture>),
@@ -352,7 +354,7 @@ enum TwoPlaneSource {
     Stream(usize, usize),
 }
 
-/// The checked geometry of one start with a two-plane 4:2:0 destination.
+/// The checked geometry of one start with a two-plane destination.
 struct TwoPlanePlan {
     geometry: String,
     /// The source planes and their pitch (not used for a stream).
@@ -368,6 +370,12 @@ struct TwoPlanePlan {
     output: u64,
     out_chroma: u64,
     out_pitch: usize,
+    /// Output luma lines for a chroma line.
+    step: usize,
+    /// Whether the output has 10-bit samples ([`ten_bit_line`]): bit 0 of the destination class.
+    ten_bit: bool,
+    /// Source luma lines for a chroma line.
+    source_step: usize,
 }
 
 impl TwoPlanePlan {
@@ -378,6 +386,16 @@ impl TwoPlanePlan {
     /// The source line that output line `y` reads.
     fn row(&self, y: usize) -> usize {
         (self.origin.1 + y * self.crop.1 / self.out.1) << self.shift.1
+    }
+    /// Write line `y` of an output plane. The model develops 8-bit samples, the upper bits of
+    /// 10-bit ones.
+    fn write(&self, cx: &mut Cx<'_>, plane: u64, y: usize, line: &[u8]) -> Result<(), String> {
+        let at = plane + (y * self.out_pitch) as u64;
+        if !self.ten_bit {
+            return cx.ram_write(at, line);
+        }
+        let samples: Vec<u16> = line.iter().map(|sample| u16::from(*sample) << 2).collect();
+        cx.ram_write(at, &ten_bit_line(&samples))
     }
 }
 
@@ -477,7 +495,7 @@ impl ReszJob {
                 if picture.chroma.is_some() {
                     return Err(format!(
                         "{name} packed 4:2:2 start with source address 0, but the RIFP inline picture is \
-                         two-plane 4:2:0 ({picture:?})"
+                         two-plane ({picture:?})"
                     ));
                 }
                 (source, pitch) = (picture.address, picture.pitch as usize);
@@ -588,10 +606,29 @@ impl ReszJob {
         (word(0x10) >> 4) & 3 == 2 && (word(dst + 0xc) != 0 || word(dst + 8) & 7 != 0)
     }
 
-    /// Whether this job scales the RIFP RAW movie stream: destination class 3 (+0x10 is
+    /// Whether this job writes the two planes of a movie picture: destination class 2 (H.264) or
+    /// 3 (H.265).
+    pub fn movie_planes(&self) -> bool {
+        self.two_plane() || self.class_three_inline()
+    }
+
+    /// Whether this job writes two planes with a chroma line for each luma line (destination class
+    /// 1, an H.265 4:2:2 movie; X100VI 1.31 programs +0x10 = 0x10000111). An inline start of a
+    /// still looks the same and gets a packed picture in this model, so this counts only for the
+    /// start that a movie run of RIFP feeds.
+    pub fn all_chroma_lines(&self) -> bool {
+        let word = |o: u64| self.words.get(&o).copied().unwrap_or(0);
+        let dst = self.layout.output;
+        (word(0x10) >> 4) & 3 == 1
+            && self.inline_source()
+            && (word(dst + 0xc) != 0 || word(dst + 8) & 7 != 0)
+    }
+
+    /// Whether this job scales a class-3 RIFP movie stream: destination class 3 (+0x10 is
     /// 0x10000131, queued: the inline stream) and a second destination plane, on
-    /// a block that takes the stream inline.
-    fn class_three_inline(&self) -> bool {
+    /// a block that takes the stream inline. The stream is the RAW movie frame, or the YC
+    /// picture of a mode 2 run (H.265 4:2:0 at FHD), which the RIFP run that ends tells apart.
+    pub fn class_three_inline(&self) -> bool {
         let word = |o| self.words.get(&o).copied().unwrap_or(0);
         let dst = self.layout.output;
         self.inline_stream
@@ -615,8 +652,9 @@ impl ReszJob {
             && self.words.get(&0x10).is_some_and(|w| w & RESZ_QUEUED != 0)
     }
 
-    /// Scale a two-plane 4:2:0 picture to the two-plane destination, nearest neighbour; the
-    /// chroma plane takes the Cb, Cr pair at the chroma site of each output pixel pair.
+    /// Scale a two-plane picture to the two-plane destination, nearest neighbour; the chroma
+    /// plane takes the Cb, Cr pair at the chroma site of each output pixel pair. The source
+    /// class (+0x10 bits 1..0) tells 4:2:2, which every movie mode programs, from 4:2:0.
     /// `inline` replaces the source of an inline start (the RIFP inline stream). Returns the log line.
     pub fn scale_two_plane(
         &self,
@@ -625,29 +663,30 @@ impl ReszJob {
     ) -> Result<String, String> {
         let p = self.two_plane_plan(TwoPlaneSource::Picture(inline))?;
         let luma = cx.ram_bytes(p.luma, p.pitch * (p.lines - 1) + p.used)?;
-        let chroma = cx.ram_bytes(p.chroma, p.pitch * (p.lines.div_ceil(2) - 1) + p.used)?;
+        let chroma_lines = p.lines.div_ceil(p.source_step);
+        let chroma = cx.ram_bytes(p.chroma, p.pitch * (chroma_lines - 1) + p.used)?;
         let mut line = vec![0u8; p.out.0];
         for y in 0..p.out.1 {
             let at = p.row(y) * p.pitch;
             for (x, pixel) in line.iter_mut().enumerate() {
                 *pixel = luma[at + p.column(x)];
             }
-            cx.ram_write(p.output + (y * p.out_pitch) as u64, &line)?;
+            p.write(cx, p.output, y, &line)?;
         }
-        for y in 0..p.out.1.div_ceil(2) {
-            let at = p.row(2 * y) / 2 * p.pitch;
+        for y in 0..p.out.1.div_ceil(p.step) {
+            let at = p.row(p.step * y) / p.source_step * p.pitch;
             for pair in 0..p.out.0 / 2 {
                 let x = p.column(2 * pair) & !1;
                 line[2 * pair] = chroma[at + x];
                 line[2 * pair + 1] = chroma[at + x + 1];
             }
-            cx.ram_write(p.out_chroma + (y * p.out_pitch) as u64, &line)?;
+            p.write(cx, p.out_chroma, y, &line)?;
         }
         Ok(p.geometry)
     }
 
     /// Scale a class-3 inline RIFP movie stream. The stream uses limited-range
-    /// 8-bit Y/Cb/Cr and the output stores Cb/Cr interleaved every second row.
+    /// 8-bit Y/Cb/Cr and the output, of 10-bit samples, stores Cb/Cr interleaved every second row.
     pub fn scale_raw_movie(
         &self,
         cx: &mut Cx<'_>,
@@ -680,7 +719,7 @@ impl ReszJob {
             for (x, pixel) in row.iter_mut().enumerate() {
                 *pixel = sample(p.column(x), p.row(y))[0] as u8;
             }
-            cx.ram_write(p.output + (y * p.out_pitch) as u64, &row)?;
+            p.write(cx, p.output, y, &row)?;
             if y % 2 != 0 {
                 continue;
             }
@@ -690,12 +729,12 @@ impl ReszJob {
                 let color = sample(x, y);
                 *chroma = [color[1] as u8, color[2] as u8];
             }
-            cx.ram_write(p.out_chroma + (y / 2 * p.out_pitch) as u64, &row)?;
+            p.write(cx, p.out_chroma, y / 2, &row)?;
         }
         Ok(p.geometry)
     }
 
-    /// The checked geometry of a start that writes a two-plane 4:2:0 picture.
+    /// The checked geometry of a start that writes a two-plane picture.
     fn two_plane_plan(&self, source: TwoPlaneSource) -> Result<TwoPlanePlan, String> {
         let word = |o: u64| self.words.get(&o).copied().unwrap_or(0);
         let address = |high: u64| u64::from(word(high + 4)) | (u64::from(word(high) & 7) << 32);
@@ -705,7 +744,7 @@ impl ReszJob {
         let (mut luma, mut chroma, mut pitch) =
             (address(src), address(src + 8), word(src + 0x10) as usize);
         let from_rifp = self.inline_source();
-        let (width, lines) = size(word(0x14));
+        let (mut width, mut lines) = size(word(0x14));
         let mut stream = None;
         match source {
             TwoPlaneSource::Stream(..) if !from_rifp => {
@@ -736,12 +775,10 @@ impl ReszJob {
                         self.base
                     ));
                 };
-                if width > picture.width as usize || lines > picture.lines as usize {
-                    return Err(format!(
-                        "{name} {:#x}: source size {width}x{lines} exceeds the RIFP inline picture {picture:?}",
-                        self.base
-                    ));
-                }
+                // The source extent includes RIFP's padding (X100VI 1.31 4K: 3888x2226 for the
+                // 3876x2225 picture of its window). Only the crop needs to be in the picture.
+                width = width.min(picture.width as usize);
+                lines = lines.min(picture.lines as usize);
                 (luma, chroma, pitch) = (picture.address, c, picture.pitch as usize);
             }
         }
@@ -761,10 +798,15 @@ impl ReszJob {
         let out = size(word(0x20));
         let (output, out_chroma, out_pitch) =
             (address(dst), address(dst + 8), word(dst + 0x10) as usize);
+        let step = if self.all_chroma_lines() { 1 } else { 2 };
+        let ten_bit = word(0x10) & 0x10 != 0;
+        let source_step = if word(0x10) & 2 != 0 { 2 } else { 1 };
+        let chroma_format = |step| if step == 1 { "4:2:2" } else { "4:2:0" };
         let geometry = format!(
-            "{name} {:#x}: two-plane 4:2:0 source {} size {width}x{lines}, crop {crop:?} at {origin:?}{}, \
-             output {out:?} at {output:#x} / {out_chroma:#x} pitch {out_pitch:#x} (+0x10 {:#x})",
+            "{name} {:#x}: two-plane {} source {} size {width}x{lines}, crop {crop:?} at {origin:?}{}, \
+             {}{} output {out:?} at {output:#x} / {out_chroma:#x} pitch {out_pitch:#x} (+0x10 {:#x})",
             self.base,
+            chroma_format(source_step),
             match stream {
                 Some((pixels, stream_lines)) =>
                     format!("RIFP inline stream {pixels}x{stream_lines}"),
@@ -778,6 +820,8 @@ impl ReszJob {
             } else {
                 format!(" after decimation by ({}, {})", 1 << shift.0, 1 << shift.1)
             },
+            if ten_bit { "10-bit " } else { "" },
+            chroma_format(step),
             word(0x10)
         );
         let steps = [word(0x24), word(0x28)];
@@ -793,7 +837,7 @@ impl ReszJob {
             || origin.0 + crop.0 > decimated.0
             || origin.1 + crop.1 > decimated.1
             || out.0 % 2 != 0
-            || out_pitch < out.0
+            || out_pitch < if ten_bit { ten_bit_bytes(out.0) } else { out.0 }
         {
             return Err(format!("{geometry} is outside the modelled layout"));
         }
@@ -811,27 +855,35 @@ impl ReszJob {
             output,
             out_chroma,
             out_pitch,
+            step,
+            ten_bit,
+            source_step,
         })
     }
 }
 
 impl ReszJob {
-    /// Whether this job reads a two-plane 4:2:0 picture and writes a packed one: source class
-    /// 2 (+0x10 bits 1..0) with a second source plane, a destination that is not two-plane, and
-    /// source words that were programmed (not a queued start).
+    /// Whether this job reads a picture of two planes and writes a packed one: a second source
+    /// plane, a destination that is not two-plane, source words that were programmed (not a
+    /// queued start), and a source class in +0x10 bits 1..0. Bit 1 is 4:2:0, which has half as
+    /// many chroma lines; bit 0 is 10-bit samples, three in a word. So class 2 is the picture of
+    /// an H.264 movie, 3 that of an H.265 4:2:0 one and 1 that of an H.265 4:2:2 one (X100VI
+    /// 1.31 playback and thumbnails). Class 0 is the packed 8-bit picture of a still; it keeps
+    /// the second plane of an earlier job in its words.
     pub fn two_plane_source(&self) -> bool {
         let word = |o: u64| self.words.get(&o).copied().unwrap_or(0);
         let src = self.layout.source;
-        word(0x10) & 3 == 2
+        word(0x10) & 3 != 0
             && (word(src + 0xc) != 0 || word(src + 8) & 7 != 0)
             && !self.two_plane()
             && !self.queued()
     }
 
-    /// Scale a two-plane 8-bit 4:2:0 source (Y plane and interleaved Cb, Cr plane at one pitch)
-    /// to a packed 4:2:2 destination, nearest neighbour: output pixel pair (2p, 2p + 1) of line
-    /// y takes the luma of its two source pixels and the Cb, Cr pair of the chroma site of
-    /// source pixel 2p on chroma line (source line) / 2.
+    /// Scale a two-plane source (Y plane and interleaved Cb, Cr plane at one pitch, 4:2:0 or
+    /// 4:2:2) to a packed 8-bit 4:2:2 destination, nearest neighbour: output pixel pair
+    /// (2p, 2p + 1) of line y takes the luma of its two source pixels and the Cb, Cr pair of the
+    /// chroma site of source pixel 2p on the source line, or on chroma line (source line) / 2 of
+    /// 4:2:0. Of 10-bit samples ([`ten_bit_sample`]) it takes the upper eight bits.
     pub fn scale_from_two_plane(&self, cx: &mut Cx<'_>) -> Result<String, String> {
         let word = |o: u64| self.words.get(&o).copied().unwrap_or(0);
         let address = |high: u64| u64::from(word(high + 4)) | (u64::from(word(high) & 7) << 32);
@@ -855,11 +907,16 @@ impl ReszJob {
         };
         let out = size(word(0x20));
         let (output, out_pitch) = (address(dst), word(dst + 0x10) as usize);
+        let ten_bit = word(0x10) & 1 != 0;
+        // Luma lines for a chroma line.
+        let step = if word(0x10) & 2 != 0 { 2 } else { 1 };
         let geometry = format!(
-            "{name} {:#x}: two-plane 4:2:0 source {luma:#x} / {chroma:#x} pitch {pitch:#x} size \
+            "{name} {:#x}: two-plane {}{} source {luma:#x} / {chroma:#x} pitch {pitch:#x} size \
              {width}x{lines}, crop {crop:?} at {origin:?}{}, packed 4:2:2 output {out:?} at {output:#x} \
              pitch {out_pitch:#x} (+0x10 {:#x}){}",
             self.base,
+            if ten_bit { "10-bit " } else { "" },
+            if step == 2 { "4:2:0" } else { "4:2:2" },
             if shift == (0, 0) {
                 String::new()
             } else {
@@ -877,6 +934,15 @@ impl ReszJob {
         let used = ((origin.0 + crop.0) << shift.0)
             .min(width)
             .next_multiple_of(2);
+        let used = if ten_bit { ten_bit_bytes(used) } else { used };
+        let sample = |plane: &[u8], line: usize, x: usize| {
+            let line = &plane[line * pitch..];
+            if ten_bit {
+                (ten_bit_sample(line, x) >> 2) as u8
+            } else {
+                line[x]
+            }
+        };
         if steps.iter().any(|w| w >> 18 != 0 || (w >> 16) & 3 == 3)
             || luma == 0
             || chroma == 0
@@ -892,18 +958,18 @@ impl ReszJob {
             return Err(format!("{geometry} is outside the modelled layout"));
         }
         let luma = cx.ram_bytes(luma, pitch * (lines - 1) + used)?;
-        let chroma = cx.ram_bytes(chroma, pitch * (lines.div_ceil(2) - 1) + used)?;
+        let chroma = cx.ram_bytes(chroma, pitch * (lines.div_ceil(step) - 1) + used)?;
         let column = |x: usize| ((origin.0 + x * crop.0 / out.0) << shift.0).min(width - 1);
         let row = |y: usize| ((origin.1 + y * crop.1 / out.1) << shift.1).min(lines - 1);
         let mut line = vec![0u8; 2 * out.0];
         for y in 0..out.1 {
-            let (at, c_at) = (row(y) * pitch, row(y) / 2 * pitch);
+            let source = row(y);
             for pair in 0..out.0 / 2 {
                 let x = column(2 * pair);
-                line[4 * pair] = luma[at + x];
-                line[4 * pair + 1] = luma[at + column(2 * pair + 1)];
-                line[4 * pair + 2] = chroma[c_at + (x & !1)];
-                line[4 * pair + 3] = chroma[c_at + (x & !1) + 1];
+                line[4 * pair] = sample(&luma, source, x);
+                line[4 * pair + 1] = sample(&luma, source, column(2 * pair + 1));
+                line[4 * pair + 2] = sample(&chroma, source / step, x & !1);
+                line[4 * pair + 3] = sample(&chroma, source / step, x | 1);
             }
             cx.ram_write(output + (y * out_pitch) as u64, &line)?;
         }
@@ -1203,7 +1269,7 @@ pub fn rifp_into_resz_with_lut(
     film_lut: Option<&super::colour::FilmLutMemory>,
     calibration: super::colour::CardRawCalibration,
 ) -> Result<(), String> {
-    if job.two_plane() {
+    if job.movie_planes() || super::movie::rifp_whole_frame(&word) && job.all_chroma_lines() {
         let (width, lines) = pixels_lines(word(0x20));
         let p = job.two_plane_plan(TwoPlaneSource::Stream(width, lines))?;
         cx.log(&p.geometry);
@@ -1227,9 +1293,9 @@ pub fn rifp_into_resz_with_lut(
                     luma[2 * pair..2 * pair + 2].copy_from_slice(&yc[..2]);
                     chroma[2 * pair..2 * pair + 2].copy_from_slice(&yc[2..]);
                 }
-                cx.ram_write(p.output + (y * p.out_pitch) as u64, &luma)?;
-                if y % 2 == 0 {
-                    cx.ram_write(p.out_chroma + (y / 2 * p.out_pitch) as u64, &chroma)?;
+                p.write(cx, p.output, y, &luma)?;
+                if y % p.step == 0 {
+                    p.write(cx, p.out_chroma, y / p.step, &chroma)?;
                 }
                 Ok(())
             },
@@ -1756,6 +1822,16 @@ mod tests {
     use fujimod_emulator_devices::test_host::recording::RecordingHost;
 
     const RAM: u64 = 0x1000_0000;
+
+    /// 8-bit samples as the upper bits of 10-bit ones, three in a little-endian word.
+    fn ten_bits(line: &[u8]) -> Vec<u8> {
+        line.chunks(3)
+            .flat_map(|three| {
+                let bits = (0..).zip(three).map(|(n, v)| u32::from(*v) << (10 * n + 2));
+                bits.sum::<u32>().to_le_bytes()
+            })
+            .collect()
+    }
 
     /// A packed 4:2:2 picture whose bytes encode their position.
     fn picture(width: usize, lines: usize, pitch: usize) -> Vec<u8> {
@@ -2687,18 +2763,112 @@ mod tests {
         assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
         let [luma, cb, cr] = ycbcr(colour).map(|v| v as u8);
         for row in host.ram[0x2000..][..6 * 16].as_chunks::<16>().0 {
-            assert_eq!(&row[..8], &[luma; 8]);
-            assert_eq!(&row[8..], &[0xee; 8]);
+            assert_eq!(&row[..12], ten_bits(&[luma; 8]));
+            assert_eq!(&row[12..], &[0xee; 4]);
         }
         for row in host.ram[0x3000..][..3 * 16].as_chunks::<16>().0 {
-            assert_eq!(&row[..8], &[cb, cr, cb, cr, cb, cr, cb, cr]);
-            assert_eq!(&row[8..], &[0xee; 8]);
+            assert_eq!(&row[..12], ten_bits(&[cb, cr, cb, cr, cb, cr, cb, cr]));
+            assert_eq!(&row[12..], &[0xee; 4]);
         }
         assert!(output.take_raw_movie_job().is_none());
     }
 
+    /// H.265 at FHD (X100VI 1.31): a class-3 (4:2:0) or class-1 (4:2:2) RESZ start waits for a
+    /// RIFP run with a YC input, as the class-2 start of the H.264 modes does, not for a RAW
+    /// run. With the movie path the run's input picture is halved into its planes, for class 1
+    /// with a chroma line for each luma line; without it the start is dropped and the run does
+    /// not stop.
+    #[test]
+    fn an_h265_resz_start_takes_the_picture_of_a_yc_movie_run() {
+        use super::super::preview::{Io, Preview, StillPath};
+
+        for (movie, class) in [(true, 3), (false, 3), (true, 1), (false, 1)] {
+            let mut host = RecordingHost {
+                ram_base: RAM,
+                ram: vec![0xee; 0x2000],
+                ..Default::default()
+            };
+            for (plane, high) in [(0, 0), (0x100, 0x80)] {
+                for (y, x) in (0..4).flat_map(|y| (0..8).map(move |x| (y, x))) {
+                    host.ram[plane + y * 16 + x] = high | (y * 16 + x) as u8;
+                }
+            }
+            let shared = YcOutput::default();
+            let mut io = Io::default();
+            let mut rifp = Preview::new(
+                true,
+                io.clone(),
+                &toml::from_str("completion_us=100\nsource_luma=128").unwrap(),
+            )
+            .unwrap()
+            .with_raw_movie()
+            .with_still_path(StillPath {
+                sensor: fujimod_emulator_sensor_input::sensor::Sensor::new(
+                    None,
+                    Default::default(),
+                ),
+                output: shared.clone(),
+                develop: false,
+                movie,
+                film_lut: None,
+                calibration: crate::imaging::colour::CardRawCalibration::default(),
+            });
+            let mut resz = movie_resz(&shared, class);
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            io.write(&mut cx, 0xffd0104c, 4, 1);
+            for (o, v) in [
+                (0x10, 0x1000_0101 | class << 4),
+                (0x14, 3 << 16 | 7),
+                (0x1c, 3 << 16 | 7),
+                (0x20, 1 << 16 | 3),
+                (0xe8, RAM as u32 + 0x1000),
+                (0xf0, RAM as u32 + 0x1100),
+                (0xf4, 16),
+                (0x04, 1),
+            ] {
+                resz.write(&mut cx, 0xffd0c000 + o, 4, u64::from(v));
+            }
+            for (o, v) in [
+                (0x08, 0x1000_6012),
+                (0x0c, RAM as u32),
+                (0x14, RAM as u32 + 0x100),
+                (0x1c, 16),
+                (0x20, 4 << 16 | 8),
+                (0x28, 7),
+                (0x2c, 3),
+                (0x40, RAM as u32 + 0x1000),
+                (0x48, RAM as u32 + 0x1100),
+                (0x04, 1),
+            ] {
+                rifp.write(&mut cx, 0xffd02000 + o, 4, u64::from(v));
+            }
+            host.now = rifp.next_deadline(0).unwrap();
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            rifp.advance(&mut cx);
+            assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
+            assert!(shared.take_deferred().is_none());
+            if movie {
+                let mut lines = vec![
+                    (0x1000, [0, 2, 4, 6]),
+                    (0x1010, [32, 34, 36, 38]),
+                    (0x1100, [0x80, 0x81, 0x84, 0x85]),
+                ];
+                if class == 1 {
+                    lines.push((0x1110, [0xa0, 0xa1, 0xa4, 0xa5]));
+                }
+                let mut expected = vec![0xee; 0x1000];
+                for (at, samples) in lines {
+                    expected[at - 0x1000..][..8].copy_from_slice(&ten_bits(&samples));
+                }
+                assert!(host.ram[0x1000..] == expected);
+            } else {
+                assert!(host.ram[0x1000..].iter().all(|b| *b == 0xee));
+            }
+        }
+    }
+
     /// Movie path, YC modes (FHD): the queue starts RESZ (source 0, destination class 2)
-    /// before the RIFP run whose two-plane 4:2:0 input of 8x4 (pitch 16) is the inline
+    /// before the RIFP run whose two-plane 4:2:2 input of 8x4 (pitch 16) is the inline
     /// picture. RESZ writes nothing until that run ends; then it halves the picture: Y takes
     /// every other pixel of every other line, C the Cb, Cr pair of every other chroma site.
     /// Without the movie path the same start is the still path's packed job, which refuses the
@@ -2715,7 +2885,7 @@ mod tests {
                 host.ram[y * 16 + x] = (y * 16 + x) as u8;
             }
         }
-        for y in 0..2 {
+        for y in 0..4 {
             for x in 0..8 {
                 host.ram[0x100 + y * 16 + x] = 0x80 | (y * 16 + x) as u8;
             }
@@ -2753,8 +2923,13 @@ mod tests {
                     movie.write(&mut cx, 0xffd0c000 + o, 4, u64::from(v));
                 }
             }
+            // The X100VI 1.31 4K start: its source extent includes padding around the picture.
+            let padded = |o: u64, v: u32| match o {
+                0x14 if stale => v + (2 << 16 | 4),
+                _ => v,
+            };
             for (o, v) in words {
-                movie.write(&mut cx, 0xffd0c000 + o, 4, u64::from(v));
+                movie.write(&mut cx, 0xffd0c000 + o, 4, u64::from(padded(o, v)));
             }
             // The X-T5 4.31 FHD run: mode 2 with an input second plane, 8 pixels by 4 lines.
             for (o, v) in [
@@ -3008,63 +3183,81 @@ mod tests {
     /// Movie path, RAW modes (4K): the queue starts RESZ (source 0, two-plane destination)
     /// before a RIFP run that develops the sensor RAW and has no output address. When the run
     /// ends, the pixels RESZ samples from the run's whole input are developed straight into
-    /// the two destination planes: 12x4 luma, and the Cb, Cr pairs of lines 0 and 2.
+    /// the two destination planes: 12x4 luma, and the Cb, Cr pairs of lines 0 and 2, or of all
+    /// four (class 1, H.265 4:2:2). Those of an H.265 movie have 10-bit samples.
     #[test]
     fn a_raw_rifp_run_develops_into_the_waiting_two_plane_resz_start() {
         let colour = [40u8, 180, 90];
-        let (mut host, sensor) = packed_raw_host(colour);
-        let shared = YcOutput::default();
-        let mut resz = resz().with_movie_path(shared.clone());
+        for class in [2, 3, 1] {
+            let (mut host, sensor) = packed_raw_host(colour);
+            let shared = YcOutput::default();
+            let mut resz = movie_resz(&shared, class);
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            let mut rifp = rifp_device(&mut cx, sensor, &shared, true).with_raw_movie();
+            start_movie_resz(&mut cx, &mut resz, class);
+            start_raw_movie_run(&mut cx, &mut rifp);
+            assert!(cx.refusal().is_none());
+            assert!(host.ram[0x2000..0x3000].iter().all(|b| *b == 0xee));
+            host.now = rifp.next_deadline(0).unwrap();
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            rifp.advance(&mut cx);
+            assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
+            let [y, cb, cr] = xtrans::ycbcr_jfif(colour).map(|v| v as u8);
+            // Twelve 8-bit samples, or 10-bit ones in all 16 bytes of the pitch.
+            let samples = |line: Vec<u8>| if class == 2 { line } else { ten_bits(&line) };
+            let (luma, chroma) = (samples(vec![y; 12]), samples([cb, cr].repeat(6)));
+            let chroma_lines = if class == 1 { 4 } else { 2 };
+            let mut expected = vec![0xee; 0x1000];
+            for (plane, lines, line) in [(0, 4, luma), (0x800, chroma_lines, chroma)] {
+                for n in 0..lines {
+                    expected[plane + n * 16..][..line.len()].copy_from_slice(&line);
+                }
+            }
+            assert!(host.ram[0x2000..0x3000] == expected);
+            assert_eq!(shared.get(), None);
+            assert!(shared.take_deferred().is_none());
+        }
+    }
+
+    /// The scaler of a RAW movie run: destination class 2 (H.264) on the opt-in movie path, or
+    /// class 3 or 1 (H.265 4:2:0 or 4:2:2; X100VI 1.31 4K HQ and 6.2K).
+    fn movie_resz(shared: &YcOutput, class: u32) -> Resz {
+        let mut resz = if class == 2 {
+            resz().with_movie_path(shared.clone())
+        } else {
+            resz().with_raw_movie_path(shared.clone())
+        };
         resz.rifp = Some(shared.clone());
-        let mut cx = Cx::new(&mut host, 0, 0, 0);
-        let mut rifp = rifp_device(&mut cx, sensor, &shared, true);
+        resz
+    }
+
+    fn start_movie_resz(cx: &mut Cx<'_>, resz: &mut Resz, class: u32) {
         for (o, v) in TWO_PLANE_FROM_RAW {
-            resz.write(&mut cx, 0xffd0c000 + o, 4, u64::from(v));
+            let v = if o == 0x10 { v & !0x30 | class << 4 } else { v };
+            resz.write(cx, 0xffd0c000 + o, 4, u64::from(v));
         }
-        start_raw_movie_run(&mut cx, &mut rifp);
-        assert!(cx.refusal().is_none());
-        assert!(host.ram[0x2000..0x3000].iter().all(|b| *b == 0xee));
-        host.now = rifp.next_deadline(0).unwrap();
-        let mut cx = Cx::new(&mut host, 0, 0, 0);
-        rifp.advance(&mut cx);
-        assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
-        let [y, cb, cr] = xtrans::ycbcr_jfif(colour).map(|v| v as u8);
-        for line in 0..4 {
-            let at = 0x2000 + line * 16;
-            assert_eq!(&host.ram[at..at + 12], [y].repeat(12).as_slice());
-            assert!(host.ram[at + 12..at + 16].iter().all(|b| *b == 0xee));
-        }
-        assert!(host.ram[0x2040..0x2800].iter().all(|b| *b == 0xee));
-        for line in 0..2 {
-            let at = 0x2800 + line * 16;
-            assert_eq!(&host.ram[at..at + 12], [cb, cr].repeat(6).as_slice());
-            assert!(host.ram[at + 12..at + 16].iter().all(|b| *b == 0xee));
-        }
-        assert!(host.ram[0x2820..0x3000].iter().all(|b| *b == 0xee));
-        assert_eq!(shared.get(), None);
-        assert!(shared.take_deferred().is_none());
     }
 
     /// The same chain without the still path's RAW develop: the waiting start is dropped and
     /// nothing is written; the run does not stop.
     #[test]
     fn a_raw_movie_run_without_the_still_path_writes_nothing() {
-        let (mut host, sensor) = packed_raw_host([40, 180, 90]);
-        let shared = YcOutput::default();
-        let mut resz = resz().with_movie_path(shared.clone());
-        let mut cx = Cx::new(&mut host, 0, 0, 0);
-        let mut rifp = rifp_device(&mut cx, sensor, &shared, false);
-        for (o, v) in TWO_PLANE_FROM_RAW {
-            resz.write(&mut cx, 0xffd0c000 + o, 4, u64::from(v));
+        for class in [2, 3, 1] {
+            let (mut host, sensor) = packed_raw_host([40, 180, 90]);
+            let shared = YcOutput::default();
+            let mut resz = movie_resz(&shared, class);
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            let mut rifp = rifp_device(&mut cx, sensor, &shared, false).with_raw_movie();
+            start_movie_resz(&mut cx, &mut resz, class);
+            assert_eq!(shared.waits_two_plane(), class != 1);
+            start_raw_movie_run(&mut cx, &mut rifp);
+            host.now = rifp.next_deadline(0).unwrap();
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            rifp.advance(&mut cx);
+            assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
+            assert!(host.ram[0x2000..0x3000].iter().all(|b| *b == 0xee));
+            assert!(shared.take_deferred().is_none());
         }
-        assert!(shared.waits_two_plane());
-        start_raw_movie_run(&mut cx, &mut rifp);
-        host.now = rifp.next_deadline(0).unwrap();
-        let mut cx = Cx::new(&mut host, 0, 0, 0);
-        rifp.advance(&mut cx);
-        assert!(cx.refusal().is_none());
-        assert!(host.ram[0x2000..0x3000].iter().all(|b| *b == 0xee));
-        assert!(shared.take_deferred().is_none());
     }
 
     /// An inline still RESZ start (RCIZ, class 1) before a RIFP run with no output address also
@@ -3533,8 +3726,8 @@ mod tests {
         assert!(cx.refusal().is_some());
     }
 
-    /// A two-plane 4:2:0 source (source class 2 with a second source plane; the decoded movie
-    /// picture in playback and the movie thumbnail source) is written as packed 4:2:2: each
+    /// A two-plane 4:2:0 source (source class 2 or 3 with a second source plane; the decoded
+    /// movie picture in playback and the movie thumbnail source) is written as packed 4:2:2: each
     /// pixel pair takes its two luma samples and the Cb, Cr pair of its chroma site. Here an
     /// 8x4 picture is halved to 4x2 by RZL2 (crop and output 4x2 after decimation by 2).
     #[test]
@@ -3596,16 +3789,49 @@ mod tests {
             &host.ram[0x1010..0x1018],
             [20, 22, 110, 210, 24, 26, 112, 212]
         );
-        // Without the second source plane the job is the packed one, as before.
-        let mut packed = Resz::with_layout(&RZL2, base, stub(), Some(YcOutput::default()));
-        let mut cx = Cx::new(&mut host, 0, 0, 0);
-        for (o, v) in words {
-            if o != 0xd8 {
-                packed.write(&mut cx, base + o, 4, u64::from(v));
+        // The same picture with 10-bit samples (three in a word: 12 bytes) as an H.265 4:2:0
+        // movie has it (source class 3), and with each chroma line twice, as a 4:2:2 one (1).
+        // The pitch can be long enough for a packed line (FHD: 0x1600).
+        for (class, lines, pitch) in [(3, 2, 12), (1, 4, 12), (1, 4, 20)] {
+            for (at, lines) in [(0, 4), (0x100, lines)] {
+                for y in 0..lines {
+                    let source = if at == 0 { y } else { y * 2 / lines };
+                    let samples = host.ram[at + source * 16..][..8].iter();
+                    let samples: Vec<u16> = samples.map(|v| u16::from(*v) << 2).collect();
+                    host.ram[at + 0x800 + y * pitch..][..12]
+                        .copy_from_slice(&ten_bit_line(&samples));
+                }
             }
+            host.ram[0x1800..0x1820].fill(0xee);
+            let mut ten_bit = Resz::with_layout(&RZL2, base, stub(), Some(YcOutput::default()));
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            for (o, v) in words {
+                let v = match o {
+                    0x10 => 0x100 | class,
+                    0xd0 | 0xd8 => v + 0x800,
+                    0xdc => pitch as u32,
+                    0xe4 => v + 0x800,
+                    _ => v,
+                };
+                ten_bit.write(&mut cx, base + o, 4, u64::from(v));
+            }
+            assert!(cx.refusal().is_none());
+            assert_eq!(host.ram[0x1800..0x1820], host.ram[0x1000..0x1020]);
         }
-        assert!(cx.refusal().is_none());
-        assert_eq!(&host.ram[0x1000..0x1004], [0, 4, 2, 3]);
+        // Without the second source plane, or with source class 0, the job is the packed one.
+        for (class, second_plane) in [(2, false), (0, true)] {
+            host.ram[0x1000..0x1004].fill(0xee);
+            let mut packed = Resz::with_layout(&RZL2, base, stub(), Some(YcOutput::default()));
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            for (o, v) in words {
+                let v = if o == 0x10 { 0x100 | class } else { v };
+                if o != 0xd8 || second_plane {
+                    packed.write(&mut cx, base + o, 4, u64::from(v));
+                }
+            }
+            assert!(cx.refusal().is_none());
+            assert_eq!(&host.ram[0x1000..0x1004], [0, 4, 2, 3]);
+        }
         // A two-plane destination next to the two-plane source is not this job.
         let mut both = Resz::with_layout(&RZL2, base, stub(), Some(YcOutput::default()));
         let mut cx = Cx::new(&mut host, 0, 0, 0);

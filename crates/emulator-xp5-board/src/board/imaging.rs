@@ -512,23 +512,32 @@ pub fn register_all(
         if w.size != 0x1000 {
             return Err("invalid imaging work window size".into());
         }
+        // The fourth MOVDC channel, which the catalog declares as a reset gate, has no scene of
+        // its own: it puts out that of the channel before it.
+        let source = match w.base {
+            work::FOURTH_CHANNEL_BASE => windows
+                .iter()
+                .find(|other| other.kind == "movdc" && other.base == w.base - 0x1000),
+            _ => (w.kind == "movdc").then_some(w),
+        };
         let number = |key: &str| {
-            w.options
+            let options = &source.unwrap_or(w).options;
+            options
                 .get(key)
                 .and_then(toml::Value::as_integer)
                 .and_then(|n| u64::try_from(n).ok())
                 .ok_or_else(|| format!("{} requires {key}", w.kind))
         };
         let work = match w.kind.as_str() {
-            "imaging-reset" => work::Work::reset(w.base)?,
             // Live view follows the sensor's programmed exposure.
-            "movdc" => work::Work::movdc(
+            _ if source.is_some() => work::Work::movdc(
                 w.base,
                 number("frame_period_us")?,
                 u8::try_from(number("source_luma")?).map_err(|e| e.to_string())?,
             )?
             .with_exposure(sensor.exposure())
             .with_frame_clock(sensor.clone()),
+            "imaging-reset" => work::Work::reset(w.base)?,
             _ => work::Work::resize(w.base, number("completion_us")?)?,
         };
         let work = if retain_words(&w.options)? {

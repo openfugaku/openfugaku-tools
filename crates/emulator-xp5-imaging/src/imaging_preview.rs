@@ -148,7 +148,7 @@ pub struct StillPath {
     /// The still path (`XT5_STILL_PATH=real`): develop or copy at the end of each queued run
     /// ([`super::still::rifp_run`]).
     pub develop: bool,
-    /// The movie path (`XT5_MOVIE_PATH=real`): a queued two-plane 4:2:0 run is not developed;
+    /// The movie path (`XT5_MOVIE_PATH=real`): a queued run with a YC input is not developed;
     /// when it ends, the two-plane RESZ start that waits for it scales the run's input
     /// picture ([`super::movie::rifp_inline_picture`]).
     pub movie: bool,
@@ -553,21 +553,25 @@ impl Device for Rifp {
             let mut ran = None;
             if self.raw_movie
                 && queued
+                && super::movie::rifp_inline_picture(r).is_none()
+                && !super::movie::rifp_whole_frame(r)
                 && let Some(job) = still.output.take_raw_movie_job()
                 && let Err(error) = super::movie::rifp_raw_movie(cx, r, &still.sensor, &job)
             {
                 cx.fail(error);
                 return;
             }
-            // The movie path: a two-plane 4:2:0 YC run ends. The inline RESZ start that waits
+            // The movie path: a run with a YC input ends. The inline RESZ start that waits
             // for it scales the run's input picture (movie module notes).
             if let Some(picture) = still.movie_run(&self.io, r) {
                 let result = picture.and_then(|picture| {
                     cx.log(&format!(
-                        "RIFP movie run: inline two-plane 4:2:0 picture {picture:?}"
+                        "RIFP movie run: inline two-plane 4:2:2 picture {picture:?}"
                     ));
                     match still.output.take_deferred() {
-                        Some(job) if job.two_plane() => job.scale_two_plane(cx, Some(picture)),
+                        Some(job) if job.movie_planes() || job.all_chroma_lines() => {
+                            job.scale_two_plane(cx, Some(picture))
+                        }
                         Some(_) => {
                             Err("RIFP movie run: the waiting RESZ start is not two-plane".into())
                         }
@@ -613,7 +617,7 @@ impl Device for Rifp {
                 )
             {
                 // As for the other movie starts: one the model cannot follow is logged.
-                if job.two_plane() {
+                if job.movie_planes() || super::movie::rifp_whole_frame(r) {
                     cx.log(&format!("{e}; nothing written"));
                 } else {
                     cx.fail(e);
@@ -679,7 +683,7 @@ impl Device for Rifp {
             }
             if let Some(job) = still.output.take_deferred() {
                 let result = match ran {
-                    Some(_) if job.two_plane() => {
+                    Some(_) if job.movie_planes() => {
                         cx.log(
                             "RIFP run with an output address for a two-plane RESZ start is not \
                              modelled; nothing written",
