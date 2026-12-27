@@ -1,0 +1,58 @@
+# Firmware entry after the mask ROM loads the SD card startup stage (emulator only).
+# Entry and stack match the stock boot-setup stage (setup-handoff.toml: pc = 0xff800000,
+# sp = 0xff81f600, length = 0x1f800); slot 0xff9b0000 is the slot-1 UHS-I host (IRQ 262 from
+# catalog/soc/xp5/rom-start.toml), and stage_max_bytes = 0x3c000 bounds the boot-SRAM stage
+# as on X-E5, X-T5, X-H2 and X100VI.
+pc = 0xff800000
+sp = 0xff81f600
+slot = 0xff9b0000
+stage_max_bytes = 0x3c000
+# The boot ROM parks cores 1 to 3 and branches them to physical 0 when they take SGI 0
+# (reset stage 0x21bc..0x2234 waits on secondary wake after release, as on X-E5 and X100VI).
+secondary_wake_entry = 0x0
+
+# Shared power-controller reset registers (catalog/soc/xp5/rom-start.toml): reset stage
+# sub_0000398c (0x3a2c..0x3ac4) polls register 0x00 bit 15 and folds register 0x10 bit 4 (0x10)
+# into wake-cause bit 2 (hardware-info +0x150).
+[power_controller_registers]
+"0" = 0x8200
+"10" = 0x0010
+
+# GPIO pad model for starts that run the stock setup (as on X-E5, X-T5 and X-H2).
+[[window_options]]
+base = 0xff907000
+set = { pad_model = "data-latch" }
+
+# Memory-controller status the GFX100S II 1.22 stock boot-setup polls without writing 0x780 first:
+# sub_ff800c18 writes 0xfaf07680 = 0x97100005 (0xff800c94..0xff800ca4), polls 0xfaf07780 until
+# non-zero (0xff800ca8..0xff800cb8), then reads 0xfaf07784 & 0xff (0xff800cbc..0xff800cf0):
+# 0x13 or 0xff continues directly (0xff800d18); 0x01 or 0x05 reruns training with w4 = 1; anything
+# else (including the shared fragment's 0) returns -0xff (0xff800d7c). Bring-up scripted values
+# only, matching X-H2 5.33; the real controller's result byte is not measured.
+[[device]]
+base = 0xfaf07000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }, { offset = 0x784, mode = "constant", value = 0x13 }]
+
+[[device]]
+base = 0xfaf17000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }]
+
+[[device]]
+base = 0xfaf27000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }]
+
+[[device]]
+base = 0xfaf37000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }]

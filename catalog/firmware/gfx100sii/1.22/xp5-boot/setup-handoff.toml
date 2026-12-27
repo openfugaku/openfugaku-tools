@@ -1,0 +1,57 @@
+# The boot-setup stage as the boot ROM leaves it. The ROM copies the stage from internal flash
+# into boot SRAM and branches to its base; the mask ROM is not captured, so this start does the
+# same copy from the update image. The flash boot header at offset 0 (+0x10 = 0x20000) declares
+# the 0x800-byte header followed by the 0x1f800-byte boot-setup stage (update-file offset 0xa74,
+# base 0xff800000); its SHA-256 is checked on load. The stage sets its own stack
+# (SP_EL0 = 0xff81f600 = 0xff81b600 + 0x4000 at 0xff800068..0xff800070); sp is only the entry value.
+# source_straps = 0 takes the serial-NOR path (MT35XU01GBBA, JEDEC 0x2c5b1b), as on X-H2S and X-E5;
+# the value is chosen from that reachability and is UNVERIFIED as the physical strap level.
+pc = 0xff800000
+sp = 0xff81f600
+dat_offset = 0xa74
+length = 0x1f800
+sha256 = "7fb59eee7f04f92b73e8b6d866f4c54d3056c78a6316a5652433db0fd8981f21"
+source_straps = 0
+
+# Shared power-controller reset registers (catalog/soc/xp5/rom-start.toml): reset stage
+# sub_0000398c (0x3a2c..0x3ac4) polls register 0x00 bit 15 and folds register 0x10 bit 4 (0x10)
+# into wake-cause bit 2 (hardware-info +0x150).
+[power_controller_registers]
+"0" = 0x8200
+"10" = 0x0010
+
+# GPIO pad model for starts that run the stock setup (as on X-E5, X-T5 and X-H2).
+[[window_options]]
+base = 0xff907000
+set = { pad_model = "data-latch" }
+
+# Memory-controller status polled by sub_ff800c18 (0xff800c94..0xff800cf0): writes 0xfaf07680
+# = 0x97100005, polls 0xfaf07780 != 0 without writing 0x780, then checks 0xfaf07784 & 0xff ==
+# 0x13 or 0xff. Scripted bring-up values matching X-H2 5.33; real controller byte unmeasured.
+[[device]]
+base = 0xfaf07000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }, { offset = 0x784, mode = "constant", value = 0x13 }]
+
+[[device]]
+base = 0xfaf17000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }]
+
+[[device]]
+base = 0xfaf27000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }]
+
+[[device]]
+base = 0xfaf37000
+size = 0x1000
+kind = "bringup-stub"
+[device.options]
+registers = [{ offset = 0x780, mode = "constant", value = 1 }]

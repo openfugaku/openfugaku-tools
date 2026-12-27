@@ -15,7 +15,7 @@ function family(model: string): Plate {
   if (
     model.startsWith('X-S') ||
     model.startsWith('X-H') ||
-    ['GFX 50S', 'GFX100S', 'GFX100 II'].includes(model)
+    ['GFX 50S', 'GFX100S', 'GFX100S II', 'GFX100 II'].includes(model)
   )
     return 'sports';
   if (
@@ -686,8 +686,9 @@ function sports(m: string, w: number, d: number, cx: number) {
     gx = w - (s ? 17 : 21);
   const leftX = s ? 14.6 : 17.55,
     y = (front + rear) / 2;
-  const hundred = m === 'GFX100S';
-  const power = m === 'X-H2' || s20 || late || hundred ? 'on_off_switch' : 'power_switch';
+  const hundred = m === 'GFX100S',
+    sii = m === 'GFX100S II';
+  const power = m === 'X-H2' || s20 || late || hundred || sii ? 'on_off_switch' : 'power_switch';
   const leftDial = s
     ? s20
       ? 'fn_dial'
@@ -754,7 +755,7 @@ function sports(m: string, w: number, d: number, cx: number) {
           ? key('fn2_button', gx - 11, 23, 'Ⅱ') +
             key('fn3_button', gx, 23, 'Ⅲ') +
             key('fn4_button', gx + 11, 23, 'Ⅳ')
-          : hundred
+          : hundred || sii
             ? key('fn2_button', gx - 9, 21, 'Fn2') + key('fn3_button', gx + 2, 21, 'Fn3')
             : '')
       : key('wb_button', gx - 10.65, 23, 'WB') +

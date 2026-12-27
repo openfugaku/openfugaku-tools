@@ -114,6 +114,7 @@ const layouts: Record<string, Layout> = {
     ],
     right: [['release']],
   },
+  'GFX100S II': { left: [['mic', 'phones'], ['typeC', 'micro']], right: [['release']] },
   'GFX100 II': { left: [['lan'], ['largeCombo', 'full', 'typeC']], right: [['phones']] },
   GFX100RF: { left: [['largeCombo', 'phones', 'typeC', 'micro']] },
 };
@@ -226,7 +227,8 @@ function outline(m: string, d: number, h: number, left: boolean) {
     forty = m === 'X70';
   const big = m.startsWith('GFX'),
     sports = m.startsWith('X-H') || m.startsWith('X-S');
-  const hump = m.startsWith('X-T') || sports || m === 'GFX100S' || m === 'GFX100 II';
+  const hump =
+    m.startsWith('X-T') || sports || m === 'GFX100S' || m === 'GFX100S II' || m === 'GFX100 II';
   const fixed =
     bridge ||
     x100 ||
@@ -358,6 +360,7 @@ function door(m: string, x: number, y: number, h: number) {
     'X-H2',
     'X-H2S',
     'X-Pro3',
+    'GFX100S II',
     'GFX100 II',
   ].includes(m);
   return group(
@@ -423,6 +426,7 @@ export function side(model: string, view: 'left' | 'right', depth: number, h: nu
       'GFX100 II',
       'GFX100RF',
       'GFX100S',
+      'GFX100S II',
     ].includes(model);
   if (!rows && !focus && !ring && !slot && !flash) return '';
   const { art, x, lug } = outline(model, depth, h, left);
