@@ -196,6 +196,14 @@ run = [
 [tasks.python-test]
 run = ["mise run python-build-test", "mise run python-pytest"]
 
+[tasks.python-test-ci]
+description = "CI: run the Python tests against an extension built with the Rust tests' ci profile, whose compiles the shared cache holds"
+run = [
+  "uv run --locked python scripts/python_extension.py --cargo-profile ci",
+  "uv run --locked python -c 'from fujimod.usb import testing'",
+  "mise run python-pytest",
+]
+
 [tasks.python-pytest]
 run = "uv run --locked pytest"
 
