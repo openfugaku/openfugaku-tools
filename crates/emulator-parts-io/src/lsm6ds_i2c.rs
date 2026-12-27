@@ -9,8 +9,8 @@
 //! The identity, reset values and output layout are datasheet knowledge of the family; that this
 //! X-H2S part is an LSM6DS variant is inferred from the register traffic (the stock level reader
 //! resets through register 0x12 and reads six bytes from 0x28), not from a part marking.
-use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::parts::i2c::Registers;
+use fujimod_emulator_devices::{capability::GravityInput, checkpoint::Checkpoint};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -19,6 +19,8 @@ const CTRL3_C: u8 = 0x12;
 const SW_RESET: u8 = 1;
 const OUTPUTS: std::ops::RangeInclusive<u8> = 0x1e..=0x2d;
 const ACCELERATION: u8 = 0x28;
+/// Raw counts per standard gravity at the ±2g full-scale range (CTRL1_XL FS_XL = 00).
+const LSB_PER_G: f64 = 16384.0;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,9 +49,35 @@ impl Default for Lsm6ds {
         Self::new([0; 3])
     }
 }
+impl GravityInput for Lsm6ds {
+    fn gravity_g(&self) -> [f64; 3] {
+        self.acceleration.map(|raw| f64::from(raw) / LSB_PER_G)
+    }
+
+    fn set_gravity_g(&mut self, gravity: [f64; 3]) -> Result<(), String> {
+        if gravity
+            .iter()
+            .any(|value| !value.is_finite() || value.abs() > 2.0)
+        {
+            return Err("accelerometer gravity must be finite and within -2..2 g per axis".into());
+        }
+        self.acceleration = gravity.map(|g| {
+            (g * LSB_PER_G)
+                .round()
+                .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16
+        });
+        Ok(())
+    }
+}
 impl Registers for Lsm6ds {
     fn name(&self) -> &'static str {
         "lsm6ds"
+    }
+    fn gravity_input(&self) -> Option<&(dyn GravityInput + 'static)> {
+        Some(self)
+    }
+    fn gravity_input_mut(&mut self) -> Option<&mut (dyn GravityInput + 'static)> {
+        Some(self)
     }
     fn write(&mut self, register: u8, value: u8) -> Result<(), String> {
         match register {
@@ -158,5 +186,32 @@ mod tests {
         let mut bus = bus([0; 3]);
         assert_eq!(read(&mut bus, ACCELERATION, 6), [0; 6]);
         assert!(!bus.start(0x6b, false));
+    }
+
+    #[test]
+    fn gravity_input_updates_raw_acceleration_and_rejects_out_of_range_values() {
+        let mut bus = bus([0; 3]);
+        assert!(bus.gravity_input().is_some());
+        bus.gravity_input_mut()
+            .unwrap()
+            .set_gravity_g([1.0, -1.0, 0.5])
+            .unwrap();
+        assert_eq!(bus.gravity_input().unwrap().gravity_g(), [1.0, -1.0, 0.5]);
+        assert_eq!(
+            read(&mut bus, ACCELERATION, 6),
+            [0x00, 0x40, 0x00, 0xc0, 0x00, 0x20]
+        );
+        assert!(
+            bus.gravity_input_mut()
+                .unwrap()
+                .set_gravity_g([2.5, 0.0, 0.0])
+                .is_err()
+        );
+        assert!(
+            bus.gravity_input_mut()
+                .unwrap()
+                .set_gravity_g([f64::NAN, 0.0, 0.0])
+                .is_err()
+        );
     }
 }

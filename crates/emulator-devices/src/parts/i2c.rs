@@ -38,6 +38,14 @@ pub trait Bus: Send + 'static {
     ) -> Option<&mut (dyn crate::capability::ProximityInput + 'static)> {
         None
     }
+    fn gravity_input(&self) -> Option<&(dyn crate::capability::GravityInput + 'static)> {
+        None
+    }
+    fn gravity_input_mut(
+        &mut self,
+    ) -> Option<&mut (dyn crate::capability::GravityInput + 'static)> {
+        None
+    }
     fn save(&self) -> Value;
     fn restore(&mut self, value: &Value) -> Result<(), String>;
     /// Complete typed target state; targets without one refuse.
@@ -72,6 +80,14 @@ pub trait Registers: Send {
         None
     }
     fn touch_panel_mut(&mut self) -> Option<&mut (dyn crate::capability::TouchPanel + 'static)> {
+        None
+    }
+    fn gravity_input(&self) -> Option<&(dyn crate::capability::GravityInput + 'static)> {
+        None
+    }
+    fn gravity_input_mut(
+        &mut self,
+    ) -> Option<&mut (dyn crate::capability::GravityInput + 'static)> {
         None
     }
     /// A START or repeated START addressed this part.

@@ -32,6 +32,7 @@ enum Part {
         interrupt: Option<u32>,
     },
     /// LSM6DS-class accelerometer; `acceleration` is a declared raw sample (x, y, z), default zero.
+    #[serde(alias = "lsm6ds-configuration-registers")]
     Lsm6ds {
         #[serde(default)]
         acceleration: [i16; 3],
@@ -267,6 +268,10 @@ mod tests {
             [[targets]]\naddress = 0x66\npart = { kind = 'retained-registers' }\n\
             [[targets]]\naddress = 0x6a\npart = { kind = 'lsm6ds', acceleration = [1, 2, 3] }\n";
         assert!(build(0xff925000, 0x1000, &options(wiring)).is_ok());
+        let catalog_lsm = "interrupt = 289\nbyte_ns = 1\n\
+            [[targets]]\naddress = 0x6a\npart = { kind = 'lsm6ds-configuration-registers' }\n";
+        let controller = build(0xff925000, 0x1000, &options(catalog_lsm)).unwrap();
+        assert!(fujimod_emulator_devices::Device::gravity_input(&controller).is_some());
         assert!(build(0xff925000, 0x2000, &options(wiring)).is_err());
         assert!(
             build(

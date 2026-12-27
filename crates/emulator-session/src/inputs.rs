@@ -225,6 +225,13 @@ impl Session {
                             input.admit_sample(*address, *sample)
                         })?;
                 }
+                Signal::Gravity { node, milli_g } => {
+                    if milli_g.iter().any(|v| !(-2000..=2000).contains(v)) {
+                        return Err("gravity input exceeds ±2000 milli-g".into());
+                    }
+                    self.board
+                        .inspect_capability::<dyn GravityInput, _>(self.node(node)?, |_| Ok(()))?;
+                }
                 Signal::SerialStatus {
                     node,
                     route,
@@ -281,6 +288,13 @@ impl Session {
                         self.node(node)?,
                         |input, cx| input.set_sample(cx, *address, *sample),
                     )?;
+                }
+                Signal::Gravity { node, milli_g } => {
+                    let gravity = milli_g.map(|v| f64::from(v) / 1000.0);
+                    self.board
+                        .edit_capability::<dyn GravityInput, _>(self.node(node)?, |sensor| {
+                            sensor.set_gravity_g(gravity)
+                        })?;
                 }
                 Signal::SerialStatus {
                     node,

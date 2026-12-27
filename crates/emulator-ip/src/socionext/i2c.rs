@@ -415,6 +415,16 @@ impl<B: Bus> Device for Controller<B> {
     ) -> Option<&mut (dyn fujimod_emulator_devices::capability::ProximityInput + 'static)> {
         self.bus.proximity_input_mut()
     }
+    fn gravity_input(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::GravityInput + 'static)> {
+        self.bus.gravity_input()
+    }
+    fn gravity_input_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::GravityInput + 'static)> {
+        self.bus.gravity_input_mut()
+    }
     fn touch_panel(
         &self,
     ) -> Option<&(dyn fujimod_emulator_devices::capability::TouchPanel + 'static)> {

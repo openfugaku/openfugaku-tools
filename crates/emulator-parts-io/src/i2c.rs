@@ -11,7 +11,7 @@
 use fujimod_emulator_devices::parts::i2c::{Bus, Registers};
 use fujimod_emulator_devices::{
     Cx,
-    capability::{ProximityInput, TouchPanel},
+    capability::{GravityInput, ProximityInput, TouchPanel},
     checkpoint::Checkpoint,
 };
 use serde::{Deserialize, Serialize};
@@ -54,6 +54,11 @@ impl Targets {
     fn addressed(&mut self) -> Result<(&mut Target, &mut Pointer), String> {
         let index = self.active.ok_or("I2C byte without an addressed target")?;
         Ok((&mut self.targets[index], &mut self.pointers[index]))
+    }
+    fn has_gravity_input(&self) -> bool {
+        self.targets
+            .iter()
+            .any(|target| target.registers.gravity_input().is_some())
     }
 }
 
@@ -128,6 +133,12 @@ impl Bus for Targets {
     }
     fn proximity_input_mut(&mut self) -> Option<&mut (dyn ProximityInput + 'static)> {
         Some(self)
+    }
+    fn gravity_input(&self) -> Option<&(dyn GravityInput + 'static)> {
+        self.has_gravity_input().then_some(self)
+    }
+    fn gravity_input_mut(&mut self) -> Option<&mut (dyn GravityInput + 'static)> {
+        self.has_gravity_input().then_some(self)
     }
     fn read(&mut self) -> Result<u8, String> {
         let (target, pointer) = self.addressed()?;
@@ -234,6 +245,23 @@ impl ProximityInput for Targets {
             .and_then(|target| target.registers.proximity_input_mut())
             .ok_or_else(|| format!("I2C target {address:#04x} has no external proximity input"))?
             .set_sample(cx, address, sample)
+    }
+}
+
+impl GravityInput for Targets {
+    fn gravity_g(&self) -> [f64; 3] {
+        self.targets
+            .iter()
+            .find_map(|target| target.registers.gravity_input())
+            .map_or([0.0; 3], GravityInput::gravity_g)
+    }
+
+    fn set_gravity_g(&mut self, gravity: [f64; 3]) -> Result<(), String> {
+        self.targets
+            .iter_mut()
+            .find_map(|target| target.registers.gravity_input_mut())
+            .ok_or_else(|| "I2C bus has no modeled accelerometer".to_owned())?
+            .set_gravity_g(gravity)
     }
 }
 

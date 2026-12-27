@@ -24,6 +24,10 @@ pub enum Signal {
         address: u8,
         sample: u16,
     },
+    Gravity {
+        node: String,
+        milli_g: [i16; 3],
+    },
     SerialStatus {
         node: String,
         route: usize,
@@ -175,6 +179,12 @@ impl SwitchPanel {
                         }
                         Signal::Proximity { node, address, .. } => {
                             vec![format!("proximity:{node}:{address}")]
+                        }
+                        Signal::Gravity { node, milli_g } => {
+                            if milli_g.iter().any(|v| !(-2000..=2000).contains(v)) {
+                                return Err("gravity input exceeds ±2000 milli-g".into());
+                            }
+                            vec![format!("gravity:{node}")]
                         }
                         Signal::SerialStatus {
                             node,
