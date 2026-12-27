@@ -223,8 +223,8 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
     // No other bundled recipe names one, except the X-T5 4.32's above, the X-H2 5.30's and 5.33's
     // (their SD card starts also run the stock setup, card-handoff.toml), the GFX100RF 1.14's (the
     // same startup on a reset stage that decodes section 6 in a shared routine), the X-S20 3.30's,
-    // and the GFX100 II 2.50's (which booted a real body with this stock-selector startup), and
-    // the X100VI 1.31's (beside its card-resident setup).
+    // the GFX100 II 2.50's and GFX100S II 1.22's (which booted real bodies with this
+    // stock-selector startup), and the X100VI 1.31's (beside its card-resident setup).
     let catalog = fujimod_catalog::ReferenceCatalog::bundled().unwrap();
     for id in catalog.firmware_ids().filter(|id| {
         !matches!(
@@ -236,6 +236,7 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
                 | "gfx100rf-114"
                 | "xs20-330"
                 | "gfx100ii-250"
+                | "gfx100sii-122"
                 | "x100vi-131"
         )
     }) {
@@ -277,6 +278,56 @@ fn gfx100ii_250_startup_is_the_stock_selector_startup() {
     );
     assert_eq!(cleared[1].0 + cleared[1].1, plan.size);
     assert_eq!(stock.transfer_clock_divider, Some(4));
+}
+
+#[test]
+fn gfx100sii_122_startup_is_the_stock_selector_startup() {
+    let recipe = Recipe::bundled("gfx100sii-122").unwrap().unwrap();
+    let setup = recipe.xp5.as_ref().unwrap();
+    assert!(setup.card_boot.is_none());
+    let stack = setup
+        .stock_stack
+        .as_ref()
+        .expect("GFX100S II 1.22 declares its stock stack inside the 0x20000-byte setup copy");
+    assert_eq!((stack.offset, stack.size), (0x1b600, 0x4000));
+    assert_eq!(
+        (setup.base, setup.low_length, setup.stack),
+        (0xff80_0000, 0x20000, 0xff81_f600)
+    );
+    let stock = setup
+        .stock_selector
+        .as_ref()
+        .expect("GFX100S II 1.22 names a stock-selector startup");
+    let edits: Vec<_> = stock
+        .ram_edits
+        .iter()
+        .map(|e| (e.address, e.old, e.new))
+        .collect();
+    assert_eq!(
+        edits,
+        [
+            (0x3000, 0xaa14_03e0, 0xd2a4_0000),
+            (0x3080, 0xf940_0400, 0xd2a4_0000),
+            (0x158_e148, 0xf940_0660, 0xd2a4_0000),
+        ]
+    );
+    assert!(0x3080 < setup.reset_copy_size && setup.selector == 0x122b0);
+    let plan = recipe.plan.as_ref().unwrap();
+    let region = |name: &str| {
+        let region = plan.regions.iter().find(|r| r.name == name).unwrap();
+        (region.address, region.source.decoded_size)
+    };
+    let (section4, section4_size) = region("section4");
+    assert!(section4 <= 0x158_e148 && 0x158_e148 < section4 + section4_size);
+    let cleared: Vec<_> = stock.cleared.iter().map(|c| (c.address, c.size)).collect();
+    assert_eq!(
+        cleared,
+        [region("controller payload cache"), region("overlays")]
+    );
+    assert_eq!(cleared[1].0 + cleared[1].1, plan.size);
+    assert_eq!(stock.transfer_clock_divider, Some(4));
+    assert_eq!(setup.board.host, 0xff9b_0000);
+    assert!(setup.board.operations.is_empty());
 }
 
 /// The X100VI 1.31 names a stock-selector startup beside its card-resident setup. Its reset stage

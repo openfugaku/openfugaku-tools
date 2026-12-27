@@ -263,7 +263,14 @@ The `marble_init.bin` this builder writes has run in the emulator only. On a GFX
 divider 4, controller payload cache and overlays cleared; unpatched `marble_init.bin`
 `c9f917e6...4271541b`, `ffboot.bin` `4c067665...37699df1`), and cards built from this recipe
 (including with `--ram-patches`) started the camera from its SD card slot (slot 2) while leaving
-internal flash stock.
+internal flash stock. On a GFX100S II 1.22 body, `sd-boot-v1-startup gfx100sii-122` builds the same
+stock-selector startup with `stock_stack` at `0x1b600..0x1f600`, three scratch-DRAM decode edits
+(`0x3000`, `0x3080`, and `0x158e148`), divider 4, and controller payload cache and overlays cleared
+(unpatched `marble_init.bin` `43fd7eb4...114f0c5f`, `ffboot.bin` `d5c4710b...ee268294`; with
+`--speed-loader --speed-options lz4,sdma`: `marble_init.bin` `ffb2a0de...bffd5130`, `ffboot.bin`
+`613ef0d9...7492ff94`), and cards built with `--speed-loader --speed-options lz4,sdma` (including
+with `--ram-patches`) booted a physical body from SD slot 1 (`0xff9b0000`) while leaving internal
+flash stock.
 
 The X100VI 1.31 recipe names a stock-selector startup beside its card-resident setup. `sd-boot-v1-startup
 x100vi-131` builds it without a unit storage image; with `--prepare-installed-flash` it builds the
