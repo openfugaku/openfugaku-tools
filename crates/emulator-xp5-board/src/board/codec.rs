@@ -6,8 +6,9 @@
 //! open 0x13cfe84, configure 0x13d0220/0x13cf638, frame start 0x13d197c, ISR
 //! 0x13d1da0, completion task 0x13d200c). Register names below are the driver's
 //! own strings. The H.264 and HEVC encode paths and the H.264 decode path are
-//! modelled; an HEVC decode (the HEIF library, 0x2dd8a38 -> DecStart
-//! 0x13d14e0, and H.265 movie playback) is not.
+//! modelled. An HEVC decode is modelled for the streams of the encode path
+//! here only; another H.265 movie or a HEIF still (the HEIF library, 0x2dd8a38
+//! -> DecStart 0x13d14e0) stops the run.
 //!
 //! HEVC (recmv opens codec 1 when rec+0x8390, copied from rec+0x40c4, is
 //! non-zero; the movie file-format setting 0x62b = 1 or 3 selects H.265):
@@ -21,11 +22,26 @@
 //! from the field widths, not traced). Status is `0x14120` (pending) and
 //! `0x14124` (raw) with the H.264 bit layout (leaves 0x13c9c94/0x13c9da0);
 //! the shared ISR and task read both. The pictures are coded by the
-//! workspace I_PCM encoder ([`hevc`]): VPS, SPS and PPS (NALU types 32..34)
+//! workspace intra encoder ([`hevc`]): VPS, SPS and PPS (NALU types 32..34)
 //! every 15 pictures and one IDR_W_RADL (19) slice per picture, which the
-//! completion task accepts as VCL (0x13d178c: types 0, 1, 19, 21). The
-//! encoder ignores the HEVC_ENC_* rate, GOP, profile and 4:2:2 / 10-bit
-//! registers: the stream is 8-bit 4:2:0 Main, lossless and large.
+//! completion task accepts as VCL (0x13d178c: types 0, 1, 19, 21). They keep
+//! to the bitrate in 0x14328 (in units of 1024 bit/s, as for H.264) at the
+//! picture rate in 0x14320 (numerator from bit 12 up, denominator in bits
+//! 11..0), both read off the X100VI 1.31 firmware, which writes 0xb902 and
+//! 30000/1001 for its 50 Mbit/s setting at 29.97p in every size. It gives up
+//! with WRITE ERROR when a recording is far above that rate. The level is in
+//! 0x14318 bits 7..0 (123 at FHD, 180 at 6.2K; bits 11..8 are the profile, 2
+//! or 4) and the chroma format in 0x14370 bits 8..7 (1 for its H.265 4:2:0
+//! setting, 2 for 4:2:2). The streams are 10-bit, as both settings are, and
+//! all intra: the encoder ignores the GOP registers.
+//!
+//! The slice that follows the parameter sets at the start of a stream has a
+//! three-byte start code, every later slice a four-byte one. The X100VI 1.31
+//! firmware shows this: whatever the size of the parameter sets, the first
+//! sample of its file starts one byte before that slice, where it writes the
+//! four-byte length, and all later samples start at theirs, also behind
+//! repeated parameter sets (seen in recorded files; with a four-byte code the
+//! first NAL of the file has a stray 01 before its header).
 //!
 //! A start (`H264_CMD` bit 15) encodes one picture with the workspace software
 //! encoder ([`Direct`]) after `run_ticks`:
@@ -34,6 +50,8 @@
 //!   addresses written with `IMG_WIDX` 0 (Y) and 1 (C), with the pitch in
 //!   `IMG_LINE_OFS` and address bits 34..32 from `ExIADDR1` (0xff90e718). The
 //!   chroma plane is interleaved Cb, Cr ([`CB_FIRST`]); the order is inferred.
+//!   HEVC takes 10-bit samples ([`ten_bit_line`]), 4:2:0 or 4:2:2, from the
+//!   same registers.
 //! - When the board shows a picture (its host scene, the camera's `picture`)
 //!   and `XT5_MOVIE_PATH` is not `real`, that picture at the programmed size
 //!   replaces the guest picture (a functional shortcut, as
@@ -115,7 +133,15 @@
 //! - The close (`H264_CMD` bit 12), a halt and a new core select end the
 //!   session and drop the decoder.
 //!
-//! The decoder holds reference pictures, so an exact checkpoint is refused
+//! HEVC decode (X100VI 1.31, PLAY on a recorded H.265 MOV): the same session
+//! with `HEVC_CORESEL` = 0 and `HEVC_INT_EN` = 0x2803; `HEVC_CMD` bit 0 is the
+//! decode start, bit 1 the close, and the status bits are those of H.264 in
+//! `0x14120` / `0x14124`. The pictures are 10-bit ones: a line of 1920
+//! samples has the pitch 0xa00 ([`ten_bit_line`]). The driver does not say
+//! which chroma format it expects; the scaler then reads a chroma plane of
+//! half the lines or, from a clip of the 4:2:2 setting, of all lines.
+//!
+//! The H.264 decoder holds reference pictures, so an exact checkpoint is refused
 //! while a decode session is open, as while a movie is recording.
 //!
 //! Halt (`0x15ff4` bit 0, leaf 0x13cf43c): the terminate 0x13d0e60 (recmv
@@ -137,7 +163,8 @@ use fujimod_emulator_devices::graph::{DeviceGraph, DeviceWindow, Mapping};
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_image_codecs::h264::decode::{Bounds, Decoder};
 use fujimod_emulator_image_codecs::h264::{Direct, DirectConfig};
-use fujimod_emulator_image_codecs::hevc::{self, PcmConfig, PcmEncoder};
+use fujimod_emulator_image_codecs::hevc::{self, Chroma, IntraConfig, IntraDecoder, IntraEncoder};
+use fujimod_emulator_imaging::frame::{ten_bit_bytes, ten_bit_line, ten_bit_sample};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -160,12 +187,22 @@ pub const CB_FIRST: bool = true;
 /// (0x13d1bbc); bit 1 is the close (0x13d28b8), which is stored only.
 const HEVC_CMD: u64 = 0x1_4100;
 const HEVC_GO: u32 = 1;
+/// Bit 1: the close.
+const HEVC_CLOSE: u32 = 1 << 1;
 const HEVC_STATUS: u64 = 0x1_4120;
 const HEVC_RAW_STATUS: u64 = 0x1_4124;
 const HEVC_INT_EN: u64 = 0x1_4128;
 const HEVC_CORESEL: u64 = 0x1_4200;
 /// Picture size: bits 13..0 width, bits 28..16 height (leaf 0x13ca18c).
 const HEVC_SIZE: u64 = 0x1_4310;
+/// Bits 7..0: the level (`general_level_idc`).
+const HEVC_LEVEL: u64 = 0x1_4318;
+/// Bits 8..7: `chroma_format_idc`, 1 for 4:2:0 and 2 for 4:2:2 `[INFERRED]` from the two values.
+const HEVC_FORMAT: u64 = 0x1_4370;
+/// Pictures per second: a numerator from bit 12 up and its denominator in bits 11..0.
+const HEVC_FPS: u64 = 0x1_4320;
+/// The bitrate in units of 1024 bit/s. 0x1432c, probably the peak, has the same value.
+const HEVC_BITRATE: u64 = 0x1_4328;
 /// Parameter sets precede every this many HEVC pictures (all are IDR).
 const HEVC_PARAMETER_INTERVAL: u32 = 15;
 const H264_CMD: u64 = 0x1_5100;
@@ -221,6 +258,8 @@ const PICTURE_DECODED: u32 = 1 << 11;
 const STATUS_BITS: u32 = BANK_FULL | NALU_READY | STOP_DONE | PICTURE_DECODED;
 /// The decode stream is read in pieces of this size until its end marker.
 const STREAM_PIECE: usize = 0x10_0000;
+/// The start code before a NAL; without its first byte, the three-byte one.
+const START_CODE: [u8; 4] = [0, 0, 0, 1];
 const NALU_TERMINATOR: u32 = 0x3f;
 const ENTRY: u32 = 16;
 /// The driver caches at most this many bytes of an SPS and of a PPS (avcC
@@ -228,11 +267,14 @@ const ENTRY: u32 = 16;
 const SPS_LIMIT: usize = 64;
 const PPS_LIMIT: usize = 32;
 
-const DECODING: &str = "xp5-codec: the H.264 decoder holds reference pictures that cannot be \
+const DECODING: &str = "xp5-codec: the movie decoder holds state that cannot be \
      checkpointed while a decode session is open; leave movie playback first";
 
 const RECORDING: &str = "xp5-codec: the H.264 encoder holds reference pictures and rate-control \
      state that cannot be checkpointed while a movie is recording; stop the recording first";
+
+/// A NAL to publish: its type, start code and payload.
+type Nal<'a> = (u32, &'a [u8], &'a [u8]);
 
 /// A packed 4:2:2 (Y0, Y1, Cb, Cr) host picture of the given size.
 pub type SceneSource = fn(&Cx<'_>, usize, usize) -> Option<Vec<u8>>;
@@ -298,9 +340,11 @@ pub struct Codec {
     /// The open recording's encoder; refuses checkpoints while present.
     encoder: Option<Direct>,
     /// The open HEVC recording's encoder; refuses checkpoints while present.
-    hevc_encoder: Option<PcmEncoder>,
+    hevc_encoder: Option<IntraEncoder>,
     /// The open decode session's decoder; refuses checkpoints while present.
     decoder: Option<Decoder>,
+    /// The open HEVC decode session's decoder; refuses checkpoints while present.
+    hevc_decoder: Option<IntraDecoder>,
     /// Bank-full bits collected while one picture is written; always zero
     /// between pictures, so it is not part of the device state.
     filled: u32,
@@ -322,6 +366,7 @@ impl Codec {
             encoder: None,
             hevc_encoder: None,
             decoder: None,
+            hevc_decoder: None,
             filled: 0,
             trace,
             state: State::default(),
@@ -351,6 +396,9 @@ impl Codec {
     fn recording(&self) -> bool {
         self.encoder.is_some() || self.hevc_encoder.is_some()
     }
+    fn decoding(&self) -> bool {
+        self.decoder.is_some() || self.hevc_decoder.is_some()
+    }
     /// A new open or configuration starts a new stream and a new sequence.
     fn restart_stream(&mut self) {
         self.encoder = None;
@@ -360,6 +408,7 @@ impl Codec {
     }
     fn end_decode(&mut self) {
         self.decoder = None;
+        self.hevc_decoder = None;
         self.state.decoded_pictures = 0;
     }
 
@@ -397,8 +446,9 @@ impl Codec {
     /// The Annex B access unit at the stream position: its NALs up to the first
     /// start code after its slice. That start code begins the next unit or is
     /// the bare one that ends the first-frame unit, so the byte after it is not
-    /// read as a NAL header. A NAL of type 0 before the slice also ends the unit.
-    fn decode_unit(&self, cx: &mut Cx<'_>) -> Result<Vec<u8>, String> {
+    /// read as a NAL header. An H.264 NAL of type 0 before the slice also ends
+    /// the unit; in HEVC that type is a slice.
+    fn decode_unit(&self, cx: &mut Cx<'_>, hevc: bool) -> Result<Vec<u8>, String> {
         let size = u64::from(self.word(STR_BUF_SIZE));
         if !size.is_power_of_two() || !(0x1000..=0x1000_0000).contains(&size) {
             return Err(format!(
@@ -414,8 +464,8 @@ impl Codec {
             let piece = (STREAM_PIECE as u64).min(size - unit.len() as u64) as usize;
             unit.extend(self.read_stream(cx, start + unit.len() as u64, piece, size)?);
             while scanned + 4 <= unit.len() {
-                // 0x000000 and 0x000002 cannot occur inside a NAL unit (H.264 7.4.1), so
-                // after the slice they end it: the last unit of a file is followed by
+                // 0x000000 and 0x000002 cannot occur inside a NAL unit (H.264 7.4.1, H.265
+                // 7.4.2), so after the slice they end it: the last unit of a file is followed by
                 // padding, not by a start code. A four-byte start code is left to the
                 // three-byte match one byte on.
                 if slice
@@ -430,8 +480,13 @@ impl Codec {
                     scanned += 1;
                     continue;
                 }
-                let kind = unit[scanned + 3] & 31;
-                if kind == 0 || slice {
+                let header = unit[scanned + 3];
+                let (first_slice, ends) = if hevc {
+                    (header >> 1 & 63 < 32, false)
+                } else {
+                    (matches!(header & 31, 1 | 5), header & 31 == 0)
+                };
+                if ends || slice {
                     // Start codes have four bytes here.
                     let end = if scanned > 0 && unit[scanned - 1] == 0 {
                         scanned - 1
@@ -441,7 +496,7 @@ impl Codec {
                     unit.truncate(end);
                     return Ok(unit);
                 }
-                slice |= matches!(kind, 1 | 5);
+                slice |= first_slice;
                 scanned += 3;
             }
         }
@@ -458,7 +513,7 @@ impl Codec {
     /// Decode the access unit at the stream position and write the picture into
     /// the next image bank. Returns the value of `0x15ef0` and the status bits
     /// of the stream banks the unit finished.
-    fn decode_picture(&mut self, cx: &mut Cx<'_>) -> Result<(u32, u32), String> {
+    fn decode_picture(&mut self, cx: &mut Cx<'_>, hevc: bool) -> Result<(u32, u32), String> {
         if self.word(STR_BUF_MODE) != 1 {
             return Err("a decode with STR_BUF_MODE 0 is not modelled".into());
         }
@@ -466,7 +521,7 @@ impl Codec {
         if !(1..=4).contains(&banks) {
             return Err(format!("{banks} image banks"));
         }
-        let unit = self.decode_unit(cx)?;
+        let unit = self.decode_unit(cx, hevc)?;
         if self.trace {
             cx.log(&format!(
                 "xp5-codec: decode unit of {:#x} bytes at stream position {:#x}, first bytes {:02x?}",
@@ -475,17 +530,10 @@ impl Codec {
                 &unit[..unit.len().min(8)]
             ));
         }
-        let opened = self.decoder.is_none();
+        let opened = !self.decoding();
         if opened {
-            self.decoder = Some(Decoder::new_movie_bounded(&[], Bounds::UHD)?);
             self.state.decoded_pictures = 0;
         }
-        let picture = self
-            .decoder
-            .as_mut()
-            .expect("decoder")
-            .decode_movie_unit(&unit)?;
-        let (width, height) = (picture.sequence.width, picture.sequence.height);
         // Picture n goes to bank n of set 0, then of set 1 (`IMG_WIDX` bit 5).
         let n = self.state.decoded_pictures;
         let (set, bank) = ((n / banks) % 2, n % banks);
@@ -502,35 +550,40 @@ impl Codec {
             .get(&(index | 1))
             .copied()
             .ok_or("no chroma address for the image bank")?;
+        let at = [y, c].map(|address| self.high(2) | u64::from(address));
         let pitch = self.word(IMG_LINE_OFS) as usize;
-        if pitch < width || width % 2 != 0 || height % 2 != 0 {
-            return Err(format!(
-                "IMG_LINE_OFS {pitch} for a {width}x{height} picture"
-            ));
-        }
-        let high = self.high(2);
-        let (luma, chroma) = picture.i420.split_at(width * height);
-        let (cb, cr) = chroma.split_at(width * height / 4);
-        for row in 0..height {
-            cx.ram_write(
-                (high | u64::from(y)) + (row * pitch) as u64,
-                &luma[row * width..][..width],
-            )?;
-        }
-        let (first, second) = if CB_FIRST { (cb, cr) } else { (cr, cb) };
-        let half = width / 2;
-        let mut line = vec![0; width];
-        for row in 0..height / 2 {
-            for col in 0..half {
-                line[col * 2] = first[row * half + col];
-                line[col * 2 + 1] = second[row * half + col];
+        let (width, height) = if hevc {
+            let decoder = self.hevc_decoder.get_or_insert_default();
+            let (config, planes) = decoder.decode(&unit)?;
+            let size = (config.width, config.height);
+            write_planes(cx, &planes, size, config.chroma, at, pitch, ten_bit_line)?;
+            size
+        } else {
+            if self.decoder.is_none() {
+                self.decoder = Some(Decoder::new_movie_bounded(&[], Bounds::UHD)?);
             }
-            cx.ram_write((high | u64::from(c)) + (row * pitch) as u64, &line)?;
-        }
+            let picture = self
+                .decoder
+                .as_mut()
+                .expect("decoder")
+                .decode_movie_unit(&unit)?;
+            let size = (picture.sequence.width, picture.sequence.height);
+            let samples = <[u8]>::to_vec;
+            write_planes(
+                cx,
+                &picture.i420,
+                size,
+                Chroma::HalfLines,
+                at,
+                pitch,
+                samples,
+            )?;
+            size
+        };
         if opened {
+            let codec = if hevc { "HEVC" } else { "H.264" };
             cx.log(&format!(
-                "xp5-codec: H.264 decode {width}x{height} (coded {}x{}), {banks} image bank(s), Y {y:#x} C {c:#x} pitch {pitch:#x}",
-                picture.sequence.coded_width, picture.sequence.coded_height
+                "xp5-codec: {codec} decode {width}x{height}, {banks} image bank(s), Y {y:#x} C {c:#x} pitch {pitch:#x}"
             ));
         }
         self.state.decoded_pictures = n.wrapping_add(1) % (2 * banks);
@@ -583,14 +636,22 @@ impl Codec {
         }
     }
 
-    /// The input picture as tight I420.
-    fn picture(&self, cx: &mut Cx<'_>, width: usize, height: usize) -> Result<Vec<u8>, String> {
+    /// The input picture as tight Y, Cb and Cr planes.
+    fn picture(
+        &self,
+        cx: &mut Cx<'_>,
+        width: usize,
+        height: usize,
+        chroma: Chroma,
+        ten_bit: bool,
+    ) -> Result<Vec<u8>, String> {
+        let lines = chroma.lines(height);
         if let Some(packed) = self
             .scene
             .and_then(|scene| scene(cx, width, height))
             .filter(|p| p.len() == width * height * 2)
         {
-            return Ok(packed_to_i420(&packed, width, height));
+            return Ok(packed_to_planes(&packed, width, height, lines));
         }
         let y = self
             .state
@@ -605,15 +666,25 @@ impl Codec {
             .copied()
             .ok_or("no chroma address (IMG_WIDX 1)")?;
         let pitch = self.word(IMG_LINE_OFS) as usize;
-        if pitch < width {
+        let line = if ten_bit { ten_bit_bytes(width) } else { width };
+        if pitch < line {
             return Err(format!(
-                "IMG_LINE_OFS {pitch} is less than the width {width}"
+                "IMG_LINE_OFS {pitch} is less than the {line} bytes of {width} samples"
             ));
         }
         let high = self.high(2);
-        let luma = cx.ram_bytes(high | u64::from(y), pitch * (height - 1) + width)?;
-        let chroma = cx.ram_bytes(high | u64::from(c), pitch * (height / 2 - 1) + width)?;
-        Ok(semi_planar_to_i420(&luma, &chroma, pitch, width, height))
+        let mut luma = cx.ram_bytes(high | u64::from(y), pitch * (height - 1) + line)?;
+        let mut chroma = cx.ram_bytes(high | u64::from(c), pitch * (lines - 1) + line)?;
+        if ten_bit {
+            (luma, chroma) = (
+                upper_bits(&luma, pitch, width),
+                upper_bits(&chroma, pitch, width),
+            );
+        }
+        let pitch = if ten_bit { width } else { pitch };
+        Ok(semi_planar_to_planes(
+            &luma, &chroma, pitch, width, height, lines,
+        ))
     }
 
     /// Code one picture and publish it in the stream banks and NALU table.
@@ -638,31 +709,41 @@ impl Codec {
             cx.log(&format!("xp5-codec: H.264 sequence {settings:?}"));
             self.encoder = Some(encoder);
         }
-        let picture = self.picture(cx, settings.width, settings.height)?;
+        let size = (settings.width, settings.height);
+        let picture = self.picture(cx, size.0, size.1, Chroma::HalfLines, false)?;
         let unit = self
             .encoder
             .as_mut()
             .expect("encoder")
             .encode_i420(&picture)?;
-        let nals: Vec<(u32, &[u8])> = nal_units(&unit)?
+        let nals: Vec<Nal<'_>> = nal_units(&unit)?
             .into_iter()
-            .map(|nal| (u32::from(nal[0] & 31), nal))
+            .map(|nal| (u32::from(nal[0] & 31), &START_CODE[..], nal))
             .collect();
         self.publish(cx, &nals)
     }
 
-    /// Code one HEVC picture (I_PCM, see [`hevc`]) and publish it.
+    /// Code one HEVC picture (see [`hevc`]) and publish it.
     fn encode_hevc(&mut self, cx: &mut Cx<'_>) -> Result<u32, String> {
         if self.word(STR_BUF_MODE) != 0 {
             return Err("STR_BUF_MODE 1 (no NALU table) is not modelled".into());
         }
         let size = self.word(HEVC_SIZE);
         let (width, height) = ((size & 0x3fff) as usize, (size >> 16 & 0x1fff) as usize);
-        let settings = PcmConfig {
+        let (fps, rate) = (self.word(HEVC_FPS), self.word(HEVC_BITRATE));
+        let bytes = (u64::from(rate) << 7) * u64::from(fps & 0xfff);
+        let chroma = match self.word(HEVC_FORMAT) >> 7 & 3 {
+            1 => Chroma::HalfLines,
+            2 => Chroma::AllLines,
+            idc => return Err(format!("HEVC chroma format {idc} is not modelled")),
+        };
+        let settings = IntraConfig {
             width,
             height,
-            level_idc: PcmConfig::level_for(width, height),
+            chroma,
+            level_idc: (self.word(HEVC_LEVEL) & 0xff) as u8,
             parameter_interval: HEVC_PARAMETER_INTERVAL,
+            picture_bytes: bytes.checked_div(u64::from(fps >> 12)).unwrap_or(0) as usize,
         };
         if self
             .hevc_encoder
@@ -673,27 +754,33 @@ impl Codec {
             self.hevc_encoder = None;
         }
         if self.hevc_encoder.is_none() {
-            let encoder =
-                PcmEncoder::new(settings).map_err(|e| format!("HEVC size {size:#x}: {e}"))?;
-            cx.log(&format!("xp5-codec: HEVC sequence {settings:?} (I_PCM)"));
+            let encoder = IntraEncoder::new(settings).map_err(|e| {
+                format!("HEVC size {size:#x}, bitrate {rate:#x}, picture rate {fps:#x}: {e}")
+            })?;
+            cx.log(&format!("xp5-codec: HEVC sequence {settings:?}"));
             self.hevc_encoder = Some(encoder);
         }
-        let picture = self.picture(cx, width, height)?;
+        let picture = self.picture(cx, width, height, chroma, true)?;
         let unit = self
             .hevc_encoder
             .as_mut()
             .expect("encoder")
-            .encode_i420(&picture)?;
-        let nals: Vec<(u32, &[u8])> = hevc::nal_units(&unit)
+            .encode(&picture)?;
+        // The slice after the parameter sets that open the stream has a three-byte start code.
+        let first = self.state.stream_position == 0;
+        let nals: Vec<Nal<'_>> = hevc::nal_units(&unit)
             .into_iter()
-            .map(|nal| (u32::from(nal[0] >> 1 & 63), nal))
+            .map(|nal| {
+                let kind = u32::from(nal[0] >> 1 & 63);
+                (kind, &START_CODE[usize::from(first && kind < 32)..], nal)
+            })
             .collect();
         self.publish(cx, &nals)
     }
 
-    /// Write typed NAL payloads with 4-byte start codes into the stream
-    /// banks and the NALU table. Returns the bank-full status bits.
-    fn publish(&mut self, cx: &mut Cx<'_>, nals: &[(u32, &[u8])]) -> Result<u32, String> {
+    /// Write NALs with their start codes into the stream banks and the NALU table. Returns
+    /// the bank-full status bits.
+    fn publish(&mut self, cx: &mut Cx<'_>, nals: &[Nal<'_>]) -> Result<u32, String> {
         let size = u64::from(self.word(STR_BUF_SIZE));
         if !size.is_power_of_two() || !(0x1000..=0x1000_0000).contains(&size) {
             return Err(format!(
@@ -706,16 +793,16 @@ impl Codec {
         if first + u64::from(ENTRY) * (nals.len() as u64 + 1) > table_size {
             return Err(format!("NALU table of {table_size:#x} bytes is full"));
         }
-        for (index, &(kind, nal)) in nals.iter().enumerate() {
+        for (index, &(kind, code, nal)) in nals.iter().enumerate() {
             let start = self.state.stream_position;
             if matches!(kind, 7 | 8 | 32..=34) && start % size + nal.len() as u64 + 4 >= size {
                 cx.log(&format!(
                     "xp5-codec: parameter set type {kind} wraps across stream banks; the driver does not join it"
                 ));
             }
-            self.write_stream(cx, &[0, 0, 0, 1], size)?;
+            self.write_stream(cx, code, size)?;
             self.write_stream(cx, nal, size)?;
-            let entry = [kind, nal.len() as u32 + 4, start as u32, 0];
+            let entry = [kind, (code.len() + nal.len()) as u32, start as u32, 0];
             cx.ram_write(
                 table + first + u64::from(ENTRY) * index as u64,
                 &words(&entry),
@@ -820,7 +907,14 @@ impl Codec {
                         return cx
                             .fail("xp5-codec: HEVC command while an H.264 command is in flight");
                     }
-                    if std::mem::take(&mut self.state.hevc_image) {
+                    if self.word(HEVC_CORESEL) == CORESEL_DECODE {
+                        self.state.hevc_image = false;
+                        if self.state.decode {
+                            return cx
+                                .fail("xp5-codec: HEVC decode start while a picture is in flight");
+                        }
+                        self.state.decode = true;
+                    } else if std::mem::take(&mut self.state.hevc_image) {
                         if self.state.encode {
                             return cx.fail("xp5-codec: HEVC start while a picture is in flight");
                         }
@@ -837,6 +931,9 @@ impl Codec {
                             None => return cx.fail("xp5-codec deadline overflow"),
                         }
                     }
+                }
+                if value & HEVC_CLOSE != 0 {
+                    self.end_decode();
                 }
                 self.set_word(register, value & !HEVC_GO);
             }
@@ -941,49 +1038,87 @@ fn nal_units(stream: &[u8]) -> Result<Vec<&[u8]>, String> {
     Ok(nals)
 }
 
-/// Two-plane 4:2:0 (Y, then interleaved chroma with one pitch) to tight I420.
-fn semi_planar_to_i420(
-    luma: &[u8],
-    chroma: &[u8],
+/// Write a picture of tight Y, Cb and Cr planes as a luma plane and one of interleaved chroma
+/// samples ([`CB_FIRST`]), each line in the form `line_form` gives it.
+fn write_planes<T: Copy>(
+    cx: &mut Cx<'_>,
+    planes: &[T],
+    (width, height): (usize, usize),
+    chroma: Chroma,
+    at: [u64; 2],
+    pitch: usize,
+    line_form: fn(&[T]) -> Vec<u8>,
+) -> Result<(), String> {
+    let half = width / 2;
+    let (y, c) = planes.split_at(width * height);
+    if width % 2 != 0 || height % 2 != 0 || line_form(&y[..width]).len() > pitch {
+        return Err(format!(
+            "IMG_LINE_OFS {pitch} for a {width}x{height} picture"
+        ));
+    }
+    for (row, line) in y.chunks(width).enumerate() {
+        cx.ram_write(at[0] + (row * pitch) as u64, &line_form(line))?;
+    }
+    let (cb, cr) = c.split_at(half * chroma.lines(height));
+    let (first, second) = if CB_FIRST { (cb, cr) } else { (cr, cb) };
+    for (row, (first, second)) in first.chunks(half).zip(second.chunks(half)).enumerate() {
+        let pairs = first.iter().zip(second);
+        let line: Vec<T> = pairs.flat_map(|(a, b)| [*a, *b]).collect();
+        cx.ram_write(at[1] + (row * pitch) as u64, &line_form(&line))?;
+    }
+    Ok(())
+}
+
+/// The upper eight bits of each 10-bit sample of a plane ([`ten_bit_line`]), `width` in a line.
+fn upper_bits(plane: &[u8], pitch: usize, width: usize) -> Vec<u8> {
+    plane
+        .chunks(pitch)
+        .flat_map(|line| (0..width).map(|x| (ten_bit_sample(line, x) >> 2) as u8))
+        .collect()
+}
+
+/// A picture of two planes at one pitch (Y, then interleaved Cb, Cr, [`CB_FIRST`]) to tight
+/// planes with `lines` chroma lines.
+fn semi_planar_to_planes<T: Copy + Default>(
+    luma: &[T],
+    chroma: &[T],
     pitch: usize,
     width: usize,
     height: usize,
-) -> Vec<u8> {
-    let y = width * height;
-    let mut out = vec![0; y * 3 / 2];
+    lines: usize,
+) -> Vec<T> {
+    let (y, half) = (width * height, width / 2);
+    let mut out = vec![T::default(); y + width * lines];
     for row in 0..height {
         out[row * width..][..width].copy_from_slice(&luma[row * pitch..][..width]);
     }
     let (cb, cr) = if CB_FIRST { (0, 1) } else { (1, 0) };
-    let half = width / 2;
-    for row in 0..height / 2 {
+    for row in 0..lines {
         let line = &chroma[row * pitch..][..width];
         for col in 0..half {
             out[y + row * half + col] = line[col * 2 + cb];
-            out[y + y / 4 + row * half + col] = line[col * 2 + cr];
+            out[y + (lines + row) * half + col] = line[col * 2 + cr];
         }
     }
     out
 }
 
-/// Packed Y0, Y1, Cb, Cr 4:2:2 to tight I420, averaging chroma row pairs.
-fn packed_to_i420(packed: &[u8], width: usize, height: usize) -> Vec<u8> {
-    let y = width * height;
-    let half = width / 2;
-    let mut out = vec![0; y * 3 / 2];
-    for row in 0..height {
+/// Packed Y0, Y1, Cb, Cr 4:2:2 to tight planes with `lines` chroma lines: all of the picture's,
+/// or the average of each pair.
+fn packed_to_planes(packed: &[u8], width: usize, height: usize, lines: usize) -> Vec<u8> {
+    let (y, half) = (width * height, width / 2);
+    let mut out = vec![0; y + width * lines];
+    for (pair, pixels) in out[..y].chunks_mut(2).zip(packed.chunks(4)) {
+        pair.copy_from_slice(&pixels[..2]);
+    }
+    let step = height / lines;
+    for row in 0..lines {
+        let line = |n: usize| &packed[(row * step + n) * width * 2..][..width * 2];
+        let (first, last) = (line(0), line(step - 1));
         for col in 0..half {
-            let p = (row * half + col) * 4;
-            out[row * width + col * 2] = packed[p];
-            out[row * width + col * 2 + 1] = packed[p + 1];
-            if row % 2 == 0 {
-                let q = p + width * 2;
-                let c = row / 2 * half + col;
-                out[y + c] =
-                    (u16::from(packed[p + 2]) + u16::from(packed[q + 2])).div_ceil(2) as u8;
-                out[y + y / 4 + c] =
-                    (u16::from(packed[p + 3]) + u16::from(packed[q + 3])).div_ceil(2) as u8;
-            }
+            let mean = |at: usize| (u16::from(first[at]) + u16::from(last[at])).div_ceil(2) as u8;
+            out[y + row * half + col] = mean(4 * col + 2);
+            out[y + (lines + row) * half + col] = mean(4 * col + 3);
         }
     }
     out
@@ -1052,15 +1187,23 @@ impl Device for Codec {
             }
         }
         if std::mem::take(&mut self.state.decode) {
-            let finished = match self.decode_picture(cx) {
+            let finished = match self.decode_picture(cx, hevc) {
                 Ok((index, finished)) => {
                     self.state.decoded = index;
                     finished
                 }
-                Err(error) => return cx.fail(format!("xp5-codec: H.264 decode failed: {error}")),
+                Err(error) => {
+                    let codec = if hevc { "HEVC" } else { "H.264" };
+                    return cx.fail(format!("xp5-codec: {codec} decode failed: {error}"));
+                }
             };
-            self.state.pending |= PICTURE_DECODED | finished;
-            self.state.raw |= PICTURE_DECODED | finished;
+            if hevc {
+                self.state.hevc_pending |= PICTURE_DECODED | finished;
+                self.state.hevc_raw |= PICTURE_DECODED | finished;
+            } else {
+                self.state.pending |= PICTURE_DECODED | finished;
+                self.state.raw |= PICTURE_DECODED | finished;
+            }
         }
         if std::mem::take(&mut self.state.stop) {
             let open = if hevc {
@@ -1094,7 +1237,7 @@ impl Device for Codec {
         let mut state = self.save();
         if let Value::Object(map) = &mut state {
             map.insert("recording".into(), Value::Bool(self.recording()));
-            map.insert("decoding".into(), Value::Bool(self.decoder.is_some()));
+            map.insert("decoding".into(), Value::Bool(self.decoding()));
         }
         state
     }
@@ -1105,13 +1248,14 @@ impl Device for Codec {
         self.encoder = None;
         self.hevc_encoder = None;
         self.decoder = None;
+        self.hevc_decoder = None;
         Ok(())
     }
     fn checkpoint(&self) -> Result<Checkpoint, String> {
         if self.recording() {
             return Err(RECORDING.into());
         }
-        if self.decoder.is_some() {
+        if self.decoding() {
             return Err(DECODING.into());
         }
         Checkpoint::encode(self.name(), &self.state)
@@ -1129,6 +1273,7 @@ impl Device for Codec {
         self.encoder = None;
         self.hevc_encoder = None;
         self.decoder = None;
+        self.hevc_decoder = None;
         Ok(())
     }
     fn fingerprint(&self) -> Result<Value, String> {
@@ -1289,13 +1434,32 @@ mod tests {
             let at = (Y_AT - RAM) as usize + row * PITCH;
             h.ram[at..at + PITCH].copy_from_slice(&line);
         }
-        for row in 0..H / 2 {
-            let line: Vec<u8> = (0..PITCH)
-                .map(|x| if x % 2 == 0 { 90 } else { 170 })
-                .collect();
+        // Only a 4:2:2 picture has the second half of the chroma lines.
+        for row in 0..H {
+            let (cb, cr) = if row < H / 2 { (90, 170) } else { (150, 60) };
+            let line = [cb, cr].repeat(PITCH / 2);
             let at = (C_AT - RAM) as usize + row * PITCH;
             h.ram[at..at + PITCH].copy_from_slice(&line);
         }
+    }
+
+    /// A line of `W` 10-bit samples: 22 words.
+    const LINE: usize = 88;
+
+    /// [`frame`] in 10-bit samples, as the HEVC core reads it at the pitch `LINE`. The lower bits
+    /// are not 0: the model codes the upper eight. Returns the picture it codes.
+    fn ten_bit_frame(c: &mut Codec, h: &mut RecordingHost, n: usize, chroma: Chroma) -> Vec<u8> {
+        frame(h, n);
+        let planes = [Y_AT, C_AT].map(|at| h.bytes(at, PITCH * H).unwrap());
+        for (at, plane) in [Y_AT, C_AT].into_iter().zip(&planes) {
+            for (row, line) in plane.chunks(PITCH).enumerate() {
+                let samples: Vec<u16> = line[..W].iter().map(|v| u16::from(*v) << 2 | 3).collect();
+                h.ram[(at - RAM) as usize + row * LINE..][..LINE]
+                    .copy_from_slice(&ten_bit_line(&samples));
+            }
+        }
+        reg(c, h, IMG_LINE_OFS, LINE as u32);
+        semi_planar_to_planes(&planes[0], &planes[1], PITCH, W, H, chroma.lines(H))
     }
 
     /// ENC_S 0x13d197c, then the deadline, then the ISR and the completion
@@ -1461,26 +1625,49 @@ mod tests {
         assert!(picture.i420[..W * H].iter().all(|y| y.abs_diff(200) < 6));
     }
 
+    /// The size, level 4.1, 29.97 pictures per second and 960 * 1024 bit/s, as the X100VI 1.31
+    /// driver writes them for its two chroma formats.
+    fn hevc_settings(c: &mut Codec, h: &mut RecordingHost, chroma: Chroma) {
+        let (level, format) = match chroma {
+            Chroma::HalfLines => (0x227b, 0x488),
+            Chroma::AllLines => (0x247b, 0x508),
+        };
+        reg(c, h, HEVC_SIZE, (H as u32) << 16 | W as u32);
+        reg(c, h, HEVC_LEVEL, level);
+        reg(c, h, HEVC_FORMAT, format);
+        reg(c, h, HEVC_FPS, 0x75303e9);
+        reg(c, h, HEVC_BITRATE, 960);
+    }
+
     /// The HEVC core: frame start (image addresses, then HEVC_CMD bit 0),
     /// status on 0x14120/0x14124, VPS/SPS/PPS then IDR_W_RADL entries, and a
     /// stop (HEVC_CMD bit 0 without new image addresses).
     #[test]
     fn hevc_pictures_and_stop_follow_the_driver_contract() {
+        for chroma in [Chroma::HalfLines, Chroma::AllLines] {
+            hevc_recording(chroma);
+        }
+    }
+
+    fn hevc_recording(chroma: Chroma) {
         let mut c = Codec::new(IRQ, 10).unwrap();
         let mut h = host();
         open_and_configure(&mut c, &mut h);
         reg(&mut c, &mut h, HEVC_CORESEL, 1);
         reg(&mut c, &mut h, HEVC_INT_EN, 0x010c_0000);
-        reg(&mut c, &mut h, HEVC_SIZE, (H as u32) << 16 | W as u32);
-        let mut expected = PcmEncoder::new(PcmConfig {
+        hevc_settings(&mut c, &mut h, chroma);
+        // 960 * 1024 / 8 bytes in 30000/1001 pictures.
+        let mut expected = IntraEncoder::new(IntraConfig {
             width: W,
             height: H,
-            level_idc: PcmConfig::level_for(W, H),
+            chroma,
+            level_idc: 123,
             parameter_interval: HEVC_PARAMETER_INTERVAL,
+            picture_bytes: 4100,
         })
         .unwrap();
         for n in 0..2 {
-            frame(&mut h, n);
+            let planes = ten_bit_frame(&mut c, &mut h, n, chroma);
             reg(&mut c, &mut h, IMG_WIDX, 0);
             reg(&mut c, &mut h, IMG_WADR, Y_AT as u32);
             reg(&mut c, &mut h, IMG_WIDX, 1);
@@ -1515,14 +1702,17 @@ mod tests {
                 }
             );
             let joined: Vec<u8> = entries.iter().flat_map(|e| nal_bytes(&h, *e)).collect();
-            let i420 = semi_planar_to_i420(
-                &h.bytes(Y_AT, PITCH * H).unwrap(),
-                &h.bytes(C_AT, PITCH * H / 2).unwrap(),
-                PITCH,
-                W,
-                H,
-            );
-            assert_eq!(joined, expected.encode_i420(&i420).unwrap());
+            let mut stream = expected.encode(&planes).unwrap();
+            if n == 0 {
+                // The slice that opens the stream after the parameter sets: 00 00 01.
+                let slice = entries[3][2] as usize;
+                assert_eq!(stream.remove(slice), 0);
+                assert_eq!(
+                    stream[slice..slice + 4],
+                    [0, 0, 1, hevc::NAL_IDR_W_RADL << 1]
+                );
+            }
+            assert_eq!(joined, stream);
         }
         assert_eq!(c.checkpoint().unwrap_err(), RECORDING);
         reg(&mut c, &mut h, HEVC_CMD, HEVC_GO);
@@ -1546,9 +1736,10 @@ mod tests {
         let mut c = Codec::new(IRQ, 10).unwrap();
         let mut h = host();
         open_and_configure(&mut c, &mut h);
+        reg(&mut c, &mut h, HEVC_CORESEL, 1);
         reg(&mut c, &mut h, HEVC_INT_EN, 0x010c_0000);
-        reg(&mut c, &mut h, HEVC_SIZE, (H as u32) << 16 | W as u32);
-        frame(&mut h, 0);
+        hevc_settings(&mut c, &mut h, Chroma::HalfLines);
+        ten_bit_frame(&mut c, &mut h, 0, Chroma::HalfLines);
         reg(&mut c, &mut h, IMG_WIDX, 0);
         reg(&mut c, &mut h, IMG_WADR, Y_AT as u32);
         reg(&mut c, &mut h, IMG_WIDX, 1);
@@ -1646,7 +1837,7 @@ mod tests {
     fn bank_i420(h: &RecordingHost, bank: usize) -> Vec<u8> {
         let luma = h.bytes(DEC_Y[bank], PITCH * H).unwrap();
         let chroma = h.bytes(DEC_C[bank], PITCH * H / 2).unwrap();
-        semi_planar_to_i420(&luma, &chroma, PITCH, W, H)
+        semi_planar_to_planes(&luma, &chroma, PITCH, W, H, H / 2)
     }
 
     /// Movie playback decodes the pictures the encode path wrote: each DecStart
@@ -1708,6 +1899,103 @@ mod tests {
                 .unwrap()
                 .contains("H.264 decode failed")
         );
+    }
+
+    /// H.265 playback: the units the HEVC encode path published decode through the
+    /// HEVC core into the image banks as 10-bit samples, the first one behind its
+    /// parameter sets and with a three-byte start code. HEVC_CMD bit 0 starts a
+    /// decode while the core select is 0 and bit 1 closes the session.
+    #[test]
+    fn hevc_decode_writes_ten_bit_pictures_into_the_image_banks() {
+        for chroma in [Chroma::HalfLines, Chroma::AllLines] {
+            hevc_playback(chroma);
+        }
+    }
+
+    fn hevc_playback(chroma: Chroma) {
+        let mut c = Codec::new(IRQ, 10).unwrap();
+        let mut h = host();
+        open_and_configure(&mut c, &mut h);
+        reg(&mut c, &mut h, HEVC_CORESEL, 1);
+        hevc_settings(&mut c, &mut h, chroma);
+        let (mut units, mut pictures, mut end) = (Vec::new(), Vec::new(), 0);
+        let mut reference = IntraDecoder::default();
+        for n in 0..3 {
+            let source = ten_bit_frame(&mut c, &mut h, n, chroma);
+            for (index, address) in [(0, Y_AT), (1, C_AT)] {
+                reg(&mut c, &mut h, IMG_WIDX, index);
+                reg(&mut c, &mut h, IMG_WADR, address as u32);
+            }
+            reg(&mut c, &mut h, HEVC_CMD, HEVC_GO);
+            h.now = c.next_deadline(h.now).unwrap();
+            c.advance(&mut Cx::new(&mut h, 0, 0, 0));
+            let size = c.state.stream_position as u32 - end;
+            units.push(nal_bytes(&h, [0, size, end]));
+            end += size;
+            let (_, picture) = reference.decode(&units[n]).unwrap();
+            // The picture is the coded one in 10-bit samples.
+            assert_eq!(source.len(), picture.len());
+            let error = |(a, b): (&u8, &u16)| u32::from((u16::from(*a) << 2).abs_diff(*b));
+            let error: u32 = source.iter().zip(&picture).map(error).sum();
+            assert!(error < 8 * (W * H) as u32, "picture {n}: {error}");
+            pictures.push(picture);
+        }
+
+        let mut c = Codec::new(IRQ, 10).unwrap();
+        let open = |c: &mut Codec, h: &mut RecordingHost, stream: &[u8]| {
+            open_decode(c, h, 2);
+            reg(c, h, HEVC_CORESEL, CORESEL_DECODE);
+            reg(c, h, HEVC_INT_EN, 0x2803);
+            reg(c, h, IMG_LINE_OFS, LINE as u32);
+            reg(c, h, BADR_STR1, DEC_STR_AT as u32 + 0x4_0000);
+            let at = (DEC_STR_AT - RAM) as usize;
+            h.ram[at..at + stream.len()].copy_from_slice(stream);
+            // The bare start code behind the last unit.
+            h.ram[at + stream.len()..][..8].copy_from_slice(&[0, 0, 0, 1, 0xff, 0xff, 0, 0]);
+        };
+        let start = |c: &mut Codec, h: &mut RecordingHost| {
+            reg(c, h, HEVC_CMD, HEVC_GO);
+            h.now = c.next_deadline(h.now).expect("a decode deadline");
+            let mut cx = Cx::new(h, 0, 0, 0);
+            c.advance(&mut cx);
+            cx.refusal().map(str::to_owned)
+        };
+        open(&mut c, &mut h, &units.concat());
+        for (n, picture) in pictures.iter().enumerate() {
+            assert_eq!(start(&mut c, &mut h), None, "picture {n}");
+            assert_eq!(h.irqs.last(), Some(&(IRQ, true)));
+            assert_eq!(get(&mut c, &mut h, H264_STATUS), 0);
+            assert_eq!(get(&mut c, &mut h, HEVC_STATUS), PICTURE_DECODED);
+            reg(&mut c, &mut h, HEVC_STATUS, PICTURE_DECODED);
+            assert_eq!(h.irqs.last(), Some(&(IRQ, false)));
+            let bank = n % 2;
+            assert_eq!(
+                get(&mut c, &mut h, IMG_DECODED) as usize,
+                ((n / 2) % 2) << 5 | bank << 1
+            );
+            let plane = |at: u64, rows: usize| -> Vec<u16> {
+                let bytes = h.bytes(at, LINE * rows).unwrap();
+                bytes
+                    .chunks(LINE)
+                    .flat_map(|line| (0..W).map(|x| ten_bit_sample(line, x)))
+                    .collect()
+            };
+            let lines = chroma.lines(H);
+            let (luma, chroma) = (plane(DEC_Y[bank], H), plane(DEC_C[bank], lines));
+            let decoded = semi_planar_to_planes(&luma, &chroma, W, W, H, lines);
+            assert!(decoded == *picture, "picture {n}");
+            assert_eq!(c.checkpoint().unwrap_err(), DECODING);
+        }
+        reg(&mut c, &mut h, HEVC_CMD, HEVC_CLOSE);
+        assert_eq!(c.next_deadline(h.now), None);
+        assert!(c.checkpoint().is_ok(), "the session is closed");
+        // A stream of another encoder stops the run.
+        let mut other = units[0].clone();
+        *other.last_mut().unwrap() ^= 0x40;
+        open(&mut c, &mut h, &other);
+        let refusal = start(&mut c, &mut h).unwrap();
+        assert!(refusal.contains("HEVC decode failed"), "{refusal}");
+        assert!(refusal.contains("general HEVC decode"), "{refusal}");
     }
 
     /// The play session: the units follow each other in the stream, across the

@@ -73,6 +73,34 @@ pub fn y0l2_block(luma: [u16; 4], cb: u16, cr: u16) -> u64 {
         })
 }
 
+/// Bytes of `samples` 10-bit samples of one line of a two-plane movie picture: three samples in
+/// each 32-bit word. H.265 movies use this form (X100VI 1.31: a line of 1920 samples has the
+/// pitch 2560); H.264 movies have 8-bit samples.
+pub const fn ten_bit_bytes(samples: usize) -> usize {
+    samples.div_ceil(3) * 4
+}
+
+/// A line of 10-bit samples in the form of [`ten_bit_bytes`]. The words are little-endian and the
+/// first sample is in bits 9..0 `[INFERRED]`: only the codec and the scaler touch the samples.
+pub fn ten_bit_line(samples: &[u16]) -> Vec<u8> {
+    samples
+        .chunks(3)
+        .flat_map(|three| {
+            let word = (0u32..).zip(three).fold(0, |word, (n, sample)| {
+                word | u32::from(*sample & 1023) << (10 * n)
+            });
+            word.to_le_bytes()
+        })
+        .collect()
+}
+
+/// Sample `x` of a line in the form of [`ten_bit_line`].
+pub fn ten_bit_sample(line: &[u8], x: usize) -> u16 {
+    // Bits 9..0, 19..10 and 29..20 of the word: each one spans two bytes.
+    let at = x / 3 * 4 + x % 3;
+    u16::from_le_bytes([line[at], line[at + 1]]) >> (2 * (x % 3)) & 1023
+}
+
 /// A host-supplied virtual scene: colour bars, an RGB picture or a live feed.
 pub enum Scene {
     /// Seven colour bars and black over the top three quarters, a grey ramp below.
@@ -1142,6 +1170,22 @@ pub fn half_422(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ten_bit_lines_hold_three_samples_in_a_word() {
+        assert_eq!(ten_bit_bytes(1920), 2560);
+        assert_eq!(ten_bit_bytes(4), 8);
+        let samples = [0x001, 0x200, 0x3ff, 0x16a];
+        let line = ten_bit_line(&samples);
+        let word = |at: usize| u32::from_le_bytes(line[at..at + 4].try_into().unwrap());
+        assert_eq!(line.len(), 8);
+        assert_eq!(word(0), 0x001 | 0x200 << 10 | 0x3ff << 20);
+        assert_eq!(word(4), 0x16a);
+        let back: Vec<u16> = (0..samples.len())
+            .map(|x| ten_bit_sample(&line, x))
+            .collect();
+        assert_eq!(back, samples);
+    }
 
     /// A picture's brightness is a finite number of stops within ±30; a refused value keeps
     /// the brightness it had.
