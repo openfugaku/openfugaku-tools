@@ -991,7 +991,8 @@ function gfx(m: string, w: number, h: number) {
       key(back, 116, 71, 'DISP/BACK')
     );
   const early = m === 'GFX 50S',
-    two = m === 'GFX100 II';
+    two = m === 'GFX100 II',
+    sii = m === 'GFX100S II';
   const top = early ? 10 : two ? 24 : 16.5,
     seam = top + 14;
   const base =
@@ -1008,7 +1009,7 @@ function gfx(m: string, w: number, h: number) {
       seam + 5,
       86.5,
       h - seam - 7,
-      early ? 'lcd_monitor' : two ? 'touch_screen' : 'touchscreen',
+      early ? 'lcd_monitor' : two || sii ? 'touch_screen' : 'touchscreen',
     );
   if (early)
     return (
@@ -1021,21 +1022,22 @@ function gfx(m: string, w: number, h: number) {
       pad(110, 64.5, 'selector', menu, 1.17) +
       key(back, 104, 84, 'DISP/BACK')
     );
+  const backlight = sii ? 'secondary_monitor_backlight_button' : 'secondary_backlight_button';
   return (
     base +
-    (two ? '' : key('secondary_backlight_button', 81, seam - 6, '☼', 2.9)) +
+    (two ? '' : key(backlight, 81, seam - 6, '☼', 2.9)) +
     thumb(w - 34, seam + 2, 32, 29) +
     key('q_button', w - 6, seam + 10, 'Q') +
     key('drive_button', 12, seam - 6, 'DRIVE') +
     key(del, 24, seam - 6, 'delete') +
     focusMode(91, seam - 6) +
-    key(two ? 'afon_button' : 'af_on_button', 106, seam - 6, 'AF/ON', 3.8) +
+    key(two || sii ? 'afon_button' : 'af_on_button', 106, seam - 6, 'AF/ON', 3.8) +
     stick(104, seam + 10, 5.7) +
     key('ael_button', 104, seam + 23, 'AEL') +
     key(menu, 104, seam + 35, 'MENU/OK') +
     key(back, 104, seam + 47, 'DISP/BACK') +
     key(play, 104, seam + 59, 'play') +
-    (two ? part('tilt_lock_release', box(3, 54, 3, 17, 1)) : '')
+    (two || sii ? part('tilt_lock_release', box(3, 54, 3, 17, 1)) : '')
   );
 }
 
