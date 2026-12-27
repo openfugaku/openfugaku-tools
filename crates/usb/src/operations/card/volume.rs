@@ -55,7 +55,7 @@ impl<'a> Volume<'a> {
             Mechanism::Xp5Runtime(_) => {
                 return Err(fail(
                     "X-Processor 5 runtime-install card access is not yet executable",
-                ))
+                ));
             }
         };
         Ok(Self {
