@@ -126,11 +126,10 @@ queue, 57 of them the macOS package build. That does not delay pull requests.
 
 On a 16-thread Linux workstation, eight Cargo jobs, no compiler cache:
 
-- The `ci` extension built from cold in 161 s. The `release` build with the
-  same settings was still compiling after eight minutes.
-- The whole pytest suite took 79 s against the `ci` extension. CI's four-core
-  runner took 88 s against `release`, so this shows the unoptimized extension
-  is usable but is not a like-for-like comparison.
+- The `ci` extension built from cold in 161 s, the `release` one in 617 s. Other
+  checks ran during part of the `release` build, so its time is somewhat high.
+- The whole pytest suite took 79 s against `ci` and 66 s against `release`: the
+  unoptimized extension costs about 13 s of test time.
 - Four git helper tests failed there because git printed German messages; those
   test files pass with `LC_ALL=C.UTF-8`.
 
