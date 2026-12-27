@@ -1320,6 +1320,26 @@ mod tests {
     }
 
     #[test]
+    fn backing_write_checks_exact_bytes_across_bitmap_words_and_pages() {
+        let memory = Memory::default();
+        let backing = 0x10_0000;
+        memory.map(0, 0x1000, backing, 8192, None);
+        memory.note_code(0, 0x1040, 4).unwrap();
+        assert!(!memory.written(0, 0x103f, 1).unwrap());
+        assert!(!memory.written(0, 0x1044, 4).unwrap());
+        assert!(memory.written(0, 0x103f, 2).unwrap());
+        assert!(!memory.written(0, 0x1040, 4).unwrap());
+
+        memory.note_code(0, 0x1080, 4).unwrap();
+        assert!(memory.written(0, 0x1020, 192).unwrap());
+
+        memory.note_code(0, 0x2000, 4).unwrap();
+        assert!(!memory.written(0, 0x1fff, 1).unwrap());
+        assert!(memory.written(0, 0x1fff, 2).unwrap());
+        assert!(!memory.written(0, 0x2000, 4).unwrap());
+    }
+
+    #[test]
     fn stopped_mapping_barrier_accepts_parked_cores_only() {
         let shared = SharedMemory::default();
         let a = shared.processor();

@@ -477,6 +477,227 @@ fn high_code_aliases_keep_shared_backing_dependencies() {
     assert_eq!(counter("translation_flushes"), flushes);
 }
 
+fn cortex_a7(start: u64, size: usize) -> Core {
+    let raw = crate::test_support::library()
+        .open(Model::CortexA7, 1 << 20)
+        .unwrap();
+    let cpu = Core::new(raw, Memory::default()).unwrap();
+    cpu.map_zeroed(start, size, 7).unwrap();
+    cpu.write_register(arm::CPSR, &0xd3u32.to_le_bytes())
+        .unwrap();
+    cpu
+}
+
+#[test]
+fn armv7a_exact_budget_survives_entry_trace_changes() {
+    let cpu = cortex_a7(0x1000, 0x4000);
+    code(&cpu, &[0xe280_0001, 0xe280_0001, 0xe280_0001, 0xeaff_fffb]);
+    let r0 = arm::CORE[0];
+    for trace in [0, 12, 0] {
+        cpu.set_entry_trace(trace).unwrap();
+        for count in 1..=23 {
+            cpu.write_register(r0, &0u32.to_le_bytes()).unwrap();
+            assert!(matches!(run(&cpu, 0x1000, count), Exit::Stopped));
+            assert_eq!(cpu.instruction_progress(), Some(count as u64));
+            assert_eq!(value(&cpu, Register::Pc), 0x1000 + (count % 4) as u64 * 4);
+            assert_eq!(value(&cpu, r0), (count - count / 4) as u64);
+            if trace != 0 {
+                let expected = (count.saturating_sub(trace)..count)
+                    .map(|i| 0x1000 + (i % 4) as u64 * 4)
+                    .collect::<Vec<_>>();
+                assert_eq!(cpu.take_entries().unwrap(), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn armv7a_predicated_arithmetic_preserves_flags_at_each_stop() {
+    let cpu = cortex_a7(0x1000, 0x4000);
+    code(
+        &cpu,
+        &[
+            0xe150_0001, // cmp r0, r1
+            0x2040_0001, // subhs r0, r0, r1
+            0x2382_2080, // orrhs r2, r2, #128
+            0x31a0_3221, // movlo r3, r1, lsr #4
+            0xa3a0_402a, // movge r4, #42
+            0xeaff_fffe, // b .
+        ],
+    );
+
+    for (left, right) in [
+        (0u32, 1u32),
+        (1, 1),
+        (0x7fff_ffff, u32::MAX),
+        (0x8000_0000, 1),
+        (u32::MAX, 0),
+    ] {
+        let result = left.wrapping_sub(right);
+        let carry = left >= right;
+        let signed_ge = (left as i32) >= (right as i32);
+        let overflow = ((left ^ right) & (left ^ result) & 0x8000_0000) != 0;
+        let flags = (result & 0x8000_0000)
+            | u32::from(result == 0) << 30
+            | u32::from(carry) << 29
+            | u32::from(overflow) << 28;
+
+        for budget in 1..=8 {
+            cpu.write_register(arm::CPSR, &0xd3u32.to_le_bytes())
+                .unwrap();
+            for (register, initial) in arm::CORE.into_iter().zip([left, right, 1, 2, 3]) {
+                cpu.write_register(register, &initial.to_le_bytes())
+                    .unwrap();
+            }
+
+            assert!(matches!(run(&cpu, 0x1000, budget), Exit::Stopped));
+            assert_eq!(cpu.instruction_progress(), Some(budget as u64));
+            assert_eq!(value(&cpu, Register::Pc), 0x1000 + budget.min(5) as u64 * 4);
+            assert_eq!(value(&cpu, arm::CPSR) & 0xf000_0000, u64::from(flags));
+            let expected = [
+                if budget >= 2 && carry { result } else { left },
+                right,
+                if budget >= 3 && carry { 129 } else { 1 },
+                if budget >= 4 && !carry { right >> 4 } else { 2 },
+                if budget >= 5 && signed_ge { 42 } else { 3 },
+            ];
+            for (register, expected) in arm::CORE.into_iter().zip(expected) {
+                assert_eq!(value(&cpu, register), u64::from(expected));
+            }
+        }
+    }
+}
+
+#[test]
+fn armv7a_warm_indirect_targets_follow_code_replacement() {
+    let cpu = cortex_a7(0x1000, 0x4000);
+    cpu.write_register(arm::CORE[4], &0x1000u32.to_le_bytes())
+        .unwrap();
+    code(&cpu, &[0xe12f_ff13]); // bx r3
+    let target = |address, add: u32| {
+        // add r0, r0, #add; bx r4
+        let words = [0xe280_0000 | add, 0xe12f_ff14];
+        let bytes: Vec<_> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        cpu.write_memory(address, &bytes).unwrap();
+    };
+    let verify = |address: u32, result| {
+        cpu.write_register(arm::CORE[3], &address.to_le_bytes())
+            .unwrap();
+        assert!(matches!(run(&cpu, 0x1000, 600), Exit::Stopped));
+        assert_eq!(cpu.instruction_progress(), Some(600));
+        assert_eq!(value(&cpu, Register::Pc), 0x1000);
+        assert_eq!(value(&cpu, arm::CORE[0]), result);
+    };
+    target(0x2000, 1);
+    target(0x3000, 3);
+    verify(0x2000, 200);
+    verify(0x3000, 800);
+    target(0x3000, 2);
+    verify(0x3000, 1200);
+    verify(0x2000, 1400);
+}
+
+#[test]
+fn armv7a_mmio_tightening_settles_the_restarted_block() {
+    let cpu = cortex_a7(0x1000, 0x4000);
+    cpu.write_register(arm::CORE[1], &0x8000u32.to_le_bytes())
+        .unwrap();
+    code(
+        &cpu,
+        &[
+            0xe282_2001,
+            0xe282_2001,
+            0xe591_0000,
+            0xe282_2001,
+            0xe581_0000,
+        ],
+    );
+    let mut device = Device {
+        cpu: &cpu,
+        reads: vec![],
+        writes: vec![],
+        tighten: true,
+    };
+    unsafe {
+        cpu.map_mmio(
+            0x8000,
+            0x1000,
+            Mmio {
+                read,
+                write,
+                data: (&mut device as *mut Device<'_>).cast(),
+            },
+        )
+        .unwrap();
+    }
+    assert!(matches!(run(&cpu, 0x1000, 5), Exit::Stopped));
+    assert_eq!(device.reads, [3]);
+    assert!(device.writes.is_empty());
+    assert_eq!(cpu.instruction_progress(), Some(3));
+    assert_eq!(value(&cpu, Register::Pc), 0x100c);
+    assert_eq!(value(&cpu, arm::CORE[0]), 42);
+    assert_eq!(value(&cpu, arm::CORE[2]), 2);
+
+    assert!(matches!(run(&cpu, 0x100c, 2), Exit::Stopped));
+    assert_eq!(device.reads, [3]);
+    assert_eq!(device.writes, [2]);
+    assert_eq!(cpu.instruction_progress(), Some(2));
+    assert_eq!(value(&cpu, Register::Pc), 0x1014);
+    assert_eq!(value(&cpu, arm::CORE[2]), 3);
+}
+
+#[test]
+fn armv7a_wired_cbar_preserves_exact_limits_and_observers() {
+    let cpu = cortex_a7(0x1000, 0x4000);
+    const CBAR: u32 = 0xee9f_1f10;
+    const CONDITIONAL: u32 = 0x0e9f_2f10;
+    const BASE: u32 = 0x1200_0000;
+    code(&cpu, &[CBAR, 0xe280_0001, CONDITIONAL]);
+    assert!(matches!(
+        run(&cpu, 0x1000, 1),
+        Exit::BeforeInstruction(CBAR)
+    ));
+    assert!(cpu.set_armv7a_configuration_base(BASE));
+
+    assert!(matches!(run(&cpu, 0x1000, 1), Exit::Stopped));
+    assert_eq!(cpu.instruction_progress(), Some(1));
+    assert_eq!(value(&cpu, Register::Pc), 0x1004);
+    assert_eq!(value(&cpu, arm::CORE[1]), u64::from(BASE));
+    assert_eq!(value(&cpu, arm::CORE[0]), 0);
+    assert!(matches!(run(&cpu, 0x1000, 2), Exit::Stopped));
+    assert_eq!(cpu.instruction_progress(), Some(2));
+    assert_eq!(value(&cpu, Register::Pc), 0x1008);
+    assert_eq!(value(&cpu, arm::CORE[0]), 1);
+    assert!(matches!(
+        run(&cpu, 0x1008, 1),
+        Exit::BeforeInstruction(CONDITIONAL)
+    ));
+
+    cpu.set_entry_trace(8).unwrap();
+    assert!(matches!(run(&cpu, 0x1000, 1), Exit::Stopped));
+    assert_eq!(cpu.take_entries().unwrap(), [0x1000]);
+    assert_eq!(value(&cpu, arm::CORE[1]), u64::from(BASE));
+    cpu.set_entry_trace(0).unwrap();
+    cpu.write_register(arm::CORE[1], &0u32.to_le_bytes())
+        .unwrap();
+
+    unsafe {
+        cpu.install_hook(Hook::Instruction {
+            range: HookRange::Inclusive {
+                begin: 0x1000,
+                end: 0x1000,
+            },
+            callback: intercept,
+            data: (&cpu as *const Core).cast_mut().cast(),
+        })
+        .unwrap();
+    }
+    assert!(matches!(run(&cpu, 0x1000, 2), Exit::Stopped));
+    assert_eq!(cpu.instruction_progress(), Some(0));
+    assert_eq!(value(&cpu, Register::Pc), 0x1000);
+    assert_eq!(value(&cpu, arm::CORE[1]), 0);
+}
+
 fn a32_code_rewritten_in_place_runs_the_new_code(base: u64) {
     // Code runs at `base`, then a routine elsewhere overwrites it in place with
     // a CPU store and branches back: the new code must run.
