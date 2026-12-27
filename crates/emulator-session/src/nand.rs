@@ -22,4 +22,19 @@ impl Session {
                 controller.retain(medium)
             })
     }
+    /// Make the next `count` program commands that touch rows
+    /// `first_row..first_row + rows` of this controller's medium fail, at any
+    /// pause of the run. A count of zero clears it.
+    pub fn fail_nand_programs(
+        &mut self,
+        name: &str,
+        first_row: u32,
+        rows: u32,
+        count: u32,
+    ) -> Result<(), String> {
+        self.board
+            .edit_capability::<dyn NandStore, _>(self.node(name)?, |controller| {
+                controller.fail_programs(first_row, rows, count)
+            })
+    }
 }

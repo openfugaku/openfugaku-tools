@@ -258,6 +258,11 @@ impl Capability for dyn UsbPort {
 pub trait NandStore {
     fn medium(&self) -> &Nand;
     fn retain(&mut self, medium: Nand) -> Result<(), String>;
+    /// Make the next `count` program commands that touch rows
+    /// `first_row..first_row + rows` end with the controller's program
+    /// failure, for testing how a program reacts to failed writes. A count
+    /// of zero clears it. A controller without this fault refuses.
+    fn fail_programs(&mut self, first_row: u32, rows: u32, count: u32) -> Result<(), String>;
 }
 impl Capability for dyn NandStore {
     fn of(device: &dyn Device) -> Option<&Self> {

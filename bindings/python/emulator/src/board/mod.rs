@@ -1878,6 +1878,17 @@ impl Board {
             .retain_nand(name, medium.0.clone())
             .map_err(error)
     }
+    fn nand_fail_programs(
+        &mut self,
+        name: &str,
+        first_row: u32,
+        rows: u32,
+        count: u32,
+    ) -> PyResult<()> {
+        self.session_mut()?
+            .fail_nand_programs(name, first_row, rows, count)
+            .map_err(error)
+    }
     fn card_insert(
         &mut self,
         name: &str,
