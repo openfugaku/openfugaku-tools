@@ -322,8 +322,8 @@ pub type BilinearTerm = (i64, i64, f64);
 /// The opt-in linear ("bilinear") same-colour interpolation stencil of the tile site `(tile_y,
 /// tile_x)` for `color`: every site of that colour within [`BILINEAR_RADIUS`] of the pixel,
 /// weighted by inverse squared distance `1 / (dy^2 + dx^2)` and normalised to sum one. This is
-/// the radius-2 distance-weighted same-colour average measured in Session 42
-/// (`wsl/s42_demosaic.py`: PROVIA Cr mean abs 3.39 -> 2.37 with Y unchanged). The default law
+/// the radius-2 distance-weighted same-colour average measured on the developed PROVIA
+/// frames (Cr mean abs 3.39 -> 2.37 with Y unchanged). The default law
 /// stays [`nearest`]; the stencil is opt-in so other bodies keep the declared development.
 fn bilinear() -> &'static [[[Vec<BilinearTerm>; 3]; 6]; 6] {
     static STENCILS: OnceLock<[[[Vec<BilinearTerm>; 3]; 6]; 6]> = OnceLock::new();
