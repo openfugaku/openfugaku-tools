@@ -103,7 +103,7 @@ compared byte by byte afterwards:
 On a camera, an X-E5 with firmware 1.12, on 2026-12-28:
 
 - This install card updated the interface from version 1.1 to 1.1.1, then to
-  1.1.2 and 1.1.3. The page reported "Installed" with the setup checksum
+  1.1.2, 1.1.3 and 1.1.5. The page reported "Installed" with the setup checksum
   `76210b67`, and the camera started the new version without card and dials.
 - The first install on that camera, version 1.0, and the update to 1.1 were
   written by an earlier page on a 1 GB card, with the same bytes at the same
