@@ -6,6 +6,48 @@ fn engine_renderer_selection_defaults_to_gpu_and_supports_overrides() {
     assert_eq!(host_gpu_mode_for(false, false), (true, false));
     assert_eq!(host_gpu_mode_for(true, false), (false, false));
     assert_eq!(host_gpu_mode_for(true, true), (true, true));
+
+    assert!(!host_gpu_enabled_for_device(
+        true,
+        false,
+        wgpu::DeviceType::Cpu
+    ));
+    assert!(host_gpu_enabled_for_device(
+        true,
+        true,
+        wgpu::DeviceType::Cpu
+    ));
+    assert!(host_gpu_enabled_for_device(
+        true,
+        false,
+        wgpu::DeviceType::DiscreteGpu
+    ));
+    assert!(host_gpu_enabled_for_device(
+        true,
+        false,
+        wgpu::DeviceType::IntegratedGpu
+    ));
+    assert!(!host_gpu_enabled_for_device(
+        false,
+        false,
+        wgpu::DeviceType::DiscreteGpu
+    ));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn has_hardware_gpu(test_name: &str) -> bool {
+    match fujimod_emulator_gpu::context() {
+        Ok(gpu) if gpu.adapter_device_type() == wgpu::DeviceType::Cpu => {
+            eprintln!("skipping {test_name}: the wgpu adapter is software");
+            false
+        }
+        Ok(_) => true,
+        Err(error) if error.starts_with("host GPU adapter:") => {
+            eprintln!("skipping {test_name}: no host GPU adapter is available: {error}");
+            false
+        }
+        Err(error) => panic!("host GPU adapter initialization failed: {error}"),
+    }
 }
 
 const TEST_SHADER_PROGRAM: [u32; 3] = [0x4c000000, 0x4c201000, 0x88000000];
@@ -345,18 +387,12 @@ fn host_render_path_matches_cpu_snapshots_and_written_ranges() {
     let expected = cpu
         .execute_cpu(&words, &mut |_, length| Ok(vec![0; length]))
         .unwrap();
-    let actual = match Engine::default()
+    if !has_hardware_gpu("host_render_path_matches_cpu_snapshots_and_written_ranges") {
+        return;
+    }
+    let actual = Engine::default()
         .execute_host_gpu(&words, &mut |_, length| Ok(vec![0; length]))
-    {
-        Ok(actual) => actual,
-        Err(error) if error.starts_with("host GPU adapter:") => {
-            eprintln!(
-                "skipping DMP host render test because no host GPU adapter is available: {error}"
-            );
-            return;
-        }
-        Err(error) => panic!("DMP host render path failed: {error}"),
-    };
+        .unwrap_or_else(|error| panic!("DMP host render path failed: {error}"));
     assert_eq!(actual, expected);
 }
 
@@ -420,18 +456,12 @@ fn host_render_to_texture_with_linear_minification_matches_cpu_within_one_list()
     let expected = cpu
         .execute_cpu(&words, &mut |_, length| Ok(vec![0; length]))
         .unwrap();
-    let actual = match Engine::default()
+    if !has_hardware_gpu("host_render_to_texture_with_linear_minification_matches_cpu_within_one_list") {
+        return;
+    }
+    let actual = Engine::default()
         .execute_host_gpu(&words, &mut |_, length| Ok(vec![0; length]))
-    {
-        Ok(actual) => actual,
-        Err(error) if error.starts_with("host GPU adapter:") => {
-            eprintln!(
-                "skipping DMP host render-to-texture test because no host GPU adapter is available: {error}"
-            );
-            return;
-        }
-        Err(error) => panic!("DMP host render-to-texture path failed: {error}"),
-    };
+        .unwrap_or_else(|error| panic!("DMP host render-to-texture path failed: {error}"));
     assert_eq!(actual, expected);
     let source = &actual
         .iter()
@@ -796,18 +826,12 @@ fn checkpoint_between_vertices_retains_uploaded_program_and_primitive_assembly()
         .execute_cpu(&last, &mut |_, n| Ok(vec![0; n]))
         .unwrap();
     #[cfg(not(target_arch = "wasm32"))]
+    if has_hardware_gpu("checkpoint_between_vertices_retains_uploaded_program_and_primitive_assembly")
     {
         let mut gpu_restored = restored.clone();
-        let actual = match gpu_restored.execute_host_gpu(&last, &mut |_, n| Ok(vec![0; n])) {
-            Ok(actual) => actual,
-            Err(error) if error.starts_with("host GPU adapter:") => {
-                eprintln!(
-                    "skipping checkpointed DMP render parity because no host GPU adapter is available: {error}"
-                );
-                return;
-            }
-            Err(error) => panic!("checkpointed DMP host render path failed: {error}"),
-        };
+        let actual = gpu_restored
+            .execute_host_gpu(&last, &mut |_, n| Ok(vec![0; n]))
+            .unwrap_or_else(|error| panic!("checkpointed DMP host render path failed: {error}"));
         assert_eq!(actual, expected);
     }
     assert_eq!(
