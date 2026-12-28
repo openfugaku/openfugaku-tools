@@ -38,3 +38,9 @@ await test('only main saves the caches that every pull request shares', () => {
   );
   assert.deepEqual(found, []);
 });
+
+await test('hosted jobs keep incremental state out of the compiler bundle', () => {
+  const setup = readFileSync(new URL('actions/setup/action.yml', github), 'utf8');
+  const hosted = /== github-hosted \]\]; then\n([\s\S]*?)\n *fi\n/.exec(setup)?.[1] ?? '';
+  assert.match(hosted, /^ *echo MBX_SHARED_INCREMENTAL=0$/m);
+});

@@ -74,6 +74,7 @@ unactivated shell. Cargo keeps its workspace target directory. Set
 
 GitHub-hosted jobs keep compiler results until the runner is discarded.
 Evicting an action before export would leave an incomplete bundle.
+They leave incremental state out of those results, which halves the bundle.
 GitHub-hosted Linux x64 builds import
 compiled objects keyed on `Cargo.lock` and `mise.toml`. An older bundle can
 seed a new key because mbx checks each compilation's inputs locally. Only the
