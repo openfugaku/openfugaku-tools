@@ -1,0 +1,14 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "imaging-fff3d000",
+  "base": 4294168576,
+  "size": 4096,
+  "kind": "imaging-controller",
+  "device": {
+    "model": "register_block",
+    "idle_bits": [],
+    "basis": "First table of the imaging block at 0xfff3b000, one page of the three after that block's own. X-Pro2 5.11 0x1572b48 copies the block's registers to memory in movie mode: 0x1000 words from 0xfff3b200, then the 0x1000 words of the coordinate table at 0xfff3f200. The words read back their last write; what the table does is not modeled.",
+    "order": 37
+  }
+}

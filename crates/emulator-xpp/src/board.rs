@@ -2,8 +2,8 @@
 //! The caller supplies checked wiring, assets, and physical contact inputs.
 use crate::{
     adc, blocks, boot, clocks, display, dram, encoder, face, flash, h264, i2c, i2s,
-    image_converter, imaging, keys, lens, movie_codec, power, pulse_pads, resets, sd, serial,
-    shutter, statistics, stepper, sync, timer, touch_xt20,
+    image_converter, imaging, keys, lens, movie_codec, picture_mapper, power, pulse_pads, resets,
+    sd, serial, shutter, statistics, stepper, sync, timer, touch_xt20,
 };
 use fujimod_catalog_configuration::{RegisterJobCompletion, RunEngine};
 use fujimod_emulator::board::{
@@ -198,6 +198,9 @@ pub struct LiveViewImage {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LiveViewFilm {
+    /// Color register block when the board has no still development profile.
+    #[serde(default)]
+    pub color: Option<u64>,
     /// 14-bit linear light of the scene at the reference white balance.
     pub linear_rgb: [u16; 3],
     /// (R, G, B) gains at which the scene renders neutral.
@@ -441,6 +444,11 @@ pub enum Model {
         samples_per_tick: u64,
     },
     ImageConverter {
+        base: u64,
+        irq: u32,
+        samples_per_tick: u64,
+    },
+    PictureMapper {
         base: u64,
         irq: u32,
         samples_per_tick: u64,
@@ -956,16 +964,28 @@ pub fn build_at_epoch(
         )),
         _ => None,
     });
-    // A scene picture on the sensor and the live-view film's declared radiance
-    // give the zone sums their per-zone content; without them the statistics
-    // scene stays uniform.
-    let film_radiance = spec.nodes.iter().find_map(|n| match &n.model {
+    // Both outputs read one color unit. A live film can identify that unit
+    // without also enabling still development or changing the playback resizer.
+    let mut color_unit = color
+        .as_ref()
+        .map(|(base, words, ..)| (*base, words.clone()));
+    let films = spec.nodes.iter().filter_map(|n| match &n.model {
         Model::RegisterBlock {
             live_view_image: Some(image),
             ..
-        } => image.film.as_ref().map(|film| film.linear_rgb),
+        } => image.film.as_ref(),
         _ => None,
     });
+    let mut film_radiance = None;
+    for film in films {
+        film_radiance.get_or_insert(film.linear_rgb);
+        if let Some(base) = film.color {
+            let (unit, _) = color_unit.get_or_insert_with(|| (base, blocks::Published::default()));
+            if *unit != base {
+                return Err("the live-view film must use the shared color register block".into());
+            }
+        }
+    }
     let daylight = spec
         .picture_daylight
         .map(|d| crate::picture::Daylight::new(d.color_matrix, d.white).map(std::sync::Arc::new))
@@ -1333,12 +1353,13 @@ pub fn build_at_epoch(
                         }
                     }
                 }
-                if let Some((unit, words, _, tone, tone_words, ycbcr, ycbcr_words)) = color.as_ref()
+                if let Some((unit, words)) = &color_unit
+                    && *unit == base
                 {
-                    if *unit == base {
-                        model = model.with_published(words.clone());
-                        color_published = true;
-                    }
+                    model = model.with_published(words.clone());
+                    color_published = true;
+                }
+                if let Some((_, _, _, tone, tone_words, ycbcr, ycbcr_words)) = color.as_ref() {
                     if *tone == Some(base) {
                         model = model.with_published(tone_words.clone());
                         tone_published = true;
@@ -1353,9 +1374,9 @@ pub fn build_at_epoch(
                         (None, None) => match image.film {
                             None => model.with_live_view_image(image.lines, image.ycbcr)?,
                             Some(film) => {
-                                let (_, words, ..) = color
+                                let (_, words) = color_unit
                                     .as_ref()
-                                    .ok_or("a live-view film needs the still color unit")?;
+                                    .ok_or("a live-view film needs a color unit")?;
                                 model = model.with_live_view_film(
                                     image.lines,
                                     film.linear_rgb,
@@ -1554,6 +1575,15 @@ pub fn build_at_epoch(
                     irq,
                     samples_per_tick,
                 )?),
+            )?,
+            Model::PictureMapper {
+                base,
+                irq,
+                samples_per_tick,
+            } => devices.register(
+                base,
+                picture_mapper::WINDOW,
+                Box::new(picture_mapper::Mapper::new(base, irq, samples_per_tick)?),
             )?,
             Model::Hdmi { base } => devices.register(
                 base,
@@ -2089,8 +2119,8 @@ pub fn build_at_epoch(
         };
         nodes.insert(node.name, id);
     }
-    if color.is_some() && !color_published {
-        return Err("the still color unit must be a register block".into());
+    if color_unit.is_some() && !color_published {
+        return Err("the color unit must be a register block".into());
     }
     if color.as_ref().is_some_and(|c| c.3.is_some()) && !tone_published {
         return Err("the still tone unit must be a register block".into());
@@ -2489,6 +2519,110 @@ mod tests {
             board.run_until(edge + 1, 1).unwrap();
             assert_eq!(level(&board), pins, "down at {edge}");
         }
+    }
+
+    #[test]
+    fn preview_and_recording_share_live_color_without_still_development() {
+        use fujimod_emulator_imaging::frame::{HostScene, Scene};
+        const COLOR: u64 = 0xfff4_7000;
+        const MOVIE: u64 = 0xfff5_5000;
+        const PREVIEW: u64 = 0xfff5_6000;
+        let output = |name: &str, base: u64, irq: u32| {
+            json!({"name": name, "model": {
+                "kind": "register-block", "base": base, "size": 0x1000, "idle": [],
+                "frames": {"start": [0xc8, 1 << 28], "stopped": [0xd8, 0x100],
+                           "irq": irq, "period_ticks": 10},
+                "live_view_image": {"lines": 1, "ycbcr": [96, 128, 128], "film": {
+                    "color": COLOR, "linear_rgb": [1024, 1024, 1024],
+                    "white_balance_reference": [552, 302, 566]
+                }}
+            }})
+        };
+        let movie = output("movie", MOVIE, 107);
+        let preview = output("preview", PREVIEW, 108);
+        assert_eq!(
+            build_nodes(json!([movie, preview])).err().unwrap(),
+            "the color unit must be a register block"
+        );
+        // The GFX 50R playback resizer keeps its standalone profile.
+        let mut built = build_nodes(json!([
+            movie, preview,
+            {"name": "color", "model": {
+                "kind": "register-block", "base": COLOR, "size": 0x1000, "idle": []
+            }},
+            {"name": "resize", "model": {
+                "kind": "register-block", "base": 0xfffc3000_u64, "size": 0x1000, "idle": [],
+                "job": {"start": [4, 1], "status": [0xdc, 1], "irq": 131, "ticks": 10},
+                "work": {"law": "resize", "profile": crate::development::PROFILE}
+            }}
+        ]))
+        .unwrap();
+        let picture = HostScene::new(Some(Scene::Picture {
+            width: 2,
+            height: 1,
+            rgb: vec![40, 40, 40, 170, 170, 170],
+        }));
+        built.board.install_host_scene(picture.slot());
+        let program = |built: &mut Built, name: &str, base: u64, words: &[(u64, u32)]| {
+            built
+                .board
+                .device_input::<blocks::Block, _>(built.nodes[name], |block, cx| {
+                    for &(offset, word) in words {
+                        block.write(cx, base + offset, 4, u64::from(word));
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        };
+        let mut words = crate::development::tests::provia();
+        words.insert(0x100, 552 | 302 << 16);
+        words.insert(0x104, 566);
+        program(
+            &mut built,
+            "color",
+            COLOR,
+            &words.into_iter().collect::<Vec<_>>(),
+        );
+        for (name, base, address) in [("movie", MOVIE, 0x1000), ("preview", PREVIEW, 0x1008)] {
+            program(
+                &mut built,
+                name,
+                base,
+                &[(0xc0, address), (0xc4, 4), (0xc8, 1 << 28)],
+            );
+        }
+        let frame = |built: &mut Built, tick| {
+            built.board.run_until(tick, 1).unwrap();
+            let mut buffers = [0; 16];
+            built.board.read_physical(0x1000, &mut buffers).unwrap();
+            assert_eq!(buffers[..8], buffers[8..]);
+            assert!(buffers[0] < buffers[4]);
+            buffers
+        };
+        let neutral = frame(&mut built, 11);
+        program(&mut built, "color", COLOR, &[(0x100, 1104 | 302 << 16)]);
+        let warm = frame(&mut built, 21);
+        assert_ne!(warm, neutral);
+        program(&mut built, "color", COLOR, &[(0x100, 552 | 302 << 16)]);
+        assert_eq!(frame(&mut built, 31), neutral);
+
+        // A partial gain update must reach both outputs before the next
+        // frame, preserving the green reference in the upper half.
+        let gain = |built: &mut Built, offset: u64, size, value| {
+            built
+                .board
+                .device_input::<blocks::Block, _>(built.nodes["color"], |block, cx| {
+                    block.write(cx, COLOR + 0x100 + offset, size, value);
+                    Ok(())
+                })
+                .unwrap();
+        };
+        gain(&mut built, 0, 2, 1104);
+        assert_eq!(frame(&mut built, 41), warm);
+        let [lo, hi] = 552u16.to_le_bytes();
+        gain(&mut built, 0, 1, u64::from(lo));
+        gain(&mut built, 1, 1, u64::from(hi));
+        assert_eq!(frame(&mut built, 51), neutral);
     }
 
     #[test]

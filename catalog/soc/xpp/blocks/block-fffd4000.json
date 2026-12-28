@@ -4,20 +4,16 @@
   "id": "block-fffd4000",
   "base": 4294787072,
   "size": 4096,
-  "kind": "address-window",
+  "kind": "imaging-controller",
+  "interrupts": [
+    {
+      "output": "interrupt",
+      "line": 142
+    }
+  ],
   "device": {
-    "model": "register_block",
-    "idle_bits": [
-      {
-        "mask": 1,
-        "offset": 0
-      },
-      {
-        "mask": 65537,
-        "offset": 136
-      }
-    ],
-    "basis": "Unit at 0xfffd4000 of X-T20 2.11 section 6: a field-writer family covers +0x000..+0x098 (0x155d7c4 writes +0x00 bit 0, then 0x155d820..0x155e158 write +0x004, +0x008, +0x010..+0x02c, +0x040..+0x06c and +0x080..+0x098 with 14-, 3- and 1-bit fields). Three words are read only as status: +0x088 (0x155df64 takes bits 20..21, 16, 4..5 and 0), +0x090 (0x155dfa0) and +0x094 (0x155e09c), six flags each. The recording pipeline enters it through 0x155d16c (callers 0x1615ce4 and 0x16b1b7c), which first calls 0x155d0ec: that writes the +0x00 bit and polls it through 0x155d7f8 until it reads 1. 0x155d40c then polls +0x088 through 0x155df64 until bit 0 and bit 16 both read 1. The AUTO position of the auto mode selector lever is one path into this call chain (strict graph board, 2026-11-04). Its name and what it computes are unknown. The words read back their last write and start at 0; +0x00 bit 0 and +0x088 bits 0 and 16 are the only status bits the driver waits for and are declared idle. No interrupt, DMA or data is modeled.",
-    "order": 33
+    "model": "xpp_picture_mapper",
+    "samples_per_tick": 16,
+    "basis": "X-Processor Pro picture mapper at 0xfffd4000. X-T20 2.11 initializes it at 0x155d16c, programs the job at 0x155d594 and registers the handler at 0x155d6d4 for source 0x42, GIC line 142. On entering MOVIE, X-T20 2.11 and both X-E3 1.32 variants request a 720x408 packed 4:2:2 picture reduced to 640x360. X-Pro2 5.11 uses the same registers at 0x1435df4 and interrupt handler at 0x1435f34 for 960x540 to 640x360. Bits 0 and 16 at +0x088 indicate idle ports. Event bit 0, bilinear sampling and the throughput are declared assumptions."
   }
 }

@@ -24,6 +24,7 @@
       }
     ],
     "job": {
+      "resize_profile": "xpp-declared-xtrans-nearest-srgb-jfif-422-v1",
       "start": {
         "mask": 1,
         "offset": 4
@@ -38,7 +39,7 @@
       },
       "ticks": 144000
     },
-    "basis": "Resize engine of X-T20 2.11 (step marker 0x0602333x; after a still it holds buffers 0x9a94000/0x9ae8000 with geometry 0x77009f, 160x120): started by +0x04 bit 0, finishes with +0xdc bit 0 and interrupt 131 (handler 0xcce510 writes +0xdc); +0xdc reads 0x01000100 when idle. 0xc6cc08 stops it: it waits for +0xdc = 0x01000100, writes 0 to +0x00 and waits for bit 0. The abort 0xcce6ac does so in the middle of a picture when movie playback changes speed, and the next run (0xcce560) needs +0xdc without a done bit, so a stop abandons the picture. run ticks are xpro-lab's 3 ms engine step; no data moves.",
+    "basis": "Resize engine of X-T20 2.11 (step marker 0x0602333x; after a still it holds buffers 0x9a94000/0x9ae8000 with geometry 0x77009f, 160x120): started by +0x04 bit 0, finishes with +0xdc bit 0 and interrupt 131 (handler 0xcce510 writes +0xdc); +0xdc reads 0x01000100 when idle. 0xc6cc08 stops it: it waits for +0xdc = 0x01000100, writes 0 to +0x00 and waits for bit 0. The abort 0xcce6ac does so in the middle of a picture when movie playback changes speed, and the next run (0xcce560) needs +0xdc without a done bit, so a stop abandons the picture. Run ticks use xpro-lab's 3 ms engine step. GFX 50R 3.11 movie playback programs format 0x11110002 here, scaling 1920x1080 from the converter to 1024x576 at scanout buffer +0x30000 (96 rows). Use the shared packed 4:2:2 resizer even without a still development profile.",
     "order": 31
   }
 }

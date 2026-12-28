@@ -10,5 +10,10 @@
       "output": "interrupt",
       "line": 137
     }
-  ]
+  ],
+  "device": {
+    "model": "xpp_movie_codec",
+    "samples_per_tick": 8,
+    "basis": "Movie codec of X-T20 2.11 at 0xfffcc000 (library 0x1553900..0x1556f00). The driver registers 0x155397c for source 0x3e, GIC line 137. The registers keep the offsets of the EXR II codec 0xfff60000, with the event word split into enable, status and clear at +0xc24..+0xc30. Playback gives it two 8 MiB stream windows at 0x8000000 and 0x8800000 and three picture buffers (table 0x2b1d400). The speed is declared, not measured: one 1920x1088 picture takes 5.4 ms, a third of a frame at 60 pictures a second. Movie codec of X-T2 4.41 at 0xfffcc000, with the X-T20's register law. The stock firmware gives it the X-T20 commands and stream windows, and with this model it plays a 1920x1080 X-T20 movie in the emulator, so the picture events arrive on GIC line 137 as well. The speed is the X-T20's: declared, not measured. X-H1 2.15 uses the same picture commands, with 16 MiB stream windows on playback. The encode command supplies packed 4:2:2 input at +0x400 and returns the picture bit count at +0xd88 and +0xd8c. The firmware writes the MOV container."
+  }
 }

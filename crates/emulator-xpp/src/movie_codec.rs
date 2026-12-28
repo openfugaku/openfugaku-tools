@@ -1,4 +1,4 @@
-//! X-Processor Pro movie codec at 0xfffcc000: playback decoding.
+//! X-Processor Pro movie codec at 0xfffcc000: playback and recording.
 //!
 //! This is the EXR II AVC codec 0xfff60000 (`avc.md` of
 //! `fujimod-emulator-exr2-isp-output`) one generation later. The picture
@@ -22,12 +22,18 @@
 //! | `c20` bits 2-3 / 4   | Mode (1 encode, 2 decode); the table load is running         |
 //! | `c24`, `c28`, `c2c`  | Event enable, enabled events, raw events                     |
 //! | `c30`                | Clears the events written as ones                            |
+//! | `d88`, `d8c`         | Low and high half of an encoded picture's bit count          |
+//! | `e00`, `e04`         | Coded width and height of an encode                          |
+//! | `e0c`, `e14`         | Frame rate (23, 29, 59 for 24, 30, 60); IDR interval         |
+//! | `e20`                | Target rate, modeled in decimal kilobytes per second         |
+//! | `e30`, `e34`         | H.264 `profile_idc` and `level_idc`                          |
 //! | `f1c` bits 0-3       | Number of picture buffers a decode rotates through           |
 //! | `fc0`                | Index of the buffer that holds the decoded picture           |
 //!
 //! Events: bit 9 or 10, the codec used up stream window 0 or 1; bit 11, a
-//! picture is decoded; bit 13 or 14, a decode session failed (the library then
-//! only closes it); bit 15, an encode session finished. The library reads
+//! picture is decoded; bit 12, a picture is encoded; bit 13 or 14, a decode
+//! session failed (the library then only closes it); bit 14, an encode session
+//! paused; bit 15, an encode session finished. The library reads
 //! `c28`, clears one event through `c30`, then waits for it to read clear in
 //! `c2c`. The line is high while an enabled event is pending.
 //!
@@ -37,7 +43,7 @@
 //! one behind for rewind), also while the codec reads window 1. It then pauses
 //! through 0x15555a0 and starts the next picture without waiting and without a
 //! release; an event 14 there ends the playback with "READ ERROR". Pausing a
-//! picture in flight and finishing belong to an encode and refuse.
+//! picture in flight refuses.
 //!
 //! A decode takes one picture of an Annex B stream from the windows, starting
 //! where the last picture ended, and moves to the other window when it reaches
@@ -51,10 +57,25 @@
 //! the cropped picture repeats its last line; slots rotate in order; a picture
 //! takes the profile's time. A malformed stream refuses.
 //!
-//! Encoding refuses at its start command. The layout of the source picture and
-//! the use of the two other addresses of an encode are not established. The
-//! setup registers of an encode are stored.
+//! An encode reads one packed 4:2:2 picture, `Y0 Y1 Cb Cr` with two bytes a
+//! sample and no gap between lines, from the first picture address. X-Pro2 5.11
+//! shows the layout: before the first encode of a 1920x1080 movie it fills the
+//! eight lines below the picture, 3840 bytes each from line 1080, with
+//! `00 00 80 80`, which is black in that order. The access unit goes to the
+//! stream windows where the last one ended, padded with zeros to a word; `4ac`
+//! then holds the next one's offset. The library reads `4ac` before each start,
+//! and the unit's length, parameter sets included, from `d88` and `d8c`. Only
+//! a session's first picture carries parameter sets.
+//!
+//! X-T20 2.11 and X-E3 1.32 write 30 at `e10` and 60 at `e14` for 59.94 fps.
+//! The MOV sync samples are 1, 61, ... so the model takes the IDR interval
+//! from `e14`. The software High-profile encoder uses its own rate control,
+//! so sizes and bytes differ from a camera's. The second picture address and
+//! `e10` are stored only.
 
+mod encode;
+
+use encode::{ENCODE_MODE, Session};
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{Cx, Device, state};
 use fujimod_emulator_image_codecs::h264::decode::{self as avc, Bounds, Decoder};
@@ -142,6 +163,8 @@ struct State {
     history_lengths: Vec<usize>,
     /// The coded pictures since the last IDR outgrew the checkpoint bounds.
     history_truncated: bool,
+    #[serde(default)]
+    session: Session,
 }
 pub struct Codec {
     base: u64,
@@ -151,14 +174,16 @@ pub struct Codec {
     /// Stream bytes read and not decoded: the start of a picture that
     /// continues in the next window, or the zeros that close the last one.
     carried: Arc<[u8]>,
-    /// Parameter sets of the session, prepended to an IDR that has none.
+    /// Parameter sets of the session; a decode prepends them to an IDR that
+    /// has none.
     parameters: Arc<[u8]>,
-    /// The picture in flight.
+    /// The picture in flight: decoded samples, or an encode's access unit.
     picture: Arc<[u8]>,
     /// Coded pictures since the last IDR. Decoding them again rebuilds the
-    /// host decoder after a restore.
+    /// host decoder after a restore; an encode keeps its planar inputs instead.
     history: Vec<Arc<[u8]>>,
     decoder: Option<Decoder>,
+    encoder: Option<fujimod_emulator_image_codecs::h264::Codec>,
 }
 
 /// Length of the first picture in `stream`, without its trailing zeros. `None`
@@ -265,6 +290,7 @@ impl Codec {
             picture: Arc::from([]),
             history: Vec::new(),
             decoder: None,
+            encoder: None,
         })
     }
     /// The registers the library uses.
@@ -299,7 +325,7 @@ impl Codec {
         self.state.events |= events;
         self.update_line(cx);
     }
-    /// Drop the decode in flight.
+    /// Drop the work in flight.
     fn abandon(&mut self) {
         self.state.pending = None;
         self.state.waiting = false;
@@ -308,16 +334,14 @@ impl Codec {
     }
     fn initialize(&mut self, cx: &mut Cx<'_>) {
         self.abandon();
+        self.reset_encode();
         self.state.table_due = None;
         self.state.mode = 0;
         self.state.window = 0;
         self.state.offset = 0;
         self.state.released = [false; 2];
         self.state.next_buffer = 0;
-        self.state.history_truncated = false;
         self.carried = Arc::from([]);
-        self.parameters = Arc::from([]);
-        self.history.clear();
         self.decoder = None;
         self.set(HALT, 0);
         self.set(DECODED_BUFFER, 0);
@@ -339,6 +363,7 @@ impl Codec {
                 self.initialize(cx);
                 Ok(())
             }
+            0x1000 if self.state.mode == ENCODE_MODE => self.pause_encode(cx),
             0x1000 if self.state.pending.is_none() && !self.state.waiting => {
                 self.state.window = 0;
                 self.state.offset = 0;
@@ -351,14 +376,15 @@ impl Codec {
                 Ok(())
             }
             0x4000 => self.start_decode(cx),
-            0x2000 | 0x8000 => {
-                cx.unsupported("movie encoding is not modeled");
-                Ok(())
-            }
+            0x2000 => self.finish_encode(cx),
+            0x8000 => self.start_encode(cx),
             _ => Err(format!("movie codec command {value:#x} is unknown")),
         }
     }
     fn start_decode(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
+        if self.state.mode == ENCODE_MODE {
+            return Err("movie decode started in an encode session".into());
+        }
         if self.state.pending.is_some() || self.state.waiting {
             return Err("movie decode started while a picture is in flight".into());
         }
@@ -457,7 +483,7 @@ impl Codec {
             format!("movie picture {number} of {} bytes: {error}", coded.len())
         })?;
         let picture = coded_i420(&picture);
-        self.remember(coded);
+        self.remember(coded.into());
         let buffers = self.word(BUFFER_COUNT) & 0xf;
         if buffers == 0 {
             return Err("movie decode has no picture buffers".into());
@@ -479,7 +505,7 @@ impl Codec {
         self.picture = picture.into();
         Ok(())
     }
-    fn remember(&mut self, coded: Vec<u8>) {
+    fn remember(&mut self, coded: Arc<[u8]>) {
         let bytes: usize = self.history.iter().map(|picture| picture.len()).sum();
         if self.history.len() >= MAX_HISTORY || bytes + coded.len() > MAX_HISTORY_BYTES {
             self.state.history_truncated = true;
@@ -487,7 +513,7 @@ impl Codec {
         if self.state.history_truncated {
             self.history.clear();
         } else {
-            self.history.push(coded.into());
+            self.history.push(coded);
         }
     }
     fn snapshot(&self) -> State {
@@ -515,7 +541,7 @@ impl Codec {
             .any(|(&offset, &value)| offset & 3 != 0 || !Self::valid(offset) || value == 0)
             || state.events & !EVENTS != 0
             || state.irq_level != (state.events & enable != 0)
-            || !matches!(state.mode, 0 | DECODE_MODE)
+            || !matches!(state.mode, 0 | ENCODE_MODE | DECODE_MODE)
             || state.window > 1
             || state.used & !(WINDOW_USED[0] | WINDOW_USED[1]) != 0
             || state.offset != 0 && state.offset >= window(STREAM[state.window].1) & 0xfff_ffff
@@ -524,7 +550,13 @@ impl Codec {
             || state.history_lengths.iter().sum::<usize>() > MAX_HISTORY_BYTES
             || state.parameters_len > MAX_PARAMETERS
             || state.carried_len > MAX_CODED + FETCH as usize
-            || state.pending.is_some() != (state.picture_len != 0)
+            || (state.pending.is_some() || state.session.coded.is_some())
+                != (state.picture_len != 0)
+            || !state
+                .session
+                .valid(state.picture_len, &state.history_lengths)
+            || state.mode == ENCODE_MODE && (state.pending.is_some() || state.waiting)
+            || state.mode != ENCODE_MODE && state.session.config.is_some()
             || state.pending.is_some() && state.waiting
         {
             return Err("movie codec checkpoint state differs".into());
@@ -587,6 +619,9 @@ impl Device for Codec {
                 self.set(HALT, value & !HALTED);
                 if value & HALT_REQUEST != 0 {
                     self.abandon();
+                    if self.state.mode == ENCODE_MODE {
+                        self.reset_encode();
+                    }
                 }
             }
             COMMAND => {
@@ -630,12 +665,17 @@ impl Device for Codec {
             let used = std::mem::take(&mut self.state.used);
             self.raise(cx, PICTURE_DECODED | used);
         }
+        self.advance_encode(cx);
     }
     fn next_deadline(&self, _now: u64) -> Option<u64> {
-        [self.state.table_due, self.state.pending.map(|p| p.deadline)]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.state.table_due,
+            self.state.pending.map(|p| p.deadline),
+            self.state.session.deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
     fn save(&self) -> Value {
         json!({
@@ -648,6 +688,7 @@ impl Device for Codec {
             "released": self.state.released,
             "waiting": self.state.waiting,
             "pending": self.state.pending,
+            "encode": self.state.session,
             "pictures": self.state.pictures,
             "stream_bytes": self.state.stream_bytes,
         })
@@ -674,6 +715,7 @@ impl Device for Codec {
         self.picture = saved.blobs()[2].clone();
         self.history = saved.blobs()[3..].to_vec();
         self.decoder = None;
+        self.encoder = None;
         Ok(())
     }
     fn fingerprint(&self) -> Result<Value, String> {
@@ -948,7 +990,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_commands_and_encoding_refuse() {
+    fn unknown_commands_and_unset_encodes_refuse() {
         let mut h = TestHost::new();
         let mut d = opened(&mut h, [0x2000, 0x2000]);
         let refusal = |d: &mut Codec, h: &mut TestHost, value: u64| {
@@ -960,7 +1002,272 @@ mod tests {
         for encoding in [0x2000, 0x8000] {
             assert!(refusal(&mut d, &mut h, encoding).contains("not modeled"));
         }
+        for (offset, value) in ENCODE_SETUP {
+            write(&mut d, &mut h, BASE + offset, value);
+        }
+        write(&mut d, &mut h, BASE + 0xe38, 0x9000);
+        assert!(refusal(&mut d, &mut h, 0x8000).contains("+0xe38"));
         h.ram_write(WINDOWS[0], &[1, 2, 3, 4]).unwrap();
         assert!(refusal(&mut d, &mut h, 0x4000).contains("no start code"));
+    }
+
+    /// The library's setup of an encode, for a 32x16 movie in groups of two.
+    const ENCODE_SETUP: [(u64, u32); 12] = [
+        (0xe00, WIDTH as u32),
+        (0xe04, HEIGHT as u32),
+        (0xe0c, 59),
+        (0xe10, 1),
+        (0xe14, 2),
+        (0xe20, 100),
+        (0xe30, 100),
+        (0xe34, 42),
+        (0xe38, 0x8000),
+        (0xe44, 4),
+        (0xe48, 0x400),
+        (0xea0, 0x100),
+    ];
+    /// A packed picture of blocks, shifted by `n`.
+    fn packed(n: usize) -> Vec<u8> {
+        (0..WIDTH * HEIGHT / 2)
+            .flat_map(|pair| {
+                let luma = |x: usize| if (x + 4 * n) % 16 < 8 { 60 } else { 180 };
+                let x = pair * 2 % WIDTH;
+                [luma(x), luma(x + 1), 100, 160]
+            })
+            .collect()
+    }
+    fn recording(h: &mut TestHost, sizes: [u32; 2]) -> Codec {
+        let mut d = opened(h, sizes);
+        write(&mut d, h, BASE + EVENT_ENABLE, 0xd600);
+        for (offset, value) in ENCODE_SETUP {
+            write(&mut d, h, BASE + offset, value);
+        }
+        d
+    }
+    /// Encode picture `n` and return its bytes in the stream windows.
+    fn encoded(d: &mut Codec, h: &mut TestHost, n: usize, sizes: [u32; 2]) -> Vec<u8> {
+        h.ram_write(BUFFERS[0], &packed(n)).unwrap();
+        let from = read(d, h, BASE + STREAM_OFFSET) as usize;
+        let window = usize::from(read(d, h, BASE + STREAM_CONTROL) as u32 & CURRENT_WINDOW != 0);
+        write(d, h, BASE + COMMAND, 0x8000);
+        assert!(!line(h), "the picture takes time");
+        let deadline = d.next_deadline(h.now).unwrap();
+        advance(d, h, deadline);
+        assert!(line(h));
+        let bits = read(d, h, BASE + CODED_BITS[1]) << 16 | read(d, h, BASE + CODED_BITS[0]);
+        let length = (bits as usize).div_ceil(8);
+        let first = length.min(sizes[window] as usize - from);
+        let cx = h.cx();
+        let mut bytes = cx
+            .ram_bytes(WINDOWS[window] + from as u64, first)
+            .unwrap()
+            .to_vec();
+        bytes.extend_from_slice(&cx.ram_bytes(WINDOWS[window ^ 1], length - first).unwrap());
+        bytes
+    }
+
+    #[test]
+    fn an_encode_writes_pictures_that_decode_and_finishes() {
+        let sizes = [0x2000, 0x2000];
+        let mut h = TestHost::new();
+        let mut d = recording(&mut h, sizes);
+        let mut decoder = Decoder::new_movie(&[]).unwrap();
+        let mut parameters = Vec::new();
+        for n in 0..5 {
+            let mut unit = encoded(&mut d, &mut h, n, sizes);
+            assert_eq!(has_nal(&unit, 7), n == 0, "only the first has an SPS");
+            assert_eq!(has_nal(&unit, 5), n % 2 == 0, "groups of two");
+            acknowledge(&mut d, &mut h, 1 << 12);
+            assert!(!line(&h));
+            if n == 0 {
+                parameters = avc::parameter_sets(&unit).unwrap();
+                assert_eq!(parameters[5], 100, "High profile SPS");
+                assert_eq!(parameters[7], 42, "level from the encoder setup");
+            } else if n % 2 == 0 {
+                unit.splice(0..0, parameters.iter().copied());
+            }
+            let shown = decoder.decode_movie_unit(&unit).unwrap();
+            assert_eq!(
+                (shown.sequence.width, shown.sequence.height),
+                (WIDTH, HEIGHT)
+            );
+            for (x, luma) in shown.i420[..WIDTH].iter().enumerate() {
+                let expected = packed(n)[x / 2 * 4 + x % 2];
+                assert!(
+                    luma.abs_diff(expected) < 24,
+                    "picture {n} sample {x}: {luma}"
+                );
+            }
+            assert!(shown.i420[WIDTH * HEIGHT].abs_diff(100) < 8, "Cb");
+            assert!(shown.i420[WIDTH * HEIGHT * 5 / 4].abs_diff(160) < 8, "Cr");
+        }
+        for (command, event) in [(0x1000, 1 << 14), (0x2000, 1 << 15)] {
+            write(&mut d, &mut h, BASE + COMMAND, command);
+            let deadline = d.next_deadline(h.now).unwrap();
+            advance(&mut d, &mut h, deadline);
+            acknowledge(&mut d, &mut h, event);
+        }
+        assert!(d.next_deadline(h.now).is_none());
+    }
+
+    #[test]
+    fn an_encode_crosses_windows_and_refuses_one_that_is_not_released() {
+        let mut h = TestHost::new();
+        let mut d = recording(&mut h, [0x2000, 0x2000]);
+        let whole = encoded(&mut d, &mut h, 0, [0x2000, 0x2000]);
+        let sizes = [whole.len().next_multiple_of(4) as u32 - 4, 0x2000];
+        let mut h = TestHost::new();
+        let mut d = recording(&mut h, sizes);
+        assert_eq!(encoded(&mut d, &mut h, 0, sizes), whole);
+        acknowledge(&mut d, &mut h, 1 << 9);
+        acknowledge(&mut d, &mut h, 1 << 12);
+        assert_eq!(read(&mut d, &mut h, BASE + STREAM_OFFSET), 4);
+        assert_ne!(
+            read(&mut d, &mut h, BASE + STREAM_CONTROL) as u32 & CURRENT_WINDOW,
+            0
+        );
+        d.state.released[1] = false;
+        let error = d.start_encode(&mut h.cx()).unwrap_err();
+        assert!(error.contains("not been released"), "{error}");
+    }
+
+    #[test]
+    fn a_window_released_during_encode_stays_available_after_dma() {
+        let mut h = TestHost::new();
+        let mut d = recording(&mut h, [4, 0x2000]);
+        h.ram_write(BUFFERS[0], &packed(0)).unwrap();
+        write(&mut d, &mut h, BASE + COMMAND, 0x8000);
+        assert_eq!(d.state.released, [false, true]);
+        write(
+            &mut d,
+            &mut h,
+            BASE + STREAM_CONTROL,
+            STREAM_ENABLE | RELEASE[0],
+        );
+        let deadline = d.next_deadline(h.now).unwrap();
+        advance_from_checkpoint(&mut d, &mut h, deadline);
+        assert_eq!(d.state.released, [true, true]);
+        acknowledge(&mut d, &mut h, 1 << 9);
+        acknowledge(&mut d, &mut h, 1 << 12);
+    }
+
+    #[test]
+    fn interrupted_or_refused_first_picture_cannot_become_a_reference() {
+        let sizes = [4, 0x2000];
+        let mut h = TestHost::new();
+        let mut d = recording(&mut h, sizes);
+        let mut fresh = recording(&mut h, sizes);
+        let expected = encoded(&mut fresh, &mut h, 1, sizes);
+        acknowledge(&mut fresh, &mut h, 1 << 9);
+        acknowledge(&mut fresh, &mut h, 1 << 12);
+        h.ram_write(BUFFERS[0], &packed(0)).unwrap();
+        h.ram_write(WINDOWS[0], &[42; 4]).unwrap();
+        write(&mut d, &mut h, BASE + STREAM[1].0, WINDOWS[0] as u32);
+        assert!(d.start_encode(&mut h.cx()).unwrap_err().contains("overlap"));
+        assert!(d.next_deadline(h.now).is_none());
+        assert!(d.history.is_empty());
+        write(&mut d, &mut h, BASE + STREAM[1].0, WINDOWS[1] as u32);
+        write(&mut d, &mut h, BASE + COMMAND, 0x8000);
+        write(&mut d, &mut h, BASE + HALT, HALT_REQUEST);
+        advance(&mut d, &mut h, 1000);
+        assert_eq!(&h.cx().ram_bytes(WINDOWS[0], 4).unwrap()[..], &[42; 4]);
+        assert!(!line(&h));
+        write(&mut d, &mut h, BASE + HALT, 0);
+        assert_eq!(encoded(&mut d, &mut h, 1, sizes), expected);
+    }
+
+    #[test]
+    fn a_checkpoint_needs_every_full_picture_of_the_current_group() {
+        let mut h = TestHost::new();
+        let sizes = [0x2000, 0x2000];
+        let mut d = recording(&mut h, sizes);
+        encoded(&mut d, &mut h, 0, sizes);
+        let saved = d.checkpoint().unwrap();
+        let mut state = d.snapshot();
+        state.history_lengths.clear();
+        let missing = Checkpoint::encode(d.name(), &state)
+            .unwrap()
+            .with_blobs(saved.blobs()[..3].to_vec());
+        assert!(d.validate_checkpoint(&missing).is_err());
+        let mut blobs = saved.blobs().to_vec();
+        blobs[3] = Arc::from([1u8]);
+        state.history_lengths.push(1);
+        let short = Checkpoint::encode(d.name(), &state)
+            .unwrap()
+            .with_blobs(blobs);
+        assert!(d.restore_checkpoint(&short).is_err());
+        d.validate_checkpoint(&saved).unwrap();
+    }
+
+    #[test]
+    fn the_higher_rate_setup_uses_the_long_idr_interval() {
+        let mut h = TestHost::new();
+        let mut d = recording(&mut h, [0x2000, 0x2000]);
+        for (offset, word) in [(0xe10, 30), (0xe14, 60), (0xe20, 12417), (0xe34, 50)] {
+            write(&mut d, &mut h, BASE + offset, word);
+        }
+        let unit = encoded(&mut d, &mut h, 0, [0x2000, 0x2000]);
+        let config = d.state.session.config.unwrap();
+        assert_eq!(config.bitrate, 99_336_000);
+        assert_eq!(config.gop, 60);
+        assert_eq!(config.frames_per_second, 60);
+        assert_eq!(avc::parameter_sets(&unit).unwrap()[7], 50);
+    }
+
+    #[test]
+    fn finishing_an_in_flight_picture_survives_a_checkpoint() {
+        let mut h = TestHost::new();
+        let mut d = recording(&mut h, [4, 0x2000]);
+        h.ram_write(BUFFERS[0], &packed(0)).unwrap();
+        write(&mut d, &mut h, BASE + COMMAND, 0x8000);
+        write(&mut d, &mut h, BASE + COMMAND, 0x2000);
+        let saved = d.checkpoint().unwrap();
+        let mut restored = Codec::new(BASE, LINE, 64).unwrap();
+        restored.restore_checkpoint(&saved).unwrap();
+        let due = restored.next_deadline(h.now).unwrap();
+        advance(&mut restored, &mut h, due - 1);
+        assert!(!line(&h));
+        advance(&mut restored, &mut h, due);
+        assert_eq!(&h.cx().ram_bytes(WINDOWS[0], 4).unwrap()[..], &[0, 0, 0, 1]);
+        acknowledge(&mut restored, &mut h, 1 << 9);
+        assert!(line(&h));
+        acknowledge(&mut restored, &mut h, 1 << 12);
+        assert!(!line(&h));
+        let finish = restored.next_deadline(h.now).unwrap();
+        assert!(finish > due);
+        advance(&mut restored, &mut h, finish);
+        acknowledge(&mut restored, &mut h, 1 << 15);
+        assert!(restored.next_deadline(h.now).is_none());
+        assert!(restored.state.session.config.is_none());
+        for command in [0x1000, 0x2000] {
+            let mut cx = h.cx();
+            restored.write(&mut cx, BASE + COMMAND, 4, command);
+            assert!(
+                cx.take_refusal()
+                    .unwrap()
+                    .contains("without an encode session")
+            );
+            restored
+                .validate_checkpoint(&restored.checkpoint().unwrap())
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_checkpoint_in_a_group_continues_with_the_same_bytes() {
+        let sizes = [0x2000, 0x2000];
+        let mut h = TestHost::new();
+        let mut d = recording(&mut h, sizes);
+        write(&mut d, &mut h, BASE + 0xe14, 30);
+        for n in 0..2 {
+            encoded(&mut d, &mut h, n, sizes);
+            acknowledge(&mut d, &mut h, 1 << 12);
+        }
+        let saved = d.checkpoint().unwrap();
+        let mut restored = Codec::new(BASE, LINE, 64).unwrap();
+        restored.restore_checkpoint(&saved).unwrap();
+        let expected = encoded(&mut d, &mut h, 2, sizes);
+        acknowledge(&mut d, &mut h, 1 << 12);
+        assert_eq!(encoded(&mut restored, &mut h, 2, sizes), expected);
     }
 }

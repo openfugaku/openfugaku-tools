@@ -1575,6 +1575,9 @@ pub struct RegisterBlockCommand {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareRegisterBlockJob"))]
 pub struct RegisterBlockJob {
+    /// Packed picture resize for playback independent of still development.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resize_profile: Option<String>,
     /// Level interrupt line of the job status.
     pub irq_route: u32,
     /// Start bit.
@@ -1599,6 +1602,9 @@ pub struct RegisterBlockJob {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareRegisterBlockFrames"))]
 pub struct RegisterBlockFrames {
+    /// This unit writes the live-view scene to the movie input buffers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recording_output: bool,
     /// Interrupt line of the frame edge.
     pub irq_route: u32,
     /// Frame period in device ticks, the frame sync's.
@@ -2179,6 +2185,9 @@ pub struct RegisterLayouts {
     /// Declared X-Processor Pro converter of stored picture formats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xpp_image_converter: Option<XppPictureUnit>,
+    /// Declared X-Processor Pro mapper of one stored picture onto another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xpp_picture_mapper: Option<XppPictureUnit>,
     /// Declared HDMI transmitter without a sink.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hdmi_tx: Option<HdmiTransmitter>,

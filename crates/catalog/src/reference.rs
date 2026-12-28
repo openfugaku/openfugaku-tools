@@ -542,6 +542,7 @@ impl Soc {
                     | crate::soc::BlockDevice::H264Encoder { .. }
                     | crate::soc::BlockDevice::XppMovieCodec { .. }
                     | crate::soc::BlockDevice::XppImageConverter { .. }
+                    | crate::soc::BlockDevice::XppPictureMapper { .. }
                     | crate::soc::BlockDevice::Xp5Timer { .. }
                     | crate::soc::BlockDevice::Xp5TimerExtended { .. }
                     | crate::soc::BlockDevice::SerialFlashAperture { .. }

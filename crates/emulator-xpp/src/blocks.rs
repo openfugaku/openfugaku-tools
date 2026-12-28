@@ -19,11 +19,18 @@
 //!
 //! A live-view output unit may declare a uniform image: before each frame
 //! interrupt it writes `lines` lines of packed 4:2:2 pixel pairs (Y0 Y1 Cb Cr)
-//! to the buffer at +0xc0, +0xc4 pixels wide (two bytes per pixel). The
-//! firmware moves +0xc0 through its buffers between frames (unit 1:
+//! to the buffer at +0xc0, +0xc4 pixels wide (two bytes per pixel). Starting
+//! the unit latches the first buffer together with its geometry. The next
+//! address can be supplied before completion, as X100F 2.12 does when
+//! switching from preview to movie. The firmware moves +0xc0 through its
+//! buffers between frames (unit 1:
 //! 0xa7d6000 + 0x180000*k, 720 pixels) and the display shows the buffer the
-//! unit finished last. Other data the unit or the rest of the pipeline moves
-//! is not modeled. Instead of the uniform image a unit may declare the
+//! unit finished last. Once the firmware has programmed the output size at
+//! +0x18 (lines less one in the high half: X-Pro2 5.11 writes 0x27f03bf for
+//! its 960x640 live view and 0x437077f on unit 0 for a 1920x1080 movie), the
+//! unit writes that many lines instead. Other data the unit or the rest of
+//! the pipeline moves is not modeled. Instead of the uniform image a unit
+//! may declare the
 //! virtual post-ISP scene ([`fujimod_virtual_scene::PROFILE`]: color bars, a
 //! ramp and a moving square, BT.601 limited 4:2:2), sampled over the whole
 //! scene into the programmed width and `lines`, one phase per frame.
@@ -320,6 +327,15 @@ fn whole(scene: fujimod_virtual_scene::Scene) -> fujimod_virtual_scene::Crop {
         height: scene.height,
     }
 }
+/// The output registers for a single frame. Reprogramming the unit for a
+/// larger picture must not extend the write past the current buffer.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FrameBuffer {
+    address: u32,
+    width: u32,
+    output_size: u32,
+}
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct State {
@@ -328,6 +344,9 @@ struct State {
     due: Option<u64>,
     #[serde(default, skip_serializing_if = "is_zero")]
     frames: u64,
+    /// Current frame destination when the CPU can already queue the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    frame_buffer: Option<FrameBuffer>,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     status: u32,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -342,6 +361,9 @@ struct State {
     #[serde(default, skip_serializing_if = "is_zero")]
     merge_skipped: u64,
 }
+/// Output size of a live-view unit: samples in a line less one (low half) and
+/// lines less one (high half).
+const OUTPUT_SIZE: u64 = 0x18;
 const BUFFER: u64 = 0xc0;
 const WIDTH: u64 = 0xc4;
 fn is_zero(n: &u64) -> bool {
@@ -1087,19 +1109,45 @@ impl Block {
         self.image = Some((lines, picture));
         Ok(self)
     }
+    fn programmed_buffer(&self) -> FrameBuffer {
+        let word = |o| self.state.words.get(&o).copied().unwrap_or(0);
+        FrameBuffer {
+            address: word(BUFFER),
+            width: word(WIDTH),
+            output_size: word(OUTPUT_SIZE),
+        }
+    }
+    fn latch_buffer(&mut self) {
+        let next = self.programmed_buffer();
+        let current = self.state.frame_buffer.map_or(0, |frame| frame.address);
+        self.state.frame_buffer = (next.address != 0 && next.address != current).then_some(next);
+    }
     fn write_image(&self, cx: &mut Cx<'_>) {
         let Some((lines, picture)) = &self.image else {
             return;
         };
-        let word = |o| self.state.words.get(&o).copied().unwrap_or(0);
-        let (address, width) = (word(BUFFER), word(WIDTH));
+        let FrameBuffer {
+            address,
+            width,
+            output_size,
+        } = self
+            .state
+            .frame_buffer
+            .unwrap_or_else(|| self.programmed_buffer());
         if width == 0 {
             return;
         }
         if width & 1 != 0 || width > 0x2000 {
             return cx.fail("Unsupported live-view line width");
         }
-        let (width, lines) = (u64::from(width), u64::from(*lines));
+        let lines = match output_size {
+            0 => *lines,
+            size => (size >> 16) + 1,
+        };
+        if lines > 4096 {
+            return cx.fail("Unsupported live-view line count");
+        }
+        let (width, lines) = (u64::from(width), u64::from(lines));
         // A film without a declared picture develops the board's picture,
         // when it shows one, at the brightness the board declares.
         let board = match (picture, &self.film_picture) {
@@ -1309,6 +1357,7 @@ impl Device for Block {
             } else {
                 self.state.words.insert(base, merged);
             }
+            self.publish();
             return;
         }
         // A driver resets an engine by clearing the ready bit beside the start
@@ -1389,6 +1438,11 @@ impl Device for Block {
         }
         self.publish();
         if let Some(frames) = self.frames {
+            if !self.started(&frames) {
+                self.state.frame_buffer = None;
+            } else if self.image.is_some() && self.state.due.is_none() {
+                self.latch_buffer();
+            }
             self.state.due = match (self.started(&frames), self.state.due) {
                 (false, _) => None,
                 (true, Some(at)) => Some(at),
@@ -1448,6 +1502,11 @@ impl Device for Block {
             return;
         }
         self.write_image(cx);
+        // An address queued before the edge belongs to the following
+        // frame. Otherwise the driver can supply it after the interrupt.
+        if self.state.frame_buffer.is_some() {
+            self.latch_buffer();
+        }
         cx.set_irq(frames.irq, true);
         cx.set_irq(frames.irq, false);
         self.state.frames += 1;
@@ -1517,6 +1576,7 @@ impl Block {
             .iter()
             .any(|(o, v)| o & 3 != 0 || *o >= self.size || *v == 0)
             || self.frames.is_some() && started != state.due.is_some()
+            || state.frame_buffer.is_some() && (!started || self.image.is_none())
             || self.frames.is_none() && self.job.is_none() && state.due.is_some()
             || self.job.is_none() && (state.status != 0 || state.jobs != 0)
             || self.job.is_some_and(|j| match j.status {
@@ -1806,11 +1866,72 @@ mod tests {
         write(&mut unit, &mut h, BASE + BUFFER, 0x2000);
         advance(&mut unit, &mut h, 20);
         assert_eq!(h.ram[0x2000..0x2004], [73, 73, 114, 138]);
+        // The programmed output size replaces the declared line count.
+        write(&mut unit, &mut h, BASE + BUFFER, 0x3000);
+        write(&mut unit, &mut h, BASE + OUTPUT_SIZE, 1 << 16 | 3);
+        advance(&mut unit, &mut h, 30);
+        assert_eq!(h.ram[0x300c..0x3010], [73, 73, 114, 138]);
+        assert_eq!(h.ram[0x3010], 0);
         write(&mut unit, &mut h, BASE + WIDTH, 3);
-        h.now = 30;
+        h.now = 40;
         let mut cx = h.cx();
         unit.advance(&mut cx);
         assert_eq!(cx.refusal(), Some("Unsupported live-view line width"));
+    }
+
+    #[test]
+    fn an_early_buffer_swap_preserves_frame_geometry_across_restore() {
+        use fujimod_emulator_devices::test_host::advance;
+        let frames = Frames {
+            start: (0xc8, 1 << 28),
+            stopped: (0xd8, 0x100),
+            irq: 107,
+            period: 10,
+        };
+        let block = || {
+            Block::new(BASE, 0x200, vec![], Some(frames))
+                .unwrap()
+                .with_live_view_image(480, [73, 114, 138])
+                .unwrap()
+        };
+        let mut unit = block();
+        let mut h = TestHost::new();
+        h.ram[0x1008..0x1020].fill(0xa5);
+        write(&mut unit, &mut h, BASE + WIDTH, 4);
+        write(&mut unit, &mut h, BASE + OUTPUT_SIZE, 3); // one line
+        write(&mut unit, &mut h, BASE + BUFFER, 0x1000);
+        write(&mut unit, &mut h, BASE + 0xc8, 1 << 28);
+        // Queue an 8 x 2 frame before the 4 x 1 frame finishes.
+        write(&mut unit, &mut h, BASE + BUFFER, 0x2000);
+        write(&mut unit, &mut h, BASE + WIDTH, 8);
+        write(&mut unit, &mut h, BASE + OUTPUT_SIZE, 1 << 16 | 7);
+        let mut restored = block();
+        restored
+            .restore_checkpoint(&unit.checkpoint().unwrap())
+            .unwrap();
+        advance(&mut restored, &mut h, 10);
+        assert_eq!(h.ram[0x1004..0x1008], [73, 73, 114, 138]);
+        assert_eq!(h.ram[0x1008..0x1020], [0xa5; 24]);
+        assert_eq!(h.ram[0x2000], 0);
+        write(&mut restored, &mut h, BASE + BUFFER, 0x3000);
+        write(&mut restored, &mut h, BASE + WIDTH, 4);
+        write(&mut restored, &mut h, BASE + OUTPUT_SIZE, 3);
+        advance(&mut restored, &mut h, 20);
+        assert_eq!(h.ram[0x2000], 73);
+        assert_eq!(h.ram[0x201c..0x2020], [73, 73, 114, 138]);
+        assert_eq!(h.ram[0x2020], 0);
+        assert_eq!(h.ram[0x3000], 0);
+        write(&mut restored, &mut h, BASE + 0xc8, 0);
+        write(&mut restored, &mut h, BASE + BUFFER, 0x4000);
+        write(&mut restored, &mut h, BASE + 0xc8, 1 << 28);
+        advance(&mut restored, &mut h, 30);
+        assert_eq!(h.ram[0x3000], 0);
+        assert_eq!(h.ram[0x4000], 73);
+        write(&mut restored, &mut h, BASE + OUTPUT_SIZE, u32::MAX);
+        h.now = 40;
+        let mut cx = h.cx();
+        restored.advance(&mut cx);
+        assert_eq!(cx.refusal(), Some("Unsupported live-view line count"));
     }
 
     #[test]

@@ -9,6 +9,8 @@ pub const OSD_ENABLE: u32 = 1 << 2;
 pub const VIDEO_FORMAT: u64 = 0x010;
 pub const PACKED_422: u32 = 0x333;
 pub const OUTPUT_SIZE: u64 = 0x014;
+pub const VIDEO_WINDOW_ORIGIN: u64 = 0x020;
+pub const VIDEO_WINDOW_SIZE: u64 = 0x024;
 pub const VIDEO_SIZE: u64 = 0x02c;
 pub const VIDEO_BUFFER: u64 = 0x030;
 /// OSD group mode, low 3 bits. X-T20 and X-T2 firmware write 1; the X-T20
@@ -70,6 +72,25 @@ impl Decoder<'_> {
             && (self.word(VIDEO_FORMAT) != 0
                 || self.word(VIDEO_SIZE) != 0
                 || self.word(VIDEO_BUFFER) != 0)
+    }
+    /// The visible rectangle within the video buffer. In movie REC on the
+    /// X-T20, X-T2 and X-H1, +0x020 holds 37 and +0x024 gives 720 x 405.
+    /// The live DMA starts 37 * 720 * 2 bytes into the 720 x 480 buffer.
+    /// The high half of the origin is inferred to be x, as in the size word.
+    fn video_window(&self, width: u32, height: u32) -> (u32, u32, u32, u32) {
+        let origin = self.word(VIDEO_WINDOW_ORIGIN);
+        let (x, y) = (origin >> 16, origin & 0xffff);
+        let size = self.word(VIDEO_WINDOW_SIZE);
+        if size != 0
+            && let Some((w, h)) = Self::extent(size)
+            && x + w <= width
+            && y + h <= height
+        {
+            (x, y, w, h)
+        } else {
+            // Keep full-plane scanout until a consistent window is programmed.
+            (0, 0, width, height)
+        }
     }
     /// The enabled OSD windows as bit k for window k, or none while the OSD
     /// group is off.
@@ -157,18 +178,19 @@ impl Decoder<'_> {
             layers: Vec::new(),
         };
         if let Some((buffer, w, h)) = plan.video {
+            let (x, y, window_width, window_height) = self.video_window(w, h);
             let plane = Plane {
                 address: 0,
                 stride: w * 2,
-                source_x: 0,
-                source_y: 0,
-                source_width: w,
-                source_height: h,
+                source_x: x,
+                source_y: y,
+                source_width: window_width,
+                source_height: window_height,
                 sampling: None,
-                work_x: 0,
-                work_y: 0,
-                work_width: w,
-                work_height: h,
+                work_x: x,
+                work_y: y,
+                work_width: window_width,
+                work_height: window_height,
                 order: PixelOrder::YyCbCr,
                 alpha: Default::default(),
                 plane_alpha: 255,
@@ -395,9 +417,10 @@ mod tests {
     const RED: [u8; 4] = [255, 0, 0, 255];
     const BLUE: [u8; 4] = [255, 255, 0, 0];
     const CLEAR: [u8; 4] = [0; 4];
+    const WHITE_PAIR: [u8; 4] = [235, 235, 128, 128];
 
-    /// Compose a 2 x 2 output over black from `words` and OSD pixels stored
-    /// at `ram[0..]`, as red, green, blue, alpha pixels.
+    /// Compose over black from `words` and `ram`, as red, green, blue, alpha
+    /// pixels. The default output is 2 x 2.
     fn compose(words: &[(u64, u32)], ram: &[[u8; 4]]) -> Result<Vec<[u8; 4]>, ()> {
         let mut all: BTreeMap<u64, u32> = [
             (CONTROL, OSD_ENABLE),
@@ -411,6 +434,66 @@ mod tests {
             .compose(|address, len| Ok(bytes[address as usize..][..len].to_vec()))?
             .unwrap();
         Ok(rgba.as_chunks::<4>().0.to_vec())
+    }
+
+    #[test]
+    fn movie_video_is_letterboxed_under_a_full_screen_osd() {
+        // A small version of the X-T20 movie window. Unwritten rows contain
+        // zero chroma bytes, which would decode as green if fetched.
+        let words = [
+            (CONTROL, VIDEO_ENABLE | OSD_ENABLE),
+            (OUTPUT_SIZE, 0x3_0002),
+            (VIDEO_FORMAT, PACKED_422),
+            (VIDEO_SIZE, 0x3_0002),
+            (VIDEO_WINDOW_ORIGIN, 1),
+            (VIDEO_WINDOW_SIZE, 0x3_0000),
+            (WINDOW_ENABLE, 1),
+            (LAYER_SIZE, 0x3_0002),
+            (LAYER_BUFFER, 24),
+        ];
+        let mut ram = [CLEAR; 18];
+        ram[2..4].fill(WHITE_PAIR);
+        ram[6] = RED;
+        ram[17] = BLUE;
+        let mut expected = vec![[0, 0, 0, 255]; 12];
+        expected[0] = [255, 0, 0, 255];
+        expected[4..8].fill([255; 4]);
+        expected[11] = [0, 0, 255, 255];
+        assert_eq!(compose(&words, &ram), Ok(expected));
+    }
+
+    #[test]
+    fn a_video_window_keeps_the_buffer_stride_and_packed_luma_phase() {
+        // Show columns 3 and 4 of each six-pixel row, spanning two pairs.
+        let words = [
+            (CONTROL, VIDEO_ENABLE),
+            (OUTPUT_SIZE, 0x5_0001),
+            (VIDEO_FORMAT, PACKED_422),
+            (VIDEO_SIZE, 0x5_0001),
+            (VIDEO_WINDOW_ORIGIN, 0x3_0000),
+            (VIDEO_WINDOW_SIZE, 0x1_0001),
+        ];
+        let left = [235, 16, 128, 128];
+        let right = [16, 235, 128, 128];
+        let ram = [CLEAR, right, left, CLEAR, left, left];
+        let mut expected = vec![[0, 0, 0, 255]; 12];
+        expected[3..5].fill([255; 4]);
+        expected[10] = [255; 4];
+        assert_eq!(compose(&words, &ram), Ok(expected));
+    }
+
+    #[test]
+    fn an_unset_or_inconsistent_window_preserves_full_plane_scanout() {
+        for (origin, size) in [(0, 0), (1, 0x1_0001), (0x1_0000, 0x1_0001), (0, 0x1000)] {
+            let words = [
+                (CONTROL, VIDEO_ENABLE),
+                (VIDEO_FORMAT, PACKED_422),
+                (VIDEO_SIZE, 0x1_0001),
+                (VIDEO_WINDOW_ORIGIN, origin),
+                (VIDEO_WINDOW_SIZE, size),
+            ];
+            assert_eq!(compose(&words, &[WHITE_PAIR; 2]), Ok(vec![[255; 4]; 4]));
+        }
     }
 
     #[test]

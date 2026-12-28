@@ -23,9 +23,11 @@
 //!
 //! Declared, not measured: the sample rate, and `1f4` bit 4 clear, for which the
 //! driver leaves `CCR` alone. Received samples are silence, and transmitted
-//! ones are counted. The FIFO is drained as soon as it is written. A stopped
-//! clock does not hold back a transfer: the driver stops its DMA channel first.
-//! The interrupt output is not wired, because the driver does not use it.
+//! ones are counted. The X-H1 also primes the transmit FIFO from the CPU:
+//! 2.15 at 0xc81630 writes stereo pairs and loops while ISR0 bit 4 is set.
+//! Model a 16-frame FIFO for these writes, committing on the right sample.
+//! The PL330 path accounts for elapsed sample time separately and never
+//! queues its data a second time. The driver polls the FIFO status directly.
 
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{Cx, Device};
@@ -38,11 +40,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// Register window size in bytes.
 pub const WINDOW: u64 = 0x1000;
 const TRANSMITTER_ENABLE: u64 = 0x08;
+const CLOCK_ENABLE: u64 = 0x0c;
 const LEFT: u64 = 0x20;
 const RIGHT: u64 = 0x24;
 const RECEIVE_WORD: u64 = 0x30;
 const TRANSMIT_WORD: u64 = 0x34;
 const INTERRUPT_STATUS: u64 = 0x38;
+const TRANSMIT_TRIGGER: u64 = 0x4c;
+const FIFO_DEPTH: u64 = 16;
 const COMPONENT: u64 = 0x1f4;
 /// `ISR0`: the transmit FIFO is at or below its trigger level.
 const TRANSMIT_EMPTY: u32 = 1 << 4;
@@ -54,6 +59,12 @@ struct State {
     words: BTreeMap<u64, u32>,
     /// Samples transmitted, left and right counted apart.
     transmitted: u64,
+    /// Remaining CPU-written stereo frames in units of 1/tick_hz of a frame.
+    /// This retains fractional frames across reads, including frequent polls.
+    #[serde(default)]
+    tx_load: u64,
+    #[serde(default)]
+    tx_tick: u64,
 }
 impl State {
     fn word(&self, offset: u64) -> u32 {
@@ -98,6 +109,21 @@ impl Port {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
+    /// There is no interrupt sink. Settle the FIFO at each register access,
+    /// before any change to the clock or transmitter enable.
+    fn at(&self, now: u64) -> MutexGuard<'_, State> {
+        let mut state = self.state();
+        if state.tx_load != 0 {
+            if state.word(0) & state.word(TRANSMITTER_ENABLE) & state.word(CLOCK_ENABLE) & 1 != 0 {
+                let elapsed = now.saturating_sub(state.tx_tick);
+                state.tx_load = state
+                    .tx_load
+                    .saturating_sub(elapsed.saturating_mul(self.sample_rate_hz));
+            }
+            state.tx_tick = if state.tx_load == 0 { 0 } else { now };
+        }
+        state
+    }
 }
 impl pl330::Source for Port {
     fn contains(&self, address: u64, len: usize) -> bool {
@@ -134,6 +160,7 @@ impl Controller {
     fn decoded(&self, saved: &Checkpoint) -> Result<State, String> {
         let state: State = saved.decode(self.name())?;
         if !saved.blobs().is_empty()
+            || state.tx_load > self.port.tick_hz.saturating_mul(FIFO_DEPTH)
             || state
                 .words
                 .iter()
@@ -149,11 +176,15 @@ impl Device for Controller {
         "designware-i2s"
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
-        let state = self.port.state();
+        let state = self.port.at(cx.now());
         u64::from(match (address.wrapping_sub(self.port.base), size) {
             (offset, 4) if Self::stored(offset) => state.word(offset),
             (LEFT | RIGHT | 0x40 | 0x44 | COMPONENT, 4) => 0,
-            (INTERRUPT_STATUS, 4) => TRANSMIT_EMPTY,
+            (INTERRUPT_STATUS, 4) => {
+                let level = state.tx_load.div_ceil(self.port.tick_hz);
+                let trigger = u64::from(state.word(TRANSMIT_TRIGGER) & 0xf);
+                if level <= trigger { TRANSMIT_EMPTY } else { 0 }
+            }
             _ => {
                 cx.unmodeled();
                 0
@@ -161,7 +192,7 @@ impl Device for Controller {
         })
     }
     fn write(&mut self, cx: &mut Cx<'_>, address: u64, size: u8, value: u64) {
-        let mut state = self.port.state();
+        let mut state = self.port.at(cx.now());
         match (
             address.wrapping_sub(self.port.base),
             size,
@@ -174,9 +205,24 @@ impl Device for Controller {
                     state.words.insert(offset, value);
                 }
             }
-            (LEFT | RIGHT, 4, Ok(_)) => state.transmitted += 1,
-            // The FIFOs hold nothing to empty.
-            (0x14 | 0x18 | 0x50 | 0x54, 4, Ok(_)) => {}
+            (offset @ (LEFT | RIGHT), 4, Ok(_)) => {
+                state.transmitted += 1;
+                if offset == RIGHT {
+                    state.tx_tick = cx.now();
+                    let frame = self.port.tick_hz;
+                    state.tx_load = state
+                        .tx_load
+                        .saturating_add(frame)
+                        .min(frame.saturating_mul(FIFO_DEPTH));
+                }
+            }
+            (0x18 | 0x54, 4, Ok(value)) => {
+                if value & 1 != 0 {
+                    state.tx_load = 0;
+                    state.tx_tick = 0;
+                }
+            }
+            (0x14 | 0x50, 4, Ok(_)) => {}
             _ => cx.unmodeled(),
         }
     }
@@ -250,6 +296,33 @@ mod tests {
             write(d, &mut TestHost::new(), BASE + TRANSMIT_WORD, 0);
         });
         assert_eq!(d.save(), before);
+    }
+
+    #[test]
+    fn cpu_priming_crosses_the_trigger_and_drains_with_the_clock() {
+        let mut h = TestHost::new();
+        let mut d = playing(&mut h);
+        for _ in 0..4 {
+            write(&mut d, &mut h, BASE + LEFT, 0);
+            assert_eq!(read(&mut d, &mut h, BASE + INTERRUPT_STATUS), 16);
+            write(&mut d, &mut h, BASE + RIGHT, 0);
+        }
+        assert_eq!(read(&mut d, &mut h, BASE + INTERRUPT_STATUS), 0);
+        h.now = 499;
+        write(&mut d, &mut h, BASE + CLOCK_ENABLE, 0);
+        h.now += 10_000;
+        assert_eq!(read(&mut d, &mut h, BASE + INTERRUPT_STATUS), 0);
+        write(&mut d, &mut h, BASE + CLOCK_ENABLE, 1);
+        let saved = d.checkpoint().unwrap();
+        h.now += 500;
+        assert_eq!(read(&mut d, &mut h, BASE + INTERRUPT_STATUS), 0);
+        h.now += 1;
+        assert_eq!(read(&mut d, &mut h, BASE + INTERRUPT_STATUS), 16);
+        d.restore_checkpoint(&saved).unwrap();
+        h.now -= 1;
+        assert_eq!(read(&mut d, &mut h, BASE + INTERRUPT_STATUS), 0);
+        write(&mut d, &mut h, BASE + 0x54, 1);
+        assert_eq!(read(&mut d, &mut h, BASE + INTERRUPT_STATUS), 16);
     }
 
     #[test]

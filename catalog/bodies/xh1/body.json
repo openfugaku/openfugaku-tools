@@ -65,37 +65,6 @@
           }
         },
         {
-          "block_id": "image-converter",
-          "device": {
-            "model": "register_block",
-            "idle_bits": [
-              {
-                "mask": 2147483648,
-                "offset": 0
-              }
-            ],
-            "fixed_words": [
-              {
-                "offset": 96,
-                "value": 1
-              }
-            ],
-            "job": {
-              "start": {
-                "mask": 1,
-                "offset": 0
-              },
-              "status": {
-                "mask": 1,
-                "offset": 100
-              },
-              "ticks": 100000
-            },
-            "basis": "X-H1 2.15 polls +0x000 of the window at 0xfffd5000 on the stock path. The strict emulator stops at the first such read as unowned MMIO; the discovery run shows the read returns 0 on every poll (about 163 M reads of +0x000, one 0 write to +0x000), and nothing else in the window is touched. The window is the playback display engine that the X-T20 2.11 and X-T2 4.41 bodies declare at the same address, and this model takes their register law: bit 31 of +0x000 declared ready, bit 0 starts a scanout, completion is status +0x064 bit 0 after one declared 100000-tick job. That the X-H1 driver shares this law is inferred from the same window and the same poll, not measured. Bases, queue and scanout addresses are not modelled, and the real latency is not measured.",
-            "order": 1001
-          }
-        },
-        {
           "block_id": "block-fff1e000",
           "device": {
             "model": "register_block",

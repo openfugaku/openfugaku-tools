@@ -24,6 +24,7 @@ pub mod keys;
 pub mod lens;
 pub mod movie_codec;
 pub mod picture;
+pub mod picture_mapper;
 pub mod power;
 pub mod pulse_pads;
 pub mod resets;

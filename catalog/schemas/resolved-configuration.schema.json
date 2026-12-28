@@ -3165,6 +3165,32 @@
         },
         {
           "additionalProperties": false,
+          "description": "X-Processor Pro mapper of one stored picture onto another.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "xpp_picture_mapper",
+              "type": "string"
+            },
+            "samples_per_tick": {
+              "description": "Samples stored in one tick.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "samples_per_tick",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "One still-processing engine.",
           "properties": {
             "basis": {
@@ -4694,6 +4720,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "recording_output": {
+          "description": "This unit writes the live-view scene to the movie input buffers.",
+          "type": "boolean"
+        },
         "start": {
           "$ref": "#/$defs/HardwareRegisterIdleBits",
           "description": "Start bit."
@@ -4724,6 +4754,13 @@
             }
           ],
           "description": "Override the default start-bit or interrupt behavior at completion."
+        },
+        "resize_profile": {
+          "description": "Packed picture resize for playback independent of still development.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "start": {
           "$ref": "#/$defs/HardwareRegisterIdleBits",
@@ -19925,6 +19962,17 @@
           },
           "type": "array"
         },
+        "second_shutter_motor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResetShutterInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Independently driven second shutter motor and its own sensors."
+        },
         "sensor_frame": {
           "anyOf": [
             {
@@ -29502,6 +29550,15 @@
           ],
           "description": "Per-site light of the declared wall in camera space, in the same units\nas `linear_rgb`. A caller's picture declared as camera raw light is\nrelative to it: the zone sums divide by this radiance instead of\n`linear_rgb`, and the white-balance references act as flat gains."
         },
+        "color": {
+          "description": "Base of the color register block. Defaults to the still development's\ncolor unit. A board without still development can declare it here.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "daylight": {
           "anyOf": [
             {
@@ -29599,7 +29656,7 @@
               "type": "null"
             }
           ],
-          "description": "Uniform scene developed through the film law and white balance of the\nstill development's color unit, instead of the fixed `ycbcr` pair."
+          "description": "Scene developed through the color unit's film law and white balance\nin place of the fixed `ycbcr` pair."
         },
         "host_image": {
           "anyOf": [
