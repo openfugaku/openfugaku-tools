@@ -97,6 +97,9 @@
       "location": "rear",
       "manual_page": 81,
       "face": "AE-L",
+      "connection_ids": [
+        "controls-adc-9"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Locks exposure while pressed, or until pressed again when AE&AF ON/OFF SWITCH is selected.",
@@ -114,6 +117,9 @@
       "location": "rear",
       "manual_page": 81,
       "face": "AF-L",
+      "connection_ids": [
+        "controls-adc-9"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Locks focus while pressed; in manual focus, can autofocus on the selected subject.",
@@ -1121,6 +1127,9 @@
       "location": "top",
       "manual_page": 44,
       "icon": "record",
+      "connection_ids": [
+        "controls-adc-9"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Starts or stops movie recording.",
@@ -1128,8 +1137,8 @@
       "behavior": {
         "kind": "button",
         "press": {
-          "kind": "debug_key",
-          "name": "MOVIE_REC"
+          "kind": "native_input",
+          "name": "KEY_FUNCTION3"
         }
       }
     },

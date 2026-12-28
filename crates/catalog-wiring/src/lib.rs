@@ -1842,6 +1842,36 @@ mod tests {
     }
 
     #[test]
+    fn xt10_lock_and_movie_buttons_resolve_one_band_per_auto_lever_position() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt10-131")
+            .unwrap();
+        for (name, manual, auto) in [
+            ("AE-LOCK", (0x375e, 0x375c), (0x3772, 0x3770)),
+            ("AF-LOCK", (0x3762, 0x3760), (0x3776, 0x3774)),
+            ("KEY_FUNCTION3", (0x3766, 0x3764), (0x377a, 0x3778)),
+        ] {
+            let key = super::analog_key(&selection, name).unwrap().unwrap();
+            assert_eq!(key.channel, 9, "{name}");
+            let pairs: Vec<_> = key
+                .shifted
+                .iter()
+                .map(|shift| (super::bounds(&shift.band), super::bounds(&shift.rest)))
+                .collect();
+            // Rests: the lever's two bands with no button pressed.
+            assert_eq!(
+                pairs,
+                [
+                    ((true, manual.0, manual.1), (true, 0x3756, 0x3754)),
+                    ((true, auto.0, auto.1), (true, 0x376a, 0x3768)),
+                ],
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn x20_mode_dial_resolves_all_eleven_positions_on_adc3() {
         let selection = ReferenceCatalog::bundled()
             .unwrap()
