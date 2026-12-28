@@ -456,7 +456,9 @@ fn host_render_to_texture_with_linear_minification_matches_cpu_within_one_list()
     let expected = cpu
         .execute_cpu(&words, &mut |_, length| Ok(vec![0; length]))
         .unwrap();
-    if !has_hardware_gpu("host_render_to_texture_with_linear_minification_matches_cpu_within_one_list") {
+    if !has_hardware_gpu(
+        "host_render_to_texture_with_linear_minification_matches_cpu_within_one_list",
+    ) {
         return;
     }
     let actual = Engine::default()
@@ -826,8 +828,9 @@ fn checkpoint_between_vertices_retains_uploaded_program_and_primitive_assembly()
         .execute_cpu(&last, &mut |_, n| Ok(vec![0; n]))
         .unwrap();
     #[cfg(not(target_arch = "wasm32"))]
-    if has_hardware_gpu("checkpoint_between_vertices_retains_uploaded_program_and_primitive_assembly")
-    {
+    if has_hardware_gpu(
+        "checkpoint_between_vertices_retains_uploaded_program_and_primitive_assembly",
+    ) {
         let mut gpu_restored = restored.clone();
         let actual = gpu_restored
             .execute_host_gpu(&last, &mut |_, n| Ok(vec![0; n]))
