@@ -131,7 +131,9 @@
 //!   {id, Y address, C address}. Bit 13 is the decode error (0x13d2510);
 //!   the model never raises it: a stream it cannot decode stops the run.
 //! - The close (`H264_CMD` bit 12), a halt and a new core select end the
-//!   session and drop the decoder.
+//!   session and drop the decoder and a picture in work. When a clip is
+//!   stopped, the driver can close right after a DecStart; it then halts
+//!   without waiting for that picture.
 //!
 //! HEVC decode (X100VI 1.31, PLAY on a recorded H.265 MOV): the same session
 //! with `HEVC_CORESEL` = 0 and `HEVC_INT_EN` = 0x2803; `HEVC_CMD` bit 0 is the
@@ -406,10 +408,15 @@ impl Codec {
         self.state.stream_position = 0;
         self.state.bank = 0;
     }
+    /// The decode session ends, and a picture in work with it.
     fn end_decode(&mut self) {
         self.decoder = None;
         self.hevc_decoder = None;
         self.state.decoded_pictures = 0;
+        if std::mem::take(&mut self.state.decode) && !self.state.encode && !self.state.stop {
+            self.state.due = None;
+            self.state.hevc = false;
+        }
     }
 
     /// Read `length` stream bytes at `position` (bytes since the configuration):
@@ -1899,6 +1906,39 @@ mod tests {
                 .unwrap()
                 .contains("H.264 decode failed")
         );
+    }
+
+    /// Stopping a clip, X100VI 1.31 can write a DecStart, the close right after it and then the
+    /// halt. The picture in work ends with the session and reports nothing, on both cores; the
+    /// next session starts as after any other close.
+    #[test]
+    fn a_close_drops_the_picture_in_work() {
+        let units = coded_units(1);
+        let mut c = Codec::new(IRQ, 1000).unwrap();
+        let mut h = host();
+        open_decode(&mut c, &mut h, 1);
+        assert_eq!(decode_start(&mut c, &mut h, &units[0], true), None);
+        reg(&mut c, &mut h, H264_STATUS, PICTURE_DECODED);
+        let irqs = h.irqs.len();
+        for (command, start, close) in [
+            (H264_CMD, CMD_STOP, CMD_CLOSE),
+            (HEVC_CMD, HEVC_GO, HEVC_CLOSE),
+        ] {
+            reg(&mut c, &mut h, command, start);
+            assert!(c.next_deadline(h.now).is_some());
+            reg(&mut c, &mut h, command, close);
+            assert_eq!(c.next_deadline(h.now), None);
+            h.now += 10_000;
+            let mut cx = Cx::new(&mut h, 0, 0, 0);
+            c.advance(&mut cx);
+            assert_eq!(cx.refusal(), None);
+            assert_eq!(get(&mut c, &mut h, H264_RAW_STATUS), 0);
+            assert_eq!(get(&mut c, &mut h, HEVC_RAW_STATUS), 0);
+            assert_eq!(h.irqs.len(), irqs);
+            c.checkpoint().expect("the session is closed");
+        }
+        open_decode(&mut c, &mut h, 1);
+        assert_eq!(decode_start(&mut c, &mut h, &units[0], true), None);
     }
 
     /// H.265 playback: the units the HEVC encode path published decode through the
