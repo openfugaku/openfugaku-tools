@@ -162,6 +162,13 @@ screen. Version 1.1.1 also corrects two faults of version 1.1 that only the
 emulator had shown: opening Bluetooth in the simple menu started pairing at once,
 and entering Setup could change the accent colour.
 
+This revision, version 1.1.2, has so far run only in this repository's emulator.
+On the camera the step from Photo to Setup seemed to stall: the firmware loads
+the second part of its menu there, and in 1.1.1 it did so in the middle of the
+fade. Now the mark moves first and the loading starts after the fade. Keys
+pressed meanwhile count, BACK included. 37 key sequences through both menus and
+playback ended on the expected page and row.
+
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
 German; the emulator also in English and with single pages in Spanish, Chinese
