@@ -406,16 +406,20 @@ mod tests {
             configuration.override_engine(engine).unwrap();
             restored(engines(&configuration, Mode::Strict, ExecutionPolicy::Exact).unwrap())
         };
-        let sd_card = || {
-            ResolvedConfiguration::with_overlays("xe5-112", &["xe5-112-sd-card-start".into()])
-                .unwrap()
-        };
-        assert_eq!(
-            role(sd_card(), RunEngine::Hypervisor),
-            Some(Handover::Target)
-        );
-        // Unicorn holds the EL3 start itself, and a loader start is already at EL1.
-        assert_eq!(role(sd_card(), RunEngine::Unicorn), None);
+        for (body, overlay) in [
+            ("xe5-112", "xe5-112-sd-card-start"),
+            ("xm5-130", "xm5-130-setup-start"),
+        ] {
+            let start = || ResolvedConfiguration::with_overlays(body, &[overlay.into()]).unwrap();
+            assert_eq!(
+                role(start(), RunEngine::Hypervisor),
+                Some(Handover::Target),
+                "{overlay}"
+            );
+            // Unicorn holds the EL3 start itself.
+            assert_eq!(role(start(), RunEngine::Unicorn), None, "{overlay}");
+        }
+        // A loader start is already at EL1.
         let loader = ResolvedConfiguration::bundled("xh2-533").unwrap();
         assert_eq!(loader.start, RunStart::Loader);
         assert_eq!(role(loader, RunEngine::Hypervisor), None);
