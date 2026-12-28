@@ -663,6 +663,10 @@ const D_OUTPUT_HIGH: u64 = 0x140;
 const D_LIMIT_HIGH: u64 = 0x144;
 const D_END_HIGH: u64 = 0x148;
 const D_STREAM_HIGH: u64 = 0x14c;
+/// The largest picture side the decoder accepts. The X-E5 (X-Processor 5) is
+/// observed decoding a 15,456 x 10,304 JPEG (a 160 MP pixel-shift merge),
+/// whole at 1/2 and as cropped 1:1 windows; no side the hardware refuses has
+/// been observed.
 const MAX_SIDE: usize = 16_384;
 
 #[derive(Default, Serialize, Deserialize)]
@@ -794,39 +798,52 @@ impl Decoder {
         };
         let stride = line_pixels.next_multiple_of(2) * 2;
         let mut out = vec![0u8; stride * h];
-        let mut line = vec![[0u32; 3]; w];
         let n = (step * step) as u32;
-        for y in 0..h {
-            line.iter_mut().for_each(|p| *p = [0; 3]);
-            for sy in 0..step {
-                let row = (y0 + y * step + sy) * width;
-                for (x, sum) in line.iter_mut().enumerate() {
-                    for sx in 0..step {
-                        let at = (row + x0 + x * step + sx) * 3;
-                        for c in 0..3 {
-                            sum[c] += u32::from(ycc[at + c]);
-                        }
+        // Scaled pixels of one output line; under the wide contract the
+        // padding columns repeat the last picture column.
+        let mut pixels = vec![
+            [0u8; 3];
+            if self.wide {
+                line_pixels.next_multiple_of(2)
+            } else {
+                w
+            }
+        ];
+        let mut sums = vec![[0u32; 3]; w];
+        for (y, out) in out.chunks_exact_mut(stride).enumerate() {
+            let source = |sy: usize| {
+                let at = ((y0 + y * step + sy) * width + x0) * 3;
+                &ycc[at..at + w * step * 3]
+            };
+            if step == 1 {
+                for (p, q) in pixels.iter_mut().zip(source(0).as_chunks::<3>().0) {
+                    *p = *q;
+                }
+            } else {
+                sums.fill([0; 3]);
+                for sy in 0..step {
+                    for (i, q) in source(sy).as_chunks::<3>().0.iter().enumerate() {
+                        let sum = &mut sums[i >> shift];
+                        sum[0] += u32::from(q[0]);
+                        sum[1] += u32::from(q[1]);
+                        sum[2] += u32::from(q[2]);
                     }
                 }
+                for (p, sum) in pixels.iter_mut().zip(&sums) {
+                    *p = sum.map(|v| ((v + n / 2) / n) as u8);
+                }
             }
-            let mut pixels: Vec<[u8; 3]> = line
-                .iter()
-                .map(|s| s.map(|v| ((v + n / 2) / n) as u8))
-                .collect();
-            if self.wide {
-                // Padding columns repeat the last picture column.
-                let last = pixels[w - 1];
-                pixels.resize(line_pixels.next_multiple_of(2), last);
-            }
-            for (x, p) in pixels.iter().enumerate() {
-                let at = y * stride + x / 2 * 4;
-                out[at + x % 2] = p[0];
-            }
-            for (pair, p) in pixels.chunks(2).enumerate() {
-                let at = y * stride + pair * 4;
+            let last = pixels[w - 1];
+            pixels[w..].fill(last);
+            for (quad, pair) in out.as_chunks_mut::<4>().0.iter_mut().zip(pixels.chunks(2)) {
+                quad[0] = pair[0][0];
+                if let [_, second] = pair {
+                    quad[1] = second[0];
+                }
+                let count = pair.len() as u32;
                 for c in 1..3 {
-                    let sum: u32 = p.iter().map(|q| u32::from(q[c])).sum();
-                    out[at + c + 1] = ((sum + p.len() as u32 / 2) / p.len() as u32) as u8;
+                    let sum: u32 = pair.iter().map(|q| u32::from(q[c])).sum();
+                    quad[c + 1] = ((sum + count / 2) / count) as u8;
                 }
             }
         }
@@ -1526,6 +1543,17 @@ mod tests {
         /// The X-T5 4.31 initialisation 0x13c3120 and programmer 0x13c339c,
         /// in their write order, then the start 0x13c3190.
         fn program(d: &mut Decoder, h: &mut RecordingHost, size: u32, scale: u32, limit: u64) {
+            program_at(d, h, STREAM_AT, size, scale, limit);
+        }
+        /// [`program`] with the stream at `stream_at`.
+        fn program_at(
+            d: &mut Decoder,
+            h: &mut RecordingHost,
+            stream_at: u64,
+            size: u32,
+            scale: u32,
+            limit: u64,
+        ) {
             write(d, h, BASE + D_COMMAND, D_INITIALISE);
             let status = read(d, h, BASE + D_STATUS);
             assert_eq!(status & D_INITIALISED, D_INITIALISED);
@@ -1538,8 +1566,8 @@ mod tests {
             write(d, h, BASE + D_OUTPUT, OUTPUT_AT as u32);
             write(d, h, BASE + D_LIMIT_HIGH, (limit >> 32) as u32 & 3);
             write(d, h, BASE + D_LIMIT, limit as u32);
-            write(d, h, BASE + D_STREAM_HIGH, (STREAM_AT >> 32) as u32 & 7);
-            write(d, h, BASE + D_STREAM, STREAM_AT as u32);
+            write(d, h, BASE + D_STREAM_HIGH, (stream_at >> 32) as u32 & 7);
+            write(d, h, BASE + D_STREAM, stream_at as u32);
             write(d, h, BASE + D_STREAM_SIZE, size);
             write(d, h, BASE + D_FORMAT, 0);
             write(d, h, BASE + D_CROP, 0);
@@ -1631,6 +1659,152 @@ mod tests {
             write(&mut d, &mut h, BASE + CONTROL, RESET);
             assert_eq!(read(&mut d, &mut h, BASE + D_STATUS), 0);
             assert!(!h.irq);
+        }
+
+        /// The 160 MP pixel-shift merge: 15,456 x 10,304 (a multiple of the
+        /// 16 x 8 MCU in both directions).
+        const MERGE_W: usize = 15_456;
+        const MERGE_H: usize = 10_304;
+        /// MCUs per restart interval: 23 intervals per MCU row of 966.
+        const INTERVAL: usize = 42;
+        /// Picture columns per restart interval.
+        const CELL_W: usize = INTERVAL * 16;
+        /// Flat Y, Cb, Cr per palette entry.
+        const PALETTE: [[u8; 3]; 4] = [
+            [30, 100, 160],
+            [90, 160, 100],
+            [150, 60, 200],
+            [220, 200, 60],
+        ];
+        /// The palette entry of the picture pixel (`x`, `y`): one per restart
+        /// interval, `CELL_W` x 8 pixels, shifted by one per MCU row.
+        fn merge_colour(x: usize, y: usize) -> [u8; 3] {
+            PALETTE[(x / CELL_W + y / 8) % PALETTE.len()]
+        }
+        /// A baseline 4:2:2 stream of the whole merge, built without
+        /// encoding 1.2 M MCUs: every restart interval resets the DC
+        /// predictors, so an interval's entropy-coded bytes do not depend on
+        /// its place, and the stream is the header of a small encode with the
+        /// merge's size and interval, then one coded flat interval per
+        /// palette entry, repeated in picture order between restart markers.
+        fn merge_stream() -> Vec<u8> {
+            let mut codec = Codec::default();
+            codec.tables(&[2; 128]).unwrap();
+            let mut header = Vec::new();
+            let mut intervals = Vec::new();
+            for [y, cb, cr] in PALETTE {
+                let source: Vec<u8> = (0..CELL_W * 8 / 2).flat_map(|_| [y, y, cb, cr]).collect();
+                let mut coded = Vec::new();
+                codec
+                    .encode(&source, CELL_W, 8, 0, &mut coded, 1 << 16)
+                    .unwrap();
+                // Walk the marker segments DHT, DQT, DRI, SOF0 to the end of SOS.
+                let mut at = 0;
+                loop {
+                    assert_eq!(coded[at], 0xff);
+                    let length = usize::from(u16::from_be_bytes([coded[at + 2], coded[at + 3]]));
+                    at += 2 + length;
+                    if coded[at - length - 1] == 0xda {
+                        break;
+                    }
+                }
+                assert_eq!(&coded[coded.len() - 2..], &[0xff, 0xd9]);
+                header = coded[..at].to_vec();
+                intervals.push(coded[at..coded.len() - 2].to_vec());
+            }
+            // DRI and SOF0 of the merge.
+            let segment = |header: &[u8], marker: u8| {
+                header.windows(2).position(|w| w == [0xff, marker]).unwrap()
+            };
+            let dri = segment(&header, 0xdd);
+            header[dri + 4..dri + 6].copy_from_slice(&(INTERVAL as u16).to_be_bytes());
+            let sof = segment(&header, 0xc0);
+            header[sof + 5..sof + 7].copy_from_slice(&(MERGE_H as u16).to_be_bytes());
+            header[sof + 7..sof + 9].copy_from_slice(&(MERGE_W as u16).to_be_bytes());
+            let mut stream = vec![0xff, 0xd8];
+            stream.extend_from_slice(&header);
+            let per_row = MERGE_W / CELL_W;
+            for n in 0..per_row * (MERGE_H / 8) {
+                if n != 0 {
+                    stream.extend_from_slice(&[0xff, 0xd0 + ((n - 1) % 8) as u8]);
+                }
+                let colour = merge_colour(n % per_row * CELL_W, n / per_row * 8);
+                let entry = PALETTE.iter().position(|&p| p == colour).unwrap();
+                stream.extend_from_slice(&intervals[entry]);
+            }
+            stream.extend_from_slice(&[0xff, 0xd9]);
+            stream
+        }
+
+        /// Playback of a 160 MP pixel-shift merge (a 15,456 x 10,304 JPEG):
+        /// the whole picture at 1/2 (7,728 x 5,152), and a 1:1 window of
+        /// 7,728 x 1,888 for zoom. Both decodes are observed on the X-E5.
+        #[test]
+        fn a_160_mp_merge_decodes_at_half_size_and_as_a_full_size_window() {
+            let stream = merge_stream();
+            // (scale, origin of the window, its size).
+            let whole = (1u32, (0, 0), (MERGE_W, MERGE_H));
+            let window = (0u32, (4_001, 3_001), (7_728, 1_888));
+            for (scale, (x0, y0), (cw, ch)) in [whole, window] {
+                let (w, h) = (cw >> scale, ch >> scale);
+                let bytes = w * h * 2;
+                // The stream lies above the output.
+                let stream_at = OUTPUT_AT + bytes as u64;
+                let mut host = RecordingHost {
+                    ram: vec![0; (stream_at - RAM) as usize + stream.len()],
+                    ram_base: RAM,
+                    ..RecordingHost::default()
+                };
+                host.ram_write(stream_at, &stream).unwrap();
+                let mut d = Decoder::wide("xp5-jpeg-decoder", BASE, IRQ, 10).unwrap();
+                let size = stream.len() as u32;
+                program_at(&mut d, &mut host, stream_at, size, scale, bytes as u64);
+                if (cw, ch) != (MERGE_W, MERGE_H) {
+                    let (x1, y1) = (x0 + cw - 1, y0 + ch - 1);
+                    write(&mut d, &mut host, BASE + D_CROP, 1);
+                    write(&mut d, &mut host, BASE + D_CROP_X, (x1 << 16 | x0) as u32);
+                    write(&mut d, &mut host, BASE + D_CROP_Y, (y1 << 16 | y0) as u32);
+                }
+                finish(&mut d, &mut host);
+                let case = format!("1/{} {cw}x{ch} at ({x0}, {y0})", 1 << scale);
+                assert_eq!(read(&mut d, &mut host, BASE + D_STATUS), DONE, "{case}");
+                let end = u64::from(read(&mut d, &mut host, BASE + D_END_HIGH)) << 32
+                    | u64::from(read(&mut d, &mut host, BASE + D_END));
+                assert_eq!(end, OUTPUT_AT + bytes as u64, "{case}");
+                let at = (OUTPUT_AT - RAM) as usize;
+                let out = &host.ram[at..at + bytes];
+                for (n, q) in out.as_chunks::<4>().0.iter().enumerate() {
+                    let x = x0 + ((n * 2 % w) << scale);
+                    let y = y0 + ((n * 2 / w) << scale);
+                    let [luma, cb, cr] = merge_colour(x, y);
+                    // Next to a cell's left or right side the decoder's
+                    // chroma upsampling, and the pairing of two output
+                    // pixels, blend the neighbouring cell in: there chroma
+                    // lies between the two cells' values.
+                    let span = 2 << scale;
+                    let side = if x % CELL_W < span {
+                        x.checked_sub(span)
+                    } else if CELL_W - x % CELL_W <= span {
+                        Some(x + span).filter(|&x| x < MERGE_W)
+                    } else {
+                        None
+                    };
+                    let [_, cb2, cr2] = side.map_or([luma, cb, cr], |x| merge_colour(x, y));
+                    let near = |v: u8, a: u8, b: u8| {
+                        let (v, a, b) = (i32::from(v), i32::from(a), i32::from(b));
+                        a.min(b) - 2 <= v && v <= a.max(b) + 2
+                    };
+                    let [luma2, ..] = merge_colour(x + (1 << scale), y);
+                    let ok = q[0].abs_diff(luma) <= 2
+                        && q[1].abs_diff(luma2) <= 2
+                        && near(q[2], cb, cb2)
+                        && near(q[3], cr, cr2);
+                    assert!(
+                        ok,
+                        "{case}: ({x}, {y}) {q:?}, want {luma} {luma2} {cb} {cr}"
+                    );
+                }
+            }
         }
 
         #[test]

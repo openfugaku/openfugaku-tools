@@ -345,6 +345,15 @@ futures-channel = "0.3"
 # opt-level 3. A device edit rebuilds the X70 boot binary in about 9 CPU
 # seconds; ThinLTO would add about 40 seconds of linking to each build for a
 # boot about 5% faster.
+
+# The JPEG decoder library runs optimized in test builds too: an unoptimized
+# decode of a 160 MP picture takes about 22 s, an optimized one about 2 s.
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.zune-core]
+opt-level = 3
+
 # CI test builds: no incremental state, line tables for backtraces in our
 # crates, no debug info in dependencies. Debug info dominates link time and the
 # size of the test binaries CI archives and hands to its test shards.
