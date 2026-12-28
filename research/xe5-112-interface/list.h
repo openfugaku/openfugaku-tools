@@ -10,14 +10,16 @@
 typedef struct {
   El *n, *w, *w2;
   u32 name;
-  u8 mark, off;
-} Row;  // n, w: elements of the firmware; w2: second part of the value (FHD + 29.97p)
+  u8 mark, off, span;
+} Row;  // n, w: elements of the firmware; w2: second part of the value (FHD + 29.97p); span: a distance range
+// (1 = from w to w2, 2 = from w on)
 static Row rows[11];
 static int selected = -1, painted = 1, selection, row_count, choices,
            leads_on;  // leads_on: the firmware shows an arrow beside the selected row
 static int deeper;    // choice window: another page lies behind the selected choice
 static int leaf,
     main_list;  // page on which nothing leads deeper: rows without arrows; choices: a list of choices, not of settings
+static int current = -1;  // row of the value that is set now
 static int row_of(int y) {
   int i = (y - 36) / 48;
   return y < 36 ? 0 : i > 10 ? 10 : i;
@@ -25,7 +27,7 @@ static int row_of(int y) {
 static void list_clear(void) {
   u8* p = (u8*)rows;
   for (u32 i = 0; i < sizeof(rows); i++) p[i] = 0;
-  selected = -1;
+  selected = current = -1;
   painted = choices = leads_on = leaf = 0;
 }
 // Plain string: in the element, or as a pointer in place of the text number (for example "WC  0 MG  0")
@@ -38,17 +40,23 @@ static u32 read_text(El* e) {
   int t = 0;
   const u8* a = plain_string(e);
   if (a) {
-    while (a[t] && t < 66) {
-      z[t] = a[t] == '?' ? 0xb1 : a[t];
-      t++;
-    }
+    for (; *a && t < 66; a++)
+      if (*a != ' ' || !t || (z[t - 1] != 'x' && z[t - 1] != '(')) z[t++] = *a == '?' ? 0xb1 : *a;  // 7728x5152(40M)
   } else {
-    if ((e->image >> 24) == 0xff) return e->image & 0xffffff ? value_name(e->image & 0xffffff) : 0;
-    if (!e->image || e->image >= 0x1379) return 0;
-    int k = LINES(e->image);
+    u32 text_id = e->image;
+    if ((text_id >> 24) == 0xff) {
+      text_id &= 0xffffff;
+      u32 f = text_id - FUNCTION_FIRST;
+      if (f >= sizeof(FUNCTION_TEXT) / 2 || !FUNCTION_TEXT[f]) return text_id ? value_name(text_id) : 0;
+      text_id = FUNCTION_TEXT[f];
+    }  // symbol of a function: the name of the function
+    if (!text_id || text_id >= 0x1379) return 0;
+    int l, k = LINES(text_id);
+    const char* own = name(NAMES_TEXT, text_id, &l);
+    if (own) return store_text_n(own, l);
     if (k < 1) k = 1;
     for (int i = 0; i < k && i < 3; i++) {
-      const u16* q = TEXT(e->image, i);
+      const u16* q = TEXT(text_id, i);
       if (!q) break;
       if (i && t < 66 && t && base_char(z[t - 1]) != '-') z[t++] = ' ';
       while (*q && t < 66) z[t++] = *q++;
@@ -93,7 +101,7 @@ static El* align_right(El* k, int xr, int field) {
     u32 i = k->image & 0xffffff;
     int b = 0;
     if (i && i < 0x1200) b = *(u16*)(u64)(0x68d2c0 + 16 * i + 8);
-    if (!b || b > field) b = field;
+    if (!b) b = field;
     place(k, xr - b, k->y + k->y2);
     return k;
   }
@@ -103,20 +111,46 @@ static El* align_right(El* k, int xr, int field) {
   k->a2c = 2;
   return k;
 }
+// Distance range: "2.0 - 5.0 m", or "from 2.0 m" without an end
+static int append(u16* t, int k, const u16* s) {
+  while (*s && k < 31) t[k++] = *s++;
+  t[k] = 0;
+  return k;
+}
+static u32 range_text(u32 from, u32 until) {
+  u32 id = until ? slot() : store_text(german() ? "ab " : "from ");
+  u16* t = slot_text(id);
+  int k = until ? 0 : german() ? 3 : 5;
+  k = append(t, k, slot_text(from));
+  if (until) k = append(t, append(t, k, u" - "), slot_text(until));
+  append(t, k, u" m");
+  return id;
+}
+static int is_off(u32 id) {
+  const char* w = german() ? "Aus" : "Off";
+  const u16* t = id ? slot_text(id) : u"";
+  while (*w && *t == (u8)*w) w++, t++;
+  return !*w && !*t;
+}
 static void paint_row(Row* z, int y, int bright) {
   El* m = z->n ? z->n : z->w;
   u32 c = bright ? BRIGHT : z->off ? DIM : NORMAL, cw = bright ? GOLD : z->off ? DIM : VALUE;
   int xr = RIGHT;
   if (bright) draw(box(m, LEFT - 17, y + 4, 4, 27, GOLD, 100));
   if (!z->w || is_blank(z->w)) {
-    int on = z->n && z->n->image == 0x1362;
+    u32 what = z->n ? z->n->image : 0;
+    // "On" of the FS dials and both AF modes lead deeper; "Off" and the digital microprism (0xa55) never do
+    int on = what == 0x1362 || what == 0x11d0 || what == 0x11d1;
+    int end = is_off(z->name) || what == 0xa54 || what == 0xa55 || (bright && !leads_on && !main_list);
     if (on && bright) deeper = 1;
-    if ((!choices && !leaf) || on) draw(icon_element(m, ICON_NEXT, RIGHT - 22, y + 4, 28, bright ? GOLD : VALUE));
+    if ((!choices && !leaf && !end) || on)
+      draw(icon_element(m, ICON_NEXT, RIGHT - 22, y + 4, 28, bright ? GOLD : VALUE));
     xr -= 40;
   }  // no value: another page lies behind it
   else {
     u32 id = read_text(z->w), b = (z->w->image >> 24) == 0xff ? z->w->image & 0xffffff : 0;
-    if (id && z->w2) {
+    if (id && z->span) id = range_text(id, z->w2 && z->span == 1 ? read_text(z->w2) : 0);
+    else if (id && z->w2) {
       u16* t = slot_text(id);
       u32 i2 = read_text(z->w2);
       if (i2) {
@@ -130,10 +164,10 @@ static void paint_row(Row* z, int y, int bright) {
         }
       }
     }
-    if (z->w->image == 0x1364) {
+    if (z->w->image == 0x1364 || (z->span && z->n && z->n->image == 0xb48)) {
       draw(icon_element(m, ICON_NEXT, RIGHT - 22, y + 4, 28, cw));
       xr -= 34;
-    }  // FS recipe On: the recipe lies behind it
+    }  // FS recipe On, AF range of its own: a page lies behind it
     if (id && text_width(slot_text(id), S_VALUE, 0)) xr -= fit_text(m, id, xr, y + 5, S_VALUE, 280, cw, 1, 0) + 24;
     else {
       El* k = copy(z->w);
@@ -165,6 +199,25 @@ static void paint_row(Row* z, int y, int bright) {
     draw(i ? i : k);
   }
 }
+// Screen position of a row (the firmware's number), -1 = not visible now
+static int row_y(int i) {
+  int n = 0, w = -1, q = -1;
+  for (int k = 0; k < 11; k++)
+    if (rows[k].n) {
+      if (k == selected) w = n;
+      if (k == i) q = n;
+      n++;
+    }
+  int from = 0;
+  if (n > VISIBLE) {
+    from = w - 3;
+    if (from > n - VISIBLE) from = n - VISIBLE;
+    if (from < 0) from = 0;
+  }
+  q -= from;
+  return q < 0 || q >= VISIBLE ? -1 : TOP + q * PITCH;
+}
+static void dot(El* m, int x, int y, int d, u32 c) { draw(image(m, IMAGE_DOT, x, y, (d * 8 + 4) / 9, d, c)); }
 static void paint_list(void) {
   if (painted) return;
   painted = 1;
@@ -184,32 +237,19 @@ static void paint_list(void) {
   }
   row_count = n;
   if (w >= 0) selection = w;
+  int ranges = 0;  // AF range: only a range of its own (after "Off") leads deeper
   leaf = w >= 0 && !leads_on && !main_list;
   for (int i = 0; i < n && leaf; i++)
-    if (rows[r[i]].w && !is_blank(rows[r[i]].w)) leaf = 0;
+    if (rows[r[i]].w) leaf = 0;  // settings have a place for a value, choices have none
+  for (int i = 0; i < n; i++) ranges |= rows[r[i]].span;
+  if (ranges) leaf = 1;
   El* m = rows[r[0]].n;
   for (int k = 0; k < VISIBLE && k < n; k++) paint_row(&rows[r[k + from]], TOP + k * PITCH, k + from == w);
+  int q = current >= 0 && current != selected ? row_y(current) : -1;
+  if (q >= 0) dot(m, LEFT - 19, q + 13, 9, GOLD);
   if (n > VISIBLE) {
     int h = VISIBLE * PITCH - 26, g = h * VISIBLE / n;
     draw(box(m, 633, TOP + 4, 2, h, DIM, 55));
     draw(box(m, 633, TOP + 4 + (h - g) * from / (n - VISIBLE), 2, g, MUTED, 100));
   }
 }  // there are more rows
-// Screen position of a row (the firmware's number), -1 = not visible now
-static int row_y(int i) {
-  int n = 0, w = -1, q = -1;
-  for (int k = 0; k < 11; k++)
-    if (rows[k].n) {
-      if (k == selected) w = n;
-      if (k == i) q = n;
-      n++;
-    }
-  int from = 0;
-  if (n > VISIBLE) {
-    from = w - 3;
-    if (from > n - VISIBLE) from = n - VISIBLE;
-    if (from < 0) from = 0;
-  }
-  q -= from;
-  return q < 0 || q >= VISIBLE ? -1 : TOP + q * PITCH;
-}

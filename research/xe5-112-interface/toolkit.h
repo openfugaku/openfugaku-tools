@@ -5,8 +5,6 @@
 #pragma once
 #include "element.h"
 #include "images.generated.h"
-int data_ready(void);
-int ensure_data(void);
 void draw_raw(El*);                                             // the original drawing function
 static void draw(El*);                                          // the same, in real pixels
 extern int text_mute;                                           // 1 = only measure text, do not draw it
@@ -60,6 +58,12 @@ static u32 n;       // serial number of the element
 // Our texts live in free slots of the firmware's text table (0x13a0-0x13df, 32 characters each).
 static u32 slot(void) { return 0x13a0 + (tn++ & 63); }
 static u16* slot_text(u32 id) { return (u16*)(u64)(0xe6df80 + (id - 0x1379) * 66); }
+// "London/casablanca": both are names
+static u32 city(u32 id) {
+  for (u16* t = slot_text(id); *t; t++)
+    if (*t == '/' && t[1] >= 'a' && t[1] <= 'z') t[1] -= 32;
+  return id;
+}
 static int is_ours(El* k) { return k >= pool && k < pool + 16 && own_space[k - pool]; }
 static int across(int ei) {
   int b = ei ? OUR_W : FW[1], h = ei ? 480 : FW[3];
@@ -95,6 +99,8 @@ static El* box(El* m, int x, int y, int w, int h, u32 c, int op) {
   k->h = h;
   k->zx = k->zy = 0;
   k->a28 = k->a2c = k->a30 = 0;
+  k->x3 = k->y3 = 0;
+  k->clip_w = k->clip_h = 0;
   color(k, c);
   k->op = op;
   return k;
@@ -217,6 +223,8 @@ static void draw(El* e) {
   k.y = scaled(y, fh, dh) - k.y2;
   k.x3 = scaled(e->x3, fb, db);
   k.y3 = scaled(e->y3, fh, dh);
+  k.clip_w = scaled(e->clip_w, fb, db);
+  k.clip_h = scaled(e->clip_h, fh, dh);
   if (w) k.w = scaled(x + w, fb, db) - scaled(x, fb, db);
   if (h) k.h = scaled(y + h, fh, dh) - scaled(y, fh, dh);
   if (w && !k.w) k.w = 1;

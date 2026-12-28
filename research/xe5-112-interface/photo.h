@@ -2,7 +2,8 @@
 // exposure scale; at the top the program (gold), film simulation, image quality and battery. The rest of the picture
 // stays free. Elements that are not handled here (warnings, histogram, level ...) stay where they are and only get the
 // new colours. This screen works in 720 x 480, in the viewfinder in 640 x 480, where the values sit in the black strips
-// above and below the picture. PLACES holds the positions for both.
+// above and below the picture. With the camera held upright the firmware turns its elements and places them in 480 x
+// 720 (viewfinder 480 x 640); the bar then has two rows. PLACES holds the positions for all four.
 #pragma once
 #include "toolkit.h"
 #include "values.h"
@@ -11,7 +12,7 @@ static u32 read_text(El*);
 #define FAINT 0xb9b2a6      // on the black bar
 #define PHOTO_TOP 0xe2ddd2  // minor things over the picture
 #define WARNING 0xe8825c
-static u32 frames, photo_at, image_at, ev_at, wifi_at;
+static u32 frames, photo_at, image_at, ev_at, wifi_at, mf_at;
 static int ev_value, info_on;
 enum {
   P_MARGIN,
@@ -35,11 +36,25 @@ enum {
   P_AEL,
   P_YAEL,
   P_TOP,
+  P_W,
+  P_H,
+  P_YQUALITY,
+  P_QUALITY_ANCHOR,
+  P_MF,
+  P_MF_ANCHOR,
+  P_EYE,
   P_COUNT
 };
-static const s16 PLACES[2][P_COUNT] = {
-    {32, 13, 28, 412, 428, 36, 184, 292, 638, 608, 618, 13, 26, 654, 16, 28, 640, 458, 574, 432, 48},  // LCD
-    {20, 2, 22, 454, 454, 26, 140, 226, 574, 546, 552, 3, 21, 594, 8, 20, 582, 474, 520, 456, 27}};    // viewfinder
+static const s16 PLACES[4][P_COUNT] = {
+    // LCD, viewfinder, both upright
+    {32, 13, 28,  412, 428, 36,  184, 292, 638, 608, 618, 13,  26, 654,
+     16, 28, 640, 458, 574, 432, 48,  720, 480, 13,  1,   360, 2,  392},
+    {20, 2,  22,  454, 454, 26,  140, 226, 574, 546, 552, 3,   21, 594,
+     8,  20, 582, 474, 520, 456, 27,  640, 480, 2,   1,   320, 2,  392},
+    {24, 13, 28,  618, 632, 34,  170, 272, 24,  24,  386, 13,  26, 422,
+     16, 28, 412, 702, 300, 678, 48,  480, 720, 678, 0,   376, 1,  300},
+    {36, 6,  22,  562, 570, 26,  152, 234, 36,  36,  392, 7,   21, 418,
+     12, 20, 408, 624, 310, 606, 34,  480, 640, 606, 0,   384, 1,  300}};
 static const s16* P = PLACES[0];
 static inline int is_white(u32 c) {
   return c == 0xffffff || c == 0xcccccc;
@@ -107,6 +122,8 @@ static void ev_scale(El* m, int x, int y, int value) {
 #undef S_PHOTO
 #define S_PHOTO P[P_SF]
 #define HEAD P[P_YK], P[P_SK]  // upper row and its type size
+#define QUALITY P[P_YQUALITY], P[P_SK]
+#define UPRIGHT (FW[0] != 0)  // camera held upright
 // Film dial: the firmware keeps its position as a number (0-4 and 7 films, 8-10 = FS1-FS3, 11 = C); here in dial order
 // 0-9
 static u32 wheel_at;
@@ -132,31 +149,37 @@ static int wrap(El* e, int x, int y, int width, int h, int step, u32 c, int anch
 static u32 message;
 static int wrapped_width;  // longest line of the last wrapped text
 static u32 classic;        // viewfinder, reduced view: only the needle and the lower row
+static u32 upright_at;     // last upright element
 static int shooting;       // 1 = shooting (pictures are counted), 0 = still unknown, or movie
+static u32 started;        // end of the start screen in ms
 static El* photo(El* e, u32 a, int x, int y) {
   frames++;
   u32 b = e->image & 0xffffff;
   int t = (e->type == 4 && a != 0x6810188) || e->type == 11 ? 0 : (int)e->type;
-  const int finder = FINDER, centre = finder ? 320 : 360;
+  const int finder = FINDER, upright = UPRIGHT;
   screen720 = 1;
-  P = PLACES[finder];
+  P = PLACES[finder + 2 * upright];
+  if (upright) upright_at = frames;
+  const int centre = P[P_W] / 2, middle = P[P_H] / 2, top_row = y < (upright ? 40 : 20), line = upright ? 420 : 560;
   if (e->type == 14 && e->w == 388) {
     wheel_at = frames;
     wheel_list(e);
     return 0;
   }  // film dial: calm list (film.h)
-  if (wheel_at && frames - wheel_at < 160 && ((a >= 0x68a8600 && a < 0x68a8a00) || y < 20)) return 0;
+  if (wheel_at && frames - wheel_at < 160 && ((a >= 0x68a8600 && a < 0x68a8a00) || top_row)) return 0;
   if (a >= 0x6800000 && a < 0x6a00000) {
     if (a == 0x69dbcb0 || (e->type == 14 && x == 670 && y == 20)) return 0;  // touch area
     if (e->type == 13 && b == 0 &&
-        ((e->w == 516 && y == 446) || (finder && ((e->w == 388 && e->h == 23) || (e->w == 296 && e->h == 26))))) {
+        ((e->w == 516 && y == 446) || (finder && ((e->w == 388 && e->h == 23) || (e->w == 296 && e->h == 26))) ||
+         (upright && ((e->w == 390 && y == 630) || (e->w == 387 && y == 591))))) {
       photo_at = frames;
       classic = e->w == 296 ? frames : 0;
       info_on = 0;
-      draw(box(e, 0, BAR, OUR_W, 480 - BAR, 0, 100));
+      draw(box(e, 0, BAR, P[P_W], P[P_H] - BAR, 0, 100));
       if (ev_at && frames - ev_at < 60) ev_scale(e, P[P_SCALE], P[P_YS], ev_value);
       return 0;
     }  // lower bar
+    if (upright && e->type == 13 && b == 0 && e->w == 163 && y == 662) return 0;  // its second row
     if (finder && e->type == 13 && e->w == 24 && e->h == 93) {
       if (b >= 0x603 && b <= 0x634) {
         ev_value = (int)b - (b >= 0x622 ? 0x62b : 0x612);
@@ -198,54 +221,58 @@ static El* photo(El* e, u32 a, int x, int y) {
     if (e->type == 15 && rgb(e) == 0 && e->a10 == 0 &&
         (!message ||
          frames - message > 3)) {  // the text comes before its box: the glass follows the text and centres on it
-      int l = wrap(e, 0, 0, 560, 28, 0, PHOTO_BRIGHT, 2);
+      int l = wrap(e, 0, 0, line, 28, 0, PHOTO_BRIGHT, 2);
       if (l) {
         message = frames;
         int h = l * 32 + 30, y0 = y + 44 - h / 2;
         El* k = box(e, centre - wrapped_width / 2 - 28, y0, wrapped_width + 56, h, 0, 72);
         k->a48 = (k->a48 & ~0xffu) | ((e->a48 & 0xff) + 1);
         draw(k);
-        wrap(e, centre, y0 + 14, 560, 28, 32, PHOTO_BRIGHT, 2);
+        wrap(e, centre, y0 + 14, line, 28, 32, PHOTO_BRIGHT, 2);
         return 0;
       }
     }
-    if (e->type == 15 && rgb(e) == 0 && e->a10 == 0 && wrap(e, centre, y, 560, 28, 32, PHOTO_BRIGHT, 2)) return 0;
-    // footer of the focus area choice: a bar as in the photo display, three hints
+    if (e->type == 15 && rgb(e) == 0 && e->a10 == 0 && wrap(e, centre, y, line, 28, 32, PHOTO_BRIGHT, 2)) return 0;
+    // footer of the focus area choice: a bar as in the photo display, three hints. The firmware never turns it.
+    const int hints = finder ? 52 : 92;
     if (y == 446 && e->type == 13 && b == 0 && e->w == 176 && e->h == 30)
-      return x == 92 ? box(e, 0, BAR, 720, 480 - BAR, 0, 100) : 0;
-    if (a >= 0x68a7000 && a < 0x68a8000 && y == 446 && e->op) {
-      int xs = MARGIN + (x - 92) / 180 * 240;
+      return x == hints ? box(e, 0, PLACES[finder][P_BAR], 720, 480 - PLACES[finder][P_BAR], 0, 100) : 0;
+    if (a >= (finder ? 0x68a6800 : 0x68a7000) && a < 0x68a8000 && y == 446 && e->op) {
+      int xs = PLACES[finder][P_MARGIN] + (x - hints) / 180 * (finder ? 210 : 240);
       if (e->type == 15) {
         screen720 = 1;
         u32 id = read_text(e);
         if (id) {
-          fit_text(e, id, xs + 38, 439, S_HEAD, 192, PHOTO_BRIGHT, 0, 0);
+          if (finder) fit_text(e, id, xs + 30, 454, 24, 168, PHOTO_BRIGHT, 0, 0);
+          else fit_text(e, id, xs + 38, 439, S_HEAD, 192, PHOTO_BRIGHT, 0, 0);
           return 0;
         }
       }
       if (e->type == 13 && e->w == 30) {
         El* k = copy(e);
-        place(k, xs, 435);
+        place(k, xs, finder ? 455 : 435);
+        if (finder) k->w = k->h = 23;
         color(k, FAINT);
         return k;
       }
     }
-    if (t == 0 && y >= 50 && y <= 80 && x >= 300) {
+    if (!upright && t == 0 && y >= 50 && y <= 80 && x >= 300) {
       char z[24];
       if (digits(e, z)) write_text(e, z, centre, 61, S_HEAD, FAINT, 2, 0);
       return 0;
     }  // date at power-on
     if (photo_at && frames - photo_at < 90) {
-      if (e->type == 13 && b && (b < 0x444 || b > 0x447) && (b < 0x5c4 || b > 0x5e2) && y == 449 && x >= 136 &&
-          x <= 180 && e->w == 30) {
+      int program = upright ? finder ? 593 : 633 : 449;  // row of the program
+      if (e->type == 13 && b && (b < 0x444 || b > 0x447) && (b < 0x5c4 || b > 0x5e2) && y == program &&
+          (upright || (x >= 136 && x <= 180)) && e->w == 30) {
         El* k = copy(e);
-        place(k, 392, 11);
+        place(k, P[P_EYE], 11);
         color(k, FAINT);
         return k;
       }  // eye detection: at the top, beside the focus mode
-      if (e->type == 13 && b == 0 && (y == 449 || (finder && y == 457))) return 0;  // box behind the program
-      if (e->type == 13 && (b >= 0x736 && b <= 0x739)) return 0;                    // program: the dials show it
-      if (e->type == 13 && b >= 0x444 && b <= 0x447 && y >= 440) return 0;          // metering mode
+      if (e->type == 13 && b == 0 && (y == program || (finder && y == 457))) return 0;  // box behind the program
+      if (e->type == 13 && (b >= 0x736 && b <= 0x739)) return 0;                        // program: the dials show it
+      if (e->type == 13 && b >= 0x444 && b <= 0x447 && y >= 440) return 0;              // metering mode
       if (e->type == 13 && (b == 0x1c5 || b == 0x1c6 || b == 0x6b8 || b == 0x6b9)) return 0;  // dial symbols, S.S.
       if (e->type == 13 && (b == 0x555 || (y == 459 && b >= 0x4a0 && (b < 0x6a4 || b > 0x6b1))))
         return 0;  // F; symbols of the reduced view
@@ -292,7 +319,7 @@ static El* photo(El* e, u32 a, int x, int y) {
         }
       }
     }
-    if (e->type == 13 && b >= 0x597 && b <= 0x5aa && (finder ? y < 20 : x >= 640)) {
+    if (e->type == 13 && b >= 0x597 && b <= 0x5aa && (upright ? x >= 440 : finder ? y < 20 : x >= 640)) {
       int x0 = P[P_MARGIN], position = dial_position();
       if (position >= 6) {
         char t[4] = "FS1";
@@ -305,7 +332,7 @@ static El* photo(El* e, u32 a, int x, int y) {
       draw(text_element(e, film_name(b - 0x597), x0, HEAD, PHOTO_BRIGHT, 0, 0));
       return 0;
     }
-    if (a >= 0x688c800 && a < 0x688d400 && y >= 400 && y <= 450)
+    if (a >= 0x688c800 && a < 0x688d400 && y >= 400 && y <= (upright ? 625 : 450))
       return 0;  // distance scale in MF: the picture stays free
     if (e->type == 13 && b >= 0x5c4 && b <= 0x5e2 && rgb(e) != 0xff825a &&
         rgb(e) != 0xcc5a3c) {  // radio: a small symbol before the battery, bright while connected
@@ -326,18 +353,25 @@ static El* photo(El* e, u32 a, int x, int y) {
       u32 c = rgb(e);
       if (b != 0x58e) {
         int green = (c >> 8 & 255) > (c >> 16 & 255) && (c >> 8 & 255) > (c & 255);
-        draw(image(e, IMAGE_DOT, centre - 6, (finder ? 14 : 25) - 6, 12, 12, green ? GOLD : photo_color(e)));
+        draw(image(e, IMAGE_DOT, (upright ? P[P_MF] - 12 : centre) - 6, (finder ? upright ? 18 : 14 : 25) - 6, 12, 12,
+                   green ? GOLD : photo_color(e)));
       }
       return 0;
     }  // focus: a dot at the top centre, gold = in focus
     if (e->type == 13 && b == 0x540) {
-      write_text(e, "AEL", P[P_AEL], P[P_YAEL], P[P_SK], FAINT, 1, 0);
+      int shift = ev_value && ev_at && frames - ev_at < 60 ? 58 * P[P_SK] / 28 : 0;  // left of the compensation
+      write_text(e, "AEL", P[P_AEL] - shift, P[P_YAEL], P[P_SK], FAINT, 1, 0);
       return 0;
     }  // exposure locked
     // Grid: fine bright lines with a hint of shadow, below the head line. Level: only the line, gold = level; small
     // marks instead of scales
-    if (a >= 0x6898000 && a < 0x6899800 && e->type == 13 && !b) {
-      if (e->h > 400) {
+    if (a >= (finder ? 0x6897800 : 0x6898000) && a < 0x6899800 && e->type == 13 && !b) {
+      if (upright_at && frames - upright_at < 120) {
+        // The firmware does not turn the grid; the upper edge is always at x = 0, for the other side it flips the whole
+        // picture.
+        int top = PLACES[finder + 2][P_TOP];
+        if (e->w > 400) e = box(e, top, y, P[P_W] - top, e->h, 0, 30);
+      } else if (e->h > 400) {
         y = P[P_TOP];
         e = box(e, x, y, e->w, BAR - y, 0, 30);
       }
@@ -355,38 +389,40 @@ static El* photo(El* e, u32 a, int x, int y) {
       return k;
     }
     if (e->type == 14 && b >= 0x6cb && b <= 0x6d2) return 0;
-    if (e->type == 13 && !b && e->w == 160 && e->h == 3) return 0;
+    if (e->type == 13 && !b && y >= middle - 3 && y <= middle && (e->w == 160 || e->w == 142) && e->h <= 3) return 0;
     if (e->type == 13 && b == 0x6ca) {
-      int level_now = rgb(e) != 0xffffff;
+      int level_now = e->g > e->r;
       El* k = copy(e);
       color(k, level_now ? GOLD : PHOTO_BRIGHT);
-      if (!level_now && e->w > 999)
+      if (!level_now && e->w > 799)
         for (int i = 0; i < 2; i++) {
-          El* m = box(e, i ? 500 : 196, 240, 24, 2, PHOTO_BRIGHT, 70);
+          El* m = box(e, centre + (i ? 140 : -164), middle, 24, 2, PHOTO_BRIGHT, 70);
           m->a58 = 0;
           draw(m);
         }
       return k;
     }
     if (e->type == 13 && b >= 0x590 && b <= 0x593 && y > 380) {
-      if (b == 0x590) write_text(e, "MF", centre, HEAD, GOLD, 2, 0);
+      mf_at = frames;
+      if (b == 0x590) write_text(e, "MF", P[P_MF], HEAD, GOLD, P[P_MF_ANCHOR], 0);
       return 0;
     }  // autofocus is the normal case
-    if (a >= (finder ? 0x6912000 : 0x6914000) && a < 0x6917000 && y < 20 && shooting)
-      return 0;  // movie format and time: for a moment after the shutter button is released
-    if ((a == 0x68b7e08 || (finder && a == 0x68aec30)) && t == 0) {
+    if (a >= (finder ? 0x6912000 : 0x6914000) && a < 0x6917000 && top_row && (shooting || clock_ms() - started < 1500))
+      return 0;  // movie format and time: for a moment after the start and after the shutter button is released
+    if ((a == 0x68b7e08 || (finder && a == 0x68aec30) || (upright && (a == 0x68bcad0 || a == 0x68b39c8))) && t == 0) {
       char z[24];
       image_at = frames;
       shooting = 1;
       raw_on = 0;
       int l = digits(e, z);
-      if (l && l < 3) write_text(e, z, centre, HEAD, WARNING, 2, 0);
+      int beside = mf_at && frames - mf_at < 160 ? 52 * P[P_SK] / 28 : 0;
+      if (l && l < 3) write_text(e, z, P[P_MF] + (upright ? -beside : beside), HEAD, WARNING, P[P_MF_ANCHOR], 0);
       return 0;
     }  // frames left: only below 100
     if (image_at && frames - image_at < 120) {
-      if (e->type == 13 && y < 20) {  // image size and quality as one text
+      if (e->type == 13 && top_row) {  // image size and quality as one text
         if (b == 0x7f) {
-          write_text(e, "RAW", X_QUALITY, HEAD, PHOTO_TOP, 1, 0);
+          write_text(e, "RAW", X_QUALITY, QUALITY, PHOTO_TOP, P[P_QUALITY_ANCHOR], 0);
           return 0;
         }
         if (b >= 0x7c && b <= 0x7e) return 0;
@@ -402,7 +438,7 @@ static El* photo(El* e, u32 a, int x, int y) {
           if (raw_on)
             for (const char* w = "RAW + "; *w;) q[k++] = *w++;
           for (const char* w = Q[german()][b - 0x5c0]; (q[k] = *w++);) k++;
-          write_text(e, q, X_QUALITY, HEAD, PHOTO_TOP, 1, 0);
+          write_text(e, q, X_QUALITY, QUALITY, PHOTO_TOP, P[P_QUALITY_ANCHOR], 0);
           raw_on = 0;
           return 0;
         }

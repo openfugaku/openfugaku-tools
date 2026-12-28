@@ -8,8 +8,8 @@ typedef struct {
   s16 x, y, x2, y2;
   u16 w, h;
   u32 a28, a2c, a30;
-  s16 x3, y3;
-  u32 a38;
+  s16 x3, y3;  // clipping rectangle, 0 = none
+  u16 clip_w, clip_h;
   u16 sw, sh;
   u32 a40;
   u16 zx, zy;

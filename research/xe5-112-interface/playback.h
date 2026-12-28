@@ -117,7 +117,7 @@ static El* playback(El* e, int x, int y) {
                     b == 0x982 ? GOLD : PHOTO_BRIGHT);
       view_k += g + 4;
       return k;
-    }                                                                    // rating stars, protection
+    }  // rating stars, protection
     if (b >= 0x481 && b <= 0x488 && b != 0x484 && b != 0x488) return 0;  // battery: only when it is low
     if (bright && (y < 160 || y >= 440))
       return 0;  // symbols for transfer, card, file type, DR, white balance, prefixes of the values

@@ -14,6 +14,7 @@ sys.path.insert(0, str(HERE))
 
 import build  # noqa: E402
 import icons  # noqa: E402
+import names  # noqa: E402
 
 LLD = shutil.which("ld.lld") or ""
 CLANG = shutil.which("clang") or ""
@@ -56,6 +57,38 @@ class PaletteTests(unittest.TestCase):
         gold = words[build.PALETTES[0] + 4 * 47]
         self.assertEqual((gold["old"], gold["new"]), (0x640010B9, 0x646AA8C9))
         self.assertEqual(words[build.PALETTES[2] + 4 * 47]["new"], 0x644A768D)
+
+
+class NameTests(unittest.TestCase):
+    words = json.loads((HERE / "names.json").read_text())
+
+    def test_functions_are_a_table_by_image_number(self) -> None:
+        header = names.header(self.words)
+        first = min(int(image, 16) for image, _, _ in self.words["functions"])
+        self.assertIn(f"#define FUNCTION_FIRST {first:#x}\n", header)
+        table = header.split("FUNCTION_TEXT[]={")[1].split("}")[0].split(",")
+        for image, text, name in self.words["functions"]:
+            with self.subTest(function=name):
+                self.assertEqual(table[int(image, 16) - first], text)
+
+    def test_ranges_do_not_overlap(self) -> None:
+        for key in names.LISTS.values():
+            end = 0
+            for row in sorted(self.words[key], key=lambda row: int(row["first"], 16)):
+                with self.subTest(list=key, first=row["first"]):
+                    self.assertGreaterEqual(int(row["first"], 16), end)
+                    end = int(row["first"], 16) + len(row["names"])
+
+    def test_names_too_long_for_a_text_are_refused(self) -> None:
+        words = self.words | {"german_text": {"X": "x" * (names.LONGEST + 1)}}
+        with self.assertRaises(SystemExit):
+            names.header(words)
+
+    def test_longer_german_entries_come_first(self) -> None:
+        """The interface takes the first entry that fits the beginning of a name."""
+        german = names.header(self.words).split('GERMAN[]="')[1].split('";')[0]
+        keys = [line.split("=")[0] for line in german.split("\\n")]
+        self.assertEqual(keys, sorted(keys, key=len, reverse=True))
 
 
 def branch_target(address: int, word: int) -> int:

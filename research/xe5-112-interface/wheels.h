@@ -99,6 +99,100 @@ static El* movie_mode(El* e, int x, int y) {
   }
   return 0;
 }
+// Where and how movies are recorded: medium, format, data rate
+static El* movie_format(El* e, int x, int y) {
+  film_side = n;
+  u32 b = e->image & 0xffffff;
+  int column = x < 200 ? 0 : x < 460 ? 120 : 460, k = (y - 184) / 48;
+  if (e->type == 13 && !b && rgb(e) == GOLD && e->w > 60)
+    draw(box(e, LEFT + column - 17, VIDEO_CENTRE - 17, 4, 34, GOLD, 100));
+  if (e->type == 80 && y > 80 && y < 300) {
+    u32 id = read_text(e);
+    int h = k ? 26 : 34;
+    if (id)
+      draw(text_element(e, id, LEFT + column, VIDEO_CENTRE + k * 56 - h * 47 / 100, h, k ? FAINT : PHOTO_BRIGHT, 0, 0));
+  }
+  if ((e->type == 15 || e->type == 19) && y >= 350) {
+    u32 id = read_text(e);
+    if (id)
+      fit_text(e, id,
+               x == 460   ? RIGHT - 74
+               : x == 553 ? RIGHT
+                          : LEFT,
+               y < 370 ? 370 : 410, S_TEXT, 520, y < 370 ? VALUE : MUTED, x >= 460, 0);
+  }
+  return 0;
+}
+// Date and time: the order of the date as a list on the left, the numbers in one line
+static El* date_and_time(El* e, int x, int y) {
+  film_side = n;
+  u32 b = e->image & 0xffffff;
+  int k = (y - 236) / 48, order = x < 100, h = k ? 26 : 32, line = VIDEO_CENTRE + k * 56 - h * 47 / 100;
+  if (e->type == 14) return 0;
+  if (e->type == 13) {
+    if (!b && rgb(e) == GOLD && e->w > 6)
+      draw(order ? box(e, LEFT - 17, VIDEO_CENTRE - 17, 4, 34, GOLD, 100)
+                 : box(e, x > 560 ? RIGHT - 54 : x + 6, VIDEO_CENTRE + 24, x > 560 ? 54 : e->w - 12, 3, GOLD, 100));
+    if (b == 0x1cb || b == 0x1cc) write_text(e, b == 0x1cb ? ":" : ".", x + 3, line, 32, FAINT, 2, 0);
+    return 0;
+  }
+  u32 id = read_text(e);
+  if (!id) return 0;
+  if (y < 100)
+    draw(text_element(e, city(id), x < 200 ? RIGHT : LEFT, 440, S_TEXT, MUTED, x < 200, 0));  // time zone, city
+  else if (order) draw(text_element(e, id, LEFT, line, h, k ? FAINT : PHOTO_BRIGHT, 0, 0));
+  else
+    draw(text_element(e, id, x > 560 ? RIGHT : x + (e->a28 & 0xffff) / 2, line, h, k ? FAINT : PHOTO_BRIGHT,
+                      x > 560 ? 1 : 2, 0));
+  return 0;
+}
+// Digital teleconverter: three choices, the selected one in the middle
+static El* teleconverter(El* e, int x, int y) {
+  static int middle;
+  film_side = n;
+  if (e->type == 13 && x == 470 && e->h == 44) middle = y + 2;
+  if (e->type == 80 && x == 475) wheel_entry(e, (y - middle) / 50, FILM_CENTRE);
+  return 0;
+}
+// Functions of a flash: which flash, its mode and up to six fields with a name each
+static int flash_at;
+static int flash_on(void) { return flash_at && n - flash_at < 40; }
+static El* flash(El* e, int x, int y) {
+  flash_at = n;
+  u32 b = e->image & 0xffffff;
+  if (e->type == 14) return b == 0x90d ? box(e, 0, 0, 640, 480, 0, 100) : 0;
+  if (e->type == 13 && !b)
+    return rgb(e) == GOLD && e->w == 6 ? box(e, x - (x < 100 ? 82 : 60), y + e->h / 2 - 13, 4, 26, GOLD, 100) : 0;
+  if (e->type == 15) {
+    u32 id = read_text(e);
+    if (id && y == 68) page_title(e, id);
+    if (id && y == 15) draw(text_element(e, id, RIGHT, 13, S_HEAD, MUTED, 1, 0));  // name of the selected field
+    if (id && y > 440) return text_element(e, id, x == 485 ? 270 : 60, 446, S_TEXT, MUTED, 0, 0);
+    return 0;
+  }
+  if (y > 440) {
+    if (!b) return 0;
+    El* k = copy(e);
+    place(k, x == 455 ? 236 : 26, 446);
+    color(k, MUTED);
+    El* i = as_icon(k);
+    return i ? i : k;
+  }
+  if (b == 0xd42) return write_text(e, german() ? "Aus" : "Off", LEFT, y + 2, S_VALUE, BRIGHT, 0, 0), (El*)0;
+  if (e->type == 13 && b >= 0x16c && b <= 0x16f)
+    return write_text(e,
+                      b == 0x16c   ? "TTL"
+                      : b == 0x16e ? "Zoom"
+                      : b == 0x16f ? german() ? "Winkel" : "Angle"
+                                   : "",
+                      x < 200 ? LEFT : 330, y, S_TEXT, DIM, 0, 0),
+           (El*)0;
+  El* k = copy(e);
+  place(k, x < 370 ? x - 73 : x - 48, y);
+  u32 c = rgb(e);
+  color(k, !c ? BRIGHT : locked(c) ? DIM : NORMAL);
+  return k;
+}
 // Drive mode: the list on the left, beside the selected row its choices (up/down, left/right)
 static const u16 DRIVE[10] = {0x19b, 0x50c, 0x50f, 0x520, 0x522, 0xb0d, 0xb0e, 0x52c, 0xb0f, 0x73a};
 static const char* const DRIVE_NAME[10] = {"Single frame", "Continuous H", "Continuous L",   "ISO BKT", "WB BKT",

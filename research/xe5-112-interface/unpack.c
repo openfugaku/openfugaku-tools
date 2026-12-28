@@ -1,6 +1,6 @@
-// Unpacks type, icons and texts (LZMA, raw stream, lc 0, lp 0, pb 0) from the free area to their place in an image of
-// the firmware. The firmware reloads its images at start-up, so this happens at the first drawing and is checked at
-// every one.
+// Unpacks the drawing code, type, icons and texts (LZMA, raw stream, lc 0, lp 0, pb 0) from the free area to their
+// place in an image of the firmware. The firmware reloads its images at start-up, so this happens at the first drawing
+// and is checked at every one.
 #include "element.h"
 #define DATA_PLACE ((u8*)0x8c5000UL)
 extern u8 data_end[];
@@ -140,24 +140,35 @@ static int sum_matches(void) {
   for (const u32* p = (const u32*)DATA_PLACE; p < (const u32*)data_end; p++) s += *p;
   return s == data_sum;
 }
-static int g;
-int data_ready(void) { return g > 0; }
+// The new code has to reach memory before any core fetches it
+static void publish(const u8* from, const u8* to) {
+  u64 types;
+  __asm__("mrs %0, ctr_el0" : "=r"(types));
+  u64 d = 4UL << (types >> 16 & 15), i = 4UL << (types & 15);
+  for (u64 a = (u64)from & ~(d - 1); a < (u64)to; a += d) __asm__ volatile("dc cvau, %0" : : "r"(a));
+  __asm__ volatile("dsb ish");
+  for (u64 a = (u64)from & ~(i - 1); a < (u64)to; a += i) __asm__ volatile("ic ivau, %0" : : "r"(a));
+  __asm__ volatile("dsb ish\n isb");
+}
+int data_state;  // 1 = all there, 0 = not yet, -1 = failed; every entry asks it (entry.S)
 // Called while drawing: 1 = all there. The last four bytes of the data are a marker: if it is missing, the place was
 // overwritten and is filled again. If that fails, the whole interface stays off and the camera shows its usual one. The
 // table entry of the canister then points to its neighbour
 int ensure_data(void) {
   static int tries;
-  if (g > 0 && ((volatile u32*)data_end)[-1] == 0x46555245) return 1;
-  if (g < 0) return 0;
-  g = 0;
+  if (data_state > 0 && ((volatile u32*)data_end)[-1] == 0x46555245) return 1;
+  if (data_state < 0) return 0;
+  data_state = 0;
   if (tries++ < 20) {
     unpack(DATA_PLACE, data_end, (W*)(((u64)data_end + 255) & ~255UL));
-    g = sum_matches();
+    int whole = sum_matches();
+    if (whole) publish(DATA_PLACE, data_end);
+    data_state = whole;
     *(volatile u64*)(0x68d2c8UL + 16 * 0xa97 + 8) = *(volatile u64*)(0x68d2c8UL + 16 * 0xa96 + 8);
   }
-  if (!g) {
-    g = -1;
+  if (!data_state) {
+    data_state = -1;
     splash_on = 0;
   }
-  return g > 0;
+  return data_state > 0;
 }

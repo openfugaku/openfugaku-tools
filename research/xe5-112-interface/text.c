@@ -28,9 +28,6 @@ typedef struct {
 #define LOG ((Log*)0xf3f000)
 #define LOGN (*(u32*)0xf3eff0)
 #endif
-// Type, icons and texts lie unpacked in an image of the firmware (interface.ld, unpack.c); while they are missing the
-// firmware draws by itself.
-int data_ready(void);  // unpack.c
 static int glyph(u32 c) {
   if (c >= 0xe100 && c < 0xe200) c -= 0xe100;
   int a = 0, b = NG - 1;
@@ -216,7 +213,6 @@ static void icon(int row_of, Sheet* b) {
 }
 #define GLOW (text_glow ? 2 : 0)
 int text_measure(const u16* s, u32* off) {
-  if (!data_ready()) return 0;
   if (s && off && IS_ICON(s)) {
     if (!measure_firmware(ONE_A, off)) return 0;
     off[0] = text_param[0] + 1 + 2 * GLOW;
@@ -397,7 +393,6 @@ typedef struct {
   u32 mx, my;
 } Target;
 int text_render(const u16* s, Target* z, void* x2) {
-  if (!data_ready()) return 0;
   if (text_mute) return 1;
   if (!s || !s[0] || !z || !z->target) return 0;
   int drawing = IS_ICON(s);

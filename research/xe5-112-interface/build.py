@@ -22,7 +22,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 FREE_AREA = 0xF2D000
 FREE_AREA_END = 0xF40F00
 KEY_LOG = 0xF40E80  # the last 0x80 bytes hold the key log of a --log build
-# Type, icons and texts go here at the first drawing (unpack.c, interface.ld).
+# The drawing code, type, icons and texts go here at the first drawing (unpack.c, interface.ld).
 UNPACKED = 0x8C5000
 MARKER = b"ERUF"
 
@@ -35,6 +35,9 @@ CONTINUE = {
     "focus_frame_continue": 0x64F4E00,
     "present_continue": 0x64F206C,
     "key_firmware": 0x15FCF20,
+    "motion_firmware": 0x6091D34,
+    "step_firmware": 0x64F04EC,
+    "entry_firmware": 0x303D07C,
 }
 # First instructions replaced by a branch: address, stock word, our symbol.
 ENTRIES = [
@@ -206,8 +209,6 @@ class Compiler:
             "-static",
             "--gc-sections",
             "--icf=all",
-            "-u",
-            "hook_entry",
         ]
         command += [f"--defsym={name}={value:#x}" for name, value in symbols.items()]
         command += [

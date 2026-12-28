@@ -21,7 +21,8 @@ and the card builder checks every word it replaces.
   that leads deeper. Down at the last row goes on to the next category.
 - **Live view:** shutter speed, aperture, ISO and an exposure scale in one bar
   below the picture; film simulation, image quality and battery above it. The
-  information display, the level and the grid follow the same style.
+  information display, the level and the grid follow the same style. With the
+  camera held upright, the same elements are arranged for that position.
 - **Playback:** the exposure data at the same places as in the live view, and
   redrawn histogram and information pages.
 - **Film dial and other wheels:** a plain list instead of the painted
@@ -48,15 +49,15 @@ cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
     --ram-patches build/xe5-interface/interface.json
 ```
 
-`build.py` writes 52 changed words and one 68 KB payload. Another compiler
+`build.py` writes 52 changed words and one 65 KB payload. Another compiler
 gives another payload, so these hashes hold only for Apple clang 21.0.0 with
 LLD 23.1.4:
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 69,120        | `2ae38a9f400e7645d99d9f6f280601595a87911e74aae212b0bcf8fa2c4a6a80` |
-| `ffboot.bin`      | 1,031,775,232 | `a7f93e16862d3d841b3a90ffe067781f34df3e69817afe4f6abe4cd17034935f` |
-| `marble_init.bin` | 230,912       | `c8819b7fa4329117ef5af5cd7bc00391ef87abeb6bb766ce2669230cd72bd9fb` |
+| `interface.bin`   | 64,768        | `68f3b565726d9b003adcb40cd5ec31c5ddf9d38bbc31ff489d570460cf91620b` |
+| `ffboot.bin`      | 1,031,775,232 | `bcb884ca04aa2d83c369dd62a0aff370c50e70e2356c87b4b5760bd9a9cb2205` |
+| `marble_init.bin` | 230,912       | `6621fe88ce6d33666911faca334d3293858e61cc537af49cc4e6e9037114c4c5` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -76,18 +77,19 @@ One X-E5 with factory 1.12 firmware, on 2026-12-27:
 
 **Not tested on a camera:** this revision. It has run in this repository's
 emulator only, from a true cold start and in English and German. The viewfinder
-design, the playback pages, the cross-fades and the packed data are therefore
-unproven on hardware. Also untested anywhere: movie recording, a full
-session of shooting, other languages, and lenses other than the emulated ones.
-Do not rely on this for photographs that matter.
+design, the playback pages, the upright layout, the cross-fades and the packed
+code and data are therefore unproven on hardware. Also untested anywhere: movie
+recording, a full session of shooting, other languages, and lenses other than
+the emulated ones. Do not rely on this for photographs that matter.
 
 ## Known limits
 
 - Waking from power-off without the dials starts the camera's own firmware.
 - Capitals are turned into normal spelling by word lists (`names.json`), which
-  exist for English and German.
-- Some rarely used pages keep parts of the firmware's look: the colour setting
-  of the screens, the footer of the focus area page, and the tone curve.
+  exist for English and German. The German list also shortens or rewords some
+  labels and hints.
+- Some rarely used pages keep parts of the firmware's look: the tone curve, the
+  keyboard for text input and the Frame.io status.
 - The histogram colours are the firmware's.
 
 ## Findings that apply to other X-E5 work
@@ -96,10 +98,14 @@ Do not rely on this for photographs that matter.
 painted pictures, `0x681000..0xf2c7d8`, is read from internal flash after the SD
 start (`0x15b7a10`). Whatever a card puts there is lost. An early build kept its
 data there and passed every run from a saved state, but not a cold start. This
-interface packs its type, icons and texts with LZMA in the free area below and
-unpacks them at the first drawing over a film canister it does not draw. It
-checks a sum and a marker. If that fails, the camera shows its usual interface
-in the changed colours.
+interface packs its drawing code, type, icons and texts with LZMA in the free
+area below. At the first drawing it unpacks them to `0x8c5000`, over the picture
+of a film canister that it no longer shows. It checks a sum and a marker. If
+that fails, the camera shows its usual interface in the changed colours.
+
+**Code runs from the image section.** The camera's page table maps
+`0x4000..0x1714000` as one range, writable and executable at EL1. Unpacked code
+can therefore run there after the usual cache maintenance (`unpack.c`).
 
 **Free area.** `0xf2d000..0xf41000` is zero in the RAM image and code there ran
 on the camera. The ranges `0x6d000..0x81000` and `0xfa2000..0xfd9000` are zero
@@ -108,6 +114,11 @@ in the image too, but the camera uses the first and start-up clears the second.
 **The timer frequency is not set.** After an SD start `cntfrq_el0` is 0 and the
 counter runs at 9.66 MHz. The emulator's `unicorn` engine shows the same; the
 `hypervisor` engine counts at 24 MHz with the register set.
+
+**Fades end one step early.** The firmware's animation (`0x64f06f4`) draws a
+picture every 30 ms and stops one step before its final value. A 180 ms fade to
+100 stays at 87 until something else redraws the page. `fade.h` aims one step
+further.
 
 **One function draws everything.** `0x6094410` gets each element, 0x68 bytes:
 
@@ -134,16 +145,16 @@ page (`0x2dd4c9c`) asks `0x303d07c` for the row remembered for it; the answer
 
 ## Files
 
-| File                                          | Contents                                            |
-| --------------------------------------------- | --------------------------------------------------- |
-| `build.py`                                    | hooks, palette, two-pass link, the patch            |
-| `entry.S`, `menu.c`                           | entries from the firmware, menu, keys               |
-| `list.h`, `values.h`, `sliders.h`, `wheels.h` | rows, their values, and the choices                 |
-| `photo.h`, `info.h`, `quick.h`                | live view, information display, quick menu          |
-| `playback.h`, `film.h`, `fade.h`              | playback, films and splash screen, transitions      |
-| `text.c`, `font.py`, `font.generated.h`       | the type renderer and its outlines                  |
-| `icons.py`, `images.py`, `names.py`           | generators for icons, image numbers and word lists  |
-| `unpack.c`, `interface.ld`                    | LZMA and the memory layout                          |
+| File                                          | Contents                                           |
+| --------------------------------------------- | -------------------------------------------------- |
+| `build.py`                                    | hooks, palette, two-pass link, the patch           |
+| `entry.S`, `menu.c`                           | entries from the firmware, menu, keys              |
+| `list.h`, `values.h`, `sliders.h`, `wheels.h` | rows, their values, and the choices                |
+| `photo.h`, `info.h`, `quick.h`                | live view, information display, quick menu         |
+| `playback.h`, `film.h`, `fade.h`              | playback, films and splash screen, transitions     |
+| `text.c`, `font.py`, `font.generated.h`       | the type renderer and its outlines                 |
+| `icons.py`, `images.py`, `names.py`           | generators for icons, image numbers and word lists |
+| `unpack.c`, `interface.ld`                    | LZMA and the memory layout                         |
 
 The splash screen says FUREZ, the name of the project this comes from. It is
 drawn in `film.h`.
@@ -161,6 +172,14 @@ The tests need no firmware. Those that build are skipped without clang and
 
 `build.py --log` adds a ring of the last keys and pages at `0xf40e80`, for the
 emulator's memory dumps.
+
+To compare a page with the firmware's own, write `0xffffffff` to `data_state`
+(its address is in `work/interface.elf`): the interface stops drawing until the
+next start.
+
+The emulator's `hypervisor` engine sometimes stops responding when the menu
+moves from Setup to Movie. The firmware's own menu did the same in 6 of 18 runs.
+The `unicorn` engine did not.
 
 ## Credit
 

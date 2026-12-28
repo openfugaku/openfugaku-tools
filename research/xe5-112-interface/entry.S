@@ -1,4 +1,14 @@
-// Entries from the firmware. Each one first runs the instruction it replaced.
+// Entries from the firmware. Only this file and unpack.c lie ready in the free area. Everything else is unpacked at the
+// first drawing, so each entry first asks whether it is there; if not, the camera goes on by itself. Then follows the
+// instruction that the entry replaced.
+.macro if_missing otherwise
+    adrp x9,data_state
+    ldr w9,[x9,:lo12:data_state]
+    cmp w9,#0
+    b.gt 9f
+    b \otherwise
+9:  isb                       // this core must not use older instructions of the unpacked area
+.endm
 .section .text.start,"ax"
 .global _start
 _start:                       // 0x6094410, the drawing function; x0 = element
@@ -8,9 +18,14 @@ _start:                       // 0x6094410, the drawing function; x0 = element
     stp x2,x3,[sp,#32]
     stp x4,x5,[sp,#48]
     stp x6,x7,[sp,#64]
-    mov x1,x30
-    bl  interface
+    bl  ensure_data
     mov x9,x0
+    ldr x0,[sp,#16]
+    cbz x9,0f
+    isb
+    ldr x1,[sp,#8]            // where the firmware called from
+    bl  interface
+0:  mov x9,x0
     ldp x2,x3,[sp,#32]
     ldp x4,x5,[sp,#48]
     ldp x6,x7,[sp,#64]
@@ -39,6 +54,7 @@ hook_param:
     b   param_continue          // 0x64f8e90
 .global hook_measure          // 0x64f921c(x0 = text, x1 = output, w2)
 hook_measure:
+    if_missing measure_firmware
     stp x29,x30,[sp,#-48]!
     mov x29,sp
     stp x0,x1,[sp,#16]
@@ -57,6 +73,7 @@ measure_firmware:
     b   measure_continue         // 0x64f9220
 .global hook_render           // 0x64f92fc(x0 = text, x1 = target, x2)
 hook_render:
+    if_missing render_firmware
     stp x29,x30,[sp,#-48]!
     mov x29,sp
     stp x0,x1,[sp,#16]
@@ -75,6 +92,7 @@ render_firmware:
     b   render_continue          // 0x64f9300
 .global hook_key           // replaces bl 0x15fcf20 at 0x30f91dc: x0 = {event, 0}
 hook_key:
+    if_missing key_firmware
     b key
 .global send_key
 send_key:
@@ -90,17 +108,25 @@ hook_focus_frame:
     b   focus_frame_continue         // 0x64f4e00
 .global hook_present          // 0x64f2068 puts the finished drawing on the screen
 hook_present:
+    if_missing present_firmware
     stp x29,x30,[sp,#-32]!
     mov x29,sp
     str x0,[sp,#16]
     bl  present
     ldr x0,[sp,#16]
     ldp x29,x30,[sp],#32
+present_firmware:
     stp x29,x30,[sp,#-0x40]!
     b   present_continue         // 0x64f206c
 .global hook_motion        // replaces bl 0x6091d34 at 0x60c2d00
 hook_motion:
+    if_missing motion_firmware
     b motion
 .global hook_step         // replaces bl 0x64f04ec at 0x64f21dc: one picture has been built
 hook_step:
+    if_missing step_firmware
     b step
+.global hook_entry        // replaces bl 0x303d07c at 0x2dd4e5c: which entry of a page is selected
+hook_entry:
+    if_missing entry_firmware
+    b remembered_entry

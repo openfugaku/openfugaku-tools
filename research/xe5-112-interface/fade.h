@@ -24,7 +24,6 @@ static int fade_running(void) { return fade_next != fade_page || clock_ms() - fa
 static void fade(u32 k) { fade_next = k; }  // the last call wins: a choice window lies above its page
 // The picture is built (replaces bl 0x64f04ec at 0x64f21dc): if the page has changed, the fade starts here
 int step(void) {
-  if (!data_ready()) return ((int (*)(void))0x64f04ec)();
   u32 t = clock_ms() - fade_at;
   if (fade_next != fade_page && !(hold_at && fade_next == fade_parent && clock_ms() - hold_at < 1500)) {
     hold_at = t = 0;
@@ -32,9 +31,12 @@ int step(void) {
     fade_page = fade_next;
     fade_at = clock_ms();
   }
-  if (!t || (t < FADE_MS - 30 && !*(volatile u32*)0x5ef5278))
-    animation(1, 0x10, 0, 20 + 80 * t / FADE_MS, 100, FADE_MS - t, 0, 0, 0, 0, 0, 0, 0, fade_off,
-              0x60c2e34);  // the firmware sometimes aborts it: then go on where it was
+  if (!t || (t < FADE_MS - 30 && !*(volatile u32*)0x5ef5278)) {  // the firmware sometimes aborts it: go on where it was
+    // A picture every 30 ms, and the firmware ends one step before the final value: aim one step beyond 100
+    int n = (FADE_MS - t) / 30, from = n > 1 ? 20 + 80 * t / FADE_MS : 100;
+    animation(1, 0x10, 0, from, n > 1 ? from + ((100 - from) * n + n - 2) / (n - 1) : 100, FADE_MS - t, 0, 0, 0, 0, 0,
+              0, 0, fade_off, 0x60c2e34);
+  }
   return ((int (*)(void))0x64f04ec)();
 }
 static int has_picture(u32 k) { return k <= PAGE_PLAYBACK; }
@@ -54,7 +56,7 @@ static void fixed_page(u32 k) {
 // reported
 void motion(int on, u32 kind, u32 axis, int from, int until, int ms, int curve, int x, u64 s, u64 a, u64 b, u64 c,
             u64 d, void (*end)(void)) {
-  if (on && kind == 1 && MENU_OPEN && data_ready()) {
+  if (on && kind == 1 && MENU_OPEN) {
     kind = 0x10;
     axis = 0;
     from = until = 100;
@@ -67,7 +69,7 @@ void motion(int on, u32 kind, u32 axis, int from, int until, int ms, int curve, 
 // Between two pages the firmware shows an empty picture: in the menu the old page stays instead. While closing it
 // draws the quick menu once more with wrong values: that is dropped as well
 void present(void) {
-  if (!data_ready() || has_picture(fade_page)) return;
+  if (has_picture(fade_page)) return;
   if (MENU_OPEN && fade_next == fade_page)
     for (int i = 0; i < 21; i++)
       if (*(volatile u64*)(0x5ef4dd8UL + 16 * i)) return;

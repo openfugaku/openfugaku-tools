@@ -2,8 +2,15 @@
 
   names.py OUTPUT.h
 
-Each list starts at an image number and names the images from there on; an empty name leaves the symbol alone. Tiles
-hold "name<tab>value". `german` translates whole names, or the first word of a name.
+Each list starts at an image number and names the images from there on; an empty
+name leaves the symbol alone. Tiles hold "name<tab>value". `text` names texts of
+the firmware by their number. `functions` leads from the symbol of a function to
+the firmware's own text for it.
+
+`german` translates whole names, or the first words of a name (the longest entry
+wins). `german_text` gives the shortened German menu texts of the firmware plain
+words. `german_hints` replaces its explanations, which run over several lines, by
+text number. Change the words in names.json to change them on the camera.
 """
 
 import json
@@ -11,7 +18,8 @@ import pathlib
 import sys
 from typing import Any
 
-LISTS = {"MENU": "menu", "TILE": "tile", "INFO": "info"}
+LONGEST = 31  # characters of a name in `german_text`: it has to fit the place of any other text
+LISTS = {"MENU": "menu", "TILE": "tile", "INFO": "info", "TEXT": "text"}
 
 
 def c_string(text: str) -> str:
@@ -31,10 +39,28 @@ def header(words: dict[str, Any]) -> str:
             for row in words[key]
         )
         lines.append(f"static const Range NAMES_{name}[]={{{ranges}{{0,0,0}}}};")
+    texts_of = {int(image, 16): text for image, text, _ in words["functions"]}
+    first, last = min(texts_of), max(texts_of)
+    numbers = ",".join(texts_of.get(image, "0") for image in range(first, last + 1))
+    lines.append(f"#define FUNCTION_FIRST {first:#x}")
+    lines.append(f"static const u16 FUNCTION_TEXT[]={{{numbers}}};")
     german = "\n".join(
-        f"{word}={translation}" for word, translation in words["german"].items()
+        f"{word}={translation}"
+        for word, translation in sorted(
+            words["german"].items(), key=lambda pair: -len(pair[0])
+        )
     )
     lines.append(f"static const char GERMAN[]={c_string(german)};")
+    texts = words["german_text"]
+    if long := [text for text in texts.values() if len(text) > LONGEST]:
+        raise SystemExit(f"longer than {LONGEST} characters: {', '.join(long)}")
+    german_text = "".join(f"{text}\t{name}\n" for text, name in texts.items())
+    hints = "".join(
+        f"{{{text},{c_string(words_)}}},"
+        for text, words_ in words["german_hints"].items()
+    )
+    lines.append(f"static const Hint GERMAN_HINTS[]={{{hints}{{0,0}}}};")
+    lines.append(f"static const char GERMAN_TEXT[]={c_string(german_text)};")
     return "\n".join(lines) + "\n"
 
 

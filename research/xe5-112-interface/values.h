@@ -5,6 +5,10 @@ typedef struct {
   u16 from, count;
   const char* text;
 } Range;
+typedef struct {
+  u32 text;
+  const char* words;
+} Hint;  // our own words for an explanation of the firmware
 #include "names.generated.h"
 static int german(void);
 // Entry of an image number; its length in *l, 0 = no name
