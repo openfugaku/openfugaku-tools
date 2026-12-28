@@ -12,7 +12,7 @@ static u32 read_text(El*);
 #define FAINT 0xb9b2a6      // on the black bar
 #define PHOTO_TOP 0xe2ddd2  // minor things over the picture
 #define WARNING 0xe8825c
-static u32 frames, photo_at, ev_at, wifi_at, mf_at;
+static u32 frames, photo_at, ev_at, wifi_at, mf_at, ael_at;
 static int ev_value, info_on;
 enum {
   P_MARGIN,
@@ -115,7 +115,9 @@ static void ev_scale(El* m, int x, int y, int value) {
       z[n++] = b % 3 == 1 ? '3' : '7';
     }
     z[n] = 0;
-    write_text(m, z, x - 62 * g / 28, P[P_YF] + (P[P_SF] - g) * 78 / 100, g, GOLD, 1, 0);
+    // upright the ISO value fills the first row: the compensation goes into the second, close to the scale
+    if (P[P_W] < P[P_H]) write_text(m, z, x - 54 * g / 28, P[P_YQUALITY], g, GOLD, 1, 0);
+    else write_text(m, z, x - 62 * g / 28, P[P_YF] + (P[P_SF] - g) * 78 / 100, g, GOLD, 1, 0);
   }
 }
 #define Y_PHOTO P[P_YF]  // top of shutter speed, aperture and ISO
@@ -125,7 +127,8 @@ static void ev_scale(El* m, int x, int y, int value) {
 #define S_PHOTO P[P_SF]
 #define HEAD P[P_YK], P[P_SK]  // upper row and its type size
 #define QUALITY P[P_YQUALITY], P[P_SK]
-#define UPRIGHT (FW[0] != 0)  // camera held upright
+#define UPRIGHT (FW[0] != 0)                      // camera held upright
+#define LOCKED (ael_at && frames - ael_at < 160)  // exposure locked
 // Film dial: the firmware keeps its position as a number (0-4 and 7 films, 8-10 = FS1-FS3, 11 = C); here in dial order
 // 0-9
 static u32 wheel_at;
@@ -153,6 +156,28 @@ static int wrapped_width;  // longest line of the last wrapped text
 static u32 classic;        // viewfinder, reduced view: only the needle and the lower row
 static u32 upright_at;     // last upright element
 #include "movie.h"
+// Recipe names for FS1 to FS3: the camera has none, so the FUREZ app leaves them in a part of its settings that the
+// X-E5 has no use for (an FTP destination of larger models): "FZN1", then 32 bytes per dial position with the film and
+// the name. The name counts while the recipe is on and the camera still has that film there. 0 = no name.
+#define SETTINGS 0x297b950  // the settings in memory
+static u32 recipe_name(int i) {
+  const u8* t = (const u8*)(SETTINGS + 30208);
+  if (i < 0 || i > 2 || MOVIE_MODE || *(const u32*)t != 0x314e5a46) return 0;  // movies have films of their own
+  t += 4 + 32 * i;
+  if (*t++ != *(const u8*)(u64)(SETTINGS + 1831 + 3 * i) || !*(const u8*)(u64)(SETTINGS + 34340 + i)) return 0;
+  int l = 0;
+  while (l < 25 && t[l] >= ' ' && t[l] <= '~') l++;
+  return l ? store_text_n((const char*)t, l) : 0;
+}
+// A name within `max`: up to a quarter smaller, then without its last letters. Returns the type size.
+static int fit_name(u32 id, int h, int max, int bold) {
+  u16* t = slot_text(id);
+  int h0 = h, l = 0;
+  while (h > h0 * 3 / 4 && text_width(t, h, bold) > max) h--;
+  while (t[l]) l++;
+  while (l > 1 && (text_width(t, h, bold) > max || t[l - 1] == ' ')) t[--l] = 0;
+  return h;
+}
 static El* photo(El* e, u32 a, int x, int y) {
   frames++;
   u32 b = e->image & 0xffffff;
@@ -331,7 +356,10 @@ static El* photo(El* e, u32 a, int x, int y) {
         } else t[2] += position - 6;
         x0 += write_text(e, t, x0, HEAD, GOLD, 0, 1) + 10;
       }
-      draw(text_element(e, film_name(b - 0x597), x0, HEAD, PHOTO_BRIGHT, 0, 0));
+      u32 id = recipe_name(position - 6);
+      int h = P[P_SK], h0 = h;
+      if (id) h = fit_name(id, h, (upright ? P[P_MF] - 52 * h / 28 : centre - 24) - x0, 0);
+      draw(text_element(e, id ? id : film_name(b - 0x597), x0, P[P_YK] + (h0 - h) * 78 / 100, h, PHOTO_BRIGHT, 0, 0));
       return 0;
     }
     if (a >= 0x688c800 && a < 0x688d400 && y >= 400 && y <= (upright ? 625 : 450))
@@ -362,9 +390,11 @@ static El* photo(El* e, u32 a, int x, int y) {
     }  // focus: a dot at the top centre, gold = in focus
     if (e->type == 13 && b == 0x540) {
       int shift = ev_value && ev_at && frames - ev_at < 60 ? 58 * P[P_SK] / 28 : 0;  // left of the compensation
-      write_text(e, "AEL", P[P_AEL] - shift, P[P_YAEL], P[P_SK], FAINT, 1, 0);
+      if (MOVIE_MODE) write_text(e, "AEL", P[P_AEL] - shift, P[P_YAEL], P[P_SK], FAINT, 1, 0);
+      else if (LOCKED) write_text(e, "AEL", X_QUALITY, QUALITY, GOLD, P[P_QUALITY_ANCHOR], 0);
+      ael_at = frames;
       return 0;
-    }  // exposure locked
+    }  // exposure locked: takes the place of the image quality as long as it lasts
     // Grid: fine bright lines with a hint of shadow, below the head line. Level: only the line, gold = level; small
     // marks instead of scales
     if (a >= (finder ? 0x6897800 : 0x6898000) && a < 0x6899800 && e->type == 13 && !b) {
@@ -422,7 +452,7 @@ static El* photo(El* e, u32 a, int x, int y) {
     if (!MOVIE_MODE) {
       if (e->type == 13 && top_row) {  // image size and quality as one text
         if (b == 0x7f) {
-          write_text(e, "RAW", X_QUALITY, QUALITY, PHOTO_TOP, P[P_QUALITY_ANCHOR], 0);
+          if (!LOCKED) write_text(e, "RAW", X_QUALITY, QUALITY, PHOTO_TOP, P[P_QUALITY_ANCHOR], 0);
           return 0;
         }
         if (b >= 0x7c && b <= 0x7e) return 0;
@@ -438,7 +468,7 @@ static El* photo(El* e, u32 a, int x, int y) {
           if (raw_on)
             for (const char* w = "RAW + "; *w;) q[k++] = *w++;
           for (const char* w = Q[german()][b - 0x5c0]; (q[k] = *w++);) k++;
-          write_text(e, q, X_QUALITY, QUALITY, PHOTO_TOP, P[P_QUALITY_ANCHOR], 0);
+          if (!LOCKED) write_text(e, q, X_QUALITY, QUALITY, PHOTO_TOP, P[P_QUALITY_ANCHOR], 0);
           raw_on = 0;
           return 0;
         }
