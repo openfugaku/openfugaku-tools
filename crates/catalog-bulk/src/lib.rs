@@ -288,7 +288,7 @@ impl CmdCallback {
     /// area with room for the stub plus `parameter_bytes`, and translation and
     /// ready words that are one of the two word widths.
     pub fn validate(&self, parameter_bytes: u32) -> Result<(), &'static str> {
-        if !self.slot.is_multiple_of(8) || self.stock_callback == 0 {
+        if !self.slot.is_multiple_of(8) || self.slot == 0 || self.stock_callback == 0 {
             return Err("invalid console callback slot");
         }
         if !self.stub_area.is_multiple_of(16)

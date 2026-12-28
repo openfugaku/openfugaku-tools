@@ -449,6 +449,7 @@ impl FirmwareCard {
                     || arena_end > 1u64 << 32
                     || runtime.build == 0
                     || callback.data_cache_clean % 4 != 0
+                    || callback.slot >= 1u64 << 32
                     || !pinned(callback.stock_callback)
                     || !pinned(callback.data_cache_clean)
                     || !pinned(callback.instruction_cache_sync)
@@ -462,9 +463,10 @@ impl FirmwareCard {
                     .iter()
                     .any(|check| overlaps(check.address, check.size))
                     || overlaps(callback.slot, 8)
+                    || overlaps(callback.stub_area, u64::from(callback.stub_bytes))
                 {
                     return Err(
-                        "X-Processor 5 runtime arena overlaps the code checks or the callback slot"
+                        "X-Processor 5 runtime arena overlaps the code checks, the callback slot or the stub area"
                             .into(),
                     );
                 }

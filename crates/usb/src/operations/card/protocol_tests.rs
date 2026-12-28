@@ -766,6 +766,21 @@ fn an_xp5_runtime_arena_is_accepted_and_refused_by_geometry() {
     let mut small_stub = runtime_profile();
     runtime(&mut small_stub).callback.stub_bytes = 8;
     assert!(small_stub.validate().is_err());
+
+    // A zero callback slot names no pointer cell.
+    let mut zero_slot = runtime_profile();
+    runtime(&mut zero_slot).callback.slot = 0;
+    assert!(zero_slot.validate().is_err());
+
+    // The slot is a 32-bit RAM pointer cell; a wider value names no address.
+    let mut wide_slot = runtime_profile();
+    runtime(&mut wide_slot).callback.slot = 1u64 << 32;
+    assert!(wide_slot.validate().is_err());
+
+    // The host writes the stub into `stub_area`, so the arena cannot cover it.
+    let mut stub_in_arena = runtime_profile();
+    runtime(&mut stub_in_arena).callback.stub_area = u64::from(RUNTIME_ARENA);
+    assert!(stub_in_arena.validate().is_err());
 }
 
 #[test]
