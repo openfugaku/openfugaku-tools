@@ -72,13 +72,13 @@ cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
 
 `build.py` writes 70 changed words and one 79 KB payload. Another compiler
 gives another payload, so these hashes hold only for Apple clang 21.0.0 with
-LLD 23.1.4:
+LLD 23.1.4, the one of `marble_init.bin` also only with the card tool of `d518c608`:
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
 | `interface.bin`   | 79,360        | `9443094a25e071d65ad6fb46e194d6619bd8d6f24f2096ef282f3dc2d69b52a1` |
 | `ffboot.bin`      | 1,031,775,232 | `ac94c93a0bf3aa5d026d929379257b1bb860c94f7ada92034e85d35c26032803` |
-| `marble_init.bin` | 230,912       | `39a47bfa48cf1fb3c48b5f952b320fca4d4f4fec881241e780f7a13fd0757f96` |
+| `marble_init.bin` | 230,912       | `43ed602ed979c3a76f1d354d67f69c43ced198bbee8a490a1d44b1ceb78e5e4c` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
