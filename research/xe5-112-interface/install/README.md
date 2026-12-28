@@ -14,7 +14,9 @@ running underneath.
 
 > **The second card writes to the camera's internal flash.** It is meant for the
 > X-E5 with firmware 1.12 only, has run on very few cameras, and comes without
-> any warranty. Try the first card before you use it.
+> any warranty. Try the first card before you use it. Fujifilm
+> [states](https://www.fujifilm-x.com/global/news/important-notice-regarding-software-modification-tools/)
+> that its own warranty may be void once other software is installed.
 
 No Fujifilm firmware is included or needed. The starter reads the installed
 firmware from the camera, and the checksum of the changed setup is computed from
@@ -66,6 +68,13 @@ Fujifilm's apart from the hook and the blank end, so that an install that was cu
 off can be finished from the card, whatever was written last. The same file loads
 `FUREZ.BIN` for the page.
 
+**What the card cannot do.** It contains no setup and uses the one in the flash.
+In the emulator, with the hook, the stub and the block all overwritten with
+zeros, the camera no longer starts by itself. It still starts with both cards,
+but the page cannot repair this, because zeros can only be erased. With the whole
+setup from `0x2c000` zeroed, the cards do not start either. Installing and
+removing never erase there.
+
 | Error        | Meaning                                                        |
 | ------------ | -------------------------------------------------------------- |
 | 101–103      | not the expected flash driver or chip; nothing was written     |
@@ -84,7 +93,7 @@ compared byte by byte afterwards:
 
 - install on a factory 1.12 flash, start without a card, remove, start again,
   install again
-- update from the interface versions 1.0, 1.1 and 1.1.1
+- update from the interface versions 1.0, 1.1, 1.1.1 and 1.1.2
 - finish an install that was cut off in the interface, the block, the stub, or
   the hook itself
 - `FUREZ.BIN` missing and cut off, and everything already in place
@@ -93,10 +102,10 @@ compared byte by byte afterwards:
 
 On a camera, an X-E5 with firmware 1.12, on 2026-12-28:
 
-- This install card updated the interface from version 1.1 to 1.1.1. The page
-  reported "Installed" with the setup checksum `76210b67`. The camera then
-  started version 1.1.1 without card and dials. The card with version 1.1.2
-  differs from that one only in `FUREZ.BIN` and has not been in a camera yet.
+- This install card updated the interface from version 1.1 to 1.1.1 and then to
+  1.1.2. The page reported "Installed" with the setup checksum `76210b67`, and
+  the camera started the new version without card and dials. The card with
+  version 1.1.3 differs only in `FUREZ.BIN` and has not been in a camera yet.
 - The first install on that camera, version 1.0, and the update to 1.1 were
   written by an earlier page on a 1 GB card, with the same bytes at the same
   places.
