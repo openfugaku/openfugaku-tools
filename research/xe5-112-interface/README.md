@@ -38,6 +38,10 @@ and the card builder checks every word it replaces.
   redrawn histogram and information pages.
 - **Film dial and other wheels:** a plain list instead of the painted
   canisters.
+- **Recipe names:** the camera has no names for FS1, FS2 and FS3. If the
+  program that writes the recipes leaves them in the
+  [settings](#recipe-names-for-fs1-to-fs3), the live view, the film dial and the
+  list "Recipe" show them. Otherwise the film is shown.
 - **Viewfinder:** the same design in its own proportions.
 - **Start and end:** a splash screen, and no live picture before it. Switching
   off shows the same mark with a short goodbye.
@@ -67,15 +71,15 @@ cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
     --ram-patches build/xe5-interface/interface.json
 ```
 
-`build.py` writes 70 changed words and one 78 KB payload. Another compiler
+`build.py` writes 70 changed words and one 79 KB payload. Another compiler
 gives another payload, so these hashes hold only for Apple clang 21.0.0 with
 LLD 23.1.4:
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 77,824        | `f1aca1339b79858461a6118f75659555879c77a3df0614c039a6e309249578bb` |
-| `ffboot.bin`      | 1,031,775,232 | `23bd1b8e52a2a295cbd0c693f916dc9e40da1af30c34f20927659051846df1ce` |
-| `marble_init.bin` | 230,912       | `231a533f74d8fab8b9eb2da6e227d22ff1c280aaf1f4ef84ffeea5b11bdfe327` |
+| `interface.bin`   | 79,360        | `a032a7655261c3edb33d6d67a1ff8d2125d01e477f0fafa079b18802c6acda6c` |
+| `ffboot.bin`      | 1,031,775,232 | `dcccbd01f03c76bfb0ba1156873db17dc7b08b2d0ffce8242222d518fde86c63` |
+| `marble_init.bin` | 230,912       | `61829fedc55c0444da64d117e67a210bc825e148a6d4227958e8f03c5764b783` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -132,6 +136,31 @@ menu (see [the findings](#findings-that-apply-to-other-x-e5-work)). It cannot
 know whether an item number exists. A camera set to another language keeps the
 firmware's names for the rows.
 
+## Recipe names for FS1 to FS3
+
+C1 to C7 have a name in the camera, FS1 to FS3 only their values. The interface
+reads the names from 100 bytes of the camera's settings that the X-E5 does not
+use. By the settings around them they belong to the FTP destinations, which only
+larger models offer. In 15 settings files of one X-E5 they were all zero.
+
+| Bytes | Content                                             |
+| ----- | --------------------------------------------------- |
+| 0-3   | `FZN1`                                              |
+| 4-35  | FS1: film, then the name in ASCII, up to 25 letters |
+| 36-67 | FS2                                                 |
+| 68-99 | FS3                                                 |
+
+The rest of each 32 bytes is zero. The area starts at 30368 in the settings file
+that the camera sends over USB (RAW CONV./BACKUP RESTORE, 70,524 bytes), and at
+30208 in the settings in memory (`0x297b950`). The film is a copy of the byte at
+1991, 1994 or 1997 of the file. A name counts only while both are equal and the
+position's FS recipe is on (34500 to 34502). So choosing another film on the
+camera brings back the name of the film. A write must correct the file's
+checksum, a sum of bytes at 288.
+
+In the emulator the names outlasted a changed setting, switching off and a cold
+start. They have not been written to a camera yet.
+
 ## Tested on a camera
 
 One X-E5 with factory 1.12 firmware:
@@ -164,7 +193,8 @@ One X-E5 with factory 1.12 firmware:
   flashed up.
 - **2026-12-28, version 1.1.3, installed as an update:** starts without a card.
   Switching off from the live view and from the menu shows the goodbye, and
-  nothing else flashes up. The owner found no fault.
+  nothing else flashes up. A recipe written over USB arrived. With the camera
+  held upright, the exposure compensation lay over the ISO value.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
 screen. Version 1.1.1 also corrects two faults of version 1.1 that only the
@@ -176,10 +206,14 @@ step. Version 1.1.1 did so in the middle of the fade. Since 1.1.2 the mark moves
 first and the loading starts after the fade. Keys pressed meanwhile count, BACK
 included.
 
-This revision, version 1.1.3, adds the goodbye and leaves out the page that
-flashed up. In the emulator the power goes off at the same moment as before, and
-37 key sequences through both menus and playback ended on the expected page and
-row.
+Version 1.1.3 added the goodbye and leaves out the page that flashed up. In the
+emulator the power goes off at the same moment as before.
+
+This revision, version 1.1.4, has so far run only in this repository's emulator.
+It shows recipe names and moves the exposure compensation to the second row when
+the camera is held upright. While the exposure is locked, "AEL" takes the place
+of the image quality, because it touched a long ISO value. 37 key sequences
+through both menus and playback ended on the expected page and row.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
