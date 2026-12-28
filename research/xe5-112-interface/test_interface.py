@@ -91,7 +91,7 @@ class PackTests(unittest.TestCase):
 
 class PaletteTests(unittest.TestCase):
     def test_words(self) -> None:
-        words = {word["address"]: word for word in build.palette_words()}
+        words = {word["address"]: word for word in build.palette_words(build.COLORS)}
         self.assertEqual(len(words), 3 * len(build.COLORS))
         gold = words[build.PALETTES[0] + 4 * 47]
         self.assertEqual((gold["old"], gold["new"]), (0x640010B9, 0x646AA8C9))
@@ -276,7 +276,7 @@ class SmallCardTests(unittest.TestCase):
         for part in (build.MODULE, build.OVERLAY):
             wanted = [
                 word["address"]
-                for word in build.palette_words()
+                for word in build.palette_words(build.COLORS)
                 if word["address"] in part
             ]
             hooks = build.ENTRIES + build.CALLS + build.POINTERS

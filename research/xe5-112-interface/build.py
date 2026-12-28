@@ -129,6 +129,20 @@ LZMA_FILTER = {
 }
 
 
+class Program(NamedTuple):
+    """What to build: the main source with its flags, and the hooks and colours that go with it."""
+
+    source: pathlib.Path
+    flags: tuple[str, ...]
+    entries: list[tuple[int, int, str]]
+    calls: list[tuple[int, int, str]]
+    pointers: list[tuple[int, int, str, int]]
+    colors: list[tuple[int, int, int, int, int]]
+
+
+INTERFACE = Program(HERE / "menu.c", (), ENTRIES, CALLS, POINTERS, COLORS)
+
+
 class Linked(NamedTuple):
     code: bytearray
     constants: bytearray
@@ -142,13 +156,13 @@ def branch(address: int, target: int, *, link: bool = False) -> int:
     )
 
 
-def palette_words() -> list[dict[str, int]]:
+def palette_words(colors: list[tuple[int, int, int, int, int]]) -> list[dict[str, int]]:
     def word(rgb: bytes) -> int:
         # red first, then green, blue and 100 % opacity
         return int.from_bytes(rgb + b"\x64", "little")
 
     words = []
-    for number, *stock, color in COLORS:
+    for number, *stock, color in colors:
         ours = color.to_bytes(3, "big")
         dimmed = bytes(round(c * 0.7) for c in ours)
         for base, old, new in zip(PALETTES, stock, (ours, ours, dimmed), strict=True):
@@ -313,6 +327,7 @@ def build(
     *,
     log: bool = False,
     small: bool = False,
+    program: Program = INTERFACE,
 ) -> dict[str, int]:
     directory = directory.resolve()
     work = directory / "work"
@@ -326,10 +341,12 @@ def build(
         ]
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
     compiler = Compiler(clang, lld, work, log=log)
-    entry = ["-DTEXT_RENDER=text_render"]
+    entry = ["-DTEXT_RENDER=text_render", *program.flags]
     if small:
-        later = [address for address, *_ in ENTRIES + CALLS + POINTERS]
-        later += [word["address"] for word in palette_words()]
+        later = [address for address, *_ in program.entries]
+        later += [address for address, *_ in program.calls]
+        later += [address for address, *_ in program.pointers]
+        later += [word["address"] for word in palette_words(program.colors)]
         entry += [
             "-DSMALL_CARD=1",
             f"-DMODULE_WORDS={sum(address in MODULE for address in later)}",
@@ -337,7 +354,7 @@ def build(
         ]
     objects = [
         compiler.compile(HERE / "entry.S", *entry),
-        compiler.compile(HERE / "menu.c", "-Oz"),
+        compiler.compile(program.source, "-Oz", *program.flags),
         compiler.compile(HERE / "text.c", "-Os"),
         compiler.compile(HERE / "unpack.c", "-Oz"),
     ]
@@ -353,10 +370,10 @@ def build(
     total = sum(struct.unpack(f"<{len(unpacked) // 4}I", unpacked)) & 0xFFFFFFFF
     struct.pack_into("<I", code, symbols["data_sum"] - FREE_AREA, total)
 
-    words = palette_words()
+    words = palette_words(program.colors)
     words += [
         {"address": a, "old": old, "new": branch(a, symbols[name])}
-        for a, old, name in ENTRIES
+        for a, old, name in program.entries
     ]
     words += [
         {
@@ -364,11 +381,11 @@ def build(
             "old": branch(a, stock, link=True),
             "new": branch(a, symbols[name], link=True),
         }
-        for a, stock, name in CALLS
+        for a, stock, name in program.calls
     ]
     words += [
         {"address": a, "old": old, "new": symbols[name] + offset}
-        for a, old, name, offset in POINTERS
+        for a, old, name, offset in program.pointers
     ]
     if small:
         for symbol, part in (("module_words", MODULE), ("overlay_words", OVERLAY)):

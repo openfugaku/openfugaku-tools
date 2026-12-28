@@ -1,0 +1,259 @@
+"""Builds the two cards that need no computer program and no update file: one to try the interface, one to install it.
+
+  build.py STARTER NEW_DIRECTORY [--clang CLANG] [--lld LD.LLD]
+
+STARTER is the marble_init.bin that `fujimod-sd-card sd-boot-v2 xe5-112` writes. The result:
+
+  try/      marble_init.bin, FUJIMOD.BIN             runs the interface from the card, writes nothing
+  install/  marble_init.bin, FUJIMOD.BIN, FUREZ.BIN  a page that puts the interface into the camera's flash
+
+Nothing in them comes from Fujifilm's firmware: the starter reads the installed firmware from the camera's flash. This
+script reads no firmware either. It computes the checksum of the changed setup from the one that the starter knows.
+"""
+
+import argparse
+import pathlib
+import struct
+import subprocess
+import sys
+import zlib
+from typing import NamedTuple
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import build as interface  # noqa: E402
+
+SRAM = 0xFF800000  # the setup runs here; the flash holds it from 0x800 on
+SETUP_AT, SETUP_SIZE = 0x800, 0x2C000
+LOADER_AT = (
+    0x31000  # the starter's own code in marble_init.bin, behind the room for the setup
+)
+LOADER = SRAM + LOADER_AT
+LOADER_CODE = 0x42C0  # its code and constants; only variables follow
+LOADER_ROOM = 0x7800  # from here on its stack
+CONSTANTS = 0x40E8
+HEAD_SUM, STOCK_SUM = (
+    0xBCCA846C,
+    0x7ED026BA,
+)  # CRC-32 of the first 0x800 bytes and of the setup as Fujifilm ships them
+DELAY = 0xFF80135C  # the setup's delay in microseconds
+
+# In the flash: the isb before the setup's jump into the firmware becomes a branch to the stub by clearing bits.
+HOOK, OLD_WORD = 0x2C364, 0xD5033FDF
+STUB, TAIL, BLOCK, BLOCK_END, STORE = 0x2C4C0, 0x2C400, 0x2D000, 0x3FF00, 0x60000
+NEW_WORD = interface.branch(HOOK, STUB)
+BLOCK_MARK, STORE_MARK = 0x415A5546, 0x315A5546
+
+# Where the starter leaves FUREZ.BIN for the page: zero in the RAM image and untouched until the page looks.
+COPY0, COPY1, COPY_SIZE = 0x1180000, 0x6FB0000, 0x14000
+# Words of the starter that become branches to starter.S: offset, its word, our symbol
+CHANGES = [
+    (0x474, 0xF9408261, "installed_setup"),
+    (0x6EC, 0x17FFFFC3, "second_file"),
+]
+
+
+def rotating_sum(content: bytes) -> int:
+    """The sum that stub.S and start.S form."""
+    total = 0
+    for (word,) in struct.iter_unpack("<I", content):
+        total = (word + (total >> 1 | (total & 1) << 31)) & 0xFFFFFFFF
+    return total
+
+
+def sram(at: int) -> int:
+    return SRAM + at - SETUP_AT
+
+
+class Assembler(NamedTuple):
+    clang: str
+    lld: str
+    directory: pathlib.Path
+
+    def __call__(
+        self, name: str, address: int, **constants: int
+    ) -> tuple[bytes, dict[str, int]]:
+        """The code of a source linked to its address, and its symbols."""
+        base = self.directory / name
+        command = [self.clang, "-target", "aarch64-none-elf", "-c", HERE / f"{name}.S"]
+        command += [f"-D{key}={value:#x}" for key, value in constants.items()]
+        subprocess.run([*command, "-o", f"{base}.o"], check=True)
+        command = [self.lld, "-nostdlib", f"-Ttext={address:#x}", "--entry=0"]
+        command += [f"--defsym=LOADER={LOADER:#x}", f"--defsym=DELAY={DELAY:#x}"]
+        subprocess.run([*command, f"{base}.o", "-o", f"{base}.elf"], check=True)
+        elf = pathlib.Path(f"{base}.elf").read_bytes()
+        (table,) = struct.unpack_from("<Q", elf, 40)
+        (count,) = struct.unpack_from("<H", elf, 60)
+        code, found = b"", {}
+        sections = [
+            struct.unpack_from("<IIQQQQIIQQ", elf, table + 64 * i) for i in range(count)
+        ]
+        for _, kind, flags, start, offset, size, link, *_ in sections:
+            if kind == 1 and flags & 4:
+                if code or start != address:
+                    raise SystemExit(f"{name}.S is not one piece at {address:#x}")
+                code = elf[offset : offset + size]
+            if kind == 2:
+                names = sections[link][4]
+                for entry in range(offset, offset + size, 24):
+                    label, _, _, _, value, _ = struct.unpack_from("<IBBHQQ", elf, entry)
+                    stop = elf.index(b"\0", names + label)
+                    found[elf[names + label : stop].decode()] = value
+        return code, found
+
+
+def flash_parts(starter: bytes, assemble: Assembler) -> tuple[bytes, bytes]:
+    """The block at 0x2d000, the starter's checking part with start.S behind it, and the stub at 0x2c4c0."""
+    loader = starter[LOADER_AT : LOADER_AT + LOADER_CODE]
+    start, _ = assemble("start", LOADER + len(loader), STORE_MARK=STORE_MARK)
+    body = loader + start
+    body += bytes(-len(body) % 4)
+    if len(body) > LOADER_ROOM:
+        raise SystemExit("no room for start.S behind the starter")
+    head = struct.pack("<4I", BLOCK_MARK, len(body), rotating_sum(body), len(loader))
+    stub, _ = assemble("stub", sram(STUB), BLOCK_MARK=BLOCK_MARK)
+    if STUB + len(stub) > TAIL + 0x400 or BLOCK + 16 + len(body) > BLOCK_END:
+        raise SystemExit("the parts for the flash are too long")
+    return head + body, stub
+
+
+def installed_sum(stub: bytes) -> int:
+    """CRC-32 of the setup with stub and hook. The sum is linear, so only the changed bits are needed."""
+    change = bytearray(SETUP_SIZE)
+    struct.pack_into("<I", change, HOOK - SETUP_AT, OLD_WORD ^ NEW_WORD)
+    at = STUB - SETUP_AT
+    change[at : at + len(stub)] = bytes(byte ^ 0xFF for byte in stub)
+    return STOCK_SUM ^ zlib.crc32(change) ^ zlib.crc32(bytes(SETUP_SIZE))
+
+
+def change_starter(starter: bytes, assemble: Assembler) -> bytes:
+    changed = bytearray(starter + bytes(-len(starter) % 16))
+    at = len(changed) - LOADER_AT
+    code, symbols = assemble(
+        "starter",
+        LOADER + at,
+        HOOK=sram(HOOK),
+        OLD_WORD=OLD_WORD,
+        TAIL=sram(TAIL),
+        COPY0=COPY0,
+        COPY1=COPY1,
+        COPY_SIZE=COPY_SIZE,
+    )
+    for offset, old, name in CHANGES:
+        (word,) = struct.unpack_from("<I", changed, LOADER_AT + offset)
+        if word != old:
+            raise SystemExit(f"the starter has {word:#x} at {offset:#x}, not {old:#x}")
+        new = interface.branch(LOADER + offset, symbols[name])
+        struct.pack_into("<I", changed, LOADER_AT + offset, new)
+    return bytes(changed) + code
+
+
+def check_starter(starter: bytes) -> None:
+    head, setup = (
+        struct.unpack_from("<Q", starter, LOADER_AT + CONSTANTS + at)[0]
+        for at in (0xE0, 0x100)
+    )
+    if (head, setup) != (HEAD_SUM, STOCK_SUM):
+        raise SystemExit("this is not the starter for the X-E5 1.12")
+
+
+def store(program: bytes) -> bytes:
+    """FUREZ.BIN: the interface as it lies in the flash, behind a mark, its size and its sum."""
+    program += bytes(-len(program) % 4)
+    if not program.startswith(b"FMSDB2") or 16 + len(program) > COPY_SIZE:
+        raise SystemExit("the interface does not fit")
+    head = struct.pack("<4I", STORE_MARK, len(program), rotating_sum(program), 0)
+    return head + program
+
+
+def page(parts: pathlib.Path, total: int) -> interface.Program:
+    defines = {
+        "HEAD_SUM": HEAD_SUM,
+        "STOCK_SUM": STOCK_SUM,
+        "INSTALLED_SUM": total,
+        "OLD_WORD": OLD_WORD,
+        "NEW_WORD": NEW_WORD,
+        "COPY0": COPY0,
+        "COPY1": COPY1,
+        "COPY_SIZE": COPY_SIZE,
+        "HOOK": HOOK,
+        "STUB": STUB,
+        "TAIL": TAIL,
+        "BLOCK": BLOCK,
+        "STORE": STORE,
+    }
+    flags = [
+        "-DINSTALL=1",
+        "-Wno-unused-function",
+        *(f"-D{key}={value:#x}" for key, value in defines.items()),
+    ]
+    # Of the interface's hooks only those that draw, measure and set text, the focus frame, the keys and the live picture
+    needed = {
+        "_start",
+        "hook_param",
+        "hook_measure",
+        "hook_render",
+        "hook_focus_frame",
+        "hook_key",
+        "hook_planes",
+    }
+    return interface.Program(
+        HERE / "install.c",
+        (*flags, f'-DPARTS="{parts}"'),
+        [entry for entry in interface.ENTRIES if entry[2] in needed],
+        [call for call in interface.CALLS if call[2] in needed],
+        [],
+        [],
+    )
+
+
+def build(
+    starter: bytes, directory: pathlib.Path, clang: str = "clang", lld: str = "ld.lld"
+) -> None:
+    check_starter(starter)
+    directory = directory.resolve()
+    parts = directory / "parts"
+    parts.mkdir(parents=True)
+    assemble = Assembler(clang, lld, parts)
+    block, stub = flash_parts(starter, assemble)
+    (parts / "block.bin").write_bytes(block)
+    (parts / "stub.bin").write_bytes(stub)
+    program = page(parts, installed_sum(stub))
+    interface.build(directory / "interface", clang, lld, small=True)
+    interface.build(directory / "page", clang, lld, small=True, program=program)
+    changed = change_starter(starter, assemble)
+    ours = (directory / "interface/FUJIMOD.BIN").read_bytes()
+    cards = {
+        "try": {"FUJIMOD.BIN": ours},
+        "install": {
+            "FUJIMOD.BIN": (directory / "page/FUJIMOD.BIN").read_bytes(),
+            "FUREZ.BIN": store(ours),
+        },
+    }
+    for card, files in cards.items():
+        (directory / card).mkdir()
+        for name, content in {"marble_init.bin": changed, **files}.items():
+            (directory / card / name).write_bytes(content)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("starter", type=pathlib.Path)
+    parser.add_argument("directory", type=pathlib.Path)
+    parser.add_argument("--clang", default="")
+    parser.add_argument("--lld", default="ld.lld")
+    options = parser.parse_args()
+    clang = options.clang or interface.find_clang()
+    if not clang:
+        parser.error("no clang on PATH has the AArch64 target; name one with --clang")
+    build(options.starter.read_bytes(), options.directory, clang, options.lld)
+    for path in sorted(options.directory.glob("[it]*/*.BIN")) + sorted(
+        options.directory.glob("[it]*/marble_init.bin")
+    ):
+        print(path.relative_to(options.directory), path.stat().st_size)
+
+
+if __name__ == "__main__":
+    main()

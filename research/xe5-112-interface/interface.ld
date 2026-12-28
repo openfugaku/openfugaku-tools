@@ -7,7 +7,7 @@ ENTRY(_start)
    do not depend on the length of the packed stream. */
 SECTIONS {
   . = 0x8c5000;
-  .unpacked : { *menu.o(.text*) *text.o(.text*) *(.rodata*) . += 4; . = ALIGN(256); }
+  .unpacked : { *menu.o(.text*) *install.o(.text*) *text.o(.text*) *(.rodata*) . += 4; . = ALIGN(256); }
   data_end = .;
   ASSERT(data_end <= 0x8e7000, "data too large")  /* the unpacker needs 8 KB behind it */
   . = 0xf2d000;

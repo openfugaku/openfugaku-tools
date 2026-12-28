@@ -9,6 +9,14 @@
     b \otherwise
 9:  isb                       // this core must not use older instructions of the unpacked area
 .endm
+// The page of the installing card (install/) draws nothing any more once it is closed.
+.macro if_page_closed otherwise
+#ifdef INSTALL
+    adrp x9,splash_on
+    ldr w9,[x9,:lo12:splash_on]
+    cbz w9,\otherwise
+#endif
+.endm
 .section .text.start,"ax"
 .global _start
 _start:                       // 0x6094410, the drawing function; x0 = element
@@ -55,6 +63,7 @@ hook_param:
 .global hook_measure          // 0x64f921c(x0 = text, x1 = output, w2)
 hook_measure:
     if_missing measure_firmware
+    if_page_closed measure_firmware
     stp x29,x30,[sp,#-48]!
     mov x29,sp
     stp x0,x1,[sp,#16]
@@ -74,6 +83,7 @@ measure_firmware:
 .global hook_render           // 0x64f92fc(x0 = text, x1 = target, x2)
 hook_render:
     if_missing render_firmware
+    if_page_closed render_firmware
     stp x29,x30,[sp,#-48]!
     mov x29,sp
     stp x0,x1,[sp,#16]
@@ -125,6 +135,7 @@ hook_planes:                  // At the start the firmware shows the live pictur
     str w11,[x9,:lo12:planes_held]
     bic w1,w1,w10
 4:  b   write_register        // 0x9ed80
+#ifndef INSTALL
 .global hook_present          // 0x64f2068 puts the finished drawing on the screen
 hook_present:
     if_missing present_firmware
@@ -181,6 +192,7 @@ hook_origin:
 hook_search:
     if_missing search_firmware
     b page_with
+#endif
 #ifdef SMALL_CARD
 // The small card starts the firmware that is installed in the camera. The starter changes only the first part of the
 // program; the firmware loads the other two later, and their words are changed here, right after each is loaded.

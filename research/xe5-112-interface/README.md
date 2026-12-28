@@ -3,16 +3,17 @@
 This directory replaces what the X-E5 draws on its LCD and in its viewfinder:
 the menus, the live view, playback, the film dial, the quick menu and the
 splash screen. The camera's own 1.12 firmware keeps running underneath. The
-interface is a RAM patch for an SD start, and nothing here writes the camera's
-internal flash. It is a research contribution: readable sources, their build,
-its checks, and the facts they rely on. It is not an installable modification.
+interface is a RAM patch for an SD start. Nothing in this directory writes the
+camera's internal flash, except for the separate card in [`install/`](install/).
+It is a research contribution: readable sources, their build, its checks, and
+the facts they rely on.
 
 No Fujifilm firmware, ready-made card file, photograph or camera data is
 included. You supply Fujifilm's own update file. The build reads no firmware,
 and the card builder checks every word it replaces.
 
-> **Do not turn this into an update file.** It was only ever started from an SD
-> card. That says nothing about safety in internal flash.
+> **Do not turn this into an update file.** [`install/`](install/) keeps
+> Fujifilm's firmware as it is and adds to blank space beside it.
 
 ## What it does
 
@@ -178,7 +179,8 @@ photographs that matter.
   "Pair new device" leads to that page of the full menu, where it takes one more
   press.
 - Movies keep the landscape layout when the camera is held upright.
-- Waking from power-off without the dials starts the camera's own firmware.
+- Waking from power-off without the dials starts the camera's own firmware,
+  unless the interface has been [installed](install/).
 - Capitals are turned into normal spelling by word lists (`names.json`), which
   exist for English and German. The German list also shortens or rewords some
   labels and hints.
@@ -313,6 +315,7 @@ only the first works most of the time.
 | `text.c`, `font.py`, `font.generated.h`       | the type renderer and its outlines                 |
 | `icons.py`, `images.py`, `names.py`           | generators for icons, image numbers and word lists |
 | `unpack.c`, `interface.ld`                    | LZMA and the memory layout                         |
+| [`install/`](install/)                        | cards to try and to install it without a compiler  |
 
 The splash screen says FUREZ, the name of the project this comes from. It is
 drawn in `film.h`.
