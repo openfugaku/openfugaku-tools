@@ -77,9 +77,9 @@ LLD 23.1.4:
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 79,360        | `a032a7655261c3edb33d6d67a1ff8d2125d01e477f0fafa079b18802c6acda6c` |
-| `ffboot.bin`      | 1,031,775,232 | `dcccbd01f03c76bfb0ba1156873db17dc7b08b2d0ffce8242222d518fde86c63` |
-| `marble_init.bin` | 230,912       | `61829fedc55c0444da64d117e67a210bc825e148a6d4227958e8f03c5764b783` |
+| `interface.bin`   | 79,360        | `9443094a25e071d65ad6fb46e194d6619bd8d6f24f2096ef282f3dc2d69b52a1` |
+| `ffboot.bin`      | 1,031,775,232 | `ac94c93a0bf3aa5d026d929379257b1bb860c94f7ada92034e85d35c26032803` |
+| `marble_init.bin` | 230,912       | `39a47bfa48cf1fb3c48b5f952b320fca4d4f4fec881241e780f7a13fd0757f96` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -140,8 +140,9 @@ firmware's names for the rows.
 
 C1 to C7 have a name in the camera, FS1 to FS3 only their values. The interface
 reads the names from 100 bytes of the camera's settings that the X-E5 does not
-use. By the settings around them they belong to the FTP destinations, which only
-larger models offer. In 15 settings files of one X-E5 they were all zero.
+use. They lie in ten texts for the top display of larger models, shown while the
+camera is off (`UI_SETP_DOTLCD_POWOFF_STR_INFO_STR_1` to `_10`). In 18 settings
+files of one X-E5 they were all zero.
 
 | Bytes | Content                                             |
 | ----- | --------------------------------------------------- |
@@ -150,16 +151,28 @@ larger models offer. In 15 settings files of one X-E5 they were all zero.
 | 36-67 | FS2                                                 |
 | 68-99 | FS3                                                 |
 
-The rest of each 32 bytes is zero. The area starts at 30368 in the settings file
+The rest of each 32 bytes is zero. The area starts at 5964 in the settings file
 that the camera sends over USB (RAW CONV./BACKUP RESTORE, 70,524 bytes), and at
-30208 in the settings in memory (`0x297b950`). The film is a copy of the byte at
+5804 in the settings in memory (`0x297b950`). The film is a copy of the byte at
 1991, 1994 or 1997 of the file. A name counts only while both are equal and the
 position's FS recipe is on (34500 to 34502). So choosing another film on the
-camera brings back the name of the film. A write must correct the file's
-checksum, a sum of bytes at 288.
+camera brings back the name of the film.
 
-In the emulator the names outlasted a changed setting, switching off and a cold
-start. They have not been written to a camera yet.
+Two rules of the firmware for whoever writes this file:
+
+- **Bytes 6081 to 31385 are not restored.** They hold the network settings, such
+  as FTP, Wi-Fi and Bluetooth. The camera blanks them in the file it sends
+  (`0x13f1a48`) and keeps its own values when it reads one. So zeros there do not
+  mean that a setting is unused. Version 1.1.4 looked for the names at 30368, and
+  the camera dropped them on 2026-12-28.
+- **The checksum** is the 32-bit number at 288: the sum of all bytes from 168 on,
+  without itself and without 59920 to 63355. The camera checks it at `0x13f1cb8`.
+  The rule matches all 18 files.
+
+In the emulator the firmware's own import (`0x13f1b24`) took over a file with
+names at 5964. They were in the next file it made and in the flash, and after a
+cold start the interface showed them. The names have not been read back from a
+camera yet.
 
 ## Tested on a camera
 
@@ -209,11 +222,15 @@ included.
 Version 1.1.3 added the goodbye and leaves out the page that flashed up. In the
 emulator the power goes off at the same moment as before.
 
-This revision, version 1.1.4, has so far run only in this repository's emulator.
-It shows recipe names and moves the exposure compensation to the second row when
-the camera is held upright. While the exposure is locked, "AEL" takes the place
-of the image quality, because it touched a long ISO value. 37 key sequences
-through both menus and playback ended on the expected page and row.
+Version 1.1.4 shows recipe names and moves the exposure compensation to the
+second row when the camera is held upright. While the exposure is locked, "AEL"
+takes the place of the image quality, because it touched a long ISO value. The
+names did not arrive: the camera drops that part of a settings file.
+
+This revision, version 1.1.5, reads the names from
+[another place](#recipe-names-for-fs1-to-fs3). It has so far run only in this
+repository's emulator. 37 key sequences through both menus and playback ended on
+the expected page and row.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in

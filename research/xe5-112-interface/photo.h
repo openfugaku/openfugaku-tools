@@ -157,11 +157,11 @@ static u32 classic;        // viewfinder, reduced view: only the needle and the 
 static u32 upright_at;     // last upright element
 #include "movie.h"
 // Recipe names for FS1 to FS3: the camera has none, so the FUREZ app leaves them in a part of its settings that the
-// X-E5 has no use for (an FTP destination of larger models): "FZN1", then 32 bytes per dial position with the film and
-// the name. The name counts while the recipe is on and the camera still has that film there. 0 = no name.
+// X-E5 has no use for (texts for the top display of larger models): "FZN1", then 32 bytes per dial position with the
+// film and the name. The name counts while the recipe is on and the camera still has that film there. 0 = no name.
 #define SETTINGS 0x297b950  // the settings in memory
 static u32 recipe_name(int i) {
-  const u8* t = (const u8*)(SETTINGS + 30208);
+  const u8* t = (const u8*)(SETTINGS + 5804);
   if (i < 0 || i > 2 || MOVIE_MODE || *(const u32*)t != 0x314e5a46) return 0;  // movies have films of their own
   t += 4 + 32 * i;
   if (*t++ != *(const u8*)(u64)(SETTINGS + 1831 + 3 * i) || !*(const u8*)(u64)(SETTINGS + 34340 + i)) return 0;
