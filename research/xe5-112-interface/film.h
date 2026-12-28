@@ -17,7 +17,9 @@ static void list_entry(El* m, int k, int middle, const char* fs, u32 id) {  // k
     x += text_width(slot_text(t), h, !k) + 14;
   }
   if (id) {
-    El* e = text_element(m, id, x, y, h, PHOTO_BRIGHT, 0, 0);
+    int h0 = h;
+    h = fit_name(id, h, OUR_W - MARGIN - x, 0);
+    El* e = text_element(m, id, x, y + (h0 - h) * 78 / 100, h, PHOTO_BRIGHT, 0, 0);
     if (k) e->op = op;
     draw(e);
   }
@@ -49,8 +51,8 @@ static void wheel_list(El* e) {
   for (int k = -2; k <= 2; k++) {
     int i = (position - k + 10) % 10;
     u32 id = 0;
-    if (!k) id = wheel_film >= 0 ? film_name(wheel_film) : 0;
-    else if (i < 6) id = film_name(FILM[i]);
+    if (i < 6 && k) id = film_name(FILM[i]);
+    else if (!(id = recipe_name(i - 6)) && !k && wheel_film >= 0) id = film_name(wheel_film);
     list_entry(e, k, 240, i >= 6 ? FS[i - 6] : 0, id);
   }
 }
@@ -91,7 +93,7 @@ static El* film_page(El* e, u32 a, int x, int y) {
 // Splash screen: a setting ring with its index and the wordmark inside, as if engraved, exactly in the middle of the
 // screen. First the ring appears, then the index lights up. Only soft fades: the firmware redraws about ten times a
 // second here, so motion would stutter.
-#define INTERFACE_VERSION "1.1.3"
+#define INTERFACE_VERSION "1.1.4"
 // FUREZ, letter by letter for the spacing. Returns the width; without an element it only measures.
 static int wordmark(El* m, int x, int y, int h, int space, u32 c, int op) {
   static const char W[5][2] = {"F", "U", "R", "E", "Z"};

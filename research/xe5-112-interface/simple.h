@@ -229,12 +229,17 @@ Page* page_with(u32 number, u32 setting) {
     if (k->page && k->page->setting == setting) return page;
   return PAGE(STOCK_PAGES[i]);
 }
-// The film of a film dial position, for the rows FS1 to FS3: 0 = another row
+// The recipe or the film of a film dial position, for the rows FS1 to FS3: 0 = another row
 static u32 dial_film(u32 label) {
   // values of the setting in the order of names.json; Acros and Monochrome are followed by their filters Ye, R and G
   static const u8 VALUES[] = {0,    3,    1,    0xe,  0x11, 0xd, 0xc, 0xf, 0x10, 0x12,
                               0x13, 0x15, 0x17, 0x16, 0x18, 8,   0xa, 9,   0xb,  5};
   if (label != 0x12e4 && label != 0x12e6 && label != 0x12e8) return 0;
+  u32 id = recipe_name((label - 0x12e4) / 2);
+  if (id) {
+    fit_name(id, S_VALUE, 300, 0);
+    return id;
+  }
   Page* films = FILM_DIAL->items[(label - 0x12e4) / 2].page->items[0].page;
   u32 value = SETTING(films->setting);
   for (Item* i = films->items; i->item != END_OF_LIST; i++)
