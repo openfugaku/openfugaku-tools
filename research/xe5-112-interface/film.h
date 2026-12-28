@@ -91,7 +91,7 @@ static El* film_page(El* e, u32 a, int x, int y) {
 // Splash screen: a setting ring with its index and the wordmark inside, as if engraved, exactly in the middle of the
 // screen. First the ring appears, then the index lights up. Only soft fades: the firmware redraws about ten times a
 // second here, so motion would stutter.
-#define INTERFACE_VERSION "1.1.2"
+#define INTERFACE_VERSION "1.1.3"
 // FUREZ, letter by letter for the spacing. Returns the width; without an element it only measures.
 static int wordmark(El* m, int x, int y, int h, int space, u32 c, int op) {
   static const char W[5][2] = {"F", "U", "R", "E", "Z"};
@@ -106,6 +106,21 @@ static int wordmark(El* m, int x, int y, int h, int space, u32 c, int op) {
     x += text_width(slot_text(id), h, 0) + space;
   }
   return x - x0 - space;
+}
+// The ring with its index and the wordmark, in the layers 3 to 1; `ti`, `gi`: opacity of the ring and of the index
+static void emblem(El* m, int ti, int gi) {
+  m->a48 = 3;
+  El* k = image(m, IMAGE_DOT, OUR_W / 2 - 124, 240 - 124, 248, 248, BRIGHT);
+  k->op = ti;
+  draw(k);
+  m->a48 = 2;
+  int f = fadable;
+  fadable = 0;  // the ring: a bright disc with a black one on top, which must cover it all the time
+  if (ti) draw(image(m, IMAGE_DOT, OUR_W / 2 - 121, 240 - 121, 242, 242, 0));
+  fadable = f;
+  m->a48 = 1;
+  draw(box(m, OUR_W / 2 - 1, 130, 3, 22, GOLD, gi));
+  wordmark(m, OUR_W / 2 - wordmark(0, 0, 0, 40, 12, 0, 0) / 2, 223, 40, 12, BRIGHT, ti);
 }
 int splash_on = 1;  // while it is up the firmware draws no focus frame (hook_focus_frame in entry.S)
 static int splash(El* e) {
@@ -139,18 +154,8 @@ static int splash(El* e) {
     draw(box(m, 0, 0, OUR_W, 480, 0,
              ms < 3100 ? 100
                        : (3400 - ms) / 3));  // Layers: 1 is in front; at equal numbers the element drawn first wins
-    m->a48 = 3;
-    El* k = image(m, IMAGE_DOT, OUR_W / 2 - 124, 240 - 124, 248, 248, BRIGHT);
-    k->op = ti;
-    draw(k);
-    m->a48 = 2;
-    if (ti)
-      draw(image(m, IMAGE_DOT, OUR_W / 2 - 121, 240 - 121, 242, 242,
-                 0));  // the ring: a bright disc with a black one on top
-    m->a48 = 1;
-    draw(box(m, OUR_W / 2 - 1, 130, 3, 22, GOLD, gi));
-    wordmark(m, OUR_W / 2 - wordmark(0, 0, 0, 40, 12, 0, 0) / 2, 223, 40, 12, BRIGHT, ti);
-    k = text_element(m, store_text("Version " INTERFACE_VERSION), OUR_W / 2, 424, 22, DIM, 2, 0);
+    emblem(m, ti, gi);
+    El* k = text_element(m, store_text("Version " INTERFACE_VERSION), OUR_W / 2, 424, 22, DIM, 2, 0);
     k->op = gi;
     draw(k);
     screen720 = 0;
