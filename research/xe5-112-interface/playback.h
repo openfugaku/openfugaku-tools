@@ -1,11 +1,11 @@
-// Playback: at the top frame number, rating and date; at the bottom on dark glass shutter speed, aperture, ISO,
-// compensation and film simulation, in the same places as in the photo display. The info view shows everything else;
-// warnings (coloured) stay.
+// Playback: at the top frame number, rating and date; at the bottom shutter speed, aperture, ISO, compensation and film
+// simulation, in the same places as in the photo display. All of it lies on the picture itself, with the soft glow. The
+// info view shows everything else; warnings (coloured) stay.
 #pragma once
 #include "toolkit.h"
 #include "photo.h"
-static int view_x, view_k;
-static u32 view_at;  // next free position at the bottom and at the top; last row at the bottom
+static int view_x, view_k;  // next free position at the bottom and at the top
+static u32 view_at;         // the values were drawn: the histogram that follows belongs to them
 static const s16* view_size(void) {
   screen720 = 1;
   return P = PLACES[FINDER];
@@ -31,10 +31,6 @@ static void date(char* z) {
     for (; k < l; k++) z[k] = t[k];
   z[k] = 0;
 }
-static void view_bar(El* e) {
-  if (!view_at || n - view_at > 90) draw(box(e, 0, BAR, OUR_W, 480 - BAR, 0, 62));
-  view_at = n;
-}
 static void compensation(u32 b, char* z) {
   int w = (int)b - 0x330, a = w < 0 ? -w : w, k = 0;
   z[k++] = w < 0 ? '-' : '+';
@@ -57,7 +53,7 @@ static El* playback(El* e, int x, int y) {
   char z[28];
   view_size();
   const int right_edge = OUR_W - P[P_MARGIN], bright = is_white(c);
-  photo_at = image_at = 0;
+  photo_at = 0;
   if (e->type == 0 && y < 20) {
     if (!digits(e, z)) return 0;
     if (x < 120) {
@@ -73,8 +69,7 @@ static El* playback(El* e, int x, int y) {
   }  // 100-0002
   if (e->type == 0 && y >= 440) {
     if (!digits(e, z + 2)) return 0;
-    view_bar(e);
-    text_glow = 0;
+    view_at = n;
     if (x < 140) {
       view_x = P[P_MARGIN] + write_text(e, z + 2, P[P_MARGIN], Y_PHOTO, S_PHOTO, GOLD, 0, 1) + 34;
       return 0;
@@ -97,15 +92,13 @@ static El* playback(El* e, int x, int y) {
   if (e->type == 13 && b) {
     if (b >= 0x2fe && b <= 0x363) {
       if (b == 0x330) return 0;
-      view_bar(e);
-      text_glow = 0;  // exposure compensation in thirds
-      compensation(b, z);
+      view_at = n;
+      compensation(b, z);  // exposure compensation in thirds
       write_text(e, z, view_x, Y_PHOTO + (S_PHOTO - P[P_SK]) * 78 / 100, P[P_SK], GOLD, 0, 0);
       return 0;
     }
     if (b >= 0x597 && b <= 0x5aa) {
-      view_bar(e);
-      text_glow = 0;
+      view_at = n;
       u32 id = film_name(b - 0x597);
       if (id) draw(text_element(e, id, right_edge, Y_PHOTO + (S_PHOTO - P[P_SK]) * 78 / 100, P[P_SK], FAINT, 1, 0));
       return 0;
@@ -191,7 +184,7 @@ static El* playback_info(El* e, int x, int y, int second) {
     info_l = 48;
     table_dx = 125;
   }
-  photo_at = image_at = 0;
+  photo_at = 0;
   if (e->type == 13 && !b) return 0;
   if (!second && y >= 318 && y < 442 && e->type == 13) {
     table_y = 302;
@@ -348,7 +341,7 @@ static El* playback_head(El* e, int x, int y) {
   } else if (x < 420) write_text(e, z, l, 1, 22, PHOTO_BRIGHT, 0, 0);
   return 0;
 }
-// Footer of the questions over a picture (OK, cancel): at the left on the same dark glass as the values
+// Footer of the questions over a picture (OK, cancel): at the left on dark glass
 static El* playback_footer(El* e, int x, int y) {
   u32 b = e->image & 0xffffff;
   view_size();

@@ -53,7 +53,10 @@ static El* info_display(El* e, int x, int y) {
     }
     if (b >= 0x480 && b <= 0x488) {
       static const u8 V[9] = {100, 0, 100, 100, 0, 80, 60, 40, 20};
-      battery(e, 630, 16, 28, V[b - 0x480], b == 0x484 || b == 0x488 ? WARNING : b == 0x482 ? GOLD : PHOTO_BRIGHT);
+      battery(e, 630, middle_of(13, S_HEAD), 28, V[b - 0x480],
+              b == 0x484 || b == 0x488 ? WARNING
+              : b == 0x482             ? GOLD
+                                       : PHOTO_BRIGHT);
       return 0;
     }
     if (b >= 0x9a1 && b <= 0x9a6) {

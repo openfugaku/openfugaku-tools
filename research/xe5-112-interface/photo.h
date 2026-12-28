@@ -12,7 +12,7 @@ static u32 read_text(El*);
 #define FAINT 0xb9b2a6      // on the black bar
 #define PHOTO_TOP 0xe2ddd2  // minor things over the picture
 #define WARNING 0xe8825c
-static u32 frames, photo_at, image_at, ev_at, wifi_at, mf_at;
+static u32 frames, photo_at, ev_at, wifi_at, mf_at;
 static int ev_value, info_on;
 enum {
   P_MARGIN,
@@ -26,10 +26,8 @@ enum {
   P_QUALITY,
   P_QUALITY2,
   P_RADIO,
-  P_YRADIO,
   P_SRADIO,
   P_BATTERY,
-  P_YA,
   P_SA,
   P_SCALE,
   P_YS,
@@ -47,14 +45,14 @@ enum {
 };
 static const s16 PLACES[4][P_COUNT] = {
     // LCD, viewfinder, both upright
-    {32, 13, 28,  412, 428, 36,  184, 292, 638, 608, 618, 13,  26, 654,
-     16, 28, 640, 458, 574, 432, 48,  720, 480, 13,  1,   360, 2,  392},
-    {20, 2,  22,  454, 454, 26,  140, 226, 574, 546, 552, 3,   21, 594,
-     8,  20, 582, 474, 520, 456, 27,  640, 480, 2,   1,   320, 2,  392},
-    {24, 13, 28,  618, 632, 34,  170, 272, 24,  24,  386, 13,  26, 422,
-     16, 28, 412, 702, 300, 678, 48,  480, 720, 678, 0,   376, 1,  300},
-    {36, 6,  22,  562, 570, 26,  152, 234, 36,  36,  392, 7,   21, 418,
-     12, 20, 408, 624, 310, 606, 34,  480, 640, 606, 0,   384, 1,  300}};
+    {32, 13,  28,  412, 428, 36, 184, 292, 638, 608, 618, 26, 654,
+     28, 640, 458, 574, 432, 48, 720, 480, 13,  1,   360, 2,  392},
+    {20, 2,   22,  454, 454, 26, 140, 226, 574, 546, 552, 21, 594,
+     20, 582, 474, 520, 456, 27, 640, 480, 2,   1,   320, 2,  392},
+    {24, 13,  28,  618, 632, 34, 170, 272, 24,  24, 386, 26, 422,
+     28, 412, 702, 300, 678, 48, 480, 720, 678, 0,  376, 1,  300},
+    {36, 6,   22,  562, 570, 26, 152, 234, 36,  36, 392, 21, 418,
+     20, 408, 624, 310, 606, 34, 480, 640, 606, 0,  384, 1,  300}};
 static const s16* P = PLACES[0];
 static inline int is_white(u32 c) {
   return c == 0xffffff || c == 0xcccccc;
@@ -81,14 +79,18 @@ static int digits(El* e, char* z) {
   z[i] = 0;
   return i;
 }
-static void battery(El* m, int x, int y, int g, int level, u32 c) {
-  int b = 34 * g / 28, h = 15 * g / 28;
-  El* s = image(m, IMAGE_BATTERY, x + 1, y + 1, b, h, 0);
-  s->op = 45;
-  draw(s);
+// Middle of the capitals of a text, where the symbols beside it stand
+static inline int middle_of(int top, int size) { return top + size * 48 / 100; }
+static void battery(El* m, int x, int middle, int g, int level, u32 c) {
+  int b = 34 * g / 28, h = 15 * g / 28, y = middle - h / 2, gap = (4 * g + 14) / 28;
+  for (int i = -1; i <= 1; i += 2) {  // dark edge all around, like that of the text
+    El* s = image(m, IMAGE_BATTERY, x + i, y + i, b, h, 0);
+    s->op = 35;
+    draw(s);
+  }
   draw(image(m, IMAGE_BATTERY, x, y, b, h, c));
-  int w = 24 * g / 28 * level / 100;
-  if (w > 0) draw(image(m, IMAGE_CHARGE, x + 3 * g / 28, y + 4 * g / 28, w, 7 * g / 28, c));
+  int w = (30 * g / 28 - 2 * gap) * level / 100;
+  if (w > 0) draw(image(m, IMAGE_CHARGE, x + gap, y + gap, w, h - 2 * gap, c));
 }
 // Exposure scale: nine marks, one per stop; the gold needle stands at the compensation (value in thirds)
 #define BAR P[P_BAR]  // top of the bar
@@ -342,7 +344,7 @@ static El* photo(El* e, u32 a, int x, int y) {
         El* k = copy(e);
         k->w = k->h = P[P_SRADIO];
         k->image = 0xff000000 | (wifi ? 0x5c8 : 0x5c9);
-        place(k, P[P_RADIO], P[P_YRADIO]);
+        place(k, P[P_RADIO], middle_of(HEAD) - P[P_SRADIO] / 2);
         color(k, PHOTO_TOP);
         k->op = is_white(rgb(e)) ? 100 : 70;
         return k;
@@ -353,7 +355,7 @@ static El* photo(El* e, u32 a, int x, int y) {
       u32 c = rgb(e);
       if (b != 0x58e) {
         int green = (c >> 8 & 255) > (c >> 16 & 255) && (c >> 8 & 255) > (c & 255);
-        draw(image(e, IMAGE_DOT, (upright ? P[P_MF] - 12 : centre) - 6, (finder ? upright ? 18 : 14 : 25) - 6, 12, 12,
+        draw(image(e, IMAGE_DOT, (upright ? P[P_MF] - 12 : centre) - 6, middle_of(HEAD) - 6, 12, 12,
                    green ? GOLD : photo_color(e)));
       }
       return 0;
@@ -411,14 +413,13 @@ static El* photo(El* e, u32 a, int x, int y) {
       return 0;  // movie format and time: for a moment after the start and after the shutter button is released
     if ((a == 0x68b7e08 || (finder && a == 0x68aec30) || (upright && (a == 0x68bcad0 || a == 0x68b39c8))) && t == 0) {
       char z[24];
-      image_at = frames;
       raw_on = 0;
       int l = digits(e, z);
       int beside = mf_at && frames - mf_at < 160 ? 52 * P[P_SK] / 28 : 0;
       if (l && l < 3) write_text(e, z, P[P_MF] + (upright ? -beside : beside), HEAD, WARNING, P[P_MF_ANCHOR], 0);
       return 0;
     }  // frames left: only below 100
-    if (image_at && frames - image_at < 120) {
+    if (!MOVIE_MODE) {
       if (e->type == 13 && top_row) {  // image size and quality as one text
         if (b == 0x7f) {
           write_text(e, "RAW", X_QUALITY, QUALITY, PHOTO_TOP, P[P_QUALITY_ANCHOR], 0);
@@ -461,7 +462,7 @@ static El* photo(El* e, u32 a, int x, int y) {
               info_on ? P[P_RADIO] + 12
               : kl    ? 476
                       : P[P_BATTERY],
-              kl ? 462 : P[P_YA], P[P_SA], v,
+              kl ? 467 : middle_of(HEAD), P[P_SA], v,
               b == 0x484 || b == 0x488 ? WARNING
               : b == 0x482             ? GOLD
                                        : PHOTO_TOP);

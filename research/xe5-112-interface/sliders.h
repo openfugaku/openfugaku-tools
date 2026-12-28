@@ -17,7 +17,7 @@ static El* grain(El* e, int x, int y) {
   if (!id) return 0;
   int s = x < 300 ? 0 : COLUMN;
   if (y == 68) {
-    draw(text_element(e, id, LEFT + s, GRAIN_CENTRE - 206, S_TEXT, FAINT, 0, 0));
+    draw(text_element(e, id, EDGE + s, GRAIN_CENTRE - 206, S_TEXT, FAINT, 0, 0));
     return 0;
   }
   int k = (y - 251) / 48;
@@ -51,7 +51,7 @@ static El* sliders(El* e, int x, int y) {
     u32 id = read_text(e);
     if (id) {
       if (y == 15) page_title(e, id);
-      else draw(text_element(e, id, LEFT + (x < 250 ? 0 : COLUMN), FILM_CENTRE - 64, S_TEXT, FAINT, 0, 0));
+      else draw(text_element(e, id, EDGE + (x < 250 ? 0 : COLUMN), FILM_CENTRE - 64, S_TEXT, FAINT, 0, 0));
     }
   }
   return 0;
@@ -69,7 +69,7 @@ static El* screen_color(El* e, int x, int y) {
   }
   if (e->type == 80) {
     u32 id = read_text(e);
-    int left = LEFT + (blue ? BLUE_COLUMN : 0);
+    int left = EDGE + (blue ? BLUE_COLUMN : 0);
     if (!id) return 0;
     draw(text_element(e, id, left, FILM_CENTRE - 22, 46, PHOTO_BRIGHT, 0, 0));
     write_text(e, blue ? "B" : "R", left, FILM_CENTRE - 64, S_TEXT, FAINT, 0, 0);
@@ -77,19 +77,19 @@ static El* screen_color(El* e, int x, int y) {
   }
   if (e->type == 13 && b && (e->w == 14 || e->h == 14)) {
     El* k = copy(e);
-    if (blue) place(k, LEFT + BLUE_COLUMN - 4, FILM_CENTRE + (y < 220 ? 42 : 60));
-    else place(k, LEFT + (x > 300 ? 26 : 0), FILM_CENTRE + 42);
+    if (blue) place(k, EDGE + BLUE_COLUMN - 4, FILM_CENTRE + (y < 220 ? 42 : 60));
+    else place(k, EDGE + (x > 300 ? 26 : 0), FILM_CENTRE + 42);
     color(k, FAINT);
     return k;
   }
   if (e->type == 15) {
     if (y == 15) page_title(e, read_text(e));
-    else wrap(e, LEFT, 384, RIGHT - LEFT, S_TEXT, 32, PHOTO_BRIGHT, 0);
+    else wrap(e, EDGE, 384, RIGHT - EDGE, S_TEXT, 32, PHOTO_BRIGHT, 0);
   }
   return 0;
 }
 // One value on a scale: brightness, saturation, volume. The value is large at the left, a slim scale beside it
-#define SCALE_X (LEFT + 130)
+#define SCALE_X (EDGE + 130)
 #define SCALE_TOP 104
 #define SCALE_H 272
 static El* level(El* e, int x, int y) {
@@ -98,17 +98,17 @@ static El* level(El* e, int x, int y) {
   if (e->type == 14 && e->w == 640) return box(e, 0, 0, 640, 480, 0, 100);
   if (e->type == 15) {
     if (y == 15) page_title(e, read_text(e));
-    else wrap(e, LEFT, 400, RIGHT - LEFT, S_TEXT, 32, PHOTO_BRIGHT, 0);
+    else wrap(e, EDGE, 400, RIGHT - EDGE, S_TEXT, 32, PHOTO_BRIGHT, 0);
     return 0;
   }
   if ((e->type == 19 || e->type == 80) && y == 223) {
     u32 id = read_text(e);
-    if (id) draw(text_element(e, id, LEFT, FILM_CENTRE - 22, 46, PHOTO_BRIGHT, 0, 0));
+    if (id) draw(text_element(e, id, EDGE, FILM_CENTRE - 22, 46, PHOTO_BRIGHT, 0, 0));
     return 0;
   }
   if (b == 0xa0) {
     El* k = copy(e);
-    place(k, LEFT - 4, FILM_CENTRE + (y < 220 ? 42 : 60));
+    place(k, EDGE - 4, FILM_CENTRE + (y < 220 ? 42 : 60));
     color(k, FAINT);
     return k;
   }
@@ -141,7 +141,7 @@ static El* tracking(El* e, int x, int y) {
   else if ((e->type == 15 || e->type == 19) && y >= 320 && y < 420) {
     u32 id = read_text(e);
     int line = 348 + (y - 320) / 41 * 34;
-    if (id && x == 72) draw(text_element(e, id, LEFT, line, S_TEXT, MUTED, 0, 0));
+    if (id && x == 72) draw(text_element(e, id, EDGE, line, S_TEXT, MUTED, 0, 0));
     else if (id) draw(text_element(e, id, RIGHT, line, S_TEXT, VALUE, 1, 0));
   }
   return 0;
@@ -157,7 +157,7 @@ static El* addresses(El* e, int x, int y) {
   int row = (y - 90) / 120, line = TOP + row * PITCH;
   if (y < 90 || y > 380 || x != 90) return 0;
   const u8* s = plain_string(e);
-  if ((y - 90) % 120 == 0) write_text(e, NAME[german()][row], LEFT, line, S_ROW, NORMAL, 0, 0);
+  if ((y - 90) % 120 == 0) write_text(e, NAME[german()][row], EDGE, line, S_ROW, NORMAL, 0, 0);
   else if (s && *s == '*')
     write_text(e, german() ? "Nicht verbunden" : "Not connected", RIGHT, line + 5, S_VALUE, DIM, 1, 0);
   else if (s) write_text(e, (const char*)s, RIGHT, line + 5, S_VALUE, VALUE, 1, 0);
@@ -188,7 +188,7 @@ static El* time_zone(El* e, int x, int y) {
   fadable = 1;
   if (e->type == 15 || e->type == 19 || e->type == 80) {
     u32 id = read_text(e);
-    if (id) draw(text_element(e, city(id), y < 200 ? RIGHT : LEFT, 440, S_TEXT, MUTED, y < 200, 0));
+    if (id) draw(text_element(e, city(id), y < 200 ? RIGHT : EDGE, 440, S_TEXT, MUTED, y < 200, 0));
     return 0;
   }
   if (!(e->image & 0xffffff)) return 0;

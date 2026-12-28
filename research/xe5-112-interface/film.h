@@ -1,6 +1,7 @@
 // Films: the dial on the camera and the choice in the menu show the same calm list. The selected film is large with the
 // gold mark, its neighbours small and quiet above and below it, directly over the picture.
 #pragma once
+#include "accent.h"
 #include "photo.h"
 static int lx, without_mark;  // second column: distance from the left margin; the caller draws the mark
 static void list_entry(El* m, int k, int middle, const char* fs, u32 id) {  // k: 0 = selected, otherwise the distance
@@ -87,20 +88,38 @@ static El* film_page(El* e, u32 a, int x, int y) {
 #ifndef LOG_START
 #define LOG_START(m)
 #endif
-// Splash screen: a setting ring with a gold index and the wordmark inside, as if engraved. First the ring appears,
-// then the index lights up. Only soft fades: the firmware redraws about ten times a second here, so motion would
-// stutter.
-#define INTERFACE_VERSION "Version 1.0"
+// Splash screen: a setting ring with its index and the wordmark inside, as if engraved, exactly in the middle of the
+// screen. First the ring appears, then the index lights up. Only soft fades: the firmware redraws about ten times a
+// second here, so motion would stutter.
+#define INTERFACE_VERSION "1.1"
+// FUREZ, letter by letter for the spacing. Returns the width; without an element it only measures.
+static int wordmark(El* m, int x, int y, int h, int space, u32 c, int op) {
+  static const char W[5][2] = {"F", "U", "R", "E", "Z"};
+  int x0 = x;
+  for (int i = 0; i < 5; i++) {
+    u32 id = store_text(W[i]);
+    if (m) {
+      El* k = text_element(m, id, x, y, h, c, 0, 0);
+      k->op = op;
+      draw(k);
+    }
+    x += text_width(slot_text(id), h, 0) + space;
+  }
+  return x - x0 - space;
+}
 int splash_on = 1;  // while it is up the firmware draws no focus frame (hook_focus_frame in entry.S)
 static int splash(El* e) {
   static u32 t0, anchor, since, rounds;
   if (!splash_on) return 0;
   u32 t = clock_ms();
-  if (!t0) t0 = t;
+  if (!t0) {
+    t0 = t;
+    load_choices();
+  }
   u32 ms = t - t0;
   if (ms > 3400 || ++rounds > 40000) {
     splash_on = 0;
-    frames = image_at = 1;
+    frames = 1;
     return 0;
   }  // the first picture after it already counts as shooting
   if ((u32)(u64)e == anchor || !anchor || ms - since > 150) {
@@ -121,27 +140,17 @@ static int splash(El* e) {
              ms < 3100 ? 100
                        : (3400 - ms) / 3));  // Layers: 1 is in front; at equal numbers the element drawn first wins
     m->a48 = 3;
-    El* k = image(m, IMAGE_DOT, OUR_W / 2 - 124, 246 - 124, 248, 248, BRIGHT);
+    El* k = image(m, IMAGE_DOT, OUR_W / 2 - 124, 240 - 124, 248, 248, BRIGHT);
     k->op = ti;
     draw(k);
     m->a48 = 2;
     if (ti)
-      draw(image(m, IMAGE_DOT, OUR_W / 2 - 121, 246 - 121, 242, 242,
+      draw(image(m, IMAGE_DOT, OUR_W / 2 - 121, 240 - 121, 242, 242,
                  0));  // the ring: a bright disc with a black one on top
     m->a48 = 1;
-    draw(box(m, OUR_W / 2 - 1, 80, 3, 24, GOLD, gi));
-    static const char W[5][2] = {"F", "U", "R", "E", "Z"};
-    int b = 48;
-    for (int i = 0; i < 5; i++) b += text_width(slot_text(store_text(W[i])), 40, 0);
-    int x = OUR_W / 2 - b / 2;
-    for (int i = 0; i < 5; i++) {
-      u32 id = store_text(W[i]);
-      k = text_element(m, id, x, 226, 40, BRIGHT, 0, 0);
-      k->op = ti;
-      draw(k);
-      x += text_width(slot_text(id), 40, 0) + 12;
-    }
-    k = text_element(m, store_text(INTERFACE_VERSION), OUR_W / 2, 424, 24, MUTED, 2, 0);
+    draw(box(m, OUR_W / 2 - 1, 130, 3, 22, GOLD, gi));
+    wordmark(m, OUR_W / 2 - wordmark(0, 0, 0, 40, 12, 0, 0) / 2, 223, 40, 12, BRIGHT, ti);
+    k = text_element(m, store_text("Version " INTERFACE_VERSION), OUR_W / 2, 424, 22, DIM, 2, 0);
     k->op = gi;
     draw(k);
     screen720 = 0;

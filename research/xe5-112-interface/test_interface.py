@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE))
 
 import build  # noqa: E402
 import icons  # noqa: E402
+import images  # noqa: E402
 import menu  # noqa: E402
 import names  # noqa: E402
 
@@ -34,6 +35,20 @@ class IconTests(unittest.TestCase):
 
     def test_no_image_number_has_two_drawings(self) -> None:
         numbers = [number for _, images in icons.ICONS.values() for number in images]
+        self.assertEqual(len(numbers), len(set(numbers)))
+
+
+class ImageTests(unittest.TestCase):
+    def test_categories_stay_inside_the_grid(self) -> None:
+        margin = images.LINE / 2
+        for name, drawing in images.CATEGORIES.items():
+            for command in drawing:
+                with self.subTest(category=name, command=command):
+                    inside = (margin <= value <= 48 - margin for value in command[1:])
+                    self.assertTrue(all(inside))
+
+    def test_no_image_number_is_used_twice(self) -> None:
+        numbers = [number for _, number, *_ in images.IMAGES]
         self.assertEqual(len(numbers), len(set(numbers)))
 
 

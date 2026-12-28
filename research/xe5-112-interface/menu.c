@@ -27,22 +27,27 @@ static void log_key(u32 v) {
 #include "film.h"
 #include "fade.h"
 #include "simple.h"
+#include "start.h"
 void send_key(u32*);
 static u32 main_page, sub_page, foreign;  // last drawn: main page, sub page; elements of other screens since then
-static int wanted = -1, queued, expected;
+static int wanted = -1, queued;
+static u32 expected;  // LEFT was sent to get from the first list to the start page, time in ms
 static u32 since;
-static u8 queue[6];  // tab row: expected category, queued keys
+static u8 queue[6];  // start page: next category, queued keys
 static void press(u32), arrived(void), reopen(void);
-static u32 opening;  // MENU was pressed, time in ms: the menu always opens in the tab row, even if the firmware
+static u32 opening;  // MENU was pressed, time in ms: the menu always opens with the start page, even if the firmware
                      // remembers a sub page
 static u32 back_at, switching;  // switching: BACK was sent to close the menu for the other one
-static int quiet;               // quiet: do not show the remembered sub page
-static int window, in_tabs;     // choice window open; category column active
+static u32 way;                 // on the way to pairing (pair()): time it opened
+static void lead(void);
+static int waiting(void) { return expected && clock_ms() - expected < 3000; }
+static int quiet;            // quiet: do not show the remembered sub page
+static int window, in_tabs;  // choice window open; category column active
 static s16 py[8];
 static int pz, pz_alt = 1, sheet;  // page dots
 static int in_playback;            // 1 = playback menu
 static int last_tab = 6;           // last category that can be selected ("My" is locked while it is empty)
-static int browsed;                // another category was chosen in the tab row
+static int browsed;                // another category was chosen on the start page
 static El *chosen, *front;
 static int base_there;  // selected row of the page; first element of the choice window
 // categories
@@ -52,46 +57,25 @@ static const char* const TAB_NAMES[2][2][8] = {{{"Bild", "Fokus", "Foto", "Blitz
                                                 {"Movie", "Image", "Focus", "Audio", "TC", "Setup", "Net", "My"}}};
 static const u16 TAB_IMAGES[2][8] = {{0x2c9, 0x2ca, 0x2cb, 0x2cc, 0x1d3, 0x2cf, 0x2d0, 0x2d1},
                                      {0x1d3, 0x2c9, 0x2ca, 0x2cd, 0x2ce, 0x2cf, 0x2d0, 0x2d1}};  // photo, movie mode
-// playback menu: only three categories, left-aligned
+// playback menu: only three categories
 static const char* const PLAYBACK_NAMES[2][3] = {{"Wiedergabe", "Setup", "Netzwerk"}, {"Playback", "Setup", "Network"}};
 static const u16 PLAYBACK_IMAGES[3] = {0x2d3, 0x2cf, 0x2d0};
 
-static s16 tab_x[8], tab_w[8];
-static int tab_language = -1, tab_count, tab_menu;  // number of visible categories ("My" only when it has entries)
+static int tab_language, tab_count;  // number of visible categories ("My" only when it has entries)
 static const char* tab_name(int i, int sp) { return simple ? SIMPLE_NAMES[i][sp] : TAB_NAMES[movie][sp][i]; }
+static const char* tab_text(int i) { return in_playback ? PLAYBACK_NAMES[tab_language][i] : tab_name(i, tab_language); }
 static int german(void) {
   const u16* x = TEXT(0x613, 0);
   return x && base_char(x[0]) == 'S' && base_char(x[1]) == 'C';
 }  // SCHLIESSEN / EXIT / SALIR
-static int tab_size = 28;  // type size of the categories
-static void measure_tabs(int sp) {
-  int z = last_tab + 1, menu = simple ? 2 : movie;
-  if (tab_language == sp && tab_count == z && tab_menu == menu) return;
-  int total;
-  for (tab_size = S_TITLE;; tab_size--) {
-    total = 0;
-    for (int i = 0; i < z; i++) {
-      tab_w[i] = text_width(slot_text(store_text(tab_name(i, sp))), tab_size, 0);
-      total += tab_w[i];
-    }
-    if (tab_size <= 28 || RIGHT - LEFT - total >= 23 * (z - 1)) break;
-  }
-  int gap_w = RIGHT - LEFT - total, x = LEFT * (z - 1);
-  for (int i = 0; i < z; i++) {
-    tab_x[i] = x / (z - 1);
-    x += tab_w[i] * (z - 1) + gap_w;
-  }
-  tab_language = sp;
-  tab_count = z;
-  tab_menu = menu;
-}
 // CAPITALS -> normal capitalization
 static const char* const KEEP[] = {
-    "RGB",  "GMT", "MM",  "DD",   "YY",  "AELAFL", "AF",    "MF",   "AF-S", "AF-C", "RAW", "TIFF", "JPEG", "HEIF",
-    "ISO",  "AE",  "AWB", "WB",   "USB", "HDMI",   "LED",   "EVF",  "LCD",  "DR",   "TTL", "ND",   "BKT",  "HDR",
-    "IBIS", "OIS", "SD",  "PC",   "AI",  "F-LOG",  "WI-FI", "ID",   "NR",   "EV",   "TV",  "EXIF", "GPS",  "FS",
-    "FX",   "LUT", "FTP", "CL",   "CH",  "HD",     "WLAN",  "SSID", "WPS",  "IP",   "IR",  "AEL",  "AFL",  "AF-ON",
-    "OK",   "XLR", "DSF", "FUJI", "XF",  "GF",     "FP",    "EF",   "ES",   "MS",   "MP4", "MOV",  "NP-W", 0};
+    "RGB",  "GMT",  "MM",  "DD",   "YY",   "AELAFL", "AF",  "MF",    "AF-S", "AF-C",  "RAW",   "TIFF",
+    "JPEG", "HEIF", "ISO", "AE",   "AWB",  "WB",     "USB", "HDMI",  "LED",  "EVF",   "LCD",   "DR",
+    "TTL",  "ND",   "BKT", "HDR",  "IBIS", "OIS",    "SD",  "PC",    "AI",   "F-LOG", "WI-FI", "ID",
+    "NR",   "EV",   "TV",  "EXIF", "GPS",  "FS",     "FX",  "LUT",   "FTP",  "CL",    "CH",    "HD",
+    "WLAN", "SSID", "WPS", "IP",   "IR",   "AEL",    "AFL", "AF-ON", "OK",   "XLR",   "DSF",   "FUJI",
+    "XF",   "GF",   "FP",  "EF",   "ES",   "MS",     "MP4", "MOV",   "NP-W", "QR",    0};
 static int upper(u32 c) { return (c >= 'A' && c <= 'Z') || (c >= 0xc0 && c <= 0xde && c != 0xd7); }
 static int is_part(u32 c) { return upper(c) || c == '-'; }
 static int keeps(const u16* z, int l) {
@@ -113,7 +97,7 @@ static const char SMALL[] =
     "BEARBEITEN ENTSCHEIDEN UM SCHALTEN "
     "SORTIEREN EINGESCHALTET AUSGESCHALTET ERHALTEN VOLLST\304NDIG GELADENE PASST AUTOMATISCH GEW\304HLT VERF\334GBAR "
     "ERKENNT NUR "
-    "GEGEN\334BER K\334RZESTE EXTERNEM EINGEBEN L\326SCHEN SENDEN HALTEN ";
+    "GEGEN\334BER K\334RZESTE EXTERNEM EINGEBEN L\326SCHEN SENDEN HALTEN BEGINNEN SCANNEN HERUNTERZULADEN ";
 static int small(const u16* z, int l) {
   for (const char* p = SMALL; *p;) {
     const char* q = ++p;
@@ -335,26 +319,29 @@ static void new_page(void) {
   chosen = 0;
   title = 0;
 }
-// The line that parts the head from the list below; over the live picture there is none. Some pages draw their title
-// first and then the black background: there the line comes with the background.
-static void head_line(El* m) {
-  headed = m;
-  if (on_black) draw(box(m, LEFT, Y_LINE, RIGHT - LEFT, 1, LINE, 100));
-}
-static void page_title(El* m, u32 id) {
-  head_line(m);
+static void page_title(El* m, u32 id) {  // 0 = the same once more
+  static u32 last;
+  headed = 1;
+  if (!id) id = last;
+  last = id;
   if (id) {
     title = 0x10000;
     for (const u16* q = slot_text(id); *q;) title = title * 31 + *q++;
   }
-  if (id && text_width(slot_text(id), S_TITLE, 0)) fit_text(m, id, LEFT, Y_TITLE, S_TITLE, RIGHT - LEFT, GOLD, 0, 0);
-  else if (id) draw(camera_text(m, LEFT, Y_TITLE + 4, GOLD));
+  if (id && text_width(slot_text(id), S_TITLE, 0))
+    fit_text(m, id, EDGE - 2, Y_TITLE, S_TITLE, RIGHT - EDGE, BRIGHT, 0, 0);
+  else if (id) draw(camera_text(m, EDGE, Y_TITLE + 8, BRIGHT));
 }
 static void finish_list(int is_main) {
   if (painted) return;
+  if (is_main && start && !front) {
+    painted = 1;
+    return;
+  }
   main_list = is_main;
-  paint_list();
-  if (!quiet) fade(is_main && !front ? PAGE_MAIN | (u32)category | (u32)sheet << 4 : title | 1u << 31);
+  u32 page = is_main && !front ? PAGE_MAIN | (u32)category | (u32)sheet << 4 : title | 1u << 31;
+  paint_list(page);
+  if (!quiet) fade(page);
 }  // The list is complete: draw it and fade in new pages
 static void name_row(El* e, int y) {
   base_there = 1;
@@ -437,14 +424,25 @@ static El* fitted(El* k) {
   }
   return k;
 }
+// The gold mark of pages that the firmware sets itself
+static El* page_mark(El* e, int y, int h) {
+  static Selection s;
+  return gold_mark(e, &s, LEFT - 17, y, 4, h);
+}
 static El* glass(El* e, int x, int y) { return box(e, x, y, e->w, e->h, 0, 72); }
 #include "sliders.h"
 static El* general(El* e, int x, int y) {
   u32 b = e->image & 0xffffff, c = rgb(e);
+  if ((u32)(u64)e - 0x6572700 < 0x600 && (x == 70 || x == 105)) {  // pairing: at the left margin like everything else
+    El* k = copy(e);
+    place(k, x -= 70 - EDGE, y);
+    if (k->type == 15) k->a2c = 0;
+    e = k;
+  }
   if (dialog_at &&
       n - dialog_at < 40) {  // questions: title, question and answers one below the other at the left margin
     if (e->type == 13 && b == 0) {
-      if (e->w == 6 && e->h == 42) return box(e, LEFT - 17, ANSWER(y + 6) + 4, 4, 27, GOLD, 100);
+      if (e->w == 6 && e->h == 42) return page_mark(e, ANSWER(y + 6) + 4, 27);
       if (e->w >= 190 && e->h >= 40) return 0;
     }
     if (e->type == 15 && y >= 270 && x == 260) {
@@ -452,7 +450,7 @@ static El* general(El* e, int x, int y) {
       if (id) return fit_text(e, id, LEFT, ANSWER(y), S_ROW, RIGHT - LEFT, c == 0 ? BRIGHT : MUTED, 0, 0), (El*)0;
     }
     if (e->type == 15 && y >= 60 && y < 300) {
-      int l = wrap(e, LEFT, QUESTION + 40 * dialog_lines, RIGHT - LEFT, S_VALUE, 40, dialog_lines ? VALUE : BRIGHT, 0);
+      int l = wrap(e, EDGE, QUESTION + 40 * dialog_lines, RIGHT - EDGE, S_VALUE, 40, dialog_lines ? VALUE : BRIGHT, 0);
       dialog_lines += l;
       if (l) return 0;
     }
@@ -480,6 +478,7 @@ static El* general(El* e, int x, int y) {
     if (e->w == 6 && e->h == 42) return box(e, x - 1, y + 11, 3, 20, GOLD, 100);
     if (e->w == 20 && e->h == 36 && y == 12) return 0;  // colour blocks beside "Erase"
     if (e->w == 200 && e->h == 42) return 0;
+    if (c == 0x8f897f && e->w >= 580 && e->h >= 100) return 0;  // bar behind the state of the pairing
     if (e->w == 240 && e->op == 0x3c) {
       frame_at = n;
       return glass(e, x, y);
@@ -493,7 +492,7 @@ static El* general(El* e, int x, int y) {
     if (c == 0xe1be00 && e->w == 50 && e->h >= 42) return 0;  // box of the warning sign
     if (e->w == 8 && e->h == 2) return 0;
     if (c == 0 && e->w == 50 && e->h == 50) return box(e, x - 10, y, 70, 50, 0, 62);
-    if (c == 0 && e->w == 400 && y == 12) return box(e, 0, 0, 640, Y_LINE, 0, 62);
+    if (c == 0 && e->w == 400 && y == 12) return box(e, 0, 0, 640, HEAD_H, 0, 62);
     if (c == 0 && e->op >= 0x1e && e->op <= 0x3c && e->h >= 24 && e->h <= 60 && e->w >= 170)
       return 0;                                                                     // boxes behind title and footer
     if (x == 0 && e->w == 59 && e->h == 480) return box(e, 0, 0, 60, 480, 0, 100);  // strip of the drive modes
@@ -508,10 +507,11 @@ static El* general(El* e, int x, int y) {
   if ((e->type == 13 || e->type == 14) && b >= 0x8b7 && b <= 0x8b9) return 0;  // shadow beside the strip
   if (e->type == 13 && (b == 0x2f || b == 0xb0)) return 0;                     // arrows
   if ((e->type == 80 || e->type == 13) && (e->image >> 24) == 0xff) {
+    if (b == 0x8cd) return e;
     if (b == 0x234) {
       draw(box(e, x - 8, y - 8, e->w + 16, e->h + 16, BRIGHT, 100));
       return e;
-    }  // QR code: dark on light, or no phone reads it
+    }  // QR codes: dark on light, or no phone reads them
     if (c == 0) {
       El* k = copy(e);
       color(k, GOLD);
@@ -543,8 +543,8 @@ static El* general(El* e, int x, int y) {
     El* k = copy(e);
     if (y == 448 && e->sw == 0x18 && e->type == 15) k->a2c = k->a30 = 0;  // footer: text right beside its symbol
     if ((x == 90 || x == 100) && y == 15 && e->sw == 0x1e) {
-      f = GOLD;
-      place(k, LEFT, Y_TITLE);
+      f = BRIGHT;
+      place(k, EDGE - 2, Y_TITLE);
       k->sw = k->sh = k->a40 = S_TITLE;
       k->zx = across(0);
     }
@@ -556,10 +556,10 @@ static El* general(El* e, int x, int y) {
       }
     }  // hint below the question
     if (e->type == 15 && y == 12 && x == 130) {
-      place(k, LEFT, Y_TITLE);
+      place(k, EDGE - 2, HEAD_TOP(S_NAME));
       k->a2c = 0;
-      k->sw = k->sh = k->a40 = S_TITLE;
-      f = GOLD;
+      k->sw = k->sh = k->a40 = S_NAME;
+      f = BRIGHT;
     }  // title over the picture
     if (frame_at && n - frame_at < 14 && x == 250) {
       place(k, 234, y);
@@ -604,7 +604,7 @@ static El* shape(El* e) {
   }  // background of the questions
   if (a >= 0x67a3000 && a < 0x67aa000) {
     text_glow = 0;
-    fadable = tabs_new();  // category column of the main pages
+    fadable = 1;  // category column of the main pages
     if (a == 0x67a7f80 || a == 0x67a7f18) {
       main_page = n;
       foreign = 0;
@@ -612,44 +612,52 @@ static El* shape(El* e) {
       log_key(0x90000 | in_tabs);
       if (in_tabs) switched = 0;
       quiet = 0;
+      lead();
       if (opening) {
-        int fresh = clock_ms() - opening < 3000;
         opening = 0;
-        expected = fresh && !in_tabs;
+        expected = in_tabs ? 0 : clock_ms() | 1;
         if (expected) press(66);
+      }
+      start = in_tabs || waiting();
+      if (start && !quiet) {
+        fade(PAGE_START);
+        start_head(e);
       }
       pz_alt = pz ? pz : 1;
       pz = 0;
       if (simple) last_tab = SIMPLE_TABS - 1;
       else if (last_tab == SIMPLE_TABS - 1) last_tab = 6;
-      measure_tabs(!german());
+      tab_language = !german();
+      tab_count = last_tab + 1;
       return 0;
     }
     if (window || !main_page || n - main_page > 40) return 0;
-    if (e->type == 13 && b >= 0x1d3 && b <= 0x2d3) {  // symbol of a category -> name, the active one with a gold line
+    if (e->type == 13 && b >= 0x1d3 && b <= 0x2d3) {  // symbol of a category: an icon of the start page, or the title
       in_playback = a >= 0x67a9400;
-      int i = 0, z = in_playback ? 3 : 8, x0 = LEFT;
+      int i = 0, z = in_playback ? 3 : 8;
       while (i < z && b != (in_playback ? PLAYBACK_IMAGES[i] : TAB_IMAGES[movie][i])) i++;
       if (i == z || (simple && !in_playback && i >= SIMPLE_TABS)) return 0;  // the column goes by position
-      int active = e->w >= 50, off = locked(rgb(e));
-      if (i == z - 1 && (in_playback || !simple)) last_tab = off ? z - 2 : z - 1;
-      if ((off && !simple) || (!in_playback && i >= tab_count)) return 0;
-      u32 id = store_text(in_playback ? PLAYBACK_NAMES[tab_language][i] : tab_name(i, tab_language));
-      int h = in_playback ? S_TITLE : tab_size, y0 = HEAD_TOP(h);
-      if (in_playback)
-        for (int k = 0; k < i; k++) x0 += text_width(slot_text(store_text(PLAYBACK_NAMES[tab_language][k])), h, 0) + 40;
-      else x0 = tab_x[i];
-      if (active) {
+      int active = e->w >= 50, off = locked(rgb(e)), last = i == (simple && !in_playback ? SIMPLE_TABS : z) - 1;
+      if (last && (in_playback || !simple)) last_tab = off ? z - 2 : z - 1;
+      if (active && !(off && !simple)) {
         log_key(0xa0000 | i);
         if (!in_tabs) browsed = 0;
         else if (i != category) browsed = 1;
         category = i;
-        draw(box(e, x0 + 1, Y_LINE - 3, text_width(slot_text(id), h, 0) - 2, 3, in_tabs ? GOLD : MUTED, 100));
-        head_line(e);
         arrived();
       }
-      return text_element(e, id, x0, y0, h, active ? in_tabs ? GOLD : BRIGHT : RESTING, 0, 0);
-    }  // gold shows where the selection is: in the tab row or in the list
+      if (start && last) {  // all at once: only now it is certain which one is selected
+        int at = aim < 0 ? category : aim;
+        tab_count = last_tab + 1;
+        for (int k = 0; k < tab_count; k++)
+          start_icon(e, k, tab_count,
+                     in_playback            ? PLAYBACK_IMAGES[k]
+                     : simple && k == SETUP ? 0x2cf
+                                            : TAB_IMAGES[movie][k],
+                     store_text(tab_text(k)), at);
+      } else if (active && !start) page_title(e, store_text(tab_text(i)));
+      return 0;
+    }
     if (e->w == 8 && e->h == 8) {
       if (pz < 8) py[pz++] = y;
       return 0;
@@ -665,7 +673,7 @@ static El* shape(El* e) {
         }
       }
       pz_alt = pz ? pz : 1;
-      page_dots(e);
+      if (!start) page_dots(e);
       return 0;
     }
     return 0;
@@ -674,11 +682,12 @@ static El* shape(El* e) {
     if (a == 0x67a0948 || a == 0x67a09b0) {
       sub_page = n;
       main_page = 0;
-      if (opening && clock_ms() - opening < 1500) {
+      if (opening && clock_ms() - opening < 5000) {
         if (!quiet || clock_ms() - back_at > 400) {
           back_at = clock_ms();
           opening = back_at | 1;
           press(66);
+          wait(90);
         }
         quiet = 1;
         El* k = box(e, 0, 0, 640, 480, 0, 100);
@@ -708,7 +717,7 @@ static El* shape(El* e) {
     return addresses(e, x, y);
   }
   if (a >= 0x6576c00 && a < 0x6578400) {  // warning before an update: only its words
-    if (e->type == 15) wrap(e, LEFT, TOP, RIGHT - LEFT, S_VALUE, 40, BRIGHT, 0);
+    if (e->type == 15) wrap(e, EDGE, TOP, RIGHT - EDGE, S_VALUE, 40, BRIGHT, 0);
     return 0;
   }
   if (a >= 0x66b6b00 && a < 0x66b7800) return 0;  // large displays: sketch of the picture with its fields
@@ -778,7 +787,7 @@ static El* shape(El* e) {
         return 0;
       }
       if ((x == 100 || x == 83 || x == 268 || x == 435 || x == 470) && e->w == 6)
-        return n - check_at < 20 ? box(e, LEFT - 17, CHECK(y) + 6, 4, 25, GOLD, 100) : 0;
+        return n - check_at < 20 ? page_mark(e, CHECK(y) + 6, 25) : 0;
       if (y >= 440 && e->w >= 176) return 0;  // footer
       if (in_sub && x == 54 && e->w == 586) return 0;
     }  // box of the description
@@ -797,7 +806,7 @@ static El* shape(El* e) {
     if (in_sub && a >= 0x6658000 && a < 0x6658800) {  // Frame.io: network, project and user as a small table
       u32 id = x == 328 ? 0 : read_text(e);
       if (id)
-        fit_text(e, id, LEFT + (x == 103 ? 0 : 140), 386 + (y - 308) * 22 / 32, 21, 420, x == 103 ? DIM : MUTED, 0, 0);
+        fit_text(e, id, EDGE + (x == 103 ? 0 : 140), 386 + (y - 308) * 22 / 32, 21, 420, x == 103 ? DIM : MUTED, 0, 0);
       return 0;
     }
     if (e->type == 14 && x == 235) return 0;  // frame of the choice window
@@ -820,13 +829,13 @@ static El* shape(El* e) {
       }
       if (in_sub && x == 103 && (e->a40 == 0x24 || (e->a40 == 0x1e && y > 300))) {
         if (front) return 0;
-        int narrow = row_count > 4, h = narrow ? 23 : S_TEXT, l = wrap(e, 0, 0, RIGHT - LEFT, h, 0, MUTED, 0),
+        int narrow = row_count > 4, h = narrow ? 23 : S_TEXT, l = wrap(e, 0, 0, RIGHT - EDGE, h, 0, MUTED, 0),
             dy = !narrow ? 30
                  : l > 3 ? 24
                          : 26,
             y0 = 468 - l * dy;  // description: at the bottom, four lines fit too
         if (l) {
-          wrap(e, LEFT, y0, RIGHT - LEFT, h, dy, MUTED, 0);
+          wrap(e, EDGE, y0, RIGHT - EDGE, h, dy, MUTED, 0);
           return 0;
         }
         El* k = copy(e);
@@ -839,8 +848,8 @@ static El* shape(El* e) {
         finish_list(in_main);  // drawn last, even if no row is selected
       if (front && x == 11) {
         El* k = front_text(e);
-        int l = wrap(k, 0, 0, RIGHT - LEFT, 24, 0, MUTED, 0);
-        wrap(k, LEFT, 473 - l * 28, RIGHT - LEFT, 24, 28, MUTED, 0);
+        int l = wrap(k, 0, 0, RIGHT - EDGE, 24, 0, MUTED, 0);
+        wrap(k, EDGE, 473 - l * 28, RIGHT - EDGE, 24, 28, MUTED, 0);
       }
       return 0;
     }
@@ -859,10 +868,10 @@ static El* shape(El* e) {
       return 0;
     }
     El* k = copy(e);
-    place(k, LEFT, Y_TITLE);
+    place(k, EDGE - 2, Y_TITLE);
     k->sw = k->sh = k->a40 = S_TITLE;
     k->a28 = (k->a28 & 0xffff0000) | 560;
-    return text(k, GOLD);
+    return text(k, BRIGHT);
   }  // title of the sub pages
   if (e->type == 13 && x == 530 && y == 15) return 0;  // page number of the sub pages
   if (a >= 0x670b000 && a < 0x6711000) {
@@ -952,11 +961,10 @@ static El* shape(El* e) {
     if (e->type == 13) return 0;
     if (y < 60) fixed_page(4);
     if (x == 20 && y == 15) {
-      head_line(e);
       El* k = copy(e);
-      place(k, LEFT, Y_TITLE);
-      k->sw = k->sh = k->a40 = S_TITLE;
-      return text(k, GOLD);
+      place(k, EDGE - 2, HEAD_TOP(S_NAME));
+      k->sw = k->sh = k->a40 = S_NAME;
+      return text(k, BRIGHT);
     }
     if (x == 20 && y == 51) {
       El* k = copy(e);
@@ -1018,7 +1026,7 @@ El* interface(El* e, u64 lr) {
       El* i = as_icon(k);
       if (i) k = i;
     }
-    if (k == e && k->type != 15 && k->type != 80 && k->type != 0) return e;
+    if (k == e && k->type != 15 && k->type != 80 && k->type != 0 && rgb(k) != GOLD) return e;
     if (k) draw(k);
     text_bold = 0;
   }
@@ -1044,9 +1052,8 @@ is_blank:;
 }
 
 // Keys. Events: 1 MENU, 60 up, 62 right, 64 down, 66 left; +0x400 held, +0x800 released.
-// One rule for every level: in the tab row left and right change the category and down enters the list.
-// In every list right goes in and left goes back. The firmware keeps the categories as a column, where they are up and
-// down.
+// On the start page the keys go from icon to icon, and OK or down in the last row opens the category. In every list
+// right goes in and left goes back, at last to the start page.
 static int sending;
 static void press(u32 t) {
   u32 m[2] = {t, 0};
@@ -1058,18 +1065,32 @@ static void press(u32 t) {
   send_key(m);
   sending--;
 }
-// In the tab row. Between Movie and Setup (Playback and Setup) the firmware loads for up to a second and swallows keys.
-// So each key waits until the one before has worked; if the next picture still shows the old state, it is sent again.
+// On the start page. Between Movie and Setup (Playback and Setup) the firmware loads for up to a second and swallows
+// keys. So each key waits until the one before has worked; if the next picture still shows the old state, it is sent
+// again.
 static u32 pending;
 static int attempts;  // key that was sent and has not worked yet
 static int has_worked(void) { return pending == 62 ? !in_tabs : category == wanted && MENU_OPEN; }
+// The firmware has taken it, only its picture is still to come
+static int is_taken(void) { return at_categories() ? pending != 62 && OPEN_ROW == (u32)wanted : pending == 62; }
+static void send_step(u32 t) {
+  pending = t;
+  since = clock_ms();
+  attempts = 4;
+  press(t);
+  if (has_worked()) pending = 0;
+  else if (t != 62) draw_again();
+}
 static int loading(void) { return pending && clock_ms() - since < 2500; }
 static void catch_up(int image) {
   if (sending) return;
   if (pending) {
-    if (has_worked() || clock_ms() - since > 2500) pending = 0;
-    else {
-      if (MENU_OPEN && clock_ms() - since > (image ? 100 : 300) && attempts-- > 0) {
+    if (has_worked()) pending = 0;
+    else if (clock_ms() - since > 2500) {
+      pending = 0;
+      aim = -1;
+    } else {
+      if (MENU_OPEN && clock_ms() - since > (image ? 100 : 300) && !is_taken() && attempts-- > 0) {
         since = clock_ms();
         press(pending);
         if (!has_worked()) return;
@@ -1077,7 +1098,14 @@ static void catch_up(int image) {
       } else return;
     }
   }
-  while (queued && !pending) {
+  while (!pending) {
+    if (aim == category || !in_tabs) aim = -1;
+    if (aim >= 0) {
+      wanted = category + (aim > category ? 1 : -1);
+      send_step(aim > category ? 64 : 60);
+      continue;
+    }
+    if (!queued) return;
     u32 t = queue[0];
     queued--;
     for (int i = 0; i < queued; i++) queue[i] = queue[i + 1];
@@ -1085,15 +1113,11 @@ static void catch_up(int image) {
       press(t);
       continue;
     }
-    if (t == 60) continue;
-    int w = t == 62 ? 1 : t == 66 ? -1 : 0;
-    if (category + w < 0 || category + w > last_tab) continue;
-    wanted = category + w;
-    pending = w ? w > 0 ? 64 : 60 : 62;
-    since = clock_ms();
-    attempts = 4;
-    press(pending);
-    if (has_worked()) pending = 0;
+    int to = category + (t == 62 ? 1 : t == 66 ? -1 : t == 60 ? -COLUMNS : 0);
+    if (t == 64 && category / COLUMNS < last_tab / COLUMNS)
+      to = category + COLUMNS < last_tab ? category + COLUMNS : last_tab;
+    if (t == 1 || (t == 64 && to == category)) send_step(62);
+    else if (to >= 0 && to <= last_tab) aim = to;
   }
 }
 static void tab_key(u32 t) {
@@ -1102,17 +1126,52 @@ static void tab_key(u32 t) {
 }
 static void arrived(void) {
   if (in_tabs) expected = 0;
-  if (!opening && !expected) catch_up(1);
-}  // each time the tab row is built
-// The switch row: the menu closes, gets its other lists and opens again in the tab row
+  if (!opening && !waiting()) catch_up(1);
+  if ((pending || queued) && !fade_running()) wait(90);
+}  // each time the categories are built
+// The switch row: the menu closes, gets its other lists and opens again with the start page
 static void switch_menu(void) {
-  want_simple = !want_simple;
+  want_simple = !simple;
+  keep_choices();
   switched = 1;
   switching = clock_ms() | 1;
   press(9);
 }
+// Pairing only starts from Net, a category that the simple menu does not have: the full menu opens there, and RIGHT
+// keys lead over the start page to its page "Bluetooth and smartphone", where the cursor is on the entry already. The
+// firmware does not take the last key while it still builds that page, so OK stays with the photographer.
+static int at_pairing(void) {
+  const u32* s = (const u32*)0x263ef30;  // 0: open page, 3: entry
+  return simple && MENU_OPEN && s[0] == BLUETOOTH_PAGE && !s[3];
+}
+static void pair(void) {
+  pairing = 1;
+  switching = clock_ms() | 1;
+  press(9);
+  press(9);  // Bluetooth, Setup
+}
+static void lead(void) {
+  if (!way) return;
+  opening = expected = 0;
+  if (clock_ms() - way < 400) return;
+  way = 0;
+  press(66);
+  for (int i = 0; i < 3; i++) press(62);
+}
+// Called after each fade. Right after switching on, and while the other part of the menu is being loaded, the firmware
+// sometimes does not take a key that is sent. It is sent again until it has worked, then the next one follows.
+static void retry(void) {
+  if (!MENU_OPEN || way) return;
+  if (quiet ? opening != 0 : waiting()) {
+    if (at_categories()) return;
+    press(66);
+  } else if (pending || queued) catch_up(1);
+  else return;
+  if (!fade_running()) wait(90);
+}
 static void reopen(void) {
   switching = 0;
+  way = pairing ? clock_ms() | 1 : 0;
   prepare_menu();
   main_page = sub_page = 0;
   opening = clock_ms() | 1;
@@ -1134,12 +1193,38 @@ static int at_end(u32 t) {
 void key(u32* m) {
   static u32 swallowed;
   u32 ev = m[0], t = ev & ~0xc00u, kind = ev & 0xc00;
+  if (!sending) way = 0;
   log_key(ev | (main_page && foreign < 4 ? 0x10000 : 0) | (window ? 0x20000 : 0) | (in_tabs ? 0x40000 : 0) |
           (u32)(selection & 15) << 20 | (u32)row_count << 24 | (u32)sheet << 28);
-  if (on_switch && MENU_OPEN && main_page && foreign < 4 && !window && !in_tabs && (t == 1 || t == 62 || t == 68)) {
-    if (kind == 0x800) switch_menu();
+  if (in_tabs && loading() && (t == 1 || t == 68)) {
+    if (!kind) tab_key(1);
+    return;
+  }  // OK while the other part of the menu is being loaded: right after it
+  if (MENU_OPEN && main_page && foreign < 4 && !window && !opening && !waiting() && (t == 1 || t == 62 || t == 68)) {
+    if (own_row && !in_tabs) {
+      if (kind == 0x800) {
+        if (own_row == SWITCH_LABEL) switch_menu();
+        else {
+          next_accent();
+          press(60);
+          press(64);
+        }
+      }
+      return;
+    }
+    if (in_tabs && t != 62) {
+      if (!kind) tab_key(1);
+      return;
+    }
+  }
+  if ((t == 1 || t == 62 || t == 68) && at_pairing()) {
+    if (kind == 0x800) pair();
     return;
   }
+  if (((t == 1 && !kind) || t == 68) && MENU_OPEN && waiting()) {
+    if (!kind && queued < 6) queue[queued++] = 1;
+    return;
+  }  // OK before the start page is reached: right after it
   if (t == 1) {
     if (kind == 0x800 ? opening != 0 : !MENU_OPEN) opening = clock_ms() | 1;
     if (!MENU_OPEN) {
@@ -1153,10 +1238,9 @@ void key(u32* m) {
     send_key(m);
     return;
   }
-  if (opening) {
-    if (clock_ms() - opening > 1500) {
-      opening = queued = 0;
-    } else if (t == 60 || t == 62 || t == 64 || t == 66) {
+  if (opening || waiting()) {
+    if (!waiting() && clock_ms() - opening > 1500) queued = 0;
+    else if (t == 60 || t == 62 || t == 64 || t == 66) {
       if (!kind && queued < 6) queue[queued++] = t;
       swallowed = kind == 0x800 ? 0 : t;
       return;
@@ -1205,7 +1289,7 @@ void key(u32* m) {
     swallowed = t;
     if (!kind) press(66);
     return;
-  }  // the tab row lies above the first row
+  }  // above the first row lies the start page
   if (t == 64 && at_bottom) {
     swallowed = t;
     return;

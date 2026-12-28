@@ -2,10 +2,11 @@
 // and changing them itself. Its menu is a tree of pages in read-only memory; each has a list of items and a list of
 // names. build.py lets the firmware use our copies of five pages and of the list of categories. In the simple menu
 // they hold shorter lists, put together from the firmware's own entries, in the full menu the lists they always had.
-// Only the last row, which leads to the other menu, is ours.
+// Only the last two rows are ours: one leads to the other menu, one changes the accent colour.
 #pragma once
 #include "menu.generated.h"
 #include "values.h"
+#include "accent.h"
 typedef struct Page Page;
 typedef struct {
   u64 item;
@@ -26,12 +27,17 @@ struct Page {
 #define END_OF_LIST 0x7ffffffe
 #define FILM_DIAL PAGE(0x19a2a48)
 #define FILM_DIAL_ITEM 0x26
-#define SWITCH_LABEL 0x13df  // text of the switch row; slot() never hands it out
+#define FS2_PAGE PAGE(0x199fde0)  // its second item
+// Texts of our own rows, the switch and the accent colour; slot() never hands them out
+#define SWITCH_LABEL 0x13df
+#define ACCENT_LABEL 0x13de
+#define IS_OWN(text) ((text) >= ACCENT_LABEL && (text) <= SWITCH_LABEL)
 // want_simple: the menu to open; simple, movie: the open menu is the simple one, that of movie mode; switched: it opens
 // at the first category, not where it was closed
-static int want_simple = 1, simple, movie, switched;
+static int simple, movie, switched;
+static int pairing;  // the full menu opens once, at Net > Bluetooth (pair() in menu.c)
 #define SETUP (SIMPLE_TABS - 1)
-#define FULL_SETUP SIMPLE_PAGES  // its list in the full menu: the usual one with the switch row
+#define FULL_SETUP SIMPLE_PAGES  // its list in the full menu: the usual one with our rows
 #define TABLES (SIMPLE_PAGES + 1)
 Page menu_pages[COPIES] = PAGE_COPIES;
 static Page* menu_page(int i) { return i < COPIES ? &menu_pages[i] : PAGE(STOCK_PAGES[i]); }
@@ -43,21 +49,22 @@ static Page* menu_page(int i) { return i < COPIES ? &menu_pages[i] : PAGE(STOCK_
 #define FLASH_CATEGORY 0x122
 #define MOVIE_CATEGORY 0x123
 #define SETUP_CATEGORY 0x12c
+#define NET_CATEGORY 0x12d
+#define BLUETOOTH_ITEM 0x249
+#define BLUETOOTH_PAGE 0x18f7840
 #define FLASH_PAGE PAGE(0x1994ff8)
 #define SETUP_PAGE PAGE(0x1dc0370)
 #define NET_PAGE PAGE(0x1909c80)
 #define ROOT PAGE(0x19dfc18)  // the page whose items are the categories
+#define OPEN_PAGE (*(volatile u32*)0x263ef30)
+#define OPEN_ROW (*(volatile u32*)0x263ef3c)
+// The cursor is on the categories: the roots of the photo, movie and playback menus
+static int at_categories(void) { return OPEN_PAGE == 0x19dfc18 || OPEN_PAGE == 0x194d270 || OPEN_PAGE == 0x1967088; }
 #define PLAYBACK_MODE ((*(volatile u32*)0x2a2c3a8 & ~2u) == 4)
 static int category;  // the open tab
-Item root_items[] = {{0x11f, &menu_pages[0]},
-                     {0x120, &menu_pages[1]},
-                     {PHOTO_CATEGORY, &menu_pages[2]},
-                     {FLASH_CATEGORY, FLASH_PAGE},
-                     {MOVIE_CATEGORY, PAGE(0x19d40a0)},
-                     {SETUP_CATEGORY, SETUP_PAGE},
-                     {0x12d, NET_PAGE},
-                     {0x129, PAGE(0x1db9990)},
-                     {END_OF_LIST, 0}};
+Item root_items[] = {{0x11f, &menu_pages[0]},      {0x120, &menu_pages[1]},           {PHOTO_CATEGORY, &menu_pages[2]},
+                     {FLASH_CATEGORY, FLASH_PAGE}, {MOVIE_CATEGORY, PAGE(0x19d40a0)}, {SETUP_CATEGORY, SETUP_PAGE},
+                     {NET_CATEGORY, NET_PAGE},     {0x129, PAGE(0x1db9990)},          {END_OF_LIST, 0}};
 static Item items[TABLES][MENU_ROWS + 1];
 static Name names[TABLES][MENU_ROWS];
 #define ITEMS (int)(sizeof(SIMPLE_ITEMS) / sizeof(SIMPLE_ITEMS[0]))
@@ -83,12 +90,14 @@ static int add_item(int table, int row, const Page* from, const Item* item) {
   items[table][row + 1].item = END_OF_LIST;
   return row + 1;
 }
-static void add_switch(int table, int row) {
-  // any page that can always be opened: key() never lets it
-  static const Item item = {FILM_DIAL_ITEM, FILM_DIAL};
-  static const Name name = {.title = 0x351, .label = SWITCH_LABEL};
-  static const Page page = {.items = (Item*)&item, .names = (Name*)&name};
-  add_item(table, row, &page, &item);
+static void add_own_rows(int table, int row) {
+  // Any pages that can always be opened, key() never lets them. The firmware finds the selected row by its item, so
+  // they must differ.
+  static const Item item[] = {{FILM_DIAL_ITEM, FILM_DIAL}, {1, FS2_PAGE}};
+  static const Name name[] = {{.title = 0x351, .label = SWITCH_LABEL}, {.title = 0x351, .label = ACCENT_LABEL}};
+  static const Page page[] = {{.items = (Item*)&item[0], .names = (Name*)&name[0]},
+                              {.items = (Item*)&item[1], .names = (Name*)&name[1]}};
+  add_item(table, add_item(table, row, &page[0], &item[0]), &page[1], &item[1]);
 }
 static void collect_menus(void) {
   int row[TABLES];
@@ -109,11 +118,11 @@ static void collect_menus(void) {
       row[table] = add_item(table, row[table], p, k);
     }
   }
-  add_switch(SETUP, row[SETUP]);
+  add_own_rows(SETUP, row[SETUP]);
   const Page* p = PAGE(STOCK_PAGES[SETUP]);
   for (const Item* k = p->items; k->item != END_OF_LIST; k++)
     row[FULL_SETUP] = add_item(FULL_SETUP, row[FULL_SETUP], p, k);
-  add_switch(FULL_SETUP, row[FULL_SETUP]);
+  add_own_rows(FULL_SETUP, row[FULL_SETUP]);
 }
 // Our name for a text of the firmware in the simple menu (0 = none). Cameras in other languages keep their own.
 static u32 simple_name(u32 text) {
@@ -123,16 +132,19 @@ static u32 simple_name(u32 text) {
     if (text && (labels[i] == text || titles[i] == text)) return store_text(SIMPLE_ITEMS[i].names[!german()]);
   return 0;
 }
+static void label_row(u32 label, const char* s) {
+  u16* z = slot_text(label);
+  while ((*z++ = (u8)*s++)) {}
+}
 // Before the menu opens: the lists of the chosen menu. Movie mode and playback have menus of their own; they share the
 // pages of Setup with the photo menu and always show them in full.
 static void prepare_menu(void) {
   if (!ready) collect_menus();
   movie = MOVIE_MODE;
   int photo = !movie && !PLAYBACK_MODE;
-  simple = want_simple && photo;
-  const char* s = SWITCH_NAMES[simple][!german()];
-  u16* z = slot_text(SWITCH_LABEL);
-  while ((*z++ = (u8)*s++)) {}
+  simple = want_simple && photo && !pairing;
+  label_row(SWITCH_LABEL, SWITCH_NAMES[simple][!german()]);
+  label_row(ACCENT_LABEL, ACCENT_NAME[!german()]);
   for (int i = 0; i < SIMPLE_PAGES; i++) {
     int table = simple ? i : i == SETUP && photo ? FULL_SETUP : -1;
     menu_page(i)->items = table < 0 ? stock[i].items : items[table];
@@ -143,8 +155,14 @@ static void prepare_menu(void) {
   root_items[SIMPLE_TABS].item = simple ? END_OF_LIST : MOVIE_CATEGORY;
   root_items[SIMPLE_TABS].page = simple ? 0 : PAGE(0x19d40a0);  // an end is only an end without a page
   if (simple) switched = 1;                                     // the simple menu always opens at the recipes
+  if (pairing) {
+    pairing = 0;
+    LAST_CATEGORY[0] = LAST_CATEGORY_COPY[0] = NET_CATEGORY;
+    LAST_CATEGORY[1] = LAST_CATEGORY_COPY[1] = BLUETOOTH_ITEM;
+    return;
+  }
   u32 last = LAST_CATEGORY[0], first = root_items[0].item;
-  if (switched && last > first && last <= 0x12d) {
+  if (switched && last > first && last <= NET_CATEGORY) {
     if (LAST_CATEGORY_COPY[0] == last && LAST_CATEGORY_COPY[1] == LAST_CATEGORY[1]) {
       LAST_CATEGORY_COPY[0] = first;
       LAST_CATEGORY_COPY[1] = 0;
@@ -154,8 +172,8 @@ static void prepare_menu(void) {
   }
 }
 // Movie ends the first part of the menu; Setup and Net are the second part and are loaded on the way there. The
-// firmware asks for the number of the page (in a list) or the selected item (in the tab row) to find out whether this
-// is the end. In the simple menu it is Photo.
+// firmware asks for the number of the page (in a list) or the selected item (on the start page) to find out whether
+// this is the end. In the simple menu it is Photo.
 u32 end_page(void) {
   u32 number = ((u32 (*)(void))0x11f53c4)();
   return simple && ready && number == menu_pages[SETUP - 1].number ? 0x85 : number;
