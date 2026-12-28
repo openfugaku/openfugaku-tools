@@ -142,6 +142,12 @@ impl SetupHandoff {
                 ))
                 .map_err(|error| format!("setup-handoff.toml: {error}")),
             ),
+            "gfx100ii-251" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/gfx100ii/2.51/xp5-boot/setup-handoff.toml"
+                ))
+                .map_err(|error| format!("setup-handoff.toml: {error}")),
+            ),
             _ => None,
         }
     }
@@ -476,6 +482,21 @@ mod tests {
             (0xff80_0000, 0xa74, 0x12000)
         );
         assert_eq!(handoff.sha256.len(), 64);
+        assert!(handoff.device.is_empty());
+        let start = RomStart::from_setup_handoff(handoff).unwrap();
+        assert_eq!(start.source_straps, 0);
+        assert!(!start.card_present && start.card_files.is_empty());
+    }
+
+    #[test]
+    fn the_gfx_100_ii_setup_handoff_declares_the_boot_setup_extent() {
+        let handoff = SetupHandoff::for_firmware("gfx100ii-251").unwrap().unwrap();
+        assert_eq!(
+            (handoff.pc, handoff.dat_offset, handoff.length),
+            (0xff80_0000, 0xabc, 0x12000)
+        );
+        assert_eq!(handoff.sha256.len(), 64);
+        assert_eq!(handoff.source_straps, 0);
         assert!(handoff.device.is_empty());
         let start = RomStart::from_setup_handoff(handoff).unwrap();
         assert_eq!(start.source_straps, 0);

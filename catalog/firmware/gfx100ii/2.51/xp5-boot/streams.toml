@@ -1,0 +1,67 @@
+# The update image's stream layout for the GFX 100 II 2.51, by update-file offset.
+#
+# update_sha256 is the update DAT this layout was cut from; the loader compares it before
+# decoding. Each section is decoded and its SHA-256 checked on load, because the boot loads
+# every section to run the setup stage, so a wrong offset, size or hash fails the run with
+# "does this look like the right update?" rather than silently mis-mapping memory.
+#
+# method4 sections are stored with the update's 4-byte transform: the size named here is the
+# decoded size, and the decoder truncates the decoded bytes back to it. raw sections are
+# stored as-is, inverted by the update's 0xff xor (the flash image's xor, see firmware.json).
+#
+# The section name suffix is the update-file offset in hex: this container's flash DAT bias is
+# 0x2bc (installation.flash_offset 700 in firmware.json), so a loader at flash offset 0x80000
+# lives at update offset 0x802bc.
+update_sha256 = "cae1d15051466b1fb1467e5910269a4056aba05ad7c0c3181668bc78530cbc59"
+verification = []
+
+# Stage 1 loader, flash offset 0x40000, resident; base is the address the loader maps it at.
+[[sections]]
+name = "loader-000802bc"
+address = 262144
+size = 123584
+dat_offset = 524988
+encoding = "raw"
+sha256 = "61cffb8823bf3086155cdbbef2d5a4f5e72c8bb57c17180758dfd1df519fc242"
+
+[[sections]]
+name = "stream-026402bc"
+address = 6553600
+size = 7802464
+dat_offset = 40108732
+encoding = "method4"
+sha256 = "3285fe7dbdce4c5f8dfe96584b9ebe0986e4d75e2d8f911ee33dbc9ca3c32e76"
+
+[[sections]]
+name = "stream-004a02bc"
+address = 18616320
+size = 28693740
+dat_offset = 4850364
+encoding = "method4"
+sha256 = "01647f755674e78699139237054efe1e44ad8ddcba23dfe9f5506694e6bb7232"
+
+[[sections]]
+name = "stream-00c202bc"
+address = 47263744
+size = 22593536
+dat_offset = 12714684
+encoding = "method4"
+sha256 = "7a2f7ad88cfa90c6ed5f0cd4ba00d5f86d32d84abaa1734d7efbea6ed1963789"
+
+[[sections]]
+name = "stream-015802bc"
+address = 100364288
+size = 15425536
+dat_offset = 22545084
+encoding = "method4"
+sha256 = "526ea7349ab7b3fa401e205c8c5b72df8bb39aa6dd155479ee01c530bc3c4146"
+
+# The boot-setup stage at update offset 0xabc, base 0xff800000 (boot SRAM). The setup start
+# loads it and branches to its base; see setup-handoff.toml for the same extent.
+[[sections]]
+name = "boot-setup"
+address = 4286578688
+size = 73728
+dat_offset = 2748
+encoding = "raw"
+sha256 = "f52b8097d77f661c4141445f6eef523b9f6f9ac46f85e97ac4056acf66b48177"
