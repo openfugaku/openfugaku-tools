@@ -171,7 +171,8 @@ One X-E5 with factory 1.12 firmware:
   nothing else flashes up. A recipe written over USB arrived. With the camera
   held upright, the exposure compensation lay over the ISO value.
 - **2026-12-28, version 1.1.5, installed as an update:** starts without a card.
-  Recipe names written over USB appear.
+  Recipe names written over USB appear, and with the camera held upright the
+  exposure compensation no longer covers the ISO value.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
 screen. Version 1.1.1 corrects two faults of version 1.1 that the emulator
@@ -196,8 +197,7 @@ Version 1.1.5 reads the names from
 through both menus and playback ended on the expected page and row.
 
 **Not tested on a camera:** a full session of shooting or recording, every
-single page of the menu, and other lenses than the owner's. The upright live view
-of version 1.1.4 has only been checked in the emulator. The camera ran in
+single page of the menu, and other lenses than the owner's. The camera ran in
 German; the emulator also in English and with single pages in Spanish, Chinese
 and Arabic. The remaining languages are untested. Do not rely on this for
 photographs that matter.
