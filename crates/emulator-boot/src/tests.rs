@@ -1549,6 +1549,36 @@ fn exr2_x_trans_bodies_declare_the_avc_codec() {
 }
 
 #[test]
+fn x20_both_dials_turn_and_the_main_press_remains_available_for_sd_boot() {
+    use fujimod_emulator_session::contact_driver::Interface;
+
+    let x20 = prepare("x20-103", &[]).unwrap();
+    let located = fujimod_catalog_wiring::locate(&x20.resolved.reference).unwrap();
+    let controls =
+        fujimod_emulator_controls::compile_provisional(&located, &x20.to_json(), 12_000_000)
+            .unwrap();
+    let panel = &controls.confirmation;
+    // SD startup holds the main dial down together with Fn.
+    for id in ["main_command_dial", "fn_button"] {
+        assert!(
+            panel
+                .actuators
+                .iter()
+                .any(|button| button.id == id && button.momentary),
+            "missing SD boot contact {id}"
+        );
+    }
+    for (dial, edges) in [("main_command_dial", -4), ("sub_command_dial", 4)] {
+        assert!(
+            panel.interfaces.iter().any(|input| matches!(input,
+                Interface::Rotary { id, edges_per_step, .. } if id == dial && *edges_per_step == edges
+            )),
+            "missing encoder or wrong direction for {dial}"
+        );
+    }
+}
+
+#[test]
 fn x20_constructs_the_still_chain_its_mode_dial_and_shutter_reach() {
     // X20 1.03: a mode-dial change writes 0xfff63118 (PC 0x652688, the JPEG
     // decoder's channel reset) and selecting Adv. reads 0xfff48000 (PC
