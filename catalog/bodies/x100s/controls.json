@@ -85,10 +85,119 @@
       "location": "front",
       "manual_page": 40,
       "short_name": "APERTURE",
+      "connection_ids": [
+        "controls-contacts-2-14-2-15-4-1-4-2"
+      ],
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "A",
+          "label": "A"
+        },
+        {
+          "id": "16",
+          "label": "16"
+        },
+        {
+          "id": "11",
+          "label": "11"
+        },
+        {
+          "id": "8",
+          "label": "8"
+        },
+        {
+          "id": "5.6",
+          "label": "5.6"
+        },
+        {
+          "id": "4",
+          "label": "4"
+        },
+        {
+          "id": "2.8",
+          "label": "2.8"
+        },
+        {
+          "id": "2",
+          "label": "2"
+        }
+      ],
       "default_function": "Set aperture; A lets the camera select the aperture.",
-      "mechanical": false
+      "mechanical": false,
+      "behavior": {
+        "kind": "ring",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            {
+              "id": "A",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-57"
+              },
+              "asserted": true
+            },
+            {
+              "id": "16",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-58"
+              },
+              "asserted": true
+            },
+            {
+              "id": "11",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-59"
+              },
+              "asserted": true
+            },
+            {
+              "id": "8",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-60"
+              },
+              "asserted": true
+            },
+            {
+              "id": "5.6",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-61"
+              },
+              "asserted": true
+            },
+            {
+              "id": "4",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-62"
+              },
+              "asserted": true
+            },
+            {
+              "id": "2.8",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-63"
+              },
+              "asserted": true
+            },
+            {
+              "id": "2",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-64"
+              },
+              "asserted": true
+            }
+          ]
+        }
+      }
     },
     "battery_chamber_cover_latch": {
       "name": "Battery-chamber cover latch",

@@ -2222,7 +2222,8 @@
       "event": 1280,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "aperture_ring"
       },
       "scanner": {
         "index": 57,
@@ -2234,14 +2235,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-2-14-2-15-4-1-4-2",
+        "expected_levels": [
+          false,
+          true,
+          true,
+          true
+        ],
+        "callback": 6905420
+      }
     },
     {
       "id": "row-58",
       "event": 1281,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "aperture_ring"
       },
       "scanner": {
         "index": 58,
@@ -2253,14 +2265,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-2-14-2-15-4-1-4-2",
+        "expected_levels": [
+          false,
+          false,
+          true,
+          true
+        ],
+        "callback": 6905440
+      }
     },
     {
       "id": "row-59",
       "event": 1282,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "aperture_ring"
       },
       "scanner": {
         "index": 59,
@@ -2272,14 +2295,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-2-14-2-15-4-1-4-2",
+        "expected_levels": [
+          false,
+          false,
+          false,
+          true
+        ],
+        "callback": 6905460
+      }
     },
     {
       "id": "row-60",
       "event": 1283,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "aperture_ring"
       },
       "scanner": {
         "index": 60,
@@ -2291,14 +2325,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-2-14-2-15-4-1-4-2",
+        "expected_levels": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "callback": 6905480
+      }
     },
     {
       "id": "row-61",
       "event": 1284,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "aperture_ring"
       },
       "scanner": {
         "index": 61,
@@ -2310,14 +2355,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-2-14-2-15-4-1-4-2",
+        "expected_levels": [
+          true,
+          false,
+          false,
+          false
+        ],
+        "callback": 6905500
+      }
     },
     {
       "id": "row-62",
       "event": 1285,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "aperture_ring"
       },
       "scanner": {
         "index": 62,
@@ -2329,14 +2385,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-2-14-2-15-4-1-4-2",
+        "expected_levels": [
+          true,
+          true,
+          false,
+          false
+        ],
+        "callback": 6905520
+      }
     },
     {
       "id": "row-63",
       "event": 1286,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "aperture_ring"
       },
       "scanner": {
         "index": 63,
@@ -2348,14 +2415,25 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-2-14-2-15-4-1-4-2",
+        "expected_levels": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "callback": 6905540
+      }
     },
     {
       "id": "row-64",
       "event": 1287,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "aperture_ring"
       },
       "scanner": {
         "index": 64,
@@ -2367,7 +2445,17 @@
           "upper": 1
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-2-14-2-15-4-1-4-2",
+        "expected_levels": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "callback": 6905560
+      }
     },
     {
       "id": "row-65",

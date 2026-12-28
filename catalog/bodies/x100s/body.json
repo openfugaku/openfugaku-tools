@@ -3247,6 +3247,36 @@
           "active_level": false
         }
       ]
+    },
+    {
+      "id": "controls-contacts-2-14-2-15-4-1-4-2",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 2,
+          "pin": 14,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 2,
+          "pin": 15,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 4,
+          "pin": 1,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 4,
+          "pin": 2,
+          "active_level": true
+        }
+      ]
     }
   ],
   "parts": [
