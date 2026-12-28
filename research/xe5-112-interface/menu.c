@@ -1192,8 +1192,11 @@ static int at_end(u32 t) {
 }
 void key(u32* m) {
   static u32 swallowed;
+  static u32 begun;  // where OK or RIGHT was pressed: our own row or the Bluetooth page. Both act when the key is let
+                     // go, and the key that opened the list or the page is let go there too.
   u32 ev = m[0], t = ev & ~0xc00u, kind = ev & 0xc00;
   if (!sending) way = 0;
+  if (!kind) begun = 0;
   log_key(ev | (main_page && foreign < 4 ? 0x10000 : 0) | (window ? 0x20000 : 0) | (in_tabs ? 0x40000 : 0) |
           (u32)(selection & 15) << 20 | (u32)row_count << 24 | (u32)sheet << 28);
   if (in_tabs && loading() && (t == 1 || t == 68)) {
@@ -1202,7 +1205,9 @@ void key(u32* m) {
   }  // OK while the other part of the menu is being loaded: right after it
   if (MENU_OPEN && main_page && foreign < 4 && !window && !opening && !waiting() && (t == 1 || t == 62 || t == 68)) {
     if (own_row && !in_tabs) {
-      if (kind == 0x800) {
+      if (!kind) begun = own_row;
+      if (kind == 0x800 && begun == own_row) {
+        begun = 0;
         if (own_row == SWITCH_LABEL) switch_menu();
         else {
           next_accent();
@@ -1218,8 +1223,11 @@ void key(u32* m) {
     }
   }
   if ((t == 1 || t == 62 || t == 68) && at_pairing()) {
-    if (kind == 0x800) pair();
-    return;
+    if (!kind) begun = BLUETOOTH_PAGE;
+    if (begun == BLUETOOTH_PAGE) {
+      if (kind == 0x800) pair();
+      return;
+    }
   }
   if (((t == 1 && !kind) || t == 68) && MENU_OPEN && waiting()) {
     if (!kind && queued < 6) queue[queued++] = 1;

@@ -71,9 +71,9 @@ LLD 23.1.4:
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 77,824        | `8a31c8720d7540c704989119aedcc1f92ca91a5a3d8a6839b15672cd05dbe780` |
-| `ffboot.bin`      | 1,031,775,232 | `5a0fa9bd127f55982ac72b0315b43b1e5b0773721dd0d66c561197078cc3e772` |
-| `marble_init.bin` | 230,912       | `825fcb92b8ac042da5f6b91c68911897f4b08745e2cd3a20395ed3a63d22d0ac` |
+| `interface.bin`   | 77,824        | `f1aca1339b79858461a6118f75659555879c77a3df0614c039a6e309249578bb` |
+| `ffboot.bin`      | 1,031,775,232 | `23bd1b8e52a2a295cbd0c693f916dc9e40da1af30c34f20927659051846df1ce` |
+| `marble_init.bin` | 230,912       | `231a533f74d8fab8b9eb2da6e227d22ff1c280aaf1f4ef84ffeea5b11bdfe327` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -151,12 +151,14 @@ One X-E5 with factory 1.12 firmware:
   page, and from Photo to Setup both icons sometimes showed the accent colour.
   In the second one the owner saw neither fault again and named two small ones:
   the icon of Setup lit up late, and in playback a dark strip lay under the
-  values until the next picture. This version corrects both, so far tested only
-  in the emulator.
+  values until the next picture. Commit `0e38b591` corrects both, so far tested
+  only in the emulator.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
-screen. This revision, version 1.1, was started from the 1 GB card in this
-repository's emulator, from a true cold start.
+screen. This revision, version 1.1.1, was started from the 1 GB card in this
+repository's emulator, from a true cold start. It corrects two faults of
+version 1.1 that the emulator showed: opening Bluetooth in the simple menu
+started pairing at once, and entering Setup could change the accent colour.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
@@ -166,6 +168,8 @@ photographs that matter.
 
 ## Known limits
 
+- While the camera changes between the simple and the full menu it drops keys, in
+  the emulator for up to a second.
 - The simple menu is for photos. Movie mode and playback always show their full
   menus.
 - After a change of language, the interface's own two rows in Setup keep the old
