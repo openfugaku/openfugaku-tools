@@ -1079,29 +1079,7 @@ fn validate_transport(
             }
         }
         RequestTransport::ConsoleCallback(callback) => {
-            let CmdCallback {
-                slot,
-                stock_callback,
-                stub_area,
-                stub_bytes,
-                translation,
-                ready_words,
-                ..
-            } = callback;
-            if !slot.is_multiple_of(8) || *stock_callback == 0 {
-                return Err("invalid console callback slot");
-            }
-            if !stub_area.is_multiple_of(16) || *stub_bytes < 16 + parameter_bytes {
-                return Err("stub area cannot hold the stub and its parameters");
-            }
-            if translation.is_empty()
-                || translation
-                    .iter()
-                    .chain(ready_words)
-                    .any(|word| !matches!(word.size, 4 | 8))
-            {
-                return Err("translation and ready words must be 4 or 8 bytes");
-            }
+            callback.validate(parameter_bytes)?;
         }
     }
     Ok(())

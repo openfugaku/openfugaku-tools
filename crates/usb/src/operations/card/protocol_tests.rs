@@ -755,6 +755,43 @@ fn an_xp5_runtime_arena_is_accepted_and_refused_by_geometry() {
     let mut slot_in_arena = runtime_profile();
     runtime(&mut slot_in_arena).callback.slot = u64::from(RUNTIME_ARENA);
     assert!(slot_in_arena.validate().is_err());
+
+    // The callback slot shares the restart's 8-byte alignment; 4-byte alignment
+    // is not enough for the pointer the console calls.
+    let mut four_byte_slot = runtime_profile();
+    runtime(&mut four_byte_slot).callback.slot = u64::from(CALLBACK_SLOT + 4);
+    assert!(four_byte_slot.validate().is_err());
+
+    // The stub area must hold the stub with the same 16-byte alignment.
+    let mut small_stub = runtime_profile();
+    runtime(&mut small_stub).callback.stub_bytes = 8;
+    assert!(small_stub.validate().is_err());
+}
+
+#[test]
+fn a_verified_xp5_runtime_card_is_reported_not_yet_executable() {
+    block_on(async {
+        // Both card entry points verify the capability against the camera and
+        // only then report that no host backend drives an installed provider.
+        const MESSAGE: &str = "X-Processor 5 runtime-install card access is not yet executable";
+        let runtime = runtime_profile();
+        let mut session = peer_session(Endpoint(camera()), 8192, None).await.unwrap();
+        let result = execute(
+            &mut session,
+            limits(),
+            &runtime,
+            None,
+            Request::List {
+                pattern: "A:\\*.*".into(),
+            },
+        )
+        .await;
+        assert!(matches!(result, Err(Error::Card(reason)) if reason == MESSAGE));
+
+        let mut session = peer_session(Endpoint(camera()), 8192, None).await.unwrap();
+        let result = Volume::attach(&mut session, limits(), &runtime, None, None).await;
+        assert!(matches!(result, Err(Error::Card(reason)) if reason == MESSAGE));
+    });
 }
 fn camera() -> Arc<Mutex<Camera>> {
     let mut c = Camera::default();

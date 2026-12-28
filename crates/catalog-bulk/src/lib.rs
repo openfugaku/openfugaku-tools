@@ -278,6 +278,37 @@ pub struct CmdCallback {
     pub instruction_cache_sync: u64,
 }
 
+/// The least a borrowed callback's stub area holds: the stub itself, before any
+/// caller's parameters.
+pub const MINIMUM_STUB_BYTES: u32 = 16;
+
+impl CmdCallback {
+    /// Check the facts both catalog records require of a borrowed stock command
+    /// callback: an 8-byte-aligned, nonzero callback slot, a 16-byte-aligned stub
+    /// area with room for the stub plus `parameter_bytes`, and translation and
+    /// ready words that are one of the two word widths.
+    pub fn validate(&self, parameter_bytes: u32) -> Result<(), &'static str> {
+        if !self.slot.is_multiple_of(8) || self.stock_callback == 0 {
+            return Err("invalid console callback slot");
+        }
+        if !self.stub_area.is_multiple_of(16)
+            || self.stub_bytes < MINIMUM_STUB_BYTES + parameter_bytes
+        {
+            return Err("stub area cannot hold the stub and its parameters");
+        }
+        if self.translation.is_empty()
+            || self
+                .translation
+                .iter()
+                .chain(&self.ready_words)
+                .any(|word| !matches!(word.size, 4 | 8))
+        {
+            return Err("translation and ready words must be 4 or 8 bytes");
+        }
+        Ok(())
+    }
+}
+
 /// Ranges captured together, such as a quick scope while a control is held
 /// and a full scope once per session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -428,6 +428,13 @@ impl FirmwareCard {
             }
             Mechanism::Xp5Runtime(runtime) => {
                 let callback = &runtime.callback;
+                // The same callback facts a debug-console restart requires, so the
+                // two records cannot disagree on one borrowed command callback.
+                if let Err(reason) = callback.validate(0) {
+                    return Err(format!(
+                        "Invalid X-Processor 5 runtime card geometry: {reason}"
+                    ));
+                }
                 let arena_start = u64::from(runtime.arena_address);
                 let arena_end = arena_start + u64::from(runtime.arena_bytes);
                 let pinned = |routine: u64| {
@@ -441,7 +448,6 @@ impl FirmwareCard {
                     || runtime.arena_bytes < MINIMUM_RUNTIME_ARENA_BYTES
                     || arena_end > 1u64 << 32
                     || runtime.build == 0
-                    || callback.slot % 4 != 0
                     || callback.data_cache_clean % 4 != 0
                     || !pinned(callback.stock_callback)
                     || !pinned(callback.data_cache_clean)
