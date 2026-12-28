@@ -91,7 +91,7 @@ static El* film_page(El* e, u32 a, int x, int y) {
 // Splash screen: a setting ring with its index and the wordmark inside, as if engraved, exactly in the middle of the
 // screen. First the ring appears, then the index lights up. Only soft fades: the firmware redraws about ten times a
 // second here, so motion would stutter.
-#define INTERFACE_VERSION "1.1.1"
+#define INTERFACE_VERSION "1.1.2"
 // FUREZ, letter by letter for the spacing. Returns the width; without an element it only measures.
 static int wordmark(El* m, int x, int y, int h, int space, u32 c, int op) {
   static const char W[5][2] = {"F", "U", "R", "E", "Z"};

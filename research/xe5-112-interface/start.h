@@ -9,6 +9,7 @@
 #define QUIET 0x8a847a  // icons that are not selected
 static int start;       // the start page is shown, not a list
 static int aim = -1;    // category to which the keys lead; the firmware follows step by step (-1 = it is there)
+static u32 aimed;       // when that was chosen, time in ms
 // Has the firmware draw the page once more. While the other part of the menu is being loaded, it only does that twice a
 // second, and the new icon would light up late.
 static void draw_again(void) { ((void (*)(int))0x30f8cc8)(2); }
