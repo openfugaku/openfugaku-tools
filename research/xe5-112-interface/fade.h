@@ -24,6 +24,8 @@ static int fade_running(void) { return fade_next != fade_page || clock_ms() - fa
 static void fade(u32 k) { fade_next = k; }  // the last call wins: a choice window lies above its page
 // The picture is built (replaces bl 0x64f04ec at 0x64f21dc): if the page has changed, the fade starts here
 int step(void) {
+  on_black = 0;
+  headed = 0;
   u32 t = clock_ms() - fade_at;
   if (fade_next != fade_page && !(hold_at && fade_next == fade_parent && clock_ms() - hold_at < 1500)) {
     hold_at = t = 0;

@@ -46,6 +46,7 @@ CONTINUE = {
     "place_of_firmware": 0x11F4F64,
     "origin_firmware": 0x11F3D20,
     "search_firmware": 0x13F2ABC,
+    "write_register": 0x9ED80,
 }
 # First instructions replaced by a branch: address, stock word, our symbol.
 ENTRIES = [
@@ -72,6 +73,7 @@ CALLS = [
     (0x2DC5A80, 0x13F2ABC, "hook_search"),
     (0x2DC5E14, 0x13F2ABC, "hook_search"),
     (0x11F570C, 0x11F50F8, "hook_category"),
+    (0x1553D58, 0x9ED80, "hook_planes"),
 ]
 # Pointers in the firmware's tables redirected to ours: address, stock value, our symbol, offset.
 POINTERS = [

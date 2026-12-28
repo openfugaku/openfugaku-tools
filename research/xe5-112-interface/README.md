@@ -22,7 +22,8 @@ and the card builder checks every word it replaces.
   "Simple menu" there switches back. [`menu.json`](menu.json) says what is in
   it.
 - **Menus:** the categories are words in one row at the top, the selected one
-  in gold. Below are six large rows with their values. An arrow marks each row
+  in gold. A fine line separates them from six large rows with their values.
+  Sub pages have the same head with their title in it. An arrow marks each row
   that leads deeper. Down at the last row goes on to the next category.
 - **Live view:** shutter speed, aperture, ISO and an exposure scale in one bar
   below the picture; film simulation, image quality and battery above it. The
@@ -35,6 +36,7 @@ and the card builder checks every word it replaces.
 - **Film dial and other wheels:** a plain list instead of the painted
   canisters.
 - **Viewfinder:** the same design in its own proportions.
+- **Start:** a splash screen, and no live picture before it.
 - **Transitions:** a short cross-fade everywhere, without sideways motion.
 - **Type and icons:** [Geist](https://github.com/vercel/geist-font) with its
   own anti-aliased renderer, and line icons drawn for this interface. Characters
@@ -58,15 +60,15 @@ cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
     --ram-patches build/xe5-interface/interface.json
 ```
 
-`build.py` writes 69 changed words and one 76 KB payload. Another compiler
+`build.py` writes 70 changed words and one 77 KB payload. Another compiler
 gives another payload, so these hashes hold only for Apple clang 21.0.0 with
 LLD 23.1.4:
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 76,032        | `21a9ed0e97818234f0104acbb533249e8bf3ddd7e9859afe8ca57126f637c3ed` |
-| `ffboot.bin`      | 1,031,775,232 | `e6afd591e21eef332f150634c566e72d8e9c5bf1c0db4db73e93b6e66389b909` |
-| `marble_init.bin` | 230,912       | `7df07deaa3b05d58170072f15b90af96ae07d59aba818592bb8a98ece2b46115` |
+| `interface.bin`   | 76,544        | `99d31f3ae5fa3b1a37aa284b29e68eea45b175fe24c55a206f81596ec588c978` |
+| `ffboot.bin`      | 1,031,775,232 | `64721ea52100ee67342c0f3402441f3ab06cc3d1413544748df3a7372ed5c26b` |
+| `marble_init.bin` | 230,912       | `d83feac774a6b61a451cd17651064dd1e0892010a0d82f68a7fef60e09311f2c` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -91,23 +93,23 @@ firmware's names for the rows.
 
 ## Tested on a camera
 
-One X-E5 with factory 1.12 firmware, on 2026-12-27:
+One X-E5 with factory 1.12 firmware:
 
-- Two **earlier builds** of this interface started from the card in about 10
-  seconds. The menus, the live view and, in the second one, the splash screen
-  worked.
-- The faults seen there are fixed here: old and new elements on top of each
-  other in playback, an element that flashed up after focusing, and confusing
-  navigation on sub pages.
+- **2026-12-27:** two early builds started from the card in about 10 seconds.
+  The menus, the live view and, in the second one, the splash screen worked.
+- **2026-12-28:** the build before this one (commit `d08c9e0f`) started the same
+  way, with its code and data packed. The splash screen, the live view, the
+  simple menu and the full menu worked. Two faults showed: the live picture
+  flashed up for a moment before the splash screen, and the categories sat too
+  close to the upper edge.
 
-**Not tested on a camera:** this revision. It has run in this repository's
-emulator only, from a true cold start, in English and German and with single
-pages in Spanish, Chinese and Arabic. The simple menu, the movie display, the
-viewfinder design, the playback pages, the upright layout, the cross-fades and
-the packed code and data are therefore unproven on hardware. Also untested
-anywhere: a full session of shooting or recording, the remaining languages, and
-lenses other than the emulated ones. Do not rely on this for photographs that
-matter.
+**Not tested on a camera:** this revision, which corrects both. It has run in
+this repository's emulator only, from a true cold start, in English and German
+and with single pages in Spanish, Chinese and Arabic. The movie display, the
+viewfinder design, the playback pages and the upright layout have no result
+from a camera yet. Also untested anywhere: a full session of shooting or
+recording, the remaining languages, and lenses other than the emulated ones. Do
+not rely on this for photographs that matter.
 
 ## Known limits
 
@@ -151,6 +153,14 @@ counter runs at 9.66 MHz. The emulator's `unicorn` engine shows the same; the
 picture every 30 ms and stops one step before its final value. A 180 ms fade to
 100 stays at 87 until something else redraws the page. `fade.h` aims one step
 further.
+
+**The live picture is shown before the menus' layer.** Each display controller
+(LCD `0xff9a0000`, viewfinder `0xff990000`) has its layers in the register at
+`+0x008`: bits 0, 4, 8 and 12 the live picture, bits 16 and 20 what the firmware
+draws. `0x1553d58` writes it for every picture. At start-up the live picture
+comes on 0.1 s earlier in the emulator, and visibly earlier on the camera.
+`hook_planes` in `entry.S` holds it back until the splash screen is there, for
+240 pictures at most.
 
 **One function draws everything.** `0x6094410` gets each element, 0x68 bytes:
 

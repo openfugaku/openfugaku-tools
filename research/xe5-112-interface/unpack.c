@@ -7,6 +7,7 @@ extern u8 data_end[];
 extern const u8 data_packed[];
 __attribute__((section(".data.sum"))) volatile u32 data_sum = 1;  // set by build.py
 extern int splash_on;
+int planes_held;  // pictures for which the live picture waited (hook_planes in entry.S)
 typedef u16 W;
 static const u8* input;
 static u32 range, value;

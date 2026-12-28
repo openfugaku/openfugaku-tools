@@ -106,6 +106,25 @@ hook_focus_frame:
     ret
 3:  stp x29,x30,[sp,#-0x70]!
     b   focus_frame_continue         // 0x64f4e00
+.global hook_planes           // replaces bl 0x9ed80 at 0x1553d58: x0 = register, w1 = the planes the display shows
+hook_planes:                  // At the start the firmware shows the live picture before its first drawing. Until the
+    adrp x9,splash_on         // drawing (bits 16 and 20) is there with the splash screen, the live picture (bits 0, 4,
+    ldr w9,[x9,:lo12:splash_on]     // 8 and 12) waits, at most for 240 pictures.
+    cbz w9,4f
+    mov w10,#0x110000
+    tst w1,w10
+    b.ne 4f
+    mov w10,#0x1111
+    tst w1,w10
+    b.eq 4f
+    adrp x9,planes_held
+    ldr w11,[x9,:lo12:planes_held]
+    cmp w11,#240
+    b.hs 4f
+    add w11,w11,#1
+    str w11,[x9,:lo12:planes_held]
+    bic w1,w1,w10
+4:  b   write_register        // 0x9ed80
 .global hook_present          // 0x64f2068 puts the finished drawing on the screen
 hook_present:
     if_missing present_firmware

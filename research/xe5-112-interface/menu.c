@@ -335,7 +335,14 @@ static void new_page(void) {
   chosen = 0;
   title = 0;
 }
+// The line that parts the head from the list below; over the live picture there is none. Some pages draw their title
+// first and then the black background: there the line comes with the background.
+static void head_line(El* m) {
+  headed = m;
+  if (on_black) draw(box(m, LEFT, Y_LINE, RIGHT - LEFT, 1, LINE, 100));
+}
 static void page_title(El* m, u32 id) {
+  head_line(m);
   if (id) {
     title = 0x10000;
     for (const u16* q = slot_text(id); *q;) title = title * 31 + *q++;
@@ -415,6 +422,8 @@ static El* window_part(El* e, int x, int y) {
 // interface. Over the live picture choice lists lie on dark glass.
 static u32 dialog_at, frame_at, check_at;
 static int dialog_lines;                            // lines of the question so far
+#define QUESTION (headed ? TOP : 74)                // top of the question; most of these pages have no head
+#define CHECK(y) ((y) + 32 - ((y) - 60) / 48 * 2)   // rows with check boxes: the firmware sets eight, 48 apart
 #define ANSWER(y) (384 + ((y) - 366) * PITCH / 42)  // the firmware sets the answers 42 apart, the last one at 366
 // Texts in windows: in the right width instead of stretched to 720, and not squeezed into a narrow field
 static El* fitted(El* k) {
@@ -443,7 +452,7 @@ static El* general(El* e, int x, int y) {
       if (id) return fit_text(e, id, LEFT, ANSWER(y), S_ROW, RIGHT - LEFT, c == 0 ? BRIGHT : MUTED, 0, 0), (El*)0;
     }
     if (e->type == 15 && y >= 60 && y < 300) {
-      int l = wrap(e, LEFT, TOP + 40 * dialog_lines, RIGHT - LEFT, S_VALUE, 40, dialog_lines ? VALUE : BRIGHT, 0);
+      int l = wrap(e, LEFT, QUESTION + 40 * dialog_lines, RIGHT - LEFT, S_VALUE, 40, dialog_lines ? VALUE : BRIGHT, 0);
       dialog_lines += l;
       if (l) return 0;
     }
@@ -455,13 +464,13 @@ static El* general(El* e, int x, int y) {
   if (e->type == 13 && (b == 0x191 || b == 0x192) && x == 103 && e->w == 30) {
     static const char* const W[4] = {"On", "Off", "An", "Aus"};
     check_at = n;
-    write_text(e, W[german() * 2 + b - 0x191], RIGHT, y - 1, S_VALUE, c ? VALUE : GOLD, 1, 0);
+    write_text(e, W[german() * 2 + b - 0x191], RIGHT, CHECK(y) - 1, S_VALUE, c ? VALUE : GOLD, 1, 0);
     return 0;
   }
   if (n - check_at < 20 && x == 133 && e->type == 80) {
     u32 id = read_text(e);
     if (id) {
-      fit_text(e, id, LEFT, y - 3, 33, RIGHT - LEFT - 70, c ? NORMAL : BRIGHT, 0, 0);
+      fit_text(e, id, LEFT, CHECK(y) - 3, 33, RIGHT - LEFT - 70, c ? NORMAL : BRIGHT, 0, 0);
       return 0;
     }
   }
@@ -484,7 +493,7 @@ static El* general(El* e, int x, int y) {
     if (c == 0xe1be00 && e->w == 50 && e->h >= 42) return 0;  // box of the warning sign
     if (e->w == 8 && e->h == 2) return 0;
     if (c == 0 && e->w == 50 && e->h == 50) return box(e, x - 10, y, 70, 50, 0, 62);
-    if (c == 0 && e->w == 400 && y == 12) return box(e, 0, 0, 640, 52, 0, 62);
+    if (c == 0 && e->w == 400 && y == 12) return box(e, 0, 0, 640, Y_LINE, 0, 62);
     if (c == 0 && e->op >= 0x1e && e->op <= 0x3c && e->h >= 24 && e->h <= 60 && e->w >= 170)
       return 0;                                                                     // boxes behind title and footer
     if (x == 0 && e->w == 59 && e->h == 480) return box(e, 0, 0, 60, 480, 0, 100);  // strip of the drive modes
@@ -626,7 +635,7 @@ static El* shape(El* e) {
       if (i == z - 1 && (in_playback || !simple)) last_tab = off ? z - 2 : z - 1;
       if ((off && !simple) || (!in_playback && i >= tab_count)) return 0;
       u32 id = store_text(in_playback ? PLAYBACK_NAMES[tab_language][i] : tab_name(i, tab_language));
-      int h = in_playback ? S_TITLE : tab_size, y0 = 35 - h * 78 / 100;
+      int h = in_playback ? S_TITLE : tab_size, y0 = HEAD_TOP(h);
       if (in_playback)
         for (int k = 0; k < i; k++) x0 += text_width(slot_text(store_text(PLAYBACK_NAMES[tab_language][k])), h, 0) + 40;
       else x0 = tab_x[i];
@@ -635,7 +644,8 @@ static El* shape(El* e) {
         if (!in_tabs) browsed = 0;
         else if (i != category) browsed = 1;
         category = i;
-        draw(box(e, x0 + 1, 50, text_width(slot_text(id), h, 0) - 2, 3, in_tabs ? GOLD : DIM, 100));
+        draw(box(e, x0 + 1, Y_LINE - 3, text_width(slot_text(id), h, 0) - 2, 3, in_tabs ? GOLD : MUTED, 100));
+        head_line(e);
         arrived();
       }
       return text_element(e, id, x0, y0, h, active ? in_tabs ? GOLD : BRIGHT : RESTING, 0, 0);
@@ -768,7 +778,7 @@ static El* shape(El* e) {
         return 0;
       }
       if ((x == 100 || x == 83 || x == 268 || x == 435 || x == 470) && e->w == 6)
-        return n - check_at < 20 ? box(e, LEFT - 15, y + 11, 3, 20, GOLD, 100) : 0;
+        return n - check_at < 20 ? box(e, LEFT - 17, CHECK(y) + 6, 4, 25, GOLD, 100) : 0;
       if (y >= 440 && e->w >= 176) return 0;  // footer
       if (in_sub && x == 54 && e->w == 586) return 0;
     }  // box of the description
@@ -810,11 +820,12 @@ static El* shape(El* e) {
       }
       if (in_sub && x == 103 && (e->a40 == 0x24 || (e->a40 == 0x1e && y > 300))) {
         if (front) return 0;
-        int narrow = row_count > 4, h = narrow ? 23 : S_TEXT, dy = narrow ? 26 : 30,
-            l = wrap(e, 0, 0, RIGHT - LEFT, h, 0, MUTED, 0),
-            y0 = narrow ? 390 : TOP + 306;  // description, fully visible even with four lines
+        int narrow = row_count > 4, h = narrow ? 23 : S_TEXT, l = wrap(e, 0, 0, RIGHT - LEFT, h, 0, MUTED, 0),
+            dy = !narrow ? 30
+                 : l > 3 ? 24
+                         : 26,
+            y0 = 468 - l * dy;  // description: at the bottom, four lines fit too
         if (l) {
-          if (y0 > 466 - l * dy) y0 = 466 - l * dy;
           wrap(e, LEFT, y0, RIGHT - LEFT, h, dy, MUTED, 0);
           return 0;
         }
@@ -941,6 +952,7 @@ static El* shape(El* e) {
     if (e->type == 13) return 0;
     if (y < 60) fixed_page(4);
     if (x == 20 && y == 15) {
+      head_line(e);
       El* k = copy(e);
       place(k, LEFT, Y_TITLE);
       k->sw = k->sh = k->a40 = S_TITLE;
@@ -949,7 +961,7 @@ static El* shape(El* e) {
     if (x == 20 && y == 51) {
       El* k = copy(e);
       k->sw = k->sh = k->a40 = S_HEAD;
-      k->y = 13;
+      k->y = HEAD_TOP(S_HEAD);
       k->y2 = 0;
       return align_right(text(k, VALUE), RIGHT, 300);
     }

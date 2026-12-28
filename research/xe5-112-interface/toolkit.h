@@ -35,7 +35,11 @@ static inline int locked(u32 c) {
 #define S_HEAD 28    // head line of the photo display, footers
 #define S_CAMERA 30  // names in letters that Geist lacks, drawn in the camera's own font
 #define S_TITLE 38   // page title; the categories are as large as fits side by side
-#define Y_TITLE 7
+#define Y_HEAD 54    // baseline of the head: the categories or the title of a page
+#define Y_LINE 76    // the line below it
+#define LINE 0x46423b
+#define HEAD_TOP(h) (Y_HEAD - (h) * 78 / 100)  // top of a text of size h that stands in the head
+#define Y_TITLE HEAD_TOP(S_TITLE)
 #define S_ROW 36                                      // menu rows, choice lists
 #define S_VALUE 30                                    // values at the right of menu rows
 #define S_TEXT 26                                     // descriptions and hints
@@ -54,8 +58,11 @@ static int screen720;  // screens with square pixels (photo, playback): 720 wide
 #define OUR_W (screen720 && !FINDER ? 720 : 640)
 static El pool[16];
 static u8 own_space[16];
-static u32 pn, tn;  // own_space: the slot uses our coordinates instead of the firmware's
-static u32 n;       // serial number of the element
+static u32 pn, tn;    // own_space: the slot uses our coordinates instead of the firmware's
+static u32 n;         // serial number of the element
+static int on_black;  // this picture has a black background, not the live picture
+static El* headed;    // the element whose title or category stands in the head of this picture
+static void head_line(El*);
 // Our texts live in free slots of the firmware's text table (0x13a0-0x13df, 32 characters each).
 static u32 slot(void) { return 0x13a0 + tn++ % 63; }  // the last one is the label of a row (simple.h)
 static u16* slot_text(u32 id) { return (u16*)(u64)(0xe6df80 + (id - 0x1379) * 66); }
@@ -107,6 +114,10 @@ static El* box(El* m, int x, int y, int w, int h, u32 c, int op) {
   k->clip_w = k->clip_h = 0;
   color(k, c);
   k->op = op;
+  if (!c && w >= 640 && h >= 480 && op == 100) {
+    on_black = 1;
+    if (headed) head_line(headed);
+  }
   return k;
 }
 // A text of the firmware in its own letters, for those that Geist lacks

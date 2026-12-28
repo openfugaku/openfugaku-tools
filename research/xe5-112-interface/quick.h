@@ -11,7 +11,7 @@ static void field_text(El* e, u32 id, int x, int y, int h, u32 c, int bold) {
 }
 static El* quick_menu(El* e, int x, int y) {
   u32 b = e->image & 0xffffff;
-  int s = x / 160, z = (y - 84) / 87, x0 = LEFT + s * 148, y0 = 84 + z * 87;
+  int s = x / 160, z = (y - 84) / 87, x0 = LEFT + s * 148, y0 = 92 + z * 87;
   if (e->type == 14 && e->w == 640) {
     named = 0;
     return box(e, 0, 0, 640, 480, 0, 100);

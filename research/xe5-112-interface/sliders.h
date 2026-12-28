@@ -9,7 +9,7 @@ static El* steps(El* e, int x, int y) {
 }
 // Two columns side by side; the active one (black text on a white box) is bright with a gold mark
 #define COLUMN 190
-#define GRAIN_CENTRE 276  // lower than the other lists: the headings stand above them
+#define GRAIN_CENTRE 290  // lower than the other lists: the headings stand above them
 static El* grain(El* e, int x, int y) {
   film_side = n;
   if (e->type != 80 && e->type != 15) return 0;
@@ -126,7 +126,7 @@ static El* level(El* e, int x, int y) {
 static El* tracking(El* e, int x, int y) {
   if (e->type == 14) return (e->image & 0xffffff) == 0x1f ? box(e, 0, 0, 640, 480, 0, 100) : 0;
   static int selected;
-  int row = (y - 111) / 48, top = TOP + row * 42;
+  int row = (y - 111) / 48, top = TOP - 6 + row * 38;
   if (e->type == 15 && y == 15) page_title(e, read_text(e));
   else if (e->type == 80 && x == 602) {
     El* k = copy(e);
@@ -140,7 +140,7 @@ static El* tracking(El* e, int x, int y) {
   } else if (e->type == 13 && x == 562 && e->h == 34 && row != selected) dot(e, LEFT - 19, top + 11, 9, GOLD);
   else if ((e->type == 15 || e->type == 19) && y >= 320 && y < 420) {
     u32 id = read_text(e);
-    int line = 344 + (y - 320) / 41 * 36;
+    int line = 348 + (y - 320) / 41 * 34;
     if (id && x == 72) draw(text_element(e, id, LEFT, line, S_TEXT, MUTED, 0, 0));
     else if (id) draw(text_element(e, id, RIGHT, line, S_TEXT, VALUE, 1, 0));
   }
@@ -199,7 +199,7 @@ static El* time_zone(El* e, int x, int y) {
 // Custom settings C1-C7: number and name instead of boxes
 static El* custom_settings(El* e, int x, int y) {
   u32 b = e->image & 0xffffff;
-  int on = rgb(e) == 0, h = y + (y - 68) / 8 + 4;
+  int on = rgb(e) == 0, h = TOP - 4 + (y - 68) * 52 / 48;
   if (y < 60 || y > 400) return 0;
   if (e->type == 13 && b >= 0xb1 && b <= 0xb7) {
     char t[3] = {'C', (char)('1' + b - 0xb1), 0};

@@ -57,7 +57,7 @@ static El* white_balance_field(El* e, int x, int y) {
   if (e->type == 13 && y == 10 && b) {
     u32 id = number_name(b);
     if (id) {
-      draw(text_element(e, id, RIGHT, 13, S_HEAD, FAINT, 1, 0));
+      draw(text_element(e, id, RIGHT, HEAD_TOP(S_HEAD), S_HEAD, FAINT, 1, 0));
       return 0;
     }
   }
@@ -166,7 +166,8 @@ static El* flash(El* e, int x, int y) {
   if (e->type == 15) {
     u32 id = read_text(e);
     if (id && y == 68) page_title(e, id);
-    if (id && y == 15) draw(text_element(e, id, RIGHT, 13, S_HEAD, MUTED, 1, 0));  // name of the selected field
+    if (id && y == 15)
+      draw(text_element(e, id, RIGHT, HEAD_TOP(S_HEAD), S_HEAD, MUTED, 1, 0));  // name of the selected field
     if (id && y > 440) return text_element(e, id, x == 485 ? 270 : 60, 446, S_TEXT, MUTED, 0, 0);
     return 0;
   }

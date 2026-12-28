@@ -6,8 +6,8 @@
 #include "toolkit.h"
 #include "values.h"
 #define VISIBLE 6  // visible rows
-#define PITCH 62   // distance between rows
-#define TOP 74     // top of the first row
+#define PITCH 59   // distance between rows
+#define TOP 106    // top of the first row
 typedef struct {
   El *n, *w, *w2;
   u32 name;
