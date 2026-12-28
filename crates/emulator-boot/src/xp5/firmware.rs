@@ -131,6 +131,28 @@ fn decode_layout(
 }
 
 impl Firmware {
+    /// The flash device serves only the part of the installed image inside its window.
+    pub(super) fn installed_flash(
+        &self,
+        window: &fujimod_emulator_devices::graph::DeviceWindow,
+    ) -> Result<Vec<u8>, String> {
+        let number = |key: &str| {
+            window
+                .options
+                .get(key)
+                .and_then(toml::Value::as_integer)
+                .and_then(|value| u64::try_from(value).ok())
+                .ok_or_else(|| format!("flash storage requires {key}"))
+        };
+        let origin = usize::try_from(number("dat_origin")?).map_err(|error| error.to_string())?;
+        let xor = u8::try_from(number("xor")?).map_err(|error| error.to_string())?;
+        let size = usize::try_from(window.size)
+            .map_err(|_| "flash aperture exceeds host address space")?;
+        let mut image = self.dat_payload(origin, xor)?;
+        image.truncate(size);
+        Ok(image)
+    }
+
     /// Verified original update payload for a declarative NOR flash-storage device.
     pub fn dat_payload(&self, origin: usize, xor: u8) -> Result<Vec<u8>, String> {
         Ok(self

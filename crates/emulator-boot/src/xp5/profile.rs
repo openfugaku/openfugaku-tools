@@ -60,7 +60,7 @@ pub(crate) fn place(
     let loader_offset = located
         .loader_offset
         .ok_or("an XP5 user profile needs the header's hand-off offset")?;
-    let flash = update_payload(state, firmware)?;
+    let flash = firmware.installed_flash(flash_window(state)?)?;
     let unit = match medium(state)? {
         "nor" => NOR_UNIT,
         "serial-nand" => NAND_UNIT,
@@ -124,27 +124,6 @@ fn flash_window(state: &BootState) -> Result<&DeviceWindow, String> {
         .iter()
         .find(|window| window.kind == "flash-storage")
         .ok_or_else(|| "a user profile needs the flash storage window".into())
-}
-
-/// The original update payload the manifest's flash storage serves.
-fn update_payload(state: &BootState, firmware: &Firmware) -> Result<Vec<u8>, String> {
-    let window = flash_window(state)?;
-    let number = |key: &str| {
-        window
-            .options
-            .get(key)
-            .and_then(toml::Value::as_integer)
-            .ok_or_else(|| format!("flash storage requires {key}"))
-    };
-    let origin = usize::try_from(number("dat_origin")?).map_err(|error| error.to_string())?;
-    let xor = u8::try_from(number("xor")?).map_err(|error| error.to_string())?;
-    let mut image = firmware.dat_payload(origin, xor)?;
-    // The flash device serves this window: the CPU addresses at most `size` bytes, so an update
-    // container longer than the aperture contributes only its prefix.
-    image.truncate(
-        usize::try_from(window.size).map_err(|_| "flash aperture exceeds host address space")?,
-    );
-    Ok(image)
 }
 
 /// The loader's hand-off block: stock kernel entry passes the boot core's x21

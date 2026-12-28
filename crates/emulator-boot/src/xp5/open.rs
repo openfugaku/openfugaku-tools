@@ -217,23 +217,7 @@ fn devices_and_resources(
     for window in &mut windows {
         match window.kind.as_str() {
             "flash-storage" => {
-                let number = |key: &str| {
-                    window
-                        .options
-                        .get(key)
-                        .and_then(toml::Value::as_integer)
-                        .and_then(|value| u64::try_from(value).ok())
-                        .ok_or_else(|| format!("flash storage requires {key}"))
-                };
-                let origin =
-                    usize::try_from(number("dat_origin")?).map_err(|error| error.to_string())?;
-                let xor = u8::try_from(number("xor")?).map_err(|error| error.to_string())?;
-                let mut image = firmware.dat_payload(origin, xor)?;
-                // The flash device serves this window: the CPU addresses at most `size` bytes, so
-                // an update container longer than the aperture contributes only its prefix.
-                let aperture = usize::try_from(window.size)
-                    .map_err(|_| "flash aperture exceeds host address space")?;
-                image.truncate(aperture);
+                let mut image = firmware.installed_flash(window)?;
                 // A host input: extents of the installed image that start erased.
                 if let Ok(spec) = std::env::var("XT5_FLASH_ERASED") {
                     flash_storage::erase_installed(&mut image, &spec)?;

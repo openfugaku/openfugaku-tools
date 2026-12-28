@@ -35,7 +35,10 @@ const NO_START: &str = "declares no start";
 
 /// Every bundled firmware and what its plan reaches.
 const EXPECTED: &[(&str, Expected)] = &[
-    ("gfx100ii-250", Started(Xp5)),
+    (
+        "gfx100ii-250",
+        Gap("no XP5 boot manifest is bundled for gfx100ii-250"),
+    ),
     ("gfx100ii-251", Started(Xp5)),
     ("gfx100rf-112", Gap(NO_XP5_INPUTS)),
     ("gfx100rf-114", Gap(NO_XP5_INPUTS)),
@@ -198,8 +201,7 @@ fn a_body_opens_its_newest_firmware_and_names_refusals() {
     assert!(refusal("no-such-body", FirmwareChoice::Newest).contains("not in the catalog"));
 }
 
-const WITHOUT_USER_PROFILE: [(&str, &str); 5] = [
-    ("gfx100ii", "gfx100ii-250"),
+const WITHOUT_USER_PROFILE: [(&str, &str); 4] = [
     ("gfx100ii", "gfx100ii-251"),
     ("x100vi", "x100vi-131"),
     ("xh2", "xh2-530"),

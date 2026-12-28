@@ -13,8 +13,7 @@ mprofile_block_execution = true
 # (0x15c7548, catalog/bodies/gfx100ii/body.json) ends the first port at 0xc0000000 and names the
 # second at 0x1c0000000 and the third at 0x2c0000000, so the first port spans 0xc0000000 bytes,
 # this body's dram_bytes (3221225472). Installed capacity is unmeasured; the ports are the
-# firmware's. The whole first port is RAM, so its drain read at 0xc0000000 is RAM and that drain
-# is not built.
+# firmware's. The drain at 0xc0000000 is just outside this RAM and is built as a device.
 [[ram]]
 base = 0
 size = 0x80000000
@@ -26,7 +25,7 @@ size = 0x40000000
 dram = true
 
 # The second and third DRAM ports the drain selector names. Their size is UNVERIFIED for the
-# GFX 100 II; each is modeled 4 GiB as its port's address span, and the whole span is RAM, so the
+# GFX 100 II; each is modeled as 1 GiB of RAM, so the
 # drains at 0x1c0000000 and 0x2c0000000 read RAM and those drains are not built.
 [[ram]]
 base = 0x1c0000000

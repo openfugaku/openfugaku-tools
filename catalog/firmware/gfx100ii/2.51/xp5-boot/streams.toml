@@ -15,7 +15,7 @@
 update_sha256 = "cae1d15051466b1fb1467e5910269a4056aba05ad7c0c3181668bc78530cbc59"
 verification = []
 
-# Stage 1 loader, flash offset 0x40000, resident; base is the address the loader maps it at.
+# Stage 1 loader, resident at load address 0x40000, from flash offset 0x80000.
 [[sections]]
 name = "loader-000802bc"
 address = 262144
