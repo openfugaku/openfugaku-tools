@@ -160,6 +160,9 @@ One X-E5 with factory 1.12 firmware:
   very first step from Photo to Setup flickered between the two icons. It did not
   happen again, also not after a restart, and the emulator has not reproduced it.
   When switching off, a page of the firmware flashed up.
+- **2026-12-28, version 1.1.3, installed the same way:** starts without a card.
+  Switching off from the live view and from the menu shows the goodbye, and
+  nothing else flashes up. The owner found no fault.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
 screen. Version 1.1.1 corrects two faults of version 1.1 that the emulator
@@ -171,10 +174,10 @@ step. Version 1.1.1 did so in the middle of the fade. Since 1.1.2 the mark moves
 first and the loading starts after the fade. Keys pressed meanwhile count, BACK
 included.
 
-This revision, version 1.1.3, has so far run only in this repository's emulator.
-It adds the goodbye and leaves out the page that flashed up. The power goes off
-at the same moment as before. 37 key sequences through both menus and playback
-ended on the expected page and row.
+This revision, version 1.1.3, adds the goodbye and leaves out the page that
+flashed up. In the emulator the power goes off at the same moment as before, and
+37 key sequences through both menus and playback ended on the expected page and
+row.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
