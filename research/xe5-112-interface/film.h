@@ -90,7 +90,7 @@ static El* film_page(El* e, u32 a, int x, int y) {
 // Splash screen: a setting ring with a gold index and the wordmark inside, as if engraved. First the ring appears,
 // then the index lights up. Only soft fades: the firmware redraws about ten times a second here, so motion would
 // stutter.
-#define INTERFACE_VERSION "Version 0.9"
+#define INTERFACE_VERSION "Version 1.0"
 int splash_on = 1;  // while it is up the firmware draws no focus frame (hook_focus_frame in entry.S)
 static int splash(El* e) {
   static u32 t0, anchor, since, rounds;

@@ -60,15 +60,15 @@ cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
     --ram-patches build/xe5-interface/interface.json
 ```
 
-`build.py` writes 70 changed words and one 77 KB payload. Another compiler
+`build.py` writes 70 changed words and one 76 KB payload. Another compiler
 gives another payload, so these hashes hold only for Apple clang 21.0.0 with
 LLD 23.1.4:
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 76,544        | `99d31f3ae5fa3b1a37aa284b29e68eea45b175fe24c55a206f81596ec588c978` |
-| `ffboot.bin`      | 1,031,775,232 | `64721ea52100ee67342c0f3402441f3ab06cc3d1413544748df3a7372ed5c26b` |
-| `marble_init.bin` | 230,912       | `d83feac774a6b61a451cd17651064dd1e0892010a0d82f68a7fef60e09311f2c` |
+| `interface.bin`   | 76,288        | `4ad3f0a30846401fe0f141be346e5925045da011be6ac3c11b352c08f10f9a21` |
+| `ffboot.bin`      | 1,031,775,232 | `3057a6d112c5b55824340fa011edd7db3fa47afc3390fe997768cf8219220bcc` |
+| `marble_init.bin` | 230,912       | `41fe073a32424aa8828714841759f7db668066fd28646dfe1bedcad5a06a86c2` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -97,19 +97,22 @@ One X-E5 with factory 1.12 firmware:
 
 - **2026-12-27:** two early builds started from the card in about 10 seconds.
   The menus, the live view and, in the second one, the splash screen worked.
-- **2026-12-28:** the build before this one (commit `d08c9e0f`) started the same
-  way, with its code and data packed. The splash screen, the live view, the
-  simple menu and the full menu worked. Two faults showed: the live picture
-  flashed up for a moment before the splash screen, and the categories sat too
-  close to the upper edge.
+- **2026-12-28, commit `d08c9e0f`:** started the same way, with its code and
+  data packed. Two faults showed: the live picture flashed up for a moment
+  before the splash screen, and the categories sat too close to the upper edge.
+- **2026-12-28, commit `8be307d0`:** corrects both. Asked about the start, the
+  simple and the full menu, the viewfinder, playback and the movie display, the
+  camera's owner reported no fault.
 
-**Not tested on a camera:** this revision, which corrects both. It has run in
-this repository's emulator only, from a true cold start, in English and German
-and with single pages in Spanish, Chinese and Arabic. The movie display, the
-viewfinder design, the playback pages and the upright layout have no result
-from a camera yet. Also untested anywhere: a full session of shooting or
-recording, the remaining languages, and lenses other than the emulated ones. Do
-not rely on this for photographs that matter.
+This revision, version 1.0, differs from `8be307d0` only in the version number
+on the splash screen. It was started in this repository's emulator, from a true
+cold start.
+
+**Not tested on a camera:** a full session of shooting or recording, every
+single page of the menu, and other lenses than the owner's. The camera ran in
+German; the emulator also in English and with single pages in Spanish, Chinese
+and Arabic. The remaining languages are untested. Do not rely on this for
+photographs that matter.
 
 ## Known limits
 
