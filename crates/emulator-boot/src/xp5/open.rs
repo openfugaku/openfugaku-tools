@@ -229,6 +229,11 @@ fn devices_and_resources(
                     usize::try_from(number("dat_origin")?).map_err(|error| error.to_string())?;
                 let xor = u8::try_from(number("xor")?).map_err(|error| error.to_string())?;
                 let mut image = firmware.dat_payload(origin, xor)?;
+                // The flash device serves this window: the CPU addresses at most `size` bytes, so
+                // an update container longer than the aperture contributes only its prefix.
+                let aperture = usize::try_from(window.size)
+                    .map_err(|_| "flash aperture exceeds host address space")?;
+                image.truncate(aperture);
                 // A host input: extents of the installed image that start erased.
                 if let Ok(spec) = std::env::var("XT5_FLASH_ERASED") {
                     flash_storage::erase_installed(&mut image, &spec)?;

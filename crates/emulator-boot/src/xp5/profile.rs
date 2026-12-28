@@ -138,7 +138,13 @@ fn update_payload(state: &BootState, firmware: &Firmware) -> Result<Vec<u8>, Str
     };
     let origin = usize::try_from(number("dat_origin")?).map_err(|error| error.to_string())?;
     let xor = u8::try_from(number("xor")?).map_err(|error| error.to_string())?;
-    firmware.dat_payload(origin, xor)
+    let mut image = firmware.dat_payload(origin, xor)?;
+    // The flash device serves this window: the CPU addresses at most `size` bytes, so an update
+    // container longer than the aperture contributes only its prefix.
+    image.truncate(
+        usize::try_from(window.size).map_err(|_| "flash aperture exceeds host address space")?,
+    );
+    Ok(image)
 }
 
 /// The loader's hand-off block: stock kernel entry passes the boot core's x21
