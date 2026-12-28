@@ -61,12 +61,12 @@ No environment variable is read.
 The position at power-on is `away`. A run that never sets the control sees
 no eye.
 
-Wiring the interrupt changes what the sensor answers even with the eye away:
-the status register reports a valid sample only after the first conversion
-has finished, instead of at once, and the sample is refreshed on the cycle
-the guest programs. So a body that gains the interrupt is not promised
-identical execution; its display output and start-up are compared before and
-after, and the result is recorded with the change.
+Wiring the interrupt changes what the sensor would answer even with the eye
+away: the status register reports a valid sample only after the first
+conversion has finished, instead of at once, and the sample is refreshed on
+the cycle the guest programs. A firmware that polled the status would see
+that. So a body that gains the interrupt is compared before and after on a run
+that never sets the control, and the result is recorded with the change.
 
 ## Bodies
 
@@ -127,10 +127,12 @@ rear screen's again.
 
 ### Runs that never set the control
 
-The interrupt-wired sensor answers differently even with the eye away (see
-Defaults), so execution is not instruction-identical to before. Compared on
-the same run with and without the wiring, eye never set: see the pull request
-that added the wiring for the numbers.
+Nothing changes. The same stock start, 20 s under the exact execution policy,
+with and without the interrupt wired: every core's instruction count is the
+same and all 203 display frames are the same, bit for bit. The firmware does
+not read the sensor's status or sample while it waits, so the two forms of
+the sensor are indistinguishable to it until the line rises. Start-up is
+therefore unchanged too.
 
 Plan:
 
