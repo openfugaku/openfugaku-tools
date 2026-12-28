@@ -1,6 +1,6 @@
 """Builds the two cards that need no computer program and no update file: one to try the interface, one to install it.
 
-  build.py STARTER NEW_DIRECTORY [--clang CLANG] [--lld LD.LLD]
+  cards.py STARTER NEW_DIRECTORY [--clang CLANG] [--lld LD.LLD]
 
 STARTER is the marble_init.bin that `fujimod-sd-card sd-boot-v2 xe5-112` writes. The result:
 
@@ -56,7 +56,8 @@ CHANGES = [
 def rotating_sum(content: bytes) -> int:
     """The sum that stub.S and start.S form."""
     total = 0
-    for (word,) in struct.iter_unpack("<I", content):
+    for at in range(0, len(content), 4):
+        word = int.from_bytes(content[at : at + 4], "little")
         total = (word + (total >> 1 | (total & 1) << 31)) & 0xFFFFFFFF
     return total
 
@@ -84,7 +85,8 @@ class Assembler(NamedTuple):
         elf = pathlib.Path(f"{base}.elf").read_bytes()
         (table,) = struct.unpack_from("<Q", elf, 40)
         (count,) = struct.unpack_from("<H", elf, 60)
-        code, found = b"", {}
+        code = b""
+        found: dict[str, int] = {}
         sections = [
             struct.unpack_from("<IIQQQQIIQQ", elf, table + 64 * i) for i in range(count)
         ]

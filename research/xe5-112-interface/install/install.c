@@ -18,7 +18,7 @@ __asm__(".section .rodata.parts,\"a\"\n.balign 256\n.global parts_block,parts_bl
         "parts_stub: .incbin \"" PARTS "/stub.bin\"\nparts_stub_end:\n.balign 256\n.text\n");
 extern const u8 parts_block[], parts_block_end[], parts_stub[], parts_stub_end[];
 #define FLASH 0xf0000000ul
-// From build.py: HOOK, the instruction in Fujifilm's setup that changes from OLD_WORD to NEW_WORD; TAIL, the blank last
+// From cards.py: HOOK, the instruction in Fujifilm's setup that changes from OLD_WORD to NEW_WORD; TAIL, the blank last
 // 1 KB of the setup, with our STUB; BLOCK, what the stub starts; STORE, the interface in the blank last 128 KB of the
 // partition that the setup is in; and the checksums.
 #define flash_read ((int (*)(void*, u64, u32, u32))0x149eff8)

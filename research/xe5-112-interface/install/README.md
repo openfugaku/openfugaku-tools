@@ -25,7 +25,7 @@ Fujifilm's checksum and the changed bits alone.
 ```sh
 cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
     sd-boot-v2 xe5-112 build/xe5-starter
-python3 research/xe5-112-interface/install/build.py \
+python3 research/xe5-112-interface/install/cards.py \
     build/xe5-starter/marble_init.bin build/xe5-install
 ```
 

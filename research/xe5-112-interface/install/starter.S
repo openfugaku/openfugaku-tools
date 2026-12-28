@@ -1,4 +1,4 @@
-// Two additions behind the starter of the small card (build.py puts them into its marble_init.bin).
+// Two additions behind the starter of the small card (cards.py puts them into its marble_init.bin).
 .text
 #define FILE_OPEN 0x30c8     // (file, name, 1 = read) -> 0 = done
 #define FILE_READ 0x3194     // (file, buffer, bytes, &read) -> 0 = done
