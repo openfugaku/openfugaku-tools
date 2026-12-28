@@ -857,6 +857,41 @@
       ]
     },
     {
+      "id": "proximity-sensor-bus",
+      "kind": "sensor",
+      "signals": [
+        {
+          "kind": "serial",
+          "block_id": "i2c1",
+          "channel": 0,
+          "address": 57
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 122
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xe5-112"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xe5-112",
+            "address": 27661560,
+            "space": "data"
+          },
+          {
+            "firmware_id": "xe5-112",
+            "address": 27670656,
+            "space": "data"
+          }
+        ]
+      }
+    },
+    {
       "id": "sd-card-detect",
       "kind": "sd-card",
       "signals": [
