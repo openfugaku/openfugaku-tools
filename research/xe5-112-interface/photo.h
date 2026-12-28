@@ -150,8 +150,7 @@ static u32 message;
 static int wrapped_width;  // longest line of the last wrapped text
 static u32 classic;        // viewfinder, reduced view: only the needle and the lower row
 static u32 upright_at;     // last upright element
-static int shooting;       // 1 = shooting (pictures are counted), 0 = still unknown, or movie
-static u32 started;        // end of the start screen in ms
+#include "movie.h"
 static El* photo(El* e, u32 a, int x, int y) {
   frames++;
   u32 b = e->image & 0xffffff;
@@ -167,6 +166,7 @@ static El* photo(El* e, u32 a, int x, int y) {
     return 0;
   }  // film dial: calm list (film.h)
   if (wheel_at && frames - wheel_at < 160 && ((a >= 0x68a8600 && a < 0x68a8a00) || top_row)) return 0;
+  if (MOVIE_MODE && !movie_display(e, a, b, t, x, y)) return 0;
   if (a >= 0x6800000 && a < 0x6a00000) {
     if (a == 0x69dbcb0 || (e->type == 14 && x == 670 && y == 20)) return 0;  // touch area
     if (e->type == 13 && b == 0 &&
@@ -407,12 +407,11 @@ static El* photo(El* e, u32 a, int x, int y) {
       if (b == 0x590) write_text(e, "MF", P[P_MF], HEAD, GOLD, P[P_MF_ANCHOR], 0);
       return 0;
     }  // autofocus is the normal case
-    if (a >= (finder ? 0x6912000 : 0x6914000) && a < 0x6917000 && top_row && (shooting || clock_ms() - started < 1500))
+    if (a >= (finder ? 0x6912000 : 0x6914000) && a < 0x6917000 && top_row)
       return 0;  // movie format and time: for a moment after the start and after the shutter button is released
     if ((a == 0x68b7e08 || (finder && a == 0x68aec30) || (upright && (a == 0x68bcad0 || a == 0x68b39c8))) && t == 0) {
       char z[24];
       image_at = frames;
-      shooting = 1;
       raw_on = 0;
       int l = digits(e, z);
       int beside = mf_at && frames - mf_at < 160 ? 52 * P[P_SK] / 28 : 0;

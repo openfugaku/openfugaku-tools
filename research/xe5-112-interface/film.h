@@ -100,7 +100,6 @@ static int splash(El* e) {
   u32 ms = t - t0;
   if (ms > 3400 || ++rounds > 40000) {
     splash_on = 0;
-    started = t;
     frames = image_at = 1;
     return 0;
   }  // the first picture after it already counts as shooting

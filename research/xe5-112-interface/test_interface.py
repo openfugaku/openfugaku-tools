@@ -14,6 +14,7 @@ sys.path.insert(0, str(HERE))
 
 import build  # noqa: E402
 import icons  # noqa: E402
+import menu  # noqa: E402
 import names  # noqa: E402
 
 LLD = shutil.which("ld.lld") or ""
@@ -91,6 +92,45 @@ class NameTests(unittest.TestCase):
         self.assertEqual(keys, sorted(keys, key=len, reverse=True))
 
 
+class MenuTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.menu = json.loads((HERE / "menu.json").read_text())
+
+    def refused(self, reason: str) -> None:
+        with self.assertRaisesRegex(SystemExit, reason):
+            menu.header(self.menu)
+
+    def test_every_item_is_in_the_table(self) -> None:
+        table = menu.header(self.menu).split("SIMPLE_ITEMS[]={")[1]
+        for place, (key, page) in enumerate(self.menu["pages"].items()):
+            for source, item, *_ in page["items"]:
+                with self.subTest(page=key, item=item):
+                    address = menu.SOURCES[key][source]
+                    self.assertIn(f"{{{place},{address:#x},{item},{{", table)
+
+    def test_a_page_with_too_many_rows_is_refused(self) -> None:
+        items = self.menu["pages"]["focus"]["items"]
+        items += items[:1] * (menu.ROWS + 1 - len(items))
+        self.refused("focus: 9 rows")
+
+    def test_the_switch_counts_as_a_row_of_setup(self) -> None:
+        items = self.menu["pages"]["setup"]["items"]
+        items += items[:1] * (menu.ROWS - len(items))
+        self.refused("setup: 9 rows")
+
+    def test_a_name_that_is_too_long_is_refused(self) -> None:
+        self.menu["pages"]["image"]["items"][0][2] = "x" * (menu.LONGEST + 1)
+        self.refused("longer than 31")
+
+    def test_an_item_of_the_other_part_of_the_menu_is_refused(self) -> None:
+        self.menu["pages"]["photo"]["items"][0][0] = "net"
+        self.refused("photo takes items from")
+
+    def test_a_missing_page_is_refused(self) -> None:
+        del self.menu["pages"]["user"]
+        self.refused("the pages of the simple menu are")
+
+
 def branch_target(address: int, word: int) -> int:
     offset = word & 0x3FFFFFF
     return address + 4 * (offset - (1 << 26) if offset >> 25 else offset)
@@ -133,6 +173,14 @@ class BuildTests(unittest.TestCase):
         for address, stock, _ in build.CALLS:
             with self.subTest(address=hex(address)):
                 self.assertEqual(branch_target(address, words[address]["old"]), stock)
+
+    def test_page_pointers_lead_to_the_copies(self) -> None:
+        words = {word["address"]: word for word in self.patch["words"]}
+        for address, stock, _ in menu.pointers():
+            with self.subTest(address=hex(address)):
+                self.assertEqual(words[address]["old"], stock)
+                new = words[address]["new"]
+                self.assertTrue(build.FREE_AREA <= new < build.FREE_AREA_END)
 
     def test_the_log_build_leaves_room_for_the_log(self) -> None:
         result = build.build(self.directory / "log", CLANG, LLD, log=True)

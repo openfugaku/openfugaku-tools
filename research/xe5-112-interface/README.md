@@ -16,6 +16,11 @@ and the card builder checks every word it replaces.
 
 ## What it does
 
+- **Simple menu:** four categories with the settings of daily use. The first one
+  opens with FS1, FS2 and FS3, so changing the recipe on the film dial takes a
+  few key presses. "All settings" in Setup switches to the full menu, and
+  "Simple menu" there switches back. [`menu.json`](menu.json) says what is in
+  it.
 - **Menus:** the categories are words in one row at the top, the selected one
   in gold. Below are six large rows with their values. An arrow marks each row
   that leads deeper. Down at the last row goes on to the next category.
@@ -23,6 +28,8 @@ and the card builder checks every word it replaces.
   below the picture; film simulation, image quality and battery above it. The
   information display, the level and the grid follow the same style. With the
   camera held upright, the same elements are arranged for that position.
+- **Movies:** format and remaining time in one line, and while recording a red
+  dot with the elapsed time and a thin red frame.
 - **Playback:** the exposure data at the same places as in the live view, and
   redrawn histogram and information pages.
 - **Film dial and other wheels:** a plain list instead of the painted
@@ -31,10 +38,12 @@ and the card builder checks every word it replaces.
 - **Transitions:** a short cross-fade everywhere, without sideways motion.
 - **Type and icons:** [Geist](https://github.com/vercel/geist-font) with its
   own anti-aliased renderer, and line icons drawn for this interface. Characters
-  that Geist lacks, such as Japanese, are still drawn by the firmware.
+  that Geist lacks, such as Chinese, are still drawn by the firmware.
 
 It changes no setting and adds none. Every value, limit and side effect is the
-firmware's.
+firmware's. Settings that the simple menu leaves out keep their values. The
+choice between the two menus is not stored: each start begins with the simple
+one.
 
 ## Build it
 
@@ -49,20 +58,36 @@ cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
     --ram-patches build/xe5-interface/interface.json
 ```
 
-`build.py` writes 52 changed words and one 65 KB payload. Another compiler
+`build.py` writes 69 changed words and one 76 KB payload. Another compiler
 gives another payload, so these hashes hold only for Apple clang 21.0.0 with
 LLD 23.1.4:
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 64,768        | `68f3b565726d9b003adcb40cd5ec31c5ddf9d38bbc31ff489d570460cf91620b` |
-| `ffboot.bin`      | 1,031,775,232 | `bcb884ca04aa2d83c369dd62a0aff370c50e70e2356c87b4b5760bd9a9cb2205` |
-| `marble_init.bin` | 230,912       | `6621fe88ce6d33666911faca334d3293858e61cc537af49cc4e6e9037114c4c5` |
+| `interface.bin`   | 76,032        | `21a9ed0e97818234f0104acbb533249e8bf3ddd7e9859afe8ca57126f637c3ed` |
+| `ffboot.bin`      | 1,031,775,232 | `e6afd591e21eef332f150634c566e72d8e9c5bf1c0db4db73e93b6e66389b909` |
+| `marble_init.bin` | 230,912       | `7df07deaa3b05d58170072f15b90af96ae07d59aba818592bb8a98ece2b46115` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
 on. Starting normally, without the dials, runs the camera's own firmware. If
 the card's firmware hangs, remove the battery.
+
+## Choose what the simple menu shows
+
+`menu.json` lists the rows of the simple menu. Each has the page it comes from,
+its number there, and its German and English name:
+
+```json
+["photo", "0x54", "Selbstauslöser", "Self-timer"]
+```
+
+A page holds up to 8 rows, and the switch to the full menu is one of Setup's.
+`menu.py` turns the file into tables during the build and refuses a page that is
+too long, a name over 31 characters, and an item from the wrong part of the
+menu (see [the findings](#findings-that-apply-to-other-x-e5-work)). It cannot
+know whether an item number exists. A camera set to another language keeps the
+firmware's names for the rows.
 
 ## Tested on a camera
 
@@ -76,14 +101,21 @@ One X-E5 with factory 1.12 firmware, on 2026-12-27:
   navigation on sub pages.
 
 **Not tested on a camera:** this revision. It has run in this repository's
-emulator only, from a true cold start and in English and German. The viewfinder
-design, the playback pages, the upright layout, the cross-fades and the packed
-code and data are therefore unproven on hardware. Also untested anywhere: movie
-recording, a full session of shooting, other languages, and lenses other than
-the emulated ones. Do not rely on this for photographs that matter.
+emulator only, from a true cold start, in English and German and with single
+pages in Spanish, Chinese and Arabic. The simple menu, the movie display, the
+viewfinder design, the playback pages, the upright layout, the cross-fades and
+the packed code and data are therefore unproven on hardware. Also untested
+anywhere: a full session of shooting or recording, the remaining languages, and
+lenses other than the emulated ones. Do not rely on this for photographs that
+matter.
 
 ## Known limits
 
+- The simple menu is for photos. Movie mode and playback always show their full
+  menus.
+- After a change of language, the row that switches between the menus keeps the
+  old language until the menu is opened again.
+- Movies keep the landscape layout when the camera is held upright.
 - Waking from power-off without the dials starts the camera's own firmware.
 - Capitals are turned into normal spelling by word lists (`names.json`), which
   exist for English and German. The German list also shortens or rewords some
@@ -140,6 +172,32 @@ focus frame has its own path, `0x64f4dfc`.
 page (`0x2dd4c9c`) asks `0x303d07c` for the row remembered for it; the answer
 `0x7ffffffe` means none.
 
+**Menu pages.** A page is 0x38 bytes: number, kind, setting, then at `+0x18` its
+parent, at `+0x20` its items and at `+0x28` their names. An item is 16 bytes, a
+number and the page behind it. The number `0x7ffffffe` without a page ends the
+list. Two tables lead to the pages, by number (`0x193e1e0`) and by entry
+(`0x1db2460`).
+
+- There are three menus with a root each: photo `0x19dfc18`, movie `0x194d270`
+  and playback `0x1967088`. Each has its own Setup page, and all three share one
+  list of items. A shorter list for the photo menu therefore needs to be put
+  back for the other two.
+- The categories from Image to Movie are one part of the menu, Setup and Network
+  the second, which is loaded on the way there. An item opens nothing while the
+  other part is loaded.
+- The pages in `0x19…` are read-only for code that runs later, those from
+  `0x1db5000` on are writable. `simple.h` changes the second kind in place and
+  gives the firmware copies of the first.
+- Down at the end of a page of Setup goes on to the next page in Setup's list.
+
+**The remembered category exists twice.** `0x297b9b4` holds the category the
+menu opens with. The firmware restores it now and then from a second copy of the
+settings at `0x284cae8`, also between the key press and the opening. Changing
+only the first works most of the time.
+
+**Movie mode.** The drive mode at `0x29e5bc0` is `0x2d`. The flag at
+`0x2a89c24` changes only when the movie menu opens.
+
 **Keys.** `0x15fcf20`, called from `0x30f91dc`, gets each key: 60 up, 62 right,
 64 down, 66 left, plus `0x400` while held and `0x800` when released.
 
@@ -149,8 +207,9 @@ page (`0x2dd4c9c`) asks `0x303d07c` for the row remembered for it; the answer
 | --------------------------------------------- | -------------------------------------------------- |
 | `build.py`                                    | hooks, palette, two-pass link, the patch           |
 | `entry.S`, `menu.c`                           | entries from the firmware, menu, keys              |
+| `menu.json`, `menu.py`, `simple.h`            | what the simple menu shows, its tables, its pages  |
 | `list.h`, `values.h`, `sliders.h`, `wheels.h` | rows, their values, and the choices                |
-| `photo.h`, `info.h`, `quick.h`                | live view, information display, quick menu         |
+| `photo.h`, `movie.h`, `info.h`, `quick.h`     | live view, movies, information display, quick menu |
 | `playback.h`, `film.h`, `fade.h`              | playback, films and splash screen, transitions     |
 | `text.c`, `font.py`, `font.generated.h`       | the type renderer and its outlines                 |
 | `icons.py`, `images.py`, `names.py`           | generators for icons, image numbers and word lists |

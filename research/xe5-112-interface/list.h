@@ -2,6 +2,7 @@
 // firmware draws names and values one by one and scattered; here they are collected and set as one page: six large
 // rows, and longer pages scroll with the selection.
 #pragma once
+#include "simple.h"
 #include "toolkit.h"
 #include "values.h"
 #define VISIBLE 6  // visible rows
@@ -15,11 +16,13 @@ typedef struct {
 // (1 = from w to w2, 2 = from w on)
 static Row rows[11];
 static int selected = -1, painted = 1, selection, row_count, choices,
-           leads_on;  // leads_on: the firmware shows an arrow beside the selected row
-static int deeper;    // choice window: another page lies behind the selected choice
+           leads_on;   // leads_on: the firmware shows an arrow beside the selected row
+static int deeper;     // choice window: another page lies behind the selected choice
+static int on_switch;  // the selected row leads to the other menu (simple.h)
 static int leaf,
     main_list;  // page on which nothing leads deeper: rows without arrows; choices: a list of choices, not of settings
 static int current = -1;  // row of the value that is set now
+static int has_values;    // a list of settings: some rows show a value
 static int row_of(int y) {
   int i = (y - 36) / 48;
   return y < 36 ? 0 : i > 10 ? 10 : i;
@@ -28,7 +31,7 @@ static void list_clear(void) {
   u8* p = (u8*)rows;
   for (u32 i = 0; i < sizeof(rows); i++) p[i] = 0;
   selected = current = -1;
-  painted = choices = leads_on = leaf = 0;
+  painted = choices = leads_on = leaf = on_switch = 0;
 }
 // Plain string: in the element, or as a pointer in place of the text number (for example "WC  0 MG  0")
 static const u8* plain_string(El* e) {
@@ -50,7 +53,10 @@ static u32 read_text(El* e) {
       if (f >= sizeof(FUNCTION_TEXT) / 2 || !FUNCTION_TEXT[f]) return text_id ? value_name(text_id) : 0;
       text_id = FUNCTION_TEXT[f];
     }  // symbol of a function: the name of the function
+    if (text_id == SWITCH_LABEL) return text_id;
     if (!text_id || text_id >= 0x1379) return 0;
+    u32 id = simple_name(text_id);
+    if (id) return id;
     int l, k = LINES(text_id);
     const char* own = name(NAMES_TEXT, text_id, &l);
     if (own) return store_text_n(own, l);
@@ -83,6 +89,7 @@ static void add_name(El* e, int y) {
   Row* z = &rows[row_of(y)];
   z->n = e;
   z->name = read_text(e);
+  if (z->name && !text_width(slot_text(z->name), S_ROW, 0)) z->name = 0;  // letters that Geist lacks
   z->off = locked(rgb(e));
   if (rgb(e) == 0) selected = row_of(y);
 }
@@ -141,11 +148,13 @@ static void paint_row(Row* z, int y, int bright) {
     u32 what = z->n ? z->n->image : 0;
     // "On" of the FS dials and both AF modes lead deeper; "Off" and the digital microprism (0xa55) never do
     int on = what == 0x1362 || what == 0x11d0 || what == 0x11d1;
-    int end = is_off(z->name) || what == 0xa54 || what == 0xa55 || (bright && !leads_on && !main_list);
+    int end = is_off(z->name) || what == 0xa54 || what == 0xa55 || (bright && !leads_on && !main_list && !has_values);
     if (on && bright) deeper = 1;
     if ((!choices && !leaf && !end) || on)
       draw(icon_element(m, ICON_NEXT, RIGHT - 22, y + 4, 28, bright ? GOLD : VALUE));
     xr -= 40;
+    u32 film = choices ? 0 : dial_film(what);
+    if (film) xr -= fit_text(m, film, xr, y + 5, S_VALUE, 280, cw, 1, 0) + 24;
   }  // no value: another page lies behind it
   else {
     u32 id = read_text(z->w), b = (z->w->image >> 24) == 0xff ? z->w->image & 0xffffff : 0;
@@ -190,11 +199,7 @@ static void paint_row(Row* z, int y, int bright) {
       write_text(m, t, LEFT + b + 12, y + 13, 20, bright ? GOLD : DIM, 0, 0);
     }
   } else if (z->n) {
-    El* k = copy(z->n);
-    place(k, LEFT, y);
-    k->sw = k->sh = k->a40 = S_ROW;
-    k->a28 = (k->a28 & 0xffff0000) | 440;
-    color(k, c);
+    El* k = camera_text(z->n, LEFT, y + 4, c);
     El* i = as_icon(k);
     draw(i ? i : k);
   }
@@ -237,10 +242,12 @@ static void paint_list(void) {
   }
   row_count = n;
   if (w >= 0) selection = w;
+  on_switch = w >= 0 && rows[r[w]].n->image == SWITCH_LABEL;
   int ranges = 0;  // AF range: only a range of its own (after "Off") leads deeper
-  leaf = w >= 0 && !leads_on && !main_list;
-  for (int i = 0; i < n && leaf; i++)
-    if (rows[r[i]].w) leaf = 0;  // settings have a place for a value, choices have none
+  has_values = 0;
+  for (int i = 0; i < n; i++)
+    if (rows[r[i]].w) has_values = 1;  // settings have a place for a value, choices have none
+  leaf = w >= 0 && !leads_on && !main_list && !has_values;
   for (int i = 0; i < n; i++) ranges |= rows[r[i]].span;
   if (ranges) leaf = 1;
   El* m = rows[r[0]].n;

@@ -130,3 +130,35 @@ hook_step:
 hook_entry:
     if_missing entry_firmware
     b remembered_entry
+.global hook_end_page     // replaces bl 0x11f53c4 at 0x305bc14: does this page end the first part of the menu
+hook_end_page:
+    if_missing page_firmware
+    b end_page
+.global hook_end_category // replaces bl 0x11f5448 at 0x305ba14: the same in the category column
+hook_end_category:
+    if_missing category_firmware
+    b end_category
+.global hook_category     // replaces bl 0x11f50f8 at 0x11f52f4 and 0x11f570c: the category that a page belongs to
+hook_category:
+    if_missing category_of_firmware
+    b category_of
+.global hook_place        // replaces bl 0x11f4f64 at 0x11f52e8 and 0x11f5700: the place of that category in the list
+hook_place:
+    if_missing place_of_firmware
+    b place_of
+.global hook_origin       // replaces bl 0x11f3d20 at 0x11f5680: x19 = the page above the page x22, w0 = its number
+hook_origin:
+    if_missing origin_firmware
+    stp x29,x30,[sp,#-16]!
+    mov x0,x19
+    mov x1,x22
+    bl  origin_of
+    mov x19,x0
+    mov x22,x1
+    ldr w0,[x19]
+    ldp x29,x30,[sp],#16
+    b   origin_firmware
+.global hook_search       // replaces bl 0x13f2abc at 0x2dc5888, 0x2dc5a80 and 0x2dc5e14: a page by number and setting
+hook_search:
+    if_missing search_firmware
+    b page_with

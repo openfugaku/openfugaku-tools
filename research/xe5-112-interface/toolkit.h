@@ -31,9 +31,10 @@ static inline int locked(u32 c) {
 // Layout: margins and type sizes (cell height) of every screen
 #define LEFT 30  // left and right margin, 640 wide
 #define RIGHT 610
-#define MARGIN 32   // the same on screens that are 720 wide
-#define S_HEAD 28   // head line of the photo display, footers
-#define S_TITLE 38  // page title; the categories are as large as fits side by side
+#define MARGIN 32    // the same on screens that are 720 wide
+#define S_HEAD 28    // head line of the photo display, footers
+#define S_CAMERA 30  // names in letters that Geist lacks, drawn in the camera's own font
+#define S_TITLE 38   // page title; the categories are as large as fits side by side
 #define Y_TITLE 7
 #define S_ROW 36                                      // menu rows, choice lists
 #define S_VALUE 30                                    // values at the right of menu rows
@@ -56,8 +57,11 @@ static u8 own_space[16];
 static u32 pn, tn;  // own_space: the slot uses our coordinates instead of the firmware's
 static u32 n;       // serial number of the element
 // Our texts live in free slots of the firmware's text table (0x13a0-0x13df, 32 characters each).
-static u32 slot(void) { return 0x13a0 + (tn++ & 63); }
+static u32 slot(void) { return 0x13a0 + tn++ % 63; }  // the last one is the label of a row (simple.h)
 static u16* slot_text(u32 id) { return (u16*)(u64)(0xe6df80 + (id - 0x1379) * 66); }
+static u32 base_char(u16 c) {
+  return c >= 0xe100 && c < 0xe200 ? c - 0xe100 : c;
+}  // the menu font has a second set of letters
 // "London/casablanca": both are names
 static u32 city(u32 id) {
   for (u16* t = slot_text(id); *t; t++)
@@ -103,6 +107,17 @@ static El* box(El* m, int x, int y, int w, int h, u32 c, int op) {
   k->clip_w = k->clip_h = 0;
   color(k, c);
   k->op = op;
+  return k;
+}
+// A text of the firmware in its own letters, for those that Geist lacks
+static El* camera_text(El* m, int x, int y, u32 c) {
+  El* k = copy(m);
+  if (k->type == 80) k->type = 15;  // 80 = scrolls within its old place
+  place(k, x, y);
+  k->x3 = k->y3 = k->clip_w = k->clip_h = 0;
+  k->sw = k->sh = k->a40 = S_CAMERA;
+  k->a28 = (k->a28 & 0xffff0000) | 440;
+  color(k, c);
   return k;
 }
 static El* image(El* m, u32 id, int x, int y, int w, int h, u32 c) {

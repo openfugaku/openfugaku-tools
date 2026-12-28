@@ -17,6 +17,8 @@ import sys
 from typing import NamedTuple
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import menu  # noqa: E402
 
 # The free area: zero in the RAM image and not touched by the running firmware.
 FREE_AREA = 0xF2D000
@@ -38,6 +40,12 @@ CONTINUE = {
     "motion_firmware": 0x6091D34,
     "step_firmware": 0x64F04EC,
     "entry_firmware": 0x303D07C,
+    "page_firmware": 0x11F53C4,
+    "category_firmware": 0x11F5448,
+    "category_of_firmware": 0x11F50F8,
+    "place_of_firmware": 0x11F4F64,
+    "origin_firmware": 0x11F3D20,
+    "search_firmware": 0x13F2ABC,
 }
 # First instructions replaced by a branch: address, stock word, our symbol.
 ENTRIES = [
@@ -54,6 +62,21 @@ CALLS = [
     (0x60C2D00, 0x6091D34, "hook_motion"),
     (0x64F21DC, 0x64F04EC, "hook_step"),
     (0x2DD4E5C, 0x303D07C, "hook_entry"),
+    (0x305BC14, 0x11F53C4, "hook_end_page"),
+    (0x305BA14, 0x11F5448, "hook_end_category"),
+    (0x11F52E8, 0x11F4F64, "hook_place"),
+    (0x11F52F4, 0x11F50F8, "hook_category"),
+    (0x11F5680, 0x11F3D20, "hook_origin"),
+    (0x11F5700, 0x11F4F64, "hook_place"),
+    (0x2DC5888, 0x13F2ABC, "hook_search"),
+    (0x2DC5A80, 0x13F2ABC, "hook_search"),
+    (0x2DC5E14, 0x13F2ABC, "hook_search"),
+    (0x11F570C, 0x11F50F8, "hook_category"),
+]
+# Pointers in the firmware's tables redirected to ours: address, stock value, our symbol, offset.
+POINTERS = [
+    (0x19DFC38, 0x19DF828, "root_items", 0),  # the categories of the menu
+    *((address, old, "menu_pages", offset) for address, old, offset in menu.pointers()),
 ]
 # Colours of the menu palette as 0xRRGGBB: number, stock colours in the normal, the second and the dimmed palette, our
 # colour. The dimmed palette gets 70 % of it; the fourth palette (night red) stays stock.
@@ -236,7 +259,7 @@ def build(
     directory = directory.resolve()
     work = directory / "work"
     work.mkdir(parents=True)
-    for generator in ("icons", "images", "names"):
+    for generator in ("icons", "images", "menu", "names"):
         command = [
             sys.executable,
             "-I",
@@ -275,6 +298,10 @@ def build(
             "new": branch(a, symbols[name], link=True),
         }
         for a, stock, name in CALLS
+    ]
+    words += [
+        {"address": a, "old": old, "new": symbols[name] + offset}
+        for a, old, name, offset in POINTERS
     ]
     (directory / "interface.bin").write_bytes(code)
     payload = {
