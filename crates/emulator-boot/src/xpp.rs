@@ -679,6 +679,7 @@ fn block_register_layouts(
                 command_ticks,
                 reset_ticks,
                 basis,
+                ..
             } => {
                 let _ = (command_ticks, reset_ticks, basis);
             }

@@ -1161,6 +1161,7 @@ mod tests {
                 generated_facts: None,
                 layouts: None,
                 reset_release: None,
+                picture_calibration: None,
             },
             parts: vec![],
             physical_controls: None,

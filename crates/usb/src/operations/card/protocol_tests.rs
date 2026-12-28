@@ -3,7 +3,7 @@ use crate::{
     ff80::{SessionState, framing::RequestKind},
     testing::{Peer, peer_session},
 };
-use fujimod_catalog_card::{StockHeap, StockSdk};
+use fujimod_catalog_card::{CmdCallback, CodeCheck, StockHeap, StockSdk, WordValue, Xp5Runtime};
 use futures_lite::future::block_on;
 use std::{
     collections::BTreeMap,
@@ -26,6 +26,15 @@ const MALLOC: u32 = 0x9200;
 const FREE: u32 = 0x9300;
 /// The buffer the card operations take from a 64 KiB heap.
 const LARGE: usize = 32768;
+/// An installed X-Processor 5 runtime: a 64 KiB arena at 0x200000, the stock
+/// callback slot (a pointer cell in RAM) and the stock routines the provider
+/// borrows, which one code check pins below the arena.
+const RUNTIME_ARENA: u32 = 0x200000;
+const RUNTIME_ARENA_BYTES: u32 = 0x10000;
+const CALLBACK_SLOT: u32 = 0x60000;
+const STOCK_CALLBACK: u64 = 0x80010;
+const DATA_CACHE_CLEAN: u64 = 0x80040;
+const INSTRUCTION_CACHE_SYNC: u64 = 0x800c0;
 
 #[derive(Default)]
 struct Camera {
@@ -667,6 +676,137 @@ fn profile() -> FirmwareCard {
             end_of_directory_status: 6,
         })),
     }
+}
+/// A code check with a stand-in hash: the geometry checks never read code bytes.
+fn code_check(name: &str, address: u32, size: u64) -> CodeCheck {
+    CodeCheck {
+        name: name.into(),
+        address: u64::from(address),
+        size,
+        sha256: format!("{:x}", Sha256::digest([0; 32])),
+    }
+}
+/// The model with an installed X-Processor 5 runtime provider whose arena sits
+/// above the stock callback slot and the code the installer borrows. The slot
+/// is a RAM pointer cell, so no code check covers it.
+fn runtime_profile() -> FirmwareCard {
+    let mut card = profile();
+    card.mechanism = Mechanism::Xp5Runtime(Box::new(Xp5Runtime {
+        arena_address: RUNTIME_ARENA,
+        arena_bytes: RUNTIME_ARENA_BYTES,
+        build: 0x1234,
+        callback: CmdCallback {
+            slot: u64::from(CALLBACK_SLOT),
+            stock_callback: STOCK_CALLBACK,
+            stub_area: 0x80080,
+            stub_bytes: 0x40,
+            translation: vec![WordValue {
+                address: 0x80090,
+                size: 4,
+                value: 0,
+            }],
+            ready_words: vec![WordValue {
+                address: 0x800a0,
+                size: 4,
+                value: 0,
+            }],
+            data_cache_clean: DATA_CACHE_CLEAN,
+            instruction_cache_sync: INSTRUCTION_CACHE_SYNC,
+        },
+        code_checks: vec![code_check("callback_routines", 0x80000, 0x100)],
+    }));
+    card
+}
+fn runtime(card: &mut FirmwareCard) -> &mut Xp5Runtime {
+    let Mechanism::Xp5Runtime(runtime) = &mut card.mechanism else {
+        panic!()
+    };
+    runtime
+}
+#[test]
+fn an_xp5_runtime_arena_is_accepted_and_refused_by_geometry() {
+    // A 64 KiB arena outside the stock code the provider borrows is accepted.
+    runtime_profile().validate().unwrap();
+
+    // A zero address names no arena.
+    let mut zero = runtime_profile();
+    runtime(&mut zero).arena_address = 0;
+    assert!(zero.validate().is_err());
+
+    // An arena too small to hold a provider image is refused.
+    let mut small = runtime_profile();
+    runtime(&mut small).arena_bytes = 4096;
+    assert!(small.validate().is_err());
+
+    // Stock code the installer relies on cannot sit inside the arena.
+    let mut in_arena = runtime_profile();
+    runtime(&mut in_arena)
+        .code_checks
+        .push(code_check("over_arena", RUNTIME_ARENA, 0x20));
+    assert!(in_arena.validate().is_err());
+
+    // Every stock routine the provider borrows must sit inside a code check.
+    let mut unpinned = runtime_profile();
+    runtime(&mut unpinned).callback.stock_callback = 0x30000;
+    assert!(unpinned.validate().is_err());
+
+    // The borrowed callback slot cannot sit inside the arena either; nothing
+    // pins it, so the overlap check has to catch it.
+    let mut slot_in_arena = runtime_profile();
+    runtime(&mut slot_in_arena).callback.slot = u64::from(RUNTIME_ARENA);
+    assert!(slot_in_arena.validate().is_err());
+
+    // The callback slot shares the restart's 8-byte alignment; 4-byte alignment
+    // is not enough for the pointer the console calls.
+    let mut four_byte_slot = runtime_profile();
+    runtime(&mut four_byte_slot).callback.slot = u64::from(CALLBACK_SLOT + 4);
+    assert!(four_byte_slot.validate().is_err());
+
+    // The stub area must hold the stub with the same 16-byte alignment.
+    let mut small_stub = runtime_profile();
+    runtime(&mut small_stub).callback.stub_bytes = 8;
+    assert!(small_stub.validate().is_err());
+
+    // A zero callback slot names no pointer cell.
+    let mut zero_slot = runtime_profile();
+    runtime(&mut zero_slot).callback.slot = 0;
+    assert!(zero_slot.validate().is_err());
+
+    // The slot is a 32-bit RAM pointer cell; a wider value names no address.
+    let mut wide_slot = runtime_profile();
+    runtime(&mut wide_slot).callback.slot = 1u64 << 32;
+    assert!(wide_slot.validate().is_err());
+
+    // The host writes the stub into `stub_area`, so the arena cannot cover it.
+    let mut stub_in_arena = runtime_profile();
+    runtime(&mut stub_in_arena).callback.stub_area = u64::from(RUNTIME_ARENA);
+    assert!(stub_in_arena.validate().is_err());
+}
+
+#[test]
+fn a_verified_xp5_runtime_card_is_reported_not_yet_executable() {
+    block_on(async {
+        // Both card entry points verify the capability against the camera and
+        // only then report that no host backend drives an installed provider.
+        const MESSAGE: &str = "X-Processor 5 runtime-install card access is not yet executable";
+        let runtime = runtime_profile();
+        let mut session = peer_session(Endpoint(camera()), 8192, None).await.unwrap();
+        let result = execute(
+            &mut session,
+            limits(),
+            &runtime,
+            None,
+            Request::List {
+                pattern: "A:\\*.*".into(),
+            },
+        )
+        .await;
+        assert!(matches!(result, Err(Error::Card(reason)) if reason == MESSAGE));
+
+        let mut session = peer_session(Endpoint(camera()), 8192, None).await.unwrap();
+        let result = Volume::attach(&mut session, limits(), &runtime, None, None).await;
+        assert!(matches!(result, Err(Error::Card(reason)) if reason == MESSAGE));
+    });
 }
 fn camera() -> Arc<Mutex<Camera>> {
     let mut c = Camera::default();

@@ -54,8 +54,22 @@ runs:
         if [ "$DESKTOP" = true ]; then
           packages+=(libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev)
         fi
-        sudo apt-get -o Acquire::Retries=3 update
-        sudo apt-get -o Acquire::Retries=3 install -y "${packages[@]}"
+        # The download takes seconds, but the runners' default mirror sometimes
+        # serves about 100 kB/s, which no stall timeout catches. Bound the whole
+        # download, then change mirror; apt keeps what it already fetched. The
+        # last attempt has no limit. Only downloads are interrupted, never dpkg.
+        download() {
+          sudo timeout "$1" apt-get -o Acquire::Retries=3 update &&
+            sudo timeout "$1" apt-get -o Acquire::Retries=3 install -y --download-only "${packages[@]}"
+        }
+        for limit in 60 120 0; do
+          if download "$limit"; then break; fi
+          [ "$limit" != 0 ] || exit 1
+          echo "::warning::Package download failed or exceeded ${limit}s; using archive.ubuntu.com"
+          sudo find /etc/apt -type f \( -name '*.list' -o -name '*.sources' -o -name 'apt-mirrors.txt' \) \
+            -exec sed -i 's/azure\.archive\.ubuntu\.com/archive.ubuntu.com/g' {} +
+        done
+        sudo apt-get install -y "${packages[@]}"
     # Self-hosted jobs reuse the mounted mbx store directly. Only disposable
     # Linux x64 runners transfer a bundle between jobs.
     - shell: bash

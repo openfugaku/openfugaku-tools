@@ -390,7 +390,7 @@ jobs:
           MAIN: ${{ inputs.merge }}
         run: *merge-onto-main
       - uses: ./.github/actions/setup
-      - run: mise run python-test
+      - run: mise run python-test-ci
 
   javascript-tests:
     name: JavaScript and Wasm tests

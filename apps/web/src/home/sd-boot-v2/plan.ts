@@ -1,4 +1,4 @@
-import type { SdCardFile, PatchFirmware } from '../../patch/catalog';
+import { xp4ImageMode, type SdCardFile, type PatchFirmware } from '../../patch/catalog';
 import type { Firmware } from '../../catalog';
 import {
   sdBootV2FirstInstallManifest,
@@ -17,6 +17,8 @@ export interface CardCamera {
   model: string;
   version: string;
   processor: string;
+  /** The release's image format, which selects between a processor's kinds of SD card. */
+  image_mode?: string;
   /** The mods built into this camera's release. */
   mods: readonly string[];
   /** Fujifilm's page for the camera's latest stock firmware. */
@@ -36,6 +38,12 @@ export interface SdBootV2Processor {
   automatic: string | null;
   /** The root files to delete to remove FujiMod. */
   remove: readonly string[];
+  /** The SD card holds the root files alone: no update store, settings or recipes. */
+  rootOnly?: boolean;
+  /** Which of a body's SD cards (`SdCardFile.card`) the root files come from. */
+  card?: 'install';
+  /** Each body also has a rescue SD card, made on the Recovery page. */
+  rescue?: boolean;
 }
 const sdBootV2Processors: Record<string, SdBootV2Processor> = {
   'EXR Processor II': {
@@ -50,6 +58,7 @@ const sdBootV2Processors: Record<string, SdBootV2Processor> = {
     scoped: ['FFINIT.BIN', 'FFBOOT.BIN'],
     automatic: null,
     remove: ['FFINIT.BIN', 'FFBOOT.BIN'],
+    rootOnly: true,
   },
   'X-Processor Pro': {
     name: 'X-Processor Pro',
@@ -59,7 +68,14 @@ const sdBootV2Processors: Record<string, SdBootV2Processor> = {
     remove: ['FFBOOT.BIN', 'FFAUTO.BIN', 'FFSYS.BIN'],
   },
 };
-export function sdBootV2For(processor: string): SdBootV2Processor | undefined {
+const xp4Automatic: SdBootV2Processor = {
+  ...sdBootV2Processors['X-Processor 4'],
+  automatic: 'FFBOOT.BIN',
+  card: 'install',
+  rescue: true,
+};
+export function sdBootV2For(processor: string, imageMode?: string): SdBootV2Processor | undefined {
+  if (processor === 'X-Processor 4' && imageMode === xp4ImageMode) return xp4Automatic;
   return sdBootV2Processors[processor];
 }
 
@@ -85,8 +101,13 @@ function sharedBootFilesFor(card: readonly SdCardFile[], processor: string) {
 }
 
 /** The root files of a camera's processor: shared processor files plus any firmware-scoped ones. */
-function bootFilesFor(card: readonly SdCardFile[], processor: string, firmware?: string) {
-  const boot = sdBootV2For(processor);
+function bootFilesFor(
+  card: readonly SdCardFile[],
+  processor: string,
+  firmware?: string,
+  imageMode?: string,
+) {
+  const boot = sdBootV2For(processor, imageMode);
   const shared = sharedBootFilesFor(card, processor);
   if (!boot) return shared;
   const scopedNames = new Set(scopedBootFileNames(boot));
@@ -94,7 +115,7 @@ function bootFilesFor(card: readonly SdCardFile[], processor: string, firmware?:
   const scoped = card.filter(
     (file) =>
       file.firmware?.toUpperCase() === firmware.toUpperCase() &&
-      file.card === undefined &&
+      file.card === boot.card &&
       scopedNames.has(file.path),
   );
   return [...shared, ...scoped];
@@ -102,6 +123,24 @@ function bootFilesFor(card: readonly SdCardFile[], processor: string, firmware?:
 
 function bootFileNames(boot: SdBootV2Processor) {
   return [...sharedBootFileNames(boot), ...scopedBootFileNames(boot)];
+}
+
+/**
+ * The release's own files of one body's rescue SD card, or undefined when it can't be made. The
+ * owner's update and the body's patch give the other two.
+ */
+export function rescueFiles(
+  card: readonly SdCardFile[],
+  firmware: PatchFirmware,
+): SdCardFile[] | undefined {
+  if (firmware.image_mode !== xp4ImageMode || !firmware.patch_sha256) return;
+  const files = ['FFBOOT.BIN', 'FUJIMOD/SETTINGS.JSN'].flatMap(
+    (path) =>
+      card.find(
+        (file) => file.firmware === firmware.id && file.card === 'rescue' && file.path === path,
+      ) ?? [],
+  );
+  return files.length === 2 ? files : undefined;
 }
 
 /** Every release camera whose processor has complete SD boot files, most mods first. */
@@ -113,16 +152,23 @@ export function releaseCameras(
   return firmwares
     .flatMap((entry) => {
       const processor = catalog.find((known) => known.sha256 === entry.sha256)?.processor;
-      if (processor === 'X-Processor 4' && entry.image_mode !== 'xp4-sd-boot-v2-manual') return [];
+      // An SD card that can change the camera's firmware is offered only with its rescue SD card.
+      if (
+        processor === 'X-Processor 4' &&
+        entry.image_mode !== 'xp4-sd-boot-v2-manual' &&
+        !rescueFiles(card, entry)
+      )
+        return [];
       return processor &&
         sdBootV2For(processor) &&
-        !sdBootV2Files(card, processor, entry.id).missing.length
+        !sdBootV2Files(card, processor, entry.id, entry.image_mode).missing.length
         ? [
             {
               id: sdBootV2Firmware(entry.id),
               model: entry.model,
               version: entry.version,
               processor,
+              ...(entry.image_mode === undefined ? {} : { image_mode: entry.image_mode }),
               mods: entry.mods,
               download_url: entry.download_url,
             },
@@ -133,9 +179,14 @@ export function releaseCameras(
 }
 
 /** Root files written for one camera: the release's files, and the documented names it lacks. */
-export function sdBootV2Files(card: readonly SdCardFile[], processor: string, firmware?: string) {
-  const boot = sdBootV2For(processor);
-  const files = bootFilesFor(card, processor, firmware);
+export function sdBootV2Files(
+  card: readonly SdCardFile[],
+  processor: string,
+  firmware?: string,
+  imageMode?: string,
+) {
+  const boot = sdBootV2For(processor, imageMode);
+  const files = bootFilesFor(card, processor, firmware, imageMode);
   if (!boot) return { files, missing: [] };
   const names = bootFileNames(boot);
   return {
@@ -158,7 +209,7 @@ export function conflicting(
   );
   const required = new Map<string, string>();
   for (const camera of chosen)
-    for (const file of bootFilesFor(card, camera.processor, camera.id))
+    for (const file of bootFilesFor(card, camera.processor, camera.id, camera.image_mode))
       required.set(file.path, file.sha256);
   return new Set(
     cameras
@@ -168,11 +219,12 @@ export function conflicting(
         return (
           chosen.some(
             (other) =>
-              other.processor !== camera.processor && (manualOnly(other) || manualOnly(camera)),
+              other.processor !== camera.processor &&
+              (rootFilesOnly(other) || rootFilesOnly(camera)),
           ) ||
           (owner !== undefined && owner !== camera.id) ||
           (scopedOwner !== undefined && scopedOwner !== camera.id) ||
-          bootFilesFor(card, camera.processor, camera.id).some(
+          bootFilesFor(card, camera.processor, camera.id, camera.image_mode).some(
             (file) => required.has(file.path) && required.get(file.path) !== file.sha256,
           )
         );
@@ -195,7 +247,7 @@ export function recipeCatalog(files: readonly SdCardFile[] = []) {
 
 /** Whether an optional card file is useful to any of the cameras, by the mod that reads its folder. */
 export function offered(file: SdCardFile, cameras: readonly CardCamera[]) {
-  if (cameras.length && cameras.every(manualOnly)) return false;
+  if (cameras.length && cameras.every(rootFilesOnly)) return false;
   const mod = folderMods[file.path.split('/')[1] ?? ''];
   return !mod || cameras.some((camera) => camera.mods.includes(mod));
 }
@@ -223,9 +275,9 @@ export interface CardPlanInput {
 
 const json = (value: unknown) => new TextEncoder().encode(`${JSON.stringify(value, null, 2)}\n`);
 
-/** A manual loader has no update store or settings on the SD card. */
-export function manualOnly(camera: CardCamera) {
-  return sdBootV2For(camera.processor)?.automatic === null;
+/** Whether the camera's SD card holds its root files alone, and so serves no other camera. */
+export function rootFilesOnly(camera: CardCamera) {
+  return !!sdBootV2For(camera.processor, camera.image_mode)?.rootOnly;
 }
 
 /** The download's files, or why it cannot be made. */
@@ -242,13 +294,13 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
     return { ...file, from: 'release', ...(releaseTag === undefined ? {} : { releaseTag }) };
   };
   if (!input.cameras.length) return { files, problems: ['Choose a camera.'] };
-  if (input.cameras.length > 1 && input.cameras.some(manualOnly))
-    return { files, problems: ['Choose one camera for this manual SD card.'] };
+  if (input.cameras.length > 1 && input.cameras.some(rootFilesOnly))
+    return { files, problems: ['Choose one camera for this SD card.'] };
   const rootFiles = new Map<string, string>();
   const scopedOwners = new Map<string, string>();
   const incomplete = new Set<string>();
-  for (const { id, processor } of input.cameras) {
-    const boot = sdBootV2For(processor);
+  for (const { id, processor, image_mode } of input.cameras) {
+    const boot = sdBootV2For(processor, image_mode);
     if (!boot) continue;
     if (boot.scoped?.length) {
       const owner = scopedOwners.get(processor) ?? id;
@@ -258,7 +310,7 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
       }
       scopedOwners.set(processor, id);
     }
-    const root = sdBootV2Files(input.card, processor, id);
+    const root = sdBootV2Files(input.card, processor, id, image_mode);
     if (root.missing.length && !incomplete.has(processor)) {
       incomplete.add(processor);
       problems.push(`This release has no ${root.missing.join(', ')} for ${processor} cameras.`);
@@ -272,7 +324,7 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
         problems.push(`The chosen cameras need different ${file.path} files.`);
     }
   }
-  if (input.cameras.some(manualOnly)) return { files, problems };
+  if (input.cameras.some(rootFilesOnly)) return { files, problems };
   for (const file of input.card)
     if (
       file.processor === undefined &&

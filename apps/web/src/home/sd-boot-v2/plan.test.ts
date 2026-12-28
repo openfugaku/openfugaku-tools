@@ -1,6 +1,7 @@
 import { expect, test } from 'vite-plus/test';
 import type { SdCardFile, PatchFirmware } from '../../patch/catalog';
 import type { Firmware } from '../../catalog';
+import xt4 from '../../../../../catalog/firmware/xt4/2.12/firmware.json';
 import { storeName, validateOtaRelease, type SdBootV2Release } from '../../ota/release';
 import {
   sdBootV2Files,
@@ -464,4 +465,101 @@ test('manual X-Processor 4 SD cards use only their own two root files', () => {
   expect(
     releaseCameras([{ ...entry, image_mode: 'xp4-sd-boot-v2-manual' }], catalog, card),
   ).toHaveLength(1);
+});
+
+test('the X-T4 is offered once a release has both its files and the manual image', () => {
+  const processor = 'X-Processor 4';
+  const catalog = [{ sha256: xt4.update.sha256, processor }] as Firmware[];
+  const entry = {
+    ...release(xt4.id, 1, xt4.update.sha256),
+    model: 'X-T4',
+    version: xt4.version,
+    image_mode: 'xp4-sd-boot-v2-manual',
+  };
+  const card = [
+    firmwareFile('FFINIT.BIN', digest('1'), xt4.id),
+    firmwareFile('FFBOOT.BIN', digest('2'), xt4.id),
+  ];
+  const others = ['FFINIT.BIN', 'FFBOOT.BIN'].map((path) =>
+    firmwareFile(path, digest('3'), 'xs10-311'),
+  );
+  // Not before the release has the X-T4's own files.
+  for (const files of [[], card.slice(0, 1), card.slice(1), others])
+    expect(releaseCameras([entry], catalog, files)).toEqual([]);
+  expect(releaseCameras([], catalog, card)).toEqual([]);
+
+  const cameras = releaseCameras([entry], catalog, [...card, ...others]);
+  expect(cameras).toMatchObject([{ id: 'XT4-212', model: 'X-T4', version: '2.12', processor }]);
+  const plan = sdBootV2Plan({
+    cameras,
+    card: [...card, ...others, file('FUJIMOD/RECIPES/A.JSN', digest('4'))],
+    releases: new Map(),
+    firmwareTags: { [xt4.id]: '1.0.0' },
+    processorTags: {},
+    excluded: new Set(),
+  });
+  expect(plan.problems).toEqual([]);
+  expect(plan.files).toEqual(card.map((row) => ({ ...row, from: 'release', releaseTag: '1.0.0' })));
+});
+
+/** The files a release publishes for one automatic X-Processor 4 body. */
+const xp4Card = (id: string): SdCardFile[] => [
+  { ...firmwareFile('FFINIT.BIN', digest('1'), id), card: 'install' },
+  { ...firmwareFile('FFBOOT.BIN', digest('2'), id), card: 'install' },
+  { ...firmwareFile('FFBOOT.BIN', digest('3'), id), card: 'rescue' },
+  { ...firmwareFile('FUJIMOD/SETTINGS.JSN', digest('4'), id), card: 'rescue' },
+];
+const xp4Entry: PatchFirmware = {
+  ...release(xt4.id, 1, xt4.update.sha256),
+  image_mode: 'xp4-sd-boot-v2',
+  patch_sha256: digest('5'),
+};
+
+test('an automatic X-Processor 4 body is offered only with all its install and rescue files', () => {
+  const processor = 'X-Processor 4';
+  const catalog = [{ sha256: xt4.update.sha256, processor }] as Firmware[];
+  const card = xp4Card(xt4.id);
+  const ids = (files: readonly SdCardFile[], entry = xp4Entry) =>
+    releaseCameras([entry], catalog, files).map(({ id }) => id);
+  expect(ids(card)).toEqual(['XT4-212']);
+  for (const missing of card) expect(ids(card.filter((row) => row !== missing))).toEqual([]);
+  expect(ids(xp4Card('xs10-311'))).toEqual([]);
+  expect(ids([...xp4Card('xs10-311'), ...card.slice(1)])).toEqual([]);
+  expect(ids(card, { ...xp4Entry, patch_sha256: undefined })).toEqual([]);
+  // The two kinds of release never pass for each other.
+  expect(ids(card, { ...xp4Entry, image_mode: 'xp4-sd-boot-v2-manual' })).toEqual([]);
+});
+
+test('an automatic X-Processor 4 SD card holds FFINIT.BIN and FFBOOT.BIN alone, without settings', () => {
+  const processor = 'X-Processor 4';
+  const card = xp4Card(xt4.id);
+  const files = [
+    ...card,
+    { ...firmwareFile('FUJIMOD/SETTINGS.JSN', digest('6'), xt4.id), card: 'install' },
+    file('FUJIMOD/RECIPES/A.JSN', digest('7')),
+  ];
+  const catalog = [{ sha256: xt4.update.sha256, processor }] as Firmware[];
+  const cameras = releaseCameras([xp4Entry], catalog, files);
+  const plan = sdBootV2Plan({
+    cameras,
+    card: files,
+    releases: new Map(),
+    firmwareTags: { [xt4.id]: '1.0.0' },
+    processorTags: {},
+    excluded: new Set(),
+  });
+  expect(plan.problems).toEqual([]);
+  expect(plan.files).toEqual(
+    card.slice(0, 2).map((row) => ({ ...row, from: 'release', releaseTag: '1.0.0' })),
+  );
+  expect(sdBootV2For(processor, 'xp4-sd-boot-v2')).toMatchObject({
+    automatic: 'FFBOOT.BIN',
+    remove: ['FFINIT.BIN', 'FFBOOT.BIN'],
+    rescue: true,
+  });
+  // It needs its own SD card, so it is not chosen ahead of cameras that share one.
+  const x70 = camera('X70-110');
+  expect(conflicting([x70], cameras, files)).toContain(x70.id);
+  expect([...initialCameraSelection([...cameras, x70], files).ids]).toEqual([x70.id]);
+  expect([...initialCameraSelection(cameras, files).ids]).toEqual(['XT4-212']);
 });

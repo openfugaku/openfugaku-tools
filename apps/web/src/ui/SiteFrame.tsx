@@ -69,7 +69,7 @@ export function SiteFrame(props: {
           </div>
         </nav>
         <nav class="site-external" aria-label="Community">
-          <a class="site-filament" href="https://join.filament.dm/#57UEFDJY">
+          <a class="site-filament" href="https://join.filament.dm/#X7XMLXYY">
             Filament
           </a>
           <a href="https://discord.gg/jWvFPakw7X">Discord</a>

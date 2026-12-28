@@ -2350,16 +2350,18 @@ mod tests {
         let source = mapped_el1();
         write(&source, Register::Pstate, 0x3c4);
         write(&source, Register::Sp, 0x1800);
-        let bytes = arm64::checkpoint::State::capture(&source)
-            .unwrap()
-            .encode_portable()
-            .unwrap();
+        let portable = arm64::checkpoint::Portable::new(
+            arm64::checkpoint::State::capture(&source).unwrap(),
+            None,
+        )
+        .unwrap();
+        let bytes = portable.encode().unwrap();
         let mut json: serde_json::Value = serde_json::from_slice(&bytes[8..]).unwrap();
         let index = arm64::checkpoint::SYSTEM
             .iter()
             .position(|&encoding| encoding == 0xc208)
             .unwrap();
-        json["system"][index] = 0x1700.into();
+        json["state"]["system"][index] = 0x1700.into();
         let mut stale = arm64::checkpoint::PORTABLE_MAGIC.to_vec();
         serde_json::to_writer(&mut stale, &json).unwrap();
 
@@ -2408,7 +2410,10 @@ mod tests {
         write(&source, Register::Pc, 0x500);
         source.write_register(Register::V(3), &[0xa5; 16]).unwrap();
         let state = arm64::checkpoint::State::capture(&source).unwrap();
-        let portable = state.encode_portable().unwrap();
+        let portable = arm64::checkpoint::Portable::new(state, None)
+            .unwrap()
+            .encode()
+            .unwrap();
         assert!(portable.starts_with(arm64::checkpoint::PORTABLE_MAGIC));
 
         let target = mapped_el1();

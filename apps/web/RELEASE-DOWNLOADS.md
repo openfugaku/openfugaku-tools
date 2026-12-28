@@ -48,6 +48,22 @@ An entry with `image_mode` `xpp-sd-boot-v2` is patchless: it has no entry in
 SD card files alone. Its `release_manifest` names the release asset with that body's
 OTA release manifest (`XT20-211-latest.json`).
 
+An entry with `image_mode` `xp4-sd-boot-v2` (X-Processor 4) has no
+`release_manifest`: the Worker finds the body's newest release by its
+`<IDENTITY>-FFINIT.BIN` asset. The site offers the body only when the release has
+all of these, each `sd_card_files` entry with the body's `firmware` id:
+
+- `card` `install`: `FFINIT.BIN` and `FFBOOT.BIN`. The download holds these two
+  files alone. Other `install` files, such as a settings file, are ignored: only the
+  owner turns automatic start on, in BOOT SETUP.
+- `card` `rescue`: `FFBOOT.BIN` and `FUJIMOD/SETTINGS.JSN`.
+- a patch in `patches`, with `patch_sha256` and `patch_bytes`, whose outputs are
+  `ffinit` and `block0`. Recovery rebuilds the rescue SD card's `FFINIT.BIN` and
+  `FUJIMOD/BLOCK0.BIN` with it from the owner's update, in the browser.
+
+Community builds use `xp4-sd-boot-v2-manual`, which has no automatic start, patch
+or rescue SD card.
+
 Each firmware entry lists the mods built into its release in `mods`; the
 SD card download orders its cameras by that count.
 
@@ -185,7 +201,7 @@ clean.
 
 ## Download filenames
 
-Archives use `fujimod-{sd-card-recovery,green-led,modified-sd-boot-v1,modified-installable}-{model}-{firmware}-build-{build}.zip`.
+Archives use `fujimod-{sd-card-recovery,sd-card-rescue,green-led,modified-sd-boot-v1,modified-installable}-{model}-{firmware}-build-{build}.zip`.
 The model is lowercase with hyphens instead of spaces; firmware versions retain
 periods, and the build is the website's eight-character Git commit SHA.
 For example: `fujimod-sd-card-recovery-x-t1-5.52-build-1234abcd.zip`.

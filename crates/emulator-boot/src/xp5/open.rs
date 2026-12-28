@@ -170,6 +170,7 @@ fn devices_and_resources(
     card_images: &[(u64, &fujimod_emulator_devices::parts::sd_card::Card)],
     soc: &Soc,
     companion_core: Option<usize>,
+    calibration: Option<fujimod_emulator_xp5_board::CardRawCalibration>,
 ) -> Result<(Vec<DeviceWindow>, xp5_board::Resources), String> {
     let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
     let companion = match state
@@ -197,6 +198,7 @@ fn devices_and_resources(
         storage: None,
         serial_hold: None,
         film_lut: Default::default(),
+        card_raw_calibration: calibration,
         alarm_controller: None,
         power_resource: None,
         displays: BTreeMap::new(),
@@ -215,18 +217,7 @@ fn devices_and_resources(
     for window in &mut windows {
         match window.kind.as_str() {
             "flash-storage" => {
-                let number = |key: &str| {
-                    window
-                        .options
-                        .get(key)
-                        .and_then(toml::Value::as_integer)
-                        .and_then(|value| u64::try_from(value).ok())
-                        .ok_or_else(|| format!("flash storage requires {key}"))
-                };
-                let origin =
-                    usize::try_from(number("dat_origin")?).map_err(|error| error.to_string())?;
-                let xor = u8::try_from(number("xor")?).map_err(|error| error.to_string())?;
-                let mut image = firmware.dat_payload(origin, xor)?;
+                let mut image = firmware.installed_flash(window)?;
                 // A host input: extents of the installed image that start erased.
                 if let Ok(spec) = std::env::var("XT5_FLASH_ERASED") {
                     flash_storage::erase_installed(&mut image, &spec)?;
@@ -1308,6 +1299,18 @@ pub(crate) fn open_from(
             .processors
             .iter()
             .position(|processor| processor.model == ProcessorModel::CortexM4),
+        // The firmware's catalog record may carry a measured calibration of its card-RAW
+        // develop; absent, the model runs its neutral calibration.
+        reference
+            .firmware
+            .picture_calibration
+            .as_ref()
+            .map(
+                |calibration| fujimod_emulator_xp5_board::CardRawCalibration {
+                    level_gain: calibration.card_raw_level_gain,
+                    shading: calibration.card_raw_shading,
+                },
+            ),
     )?;
     if let Some(power) = power {
         let binding = power.binding;
@@ -1526,6 +1529,7 @@ pub(crate) fn open_from(
         resources,
         engine: run.engine,
         execution_policy,
+        execution_options: Default::default(),
         interrupts,
         aprofile,
         images,
@@ -1608,6 +1612,27 @@ fn card_handoff_parks(rom: Option<&RomStart>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The card-RAW calibration is the firmware record's `picture_calibration` option: the
+    /// X-T50 1.32 record carries the measured level gain and fitted shading field; a record
+    /// without the option resolves to none (the neutral calibration).
+    #[test]
+    fn picture_calibration_comes_from_the_firmware_record() {
+        let xt50 = ResolvedConfiguration::bundled("xt50-132").unwrap();
+        let calibration = xt50
+            .reference
+            .firmware
+            .picture_calibration
+            .as_ref()
+            .expect("xt50-132 picture_calibration");
+        assert_eq!(calibration.card_raw_level_gain, 0.59);
+        assert_eq!(
+            calibration.card_raw_shading,
+            Some([0.0021, -0.0002, 0.276, 0.0205, -0.0086])
+        );
+        let xt5 = ResolvedConfiguration::bundled("xt5-431").unwrap();
+        assert!(xt5.reference.firmware.picture_calibration.is_none());
+    }
 
     #[test]
     fn rom_start_ram_skips_a_region_the_manifest_declares() {

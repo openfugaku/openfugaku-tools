@@ -9,6 +9,53 @@
       "dram_basis": "The stock bus-drain selector (0x15c7540 in firmware 2.50, 0x15c7548 in firmware 2.51) ends the first memory region at 0xc0000000 and names two further bus ports at 0x1c0000000 and 0x2c0000000, so installed capacity is larger and unmeasured.",
       "limits": []
     },
+    "inputs": {
+      "kind": "xp5",
+      "ticks_per_second": 1000000000,
+      "blocks": [
+        {
+          "kind": "adc",
+          "block_id": "adc",
+          "samples": [
+            2713,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095
+          ]
+        },
+        {
+          "kind": "flash",
+          "block_id": "flash-aperture",
+          "part_id": "gfx100ii-serial-nor",
+          "source": "firmware_update",
+          "erased_tail": 255,
+          "seeds": []
+        }
+      ],
+      "parts": [],
+      "timings": []
+    },
+    "bus_byte_times": [
+      {
+        "block_id": "i2c1",
+        "ticks": 25000
+      },
+      {
+        "block_id": "i2c2",
+        "ticks": 25000
+      }
+    ],
     "bus_drain": [
       {
         "address": 3221225472,
@@ -55,7 +102,8 @@
     }
   ],
   "parts": [
-    "gfx100ii-serial-nor"
+    "gfx100ii-serial-nor",
+    "gfx100ii-image-sensor"
   ],
   "wiring": [
     {

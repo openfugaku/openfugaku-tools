@@ -429,7 +429,7 @@ try {
         );
         assert.equal(
           await header.getByRole('link', { name: 'Filament' }).getAttribute('href'),
-          'https://join.filament.dm/#57UEFDJY',
+          'https://join.filament.dm/#X7XMLXYY',
         );
         assert.equal(
           await header.getByRole('link', { name: 'Discord' }).getAttribute('href'),

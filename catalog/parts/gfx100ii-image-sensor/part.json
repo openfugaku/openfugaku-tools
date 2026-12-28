@@ -1,0 +1,12 @@
+{
+  "$schema": "https://fujimod.com/schemas/part.schema.json",
+  "schema": 1,
+  "id": "gfx100ii-image-sensor",
+  "model": {
+    "kind": "peripheral",
+    "interface": {
+      "kind": "image-sensor",
+      "basis": "The GFX 100 II's 102 MP GFX CMOS II sensor, driven through the same XP5 sensor command block the other X-Processor 5 bodies use. Its register interface (read gate, standby gate, timing generator) is not located yet, so this part is modeled ungated: it answers register reads and streams once programmed, with the sensor command block's stand-in frame period. Not measured on a camera."
+    }
+  }
+}

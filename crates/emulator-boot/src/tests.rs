@@ -1438,7 +1438,7 @@ fn common_open_checks_generation_before_loading_startup_files() {
 
 #[test]
 fn exr2_construction_connects_the_declared_sensor_to_a_physical_scene() {
-    for firmware in ["xe2-411", "xe2s-111"] {
+    for firmware in ["xe2-411", "xe2s-111", "xt10-131"] {
         let prepared = prepare(firmware, &[]).unwrap();
         let sensor = exr2::SENSOR_FRAMES;
         assert_eq!(prepared.scene["sensors"][sensor]["pixels"], "rgb24");
@@ -1538,12 +1538,42 @@ fn exr2_construction_connects_the_x30_register_record_sensor() {
 #[test]
 fn exr2_x_trans_bodies_declare_the_avc_codec() {
     let x70 = prepare("x70-110-rec", &[]).unwrap();
-    for firmware in ["xe2-411", "xe2s-111"] {
+    for firmware in ["xe2-411", "xe2s-111", "xt10-131"] {
         let run = prepare(firmware, &[]).unwrap();
         assert_eq!(
             model(&run, "avc_codec"),
             model(&x70, "avc_codec"),
             "{firmware}"
+        );
+    }
+}
+
+#[test]
+fn x20_both_dials_turn_and_the_main_press_remains_available_for_sd_boot() {
+    use fujimod_emulator_session::contact_driver::Interface;
+
+    let x20 = prepare("x20-103", &[]).unwrap();
+    let located = fujimod_catalog_wiring::locate(&x20.resolved.reference).unwrap();
+    let controls =
+        fujimod_emulator_controls::compile_provisional(&located, &x20.to_json(), 12_000_000)
+            .unwrap();
+    let panel = &controls.confirmation;
+    // SD startup holds the main dial down together with Fn.
+    for id in ["main_command_dial", "fn_button"] {
+        assert!(
+            panel
+                .actuators
+                .iter()
+                .any(|button| button.id == id && button.momentary),
+            "missing SD boot contact {id}"
+        );
+    }
+    for (dial, edges) in [("main_command_dial", -4), ("sub_command_dial", 4)] {
+        assert!(
+            panel.interfaces.iter().any(|input| matches!(input,
+                Interface::Rotary { id, edges_per_step, .. } if id == dial && *edges_per_step == edges
+            )),
+            "missing encoder or wrong direction for {dial}"
         );
     }
 }
@@ -1743,7 +1773,7 @@ fn exr2_construction_declares_the_xe2_still_chain() {
 
 #[test]
 fn exr2_construction_answers_its_face_detector_with_declared_results() {
-    for firmware in ["xe2-411", "xe2s-111"] {
+    for firmware in ["xe2-411", "xe2s-111", "xt10-131"] {
         face_results(firmware);
     }
 }

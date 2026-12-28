@@ -8,7 +8,7 @@
 //! stock power-off that request reaches where the image holds one, and whether
 //! a camera run has qualified the path. The document holds addresses, sizes and
 //! hashes, never firmware bytes.
-use fujimod_catalog_bulk::CodeCheck;
+use fujimod_catalog_bulk::{CmdCallback, CodeCheck};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -499,41 +499,7 @@ pub enum RequestTransport {
     /// The debug console's command callback is pointed at a short stub in an
     /// unused executable area. The stub passes its parameters to the sender
     /// and returns through it; the stock callback is restored after the reply.
-    ConsoleCallback {
-        /// Command callback slot (a pointer the console calls for `CMD`).
-        slot: u64,
-        /// Stock callback value the slot must hold and gets back.
-        stock_callback: u64,
-        /// Unused executable area for the stub; it must read as zero.
-        stub_area: u64,
-        /// Bytes of the stub area.
-        stub_bytes: u32,
-        /// Translation entries that keep the stub area executable.
-        translation: Vec<WordValue>,
-        /// Words showing the stock cache maintenance is ready on every core.
-        ready_words: Vec<WordValue>,
-        /// Stock routine that cleans the data cache on every core.
-        data_cache_clean: u64,
-        /// Stock routine that invalidates the instruction cache.
-        instruction_cache_sync: u64,
-    },
-}
-
-/// An exact memory word.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(
-    all(target_arch = "wasm32", not(target_os = "emscripten")),
-    derive(tsify::Tsify)
-)]
-pub struct WordValue {
-    /// Address of the word.
-    pub address: u64,
-    /// Bytes in the word: 4 or 8.
-    pub size: u32,
-    /// Value, little-endian.
-    pub value: u64,
+    ConsoleCallback(CmdCallback),
 }
 
 /// UI state that is REC with nothing pending and no menu open.
@@ -867,7 +833,7 @@ impl FirmwareRestart {
                     return fail("the message request publishes its tag decoder and forwarder");
                 }
             }
-            RequestTransport::ConsoleCallback { .. } => {
+            RequestTransport::ConsoleCallback(_) => {
                 return fail("a message request leaves through the diagnostic query");
             }
         }
@@ -1112,29 +1078,8 @@ fn validate_transport(
                 return Err("parameters exceed the query output fields");
             }
         }
-        RequestTransport::ConsoleCallback {
-            slot,
-            stock_callback,
-            stub_area,
-            stub_bytes,
-            translation,
-            ready_words,
-            ..
-        } => {
-            if !slot.is_multiple_of(8) || *stock_callback == 0 {
-                return Err("invalid console callback slot");
-            }
-            if !stub_area.is_multiple_of(16) || *stub_bytes < 16 + parameter_bytes {
-                return Err("stub area cannot hold the stub and its parameters");
-            }
-            if translation.is_empty()
-                || translation
-                    .iter()
-                    .chain(ready_words)
-                    .any(|word| !matches!(word.size, 4 | 8))
-            {
-                return Err("translation and ready words must be 4 or 8 bytes");
-            }
+        RequestTransport::ConsoleCallback(callback) => {
+            callback.validate(parameter_bytes)?;
         }
     }
     Ok(())

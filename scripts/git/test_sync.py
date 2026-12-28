@@ -9,6 +9,7 @@ from sync import (
     load_conflicts,
     moved_pins,
     rebase,
+    rebase_and_report,
     resolve,
     sync,
 )
@@ -273,6 +274,49 @@ def test_onto_drops_commits_of_a_stacked_base_that_landed_by_rebase(
     assert (
         run("git", "rev-parse", "someone/stacked", cwd=remote).strip() == rebased.head
     )
+
+
+def land(shared: Path, other: Path) -> tuple[str, str]:
+    """Push a topic whose one commit then lands on main by rebase, after other work."""
+    name = topic(shared)
+    (shared / "b.txt").write_text("mine\n")
+    run("git", "commit", "-qam", "mine", cwd=shared)
+    run("git", "push", "-q", "origin", name, cwd=shared)
+    push(other, {"a.txt": "one\ntwo\nthree\nfour\nFIVE\n"})
+    return name, push(other, {"b.txt": "mine\n"})
+
+
+def test_onto_does_not_bring_back_a_merged_branch_origin_deleted(
+    repos: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    remote, shared, other = repos
+    name, main = land(shared, other)
+    run("git", "push", "-q", "origin", f":{name}", cwd=other)
+    before = run("git", "for-each-ref", cwd=remote)
+    for dropped in (1, 0):
+        rebased = rebase_and_report(Repository(shared), "main")
+        assert (rebased.pushed, rebased.landed) == (False, True)
+        assert (rebased.head, rebased.dropped) == (main, dropped)
+        assert "so it was not pushed" in capsys.readouterr().out
+        assert run("git", "for-each-ref", cwd=remote) == before
+    # The next commit of its own is pushed.
+    (shared / "b.txt").write_text("more\n")
+    run("git", "commit", "-qam", "more", cwd=shared)
+    rebased = rebase(Repository(shared), "main")
+    assert (rebased.pushed, rebased.landed) == (True, False)
+    assert run("git", "rev-parse", name, cwd=remote).strip() == rebased.head
+
+
+def test_onto_moves_a_landed_branch_origin_still_has(
+    repos: tuple[Path, Path, Path],
+) -> None:
+    remote, shared, other = repos
+    name, main = land(shared, other)
+    rebased = rebase(Repository(shared), "main")
+    assert (rebased.pushed, rebased.landed, rebased.head) == (True, False, main)
+    assert run("git", "rev-parse", name, cwd=remote).strip() == main
+    # Origin's copy followed, so the branch can go on.
+    assert not rebase(Repository(shared), "main").pushed
 
 
 def test_onto_drops_a_landed_base_series_that_rewrote_its_own_lines(

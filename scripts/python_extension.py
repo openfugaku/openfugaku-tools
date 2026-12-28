@@ -46,13 +46,16 @@ if missing:
 def build(
     *,
     dynarmic: bool,
+    cargo_profile: str = "release",
     host: str | None = None,
     target: Path | None = None,
     profile_flag: str | None = None,
     unicorn_profile_use: Path | None = None,
 ) -> Path:
     """Build the extension library and return its path."""
-    native_options = ["--release"]
+    native_options = (
+        ["--release"] if cargo_profile == "release" else ["--profile", cargo_profile]
+    )
     if host is not None and target is not None:
         native_options = [
             "--profile",
@@ -236,7 +239,14 @@ def main() -> None:
     parser.add_argument(
         "--pgo", action="store_true", help="build with ThinLTO and the host PGO profile"
     )
+    parser.add_argument(
+        "--cargo-profile",
+        default="release",
+        help="Cargo profile to build with; CI tests use the Rust tests' ci profile",
+    )
     args = parser.parse_args()
+    if args.pgo and args.cargo_profile != "release":
+        parser.error("--pgo selects its own Cargo profile")
     if args.pgo:
         target = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
         toolchain = Toolchain.detect()
@@ -252,7 +262,7 @@ def main() -> None:
                 )
             )
             return
-    install(build(dynarmic=not args.no_dynarmic))
+    install(build(dynarmic=not args.no_dynarmic, cargo_profile=args.cargo_profile))
 
 
 if __name__ == "__main__":
