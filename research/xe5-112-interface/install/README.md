@@ -93,7 +93,7 @@ compared byte by byte afterwards:
 
 - install on a factory 1.12 flash, start without a card, remove, start again,
   install again
-- update from the interface versions 1.0, 1.1, 1.1.1 and 1.1.2
+- update from the interface versions 1.0, 1.1, 1.1.1, 1.1.2 and 1.1.3
 - finish an install that was cut off in the interface, the block, the stub, or
   the hook itself
 - `FUREZ.BIN` missing and cut off, and everything already in place
