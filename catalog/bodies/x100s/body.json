@@ -2198,9 +2198,9 @@
           "input_levels": [
             3116,
             3,
-            6656,
+            39424,
             16200,
-            48,
+            54,
             0,
             0,
             0,
@@ -2861,9 +2861,9 @@
             "0": 3116,
             "11": 0,
             "12": 128,
-            "2": 6656,
+            "2": 39424,
             "3": 16200,
-            "4": 48
+            "4": 54
           },
           "profile_name": "Synthetic normal-power boot; shutter GPIO0.2/3, VIEW GPIO4.5 and viewfinder lever GPIO3.13 released high; ADC8/9 released at zero. Other lines remain borrowed and unmeasured."
         },

@@ -3009,7 +3009,8 @@ mod tests {
             body["hardware"]["board"]["native_device_inputs"]["serial_gpio"]["input_levels"]
                 .as_array()
                 .unwrap();
-        for (port, level) in [(2usize, 6656u64), (3, 16200), (4, 48)] {
+        // The aperture ring boots on A: 2-15, 4-1 and 4-2 rest high, 2-14 low.
+        for (port, level) in [(2usize, 39424u64), (3, 16200), (4, 54)] {
             assert_eq!(
                 reset[port.to_string()].as_u64(),
                 Some(level),
