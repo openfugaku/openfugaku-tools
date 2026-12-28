@@ -1,0 +1,14 @@
+{
+  "$schema": "https://fujimod.com/schemas/firmware.schema.json",
+  "schema": 1,
+  "id": "xt30iii-110",
+  "body_id": "xt30iii",
+  "version": "1.10",
+  "update": {
+    "size": 110561516,
+    "sha256": "8a32087606b1ded920458042528054b3b0416fbb04873e6840cfde031abd0d79"
+  },
+  "boot_rom": null,
+  "installation": null,
+  "generated_facts": null
+}
