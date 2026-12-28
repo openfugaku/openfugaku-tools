@@ -1,13 +1,15 @@
-"""Checks that need no camera and no firmware. The build tests are skipped without clang and ld.lld."""
+"""Checks that need no camera and no firmware. The build tests need ld.lld and clang with the AArch64 target."""
 
 import json
 import lzma
+import os
 import pathlib
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -18,7 +20,7 @@ import menu  # noqa: E402
 import names  # noqa: E402
 
 LLD = shutil.which("ld.lld") or ""
-CLANG = shutil.which("clang") or ""
+CLANG = build.find_clang()
 
 
 class IconTests(unittest.TestCase):
@@ -33,6 +35,25 @@ class IconTests(unittest.TestCase):
     def test_no_image_number_has_two_drawings(self) -> None:
         numbers = [number for _, images in icons.ICONS.values() for number in images]
         self.assertEqual(len(numbers), len(set(numbers)))
+
+
+class CompilerTests(unittest.TestCase):
+    def test_a_clang_without_the_target_is_passed_over(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            directory = pathlib.Path(name)
+            for part, target in (("first", "wasm32"), ("second", "aarch64")):
+                clang = directory / part / "clang"
+                clang.parent.mkdir()
+                clang.write_text(
+                    f"#!/bin/sh\necho '  Registered Targets:'\necho '    {target} - x'\n"
+                )
+                clang.chmod(0o755)
+            first, second = str(directory / "first"), str(directory / "second")
+            both = os.pathsep.join((first, second))
+            with unittest.mock.patch.dict(os.environ, {"PATH": both}):
+                self.assertEqual(build.find_clang(), str(directory / "second/clang"))
+            with unittest.mock.patch.dict(os.environ, {"PATH": first}):
+                self.assertEqual(build.find_clang(), "")
 
 
 class PackTests(unittest.TestCase):

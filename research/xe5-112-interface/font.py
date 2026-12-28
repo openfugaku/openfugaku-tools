@@ -10,9 +10,9 @@ import pathlib
 import sys
 from typing import Any
 
-from fontTools.pens.recordingPen import DecomposingRecordingPen
-from fontTools.ttLib import TTFont
-from fontTools.varLib.instancer import instantiateVariableFont
+from fontTools.pens.recordingPen import DecomposingRecordingPen  # ty: ignore[import-not-found]
+from fontTools.ttLib import TTFont  # ty: ignore[import-not-found]
+from fontTools.varLib.instancer import instantiateVariableFont  # ty: ignore[import-not-found]
 
 Point = tuple[float, float]
 Flagged = tuple[

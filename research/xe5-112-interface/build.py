@@ -10,7 +10,9 @@ import argparse
 import hashlib
 import json
 import lzma
+import os
 import pathlib
+import shutil
 import struct
 import subprocess
 import sys
@@ -184,6 +186,20 @@ def pack(constants: bytes | bytearray) -> tuple[bytes, bytes]:
     return marked, lzma.compress(marked, format=lzma.FORMAT_RAW, filters=[LZMA_FILTER])
 
 
+def find_clang() -> str:
+    """The first clang on PATH with the AArch64 target, or "". Emscripten's has only WebAssembly and the host's own."""
+    for directory in os.get_exec_path():
+        clang = shutil.which("clang", path=directory)
+        if clang is None:
+            continue
+        targets = subprocess.run(
+            [clang, "-print-targets"], capture_output=True, text=True, check=False
+        )
+        if any(line.split()[:1] == ["aarch64"] for line in targets.stdout.splitlines()):
+            return clang
+    return ""
+
+
 class Compiler:
     def __init__(
         self, clang: str, lld: str, directory: pathlib.Path, *, log: bool
@@ -332,7 +348,8 @@ def main() -> None:
         "directory", type=pathlib.Path, help="new directory for the results"
     )
     parser.add_argument(
-        "--clang", default="clang", help="clang with the AArch64 target"
+        "--clang",
+        help="clang with the AArch64 target (default: the first one on PATH)",
     )
     parser.add_argument("--lld", default="ld.lld")
     parser.add_argument(
@@ -341,7 +358,10 @@ def main() -> None:
         help="keep a log of keys and pages in RAM (for the emulator)",
     )
     options = parser.parse_args()
-    result = build(options.directory, options.clang, options.lld, log=options.log)
+    clang = options.clang or find_clang()
+    if not clang:
+        parser.error("no clang on PATH has the AArch64 target; name one with --clang")
+    result = build(options.directory, clang, options.lld, log=options.log)
     print(
         f"{result['words']} words, {result['code']} bytes at {FREE_AREA:#x} (in use up to {result['end']:#x}), "
         f"{result['constants']} bytes of constants packed into {result['packed']}"
