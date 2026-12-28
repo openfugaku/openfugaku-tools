@@ -28,6 +28,7 @@ static void log_key(u32 v) {
 #include "fade.h"
 #include "simple.h"
 #include "start.h"
+#include "bye.h"
 void send_key(u32*);
 static u32 main_page, sub_page, foreign;  // last drawn: main page, sub page; elements of other screens since then
 static int wanted = -1, queued;

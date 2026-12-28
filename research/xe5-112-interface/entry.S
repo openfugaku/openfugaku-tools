@@ -141,6 +141,20 @@ present_firmware:
 hook_motion:
     if_missing motion_firmware
     b motion
+.global hook_finish       // replaces bl 0x64f21b8 at 0x609196c: x0 = the finished drawing, its last elements come now
+hook_finish:
+    if_missing finish_firmware
+    stp x0,x30,[sp,#-16]!
+    bl  goodbye
+    ldp x0,x30,[sp],#16
+    b   finish_firmware       // 0x64f21b8
+.global hook_scene        // replaces bl 0x609efbc at 0x60a0138: w0 = number of the scene to draw
+hook_scene:
+    if_missing scene_firmware
+    str x30,[sp,#-16]!
+    bl  scene_instead
+    ldr x30,[sp],#16
+    b   scene_firmware        // 0x609efbc
 .global hook_step         // replaces bl 0x64f04ec at 0x64f21dc: one picture has been built
 hook_step:
     if_missing step_firmware

@@ -38,7 +38,8 @@ and the card builder checks every word it replaces.
 - **Film dial and other wheels:** a plain list instead of the painted
   canisters.
 - **Viewfinder:** the same design in its own proportions.
-- **Start:** a splash screen, and no live picture before it.
+- **Start and end:** a splash screen, and no live picture before it. Switching
+  off shows the same mark with a short goodbye.
 - **Transitions:** a short cross-fade between pages and when the selection
   moves. Only a long list rolls, by one row. Nothing moves sideways.
 - **Type and icons:** [Geist](https://github.com/vercel/geist-font) with its
@@ -151,20 +152,29 @@ One X-E5 with factory 1.12 firmware:
   page, and from Photo to Setup both icons sometimes showed the accent colour.
   In the second one the owner saw neither fault again and named two small ones:
   the icon of Setup lit up late, and in playback a dark strip lay under the
-  values until the next picture. Commit `0e38b591` corrects both, so far tested
-  only in the emulator.
+  values until the next picture. Commit `0e38b591` corrects both.
+- **2026-12-28, version 1.1.1, installed in the camera with the card of pull
+  request #1885:** the owner found both of these faults gone and the accent
+  colour kept. The step from Photo to Setup seemed to stall.
+- **2026-12-28, version 1.1.2, installed the same way:** the stall is gone. The
+  very first step from Photo to Setup flickered between the two icons. It did not
+  happen again, also not after a restart, and the emulator has not reproduced it.
+  When switching off, a page of the firmware flashed up.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
 screen. Version 1.1.1 corrects two faults of version 1.1 that the emulator
 showed: opening Bluetooth in the simple menu started pairing at once, and
 entering Setup could change the accent colour.
 
-This revision, version 1.1.2, has so far run only in this repository's emulator.
-On the camera the step from Photo to Setup seemed to stall: the firmware loads
-the second part of its menu there, and in 1.1.1 it did so in the middle of the
-fade. Now the mark moves first and the loading starts after the fade. Keys
-pressed meanwhile count, BACK included. 37 key sequences through both menus and
-playback ended on the expected page and row.
+The stall came from the firmware, which loads the second part of its menu on that
+step. Version 1.1.1 did so in the middle of the fade. Since 1.1.2 the mark moves
+first and the loading starts after the fade. Keys pressed meanwhile count, BACK
+included.
+
+This revision, version 1.1.3, has so far run only in this repository's emulator.
+It adds the goodbye and leaves out the page that flashed up. The power goes off
+at the same moment as before. 37 key sequences through both menus and playback
+ended on the expected page and row.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
@@ -191,6 +201,8 @@ photographs that matter.
 - Some rarely used pages keep parts of the firmware's look: the tone curve, the
   keyboard for text input and the Frame.io status.
 - The histogram colours are the firmware's.
+- Switched off during playback, the camera shows no goodbye. The firmware draws
+  nothing more there.
 
 ## Findings that apply to other X-E5 work
 
@@ -254,6 +266,16 @@ comes on 0.1 s earlier in the emulator, and visibly earlier on the camera.
 `hook_planes` in `entry.S` holds it back until the splash screen is there, for
 240 pictures at most.
 
+**Switching off.** The firmware sets `0x2a2c8dc` (`boPowKeyStatus` in its log)
+when the switch is turned off and `0x2a2c8d8` (`boAutoPowOffStatus`) when the
+camera goes off by itself, in the emulator 80 ms after the switch. The power
+goes 1.6 s after the switch, and the last picture is drawn at about 0.9 s. In
+between the screen is dark, except for about 50 ms of the page "Sensor
+cleaning", if the camera is set to clean the sensor when it is switched off. The
+number of what is drawn is at `0x5f8dfb8`: 712 is the dark screen, 717 that page.
+`0x64f21b8`, called from `0x609196c`, finishes every picture. An element added
+just before that call appears in the same picture (`bye.h`).
+
 **One function draws everything.** `0x6094410` gets each element, 0x68 bytes:
 
 | Offset           | Meaning                                                      |
@@ -316,6 +338,7 @@ only the first works most of the time.
 | `list.h`, `values.h`, `sliders.h`, `wheels.h` | rows, their values, and the choices                |
 | `photo.h`, `movie.h`, `info.h`, `quick.h`     | live view, movies, information display, quick menu |
 | `playback.h`, `film.h`, `fade.h`              | playback, films and splash screen, transitions     |
+| `bye.h`                                       | the goodbye when the camera is switched off        |
 | `text.c`, `font.py`, `font.generated.h`       | the type renderer and its outlines                 |
 | `icons.py`, `images.py`, `names.py`           | generators for icons, image numbers and word lists |
 | `unpack.c`, `interface.ld`                    | LZMA and the memory layout                         |
