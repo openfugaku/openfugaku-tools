@@ -83,6 +83,8 @@ their local store directly and can point `MBX_CACHE_DIR` at persistent storage.
 This keeps per-compilation requests off GitHub's cache service. Downloaded
 crates, mise tools, and uv and pnpm packages have separate caches. GitHub
 evicts the least recently used entries beyond the repository's 10 GB.
+Only `main` saves these caches; pull requests read them. An entry a pull request
+saves is readable by that pull request alone and pushes shared ones out.
 The Rust test archive is a separate artifact shared within a run for one day.
 
 ## Main branch packages

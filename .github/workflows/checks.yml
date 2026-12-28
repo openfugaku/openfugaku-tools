@@ -215,6 +215,7 @@ jobs:
         with:
           version: 2026.9.15
           install_args: node rust python
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
       - id: plan
         env:
           BASE: ${{ inputs.merge || github.event.before }}

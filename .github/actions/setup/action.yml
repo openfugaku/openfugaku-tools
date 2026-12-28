@@ -17,6 +17,10 @@ outputs:
 runs:
   using: composite
   steps:
+    # Only main saves caches. A pull request can read main's entries, but nobody
+    # else can read what it saves, and its tool archive alone is about 2 GB of the
+    # 10 GB that all caches share, the firmware library of the Rust test shards
+    # included. scripts/ci/caches.test.ts checks this.
     # Tools come from GitHub release assets, which throttle busy runners and
     # sometimes cut a download short (a ninja "checksum mismatch"). The cache
     # restore itself can be rate limited (HTTP 429), which sends every tool back
@@ -31,6 +35,7 @@ runs:
         version: 2026.9.15
         cache_restore_retry_budget: 60s
         cache_save_retry_budget: 60s
+        cache_save: ${{ github.ref == 'refs/heads/main' }}
     - if: steps.mise.outcome == 'failure'
       shell: bash
       run: |
@@ -42,6 +47,7 @@ runs:
         version: 2026.9.15
         cache_restore_retry_budget: 60s
         cache_save_retry_budget: 60s
+        cache_save: ${{ github.ref == 'refs/heads/main' }}
     # Every Rust build compiles protobuf schemas, links libjpeg and runs GPU
     # tests on the software Vulkan driver; only the desktop app needs GTK.
     - name: Install Linux build packages
@@ -102,8 +108,17 @@ runs:
         shared-key: crates
         cache-targets: false
         cache-on-failure: true
+        save-if: ${{ github.ref == 'refs/heads/main' }}
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: inputs.build == 'true'
+      if: inputs.build == 'true' && github.ref == 'refs/heads/main'
+      with:
+        path: |
+          ~/.cache/uv
+          ~/.local/share/pnpm/store
+        key: packages-${{ runner.os }}-${{ hashFiles('uv.lock', 'pnpm-lock.yaml') }}
+        restore-keys: packages-${{ runner.os }}-
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.build == 'true' && github.ref != 'refs/heads/main'
       with:
         path: |
           ~/.cache/uv
@@ -130,14 +145,20 @@ runs:
         echo "version=$version" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: wasm-bindgen-cache
-      if: inputs.javascript == 'true'
+      if: inputs.javascript == 'true' && github.ref == 'refs/heads/main'
+      with:
+        path: target/tooling/bin
+        key: wasm-bindgen-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-bindgen.outputs.version }}
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: wasm-bindgen-restore
+      if: inputs.javascript == 'true' && github.ref != 'refs/heads/main'
       with:
         path: target/tooling/bin
         key: wasm-bindgen-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-bindgen.outputs.version }}
     - if: inputs.javascript == 'true'
       shell: bash
       env:
-        CACHED: ${{ steps.wasm-bindgen-cache.outputs.cache-hit }}
+        CACHED: ${{ steps.wasm-bindgen-cache.outputs.cache-hit || steps.wasm-bindgen-restore.outputs.cache-hit }}
       run: |
         pnpm install --frozen-lockfile
         if [ "$CACHED" != true ]; then pnpm --filter fujimod run setup:tooling; fi
