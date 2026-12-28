@@ -243,6 +243,8 @@ class Rebased:
     moved: Result | None = None
     dropped: int = 0
     commits: dict[str, str] = field(default_factory=dict)
+    landed: bool = False
+    """Origin lacks the branch and its base has every commit: nothing to push."""
 
 
 def replay(
@@ -619,14 +621,23 @@ def finished(
                     "rev-list", "--count", f"{progress.onto}..{progress.fork}"
                 )
             )
-    return Rebased(head, len(copies), pushed, moved, dropped, copies)
+    landed = not (pushed or progress.pushed) and ancestor(
+        repository, head, progress.onto
+    )
+    return Rebased(head, len(copies), pushed, moved, dropped, copies, landed)
 
 
 def push_rebased(repository: Repository, progress: Progress, head: str) -> bool:
-    """Push ``head`` over the copy origin had when the branch moved; False when it has it."""
+    """Push ``head`` over the copy origin had when the branch moved.
+
+    False when origin has it already, or lacks the branch while the base has every
+    commit of it: pushing would bring back a merged branch that origin deleted.
+    """
     name = progress.branch
     remote = fetch(repository, name) or ""
     if remote == head:
+        return False
+    if not (remote or progress.pushed) and ancestor(repository, head, progress.onto):
         return False
     if remote != progress.pushed and not (
         remote and ancestor(repository, remote, head)
@@ -921,10 +932,13 @@ def rebase_and_report(
             f", dropped {rebased.dropped} it already has" if rebased.dropped else ""
         )
         print(f"sync: replayed {rebased.replayed} commits onto origin/{base}{dropped}")
-    print(
-        f"sync: at {rebased.head[:10]}"
-        + ("; pushed" if rebased.pushed else "; origin already has it")
-    )
+    if rebased.pushed:
+        outcome = "pushed"
+    elif rebased.landed:
+        outcome = f"origin/{base} has all its commits, so it was not pushed"
+    else:
+        outcome = "origin already has it"
+    print(f"sync: at {rebased.head[:10]}; {outcome}")
     return rebased
 
 

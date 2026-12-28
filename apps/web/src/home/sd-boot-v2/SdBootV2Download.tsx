@@ -5,6 +5,7 @@ import { downloadBlob } from '@fujimod/emulator-ui/ui/download';
 import { reportDownload } from '../../downloads/report.ts';
 import { shownError } from '@fujimod/emulator-ui/ui/shown-error';
 import type { Firmware } from '../../catalog';
+import { xp4ImageMode } from '../../patch/catalog';
 import type { ReleaseFiles } from '../../patch/release';
 import { loadOtaRelease, sdBootV2AssetBase, type SdBootV2Release } from '../../ota/release';
 import {
@@ -15,7 +16,7 @@ import {
   offered,
   recipeCatalog,
   releaseCameras,
-  manualOnly,
+  rootFilesOnly,
   type CardCamera,
 } from './plan';
 import { buildCard } from './build';
@@ -36,9 +37,13 @@ export function SdBootV2Download(props: {
   communityBuild?: string;
 }) {
   const card = () => props.release?.sd_card_files ?? [];
-  const cameras = createMemo(() =>
-    props.release ? releaseCameras(props.release.firmwares, props.catalog, card()) : [],
-  );
+  const cameras = createMemo(() => {
+    // Only FujiMod's own releases have rescue SD cards, so community builds stay manual.
+    const firmwares = (props.release?.firmwares ?? []).filter(
+      (entry) => !props.communityBuild || entry.image_mode !== xp4ImageMode,
+    );
+    return releaseCameras(firmwares, props.catalog, card());
+  });
   const [editedIds, setEditedIds] = createSignal<ReadonlySet<string>>();
   const initial = createMemo(() =>
     initialCameraSelection(cameras(), card(), props.selection?.params),
@@ -55,13 +60,14 @@ export function SdBootV2Download(props: {
 
   const chosen = createMemo(() => cameras().filter((camera) => chosenIds().has(camera.id)));
   const blocked = createMemo(() => conflicting(cameras(), chosen(), card()));
-  const processors = createMemo(() => [...new Set(chosen().map((camera) => camera.processor))]);
   /** Cameras of different processors never share an SD card, so the first one's files apply. */
-  const boot = createMemo(() => sdBootV2For(processors()[0] ?? ''));
+  const boot = createMemo(() => sdBootV2For(chosen()[0]?.processor ?? '', chosen()[0]?.image_mode));
   const rootFiles = createMemo(() => [
     ...new Set(
       chosen().flatMap((camera) =>
-        sdBootV2Files(card(), camera.processor, camera.id).files.map((file) => file.path),
+        sdBootV2Files(card(), camera.processor, camera.id, camera.image_mode).files.map(
+          (file) => file.path,
+        ),
       ),
     ),
   ]);
@@ -95,7 +101,7 @@ export function SdBootV2Download(props: {
     }),
   );
   const pending = () =>
-    chosen().some((camera) => !manualOnly(camera) && !releases().has(camera.id));
+    chosen().some((camera) => !rootFilesOnly(camera) && !releases().has(camera.id));
   function choose(camera: CardCamera, checked: boolean) {
     const next = new Set(chosenIds());
     if (checked) next.add(camera.id);
@@ -112,7 +118,7 @@ export function SdBootV2Download(props: {
   createEffect(chosen, (selection) => {
     if (!props.selection || !selection.length || !props.release) return;
     for (const camera of selection) {
-      if (manualOnly(camera)) continue;
+      if (rootFilesOnly(camera)) continue;
       const { id } = camera;
       if (requested.has(id)) continue;
       requested.add(id);
@@ -287,7 +293,7 @@ export function SdBootV2Download(props: {
         firmwareId: camera.id,
         name: `${camera.model} version ${camera.version}`,
       }))}
-      files={boot()?.automatic === null ? rootFiles() : ['FUJIMOD', ...rootFiles()]}
+      files={boot()?.rootOnly ? rootFiles() : ['FUJIMOD', ...rootFiles()]}
       boot={boot()}
       download={undefined}
     />

@@ -113,6 +113,9 @@ and another tap returns.
 
 ## Other pages
 
+- `/recovery`: the SD card recovery files for a camera that doesn't start. When
+  a release has an X-Processor 4 camera with automatic start, its rescue SD card
+  follows (`/recovery/#rescue`); otherwise the section is absent.
 - `/safety`: the risks of custom firmware and how Fujimod mitigates them.
 - `/credits`: GitHub Contributors (from the generated credits data), Testing & Feedback,
   Recipe Authors (each author with their recipes, linked to each recipe's

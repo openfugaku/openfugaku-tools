@@ -1,8 +1,13 @@
 //! Optional, located card access. A missing document means unavailable.
-pub use fujimod_catalog_bulk::CodeCheck;
+pub use fujimod_catalog_bulk::{CmdCallback, CodeCheck, WordValue};
 use serde::{Deserialize, Serialize};
 
 pub const SCHEMA_URI: &str = "https://fujimod.com/schemas/card-files.generated.schema.json";
+
+/// The smallest provider arena the runtime-install mechanism places: a provider
+/// image needs room for the stub and its own state, so a smaller arena is
+/// refused as too small.
+const MINIMUM_RUNTIME_ARENA_BYTES: u32 = 64 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -91,6 +96,11 @@ pub enum Mechanism {
     },
     /// Existing asynchronous file SDK, invoked through a stock dispatcher.
     StockSdk(Box<StockSdk>),
+    /// An installed AArch64 provider (a runtime-install image) drives the stock
+    /// file layer through the guarded stock CMD callback. The arena is the
+    /// reserved RAM the provider owns; the callback, its data-cache clean and
+    /// the checked stock code around it come from the body's runtime facts.
+    Xp5Runtime(Box<Xp5Runtime>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,6 +192,26 @@ pub struct StockHeap {
     pub code_checks: Vec<CodeCheck>,
 }
 
+/// X-Processor 5 card access through an installed runtime-install provider. The
+/// provider owns `arena_bytes` of reserved RAM at `arena_address`. The host
+/// enters it through the shared stock command-callback contract, which the
+/// installer wraps and restores around each operation. `build` identifies the
+/// installed image; the checks pin the stock code the installer relies on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify)
+)]
+#[serde(deny_unknown_fields)]
+pub struct Xp5Runtime {
+    pub arena_address: u32,
+    pub arena_bytes: u32,
+    pub build: u32,
+    pub callback: CmdCallback,
+    pub code_checks: Vec<CodeCheck>,
+}
+
 fn default_ui_mode_bytes() -> u32 {
     4
 }
@@ -212,11 +242,16 @@ impl FirmwareCard {
         }
         let heap = match &self.mechanism {
             Mechanism::StockSdk(p) => p.heap.as_ref(),
-            Mechanism::Mailbox { .. } => None,
+            Mechanism::Mailbox { .. } | Mechanism::Xp5Runtime(_) => None,
+        };
+        let mechanism_checks: &[CodeCheck] = match &self.mechanism {
+            Mechanism::Xp5Runtime(runtime) => &runtime.code_checks,
+            _ => &[],
         };
         for c in self
             .code_checks
             .iter()
+            .chain(mechanism_checks)
             .chain(heap.into_iter().flat_map(|heap| &heap.code_checks))
         {
             if c.size == 0
@@ -389,6 +424,51 @@ impl FirmwareCard {
                     {
                         return Err("Stock card control range overlaps its pool".into());
                     }
+                }
+            }
+            Mechanism::Xp5Runtime(runtime) => {
+                let callback = &runtime.callback;
+                // The same callback facts a debug-console restart requires, so the
+                // two records cannot disagree on one borrowed command callback.
+                if let Err(reason) = callback.validate(0) {
+                    return Err(format!(
+                        "Invalid X-Processor 5 runtime card geometry: {reason}"
+                    ));
+                }
+                let arena_start = u64::from(runtime.arena_address);
+                let arena_end = arena_start + u64::from(runtime.arena_bytes);
+                let pinned = |routine: u64| {
+                    runtime
+                        .code_checks
+                        .iter()
+                        .any(|c| routine >= c.address && routine < c.address + c.size)
+                };
+                if runtime.arena_address == 0
+                    || runtime.arena_address % 4096 != 0
+                    || runtime.arena_bytes < MINIMUM_RUNTIME_ARENA_BYTES
+                    || arena_end > 1u64 << 32
+                    || runtime.build == 0
+                    || callback.data_cache_clean % 4 != 0
+                    || callback.slot >= 1u64 << 32
+                    || !pinned(callback.stock_callback)
+                    || !pinned(callback.data_cache_clean)
+                    || !pinned(callback.instruction_cache_sync)
+                {
+                    return Err("Invalid X-Processor 5 runtime card geometry".into());
+                }
+                let overlaps =
+                    |address: u64, size: u64| address < arena_end && arena_start < address + size;
+                if runtime
+                    .code_checks
+                    .iter()
+                    .any(|check| overlaps(check.address, check.size))
+                    || overlaps(callback.slot, 8)
+                    || overlaps(callback.stub_area, u64::from(callback.stub_bytes))
+                {
+                    return Err(
+                        "X-Processor 5 runtime arena overlaps the code checks, the callback slot or the stub area"
+                            .into(),
+                    );
                 }
             }
         }

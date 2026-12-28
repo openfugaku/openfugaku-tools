@@ -13,6 +13,7 @@ pub(crate) mod handover;
 mod handover_cache;
 mod loader_card;
 mod manifest;
+pub(super) use manifest::bundled;
 mod open;
 #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
 mod phase;

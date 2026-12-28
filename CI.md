@@ -7,6 +7,9 @@ independently and run the native and browser suites. The Rust tests build once
 with the `ci` profile (no incremental state, no debug info in dependencies)
 into a [nextest](https://nexte.st) archive, which three jobs download and run in
 parallel shards; doc tests and the desktop app run in jobs of their own.
+The Python tests load an extension built with the same profile, so its compiles
+can come from the shared compiler cache. [Where pull request CI time goes](research/ci-run-time/README.md)
+records the measured costs and the planned fixes.
 
 ## Pull requests
 

@@ -1,0 +1,16 @@
+# The boot-setup stage as the boot ROM leaves it. The ROM copies the stage from internal flash
+# into boot SRAM and branches to its base; the mask ROM is not captured, so this start does the
+# same copy from the update image. The extent is the boot-setup stage (update-file offset 0xabc,
+# size 0x12000, base 0xff800000); its SHA-256 is checked on load. The stage sets its own stack
+# (0xff800068 computes 0xff811f00 + 0x4000 = 0xff815f00 and moves it to SP); sp is only the entry
+# value.
+# source_straps = 0: this body's flash is serial NOR (JEDEC 0x2c5b1b), so the stage takes the
+# serial-NOR path. Unlike the X-E5 and X-H2S stages, this stage never reads 0xff90e000, so the
+# value is not chosen from a sampled strap level and is UNVERIFIED as the physical boot strap of
+# the GFX 100 II.
+pc = 0xff800000
+sp = 0xff815f00
+dat_offset = 0xabc
+length = 0x12000
+sha256 = "f52b8097d77f661c4141445f6eef523b9f6f9ac46f85e97ac4056acf66b48177"
+source_straps = 0

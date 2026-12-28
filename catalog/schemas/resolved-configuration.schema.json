@@ -6233,6 +6233,73 @@
       ],
       "type": "object"
     },
+    "CmdCallback": {
+      "additionalProperties": false,
+      "description": "The stock command callback a host borrows to enter installed code: the\ncallback slot, the stock value it holds, the stub area the host writes into,\nand the cache maintenance that makes the call coherent. A debug-console\nrestart and an installed X-Processor 5 runtime both reach stock code this\nway, so both carry the same facts.",
+      "properties": {
+        "data_cache_clean": {
+          "description": "Stock routine that cleans the data cache on every core.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "instruction_cache_sync": {
+          "description": "Stock routine that invalidates the instruction cache.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ready_words": {
+          "description": "Words showing the stock cache maintenance is ready on every core.",
+          "items": {
+            "$ref": "#/$defs/WordValue"
+          },
+          "type": "array"
+        },
+        "slot": {
+          "description": "Command callback slot (a pointer the console calls for `CMD`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stock_callback": {
+          "description": "Stock callback value the slot must hold and gets back.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stub_area": {
+          "description": "Unused executable area for the stub; it must read as zero.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stub_bytes": {
+          "description": "Bytes of the stub area.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "translation": {
+          "description": "Translation entries that keep the stub area executable.",
+          "items": {
+            "$ref": "#/$defs/WordValue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "slot",
+        "stock_callback",
+        "stub_area",
+        "stub_bytes",
+        "translation",
+        "ready_words",
+        "data_cache_clean",
+        "instruction_cache_sync"
+      ],
+      "type": "object"
+    },
     "CodeCheck": {
       "additionalProperties": false,
       "description": "Stock code bytes identified by their SHA-256.",
@@ -13927,6 +13994,17 @@
             }
           ],
           "description": "Located boot, device and persistent-storage layout facts."
+        },
+        "picture_calibration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PictureCalibration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Measured calibration of the emulator's picture pipeline for this firmware, when one\nwas measured on the camera. An option: without it the emulator runs the generic\nmodel (no level gain, no fitted shading field). Which stages run is never selected\nhere; the registers the firmware programs decide that."
         },
         "reset_release": {
           "anyOf": [
@@ -22049,6 +22127,49 @@
             "end_of_directory_status"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An installed AArch64 provider (a runtime-install image) drives the stock\nfile layer through the guarded stock CMD callback. The arena is the\nreserved RAM the provider owns; the callback, its data-cache clean and\nthe checked stock code around it come from the body's runtime facts.",
+          "properties": {
+            "arena_address": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "arena_bytes": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "build": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "callback": {
+              "$ref": "#/$defs/CmdCallback"
+            },
+            "code_checks": {
+              "items": {
+                "$ref": "#/$defs/CodeCheck"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "xp5_runtime",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "arena_address",
+            "arena_bytes",
+            "build",
+            "callback",
+            "code_checks"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -25845,6 +25966,34 @@
         "body_id",
         "manual",
         "controls"
+      ],
+      "type": "object"
+    },
+    "PictureCalibration": {
+      "additionalProperties": false,
+      "description": "Measured calibration of the emulator's picture pipeline for one firmware.\n\nThe model's stages (the gain row, the group 13 wrapper, the luma filter, the extra-colour\nand selective-colour blocks, the radial lens-shading table and the first-set 3D table) are\nread from the registers the firmware programs, so the same model runs on every body. This\nrecord holds only what a body's registers cannot tell: the level the camera applies to a\nRAW the still channel did not record, and the lens-shading field to use when the registers\ncarry no radial table.",
+      "properties": {
+        "card_raw_level_gain": {
+          "description": "Level gain E of a card RAW (a RAW the still channel did not record): the 14-bit\nlinear level of a sample before the programmed pipeline is `clip(round(lin_raw * E),\n0, 16383)`.",
+          "format": "double",
+          "type": "number"
+        },
+        "card_raw_shading": {
+          "description": "Coefficients `(c1, c2, c3, c4, c5)` of the quadratic lens-shading field\n`exp(c1 u + c2 v + c3 u^2 + c4 v^2 + c5 u v)` on the sensor frame (`u`, `v` running\n-1..1), applied only when the firmware's register words carry no radial shading table.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 5,
+          "minItems": 5,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "card_raw_level_gain"
       ],
       "type": "object"
     },

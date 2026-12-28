@@ -194,10 +194,20 @@ def test_only_a_completed_build_replaces_the_installed_emulator(
     assert builds == 1
 
 
-def test_python_development_build_reuses_the_release_target(
+@pytest.mark.parametrize(
+    ("arguments", "profile", "directory"),
+    [
+        ([], ["--release"], "release"),
+        (["--cargo-profile", "ci"], ["--profile", "ci"], "ci"),
+    ],
+)
+def test_python_build_uses_the_requested_cargo_profile(
     monkeypatch: pytest.MonkeyPatch,
+    arguments: list[str],
+    profile: list[str],
+    directory: str,
 ) -> None:
-    artifact = Path("/target/release/lib_native.dylib")
+    artifact = Path(f"/target/{directory}/lib_native.dylib")
 
     def run(
         command: list[str],
@@ -212,7 +222,7 @@ def test_python_development_build_reuses_the_release_target(
             "cargo",
             "build",
             "--locked",
-            "--release",
+            *profile,
             "--manifest-path",
             "bindings/python/module/Cargo.toml",
             "--lib",
@@ -228,7 +238,7 @@ def test_python_development_build_reuses_the_release_target(
         return subprocess.CompletedProcess(command, 0, json.dumps(message))
 
     installed: list[Path] = []
-    monkeypatch.setattr(sys, "argv", ["python_extension.py"])
+    monkeypatch.setattr(sys, "argv", ["python_extension.py", *arguments])
     monkeypatch.setattr(python_extension.subprocess, "run", run)
     monkeypatch.setattr(python_extension, "install", installed.append)
     python_extension.main()

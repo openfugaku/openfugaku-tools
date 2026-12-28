@@ -64,6 +64,11 @@ const listKey = 'list';
 const bodiesKey = 'bodies';
 const storeBytesKey = (name: string) => `ota/store/${name}`;
 const manifestBytesKey = (firmware: string) => `ota/manifest/${firmware}`;
+/**
+ * The asset that names each body a release has: its OTA manifest, or the root file of an
+ * X-Processor 4 body, which has no manifest.
+ */
+const bodyAsset = /^(.+)-(?:latest\.json|FFINIT\.BIN)$/;
 const site = 'https://fujimod.com';
 const bodiesCacheUrl = `${site}/ota/bodies.json`;
 const manifestCacheUrl = (firmware: string) => `${site}/ota/${firmware}/latest.json`;
@@ -139,8 +144,7 @@ async function fetchReleases(fetcher: typeof fetch, token?: string): Promise<Rel
   for (const candidate of candidates) {
     if (!newest || candidate.publishedAt > newest.publishedAt) newest = candidate;
     for (const asset of candidate.assets) {
-      if (!asset.endsWith('-latest.json')) continue;
-      const firmware = asset.slice(0, -'-latest.json'.length);
+      const firmware = bodyAsset.exec(asset)?.[1];
       if (!firmware) continue;
       const known = bodyCandidates.get(firmware);
       if (!known || candidate.publishedAt > known.publishedAt)

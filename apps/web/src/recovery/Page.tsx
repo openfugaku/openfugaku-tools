@@ -18,6 +18,7 @@ import { FirmwareDownloads, type DownloadRow } from '../cameras/FirmwareDownload
 import '../cameras/launcher.css';
 import { buildSdCardUtility, type SdCardUtilityDownload } from './card';
 import { SiteFrame } from '../ui/SiteFrame';
+import { RescueCard } from './RescueCard';
 import './recovery.css';
 import { firmwareDownloadName } from '../firmware-download';
 
@@ -30,6 +31,7 @@ export default function Recovery() {
       <main>
         <h1>Recovery</h1>
         <RecoveryForm library={library} />
+        <RescueCard />
       </main>
     </SiteFrame>
   );

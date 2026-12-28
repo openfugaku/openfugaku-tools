@@ -462,6 +462,11 @@ pub async fn execute_with_receipt(
             Mechanism::StockSdk(profile) => {
                 sdk::execute(host, profile, request, &mut receipt).await
             }
+            // An installed provider is entered through the stock CMD callback;
+            // no host backend drives it yet.
+            Mechanism::Xp5Runtime(_) => Err(fail(
+                "X-Processor 5 runtime-install card access is not yet executable",
+            )),
         }
     }
     .await;

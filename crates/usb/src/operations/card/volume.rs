@@ -50,6 +50,13 @@ impl<'a> Volume<'a> {
                 )
                 .await?,
             ),
+            // An installed provider is entered through the stock CMD callback;
+            // no host backend drives it yet.
+            Mechanism::Xp5Runtime(_) => {
+                return Err(fail(
+                    "X-Processor 5 runtime-install card access is not yet executable",
+                ));
+            }
         };
         Ok(Self {
             backend,

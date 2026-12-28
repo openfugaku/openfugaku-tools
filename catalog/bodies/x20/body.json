@@ -2337,6 +2337,36 @@
                 "line": 75
               }
             }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [
+              "serial_gpio"
+            ],
+            "name": "encoder_main_command_dial",
+            "windows": [],
+            "model": {
+              "kind": "encoder",
+              "gpio": "serial_gpio"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [
+              "serial_gpio"
+            ],
+            "name": "encoder_sub_command_dial",
+            "windows": [],
+            "model": {
+              "kind": "encoder",
+              "gpio": "serial_gpio"
+            }
           }
         ],
         "schema": 1,
@@ -2418,6 +2448,36 @@
         },
         "dram_phy": {
           "kind": "dram-phy"
+        },
+        "encoder_main_command_dial": {
+          "kind": "encoder",
+          "pins": [
+            {
+              "port": 3,
+              "pin": 8
+            },
+            {
+              "port": 3,
+              "pin": 9
+            }
+          ],
+          "phase_ticks": 120000,
+          "rest_phase": 3
+        },
+        "encoder_sub_command_dial": {
+          "kind": "encoder",
+          "pins": [
+            {
+              "port": 3,
+              "pin": 11
+            },
+            {
+              "port": 3,
+              "pin": 12
+            }
+          ],
+          "phase_ticks": 120000,
+          "rest_phase": 0
         },
         "face_detector": {
           "kind": "face-detector",

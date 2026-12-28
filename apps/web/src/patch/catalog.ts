@@ -68,6 +68,8 @@ export interface PatchIndex {
   notes?: ReleaseNotes;
   sd_card_files?: SdCardFile[];
 }
+/** An official X-Processor 4 release: an install SD card and a rescue SD card per body. */
+export const xp4ImageMode = 'xp4-sd-boot-v2';
 const hash = /^[0-9a-f]{64}$/;
 const shortName = '[A-Z0-9_~-]{1,8}(?:\\.[A-Z0-9_~-]{1,3})?';
 /** Card paths use the 8.3 names the camera's file system reads. */

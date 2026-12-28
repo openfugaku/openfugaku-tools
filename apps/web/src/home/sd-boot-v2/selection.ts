@@ -1,6 +1,6 @@
 import { requestedBodies } from '../../bodies/routes';
 import type { SdCardFile } from '../../patch/catalog';
-import { conflicting, type CardCamera } from './plan';
+import { conflicting, rootFilesOnly, type CardCamera } from './plan';
 
 /** Shared by the homepage and release pages. Explicit links must work as a whole. */
 export function initialCameraSelection(
@@ -20,9 +20,11 @@ export function initialCameraSelection(
     return { ids: new Set(requested.map((camera) => camera.id)) };
   }
 
-  // Prefer the first cameras in release order when boot files conflict.
+  // Prefer the first cameras in release order when boot files conflict, and cameras that share an
+  // SD card over one that needs its own.
   const selected: CardCamera[] = [];
-  for (const camera of cameras)
+  const shareable = cameras.filter((camera) => !rootFilesOnly(camera));
+  for (const camera of [...shareable, ...cameras.filter(rootFilesOnly)])
     if (!conflicting([camera], selected, files).size) selected.push(camera);
   return { ids: new Set(selected.map((camera) => camera.id)) };
 }

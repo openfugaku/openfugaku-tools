@@ -14,9 +14,9 @@ use crate::{
     Limits,
     bulk::{Access, BulkError, Result, check_camera, hex},
 };
+use fujimod_catalog_bulk::{CmdCallback, WordValue};
 use fujimod_catalog_restart::{
     BootFlag, DeferredTimer, FirmwareRestart, RecIdle, RequestTransport, WakeConfiguration,
-    WordValue,
 };
 use fujimod_usb::{
     ff80::{
@@ -375,16 +375,17 @@ pub async fn request(
                 Err(_) => Ok(Requested::SessionEnded),
             }
         }
-        Some(RequestTransport::ConsoleCallback {
-            slot,
-            stock_callback,
-            stub_area,
-            stub_bytes,
-            translation,
-            ready_words,
-            data_cache_clean,
-            instruction_cache_sync,
-        }) => {
+        Some(RequestTransport::ConsoleCallback(callback)) => {
+            let CmdCallback {
+                slot,
+                stock_callback,
+                stub_area,
+                stub_bytes,
+                translation,
+                ready_words,
+                data_cache_clean,
+                instruction_cache_sync,
+            } = callback;
             require_words(
                 &mut access,
                 translation,

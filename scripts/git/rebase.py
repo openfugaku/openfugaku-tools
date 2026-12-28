@@ -10,7 +10,8 @@ has no pull request yet. ``--base`` names it instead of asking GitHub. The
 rebase is ``sync.py --onto BASE``: each commit not on ``origin/BASE`` is
 replayed onto it (commits it already has, such as a landed stacked base's, are
 dropped), uncommitted edits are carried, and the branch is pushed with
-``--force-with-lease``. Submodule checkouts on branches are rebased first, each
+``--force-with-lease``. A branch that origin lacks and that has no commits of
+its own is not pushed, so a merged branch that origin deleted stays deleted. Submodule checkouts on branches are rebased first, each
 onto its own pull request's base (or ``--base``), so the superproject's pin
 commits map to the rebased submodule commits. A detached submodule checkout is
 skipped.

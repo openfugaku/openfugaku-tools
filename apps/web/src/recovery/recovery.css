@@ -127,3 +127,12 @@
 .body-tools .recovery .recovery-led-download {
   background: var(--key2);
 }
+.recovery-rescue {
+  margin-top: 48px;
+  scroll-margin-top: 24px;
+}
+.recovery-rescue > h2 {
+  margin: 0 0 8px;
+  font-size: 22px;
+  font-weight: 600;
+}

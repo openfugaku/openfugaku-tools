@@ -20,7 +20,7 @@ import './install-steps.css';
 
 /** How a FujiMod download reaches the camera: SD boot v1, SD boot v2 or an installable update. */
 export type InstallKind =
-  | Exclude<FirmwareDownloadFormat, 'sd-card-recovery' | 'green-led'>
+  | Exclude<FirmwareDownloadFormat, 'sd-card-recovery' | 'sd-card-rescue' | 'green-led'>
   | 'sd-boot-v2';
 
 export interface InstallCamera {
@@ -43,8 +43,11 @@ export function InstallSteps(props: {
   cameras: readonly InstallCamera[];
   /** Names unzipped onto the SD card's top level. */
   files: readonly string[];
-  /** SD boot v2's root files: the one automatic boot starts, and those to delete to remove FujiMod. */
-  boot?: { automatic: string | null; remove: readonly string[] };
+  /**
+   * SD boot v2's root files: the one automatic boot starts, and those to delete to remove FujiMod.
+   * `rescue`: the Recovery page makes a rescue SD card for this camera.
+   */
+  boot?: { automatic: string | null; remove: readonly string[]; rescue?: boolean };
   download: JSX.Element;
   /** Called with a message when a camera lacks boot instructions. */
   onError?: (message: string) => void;
@@ -212,23 +215,35 @@ export function InstallSteps(props: {
           <h3>Start FujiMod without holding buttons</h3>
           <p>To avoid needing to hold these buttons when starting the camera:</p>
           <ul class="install-options">
-            <li>
-              Turn on <strong>SET-UP → POWER MANAGEMENT → HIGH PERFORMANCE</strong> or{' '}
-              <strong>QUICK START</strong>. In these modes, your camera sleeps instead of powering
-              off so that it can start faster. FujiMod will remain active while the camera is
-              sleeping.
-            </li>
+            <Show when={!props.boot?.rescue}>
+              <li>
+                Turn on <strong>SET-UP → POWER MANAGEMENT → HIGH PERFORMANCE</strong> or{' '}
+                <strong>QUICK START</strong>. In these modes, your camera sleeps instead of powering
+                off so that it can start faster. FujiMod will remain active while the camera is
+                sleeping.
+              </li>
+            </Show>
             <li>
               <strong>SET-UP → FUJIMOD SET-UP → BOOT SETUP</strong> → choose{' '}
               <strong>AUTOMATIC</strong>. This modifies the camera firmware to automatically boot{' '}
               <code>{props.boot?.automatic}</code> from the SD card if present. Modifying firmware
-              is risky, so a complete backup will be performed first.{' '}
+              is risky, so{' '}
+              {props.boot?.rescue
+                ? 'the camera first backs up its internal data to the SD card.'
+                : 'a complete backup will be performed first.'}{' '}
               <em>
                 If you change SD cards or remove FUJIMOD files, your camera will start the original
                 firmware.
               </em>
             </li>
           </ul>
+          <Show when={props.boot?.rescue}>
+            <p class="install-rescue">
+              Use a full battery, and do not switch the camera off until its message clears. If the
+              change is interrupted and the camera no longer starts, make a{' '}
+              <a href="/recovery/#rescue">rescue SD card</a>.
+            </p>
+          </Show>
         </aside>
         <aside class="install-aside">
           <h3>Remove FujiMod</h3>

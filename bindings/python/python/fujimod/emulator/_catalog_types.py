@@ -1382,6 +1382,17 @@ class ClockRegisters(TypedDict, total=False):
     low: Required[int]
 
 
+class CmdCallback(TypedDict, total=False):
+    data_cache_clean: Required[int]
+    instruction_cache_sync: Required[int]
+    ready_words: Required[list[WordValue]]
+    slot: Required[int]
+    stock_callback: Required[int]
+    stub_area: Required[int]
+    stub_bytes: Required[int]
+    translation: Required[list[WordValue]]
+
+
 class CodeCheck(TypedDict, total=False):
     address: Required[int]
     name: Required[str]
@@ -3072,6 +3083,7 @@ Firmware = TypedDict(
         "id": Required["str"],
         "installation": NotRequired["FirmwareInstallation | None"],
         "layouts": NotRequired["FirmwareLayouts | None"],
+        "picture_calibration": NotRequired["PictureCalibration | None"],
         "reset_release": NotRequired["HardwareResetRelease | None"],
         "schema": Required["int"],
         "start": NotRequired["RunStart | None"],
@@ -4547,7 +4559,7 @@ class ManualReference(TypedDict, total=False):
     url: Required[str]
 
 
-type Mechanism = MechanismVariant0 | MechanismVariant1
+type Mechanism = MechanismVariant0 | MechanismVariant1 | MechanismVariant2
 
 
 class MechanismVariant0(TypedDict, total=False):
@@ -4604,6 +4616,15 @@ class MechanismVariant1(TypedDict, total=False):
     unlink: Required[int]
     value: Required[int]
     write: Required[int]
+
+
+class MechanismVariant2(TypedDict, total=False):
+    arena_address: Required[int]
+    arena_bytes: Required[int]
+    build: Required[int]
+    callback: Required[CmdCallback]
+    code_checks: Required[list[CodeCheck]]
+    kind: Required[Literal["xp5_runtime"]]
 
 
 type MemoryKind = Literal["dram", "rom", "sram", "tcm"]
@@ -5460,6 +5481,11 @@ class PhysicalControlsVariant0(TypedDict, total=False):
     firmware_update: NotRequired[BootCombination]
     sd: NotRequired[BootCombination]
     service: NotRequired[BootCombination]
+
+
+class PictureCalibration(TypedDict, total=False):
+    card_raw_level_gain: Required[int]
+    card_raw_shading: NotRequired[list[int] | None]
 
 
 type PictureLayout = Literal["abgr8888-straight"]

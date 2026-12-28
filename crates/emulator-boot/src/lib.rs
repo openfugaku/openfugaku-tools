@@ -1091,7 +1091,12 @@ pub fn startup_path(resolved: &ResolvedConfiguration) -> Result<StartupPath, Str
     }
     let soc = resolved.reference.soc.id.as_str();
     match (resolved.inputs.as_ref(), soc) {
-        (Some(RunInputs::Xp5(_)), _) => Ok(StartupPath::Xp5),
+        #[cfg(feature = "xp5-loader")]
+        (Some(RunInputs::Xp5(_)), _) => {
+            xp5::bundled(&resolved.configuration.firmware_id).map(|_| StartupPath::Xp5)
+        }
+        #[cfg(not(feature = "xp5-loader"))]
+        (Some(RunInputs::Xp5(_)), _) => Err("XP5 loader support is not enabled".into()),
         (Some(RunInputs::Xp4(_)) | None, "xp4" | "xpp") => Ok(StartupPath::Application),
         (None, "exr2") => Err(format!(
             "body {} has no device list yet",
