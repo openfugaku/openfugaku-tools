@@ -170,8 +170,9 @@ Two rules of the firmware for whoever writes this file:
 
 In the emulator the firmware's own import (`0x13f1b24`) took over a file with
 names at 5964. They were in the next file it made and in the flash, and after a
-cold start the interface showed them. The names have not been read back from a
-camera yet.
+cold start the interface showed them. On 2026-12-28 an X-E5 took over names
+written there over USB. They were in the next files it sent, and version 1.1.5
+showed them.
 
 ## Tested on a camera
 
@@ -206,6 +207,8 @@ One X-E5 with factory 1.12 firmware:
   Switching off from the live view and from the menu shows the goodbye, and
   nothing else flashes up. A recipe written over USB arrived. With the camera
   held upright, the exposure compensation lay over the ISO value.
+- **2026-12-28, version 1.1.5, installed as an update:** starts without a card.
+  Recipe names written over USB appear.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
 screen. Version 1.1.1 corrects two faults of version 1.1 that the emulator
@@ -225,13 +228,13 @@ second row when the camera is held upright. While the exposure is locked, "AEL"
 takes the place of the image quality, because it touched a long ISO value. The
 names did not arrive: the camera drops that part of a settings file.
 
-This revision, version 1.1.5, reads the names from
-[another place](#recipe-names-for-fs1-to-fs3). It has so far run only in this
-repository's emulator. 37 key sequences through both menus and playback ended on
-the expected page and row.
+Version 1.1.5 reads the names from
+[another place](#recipe-names-for-fs1-to-fs3). In the emulator, 37 key sequences
+through both menus and playback ended on the expected page and row.
 
 **Not tested on a camera:** a full session of shooting or recording, every
-single page of the menu, and other lenses than the owner's. The camera ran in
+single page of the menu, and other lenses than the owner's. The upright live view
+of version 1.1.4 has only been checked in the emulator. The camera ran in
 German; the emulator also in English and with single pages in Spanish, Chinese
 and Arabic. The remaining languages are untested. Do not rely on this for
 photographs that matter.
@@ -255,6 +258,8 @@ photographs that matter.
 - Some rarely used pages keep parts of the firmware's look: the tone curve, the
   keyboard for text input and the Frame.io status.
 - The histogram colours are the firmware's.
+- Playback shows the film of a picture, not the name of the recipe. A picture
+  does not store that name.
 - Switched off during playback, the camera shows no goodbye. The firmware draws
   nothing more there.
 
