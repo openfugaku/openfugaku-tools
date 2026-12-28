@@ -91,13 +91,18 @@ compared byte by byte afterwards:
 - a setup with one foreign bit: the page does not appear, and the camera starts
   as if there were no card
 
-On a camera: the same bytes at the same places have started an X-E5 without card
-and dials since 2026-12-28, with the interface versions 1.0 and 1.1. They were
-written by an earlier page on a 1 GB card. The small card in this directory has
-not run on a camera yet.
+On a camera, an X-E5 with firmware 1.12, on 2026-12-28:
 
-**Not tested:** a Fujifilm firmware update with the interface installed. Remove
-it before you update.
+- This install card updated the interface from version 1.1 to 1.1.1. The page
+  reported "Installed" with the setup checksum `76210b67`. The camera then
+  started version 1.1.1 without card and dials.
+- The first install on that camera, version 1.0, and the update to 1.1 were
+  written by an earlier page on a 1 GB card, with the same bytes at the same
+  places.
+
+**Not tested on a camera:** the first install and removing with this card, and a
+Fujifilm firmware update with the interface installed. Remove it before you
+update.
 
 ```sh
 python3 research/xe5-112-interface/install/test_install.py

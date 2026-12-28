@@ -152,14 +152,15 @@ One X-E5 with factory 1.12 firmware:
   page, and from Photo to Setup both icons sometimes showed the accent colour.
   In the second one the owner saw neither fault again and named two small ones:
   the icon of Setup lit up late, and in playback a dark strip lay under the
-  values until the next picture. Commit `0e38b591` corrects both, so far tested
-  only in the emulator.
+  values until the next picture. Commit `0e38b591` corrects both.
+- **2026-12-28, version 1.1.1, [installed](install/) in the camera:** it starts
+  without a card and without the dials. The owner found both of these faults
+  gone and the accent colour kept.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
-screen. This revision, version 1.1.1, was started from the 1 GB card in this
-repository's emulator, from a true cold start. It corrects two faults of
-version 1.1 that the emulator showed: opening Bluetooth in the simple menu
-started pairing at once, and entering Setup could change the accent colour.
+screen. Version 1.1.1 also corrects two faults of version 1.1 that only the
+emulator had shown: opening Bluetooth in the simple menu started pairing at once,
+and entering Setup could change the accent colour.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
