@@ -1051,9 +1051,10 @@ is_blank:;
   return 0;
 }
 
-// Keys. Events: 1 MENU, 60 up, 62 right, 64 down, 66 left; +0x400 held, +0x800 released.
+// Keys. Events: 1 MENU, 9 BACK, 60 up, 62 right, 64 down, 66 left; +0x400 held, +0x800 released.
 // On the start page the keys go from icon to icon, and OK or down in the last row opens the category. In every list
 // right goes in and left goes back, at last to the start page.
+#define BACK 9
 static int sending;
 static void press(u32 t) {
   u32 m[2] = {t, 0};
@@ -1082,6 +1083,22 @@ static void send_step(u32 t) {
   else if (t != 62) draw_again();
 }
 static int loading(void) { return pending && clock_ms() - since < 2500; }
+// Setup and Net (playback: the same two) are the second part of the menu. While the firmware loads the other part it
+// draws nothing, and a fade stands still. So the new icon first lights up completely; only then the step is sent.
+static int chosen_icon(void) { return aim < 0 ? category : aim; }
+static int in_second_part(int i) { return i >= (in_playback ? 1 : simple ? SETUP : 5); }
+static int must_wait(void) {
+  u32 t = clock_ms() - aimed;
+  return in_second_part(category) != in_second_part(category + (aim > category ? 1 : -1)) &&
+         (t < 100 || (t < 600 && fade_running()));
+}
+// The icon to which a key leads from icon i; -1 = it opens the category
+static int next_icon(int i, u32 t) {
+  int to = i + (t == 62 ? 1 : t == 66 ? -1 : t == 60 ? -COLUMNS : 0);
+  if (t == 64 && i / COLUMNS < last_tab / COLUMNS) to = i + COLUMNS < last_tab ? i + COLUMNS : last_tab;
+  if (t == 1 || (t == 64 && to == i)) return -1;
+  return to < 0 || to > last_tab ? i : to;
+}
 static void catch_up(int image) {
   if (sending) return;
   if (pending) {
@@ -1100,7 +1117,8 @@ static void catch_up(int image) {
   }
   while (!pending) {
     if (aim == category || !in_tabs) aim = -1;
-    if (aim >= 0) {
+    int to = queued ? next_icon(chosen_icon(), queue[0]) : 0, closes = queued && queue[0] == BACK;
+    if (aim >= 0 && !closes && (!must_wait() || to < 0)) {
       wanted = category + (aim > category ? 1 : -1);
       send_step(aim > category ? 64 : 60);
       continue;
@@ -1109,15 +1127,17 @@ static void catch_up(int image) {
     u32 t = queue[0];
     queued--;
     for (int i = 0; i < queued; i++) queue[i] = queue[i + 1];
-    if (!in_tabs) {
+    if (!in_tabs || closes) {
+      aim = -1;
       press(t);
       continue;
     }
-    int to = category + (t == 62 ? 1 : t == 66 ? -1 : t == 60 ? -COLUMNS : 0);
-    if (t == 64 && category / COLUMNS < last_tab / COLUMNS)
-      to = category + COLUMNS < last_tab ? category + COLUMNS : last_tab;
-    if (t == 1 || (t == 64 && to == category)) send_step(62);
-    else if (to >= 0 && to <= last_tab) aim = to;
+    if (to < 0) send_step(62);
+    else if (to != chosen_icon()) {
+      aim = to;
+      aimed = clock_ms();
+      if (aim == category || must_wait()) draw_again();
+    }
   }
 }
 static void tab_key(u32 t) {
@@ -1127,7 +1147,7 @@ static void tab_key(u32 t) {
 static void arrived(void) {
   if (in_tabs) expected = 0;
   if (!opening && !waiting()) catch_up(1);
-  if ((pending || queued) && !fade_running()) wait(90);
+  if ((pending || queued || aim >= 0) && !fade_running()) wait(90);
 }  // each time the categories are built
 // The switch row: the menu closes, gets its other lists and opens again with the start page
 static void switch_menu(void) {
@@ -1135,7 +1155,7 @@ static void switch_menu(void) {
   keep_choices();
   switched = 1;
   switching = clock_ms() | 1;
-  press(9);
+  press(BACK);
 }
 // Pairing only starts from Net, a category that the simple menu does not have: the full menu opens there, and RIGHT
 // keys lead over the start page to its page "Bluetooth and smartphone", where the cursor is on the entry already. The
@@ -1147,8 +1167,8 @@ static int at_pairing(void) {
 static void pair(void) {
   pairing = 1;
   switching = clock_ms() | 1;
-  press(9);
-  press(9);  // Bluetooth, Setup
+  press(BACK);
+  press(BACK);  // Bluetooth, Setup
 }
 static void lead(void) {
   if (!way) return;
@@ -1165,7 +1185,7 @@ static void retry(void) {
   if (quiet ? opening != 0 : waiting()) {
     if (at_categories()) return;
     press(66);
-  } else if (pending || queued) catch_up(1);
+  } else if (pending || queued || aim >= 0) catch_up(1);
   else return;
   if (!fade_running()) wait(90);
 }
@@ -1203,6 +1223,10 @@ void key(u32* m) {
     if (!kind) tab_key(1);
     return;
   }  // OK while the other part of the menu is being loaded: right after it
+  if (in_tabs && t == BACK && (loading() || (MENU_OPEN && aim >= 0))) {
+    if (!kind) tab_key(BACK);
+    return;
+  }  // the same for BACK; the firmware counts the menu as closed meanwhile
   if (MENU_OPEN && main_page && foreign < 4 && !window && !opening && !waiting() && (t == 1 || t == 62 || t == 68)) {
     if (own_row && !in_tabs) {
       if (!kind) begun = own_row;
@@ -1237,12 +1261,14 @@ void key(u32* m) {
     if (kind == 0x800 ? opening != 0 : !MENU_OPEN) opening = clock_ms() | 1;
     if (!MENU_OPEN) {
       main_page = sub_page = 0;
+      aim = -1;
       if (!kind) prepare_menu();
     }
     send_key(m);
     return;
   }  // MENU while no menu is open (otherwise it is OK)
   if (!MENU_OPEN && !opening && !loading()) {
+    aim = -1;
     send_key(m);
     return;
   }
@@ -1283,6 +1309,10 @@ void key(u32* m) {
                : (t == 38 && at_top) || (t == 39 && at_bottom) || (t == 70 && first_tab && sheet == 0) ||
                      (t == 71 && end_tab && sheet >= pz_alt - 1)))
     return;  // dials: 38/39 row, 70/71 page
+  if (in_tabs && (t == 38 || t == 39)) {
+    if (!kind) tab_key(t == 39 ? 62 : 66);
+    return;
+  }
   if (t != 60 && t != 62 && t != 64 && t != 66) {
     send_key(m);
     return;
@@ -1290,7 +1320,7 @@ void key(u32* m) {
   if (in_tabs) {
     if (kind == 0x800) return;
     swallowed = t;
-    if (t == 62 || t == 66 || (t == 64 && !kind)) tab_key(t);
+    if (t == 62 || t == 66 || !kind) tab_key(t);
     return;
   }
   if (t == 60 && at_top) {

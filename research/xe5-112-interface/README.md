@@ -155,10 +155,16 @@ One X-E5 with factory 1.12 firmware:
   only in the emulator.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
-screen. This revision, version 1.1.1, was started from the 1 GB card in this
-repository's emulator, from a true cold start. It corrects two faults of
-version 1.1 that the emulator showed: opening Bluetooth in the simple menu
-started pairing at once, and entering Setup could change the accent colour.
+screen. Version 1.1.1 corrects two faults of version 1.1 that the emulator
+showed: opening Bluetooth in the simple menu started pairing at once, and
+entering Setup could change the accent colour.
+
+This revision, version 1.1.2, has so far run only in this repository's emulator.
+On the camera the step from Photo to Setup seemed to stall: the firmware loads
+the second part of its menu there, and in 1.1.1 it did so in the middle of the
+fade. Now the mark moves first and the loading starts after the fade. Keys
+pressed meanwhile count, BACK included. 37 key sequences through both menus and
+playback ended on the expected page and row.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in

@@ -144,7 +144,7 @@ FIRST_CATEGORY = (
 
 
 def category(drawing: Path) -> bytes:
-    upwards = [
+    upwards: Path = [
         (q[0], *(-v if i % 2 else v for i, v in enumerate(q[1:]))) for q in drawing
     ]
     return tintable(48, 48, (upwards, NON_ZERO), stroke=LINE)
