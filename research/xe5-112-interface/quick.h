@@ -1,5 +1,6 @@
 // Quick menu (Q): 4 x 4 fields without tiles, name quiet, value large; the selected field has the gold mark.
 #pragma once
+#include "change.h"
 #include "toolkit.h"
 #include "values.h"
 static u16 named;  // fields whose name is already in this picture
@@ -11,12 +12,15 @@ static void field_text(El* e, u32 id, int x, int y, int h, u32 c, int bold) {
 }
 static El* quick_menu(El* e, int x, int y) {
   u32 b = e->image & 0xffffff;
-  int s = x / 160, z = (y - 84) / 87, x0 = LEFT + s * 148, y0 = 92 + z * 87;
+  int s = x / 160, z = (y - 84) / 87, x0 = LEFT + s * 146, y0 = 92 + z * 87;
   if (e->type == 14 && e->w == 640) {
     named = 0;
     return box(e, 0, 0, 640, 480, 0, 100);
   }
-  if (e->type == 14 && e->w == 160) return box(e, x0 - 15, y0 + 43, 3, 20, GOLD, 100);
+  if (e->type == 14 && e->w == 160) {
+    static Selection field;
+    return gold_mark(e, &field, x0 - 17, y0 + 43, 3, 20);
+  }
   if (b == 0xbbf) return 0;  // "ISO": already part of the value
   if ((e->image >> 24) != 0xff || !b || s < 0 || s > 3 || z < 0 || z > 3) return 0;
   int l;

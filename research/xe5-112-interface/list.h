@@ -2,6 +2,7 @@
 // firmware draws names and values one by one and scattered; here they are collected and set as one page: six large
 // rows, and longer pages scroll with the selection.
 #pragma once
+#include "fade.h"
 #include "simple.h"
 #include "toolkit.h"
 #include "values.h"
@@ -16,9 +17,9 @@ typedef struct {
 // (1 = from w to w2, 2 = from w on)
 static Row rows[11];
 static int selected = -1, painted = 1, selection, row_count, choices,
-           leads_on;   // leads_on: the firmware shows an arrow beside the selected row
-static int deeper;     // choice window: another page lies behind the selected choice
-static int on_switch;  // the selected row leads to the other menu (simple.h)
+           leads_on;  // leads_on: the firmware shows an arrow beside the selected row
+static int deeper;    // choice window: another page lies behind the selected choice
+static u32 own_row;   // label of the selected row if it is one of ours (simple.h)
 static int leaf,
     main_list;  // page on which nothing leads deeper: rows without arrows; choices: a list of choices, not of settings
 static int current = -1;  // row of the value that is set now
@@ -31,7 +32,7 @@ static void list_clear(void) {
   u8* p = (u8*)rows;
   for (u32 i = 0; i < sizeof(rows); i++) p[i] = 0;
   selected = current = -1;
-  painted = choices = leads_on = leaf = on_switch = 0;
+  painted = choices = leads_on = leaf = own_row = 0;
 }
 // Plain string: in the element, or as a pointer in place of the text number (for example "WC  0 MG  0")
 static const u8* plain_string(El* e) {
@@ -53,7 +54,7 @@ static u32 read_text(El* e) {
       if (f >= sizeof(FUNCTION_TEXT) / 2 || !FUNCTION_TEXT[f]) return text_id ? value_name(text_id) : 0;
       text_id = FUNCTION_TEXT[f];
     }  // symbol of a function: the name of the function
-    if (text_id == SWITCH_LABEL) return text_id;
+    if (IS_OWN(text_id)) return text_id;
     if (!text_id || text_id >= 0x1379) return 0;
     u32 id = simple_name(text_id);
     if (id) return id;
@@ -139,21 +140,20 @@ static int is_off(u32 id) {
   while (*w && *t == (u8)*w) w++, t++;
   return !*w && !*t;
 }
-static void paint_row(Row* z, int y, int bright) {
+static void paint_row(Row* z, int y, int bright, int lit) {  // bright: the selected row, lit: drawn in its colours
   El* m = z->n ? z->n : z->w;
-  u32 c = bright ? BRIGHT : z->off ? DIM : NORMAL, cw = bright ? GOLD : z->off ? DIM : VALUE;
+  u32 c = lit ? BRIGHT : z->off ? DIM : NORMAL, cw = lit ? GOLD : z->off ? DIM : VALUE;
   int xr = RIGHT;
-  if (bright) draw(box(m, LEFT - 17, y + 4, 4, 27, GOLD, 100));
   if (!z->w || is_blank(z->w)) {
     u32 what = z->n ? z->n->image : 0;
     // "On" of the FS dials and both AF modes lead deeper; "Off" and the digital microprism (0xa55) never do
     int on = what == 0x1362 || what == 0x11d0 || what == 0x11d1;
     int end = is_off(z->name) || what == 0xa54 || what == 0xa55 || (bright && !leads_on && !main_list && !has_values);
     if (on && bright) deeper = 1;
-    if ((!choices && !leaf && !end) || on)
-      draw(icon_element(m, ICON_NEXT, RIGHT - 22, y + 4, 28, bright ? GOLD : VALUE));
-    xr -= 40;
-    u32 film = choices ? 0 : dial_film(what);
+    int color_row = what == ACCENT_LABEL;
+    if ((!choices && !leaf && !end && !color_row) || on) draw(icon_element(m, ICON_NEXT, RIGHT - 22, y + 4, 28, cw));
+    if (!color_row) xr -= 40;
+    u32 film = choices ? 0 : color_row ? store_text(ACCENTS[accent_number].names[!german()]) : dial_film(what);
     if (film) xr -= fit_text(m, film, xr, y + 5, S_VALUE, 280, cw, 1, 0) + 24;
   }  // no value: another page lies behind it
   else {
@@ -196,7 +196,7 @@ static void paint_row(Row* z, int y, int bright) {
     if (z->mark) {
       char t[4] = "FS1";
       t[2] += z->mark - 1;
-      write_text(m, t, LEFT + b + 12, y + 13, 20, bright ? GOLD : DIM, 0, 0);
+      write_text(m, t, LEFT + b + 12, y + 13, 20, lit ? GOLD : DIM, 0, 0);
     }
   } else if (z->n) {
     El* k = camera_text(z->n, LEFT, y + 4, c);
@@ -223,7 +223,9 @@ static int row_y(int i) {
   return q < 0 || q >= VISIBLE ? -1 : TOP + q * PITCH;
 }
 static void dot(El* m, int x, int y, int d, u32 c) { draw(image(m, IMAGE_DOT, x, y, (d * 8 + 4) / 9, d, c)); }
-static void paint_list(void) {
+static void page_title(El*, u32), page_dots(El*);
+static void paint_list(u32 page) {
+  static Selection row, top;
   if (painted) return;
   painted = 1;
   u8 r[11];
@@ -242,7 +244,7 @@ static void paint_list(void) {
   }
   row_count = n;
   if (w >= 0) selection = w;
-  on_switch = w >= 0 && rows[r[w]].n->image == SWITCH_LABEL;
+  own_row = w >= 0 && IS_OWN(rows[r[w]].n->image) ? rows[r[w]].n->image : 0;
   int ranges = 0;  // AF range: only a range of its own (after "Off") leads deeper
   has_values = 0;
   for (int i = 0; i < n; i++)
@@ -251,7 +253,41 @@ static void paint_list(void) {
   for (int i = 0; i < n; i++) ranges |= rows[r[i]].span;
   if (ranges) leaf = 1;
   El* m = rows[r[0]].n;
-  for (int k = 0; k < VISIBLE && k < n; k++) paint_row(&rows[r[k + from]], TOP + k * PITCH, k + from == w);
+  int before = selected_before(&row, w, page), top_before = selected_before(&top, from, page);
+  if (top_before >= 0) {  // the rows roll up or down, under the title; the mark stays, and with it the colours
+    if (changing) changing = ROLL;
+    roll = (from - top_before) * PITCH * SCREEN_H / 480;
+    fresh = 1;
+    for (int k = 0; k < n; k++)
+      if (k >= (from < top_before ? from : top_before) && k < (from < top_before ? top_before : from) + VISIBLE)
+        paint_row(&rows[r[k]], TOP + (k - from) * PITCH, k == w, k == w);
+    fresh = 2;
+    draw(box(m, 0, 0, 640, TOP - 6, 0, 100));
+    draw(box(m, 0, TOP + VISIBLE * PITCH - 8, 640, 28, 0, 100));
+    page_title(m, 0);
+    if (main_list) page_dots(m);
+    fresh = 0;
+  } else
+    for (int k = from; k < from + VISIBLE && k < n; k++) {
+      int y = TOP + (k - from) * PITCH, turns = before >= 0 && (k == w || k == before);
+      if (turns) {
+        paint_row(&rows[r[k]], y, k == w, k != w);
+        fresh = 1;
+        draw(box(m, LEFT - 4, y - 4, 640 - LEFT - 12, PITCH - 6, 0, 100));
+      }
+      paint_row(&rows[r[k]], y, k == w, k == w);
+      fresh = 0;
+    }
+  if (w >= 0) {
+    if (before >= 0 && top_before < 0 && before >= from && before < from + VISIBLE) {
+      int y = TOP + (before - from) * PITCH + 4;
+      draw(box(m, LEFT - 17, y, 4, 27, GOLD, 100));
+      fresh = 1;
+      draw(box(m, LEFT - 17, y, 4, 27, 0, 100));
+    }
+    draw(box(m, LEFT - 17, TOP + (w - from) * PITCH + 4, 4, 27, GOLD, 100));
+    fresh = 0;
+  }
   int q = current >= 0 && current != selected ? row_y(current) : -1;
   if (q >= 0) dot(m, LEFT - 19, q + 13, 9, GOLD);
   if (n > VISIBLE) {

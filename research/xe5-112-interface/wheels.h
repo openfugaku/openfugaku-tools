@@ -86,7 +86,7 @@ static El* movie_mode(El* e, int x, int y) {
   lx = without_mark = 0;
   if (e->type == 15 && y == 320) {
     u32 id = read_text(e);
-    if (id) draw(text_element(e, id, LEFT, 392, S_TEXT, VALUE, 0, 0));
+    if (id) draw(text_element(e, id, EDGE, 392, S_TEXT, VALUE, 0, 0));
     return 0;
   }
   if (e->type == 19 && y == 320) {
@@ -118,7 +118,7 @@ static El* movie_format(El* e, int x, int y) {
       fit_text(e, id,
                x == 460   ? RIGHT - 74
                : x == 553 ? RIGHT
-                          : LEFT,
+                          : EDGE,
                y < 370 ? 370 : 410, S_TEXT, 520, y < 370 ? VALUE : MUTED, x >= 460, 0);
   }
   return 0;
@@ -139,7 +139,7 @@ static El* date_and_time(El* e, int x, int y) {
   u32 id = read_text(e);
   if (!id) return 0;
   if (y < 100)
-    draw(text_element(e, city(id), x < 200 ? RIGHT : LEFT, 440, S_TEXT, MUTED, x < 200, 0));  // time zone, city
+    draw(text_element(e, city(id), x < 200 ? RIGHT : EDGE, 440, S_TEXT, MUTED, x < 200, 0));  // time zone, city
   else if (order) draw(text_element(e, id, LEFT, line, h, k ? FAINT : PHOTO_BRIGHT, 0, 0));
   else
     draw(text_element(e, id, x > 560 ? RIGHT : x + (e->a28 & 0xffff) / 2, line, h, k ? FAINT : PHOTO_BRIGHT,
@@ -179,14 +179,14 @@ static El* flash(El* e, int x, int y) {
     El* i = as_icon(k);
     return i ? i : k;
   }
-  if (b == 0xd42) return write_text(e, german() ? "Aus" : "Off", LEFT, y + 2, S_VALUE, BRIGHT, 0, 0), (El*)0;
+  if (b == 0xd42) return write_text(e, german() ? "Aus" : "Off", EDGE, y + 2, S_VALUE, BRIGHT, 0, 0), (El*)0;
   if (e->type == 13 && b >= 0x16c && b <= 0x16f)
     return write_text(e,
                       b == 0x16c   ? "TTL"
                       : b == 0x16e ? "Zoom"
                       : b == 0x16f ? german() ? "Winkel" : "Angle"
                                    : "",
-                      x < 200 ? LEFT : 330, y, S_TEXT, DIM, 0, 0),
+                      x < 200 ? EDGE : 330, y, S_TEXT, DIM, 0, 0),
            (El*)0;
   El* k = copy(e);
   place(k, x < 370 ? x - 73 : x - 48, y);

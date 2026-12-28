@@ -1,7 +1,8 @@
 // Transitions: the same everywhere. The new page fades in softly and the old one stays until then; nothing slides.
 // The firmware can fade elements whose a64 is set, picture by picture (command ANIMEFADE); fade() starts that when the
-// page changes. When only the selection moves, the picture changes at once.
+// page changes. How the selection moves within a page is in change.h.
 #pragma once
+#include "change.h"
 #include "toolkit.h"
 #define FADE_MS 180
 typedef void (*Animation)(int on, u32 kind, u32 axis, int from, int until, int ms, int curve, int, u64 loop, u64, u64,
@@ -13,18 +14,22 @@ typedef void (*Animation)(int on, u32 kind, u32 axis, int from, int until, int m
          // below 0x100
 #define PAGE_PHOTO 1
 #define PAGE_PLAYBACK 2
-static u32 fade_page, fade_before, fade_at;  // page shown, the one before, start of the fade
+static u32 fade_before;  // the page before fade_page, the one shown; fade_at: start of the fade
+static void retry(void);
 static void fade_off(void) {
   fade_at -= FADE_MS;
   animation(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  retry();
 }  // to the end
-static u32 fade_next, fade_parent,
-    hold_at;  // page being built; page below the choice window; time of a key that leads deeper through it
+// A fade that changes nothing: fade_off() is called after `ms`
+static void wait(int ms) { animation(1, 0x10, 0, 100, 100, ms, 0, 0, 0, 0, 0, 0, 0, fade_off, 0x60c2e34); }
+// fade_next: page being built; fade_parent: page below the choice window; hold_at: time of a key that leads deeper
+// through it
+static u32 fade_parent, hold_at;
 static int fade_running(void) { return fade_next != fade_page || clock_ms() - fade_at < FADE_MS + 120; }
 static void fade(u32 k) { fade_next = k; }  // the last call wins: a choice window lies above its page
 // The picture is built (replaces bl 0x64f04ec at 0x64f21dc): if the page has changed, the fade starts here
 int step(void) {
-  on_black = 0;
   headed = 0;
   u32 t = clock_ms() - fade_at;
   if (fade_next != fade_page && !(hold_at && fade_next == fade_parent && clock_ms() - hold_at < 1500)) {
@@ -32,12 +37,25 @@ int step(void) {
     fade_before = fade_page;
     fade_page = fade_next;
     fade_at = clock_ms();
+    fade_kind = NEW_PAGE;
+  } else if (changing) {
+    fade_kind = changing;
+    fade_at = clock_ms();
+    t = 0;
   }
+  changing = 0;
+  if (fade_kind != NEW_PAGE)  // only the new state takes part
+    for (int i = 0; i < 21; i++)
+      for (u32* k = *(u32**)(0x5ef4dd8UL + 16 * i); k; k = *(u32**)k) k[0x4c / 4] = IS_FRESH(i);
   if (!t || (t < FADE_MS - 30 && !*(volatile u32*)0x5ef5278)) {  // the firmware sometimes aborts it: go on where it was
     // A picture every 30 ms, and the firmware ends one step before the final value: aim one step beyond 100
-    int n = (FADE_MS - t) / 30, from = n > 1 ? 20 + 80 * t / FADE_MS : 100;
-    animation(1, 0x10, 0, from, n > 1 ? from + ((100 - from) * n + n - 2) / (n - 1) : 100, FADE_MS - t, 0, 0, 0, 0, 0,
-              0, 0, fade_off, 0x60c2e34);
+    int n = (FADE_MS - t) / 30, least = fade_kind == NEW_PAGE ? 20 : 0,
+        from = n > 1 ? least + (100 - least) * t / FADE_MS : 100;
+    if (fade_kind == ROLL)
+      animation(1, 1, 0, roll * (int)(FADE_MS - t) / FADE_MS, 0, FADE_MS - t, 0, 0, 0, 0, 0, 0, 0, 0, 0x60c2e34);
+    else
+      animation(1, 0x10, 0, from, n > 1 ? from + ((100 - from) * n + n - 2) / (n - 1) : 100, FADE_MS - t, 0, 0, 0, 0, 0,
+                0, 0, fade_off, 0x60c2e34);
   }
   return ((int (*)(void))0x64f04ec)();
 }
@@ -45,11 +63,9 @@ static int has_picture(u32 k) { return k <= PAGE_PLAYBACK; }
 static int was(int (*f)(u32)) {
   return f(fade_page) || (fade_running() && f(fade_before));
 }  // was true for the page the fade comes from
-static int no_tabs(u32 k) { return !(k & PAGE_MAIN) || k >> 31; }
 static int backdrop_new(void) {
   return was(has_picture);
 }  // the black background only fades in over a photo, otherwise it is already there
-static int tabs_new(void) { return was(no_tabs); }  // the categories fade in if they were not there before
 static void fixed_page(u32 k) {
   fade(k);
   fadable = fade_running();

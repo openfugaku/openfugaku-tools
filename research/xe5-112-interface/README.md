@@ -21,10 +21,12 @@ and the card builder checks every word it replaces.
   few key presses. "All settings" in Setup switches to the full menu, and
   "Simple menu" there switches back. [`menu.json`](menu.json) says what is in
   it.
-- **Menus:** the categories are words in one row at the top, the selected one
-  in gold. A fine line separates them from six large rows with their values.
-  Sub pages have the same head with their title in it. An arrow marks each row
-  that leads deeper. Down at the last row goes on to the next category.
+- **Start page:** MENU shows the categories as large line icons, the selected
+  one in the accent colour.
+- **Lists:** a large title and six large rows with their values, no lines or
+  boxes. An arrow marks each row that leads deeper. Down at the last row goes on
+  to the next category.
+- **Accent colour:** gold, red, orange, green, blue or white, chosen in Setup.
 - **Live view:** shutter speed, aperture, ISO and an exposure scale in one bar
   below the picture; film simulation, image quality and battery above it. The
   information display, the level and the grid follow the same style. With the
@@ -37,15 +39,18 @@ and the card builder checks every word it replaces.
   canisters.
 - **Viewfinder:** the same design in its own proportions.
 - **Start:** a splash screen, and no live picture before it.
-- **Transitions:** a short cross-fade everywhere, without sideways motion.
+- **Transitions:** a short cross-fade between pages and when the selection
+  moves. Only a long list rolls, by one row. Nothing moves sideways.
 - **Type and icons:** [Geist](https://github.com/vercel/geist-font) with its
   own anti-aliased renderer, and line icons drawn for this interface. Characters
   that Geist lacks, such as Chinese, are still drawn by the firmware.
 
-It changes no setting and adds none. Every value, limit and side effect is the
-firmware's. Settings that the simple menu leaves out keep their values. The
-choice between the two menus is not stored: each start begins with the simple
-one.
+Every value, limit and side effect of the camera's settings is the firmware's.
+Settings that the simple menu leaves out keep their values. The interface stores
+one byte of its own, the accent colour and the choice of the menu. It lies in a
+setting that this camera does not use (see
+[the findings](#findings-that-apply-to-other-x-e5-work)). The firmware saves it
+with all others when the camera is switched off.
 
 ## Build it
 
@@ -60,15 +65,15 @@ cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
     --ram-patches build/xe5-interface/interface.json
 ```
 
-`build.py` writes 70 changed words and one 76 KB payload. Another compiler
+`build.py` writes 70 changed words and one 78 KB payload. Another compiler
 gives another payload, so these hashes hold only for Apple clang 21.0.0 with
 LLD 23.1.4:
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 76,288        | `4ad3f0a30846401fe0f141be346e5925045da011be6ac3c11b352c08f10f9a21` |
-| `ffboot.bin`      | 1,031,775,232 | `3057a6d112c5b55824340fa011edd7db3fa47afc3390fe997768cf8219220bcc` |
-| `marble_init.bin` | 230,912       | `41fe073a32424aa8828714841759f7db668066fd28646dfe1bedcad5a06a86c2` |
+| `interface.bin`   | 77,824        | `8a31c8720d7540c704989119aedcc1f92ca91a5a3d8a6839b15672cd05dbe780` |
+| `ffboot.bin`      | 1,031,775,232 | `5a0fa9bd127f55982ac72b0315b43b1e5b0773721dd0d66c561197078cc3e772` |
+| `marble_init.bin` | 230,912       | `825fcb92b8ac042da5f6b91c68911897f4b08745e2cd3a20395ed3a63d22d0ac` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -79,7 +84,7 @@ the card's firmware hangs, remove the battery.
 
 The card above carries the whole firmware. The second kind, SD boot v2, starts
 the 1.12 firmware that is installed in the camera and only brings the changes,
-about 305 KB:
+about 307 KB:
 
 ```sh
 python3 research/xe5-112-interface/build.py build/xe5-small --small-card
@@ -117,7 +122,8 @@ its number there, and its German and English name:
 ["photo", "0x54", "Selbstauslöser", "Self-timer"]
 ```
 
-A page holds up to 8 rows, and the switch to the full menu is one of Setup's.
+A page holds up to 8 rows. In Setup, two of them are taken by the switch to the
+full menu and the accent colour.
 `menu.py` turns the file into tables during the build and refuses a page that is
 too long, a name over 31 characters, and an item from the wrong part of the
 menu (see [the findings](#findings-that-apply-to-other-x-e5-work)). It cannot
@@ -140,10 +146,17 @@ One X-E5 with factory 1.12 firmware:
   started its installed firmware with the interface, splash screen first, and
   clearly faster than from the 1 GB card. The owner took a first look through
   the interface and found no fault.
+- **2026-12-28, two builds of version 1.1 from the small card:** both started at
+  once. In the first one MENU led into the list "Recipe" instead of to the start
+  page, and from Photo to Setup both icons sometimes showed the accent colour.
+  In the second one the owner saw neither fault again and named two small ones:
+  the icon of Setup lit up late, and in playback a dark strip lay under the
+  values until the next picture. This version corrects both, so far tested only
+  in the emulator.
 
-Version 1.0 differs from `8be307d0` only in the version number on the splash
-screen. As a 1 GB card it was started in this repository's emulator, from a true
-cold start.
+Version 1.0 differed from `8be307d0` only in the version number on the splash
+screen. This revision, version 1.1, was started from the 1 GB card in this
+repository's emulator, from a true cold start.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
@@ -155,8 +168,11 @@ photographs that matter.
 
 - The simple menu is for photos. Movie mode and playback always show their full
   menus.
-- After a change of language, the row that switches between the menus keeps the
-  old language until the menu is opened again.
+- After a change of language, the interface's own two rows in Setup keep the old
+  language until the menu is opened again.
+- Pairing with a smartphone starts from the full menu only. In the simple menu,
+  "Pair new device" leads to that page of the full menu, where it takes one more
+  press.
 - Movies keep the landscape layout when the camera is held upright.
 - Waking from power-off without the dials starts the camera's own firmware.
 - Capitals are turned into normal spelling by word lists (`names.json`), which
@@ -193,6 +209,32 @@ counter runs at 9.66 MHz. The emulator's `unicorn` engine shows the same; the
 picture every 30 ms and stops one step before its final value. A 180 ms fade to
 100 stays at 87 until something else redraws the page. `fade.h` aims one step
 further.
+
+**How the firmware animates.** The same function does not call the drawing code
+for each step. It changes the finished elements, which hang in one list per layer
+(`0x5ef4dd8 + 16 * layer`), and shows them again. Kind `0x10` changes the
+opacity, kind 1 the position. It takes only elements whose flag at `+0x4c` is
+set. To cross-fade a selection, the interface draws the old state, covers it and
+draws the new one, both in a layer further in front. Only that layer is then
+flagged (`change.h`).
+
+**A timer without a task.** An animation calls the function given to it on its
+last step and does not touch its own state afterwards, so that function may start
+the next one. An animation from 100 to 100 is therefore a timer (`fade.h`).
+
+**The menu does not take every key.** While it opens, and while the part with
+Setup and Network is being loaded, the menu drops keys that are sent to it. The
+open page at `0x263ef30` and its row at `0x263ef3c` show whether a key was
+taken. The interface keeps the photographer's keys until then and sends its own
+again if nothing has changed. During that loading the firmware draws the page
+only twice a second. `0x30f8cc8(2)` has the page on the screen drawn once more
+at any time, and the interface calls it so that the new icon lights up at once.
+
+**Settings.** `0x11f37a0(setting, 0)` reads one, `0x11f3778(setting, value, 0)`
+writes it, and the firmware saves all of them when the camera is switched off.
+Setting 41 belongs to a second display on top of other models
+(`UI_SETP_DOTLCD_POWOFF_SUB_DISPLAY_SELECT_TOP_STILL`). The interface keeps its
+own byte there and marks it with `0xa0` in the upper half.
 
 **The live picture is shown before the menus' layer.** Each display controller
 (LCD `0xff9a0000`, viewfinder `0xff990000`) has its layers in the register at
@@ -239,6 +281,8 @@ list. Two tables lead to the pages, by number (`0x193e1e0`) and by entry
   `0x1db5000` on are writable. `simple.h` changes the second kind in place and
   gives the firmware copies of the first.
 - Down at the end of a page of Setup goes on to the next page in Setup's list.
+- The firmware finds the selected row again by its item. Two rows with the same
+  item are therefore one row to it.
 
 **The remembered category exists twice.** `0x297b9b4` holds the category the
 menu opens with. The firmware restores it now and then from a second copy of the
@@ -257,6 +301,7 @@ only the first works most of the time.
 | --------------------------------------------- | -------------------------------------------------- |
 | `build.py`                                    | hooks, palette, two-pass link, the patch           |
 | `entry.S`, `menu.c`                           | entries from the firmware, menu, keys              |
+| `start.h`, `accent.h`, `change.h`             | start page, accent colour, moving the selection    |
 | `menu.json`, `menu.py`, `simple.h`            | what the simple menu shows, its tables, its pages  |
 | `list.h`, `values.h`, `sliders.h`, `wheels.h` | rows, their values, and the choices                |
 | `photo.h`, `movie.h`, `info.h`, `quick.h`     | live view, movies, information display, quick menu |

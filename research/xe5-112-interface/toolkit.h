@@ -18,26 +18,26 @@ typedef int (*MeasureFn)(u64, void*, u32, u32, u32, u16*);
 #define LINES ((LinesFn)0x64f8330)
 #define MEASURE ((MeasureFn)0x64f8370)
 #define TEXT_TEMPLATE ((El*)0x6636d08)
-#define GOLD 0xc9a86a
+#define GOLD 0xc9a86a  // stands for the accent colour: draw() puts in the chosen one (accent.h)
 #define BRIGHT 0xf3ead6
 #define NORMAL 0xcfcac0
 #define VALUE 0x9a9388
 #define MUTED 0x7d776d
 #define DIM 0x5a554d
-#define RESTING 0x625d54  // categories that are not selected
 static inline int locked(u32 c) {
   return c == 0x646464 || c == 0x55514a || c == 0x3c3c3c || c == 0x3a3733 || c == 0x9c8000;
 }  // cannot be selected
 // Layout: margins and type sizes (cell height) of every screen
-#define LEFT 30  // left and right margin, 640 wide
+#define EDGE 28  // left margin, 640 wide: titles, descriptions and the gold mark
+#define LEFT 45  // rows that can be selected stand beside the mark
 #define RIGHT 610
-#define MARGIN 32    // the same on screens that are 720 wide
-#define S_HEAD 28    // head line of the photo display, footers
-#define S_CAMERA 30  // names in letters that Geist lacks, drawn in the camera's own font
-#define S_TITLE 38   // page title; the categories are as large as fits side by side
-#define Y_HEAD 54    // baseline of the head: the categories or the title of a page
-#define Y_LINE 76    // the line below it
-#define LINE 0x46423b
+#define MARGIN 49                              // LEFT on screens that are 720 wide
+#define S_HEAD 28                              // head line of the photo display, footers
+#define S_CAMERA 30                            // names in letters that Geist lacks, drawn in the camera's own font
+#define S_TITLE 48                             // page title: large, with nothing but space between it and the rows
+#define S_NAME 38                              // title over the live picture, name of a field in the quick menu
+#define Y_HEAD 64                              // baseline of the title
+#define HEAD_H 84                              // height of the head over the live picture
 #define HEAD_TOP(h) (Y_HEAD - (h) * 78 / 100)  // top of a text of size h that stands in the head
 #define Y_TITLE HEAD_TOP(S_TITLE)
 #define S_ROW 36                                      // menu rows, choice lists
@@ -58,13 +58,11 @@ static int screen720;  // screens with square pixels (photo, playback): 720 wide
 #define OUR_W (screen720 && !FINDER ? 720 : 640)
 static El pool[16];
 static u8 own_space[16];
-static u32 pn, tn;    // own_space: the slot uses our coordinates instead of the firmware's
-static u32 n;         // serial number of the element
-static int on_black;  // this picture has a black background, not the live picture
-static El* headed;    // the element whose title or category stands in the head of this picture
-static void head_line(El*);
+static u32 pn, tn;  // own_space: the slot uses our coordinates instead of the firmware's
+static u32 n;       // serial number of the element
+static int headed;  // this picture has a title
 // Our texts live in free slots of the firmware's text table (0x13a0-0x13df, 32 characters each).
-static u32 slot(void) { return 0x13a0 + tn++ % 63; }  // the last one is the label of a row (simple.h)
+static u32 slot(void) { return 0x13a0 + tn++ % 62; }  // the last two are labels of rows (simple.h)
 static u16* slot_text(u32 id) { return (u16*)(u64)(0xe6df80 + (id - 0x1379) * 66); }
 static u32 base_char(u16 c) {
   return c >= 0xe100 && c < 0xe200 ? c - 0xe100 : c;
@@ -114,10 +112,6 @@ static El* box(El* m, int x, int y, int w, int h, u32 c, int op) {
   k->clip_w = k->clip_h = 0;
   color(k, c);
   k->op = op;
-  if (!c && w >= 640 && h >= 480 && op == 100) {
-    on_black = 1;
-    if (headed) head_line(headed);
-  }
   return k;
 }
 // A text of the firmware in its own letters, for those that Geist lacks
@@ -222,22 +216,30 @@ static El* as_icon(El* k) {
   return i;
 }
 static int fadable, backdrop_new(void);
+// Layers: a smaller number is in front. The rows of the menus are in 15, their title and the start page in 13; the next
+// elements are drawn `fresh` layers further in front. 1 = new state of a selection (change.h)
+static int fresh;
+#define IS_FRESH(layer) ((layer) == 14 || (layer) == 12)
 static u32 clock_ms(void);  // 1 = the next elements take part in the fade (fade.h)
 static int scaled(int v, int from, int to) { return (v * to * 2 + (v < 0 ? -from : from)) / (2 * from); }
+static u32 accent = GOLD;
 static void draw(El* e) {
-  if (e >= pool && e < pool + 16)
+  if (e >= pool && e < pool + 16) {
+    if (fresh) e->a48 -= (u32)fresh;
     e->a64 = fadable && e->op == 100 && (e->type != 13 || e->w < 600 || e->h < 400 || backdrop_new());
+  }
   int ei = is_ours(e), fb = ei ? OUR_W : FW[1], fh = ei ? 480 : FW[3], db = SCREEN_W, dh = SCREEN_H, b0 = FW[1],
       h0 = FW[3], t = e->type;
-  if (!fb || !fh || !b0 || (fb == db && fh == dh && b0 == db && h0 == dh) ||
-      (!ei && ((t != 13 && t != 14 && t != 15 && t != 80 && t != 19 && t != 20 && t != 0) ||
-               ((t == 13 || t == 14) && (e->zx || e->zy))))) {
-    draw_raw(e);
-    return;
-  }
   El k;
   u32 *a = (u32*)&k, *q = (u32*)e, b = e->image & 0xffffff;
   for (int i = 0; i < 26; i++) a[i] = q[i];
+  if (rgb(e) == GOLD) color(&k, accent);
+  if (!fb || !fh || !b0 || (fb == db && fh == dh && b0 == db && h0 == dh) ||
+      (!ei && ((t != 13 && t != 14 && t != 15 && t != 80 && t != 19 && t != 20 && t != 0) ||
+               ((t == 13 || t == 14) && (e->zx || e->zy))))) {
+    draw_raw(&k);
+    return;
+  }
   int x = e->x + e->x2, y = e->y + e->y2, w = e->w, h = e->h;
   if ((t == 13 || t == 14) && b && b < 0x1200 && (!w || !h)) {
     w = *(u16*)(u64)(0x68d2c8 + 16 * b);
