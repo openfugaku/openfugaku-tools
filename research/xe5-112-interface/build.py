@@ -1,9 +1,11 @@
 """Builds the interface into a RAM patch for the X-E5 1.12 SD start.
 
-  build.py NEW_DIRECTORY [--clang CLANG] [--lld LD.LLD] [--log]
+  build.py NEW_DIRECTORY [--small-card] [--clang CLANG] [--lld LD.LLD] [--log]
 
-Writes interface.json and interface.bin, the input of `fujimod-sd-card sd-boot-v1-startup --ram-patches`. It reads no
-firmware: every word it replaces is listed here with its stock value, and the card builder checks each one.
+Writes interface.json and interface.bin, the input of `fujimod-sd-card sd-boot-v1-startup --ram-patches`, or with
+--small-card FUJIMOD.BIN, which goes on the card beside the `marble_init.bin` of `fujimod-sd-card sd-boot-v2`. It reads
+no firmware: every word it replaces is listed here with its stock value, and the card builder or the start on the camera
+checks each one.
 """
 
 import argparse
@@ -16,6 +18,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import zlib
 from typing import NamedTuple
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -49,6 +52,7 @@ CONTINUE = {
     "origin_firmware": 0x11F3D20,
     "search_firmware": 0x13F2ABC,
     "write_register": 0x9ED80,
+    "overlay_firmware": 0x15FB82C,
 }
 # First instructions replaced by a branch: address, stock word, our symbol.
 ENTRIES = [
@@ -100,6 +104,19 @@ COLORS = [
     (47, 0xB91000, 0xB91000, 0x820B00, 0xC9A86A),
     (48, 0x641E78, 0x641E78, 0x461554, 0xC9A86A),
     (72, 0x005ADC, 0x005ADC, 0x003F9A, 0xC9A86A),
+]
+# The small card (SD boot v2). Its starter changes words of the first program part only, once that is loaded; the
+# firmware loads the other two parts later, and the interface changes their words itself (entry.S).
+FIRMWARE_ID = b"xe5-112"
+# The end of the resident region in the catalog; the starter keeps its word list there.
+RESIDENT_END = 0xF41000
+PROGRAM = range(0x11C1000, 0x1E1E000)
+MODULE = range(0x2D80000, 0x437A000)
+OVERLAY = range(0x6091000, 0x69F0000)
+LOADED = [
+    # address, stock word, our symbol, whether it is a call
+    (0x15B6A74, 0xD65F03C0, "hook_module", False),
+    (0x15FA9E4, 0x94000392, "hook_overlay", True),
 ]
 LZMA_FILTER = {
     "id": lzma.FILTER_LZMA1,
@@ -174,6 +191,28 @@ def read_elf(path: pathlib.Path) -> Linked:
     if code is None or constants is None:
         raise SystemExit("the code or the constants are missing")
     return Linked(code, constants, symbols, end)
+
+
+def late(words: list[dict[str, int]], part: range) -> bytes:
+    """The words of one program part as entry.S reads them: address, stock word, new word."""
+    return b"".join(
+        struct.pack("<3I", word["address"], word["old"], word["new"])
+        for word in sorted(words, key=lambda word: word["address"])
+        if word["address"] in part
+    )
+
+
+def small_card(code: bytes | bytearray, words: list[dict[str, int]]) -> bytes:
+    """FUJIMOD.BIN: a header, the code for the resident region and the words the starter checks and changes."""
+    table = late(words, PROGRAM)
+    size = 0x48 + len(code) + len(table)
+    if FREE_AREA + len(code) > (RESIDENT_END - len(table) - 16) & ~15:
+        raise SystemExit("no room for the word list behind the interface")
+    header = struct.pack("<4I", size, len(code), len(table) // 12, 0)
+    body = header + struct.pack("<Q32s", FREE_AREA, FIRMWARE_ID) + code + table
+    start = b"FMSDB2\0\0" + struct.pack("<I", 1)
+    # The checksum covers the file with its own field as zero.
+    return start + struct.pack("<I", zlib.crc32(start + bytes(4) + body)) + body
 
 
 def pack(constants: bytes | bytearray) -> tuple[bytes, bytes]:
@@ -273,6 +312,7 @@ def build(
     lld: str = "ld.lld",
     *,
     log: bool = False,
+    small: bool = False,
 ) -> dict[str, int]:
     directory = directory.resolve()
     work = directory / "work"
@@ -286,8 +326,17 @@ def build(
         ]
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
     compiler = Compiler(clang, lld, work, log=log)
+    entry = ["-DTEXT_RENDER=text_render"]
+    if small:
+        later = [address for address, *_ in ENTRIES + CALLS + POINTERS]
+        later += [word["address"] for word in palette_words()]
+        entry += [
+            "-DSMALL_CARD=1",
+            f"-DMODULE_WORDS={sum(address in MODULE for address in later)}",
+            f"-DOVERLAY_WORDS={sum(address in OVERLAY for address in later)}",
+        ]
     objects = [
-        compiler.compile(HERE / "entry.S", "-DTEXT_RENDER=text_render"),
+        compiler.compile(HERE / "entry.S", *entry),
         compiler.compile(HERE / "menu.c", "-Oz"),
         compiler.compile(HERE / "text.c", "-Os"),
         compiler.compile(HERE / "unpack.c", "-Oz"),
@@ -321,6 +370,24 @@ def build(
         {"address": a, "old": old, "new": symbols[name] + offset}
         for a, old, name, offset in POINTERS
     ]
+    if small:
+        for symbol, part in (("module_words", MODULE), ("overlay_words", OVERLAY)):
+            table = late(words, part)
+            at = symbols[symbol] - FREE_AREA
+            if any(code[at : at + len(table)]):
+                raise SystemExit(f"{symbol} is not empty")
+            code[at : at + len(table)] = table
+        if any(
+            all(word["address"] not in part for part in (PROGRAM, MODULE, OVERLAY))
+            for word in words
+        ):
+            raise SystemExit("a word lies outside the three program parts")
+        words += [
+            {"address": a, "old": old, "new": branch(a, symbols[name], link=call)}
+            for a, old, name, call in LOADED
+        ]
+        (directory / "FUJIMOD.BIN").write_bytes(small_card(code, words))
+        return summary(code, unpacked, stream, end, words)
     (directory / "interface.bin").write_bytes(code)
     payload = {
         "address": FREE_AREA,
@@ -331,6 +398,16 @@ def build(
     (directory / "interface.json").write_text(
         json.dumps({"words": words, "payloads": [payload]}, indent=1) + "\n"
     )
+    return summary(code, unpacked, stream, end, words)
+
+
+def summary(
+    code: bytearray,
+    unpacked: bytes,
+    stream: bytes,
+    end: int,
+    words: list[dict[str, int]],
+) -> dict[str, int]:
     return {
         "code": len(code),
         "constants": len(unpacked),
@@ -357,11 +434,22 @@ def main() -> None:
         action="store_true",
         help="keep a log of keys and pages in RAM (for the emulator)",
     )
+    parser.add_argument(
+        "--small-card",
+        action="store_true",
+        help="write FUJIMOD.BIN for a start of the firmware installed in the camera",
+    )
     options = parser.parse_args()
     clang = options.clang or find_clang()
     if not clang:
         parser.error("no clang on PATH has the AArch64 target; name one with --clang")
-    result = build(options.directory, clang, options.lld, log=options.log)
+    result = build(
+        options.directory,
+        clang,
+        options.lld,
+        log=options.log,
+        small=options.small_card,
+    )
     print(
         f"{result['words']} words, {result['code']} bytes at {FREE_AREA:#x} (in use up to {result['end']:#x}), "
         f"{result['constants']} bytes of constants packed into {result['packed']}"

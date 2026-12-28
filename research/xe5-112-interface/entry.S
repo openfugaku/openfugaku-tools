@@ -181,3 +181,51 @@ hook_origin:
 hook_search:
     if_missing search_firmware
     b page_with
+#ifdef SMALL_CARD
+// The small card starts the firmware that is installed in the camera. The starter changes only the first part of the
+// program; the firmware loads the other two later, and their words are changed here, right after each is loaded.
+.global hook_module       // replaces ret at 0x15b6a74: the part at 0x2d80000 is loaded; x0 = result
+hook_module:
+    adrp x9,module_words
+    add x9,x9,:lo12:module_words
+    mov w10,#MODULE_WORDS
+    b   apply
+.global hook_overlay      // replaces bl 0x15fb82c at 0x15fa9e4: w0 = number of the overlay that is loaded
+hook_overlay:
+    cmp w0,#2             // 0x6091000-0x69f0000
+    b.eq 5f
+    b   overlay_firmware  // 0x15fb82c
+5:  str x30,[sp,#-16]!
+    adrp x9,overlay_words
+    add x9,x9,:lo12:overlay_words
+    mov w10,#OVERLAY_WORDS
+    bl  apply
+    ldr x30,[sp],#16
+    b   overlay_firmware  // 0x15fb82c
+apply:                    // x9 = {address, stock, new}[w10]; keeps x0-x8. Changes nothing unless every word is stock.
+    mov x11,x9
+    mov w12,w10
+5:  ldp w13,w14,[x11],#8
+    ldr w15,[x13]
+    cmp w14,w15
+    b.ne 7f
+    add x11,x11,#4
+    subs w12,w12,#1
+    b.ne 5b
+6:  ldr w13,[x9],#8
+    ldr w14,[x9],#4
+    str w14,[x13]
+    dc  cvau,x13
+    subs w10,w10,#1
+    b.ne 6b
+    dsb ish
+    ic  ialluis
+    dsb ish
+    isb
+7:  ret
+.balign 4
+.global module_words
+module_words: .space 12*MODULE_WORDS     // build.py fills both tables after linking
+.global overlay_words
+overlay_words: .space 12*OVERLAY_WORDS
+#endif

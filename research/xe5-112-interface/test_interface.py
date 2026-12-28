@@ -5,11 +5,13 @@ import lzma
 import os
 import pathlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 import unittest.mock
+import zlib
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -206,6 +208,73 @@ class BuildTests(unittest.TestCase):
     def test_the_log_build_leaves_room_for_the_log(self) -> None:
         result = build.build(self.directory / "log", CLANG, LLD, log=True)
         self.assertLessEqual(result["end"], build.KEY_LOG)
+
+
+@unittest.skipUnless(CLANG and LLD, "needs clang and ld.lld")
+class SmallCardTests(unittest.TestCase):
+    """FUJIMOD.BIN as the SD boot v2 starter reads it: header, resident code, words."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        directory = pathlib.Path(tempfile.mkdtemp())
+        cls.addClassCleanup(shutil.rmtree, directory)
+        build.build(directory / "a", CLANG, LLD, small=True)
+        cls.file = (directory / "a/FUJIMOD.BIN").read_bytes()
+        cls.size, cls.code, cls.count, cls.flags = struct.unpack_from(
+            "<4I", cls.file, 0x10
+        )
+        cls.words = cls.records(cls.file[0x48 + cls.code :])
+        facts = "catalog/firmware/xe5/1.12/sd-boot-v2.generated.json"
+        cls.facts = json.loads((HERE.parents[1] / facts).read_text())
+
+    @staticmethod
+    def records(table: bytes) -> list[tuple[int, int, int]]:
+        return [struct.unpack_from("<3I", table, at) for at in range(0, len(table), 12)]
+
+    def test_header(self) -> None:
+        self.assertEqual(self.file[:12], b"FMSDB2\0\0\1\0\0\0")
+        self.assertEqual(self.size, len(self.file))
+        self.assertEqual(self.size, 0x48 + self.code + 12 * self.count)
+        checksum = zlib.crc32(self.file[:12] + bytes(4) + self.file[16:])
+        self.assertEqual(struct.unpack_from("<I", self.file, 12), (checksum,))
+        name = self.file[0x28:0x48].rstrip(b"\0").decode()
+        self.assertEqual(name, self.facts["firmware_id"])
+
+    def test_the_code_and_the_word_list_fit_the_resident_region(self) -> None:
+        region = self.facts["resident_region"]
+        end = region["address"] + region["size"]
+        self.assertEqual(end, build.RESIDENT_END)
+        (address,) = struct.unpack_from("<Q", self.file, 0x20)
+        self.assertGreaterEqual(address, region["address"])
+        self.assertLessEqual(address + self.code, end - 12 * self.count - 31)
+
+    def test_the_starter_changes_only_the_first_program_part(self) -> None:
+        section = self.facts["section4"]
+        start = section["load_address"]
+        addresses = [address for address, _, _ in self.words]
+        self.assertEqual(addresses, sorted(set(addresses)))
+        self.assertGreaterEqual(addresses[0], start)
+        self.assertLessEqual(addresses[-1], start + section["size"] - 4)
+
+    def test_no_word_is_lost(self) -> None:
+        late = 0
+        for part in (build.MODULE, build.OVERLAY):
+            wanted = [
+                word["address"]
+                for word in build.palette_words()
+                if word["address"] in part
+            ]
+            hooks = build.ENTRIES + build.CALLS + build.POINTERS
+            wanted += [address for address, *_ in hooks if address in part]
+            first = struct.pack("<I", min(wanted))
+            at = self.file.index(first, 0x48)
+            table = self.records(self.file[at : at + 12 * len(wanted)])
+            self.assertEqual([address for address, _, _ in table], sorted(wanted))
+            late += len(wanted)
+        hooks = build.ENTRIES + build.CALLS + build.POINTERS + build.LOADED
+        self.assertEqual(
+            late + self.count, len(hooks) + len(build.PALETTES) * len(build.COLORS)
+        )
 
 
 class GeneratedTests(unittest.TestCase):

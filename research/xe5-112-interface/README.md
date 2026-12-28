@@ -75,6 +75,39 @@ refit the battery with the card inserted, hold both dials pressed and switch
 on. Starting normally, without the dials, runs the camera's own firmware. If
 the card's firmware hangs, remove the battery.
 
+## A small card instead of 1 GB
+
+The card above carries the whole firmware. The second kind, SD boot v2, starts
+the 1.12 firmware that is installed in the camera and only brings the changes,
+about 305 KB:
+
+```sh
+python3 research/xe5-112-interface/build.py build/xe5-small --small-card
+cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
+    sd-boot-v2 xe5-112 build/xe5-small-card
+cp build/xe5-small/FUJIMOD.BIN build/xe5-small-card
+```
+
+Copy `marble_init.bin` and `FUJIMOD.BIN` to a FAT32 card and start with both
+dials pressed, as above. Only the emulator has started this card so far, **no
+camera has**.
+
+This card needs the installed firmware to be intact. In the emulator it did not
+start with the firmware's setup stage erased from flash, the 1 GB card did.
+
+The starter checks and changes words of the first program part only, because the
+firmware loads the other two later. The interface therefore changes those
+itself. `hook_module` runs after the menu data has been loaded (`0x15b6a74`),
+`hook_overlay` after each overlay (`0x15fa9e4`). Each compares all of its words
+with the firmware's first and changes none if one differs. In the emulator a
+missing, cut off or altered `FUJIMOD.BIN`, one for another firmware, and a word
+that differs all led to the camera's own interface. The starter's lamp signals
+come first.
+
+The resident region in the catalog began at `0xf30000` with 64 KiB, too little
+for this interface. It now covers the free area described below,
+`0xf2d000..0xf41000`.
+
 ## Choose what the simple menu shows
 
 `menu.json` lists the rows of the simple menu. Each has the page it comes from,
