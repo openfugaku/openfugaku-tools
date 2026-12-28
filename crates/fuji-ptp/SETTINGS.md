@@ -373,6 +373,7 @@ hardware qualification.
 | ------------------------------- | ----- | --------------------------------------------------- |
 | [X-T50 1.31](XT50.md)           | C1–C7 | Read only, including names                          |
 | [X-T50 1.32](XT50.md)           | C1–C7 | Selected properties and names                       |
+| [X-T30 III 1.10](XT30III.md)    | C1–C7 | Selected properties and names                       |
 | [GFX100S 2.13](BANK_REPORTS.md) | C1–C6 | Limited to reported encodings and applicable fields |
 | [X-M5 1.30](BANK_REPORTS.md)    | C1–C4 | Limited to reported encodings and applicable fields |
 
@@ -381,7 +382,7 @@ value map preserves raw bytes without guessing their meaning. A readable
 setting outside `write_order` cannot be changed. Archive capture uses the
 reported slot count and keeps unknown bytes even if a restore would fail.
 
-On the three writable profiles above, an ordinary grain OFF request writes 1
+On the four writable profiles above, an ordinary grain OFF request writes 1
 and accepts the camera's remembered size. When recovering a failed edit from
 an OFF snapshot, the SDK reconstructs Small (2 followed by 1) or Large (5
 followed by 1), checks both writes and verifies the saved 6 or 7 again in the
