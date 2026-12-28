@@ -122,7 +122,7 @@ export function SdBootV2Download(props: {
       const { id } = camera;
       if (requested.has(id)) continue;
       requested.add(id);
-      void loadOtaRelease(sdBootV2AssetBase(props.release, id), id)
+      void loadOtaRelease(sdBootV2AssetBase(props.release, id), id, fetch, camera.manifest)
         .catch((reason: unknown) => Error(shownError(reason)))
         .then((value) => setReleases((map) => new Map(map).set(id, value)));
     }
