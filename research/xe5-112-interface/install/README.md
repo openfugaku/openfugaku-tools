@@ -25,11 +25,20 @@ Fujifilm's checksum and the changed bits alone.
 ## Build it
 
 ```sh
+loader=crates/recovery/assets/sd-boot-v2-xp5-xe5-loader.generated
+git checkout 9304460f -- $loader.bin $loader.json
 cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
     sd-boot-v2 xe5-112 build/xe5-starter
+git checkout HEAD -- $loader.bin $loader.json
 python3 research/xe5-112-interface/install/cards.py \
     build/xe5-starter/marble_init.bin build/xe5-install
 ```
+
+Part of the loader goes into the flash and checks the interface at every start.
+These cards therefore keep the loader that has run on a camera from there, the
+one before `17a70e7c`. It reads FAT32 cards only. `cards.py` refuses the rebuilt
+one, whose addresses have moved. The starter made this way has the SHA-256
+`3515352a1e816c1021b227e950e6be01199bc32458d2a7b5837c625d441241ef`.
 
 The compiler requirements and the way to start from a card are those of the
 [interface](../README.md).

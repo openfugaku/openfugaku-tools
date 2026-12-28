@@ -2,7 +2,8 @@
 
   cards.py STARTER NEW_DIRECTORY [--clang CLANG] [--lld LD.LLD]
 
-STARTER is the marble_init.bin that `fujimod-sd-card sd-boot-v2 xe5-112` writes. The result:
+STARTER is the marble_init.bin that `fujimod-sd-card sd-boot-v2 xe5-112` writes with the loader that README.md names.
+The result:
 
   try/      marble_init.bin, FUJIMOD.BIN             runs the interface from the card, writes nothing
   install/  marble_init.bin, FUJIMOD.BIN, FUREZ.BIN  a page that puts the interface into the camera's flash
@@ -156,7 +157,9 @@ def check_starter(starter: bytes) -> None:
         for at in (0xE0, 0x100)
     )
     if (head, setup) != (HEAD_SUM, STOCK_SUM):
-        raise SystemExit("this is not the starter for the X-E5 1.12")
+        raise SystemExit(
+            "this is not the X-E5 1.12 starter with the loader of 9304460f, see README.md"
+        )
 
 
 def store(program: bytes) -> bytes:
