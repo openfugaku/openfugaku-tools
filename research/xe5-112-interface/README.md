@@ -89,8 +89,8 @@ cp build/xe5-small/FUJIMOD.BIN build/xe5-small-card
 ```
 
 Copy `marble_init.bin` and `FUJIMOD.BIN` to a FAT32 card and start with both
-dials pressed, as above. Only the emulator has started this card so far, **no
-camera has**.
+dials pressed, as above. An X-E5 has [started from it](#tested-on-a-camera),
+faster than from the 1 GB card.
 
 This card needs the installed firmware to be intact. In the emulator it did not
 start with the firmware's setup stage erased from flash, the 1 GB card did.
@@ -136,9 +136,13 @@ One X-E5 with factory 1.12 firmware:
 - **2026-12-28, commit `8be307d0`:** corrects both. Asked about the start, the
   simple and the full menu, the viewfinder, playback and the movie display, the
   camera's owner reported no fault.
+- **2026-12-28, version 1.0 from the small card, commit `b2271c4e`:** the camera
+  started its installed firmware with the interface, splash screen first, and
+  clearly faster than from the 1 GB card. The owner took a first look through
+  the interface and found no fault.
 
-This revision, version 1.0, differs from `8be307d0` only in the version number
-on the splash screen. It was started in this repository's emulator, from a true
+Version 1.0 differs from `8be307d0` only in the version number on the splash
+screen. As a 1 GB card it was started in this repository's emulator, from a true
 cold start.
 
 **Not tested on a camera:** a full session of shooting or recording, every
