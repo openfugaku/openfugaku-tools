@@ -169,6 +169,15 @@ impl Controller {
         self.state.volatile_dummy_cycles = Some(self.part.volatile_dummy_cycles(1, cycles)?);
         Ok(self)
     }
+    /// Start the controller as a cold power-on leaves it, not as an earlier boot
+    /// stage would: the enable/idle word (`+0x10`) is clear, so stage one must
+    /// configure the serial flash before a read through it works. Used for an
+    /// SD-card start, where the mask ROM's SD path does not set the flash
+    /// controller up (openfugaku issue #1800, X-T5 block 2).
+    pub fn not_inherited_enabled(mut self) -> Self {
+        self.state.regs[0x10 / 4] = 0;
+        self
+    }
     /// The aperture's configured read opcode and dummy cycles must be a read
     /// the installed part answers.
     fn check_aperture_read(&self) -> Result<(), String> {
@@ -588,6 +597,18 @@ mod tests {
         let storage = Arc::new(Mutex::new(Storage::new((0..64).collect()).unwrap()));
         let controller = Controller::new(storage.clone(), Part::from_jedec(0x2c5b1b).unwrap());
         (storage, controller)
+    }
+
+    #[test]
+    fn a_cold_start_controller_is_not_inherited_enabled() {
+        // openfugaku issue #1800 (X-T5 block 2): an SD-card start leaves the flash
+        // controller's enable/idle word (+0x10) clear until stage one sets it up,
+        // unlike the default inherited-enabled state.
+        let (_, enabled) = mt35xu();
+        assert_eq!(enabled.state.regs[0x10 / 4] & 1, 1);
+        let (_, controller) = mt35xu();
+        let cold = controller.not_inherited_enabled();
+        assert_eq!(cold.state.regs[0x10 / 4] & 1, 0);
     }
 
     #[test]

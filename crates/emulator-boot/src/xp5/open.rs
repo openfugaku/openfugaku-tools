@@ -507,7 +507,10 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
     let mut state = state.clone();
     state.load_firmware = false;
     state.preload.clear();
-    // Stage one configures the serial flash itself.
+    // Stage one configures the serial flash itself. On an SD-card start the mask
+    // ROM's SD path does not set the flash controller up, so it starts cold
+    // (not inherited-enabled) too (issue #1800, X-T5 block 2).
+    let sd_card_start = matches!(rom.entry, Entry::CardHandoff(_));
     if state.flash.take().is_some() {
         for window in state
             .device
@@ -515,6 +518,11 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
             .filter(|window| window.kind == "flash-storage-controller")
         {
             window.options.remove("inherited_dummy_cycles");
+            if sd_card_start {
+                window
+                    .options
+                    .insert("inherited_enabled".into(), toml::Value::Boolean(false));
+            }
         }
     }
     let mut options = toml::Table::new();
