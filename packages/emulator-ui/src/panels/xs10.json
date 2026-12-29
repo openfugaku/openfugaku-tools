@@ -2,6 +2,7 @@
   "schema": 1,
   "body": "xs10",
   "detentSounds": {
+    "aperture_ring": "soft",
     "mode_dial": "firm",
     "function_dial": "compact",
     "front_command_dial": "compact",
@@ -87,6 +88,12 @@
           "id": "rear_command_dial",
           "variant": "ticks",
           "caption": "REAR DIAL"
+        },
+        {
+          "kind": "control",
+          "id": "aperture_ring",
+          "variant": "dial",
+          "caption": "APERTURE"
         }
       ]
     },
