@@ -4406,7 +4406,9 @@ impl Core {
             && pc & 2 != 0
             && athumb::wide((word >> 16) as u16)
         {
-            fetch(pc.wrapping_add(2))?;
+            // A refusal by the translation tables is left to the instruction
+            // itself, as for the first word.
+            let _ = fetch(pc.wrapping_add(2))?;
         }
         Ok(())
     }
