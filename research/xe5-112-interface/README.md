@@ -287,7 +287,20 @@ Version 1.1.9 corrects the three faults that version 1.1.8 showed on the camera:
   viewfinder, also with the camera held upright. The focus check could not be
   started in the emulated viewfinder; there only the teleconverter is checked.
 
-It has not run on a camera yet.
+On the camera all three are gone, but another fault showed: DOWN and UP on the
+start page of the full menu often ended on the wrong category.
+
+Version 1.1.10 corrects that. The categories are two rows for the photographer
+and one column for the firmware, so DOWN was four steps of the firmware's cursor,
+sent one after the other while the page was being drawn. Another task of the
+firmware takes the keys, and one that is sent while it draws has to wait. Version
+1.1.9 took it for lost after 100 ms and sent it again; then both worked, and at the
+upper end the cursor even ran on to the last category. Now the cursor is put right
+before the chosen category, one key does the rest, and a key counts as lost only
+after 700 ms. In the emulator, with keys that reach the firmware 160 ms late while
+it draws, 1.1.9 was wrong or still wandering in 2 of 9 key sequences and 1.1.10 in
+none, also with every key 350 ms late. That keys wait this long on the camera is
+an assumption; this version has not run on one yet.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
@@ -362,10 +375,13 @@ the next one. An animation from 100 to 100 is therefore a timer (`fade.h`).
 **The menu does not take every key.** While it opens, and while the part with
 Setup and Network is being loaded, the menu drops keys that are sent to it. The
 open page at `0x263ef30` and its row at `0x263ef3c` show whether a key was
-taken. The interface keeps the photographer's keys until then and sends its own
-again if nothing has changed. During that loading the firmware draws the page
-only twice a second. `0x30f8cc8(2)` has the page on the screen drawn once more
-at any time, and the interface calls it so that the new icon lights up at once.
+taken. `0x15fcf20` only leaves a key as a message for another task, so the row
+can change much later, above all while a page is being drawn. The interface
+keeps the photographer's keys until then and sends its own again if nothing has
+changed for 700 ms. The row may be written: the next key counts from there.
+During that loading the firmware draws the page only twice a second.
+`0x30f8cc8(2)` has the page on the screen drawn once more at any time, and the
+interface calls it so that the new icon lights up at once.
 
 **Settings.** `0x11f37a0(setting, 0)` reads one, `0x11f3778(setting, value, 0)`
 writes it, and the firmware saves all of them when the camera is switched off.
