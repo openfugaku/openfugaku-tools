@@ -267,7 +267,7 @@ export class ControlSession {
     event.preventDefault();
     dial.setPointerCapture(event.pointerId);
     const values = dial.querySelector<HTMLElement>('.vals')!;
-    const ticks = dial.classList.contains('ticks');
+    const relative = !!this.inputs.get(id)!.relative;
     const initialTicks = parseFloat(values.style.backgroundPositionX) || 0;
     const centers = Array.from(values.children, (value) => {
       const label = value as HTMLElement;
@@ -314,7 +314,7 @@ export class ControlSession {
             ? 0
             : distance / Math.abs(neighbor - centers[index]);
       } else {
-        remainder += delta * (ticks ? 1 : -1);
+        remainder += delta * (relative ? 1 : -1);
         const steps = Math.trunc(remainder / 16);
         remainder -= steps * 16;
         for (let n = 0; n < Math.abs(steps); n++) {
@@ -326,7 +326,7 @@ export class ControlSession {
         rotation.fraction = this.clampFraction(id, remainder / 16);
       }
       this.changed();
-      if (ticks) values.style.backgroundPositionX = `${tickPosition + remainder}px`;
+      if (relative) values.style.backgroundPositionX = `${tickPosition + remainder}px`;
       else this.renders.get(id)?.();
     };
     const end = (up: PointerEvent) => {
@@ -344,13 +344,13 @@ export class ControlSession {
       if (tap && travelled < 4) {
         if (this.pressable(id)) {
           if (!this.disabled(id)) void this.pulse(id);
-        } else if (!ticks && this.step(id, 1)) this.detent.step(this.detentSounds[id]);
+        } else if (!relative && this.step(id, 1)) this.detent.step(this.detentSounds[id]);
       }
       this.changed();
-      values.style.transition = ticks
+      values.style.transition = relative
         ? 'background-position-x 140ms ease-out'
         : 'transform 140ms ease-out';
-      if (ticks) values.style.backgroundPositionX = `${tickPosition}px`;
+      if (relative) values.style.backgroundPositionX = `${tickPosition}px`;
       else this.renders.get(id)?.();
       if (dial.hasPointerCapture(event.pointerId)) dial.releasePointerCapture(event.pointerId);
       this.stopRotation = undefined;

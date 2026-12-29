@@ -33,7 +33,7 @@ async function settled(dial: Locator) {
     await new Promise<void>((done) => {
       const check = () => {
         const style = getComputedStyle(values);
-        const ready = node.classList.contains('ticks')
+        const ready = node.querySelector('.ticks')
           ? Math.abs(
               parseFloat(style.backgroundPositionX) - parseFloat(values.style.backgroundPositionX),
             ) < 0.01
@@ -53,7 +53,7 @@ async function snapshot(dial: Locator): Promise<DialSnapshot> {
     const node = element as HTMLElement,
       values = node.querySelector<HTMLElement>('.vals')!,
       on = values.querySelector<HTMLElement>('.on');
-    if (!on && !node.classList.contains('ticks')) throw Error('Dial has no selected detent');
+    if (!on && !node.querySelector('.ticks')) throw Error('Dial has no selected detent');
     return {
       x: new DOMMatrixReadOnly(getComputedStyle(values).transform).m41,
       ticks: parseFloat(getComputedStyle(values).backgroundPositionX),
@@ -85,7 +85,7 @@ async function check(type: BrowserType, url: string, output: string) {
       ['aperture_ring', '5.6', '4'],
       ['shutter_speed_dial', '125', '60'],
     ] as const) {
-      const dial = page.locator(`.dial[data-id="${id}"]`);
+      const dial = page.locator(`.dial-wrapper[data-id="${id}"]`);
       await paint(page);
       const initial = await snapshot(dial),
         box = await dial.boundingBox();
@@ -189,7 +189,7 @@ async function check(type: BrowserType, url: string, output: string) {
       results[id] = { initial, samples, released, timbre: timbres[0]! };
     }
     assert.notEqual(results.aperture_ring!.timbre, results.shutter_speed_dial!.timbre);
-    const ticks = page.locator('.dial[data-id="control_ring"]'),
+    const ticks = page.locator('.dial-wrapper[data-id="control_ring"]'),
       box = await ticks.boundingBox();
     assert(box);
     const x = box.x + box.width / 2,
@@ -209,7 +209,7 @@ async function check(type: BrowserType, url: string, output: string) {
       'Snap or cancellation produced an extra click',
     );
     assert.equal(await page.evaluate(() => new Set(window.clickTimbres).size), 3);
-    const aperture = page.locator('.dial[data-id="aperture_ring"]');
+    const aperture = page.locator('.dial-wrapper[data-id="aperture_ring"]');
     async function touchMove(distance: number) {
       await aperture.evaluate(
         (node, distance) =>

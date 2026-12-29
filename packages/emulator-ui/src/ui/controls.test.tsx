@@ -227,8 +227,21 @@ test('a tap or Enter presses only a relative dial that has a press, and a drag o
   }
   engine.press.mockClear();
 
-  gesture('rear_command_dial', 40);
-  expect(engine.rotate).toHaveBeenCalledTimes(2);
+  // A drag turns one step per 16 px, right is positive, and the marks follow the pointer.
+  for (const id of ['rear_command_dial', 'control_ring']) {
+    engine.rotate.mockClear();
+    gesture(id, 40);
+    flush();
+    expect(engine.rotate.mock.calls).toEqual([
+      [id, 1],
+      [id, 1],
+    ]);
+    expect(slider(id).querySelector<HTMLElement>('.vals')!.style.backgroundPositionX).toBe('32px');
+    engine.rotate.mockClear();
+    gesture(id, -20);
+    expect(engine.rotate.mock.calls).toEqual([[id, -1]]);
+  }
+  engine.rotate.mockClear();
   // Neither a turn short of a detent nor a canceled touch is a tap.
   gesture('rear_command_dial', 8);
   gesture('rear_command_dial', 0, 'pointercancel');
@@ -238,6 +251,7 @@ test('a tap or Enter presses only a relative dial that has a press, and a drag o
   key('rear_command_dial', { key: 'Enter' });
   await Promise.resolve();
   expect(engine.press).not.toHaveBeenCalled();
+  expect(engine.rotate).not.toHaveBeenCalled();
 });
 
 test('a mounted empty panel reacts to the guest input inventory arriving later', () => {
