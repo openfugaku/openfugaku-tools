@@ -214,6 +214,9 @@ One X-E5 with factory 1.12 firmware:
 - **2026-12-28, version 1.1.5, installed as an update:** starts without a card.
   Recipe names written over USB appear, and with the camera held upright the
   exposure compensation no longer covers the ISO value.
+- **2026-12-29, version 1.1.6, installed as an update:** starts without a card.
+  Asked about the splash screen, the start page, the recipe names and the
+  goodbye, the camera's owner reported no fault.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
 screen. Version 1.1.1 corrects two faults of version 1.1 that the emulator
@@ -238,8 +241,7 @@ Version 1.1.5 reads the names from
 
 Version 1.1.6 has a new mark on the splash screen, the goodbye and the start
 page, which also shows the version. In the emulator, 37 key sequences through
-both menus and playback ended on the expected page and row. It has not run on a
-camera yet.
+both menus and playback ended on the expected page and row.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
