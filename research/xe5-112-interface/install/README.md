@@ -45,7 +45,7 @@ The compiler requirements and the way to start from a card are those of the
 The page shows the mark and the version of the interface on the card, and draws
 the keys that do something as buttons: MENU/OK filled, the joystick outlined, each
 with its effect beside it. For an update it names both versions, for example
-"From 1.1.5 to 1.1.6". It is in German on a camera set to German, otherwise in
+"From 1.1.7 to 1.1.8". It is in German on a camera set to German, otherwise in
 English.
 
 MENU/OK first only reads. The page compares the flash chip's geometry, the
@@ -105,7 +105,7 @@ compared byte by byte afterwards:
 
 - install on a factory 1.12 flash, start without a card, remove, start again,
   install again
-- update from the interface versions 1.1.1 to 1.1.6, and with earlier builds of
+- update from the interface versions 1.1.1 to 1.1.7, and with earlier builds of
   this card from 1.0 and 1.1
 - install, update and remove from a 128 GB exFAT card
 - finish an install that was cut off in the interface, the block, the stub, or
@@ -122,14 +122,14 @@ On a camera, an X-E5 with firmware 1.12:
   started the new version without card and dials.
 - On 2026-12-29 it updated that camera from 1.1.5 to 1.1.6, for the first time with
   the present loader and from a FAT32 card. The camera starts 1.1.6 without a
-  card.
+  card. The update from 1.1.6 to 1.1.7 went the same way on that day.
 - The first install on that camera, version 1.0, and the update to 1.1 were
   written by an earlier page on a 1 GB card, with the same bytes at the same
   places.
 
-**Not tested on a camera:** version 1.1.7, an exFAT card, the first install and removing with this
-card, and a Fujifilm firmware update with the interface installed. Remove it
-before you update.
+**Not tested on a camera:** version 1.1.8, an exFAT card, the first install and
+removing with this card, and a Fujifilm firmware update with the interface
+installed. Remove it before you update.
 
 ```sh
 python3 research/xe5-112-interface/install/test_install.py
