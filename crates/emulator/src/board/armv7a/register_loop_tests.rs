@@ -524,8 +524,8 @@ hold_test! {
         // One first-level entry to a second-level table of small pages, each
         // at its own address, all access allowed.
         let mut second = vec![0u32; 256];
-        for page in 0..16 {
-            second[page] = (page as u32) << 12 | 0x32;
+        for (page, entry) in second.iter_mut().enumerate().take(16) {
+            *entry = (page as u32) << 12 | 0x32;
         }
         let layout = Layout {
             ram: 0x10000,
