@@ -22,6 +22,7 @@ pub mod dng;
 pub mod exif;
 pub mod fit;
 pub mod jpeg;
+pub mod ljpeg;
 pub mod local;
 pub mod markesteijn;
 pub mod measure;

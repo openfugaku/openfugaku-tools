@@ -84,7 +84,11 @@ are refused.
    already holds every strip offset; plus an sRGB PNG preview. The DNG uses
    the as-shot neutral and an sRGB-primaries color matrix (no calibrated
    X-H2S matrix yet), so color is approximate; resolution and noise are
-   measured on the linear data.
+   measured on the linear data. `DngOptions` adds what other merges need and
+   this one does not write: lossless JPEG tiles (`ljpeg.rs`; every tile is
+   decoded and compared before it is written), EXIF, GPS and other tags,
+   opcodes, a baseline exposure, and a file that has its name only once it is
+   complete.
 5. **Measurement** (`measure.rs`, `demosaic.rs`, `markesteijn.rs`): ISO
    12233 slanted-edge MTF and flat-patch noise of the merge, of the
    reference alone through the same merge, and of the reference demosaiced
