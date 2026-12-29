@@ -473,6 +473,36 @@ impl ExposedFrame {
             }),
         }
     }
+    /// Column (axis 0) or row (axis 1) of the source raster under `value` of a
+    /// raster `grid` samples wide or high, for `sample_source` of an exposure
+    /// without prepared pixels: those can have a raster of their own.
+    pub fn source_position(&self, axis: usize, value: usize, grid: usize) -> usize {
+        let source = [self.frame.width, self.frame.height][axis];
+        self.coordinate(axis, value, grid, source)
+    }
+    /// One color per sample of a mosaic row: `out[i]` is color `colors[i % 6]`
+    /// of `sample_source(columns[i], sy)`.
+    pub fn sample_colors(&self, sy: usize, columns: &[usize], colors: [usize; 6], out: &mut [u16]) {
+        let samples = columns.chunks(6).zip(out.chunks_mut(6));
+        if let (FramePixels::Rgb24(pixels), None, None) =
+            (&self.frame.pixels, &self.filtered, self.frame.noise)
+        {
+            let pitch = self.frame.width * 3;
+            let row = &pixels[sy * pitch..][..pitch];
+            let response = colors.map(|c| &self.response[c]);
+            for (columns, out) in samples {
+                for (i, (sx, out)) in columns.iter().zip(out).enumerate() {
+                    *out = response[i][usize::from(row[sx * 3 + colors[i]])];
+                }
+            }
+            return;
+        }
+        for (columns, out) in samples {
+            for (i, (sx, out)) in columns.iter().zip(out).enumerate() {
+                *out = self.sample_source(*sx, sy)[colors[i]];
+            }
+        }
+    }
     pub fn sample_dimensions(&self) -> [usize; 2] {
         match &self.filtered {
             Some(Filtered::Grid(dimensions, _) | Filtered::BinnedReadout(dimensions, _)) => {

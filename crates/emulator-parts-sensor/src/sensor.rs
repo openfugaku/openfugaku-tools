@@ -539,79 +539,98 @@ impl FrozenReadout {
             }
             return;
         }
+        // Every other source is read a row at a time: a source position
+        // depends on the column or the row alone.
         let f = &self.frame;
-        let sample = |x: usize, y: usize| {
-            if let Some(([left, top], samples)) = &self.samples {
-                if x < *left
-                    || y < *top
-                    || x - left >= samples.columns.len()
-                    || y - top >= samples.rows.len()
-                {
-                    return self.black;
-                }
-                return self.black.saturating_add(samples.channel(
-                    samples.rows[y - top],
-                    samples.columns[x - left],
-                    self.cfa.color(x, y),
-                ));
+        let [area_left, area_top, area_width, area_height] = match (&self.samples, &f.pixels) {
+            (Some(([left, top], s)), _) => [*left, *top, s.columns.len(), s.rows.len()],
+            (None, FramePixels::Raw16(_)) => [0, 0, self.width, self.height],
+            (None, _) => self.image_area,
+        };
+        let exposed = self.exposed.as_ref().filter(|_| self.radiometric);
+        let position = |axis: usize, value: usize, grid: usize| match (&f.pixels, exposed) {
+            (FramePixels::Rgb24(_) | FramePixels::Mosaic { .. }, Some(exposed)) => {
+                exposed.source_position(axis, value, grid)
             }
-            let sx = ((2 * x + 1) * f.width / (2 * self.width)).min(f.width - 1);
-            let sy = ((2 * y + 1) * f.height / (2 * self.height)).min(f.height - 1);
-            match &f.pixels {
-                FramePixels::Raw16(p) => p[sy * f.width + sx],
-                FramePixels::Rgb24(p) => {
-                    let [left, top, width, height] = self.image_area;
-                    if x < left || x - left >= width || y < top || y - top >= height {
-                        return self.black;
-                    }
-                    let (image_x, image_y) = (x - left, y - top);
-                    let sx = ((2 * image_x + 1) * f.width / (2 * width)).min(f.width - 1);
-                    let sy = ((2 * image_y + 1) * f.height / (2 * height)).min(f.height - 1);
-                    let c = self.cfa.color(x, y);
-                    if self.radiometric {
-                        return self.black.saturating_add(
-                            self.exposed
-                                .as_ref()
-                                .map_or(0, |e| e.sample(image_x, image_y, [width, height])[c]),
-                        );
-                    }
-                    self.black
-                        .saturating_add(self.linear[c][p[(sy * f.width + sx) * 3 + c] as usize])
-                }
-                FramePixels::Mosaic { .. } => {
-                    let [left, top, width, height] = self.image_area;
-                    if x < left || x - left >= width || y < top || y - top >= height {
-                        return self.black;
-                    }
-                    // Mosaic radiance exists only under a radiometric exposure;
-                    // freezing a readout without one is refused.
-                    let c = self.cfa.color(x, y);
-                    self.black.saturating_add(
-                        self.exposed
-                            .as_ref()
-                            .map_or(0, |e| e.sample(x - left, y - top, [width, height])[c]),
-                    )
-                }
+            _ => {
+                let source = [f.width, f.height][axis];
+                ((2 * value + 1) * source / (2 * grid)).min(source - 1)
             }
         };
+        let start = left.clamp(area_left, area_left + area_width);
+        let end = (left + width).clamp(area_left, area_left + area_width);
+        let columns: Vec<usize> = match &self.samples {
+            Some((_, s)) => s.columns[start - area_left..end - area_left].to_vec(),
+            None => (start..end)
+                .map(|x| position(0, x - area_left, area_width))
+                .collect(),
+        };
+        let pitch = packing.row_bytes(width);
+        let mut line = vec![self.black; width];
+        // Rows of one source row and one color order are equal: `written`
+        // holds the output offset of each order `last_row` was already read in.
+        let mut last_row = None;
+        let mut written: Vec<([usize; 6], usize)> = Vec::new();
         for (local_y, y) in rows.enumerate() {
-            for x in (0..width).step_by(2) {
-                let a = sample(left + x, top + y);
-                let b = sample(left + x + 1, top + y);
-                match packing {
-                    Packing::U16 => {
-                        let i = (local_y * width + x) * 2;
-                        out[i..i + 2].copy_from_slice(&a.to_le_bytes());
-                        out[i + 2..i + 4].copy_from_slice(&b.to_le_bytes());
+            let (at, y) = (local_y * pitch, top + y);
+            line.fill(self.black);
+            if !columns.is_empty() && (area_top..area_top + area_height).contains(&y) {
+                let row = match &self.samples {
+                    Some((_, samples)) => samples.rows[y - area_top],
+                    None => position(1, y - area_top, area_height),
+                };
+                let colors: [usize; 6] = std::array::from_fn(|i| self.cfa.color(start + i, y));
+                if last_row != Some(row) {
+                    last_row = Some(row);
+                    written.clear();
+                }
+                if let Some((_, from)) = written.iter().find(|(order, _)| *order == colors) {
+                    out.copy_within(*from..from + pitch, at);
+                    continue;
+                }
+                written.push((colors, at));
+                let lit = &mut line[start - left..end - left];
+                let sources = columns.iter().zip(colors.into_iter().cycle());
+                match (&self.samples, &f.pixels, exposed) {
+                    (Some((_, samples)), _, _) => {
+                        for (out, (column, c)) in lit.iter_mut().zip(sources) {
+                            *out = out.saturating_add(samples.channel(row, *column, c));
+                        }
                     }
-                    Packing::Packed12 => {
-                        let (a, b) = (a.min(4095), b.min(4095));
-                        let i = (local_y * width + x) * 3 / 2;
-                        out[i..i + 3].copy_from_slice(&[
-                            a as u8,
-                            ((a >> 8) | (b << 4)) as u8,
-                            (b >> 4) as u8,
-                        ]);
+                    (None, FramePixels::Raw16(p), _) => {
+                        for (out, (column, _)) in lit.iter_mut().zip(sources) {
+                            *out = p[row * f.width + column];
+                        }
+                    }
+                    (None, _, Some(exposed)) => {
+                        exposed.sample_colors(row, &columns, colors, lit);
+                        for out in lit {
+                            *out = self.black.saturating_add(*out);
+                        }
+                    }
+                    (None, FramePixels::Rgb24(p), None) => {
+                        for (out, (column, c)) in lit.iter_mut().zip(sources) {
+                            let level = p[(row * f.width + column) * 3 + c];
+                            *out = out.saturating_add(self.linear[c][usize::from(level)]);
+                        }
+                    }
+                    // Mosaic radiance exists only under a radiometric
+                    // exposure; freezing a readout without one is refused.
+                    (None, FramePixels::Mosaic { .. }, None) => {}
+                }
+            }
+            let out = &mut out[at..][..pitch];
+            match packing {
+                Packing::U16 => {
+                    for (out, value) in out.as_chunks_mut::<2>().0.iter_mut().zip(&line) {
+                        *out = value.to_le_bytes();
+                    }
+                }
+                Packing::Packed12 => {
+                    let pairs = line.as_chunks::<2>().0;
+                    for (out, [a, b]) in out.as_chunks_mut::<3>().0.iter_mut().zip(pairs) {
+                        let (a, b) = ((*a).min(4095), (*b).min(4095));
+                        *out = [a as u8, ((a >> 8) | (b << 4)) as u8, (b >> 4) as u8];
                     }
                 }
             }
@@ -932,5 +951,173 @@ mod tests {
             bytes,
             (0u16..48).flat_map(u16::to_le_bytes).collect::<Vec<_>>()
         );
+    }
+
+    /// Every output pixel is the light at its own raster position in its CFA
+    /// color, for each kind of source, crop, packing and row partition.
+    #[test]
+    fn raw_rows_equal_their_source_sampled_pixel_by_pixel() {
+        use fujimod_emulator_image_formation::optics::Projection;
+        use fujimod_emulator_image_processing::raw::RawView;
+        use fujimod_emulator_imaging::optics::{Illumination, Spec};
+        use fujimod_emulator_imaging::scene::{mosaic::Radiance, noise::SensorNoise, view::View};
+        use fujimod_emulator_imaging::xtrans::XTRANS;
+        #[derive(Clone, Copy, PartialEq)]
+        enum Light {
+            Linear,
+            Exposed,
+            Closed,
+            Projected,
+        }
+        const BLACK: u16 = 100;
+        const RASTER: [usize; 2] = [26, 21];
+        const IMAGE: [usize; 4] = [3, 2, 20, 17];
+        const WHITE: [u16; 3] = [256, 200, 300];
+        let rgb = |width, height| {
+            let bytes = (0..width * height * 3).map(|i| (i * 89 % 256) as u8);
+            let pixels = FramePixels::Rgb24(bytes.collect::<Vec<_>>().into());
+            Frame::new(width, height, pixels).unwrap()
+        };
+        let mut noisy = rgb(7, 5);
+        noisy.noise = Some(SensorNoise {
+            seed: 7,
+            realization: 1,
+            full_well_electrons: 20000.,
+            read_noise_electrons: 3.,
+        });
+        let radiance = Radiance::from_counts((0..13 * 8).map(|i| i * 131 + 1), 0.5);
+        let mosaic = FramePixels::Mosaic {
+            cfa: XTRANS,
+            radiance,
+        };
+        let mosaic = Frame::new(13, 8, mosaic).unwrap();
+        let recorded = FramePixels::Raw16((0..7 * 5).map(|i| i * 277).collect());
+        let recorded = Frame::new(7, 5, recorded).unwrap();
+        let view = View::new([40, 30], [5, 3, 22, 19]).unwrap();
+        for (name, frame, light, view) in [
+            ("reduced", rgb(7, 5), Light::Exposed, None),
+            ("enlarged", rgb(61, 47), Light::Exposed, None),
+            ("one pixel", rgb(1, 1), Light::Exposed, None),
+            ("viewed", rgb(31, 23), Light::Exposed, Some(view)),
+            ("noisy", noisy, Light::Exposed, None),
+            ("mosaic", mosaic, Light::Exposed, None),
+            ("closed", rgb(7, 5), Light::Closed, None),
+            ("projected", rgb(31, 23), Light::Projected, None),
+            ("linear", rgb(7, 5), Light::Linear, None),
+            ("recorded", recorded, Light::Linear, None),
+        ] {
+            let mut sensor = Sensor::new(
+                Options {
+                    width: RASTER[0],
+                    height: RASTER[1],
+                    image_area: IMAGE,
+                    cfa: XTRANS.concat(),
+                    black: BLACK,
+                    full_scale: 16380,
+                    reference_white: WHITE,
+                },
+                Arc::new(Mutex::new(SensorFrames::new(frame))),
+            )
+            .unwrap();
+            let frame = sensor.frames.lock().unwrap().latched.clone();
+            if light != Light::Linear {
+                let calibration = Calibration {
+                    full_scale: 16380,
+                    reference_white: WHITE,
+                    saturation_lux_seconds: 1.,
+                    color_sample_weights: [2, 5, 2],
+                };
+                let exposure = Exposure {
+                    seconds: 0.001,
+                    analog_gain: 1.,
+                };
+                let mut exposed =
+                    ExposedFrame::from_frame(frame.clone(), exposure, 8., calibration).unwrap();
+                exposed.view = view;
+                if light == Light::Closed {
+                    exposed = exposed.close_shutter().unwrap();
+                }
+                if light == Light::Projected {
+                    exposed.focus_shift_mm = Some(0.);
+                    let spec = Spec {
+                        focus: "lens".into(),
+                        focal_length_mm: 18.5,
+                        subject_distance_mm: 2000.,
+                        sensor_width_mm: 23.6,
+                        relative_illumination: Illumination::Uniform,
+                    };
+                    sensor.attach_projection(Projection::new(spec, Default::default()).unwrap());
+                }
+                sensor.radiometry = Some((
+                    calibration,
+                    Arc::new(Mutex::new(exposure)),
+                    Arc::new(Mutex::new(8.)),
+                ));
+                sensor.exposed = Some(exposed);
+            }
+            let mut levels = std::collections::BTreeSet::new();
+            for window in [
+                [0, 0, 26, 21],
+                [3, 2, 20, 17],
+                [4, 3, 14, 11],
+                [9, 0, 16, 3],
+                [0, 19, 26, 2],
+                [0, 4, 2, 6],
+                [24, 4, 2, 6],
+            ] {
+                let [left, top, width, height] = window;
+                for packing in [Packing::U16, Packing::Packed12] {
+                    let readout = sensor.freeze_readout(packing, window).unwrap();
+                    let pitch = packing.row_bytes(width);
+                    let mut bytes = vec![0xa5; pitch * height];
+                    let split = height / 3;
+                    let (first, second) = bytes.split_at_mut(pitch * split);
+                    readout.write_rows(0..split, first);
+                    readout.write_rows(split..height, second);
+                    let raw = RawView {
+                        bytes: &bytes,
+                        width,
+                        height,
+                        pitch,
+                        packing,
+                    };
+                    let nearest = |value: usize, grid: usize, source: usize| {
+                        (((value as f64 + 0.5) * source as f64 / grid as f64) as usize)
+                            .min(source - 1)
+                    };
+                    for (x, y) in (0..height).flat_map(|y| (0..width).map(move |x| (x, y))) {
+                        let (at_x, at_y) = (left + x, top + y);
+                        let color = usize::from(XTRANS[at_y % 6][at_x % 6]);
+                        let lit = (3..23).contains(&at_x) && (2..19).contains(&at_y);
+                        let value = match (&frame.pixels, &sensor.exposed) {
+                            (FramePixels::Raw16(p), _) => {
+                                p[nearest(at_y, RASTER[1], 5) * 7 + nearest(at_x, RASTER[0], 7)]
+                            }
+                            _ if !lit => BLACK,
+                            (_, Some(exposed)) => {
+                                BLACK + exposed.sample(at_x - 3, at_y - 2, [20, 17])[color]
+                            }
+                            (FramePixels::Rgb24(p), None) => {
+                                let at = nearest(at_y - 2, 17, 5) * 7 + nearest(at_x - 3, 20, 7);
+                                BLACK + sensor.linear[color][usize::from(p[at * 3 + color])]
+                            }
+                            (FramePixels::Mosaic { .. }, None) => unreachable!(),
+                        };
+                        let limit = match packing {
+                            Packing::U16 => u16::MAX,
+                            Packing::Packed12 => 4095,
+                        };
+                        assert_eq!(
+                            raw.sample(x, y),
+                            value.min(limit),
+                            "{name} {window:?} {packing:?} {x},{y}"
+                        );
+                        levels.insert(value);
+                    }
+                }
+            }
+            let dark = light == Light::Closed;
+            assert_eq!(levels.len() == 1, dark, "{name}: {levels:?}");
+        }
     }
 }
