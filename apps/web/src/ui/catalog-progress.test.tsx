@@ -63,7 +63,8 @@ test('X-Processor 5 bodies with recorded progress are listed as started', () => 
   expect(recorded).toEqual(expect.arrayContaining(['X-T5', 'X100VI', 'X-M5']));
   for (const model of recorded) {
     expect(started(cameraProgress[model]!), model).toBe(true);
-    expect(host.querySelector(`[aria-label="${model} progress"]`), model).not.toBeNull();
+    // The label goes on ", in the next release" for a body the release ships.
+    expect(host.querySelector(`[aria-label^="${model} progress"]`), model).not.toBeNull();
   }
 });
 
