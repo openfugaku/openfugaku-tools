@@ -76,7 +76,8 @@ impl<'a> Tiff<'a> {
         Ok(entries)
     }
 
-    fn data_at(&self, e: &Entry) -> Result<usize, String> {
+    /// Where the entry's values start in the buffer.
+    pub fn data_at(&self, e: &Entry) -> Result<usize, String> {
         let bytes = type_size(e.kind) * e.count as usize;
         if bytes <= 4 {
             Ok(e.value_at)
@@ -125,6 +126,25 @@ impl<'a> Tiff<'a> {
             return Err(format!("TIFF tag {:#06x} has a zero denominator", e.tag));
         }
         Ok(n / d)
+    }
+
+    /// All values of a RATIONAL or SRATIONAL entry; one with a zero
+    /// denominator reads as 0.
+    pub fn rationals(&self, e: &Entry) -> Result<Vec<f64>, String> {
+        if !matches!(e.kind, 5 | 10) || e.count > 1 << 16 {
+            return Err(format!("TIFF tag {:#06x} is no list of rationals", e.tag));
+        }
+        let at = self.data_at(e)?;
+        (0..e.count as usize)
+            .map(|i| {
+                let (n, d) = (self.u32(at + 8 * i)?, self.u32(at + 8 * i + 4)?);
+                Ok(match (d, e.kind) {
+                    (0, _) => 0.0,
+                    (_, 10) => n as i32 as f64 / d as i32 as f64,
+                    _ => n as f64 / d as f64,
+                })
+            })
+            .collect()
     }
 
     pub fn ascii(&self, e: &Entry) -> Result<String, String> {

@@ -7,7 +7,7 @@
 //! CFA data.
 //!
 //! - [`raf`] reads X-Trans RAFs; [`raf_lossless`] decodes lossless compressed
-//!   planes.
+//!   planes; [`exif`] holds what a RAF's EXIF tells about the shot.
 //! - [`align`] registers each frame to a reference on block-luma pyramids;
 //!   [`pixelshift`] turns commanded sensor offsets into its priors and
 //!   reports commanded against measured displacement.
@@ -19,6 +19,7 @@
 pub mod align;
 pub mod demosaic;
 pub mod dng;
+pub mod exif;
 pub mod fit;
 pub mod jpeg;
 pub mod local;

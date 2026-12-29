@@ -20,7 +20,14 @@ are refused.
    from the embedded JPEG's EXIF. Lossless compressed planes are decoded
    (`raf_lossless.rs`, below) on first use into a temporary uncompressed
    copy; lossy compressed planes are refused with a message naming the
-   setting to change. Rows are read on demand, so no frame is held whole.
+   setting to change. Rows are read on demand, so no frame is held whole;
+   `plane` and `part` decode the active area or any part of the stored plane
+   in memory, for programs that need every frame whole. Also read, if there:
+   the camera's lens tables (distortion 0xf00b, lateral color fringes 0xf00f,
+   vignetting 0xf010), the exposure offset of the dynamic range setting
+   (record 0x9650) and what the EXIF tells about the shot (`exif.rs`: shot
+   and lens, names, serial numbers, GPS and orientation, kept apart so that a
+   caller decides what it passes on).
 2. **Alignment** (`align.rs`, `fit.rs`): every 3x3 block of the X-Trans grid
    holds 2R 5G 2B sites, so block means form a CFA-phase-free luma plane at
    one third resolution. A global translation search on the coarsest pyramid

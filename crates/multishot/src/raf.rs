@@ -9,6 +9,7 @@
 //! use into a temporary uncompressed copy. Lossy compressed planes are
 //! refused.
 
+use crate::exif::{self, Exif};
 use crate::raf_lossless;
 use crate::source::{Calibration, Exposure, FrameSource};
 use crate::tiff::{Tiff, find};
@@ -34,6 +35,18 @@ pub struct Rect {
 pub enum Compression {
     Uncompressed,
     Lossless,
+}
+
+/// The camera's own values for the lens at this focal length and aperture, as
+/// recorded; empty where a body records none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LensTables {
+    /// Distortion (Fuji directory, 0xf00b).
+    pub distortion: Vec<f64>,
+    /// Lateral color fringes (0xf00f).
+    pub fringes: Vec<f64>,
+    /// Vignetting (0xf010).
+    pub vignetting: Vec<f64>,
 }
 
 /// A decoded plane in a temporary file, removed when dropped.
@@ -70,6 +83,11 @@ pub struct Raf {
     /// Bytes of the plane, or of the compressed stream.
     pub data_len: u64,
     pub exposure: Exposure,
+    pub lens: LensTables,
+    /// Stops by which the raw plane is exposed below what the camera shows
+    /// (metadata record 0x9650, negative).
+    pub exposure_bias: Option<f64>,
+    pub exif: Exif,
     calibration: Calibration,
     cfa_active: XTrans,
     decoded: Arc<OnceLock<Result<DecodedPlane, String>>>,
@@ -234,6 +252,20 @@ impl Raf {
             (v.len() >= 3).then(|| [v[0], v[1], v[2]])
         });
 
+        let table = |tag| {
+            let entry = find(&fuji, tag)?;
+            tiff.rationals(entry).ok()
+        };
+        let lens = LensTables {
+            distortion: table(0xf00b).unwrap_or_default(),
+            fringes: table(0xf00f).unwrap_or_default(),
+            vignetting: table(0xf010).unwrap_or_default(),
+        };
+        let exposure_bias = meta_pair(&meta, 0x9650)
+            .map(|(n, d)| (n as u16 as i16 as f64, d as u16 as i16 as f64))
+            .filter(|(_, d)| *d != 0.0)
+            .map(|(n, d)| n / d);
+
         if !(8..=16).contains(&bits) {
             return Err(bad(format!("unsupported sample depth of {bits} bits")));
         }
@@ -318,6 +350,9 @@ impl Raf {
             data_offset,
             data_len,
             exposure,
+            lens,
+            exposure_bias,
+            exif: Exif::from_jpeg(&jpeg),
             calibration: Calibration { black, white, wb },
             cfa_active,
             decoded: Arc::default(),
@@ -339,14 +374,42 @@ impl Raf {
         }
     }
 
-    fn decode(&self) -> io::Result<DecodedPlane> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
+    /// The active area's samples, row-major, decoded in memory.
+    pub fn plane(&self) -> io::Result<Vec<u16>> {
+        self.part(self.active)
+    }
+
+    /// The samples of any part of the stored plane, decoded in memory.
+    pub fn part(&self, part: Rect) -> io::Result<Vec<u16>> {
+        if part.left + part.width > self.raw_width || part.top + part.height > self.raw_height {
+            return Err(bad("that part lies outside the raw plane"));
+        }
+        let plane = self.stored_plane()?;
+        let mut out = Vec::with_capacity(part.width * part.height);
+        for y in part.top..part.top + part.height {
+            out.extend_from_slice(&plane[y * self.raw_width + part.left..][..part.width]);
+        }
+        Ok(out)
+    }
+
+    fn stored_plane(&self) -> io::Result<Vec<u16>> {
         let mut file = File::open(&self.path)?;
         let stream = read_at(&mut file, self.data_offset, self.data_len as usize)?;
         let mut plane = vec![0u16; self.raw_width * self.raw_height];
-        raf_lossless::decode(&stream, &self.cfa_raw.rows(), &mut plane)
-            .map_err(|e| bad(format!("{}: {e}", self.path.display())))?;
-        drop(stream);
+        if self.compression == Compression::Lossless {
+            raf_lossless::decode(&stream, &self.cfa_raw.rows(), &mut plane)
+                .map_err(|e| bad(format!("{}: {e}", self.path.display())))?;
+        } else {
+            for (o, b) in plane.iter_mut().zip(stream.as_chunks::<2>().0) {
+                *o = u16::from_le_bytes(*b);
+            }
+        }
+        Ok(plane)
+    }
+
+    fn decode(&self) -> io::Result<DecodedPlane> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let plane = self.stored_plane()?;
         let decoded = DecodedPlane {
             path: std::env::temp_dir().join(format!(
                 "fujimod-multishot-{}-{}.plane",
@@ -429,10 +492,27 @@ pub struct RafFixture<'a> {
     pub data: &'a [u16],
 }
 
+/// What a fixture can record besides its [`RafFixture`] fields. The EXIF
+/// directories replace the short one of a plain fixture.
+#[derive(Clone, Debug, Default)]
+pub struct RafExtras {
+    pub first: Vec<exif::Tag>,
+    pub exif: Vec<exif::Tag>,
+    pub gps: Vec<exif::Tag>,
+    /// More metadata records.
+    pub records: Vec<(u16, Vec<u8>)>,
+    /// Lists of rationals in the Fuji directory, with tags above 0xf00a.
+    pub tables: Vec<(u16, Vec<(i32, i32)>)>,
+}
+
 impl RafFixture<'_> {
     pub fn write(&self, path: impl AsRef<Path>) -> io::Result<()> {
+        self.write_with(path, &RafExtras::default())
+    }
+
+    pub fn write_with(&self, path: impl AsRef<Path>, extras: &RafExtras) -> io::Result<()> {
         let plane: Vec<u8> = self.data.iter().flat_map(|v| v.to_le_bytes()).collect();
-        self.write_with_plane(path, &plane)
+        self.write_with_plane(path, &plane, extras)
     }
 
     /// Writes the fixture with its plane in lossless compressed form.
@@ -446,10 +526,15 @@ impl RafFixture<'_> {
             &self.cfa_raw.rows(),
             self.bits,
         );
-        self.write_with_plane(path, &stream)
+        self.write_with_plane(path, &stream, &RafExtras::default())
     }
 
-    fn write_with_plane(&self, path: impl AsRef<Path>, plane: &[u8]) -> io::Result<()> {
+    fn write_with_plane(
+        &self,
+        path: impl AsRef<Path>,
+        plane: &[u8],
+        extras: &RafExtras,
+    ) -> io::Result<()> {
         // Embedded JPEG: SOI, APP1 EXIF (big-endian TIFF), EOI.
         let mut t = Vec::new();
         t.extend_from_slice(b"MM\0*");
@@ -475,6 +560,9 @@ impl RafFixture<'_> {
         t.extend_from_slice(&0u32.to_be_bytes());
         t.extend_from_slice(&self.exposure_seconds.0.to_be_bytes());
         t.extend_from_slice(&self.exposure_seconds.1.to_be_bytes());
+        if !extras.exif.is_empty() {
+            t = exif::block(&extras.first, &extras.exif, &extras.gps);
+        }
         let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
         jpeg.extend_from_slice(&((t.len() + 8) as u16).to_be_bytes());
         jpeg.extend_from_slice(b"Exif\0\0");
@@ -501,6 +589,7 @@ impl RafFixture<'_> {
             0x2ff0,
             self.wb_grb.iter().flat_map(|v| v.to_be_bytes()).collect(),
         ));
+        records.extend(extras.records.iter().cloned());
         let mut meta = (records.len() as u32).to_be_bytes().to_vec();
         for (tag, data) in &records {
             meta.extend_from_slice(&tag.to_be_bytes());
@@ -509,7 +598,7 @@ impl RafFixture<'_> {
         }
 
         // Raw section: TIFF header, IFD0 -> Fuji directory, black levels, plane.
-        let fuji_entries: [(u16, u16, u32, u32); 6] = [
+        let mut fuji_entries: Vec<(u16, u16, u32, u32)> = vec![
             (0xf001, 4, 1, self.raw_width as u32),
             (0xf002, 4, 1, self.raw_height as u32),
             (0xf003, 4, 1, self.bits),
@@ -518,8 +607,13 @@ impl RafFixture<'_> {
             (0xf00a, 4, 36, 0),
         ];
         let fuji_at = 8 + 2 + 12 + 4;
-        let black_at = fuji_at + 2 + 12 * fuji_entries.len() + 4;
-        let data_at = (black_at + 36 * 4).next_multiple_of(16);
+        let black_at = fuji_at + 2 + 12 * (fuji_entries.len() + extras.tables.len()) + 4;
+        let mut tables_end = black_at + 36 * 4;
+        for (tag, values) in &extras.tables {
+            fuji_entries.push((*tag, 10, values.len() as u32, tables_end as u32));
+            tables_end += 8 * values.len();
+        }
+        let data_at = tables_end.next_multiple_of(16);
         let mut r = Vec::new();
         r.extend_from_slice(b"II*\0");
         r.extend_from_slice(&8u32.to_le_bytes());
@@ -544,6 +638,10 @@ impl RafFixture<'_> {
         r.extend_from_slice(&0u32.to_le_bytes());
         for _ in 0..36 {
             r.extend_from_slice(&self.black.to_le_bytes());
+        }
+        for (n, d) in extras.tables.iter().flat_map(|t| &t.1) {
+            r.extend_from_slice(&n.to_le_bytes());
+            r.extend_from_slice(&d.to_le_bytes());
         }
         r.resize(data_at, 0);
         r.extend_from_slice(plane);
@@ -671,10 +769,58 @@ mod tests {
         a.read_rows(0, &mut ra).unwrap();
         b.read_rows(0, &mut rb).unwrap();
         assert!(ra == rb, "decoded plane differs from the uncompressed one");
+        assert!(a.plane().unwrap() == ra && b.plane().unwrap() == ra);
+        let part = Rect {
+            left: 1,
+            top: 2,
+            width: 50,
+            height: 9,
+        };
+        let want: Vec<u16> = (2..11)
+            .flat_map(|y| &data[y * rw + 1..][..50])
+            .copied()
+            .collect();
+        assert!(a.part(part).unwrap() == want && b.part(part).unwrap() == want);
+        assert!(a.part(Rect { left: 71, ..part }).is_err());
         let mut part = vec![0u16; w * 5];
         b.clone().read_rows(7, &mut part).unwrap();
         assert!(part[..] == ra[7 * w..12 * w]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reads_what_the_camera_records_about_the_shot() {
+        use crate::exif::Value;
+        let (rw, rh) = (48usize, 30usize);
+        let data = vec![2000u16; rw * rh];
+        let extras = RafExtras {
+            first: vec![(0x112, Value::Short(vec![8]))],
+            exif: vec![
+                (0x829a, Value::Rational(vec![(1, 15)])),
+                (0xa434, Value::Ascii("A lens".into())),
+            ],
+            gps: vec![],
+            // -1.72 stops as two signed 16-bit numbers.
+            records: vec![(
+                0x9650,
+                [(-172i16).to_be_bytes(), 100i16.to_be_bytes()].concat(),
+            )],
+            tables: vec![
+                (0xf00b, vec![(5, 2), (-1, 4), (3, 0)]),
+                (0xf010, vec![(99, 1)]),
+            ],
+        };
+        let path = std::env::temp_dir().join(format!("multishot-shot-{}.RAF", std::process::id()));
+        fixture(rw, rh, &data).write_with(&path, &extras).unwrap();
+        let raf = Raf::open(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(raf.lens.distortion, [2.5, -0.25, 0.0]);
+        assert_eq!(raf.lens.vignetting, [99.0]);
+        assert!(raf.lens.fringes.is_empty());
+        assert_eq!(raf.exposure_bias, Some(-1.72));
+        assert_eq!(raf.exposure.seconds, Some(1.0 / 15.0));
+        assert_eq!(raf.exif.shot[1], extras.exif[1]);
+        assert_eq!(raf.exif.orientation, Some(8));
     }
 
     #[test]
