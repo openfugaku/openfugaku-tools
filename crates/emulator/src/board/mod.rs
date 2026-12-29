@@ -4138,7 +4138,10 @@ impl State {
                             .ok_or("ARMv7-A framework instruction without a profile")?;
                         match profile.before_counted(cpu, pc, now, word, &self.exclusive)? {
                             // A failed condition retires the instruction unexecuted.
-                            armv7a::Entry::Execute => set(cpu, Register::Pc, pc.wrapping_add(4))?,
+                            armv7a::Entry::Execute => {
+                                let cpsr = scalar(cpu, fujimod_emulator_cpu::arm::CPSR)?;
+                                armv7a::retire(cpu, pc, cpsr as u32)?
+                            }
                             armv7a::Entry::Completed => (),
                             armv7a::Entry::DataAbort => {
                                 self.armv7a_entries[core].data_abort += 1;

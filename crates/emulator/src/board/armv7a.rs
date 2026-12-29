@@ -28,6 +28,16 @@ impl Config {
         })
     }
 }
+/// Step past the four-byte instruction at `pc` that the board answered or
+/// skipped. A host write of the PC is an interworking branch, so bit 0 names
+/// the state the core is in: a Thumb coprocessor instruction stays in Thumb.
+pub(super) fn retire(cpu: &dyn Cpu, pc: u64, cpsr: u32) -> Result<(), String> {
+    set(
+        cpu,
+        Register::Pc,
+        pc.wrapping_add(4) | u64::from(cpsr >> 5 & 1),
+    )
+}
 pub enum Entry {
     Execute,
     Completed,
@@ -118,7 +128,7 @@ impl Profile {
             match fujimod_emulator_cpu::armv7a::execute_exclusive(cpu, word, cpsr, owner, monitors)?
             {
                 fujimod_emulator_cpu::armv7a::ExclusiveExecution::Completed => {
-                    set(cpu, Register::Pc, pc.wrapping_add(4))?;
+                    retire(cpu, pc, cpsr)?;
                 }
                 fujimod_emulator_cpu::armv7a::ExclusiveExecution::DataAbort(fault) => {
                     fujimod_emulator_cpu::armv7a::abort::enter_reported(
@@ -170,7 +180,7 @@ impl Profile {
                         _ => return Err("ARMv7-A PMU operation is unsupported".into()),
                     }
                 }
-                set(cpu, Register::Pc, pc.wrapping_add(4))?;
+                retire(cpu, pc, cpsr)?;
                 cpu.stop()?;
                 return Ok(Entry::Completed);
             }
@@ -204,7 +214,7 @@ impl Profile {
                 _ => return Ok(Entry::Execute),
             }
         };
-        set(cpu, Register::Pc, pc.wrapping_add(4))?;
+        retire(cpu, pc, cpsr)?;
         cpu.stop()?;
         Ok(entry)
     }
@@ -1140,6 +1150,113 @@ mod tests {
             (entries.undefined, entries.irq, entries.data_abort),
             (1, 0, 0)
         );
+    }
+    /// The board answers PMU and declared cache ID reads for a Dynarmic
+    /// core in Thumb state too, and steps past each one itself. The core must
+    /// stay in Thumb state: every 16-bit instruction below follows one.
+    #[cfg(all(
+        feature = "dynarmic",
+        any(target_arch = "aarch64", target_arch = "x86_64"),
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    #[test]
+    fn a_dynarmic_core_stays_in_thumb_state_past_instructions_the_board_answers() {
+        let after = thumb_board_reads("dynarmic");
+        assert_eq!(after.marks, [1, 2, 3, 4], "Thumb instructions ran");
+        assert_eq!(
+            (after.pc, after.cpsr & 0x20, after.count),
+            (0x1026, 0x20, 14)
+        );
+        // The cycle counter two instructions after its enable at one cycle
+        // each, PMCR with that enable, the counter's enable bit, and the
+        // declared level 1 data cache.
+        assert_eq!(after.read, [2, 0x4103_3001, 0x8000_0000, 0x700f_e01a]);
+        assert_eq!(after.declared, 0x700f_e01a);
+    }
+    /// Unicorn runs Thumb code without the board, so its own PMU and cache
+    /// ID registers answer. The state and the instruction count agree.
+    #[test]
+    fn a_unicorn_core_stays_in_thumb_state_past_pmu_and_cache_id_reads() {
+        let after = thumb_board_reads("unicorn");
+        assert_eq!(after.marks, [1, 2, 3, 4]);
+        assert_eq!(
+            (after.pc, after.cpsr & 0x20, after.count),
+            (0x1026, 0x20, 14)
+        );
+    }
+    struct ThumbReads {
+        read: [u64; 4],
+        marks: [u64; 4],
+        declared: u64,
+        pc: u64,
+        cpsr: u64,
+        count: u64,
+    }
+    fn thumb_board_reads(backend: &str) -> ThumbReads {
+        let graph: factory::Graph = serde_json::from_value(json!({
+            "processors":[{"model":"cortex-a7","cpu_backend":backend,"released":true,
+                "mprofile":null,"rprofile":null,
+                "registers":[["Pc",0x1000],["Pstate",0xf3],[{"Arm32":{"R":6}},0x8000_0000u32]]}],
+            "ram":[{"base":0,"size":0x2000}],
+            "mappings":[{"core":0,"address":0,"physical":0,"size":0x2000,"permissions":7}],
+            "dma_mappings":[{"address":0,"physical":0,"size":0x2000,"permissions":3}],
+            "peripherals":[],"decoders":[],"instructions_per_tick":[1,1]
+        }))
+        .unwrap();
+        let mut b = graph
+            .build(
+                factory::Options::new(RunEngine::Unicorn)
+                    .with_translation_cache_size_bytes(1 << 20),
+                Bus::new(Mode::Strict),
+                None,
+            )
+            .unwrap();
+        b.set_execution_policy(ExecutionPolicy::Exact).unwrap();
+        b.configure_armv7a(
+            0,
+            Config {
+                mpidr: 0x80000000,
+                configuration_base: 0xffff0000,
+                cycles_per_tick: 1,
+                cache_sizes: Some((32768, 32768, 1048576)),
+            },
+        )
+        .unwrap();
+        // Thumb, each halfword as stored:
+        //   1000 movs r4, #0; movs r5, #0
+        //   1004 mcr p15, 0, r6, c9, c12, 1   PMCNTENSET, the cycle counter
+        //   1008 movs r4, #1; movs r1, #1
+        //   100c mcr p15, 0, r1, c9, c12, 0   PMCR.E
+        //   1010 movs r5, #2
+        //   1012 mrc p15, 0, r0, c9, c13, 0   PMCCNTR
+        //   1016 movs r7, #3
+        //   1018 mrc p15, 0, r1, c9, c12, 0   PMCR
+        //   101c mrc p15, 0, r3, c9, c12, 1   PMCNTENSET
+        //   1020 mrc p15, 1, r2, c0, c0, 0    CCSIDR
+        //   1024 movs r6, #4
+        //   1026 b .
+        let halfwords: [u16; 20] = [
+            0x2400, 0x2500, 0xee09, 0x6f3c, 0x2401, 0x2101, 0xee09, 0x1f1c, 0x2502, 0xee19, 0x0f1d,
+            0x2703, 0xee19, 0x1f1c, 0xee19, 0x3f3c, 0xee30, 0x2f10, 0x2604, 0xe7fe,
+        ];
+        b.write_physical(
+            0x1000,
+            &halfwords
+                .into_iter()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        b.run_core(0, 14, 10).unwrap();
+        let reg = |n: usize| b.read_register(0, arm::CORE[n]).unwrap();
+        ThumbReads {
+            read: [reg(0), reg(1), reg(3), reg(2)],
+            marks: [reg(4), reg(5), reg(7), reg(6)],
+            declared: b.coprocessor(0, cp(1, 0, 0, 0), None).unwrap(),
+            pc: reg(15),
+            cpsr: b.read_register(0, arm::CPSR).unwrap(),
+            count: b.instruction_counts()[0],
+        }
     }
     #[test]
     fn zero_address_observation_stops_before_emulation_and_counts_each_resumed_instruction_once() {
