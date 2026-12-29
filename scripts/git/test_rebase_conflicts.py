@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 import rebase_progress
 import sync
+from commit import Repository as Committer
 from rebase_progress import Resolution
 from repository import Failure, Repository
 
@@ -515,6 +516,45 @@ def test_pins_that_diverged_are_resolved_as_text(
     (files / "lib").write_text(f"{topic}\n")
     resume(shared)
     assert git("rev-parse", "HEAD:lib", cwd=shared) == topic
+
+
+@pytest.mark.parametrize("give_up", [False, True])
+def test_a_rebase_without_a_push_is_pushed_later_or_taken_back(
+    repos: tuple[Path, Path, Path], give_up: bool
+) -> None:
+    remote, shared, other = repos
+    commit(shared, {"topic.txt": "topic\n"}, "Topic")
+    git("push", "-q", "origin", TOPIC, cwd=shared)
+    before = git("rev-parse", "HEAD", cwd=shared)
+    main = land(other, {"new.txt": "n\n"}, "Main")
+
+    def rebase(*arguments: str) -> str:
+        script = Path(__file__).with_name("rebase.py")
+        return subprocess.run(
+            [sys.executable, str(script), "--repo", str(shared), *arguments],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+
+    # Again without a push changes nothing.
+    for _ in range(2):
+        assert "not pushed" in rebase("--base", "main", "--no-push")
+        assert git("rev-parse", "HEAD^", cwd=shared) == main
+        assert git("rev-parse", TOPIC, cwd=remote) == before
+    if give_up:
+        rebase("--abort")
+        assert git("rev-parse", "HEAD", cwd=shared) == before
+    else:
+        # A fix found by testing the rebased tree goes along.
+        (shared / "topic.txt").write_text("fixed\n")
+        Committer(shared).commit(["topic.txt"], None, "Fix\n", push=False)
+        assert git("rev-parse", TOPIC, cwd=remote) == before
+        rebase("--base", "main")
+        assert git("rev-parse", "HEAD~2", cwd=shared) == main
+        assert git("show", f"{TOPIC}:topic.txt", cwd=remote) == "fixed"
+    assert git("rev-parse", TOPIC, cwd=remote) == git("rev-parse", "HEAD", cwd=shared)
+    assert_nothing_waits(shared)
 
 
 def test_the_command_continues_and_aborts(repos: tuple[Path, Path, Path]) -> None:

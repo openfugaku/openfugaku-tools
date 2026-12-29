@@ -245,6 +245,8 @@ class Rebased:
     commits: dict[str, str] = field(default_factory=dict)
     landed: bool = False
     """Origin lacks the branch and its base has every commit: nothing to push."""
+    held: bool = False
+    """The caller asked not to push."""
 
 
 def replay(
@@ -487,8 +489,12 @@ def rebase(
     base: str | None,
     pin_maps: dict[str, dict[str, str]] | None = None,
     resolution: Resolution | None = None,
+    push: bool = True,
 ) -> Rebased:
     """Rebase the checked-out topic branch onto origin's ``base`` and push it.
+
+    Without ``push`` it stops before the push, as after one that failed: the
+    saved progress stays, so the next rebase pushes and an abort takes it back.
 
     ``pin_maps`` passes each submodule's own rebase mapping (path to old-to-new
     commits) into ``replay`` so its pins follow the replayed commits. A rebase
@@ -523,6 +529,8 @@ def rebase(
             # The branch moved, but the process died before origin had it, and
             # maybe before the index followed.
             repository.reset_index()
+            if not push:
+                return unpushed(progress, current, None)
             pushed = push_rebased(repository, progress, current)
             return finished(repository, progress, current, pushed, None)
         update(repository)
@@ -561,8 +569,19 @@ def rebase(
         if progress.moved_from:
             rebase_progress.save(repository, progress)
             moved = advance(repository, ref, current, progress.head)
+            if not push:
+                return unpushed(progress, progress.head, moved)
+        elif not push:
+            # Already on the base: no move to save, and none to take back.
+            return unpushed(progress, progress.head, None)
         pushed = push_rebased(repository, progress, progress.head)
         return finished(repository, progress, progress.head, pushed, moved)
+
+
+def unpushed(progress: Progress, head: str, moved: Result | None) -> Rebased:
+    """A rebase that stopped before its push; its progress stays saved."""
+    copies = {old: new for old, new in progress.done.items() if new}
+    return Rebased(head, len(copies), False, moved, commits=copies, held=True)
 
 
 def landed_commits(repository: Repository, progress: Progress) -> set[str]:
@@ -924,8 +943,9 @@ def rebase_and_report(
     base: str,
     pin_maps: dict[str, dict[str, str]] | None = None,
     resolution: Resolution | None = None,
+    push: bool = True,
 ) -> Rebased:
-    rebased = rebase(repository, base, pin_maps, resolution)
+    rebased = rebase(repository, base, pin_maps, resolution, push)
     report(rebased.moved)
     if rebased.replayed or rebased.dropped:
         dropped = (
@@ -934,6 +954,8 @@ def rebase_and_report(
         print(f"sync: replayed {rebased.replayed} commits onto origin/{base}{dropped}")
     if rebased.pushed:
         outcome = "pushed"
+    elif rebased.held:
+        outcome = "not pushed; `mise run rebase` pushes it"
     elif rebased.landed:
         outcome = f"origin/{base} has all its commits, so it was not pushed"
     else:

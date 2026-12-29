@@ -1,6 +1,6 @@
 """Rebase the checked-out topic branch onto its pull request's base and push it.
 
-    mise run rebase [-- --base BRANCH]
+    mise run rebase [-- --base BRANCH] [--no-push]
     mise run rebase -- --continue [--keep PATH...] [--add PATH...]
     mise run rebase -- --abort
 
@@ -26,6 +26,9 @@ without conflict markers, such as a binary one or one that a side deleted, has t
 change, or be accepted as it is with ``--keep``. ``--add`` puts another file from
 ``files/`` into the commit. Commits made on the branch meanwhile are replayed
 too. ``--abort`` gives the rebase up.
+
+``--no-push`` stops before the push, so the result can be tested first. Run
+``mise run rebase`` to push it, or ``--abort`` to put the branch back.
 
 Progress is saved as it goes. When the process dies, or the push fails, run
 ``mise run rebase`` again: it goes on from there, against the same base commit.
@@ -123,6 +126,7 @@ def rebase_tree(
     seen: set[Path],
     pin_maps: dict[Path, dict[str, str]],
     resolution: Resolution | None = None,
+    push: bool = True,
 ) -> None:
     """Rebase branch submodules first, then ``repository`` itself."""
     root = repository.root.resolve()
@@ -135,7 +139,7 @@ def rebase_tree(
         if stopped and current(submodule) is None:
             # Rebased before this one stopped, which saved its commits.
             continue
-        rebase_tree(submodule, base, seen, pin_maps, resolution)
+        rebase_tree(submodule, base, seen, pin_maps, resolution, push)
         if pin_maps.get(submodule.root.resolve()):
             maps[path] = pin_maps[submodule.root.resolve()]
     if follows_superproject(repository):
@@ -146,7 +150,7 @@ def rebase_tree(
     )
     print(f"rebase: {repository.root.name} {branch} onto origin/{target}")
     rebased = rebase_and_report(
-        repository, target, maps or None, resolution if stopped else None
+        repository, target, maps or None, resolution if stopped else None, push
     )
     if rebased.commits:
         pin_maps[root] = rebased.commits
@@ -205,6 +209,11 @@ def main() -> None:
     parser.add_argument(
         "--abort", action="store_true", help="give up a rebase that stopped"
     )
+    parser.add_argument(
+        "--no-push",
+        action="store_true",
+        help="stop before the push; `mise run rebase` pushes, --abort takes it back",
+    )
     args = parser.parse_args()
     if args.resume and args.abort:
         parser.error("give either --continue or --abort")
@@ -228,7 +237,9 @@ def main() -> None:
                     print(f"rebase: {abort_rebase(repository)}")
                 return
         for repository in repositories:
-            rebase_tree(repository, args.base, seen, pin_maps, resolution)
+            rebase_tree(
+                repository, args.base, seen, pin_maps, resolution, not args.no_push
+            )
     except (Failure, subprocess.CalledProcessError) as error:
         print(f"rebase: {error}", file=sys.stderr)
         sys.exit(1)
