@@ -9149,6 +9149,133 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Copy, Debug)]
+    enum DeviceFpAccess {
+        Load,
+        ByteLoad,
+        Store,
+        ProjectedLoad,
+    }
+
+    fn check_device_fp(access: DeviceFpAccess, fpscr: u32) {
+        use std::hint::black_box;
+
+        unsafe fn calculate(data: *mut c_void) {
+            let seen = unsafe { &*data.cast::<Cell<[u64; 2]>>() };
+            let tenth = black_box(1.0f64) / black_box(10.0); // Inexact.
+            let small = black_box(f64::MIN_POSITIVE) / black_box(2.0); // Subnormal.
+            seen.set([tenth.to_bits(), small.to_bits()]);
+        }
+        unsafe fn read(_: u64, _: u32, data: *mut c_void) -> u64 {
+            unsafe { calculate(data) };
+            0x12
+        }
+        unsafe fn write(_: u64, _: u32, _: u64, data: *mut c_void) {
+            unsafe { calculate(data) };
+        }
+        unsafe fn project(
+            _: u64,
+            _: u32,
+            _: u64,
+            data: *mut c_void,
+        ) -> Option<ProjectedDeviceRead> {
+            unsafe { calculate(data) };
+            // A replay through the ordinary read must fail the register check.
+            Some(ProjectedDeviceRead {
+                value: 0x34,
+                window: None,
+            })
+        }
+
+        // The callbacks only record results in this cell, which outlives the CPU.
+        let seen = Cell::new([0u64; 2]);
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        let device = Mmio {
+            read,
+            write,
+            data: (&seen as *const Cell<[u64; 2]>).cast_mut().cast(),
+        };
+        // Step ordinary accesses so the device runs inside translated code.
+        // A word load can use the timed callback even in a step. LDRB cannot.
+        let (instruction, budget, expected_r0) = match access {
+            DeviceFpAccess::Load => (0xe591_0000u32, 1, 0x12), // ldr r0, [r1]
+            DeviceFpAccess::ByteLoad => (0xe5d1_0000, 1, 0x12), // ldrb r0, [r1]
+            DeviceFpAccess::Store => (0xe581_0000, 1, 0x56),   // str r0, [r1]
+            DeviceFpAccess::ProjectedLoad => (0xe591_0000, 2, 0x34),
+        };
+        if matches!(access, DeviceFpAccess::ProjectedLoad) {
+            unsafe {
+                cpu.map_mmio_projected(0x8000, 4096, device, Vec::new(), project)
+                    .unwrap();
+            }
+            cpu.set_device_read_anchor(Some(DeviceReadAnchor {
+                entries: 0,
+                clock: Clock {
+                    now: 0,
+                    phase: 0,
+                    ratio: timeline::Ratio::new(1, 1).unwrap(),
+                },
+            }));
+            cpu.set_loop_window(true).unwrap();
+        } else {
+            unsafe { cpu.map_mmio(0x8000, 4096, device).unwrap() };
+        }
+        cpu.write_memory(0x1000, &instruction.to_le_bytes())
+            .unwrap();
+        cpu.write_memory(0x1004, &0xeaff_fffeu32.to_le_bytes())
+            .unwrap(); // b .
+        cpu.set_reg(0, 0x56);
+        cpu.set_reg(1, 0x8000);
+        unsafe { ffi::dynarmic_set_fpscr(cpu.inst, fpscr) };
+        cpu.run(Run {
+            begin: 0x1000,
+            until: None,
+            watchdog_us: 0,
+            instructions: Some(budget),
+        })
+        .unwrap();
+        assert_eq!(cpu.reg(0), expected_r0, "{access:?}");
+        assert_eq!(
+            seen.get(),
+            [0x3fb9_9999_9999_999a, 0x0008_0000_0000_0000],
+            "{access:?}"
+        );
+        let after = unsafe { ffi::dynarmic_get_fpscr(cpu.inst) };
+        assert_eq!(after, fpscr, "{access:?}");
+    }
+
+    #[test]
+    fn device_loads_do_not_set_guest_fpscr_flags() {
+        check_device_fp(DeviceFpAccess::Load, 0);
+        check_device_fp(DeviceFpAccess::ByteLoad, 0);
+    }
+
+    #[test]
+    fn device_stores_do_not_set_guest_fpscr_flags() {
+        check_device_fp(DeviceFpAccess::Store, 0);
+    }
+
+    #[test]
+    fn projected_device_reads_do_not_set_guest_fpscr_flags() {
+        check_device_fp(DeviceFpAccess::ProjectedLoad, 0);
+    }
+
+    // The arm64 backend does not yet guard the host FPCR during callbacks.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn device_accesses_ignore_guest_rounding_and_flush_to_zero() {
+        let toward_zero_and_flush = (3 << 22) | (1 << 24);
+        for access in [
+            DeviceFpAccess::Load,
+            DeviceFpAccess::ByteLoad,
+            DeviceFpAccess::Store,
+            DeviceFpAccess::ProjectedLoad,
+        ] {
+            check_device_fp(access, toward_zero_and_flush);
+        }
+    }
+
     #[test]
     fn a7_guest_actlr_writes_obey_nonsecure_nsacr_permission() {
         const SMP: u32 = 1 << 6;

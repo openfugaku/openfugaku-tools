@@ -20,6 +20,9 @@
 #include <chrono>
 #include <utility>
 #include <ctime>
+#if defined(__x86_64__) || defined(_M_X64)
+#    include <xmmintrin.h>
+#endif
 #if defined(_WIN32)
 #    ifndef NOMINMAX
 #        define NOMINMAX
@@ -259,6 +262,29 @@ private:
     Callback undefined;
 };
 
+// Translated memory accesses and CallHostFunction leave the guest MXCSR
+// live. Give Rust default modes and keep its sticky flags out of FPSCR.
+// Skip both loads if the modes were already default and no flags changed.
+class CallbackMxcsr {
+#if defined(__x86_64__) || defined(_M_X64)
+public:
+    CallbackMxcsr() : saved(_mm_getcsr()) {
+        if ((saved & 0xffc0) != 0x1f80) {
+            _mm_setcsr(0x1f80);
+        }
+    }
+
+    ~CallbackMxcsr() {
+        if (_mm_getcsr() != saved) {
+            _mm_setcsr(saved);
+        }
+    }
+
+private:
+    const unsigned int saved;
+#endif
+};
+
 class UserCallbacksImpl final : public UserCallbacks {
 public:
     explicit UserCallbacksImpl(DynarmicCallbacks cb, DynarmicInstance* inst)
@@ -270,6 +296,7 @@ public:
 
     static void GuardThumbTransfer(std::uint64_t ctx, std::uint64_t instruction, std::uint64_t base) {
         const auto* self = reinterpret_cast<UserCallbacksImpl*>(ctx);
+        [[maybe_unused]] CallbackMxcsr mxcsr;
         self->callbacks.guard_thumb_transfer(self->callbacks.user_data, instruction, base);
     }
 
@@ -291,6 +318,7 @@ public:
         if (auto* p = ram_read_ptr(address, 1)) {
             std::uint8_t v; std::memcpy(&v, p, sizeof(v)); return v;
         }
+        [[maybe_unused]] CallbackMxcsr mxcsr;
         return static_cast<std::uint8_t>(callbacks.read(callbacks.user_data, address, 1));
     }
 
@@ -298,6 +326,7 @@ public:
         if (auto* p = ram_write_ptr(address, 1)) {
             std::memcpy(p, &value, sizeof(value)); return;
         }
+        [[maybe_unused]] CallbackMxcsr mxcsr;
         callbacks.write(callbacks.user_data, address, 1, value);
     }
 
@@ -305,6 +334,7 @@ public:
         if (auto* p = ram_read_ptr(address, 2)) {
             std::uint16_t v; std::memcpy(&v, p, sizeof(v)); return v;
         }
+        [[maybe_unused]] CallbackMxcsr mxcsr;
         return static_cast<std::uint16_t>(callbacks.read(callbacks.user_data, address, 2));
     }
 
@@ -312,6 +342,7 @@ public:
         if (auto* p = ram_write_ptr(address, 2)) {
             std::memcpy(p, &value, sizeof(value)); return;
         }
+        [[maybe_unused]] CallbackMxcsr mxcsr;
         callbacks.write(callbacks.user_data, address, 2, value);
     }
 
@@ -319,6 +350,7 @@ public:
         if (auto* p = ram_read_ptr(address, 4)) {
             std::uint32_t v; std::memcpy(&v, p, sizeof(v)); return v;
         }
+        [[maybe_unused]] CallbackMxcsr mxcsr;
         return static_cast<std::uint32_t>(callbacks.read(callbacks.user_data, address, 4));
     }
 
@@ -328,6 +360,7 @@ public:
         }
         if (ticks_remaining > remaining_ticks)
             return MemoryRead32(address);
+        [[maybe_unused]] CallbackMxcsr mxcsr;
         return callbacks.timed_read32(callbacks.user_data, address, remaining_ticks - ticks_remaining);
     }
 
@@ -335,6 +368,7 @@ public:
         if (auto* p = ram_write_ptr(address, 4)) {
             std::memcpy(p, &value, sizeof(value)); return;
         }
+        [[maybe_unused]] CallbackMxcsr mxcsr;
         callbacks.write(callbacks.user_data, address, 4, value);
     }
 
@@ -342,16 +376,19 @@ public:
         if (auto* p = ram_read_ptr(address, 8)) {
             std::uint64_t v; std::memcpy(&v, p, sizeof(v)); return v;
         }
+        [[maybe_unused]] CallbackMxcsr mxcsr;
         return static_cast<std::uint64_t>(callbacks.read(callbacks.user_data, address, 8));
     }
 
     void MemoryWriteObserved(VAddr address, std::uint32_t bytes) override {
+        [[maybe_unused]] CallbackMxcsr mxcsr;
         callbacks.observe_write(callbacks.user_data, address, bytes);
     }
     void MemoryWrite64(VAddr address, std::uint64_t value) override {
         if (auto* p = ram_write_ptr(address, 8)) {
             std::memcpy(p, &value, sizeof(value)); return;
         }
+        [[maybe_unused]] CallbackMxcsr mxcsr;
         callbacks.write(callbacks.user_data, address, 8, value);
     }
 
@@ -363,6 +400,8 @@ public:
                     .compare_exchange_strong(expected, value, std::memory_order_acq_rel);
             }
         }
+        // One guard covers the read and write fallbacks of every exclusive write.
+        [[maybe_unused]] CallbackMxcsr mxcsr;
         const auto cur = static_cast<T>(callbacks.read(callbacks.user_data, address, sizeof(T)));
         if (cur != expected) {
             return false;
@@ -557,6 +596,7 @@ std::uint64_t CP15Impl::WriteCPACR(void* user_arg, std::uint32_t val, std::uint3
 
 void UserCallbacksImpl::GuardTransfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base) {
     const auto* self = reinterpret_cast<UserCallbacksImpl*>(ctx);
+    [[maybe_unused]] CallbackMxcsr mxcsr;
     self->instance->guard_transfer_pending =
         self->callbacks.guard_transfer(self->callbacks.user_data, word, base);
 }
@@ -652,8 +692,12 @@ void UserCallbacksImpl::ExecuteExclusive(std::uint64_t ctx, std::uint64_t word_a
     const uint32_t addr = static_cast<uint32_t>(rt_and_addr);
     const uint32_t rt_val = static_cast<uint32_t>(rt_and_addr >> 32);
     uint32_t result = orig_rd;
-    if ((self->instance->jit->Cpsr() & 0x200u) != 0
-        || !self->callbacks.exclusive_fast(self->callbacks.user_data, word, addr, rt_val, &result)) {
+    bool completed = false;
+    if ((self->instance->jit->Cpsr() & 0x200u) == 0) {
+        [[maybe_unused]] CallbackMxcsr mxcsr;
+        completed = self->callbacks.exclusive_fast(self->callbacks.user_data, word, addr, rt_val, &result);
+    }
+    if (!completed) {
         self->instance->exclusive_result = orig_rd;
         self->instance->exclusive_replay = true;
         self->instance->exit_reason = DYNARMIC_EXIT_REASON_REPLAY;
