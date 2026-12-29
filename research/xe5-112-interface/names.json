@@ -584,6 +584,14 @@
       "names": ["Viewfinder only", "Viewfinder with eye sensor"]
     },
     {
+      "first": "0x345",
+      "names": ["Position"]
+    },
+    {
+      "first": "0x348",
+      "names": ["Move", "Remove"]
+    },
+    {
       "first": "0x742",
       "names": ["AEL/AFL"]
     },
@@ -822,7 +830,9 @@
     "Shutter, aperture, ISO": "Zeit, Blende, ISO",
     "Exposure scale": "Belichtungsskala",
     "Viewfinder only": "Nur Sucher",
-    "Viewfinder with eye sensor": "Sucher mit Augensensor"
+    "Viewfinder with eye sensor": "Sucher mit Augensensor",
+    "Move": "Verschieben",
+    "Remove": "Entfernen"
   },
   "german_text": {
     "AKTIVIE.": "An",

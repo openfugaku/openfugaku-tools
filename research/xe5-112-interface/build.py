@@ -43,6 +43,8 @@ CONTINUE = {
     "step_firmware": 0x64F04EC,
     "finish_firmware": 0x64F21B8,
     "scene_firmware": 0x609EFBC,
+    "wheel_firmware": 0x609A234,
+    "outline_firmware": 0x159DEA8,
     "entry_firmware": 0x303D07C,
     "page_firmware": 0x11F53C4,
     "category_firmware": 0x11F5448,
@@ -68,6 +70,8 @@ CALLS = [
     (0x64F21DC, 0x64F04EC, "hook_step"),
     (0x609196C, 0x64F21B8, "hook_finish"),
     (0x60A0138, 0x609EFBC, "hook_scene"),
+    (0x609E2A0, 0x609A234, "hook_wheel"),
+    (0x609F964, 0x609A234, "hook_wheel"),
     (0x2DD4E5C, 0x303D07C, "hook_entry"),
     (0x305BC14, 0x11F53C4, "hook_end_page"),
     (0x305BA14, 0x11F5448, "hook_end_category"),
@@ -80,6 +84,7 @@ CALLS = [
     (0x2DC5E14, 0x13F2ABC, "hook_search"),
     (0x11F570C, 0x11F50F8, "hook_category"),
     (0x1553D58, 0x9ED80, "hook_planes"),
+    (0x159F4E8, 0x159DEA8, "hook_outline"),
 ]
 # Pointers in the firmware's tables redirected to ours: address, stock value, our symbol, offset.
 POINTERS = [

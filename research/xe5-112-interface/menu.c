@@ -29,6 +29,8 @@ static void log_key(u32 v) {
 #include "simple.h"
 #include "start.h"
 #include "bye.h"
+#include "busy.h"
+#include "frames.h"
 void send_key(u32*);
 static u32 main_page, sub_page, foreign;  // last drawn: main page, sub page; elements of other screens since then
 static int wanted = -1, queued;
@@ -571,6 +573,40 @@ static El* general(El* e, int x, int y) {
   }
   return e;
 }
+// Choosing entries for "My menu": every entry of the menu, eight on a page. The firmware writes in blue what can be
+// added and puts a check mark behind the rest.
+static u32 entries_at;
+static El* entries(El* e, int x, int y) {
+  static ROOMY El added;
+  text_glow = 0;
+  fadable = 1;
+  entries_at = n;
+  if (y == 15) {
+    if (x == 100) {
+      new_page();
+      choices = 1;
+      pz = 0;
+      page_title(e, read_text(e));
+    }
+    return 0;
+  }
+  if (e->type == 14) return box(e, 0, 0, 640, 480, 0, 100);
+  if (x == 120) name_row(e, y);
+  El* named = rows[row_of(y)].n;
+  if (x == 468 && named) {
+    for (u32 i = 0; i < sizeof(El) / 4; i++) ((u32*)&added)[i] = ((const u32*)named)[i];
+    added.image = store_text(german() ? "Dabei" : "Added");
+    add_value(&added, y);
+  }
+  return 0;
+}
+// The dots for its pages, the mark at the selected row and the footer
+static El* entries_rest(El* e, int x, int y) {
+  text_glow = 0;
+  fadable = 1;
+  if (e->w == 534) finish_list(0);
+  return 0;
+}
 static El* shape(El* e) {
   u32 a = (u32)(u64)e;
   n++;
@@ -745,7 +781,15 @@ static El* shape(El* e) {
     fixed_page(20);
     return pixel_mapping(e, x, y);
   }
-  int in_main = main_page && n - main_page < 120, in_sub = sub_page && n - sub_page < 120 && sub_page > main_page;
+  if (a >= 0x6765800 && a < 0x6768400) {
+    main_page = sub_page = 0;
+    return entries(e, x, y);
+  }
+  if (entries_at && n - entries_at < 40 &&
+      ((a >= 0x6656400 && a < 0x6656600) || (a >= 0x67a1c00 && a < 0x67a3000) || (a >= 0x66acf00 && a < 0x66ae000)))
+    return entries_rest(e, x, y);
+  int in_main = main_page && n - main_page < 120, in_sub = sub_page && n - sub_page < 120 && sub_page > main_page,
+      in_my_menu = a >= 0x6769000 && a < 0x6773000;
   if (a >= 0x6592400 && a < 0x659e400) {
     text_glow = 0;  // main pages
     if (a == 0x6592488) {
@@ -813,6 +857,7 @@ static El* shape(El* e) {
     }
     if (e->type == 14 && x == 235) return 0;  // frame of the choice window
     if (e->type == 14 && in_sub && x == 0 && y == 0) return box(e, 0, 0, 640, 480, 0, 100);
+    if (b == 0x22e && in_my_menu) return 0;  // line above the description
     if (e->type == 13 && (x == 618 || b == 0x2f)) {
       if (x == 618) leads_on = 1;
       return 0;
@@ -820,11 +865,12 @@ static El* shape(El* e) {
     if ((e->type == 80 || e->type == 15 || e->type == 19 || e->type == 20 || e->type == 13) &&
         fact_row(y - 8 < 60 ? y + 24 : y)) {
       if (in_sub && e->a40 == 0x20 &&
-          (x == 103 || x == 448 || x == 484 || (x == 288 && a >= 0x66fb000 && a < 0x66fc000))) {
+          (x == 103 || x == 448 || x == 484 || (x == 288 && a >= 0x66fb000 && a < 0x66fc000) ||
+           (x == 138 && in_my_menu))) {
         name_row(e, y);
         return 0;
       }
-      if (in_sub && (x == 468 || x == 554 || (x == 500 && a >= 0x6753000 && a < 0x6754000) ||
+      if (in_sub && (x == 468 || x == 554 || (x == 90 && in_my_menu) || (x == 500 && a >= 0x6753000 && a < 0x6754000) ||
                      (x == 137 && a >= 0x66ca000 && a < 0x66cc000))) {  // the last: names of the access points
         if (!front) add_value(e, y);
         return 0;
@@ -1022,6 +1068,10 @@ El* interface(El* e, u64 lr) {
   }
   text_mute = 0;
   if (splash(e)) goto is_blank;
+  if (busy()) {
+    if (e->type == 15 && !e->a10) busy_text = e->image;
+    goto is_blank;
+  }
   {
     El* k = shape(e);
     if (k) {
@@ -1207,6 +1257,10 @@ static void lead(void) {
 // Called after each fade. Right after switching on, and while the other part of the menu is being loaded, the firmware
 // sometimes does not take a key that is sent. It is sent again until it has worked, then the next one follows.
 static void retry(void) {
+  if (busy()) {
+    draw_again();
+    return;
+  }
   if (!MENU_OPEN || way) return;
   if (quiet ? opening != 0 : waiting()) {
     if (at_categories()) return;
