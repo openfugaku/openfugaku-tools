@@ -1,6 +1,6 @@
 //! Host FAT access to the very medium owned by the native SD controller.
 use super::Session;
-use fujimod_emulator_devices::capability::CardSlot;
+use fujimod_emulator_devices::capability::{CardSlot, GpioInputs};
 use fujimod_emulator_devices::parts::sd_card::Card;
 use fujimod_emulator_devices::parts::sd_card::faults::{DataFault, DataFaultEvent};
 use fujimod_emulator_storage::fat;
@@ -149,10 +149,11 @@ impl Session {
         self.node(name)?;
         self.contacts.get(name).ok_or("no SD host with that name")?;
         if let Some(pins) = self.resources.card_pins.get(name) {
-            pins.pads.admit_requests(&[
-                (pins.detect, present == pins.present_high),
-                (pins.protect, protected == pins.protected_high),
-            ])?;
+            let levels = pins.levels(present, protected);
+            self.board
+                .inspect_capability::<dyn GpioInputs, _>(pins.gpio, |gpio| {
+                    gpio.admit_inputs(&levels)
+                })?;
         }
         Ok(())
     }
@@ -164,11 +165,11 @@ impl Session {
     ) -> Result<(), String> {
         let contacts = self.contacts.get(name).ok_or("no SD host with that name")?;
         if let Some(pins) = self.resources.card_pins.get(name) {
-            pins.pads.request_many(&[
-                (pins.detect, present == pins.present_high),
-                (pins.protect, protected == pins.protected_high),
-            ])?;
-            self.board.inputs_changed(pins.gpio)?;
+            let levels = pins.levels(present, protected);
+            self.board
+                .edit_capability::<dyn GpioInputs, _>(pins.gpio, |gpio| {
+                    gpio.request_inputs(&levels)
+                })?;
         }
         contacts.set(present, protected);
         self.board.inputs_changed(self.node(name)?)

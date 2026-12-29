@@ -1472,6 +1472,8 @@ impl SdHost {
                         | (0x30, 4)
                         | (0x34, 4)
                         | (0x38, 4)
+                        // Auto CMD error status with Host Control 2 above it.
+                        | (0x3c, 4)
                         | (0x28, 1)
                         | (0x29, 1)
                         | (0x2e, 1)
@@ -2096,7 +2098,13 @@ mod tests {
         for value in [0x1100, 0x1130, 0x30, 0x4000, 0x4030] {
             write(&mut m, &mut h, 0x3e, 2, value);
             assert_eq!(read(&mut m, &mut h, 0x3e, 2), value);
+            // One word read takes the auto-command error status with it.
+            assert_eq!(read(&mut m, &mut h, 0x3c, 2), 0);
+            assert_eq!(read(&mut m, &mut h, 0x3c, 4), value << 16);
         }
+        let mut cx = h.cx();
+        m.write(&mut cx, BASE + 0x3c, 4, 0);
+        assert!(cx.refusal().is_some());
         for value in [0x1400, 0x40] {
             let mut cx = h.cx();
             m.write(&mut cx, BASE + 0x3e, 2, value);

@@ -112,6 +112,7 @@ fn card_session_with_media(
     let pads = gpio.pads();
     let gpio_id = bus.register(0xfff89000, 0x480, Box::new(gpio)).unwrap();
     let mut resources = Resources::default();
+    resources.gpio.insert("gpio".into(), pads);
     resources.wires.insert(
         "usb_cable".into(),
         fujimod_emulator_exr2_resources::Wire::logic_level(false),
@@ -140,11 +141,9 @@ fn card_session_with_media(
         "sd".into(),
         CardPins {
             gpio: gpio_id,
-            pads,
             detect: Pin { port: 12, pin: 7 },
             present_high: false,
-            protect: Pin { port: 12, pin: 6 },
-            protected_high: true,
+            protect: Some((Pin { port: 12, pin: 6 }, true)),
         },
     );
     let mut graph:factory::Graph=serde_json::from_value(serde_json::json!({
@@ -911,9 +910,9 @@ fn history_rollback_bounds_interactive_run_and_keeps_exact_keyframe_restore() {
 fn rust_card_insertion_drives_the_declared_native_gpio_contacts() {
     let mut session = card_session();
     let pins = session.resources.card_pins.get("sd").unwrap();
-    let pads = pins.pads.clone();
+    let pads = session.resources.pads("gpio").unwrap();
     let detect = pins.detect;
-    let protect = pins.protect;
+    let (protect, _) = pins.protect.unwrap();
     let before = (session.board.now(), session.board.instruction_counts());
     session.card_contacts("sd", false, true).unwrap();
     assert_eq!(
@@ -941,7 +940,10 @@ fn rust_card_insertion_drives_the_declared_native_gpio_contacts() {
 fn card_insertion_refuses_full_gpio_queue_before_replacing_media() {
     let mut session = card_session();
     let pins = session.resources.card_pins.get("sd").unwrap();
-    pins.pads
+    session
+        .resources
+        .pads("gpio")
+        .unwrap()
         .request_many(&vec![(pins.detect, true); 1024])
         .unwrap();
     let before = session.board.state();

@@ -209,11 +209,9 @@ fn connect_slot(
                 .node_ids
                 .get(&pins.gpio)
                 .ok_or("SD GPIO has not been constructed")?,
-            pads,
             detect: pins.detect,
             present_high: pins.present_high,
-            protect: pins.protect,
-            protected_high: pins.protected_high,
+            protect: Some((pins.protect, pins.protected_high)),
         },
     );
     Ok(())
