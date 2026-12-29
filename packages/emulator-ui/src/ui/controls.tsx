@@ -14,6 +14,9 @@ import { PowerComboKeys } from './power-combo';
 import type { DetentSound } from '../feedback/detent-sound';
 import { DetentFeedback } from '../feedback/detent';
 
+/** How long a pointer rests on a dial before its press goes down, so a drag never sends one. */
+const DIAL_HOLD_MS = 250;
+
 /** Input protocol and gesture lifetime; Solid owns the panel's rendered state. */
 export class ControlSession {
   private revision;
@@ -44,7 +47,7 @@ export class ControlSession {
   glowing = false;
   stopShutter?: (release?: boolean) => void;
   stopRotation?: () => void;
-  rotation?: { dial: HTMLElement; fraction: number; center?: number };
+  rotation?: { dial: HTMLElement; fraction: number; center?: number; held?: boolean };
   private pulseQueue: Promise<unknown> = Promise.resolve();
   private shutterQueue: Promise<unknown> = Promise.resolve();
   constructor(
@@ -287,11 +290,23 @@ export class ControlSession {
     let remainder = 0;
     let tickPosition = initialTicks;
     let travelled = 0;
+    let holdTimer: ReturnType<typeof setTimeout> | undefined;
+    const holdWhenStill = () => {
+      clearTimeout(holdTimer);
+      if (travelled >= 4 || !this.pressable(id)) return;
+      holdTimer = setTimeout(() => {
+        rotation.held = true;
+        this.press(id, event.pointerId);
+      }, DIAL_HOLD_MS);
+    };
+    holdWhenStill();
     const move = (next: PointerEvent) => {
-      if (next.pointerId !== event.pointerId) return;
+      // A dial that is held down does not turn until it is let go.
+      if (next.pointerId !== event.pointerId || rotation.held) return;
       const delta = next.clientX - previous;
       previous = next.clientX;
       if (Math.abs(delta) > 0) travelled += Math.abs(delta);
+      holdWhenStill();
       if (rotation.center !== undefined) {
         // Measure travel in CSS pixels, using the actual, uneven label spacing.
         const center = Math.max(centers[0], Math.min(centers.at(-1)!, rotation.center - delta));
@@ -337,11 +352,13 @@ export class ControlSession {
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
       dial.removeEventListener('lostpointercapture', end);
+      clearTimeout(holdTimer);
+      if (rotation.held) this.release(event.pointerId);
       this.rotation = undefined;
       // A click without travel presses a dial that has a press. It turns a
       // positional dial one step, so a tap moves it the way one detent would;
       // dragging still sets any position.
-      if (tap && travelled < 4) {
+      if (tap && travelled < 4 && !rotation.held) {
         if (this.pressable(id)) {
           if (!this.disabled(id)) void this.pulse(id);
         } else if (!relative && this.step(id, 1)) this.detent.step(this.detentSounds[id]);
@@ -366,8 +383,8 @@ export class ControlSession {
   }
   disable() {
     this.ready = false;
-    this.holds.clear();
     this.stopRotation?.();
+    this.holds.clear();
     this.stopShutter?.();
     this.feedback([]);
     this.availability();
@@ -384,6 +401,7 @@ export class ControlSession {
   }
   setPowered(on: boolean) {
     this.powered = on;
+    if (!on && this.rotation?.held) this.stopRotation?.();
     this.changed();
   }
   synchronize(positions: Record<string, string>) {
@@ -641,6 +659,10 @@ function Dial(props: { session: ControlSession; id: string; node: ControlNode })
       aria-valuemin="0"
       aria-valuemax={Math.max(0, positions.length - 1)}
       aria-valuetext={selected() ?? ''}
+      onContextMenu={(event) => {
+        // A long touch would otherwise open the menu and cancel the hold.
+        if (props.session.pressable(props.id)) event.preventDefault();
+      }}
       onKeyDown={(event) => {
         if ([' ', 'Enter'].includes(event.key) && props.session.pressable(props.id)) {
           event.preventDefault();
