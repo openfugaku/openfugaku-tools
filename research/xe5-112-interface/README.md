@@ -77,9 +77,9 @@ LLD 23.1.4, the one of `marble_init.bin` also only with the card tool of `d518c6
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 79,360        | `f2dd8b9e203a7e507f93627c048e3b021686b006f9c07fed6aac92b55cc456a6` |
-| `ffboot.bin`      | 1,031,775,232 | `81a4f10435f3b8c6344f5c35847da16aabf51d4909b253effe8448b0f0f04d8d` |
-| `marble_init.bin` | 230,912       | `b0f93296246c820eba6055e230332f9f981c2bd8930153a9ea3721037b09a7f0` |
+| `interface.bin`   | 79,360        | `a9ddaf3c6078720ced9c5c4c05035e7ada48dec1df003cbc1c19cc344a2d4002` |
+| `ffboot.bin`      | 1,031,775,232 | `a88a12dac83664f9af76f3c6f16aff028f6da0ec3c7e01805007347fb382474e` |
+| `marble_init.bin` | 230,912       | `6caf6d6a5e8e60845e27c051a6bcbd39b302116f75d100180acbff3b260cfd7a` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -241,8 +241,12 @@ Version 1.1.5 reads the names from
 [another place](#recipe-names-for-fs1-to-fs3).
 
 Version 1.1.6 has a new mark on the splash screen, the goodbye and the start
-page, which also shows the version. In the emulator, 37 key sequences through
-both menus and playback ended on the expected page and row.
+page, which also shows the version.
+
+Version 1.1.7 puts mark and version into the corners of the start page, both at
+the same distance from the upper edge and from the side. In the emulator, 37 key
+sequences through both menus and playback ended on the expected page and row. It
+has not run on a camera yet.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
