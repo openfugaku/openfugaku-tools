@@ -1,4 +1,4 @@
-// Switching off: the ring and the wordmark of the splash screen once more, with a short goodbye. The screen is dark for
+// Switching off: the mark of the splash screen once more, with a short goodbye. The screen is dark for
 // about a second and a half then, and in it the firmware flashes its page "Sensor cleaning" for a twentieth of a
 // second. That page is left out, and the goodbye fades in and stays until the screen goes off with the power. It costs
 // no time: the camera goes on switching off behind it. Halfway the firmware stops drawing, so there is no fade out.
@@ -27,7 +27,7 @@ void goodbye(void) {
   El* m = copy(TEXT_TEMPLATE);
   m->a48 = 4;
   draw(box(m, 0, 0, OUR_W, 480, 0, 100));
-  emblem(m, 100, 100);
+  emblem(m, 100);
   draw(text_element(m, store_text(german() ? "Bis bald" : "See you soon"), OUR_W / 2, 424, 22, MUTED, 2, 0));
   screen720 = 0;
 }

@@ -2,25 +2,21 @@
 // list, only the name of the category remains, as the title of the page. The firmware keeps the categories as a column
 // beside the list, in which its cursor moves up and down; while it is there, this page is shown.
 #pragma once
+#include "brand.h"
 #include "fade.h"
 #include "toolkit.h"
-#define PAGE_START 26   // its number for the fade (fade.h)
-#define COLUMNS 4       // icons in a row; more categories make a second row
-#define QUIET 0x8a847a  // icons that are not selected
-static int start;       // the start page is shown, not a list
-static int aim = -1;    // category to which the keys lead; the firmware follows step by step (-1 = it is there)
-static u32 aimed;       // when that was chosen, time in ms
+#define PAGE_START 26  // its number for the fade (fade.h)
+#define COLUMNS 4      // icons in a row; more categories make a second row
+static int start;      // the start page is shown, not a list
+static int aim = -1;   // category to which the keys lead; the firmware follows step by step (-1 = it is there)
+static u32 aimed;      // when that was chosen, time in ms
 // Has the firmware draw the page once more. While the other part of the menu is being loaded, it only does that twice a
 // second, and the new icon would light up late.
 static void draw_again(void) { ((void (*)(int))0x30f8cc8)(2); }
 static int row_count_of(int tabs) { return (tabs + COLUMNS - 1) / COLUMNS; }
-// Where the other pages have their title: the ring of the splash screen, small, with the wordmark, and quietly at the
-// right the version
+// Where the other pages have their title: mark and name, and quietly at the right the version
 static void start_head(El* e) {
-  int middle = middle_of(HEAD_TOP(28), 28), h = 28, w = h * across(1) / 100;
-  draw(image(e, IMAGE_RING, EDGE, middle - h / 2, w, h, QUIET));
-  draw(box(e, EDGE + w / 2 - 1, middle - h / 2 + 3, 2, 8, GOLD, 100));
-  wordmark(e, EDGE + w + 12, HEAD_TOP(28), 28, 4, NORMAL, 100);
+  brand(e, EDGE);
   draw(text_element(e, store_text(INTERFACE_VERSION), RIGHT, HEAD_TOP(24), 24, DIM, 1, 0));
 }
 // Icon i of `tabs`; `symbol` is the firmware's own image of the category

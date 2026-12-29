@@ -43,8 +43,9 @@ and the card builder checks every word it replaces.
   [settings](#recipe-names-for-fs1-to-fs3), the live view, the film dial and the
   list "Recipe" show them. Otherwise the film is shown.
 - **Viewfinder:** the same design in its own proportions.
-- **Start and end:** a splash screen, and no live picture before it. Switching
-  off shows the same mark with a short goodbye.
+- **Start and end:** a splash screen with the mark, an italic _ƒ_, and the
+  version, and no live picture before it. Switching off shows the same mark at
+  the same place with a short goodbye.
 - **Transitions:** a short cross-fade between pages and when the selection
   moves. Only a long list rolls, by one row. Nothing moves sideways.
 - **Type and icons:** [Geist](https://github.com/vercel/geist-font) with its
@@ -71,15 +72,15 @@ cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
     --ram-patches build/xe5-interface/interface.json
 ```
 
-`build.py` writes 70 changed words and one 79 KB payload. Another compiler
+`build.py` writes 72 changed words and one 79 KB payload. Another compiler
 gives another payload, so these hashes hold only for Apple clang 21.0.0 with
 LLD 23.1.4, the one of `marble_init.bin` also only with the card tool of `d518c608`:
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 79,360        | `9443094a25e071d65ad6fb46e194d6619bd8d6f24f2096ef282f3dc2d69b52a1` |
-| `ffboot.bin`      | 1,031,775,232 | `ac94c93a0bf3aa5d026d929379257b1bb860c94f7ada92034e85d35c26032803` |
-| `marble_init.bin` | 230,912       | `43ed602ed979c3a76f1d354d67f69c43ced198bbee8a490a1d44b1ceb78e5e4c` |
+| `interface.bin`   | 79,360        | `f2dd8b9e203a7e507f93627c048e3b021686b006f9c07fed6aac92b55cc456a6` |
+| `ffboot.bin`      | 1,031,775,232 | `81a4f10435f3b8c6344f5c35847da16aabf51d4909b253effe8448b0f0f04d8d` |
+| `marble_init.bin` | 230,912       | `b0f93296246c820eba6055e230332f9f981c2bd8930153a9ea3721037b09a7f0` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -99,11 +100,12 @@ cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
 cp build/xe5-small/FUJIMOD.BIN build/xe5-small-card
 ```
 
-Copy `marble_init.bin` and `FUJIMOD.BIN` to a FAT32 card and start with both
+Copy `marble_init.bin` and `FUJIMOD.BIN` to a FAT32 or exFAT card and start with both
 dials pressed, as above. An X-E5 has [started from it](#tested-on-a-camera),
 faster than from the 1 GB card. That was with the loader from before `17a70e7c`,
-which read FAT32 only. With the present one, which also reads exFAT, the
-interface starts in the emulator; it has not run with it on a camera.
+which read FAT32 only. The present one also reads exFAT, the format of cards
+larger than 32 GB. With it the interface starts in the emulator from a FAT32 and
+from a 128 GB exFAT card; it has not run with it on a camera yet.
 
 This card needs the installed firmware to be intact. In the emulator it did not
 start with the firmware's setup stage erased from flash, the 1 GB card did.
@@ -234,8 +236,12 @@ takes the place of the image quality, because it touched a long ISO value. The
 names did not arrive: the camera drops that part of a settings file.
 
 Version 1.1.5 reads the names from
-[another place](#recipe-names-for-fs1-to-fs3). In the emulator, 37 key sequences
-through both menus and playback ended on the expected page and row.
+[another place](#recipe-names-for-fs1-to-fs3).
+
+Version 1.1.6 has a new mark on the splash screen, the goodbye and the start
+page, which also shows the version. In the emulator, 37 key sequences through
+both menus and playback ended on the expected page and row. It has not run on a
+camera yet.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
@@ -404,11 +410,12 @@ only the first works most of the time.
 | `playback.h`, `film.h`, `fade.h`              | playback, films and splash screen, transitions     |
 | `bye.h`                                       | the goodbye when the camera is switched off        |
 | `text.c`, `font.py`, `font.generated.h`       | the type renderer and its outlines                 |
+| `brand.h`, `mark.py`                          | the mark, its outlines and the version             |
 | `icons.py`, `images.py`, `names.py`           | generators for icons, image numbers and word lists |
 | `unpack.c`, `interface.ld`                    | LZMA and the memory layout                         |
 | [`install/`](install/)                        | cards to try and to install it without a compiler  |
 
-The splash screen says FUREZ, the name of the project this comes from. It is
+The splash screen says Furez, the name of the project this comes from. It is
 drawn in `film.h`.
 
 ## Check it
@@ -437,4 +444,10 @@ The `unicorn` engine did not.
 
 Geist is by the Geist Project Authors, under the SIL Open Font License 1.1
 ([`Geist-OFL.txt`](Geist-OFL.txt)); `font.generated.h` contains its outlines and
+stays under that license.
+
+The mark is the letter ƒ of
+[Newsreader](https://github.com/productiontype/Newsreader) Italic by the
+Newsreader Project Authors, under the same license
+([`Newsreader-OFL.txt`](Newsreader-OFL.txt)); `mark.py` contains its outlines and
 stays under that license.
