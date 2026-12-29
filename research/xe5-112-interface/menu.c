@@ -36,6 +36,7 @@ static u32 expected;  // LEFT was sent to get from the first list to the start p
 static u32 since;
 static u8 queue[6];  // start page: next category, queued keys
 static void press(u32), arrived(void), reopen(void);
+static int lit_icon(void);
 static u32 opening;  // MENU was pressed, time in ms: the menu always opens with the start page, even if the firmware
                      // remembers a sub page
 static u32 back_at, switching;  // switching: BACK was sent to close the menu for the other one
@@ -648,7 +649,7 @@ static El* shape(El* e) {
         arrived();
       }
       if (start && last) {  // all at once: only now it is certain which one is selected
-        int at = aim < 0 ? category : aim;
+        int at = lit_icon();
         tab_count = last_tab + 1;
         for (int k = 0; k < tab_count; k++)
           start_icon(e, k, tab_count,
@@ -1083,10 +1084,29 @@ static void send_step(u32 t) {
   if (has_worked()) pending = 0;
   else if (t != 62) draw_again();
 }
-static int loading(void) { return pending && clock_ms() - since < 2500; }
+// Has the firmware still time for it? While it loads the other part, the menu counts as closed, but it draws the
+// categories twice a second. Right after the battery was changed that takes longest.
+static u32 drawn_at;
+static int loading(void) {
+  return pending && (clock_ms() - since < 2500 || (!MENU_OPEN && clock_ms() - drawn_at < 1200));
+}
 // Setup and Net (playback: the same two) are the second part of the menu. While the firmware loads the other part it
 // draws nothing, and a fade stands still. So the new icon first lights up completely; only then the step is sent.
 static int chosen_icon(void) { return aim < 0 ? category : aim; }
+// The icon that is lit: the one the photographer chose. If the firmware reports another category without a key, as it
+// can while it loads, the light stays where it is, and only follows once the menu has been there for a while.
+static int lit;
+static u32 strayed;
+static int lit_icon(void) {
+  int at = chosen_icon();
+  if (at == lit || fade_page != PAGE_START || (strayed && clock_ms() - strayed > 700)) {
+    lit = at;
+    strayed = 0;
+  } else if (!MENU_OPEN) strayed = 0;
+  else if (!strayed) strayed = clock_ms() | 1;
+  if (strayed && !fade_running()) wait(90);
+  return lit;
+}
 static int in_second_part(int i) { return i >= (in_playback ? 1 : simple ? SETUP : 5); }
 static int must_wait(void) {
   u32 t = clock_ms() - aimed;
@@ -1104,9 +1124,13 @@ static void catch_up(int image) {
   if (sending) return;
   if (pending) {
     if (has_worked()) pending = 0;
-    else if (clock_ms() - since > 2500) {
+    else if (!loading()) {  // the key is lost: the light goes back
       pending = 0;
       aim = -1;
+      if (MENU_OPEN) {
+        strayed = (clock_ms() - 1000) | 1;
+        draw_again();
+      }
     } else {
       if (MENU_OPEN && clock_ms() - since > (image ? 100 : 300) && !is_taken() && attempts-- > 0) {
         since = clock_ms();
@@ -1135,7 +1159,7 @@ static void catch_up(int image) {
     }
     if (to < 0) send_step(62);
     else if (to != chosen_icon()) {
-      aim = to;
+      aim = lit = to;
       aimed = clock_ms();
       if (aim == category || must_wait()) draw_again();
     }
@@ -1146,6 +1170,7 @@ static void tab_key(u32 t) {
   catch_up(0);
 }
 static void arrived(void) {
+  drawn_at = clock_ms();
   if (in_tabs) expected = 0;
   if (!opening && !waiting()) catch_up(1);
   if ((pending || queued || aim >= 0) && !fade_running()) wait(90);
@@ -1187,8 +1212,13 @@ static void retry(void) {
     if (at_categories()) return;
     press(66);
   } else if (pending || queued || aim >= 0) catch_up(1);
-  else return;
-  if (!fade_running()) wait(90);
+  else if (!strayed || fade_page != PAGE_START) {
+    strayed = 0;
+    return;
+  } else if (clock_ms() - strayed > 700) draw_again();
+  if (fade_running()) return;
+  wait(90);
+  *(volatile u32*)(0x29b43e8UL + 0x24000 + 0x194c) = 0;  // no picture is being built: the firmware need not wait for it
 }
 static void reopen(void) {
   switching = 0;

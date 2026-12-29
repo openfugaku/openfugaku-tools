@@ -71,15 +71,15 @@ cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
     --ram-patches build/xe5-interface/interface.json
 ```
 
-`build.py` writes 72 changed words and one 79 KB payload. Another compiler
+`build.py` writes 72 changed words and one 80 KB payload. Another compiler
 gives another payload, so these hashes hold only for Apple clang 21.0.0 with
 LLD 23.1.4, the one of `marble_init.bin` also only with the card tool of `d518c608`:
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 79,360        | `a9ddaf3c6078720ced9c5c4c05035e7ada48dec1df003cbc1c19cc344a2d4002` |
-| `ffboot.bin`      | 1,031,775,232 | `a88a12dac83664f9af76f3c6f16aff028f6da0ec3c7e01805007347fb382474e` |
-| `marble_init.bin` | 230,912       | `6caf6d6a5e8e60845e27c051a6bcbd39b302116f75d100180acbff3b260cfd7a` |
+| `interface.bin`   | 79,872        | `feecf1d2ce5bd3380ef1f3561fe084e7af0b986ab49d8a32af3b2bc5a9e90dd1` |
+| `ffboot.bin`      | 1,031,775,232 | `9c66fdd97797978c7246100a20701e283469d8668a05653d801bb111f7e8b457` |
+| `marble_init.bin` | 230,912       | `ef556bcf8abc51b5307408eb31f87a224ede08877a1b063ae2363a18918fcff0` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -216,8 +216,9 @@ One X-E5 with factory 1.12 firmware:
   Recipe names written over USB appear, and with the camera held upright the
   exposure compensation no longer covers the ISO value.
 - **2026-12-29, version 1.1.6, installed as an update:** starts without a card.
-  Asked about the splash screen, the start page, the recipe names and the
-  goodbye, the camera's owner reported no fault.
+  Splash screen, start page, recipe names and goodbye are as they should be. On
+  the very first step from Photo to Setup after the update the light jumped
+  quickly between the two, as it had with version 1.1.2; later steps were fine.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
 screen. Version 1.1.1 corrects two faults of version 1.1 that the emulator
@@ -244,7 +245,11 @@ Version 1.1.6 has a new mark on the splash screen, the goodbye and the start
 page, which also shows the version.
 
 Version 1.1.7 puts mark and version into the corners of the start page, both at
-the same distance from the upper edge and from the side. In the emulator, 37 key
+the same distance from the upper edge and from the side. The light on the start
+page now stays on the icon that was chosen, even if the firmware reports the
+former category again while it loads the second part of its menu. An emulated
+firmware that did so made the light of version 1.1.6 jump five times a second;
+whether the camera does the same is not proven. In the emulator, 37 key
 sequences through both menus and playback ended on the expected page and row. It
 has not run on a camera yet.
 
