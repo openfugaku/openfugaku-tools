@@ -70,19 +70,23 @@ that never sets the control, and the result is recorded with the change.
 
 ## Bodies
 
-| Body               | Bus target | Interrupt | `eye_sensor` control |
-| ------------------ | ---------- | --------- | -------------------- |
-| X-H2S, X-S20, X-T5 | `0x39`     | line 122  | yes                  |
-| X-E5               | `0x39`     | line 122  | yes                  |
-| other XP5 bodies   | `0x39`     | not wired | no                   |
+| Body                                 | Bus target | Interrupt | `eye_sensor` control |
+| ------------------------------------ | ---------- | --------- | -------------------- |
+| X-H2S, X-S20, X-T5                   | `0x39`     | line 122  | yes                  |
+| X-E5                                 | `0x39`     | line 122  | yes                  |
+| X100VI, X-H2, X-T50                  | `0x39`     | not wired | no                   |
+| GFX100 II, GFX100RF, X-M5, X-T30 III | none       | not wired | no                   |
 
-Adding a body takes two catalog entries and no code:
+Adding a body that has the bus target takes two catalog entries and a drawing.
+A body without it also needs the part and its bus wiring first.
 
 1. In `catalog/bodies/BODY/body.json`, a connection of kind `sensor` with the
    serial signal (bus, address) and the interrupt signal (controller, line).
    The board gives the bus target that interrupt line.
 2. In `catalog/bodies/BODY/controls.json`, the control `eye_sensor` with the
    positions `away` and `near`, connected to that connection.
+3. In `apps/web/src/ui/camera-views/rear.ts`, the sensor window drawn as the part
+   `eye_sensor`. `apps/web/tests/camera-views.test.ts` fails without it.
 
 Tests that list the bodies: `emulator-boot`
 `xp5::manifest::tests::proximity_sensor_raises_its_body_interrupt` and
