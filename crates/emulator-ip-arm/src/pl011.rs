@@ -22,8 +22,7 @@ pub use fujimod_emulator_parts_bluetooth::{
 };
 use fujimod_emulator_parts_bluetooth::{Controller as Bluetooth, LinkEvent};
 pub use fujimod_emulator_parts_io::rl78_programmer::Config as Rl78Config;
-use fujimod_emulator_parts_io::rl78_programmer::MAX_RESPONSE_BYTES;
-use fujimod_emulator_parts_io::rl78_programmer::Peer as Rl78;
+use fujimod_emulator_parts_io::rl78_programmer::{MAX_RESPONSE_BYTES, Peer as Rl78};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::VecDeque;

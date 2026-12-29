@@ -52,7 +52,9 @@ pub trait InterruptController: Send {
     /// across a slice with no controller updates. Both outputs must change
     /// only through calls by the owning board, independently of time and
     /// other threads. The controller must also ignore processor security
-    /// (`tracks_processor_security()` must be false).
+    /// (`tracks_processor_security()` must be false). The GICv2 model says
+    /// so: its pins and SGI sources come from private registers that only
+    /// the board's calls update, and it reads no clock or shared state.
     fn outputs_change_only_through_calls(&self) -> bool {
         false
     }

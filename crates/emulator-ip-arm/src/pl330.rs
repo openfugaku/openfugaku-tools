@@ -22,8 +22,7 @@
 use fujimod_emulator_devices::{Cx, Device, Record, Value as Field};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::VecDeque;
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc};
 
 /// A physical window that DMA loads read without CPU RAM.
 pub trait Source: Send + Sync {

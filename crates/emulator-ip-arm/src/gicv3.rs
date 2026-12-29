@@ -17,8 +17,7 @@
 //!   accesses still use the Secure register view. ICC_BPR1_EL1 and
 //!   ICC_CTLR_EL1 are banked. Non-secure Group 0 register access and
 //!   EL3 acknowledgment are refused.
-use fujimod_emulator_devices::gic::SoftwareInterruptWork;
-use fujimod_emulator_devices::gic::{ProcessorSecurity, SecurityStates};
+use fujimod_emulator_devices::gic::{ProcessorSecurity, SecurityStates, SoftwareInterruptWork};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 mod checkpoint;

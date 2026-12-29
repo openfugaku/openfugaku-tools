@@ -446,12 +446,8 @@ impl Gic {
 
 impl fujimod_emulator_devices::gic::InterruptController for Gic {
     fn outputs_change_only_through_calls(&self) -> bool {
-        // next_irq and sgi_sources use private registers updated only by
-        // the board. They read no clock or shared state and ignore CPU
-        // security, so tracks_processor_security stays false.
         true
     }
-
     fn pins(&self, core: usize) -> Result<(bool, bool), String> {
         if core >= self.cores {
             return Err("GICv2 output targets absent processor".into());
