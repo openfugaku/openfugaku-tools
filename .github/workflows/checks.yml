@@ -197,6 +197,7 @@ jobs:
       core: ${{ steps.plan.outputs.core }}
       apple: ${{ steps.plan.outputs.apple }}
       android: ${{ steps.plan.outputs.android }}
+      pixel-shift: ${{ steps.pixel-shift.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -222,6 +223,17 @@ jobs:
         run: |
           node --test scripts/ci/companion.test.ts
           node scripts/ci/companion.ts "$BASE" | tee -a "$GITHUB_OUTPUT"
+      - id: pixel-shift
+        name: Decide on the pixel shift program
+        env:
+          BASE: ${{ inputs.merge || github.event.before }}
+        # Anything but "nothing changed" builds it, also a base that can't be read.
+        run: |
+          run=true
+          if [ -n "$BASE" ] && git diff --quiet "$BASE" HEAD -- crates/pixel-shift crates/multishot \
+            scripts/distribution/pixel_shift.py .github/workflows/checks.yml \
+            .github/workflows/pixel-shift-build.yml mise.toml ':!*.md'; then run=false; fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
 
   companion-core:
     name: Companion Rust, PC AUTO SAVE and native bindings
@@ -278,6 +290,15 @@ jobs:
           profile: pixel_7
           ndk: 29.0.14206865
           script: mise run companion-test-android
+
+  pixel-shift:
+    name: Pixel shift program
+    needs: companion-plan
+    if: needs.companion-plan.outputs.pixel-shift == 'true'
+    uses: ./.github/workflows/pixel-shift-build.yml
+    with:
+      # For a pull request this is GitHub's merge of it into main.
+      ref: ${{ github.sha }}
 
   rust-tests:
     name: Rust tests ${{ matrix.shard }}/3
@@ -440,6 +461,7 @@ jobs:
         companion-core,
         companion-apple,
         companion-android,
+        pixel-shift,
         desktop-app,
         python-tests,
         javascript-tests,
@@ -455,7 +477,7 @@ jobs:
           jq -e '
             .["companion-plan"].outputs as $plan |
             all(to_entries[];
-              if (.key | test("^companion-(core|apple|android)$")) then
+              if (.key | test("^(companion-(core|apple|android)|pixel-shift)$")) then
                 $plan[.key | sub("^companion-"; "")] as $run |
                 ($run == "true" and .value.result == "success") or
                 ($run == "false" and .value.result == "skipped")

@@ -130,6 +130,24 @@ Rerunning a published commit checks the existing release. GitHub Actions
 artifacts used to transfer files between jobs expire after three days.
 The public release assets remain addressable by their commit.
 
+## Pixel shift program
+
+[Pixel shift program](.github/workflows/pixel-shift-build.yml) builds
+`crates/pixel-shift` for macOS on Apple silicon and Intel, Windows x64 and Linux
+x64, runs its and `multishot`'s tests on each with the program that is then
+packed, and starts the packed program there. The checks run it when one of the
+two crates, its packing script, the checks or the tool versions changed.
+
+To publish it, a maintainer starts
+[Pixel shift release](.github/workflows/pixel-shift-release.yml) on `main` with a
+new version. It makes the prerelease `pixel-shift-<version>` with
+`pixel-shift-mac.zip` (both kinds of Mac in one program), `pixel-shift-windows.zip`
+and `pixel-shift-linux.tar.gz`. A published version is never changed. The website
+leaves these releases out of its release list (`site-releases.ts`).
+
+The program isn't signed. The Mac program has a signature without a name, which
+Apple silicon requires; macOS and Windows still warn on the first start.
+
 ## Firmware for emulator tests
 
 Emulator integration tests read firmware from a library named by

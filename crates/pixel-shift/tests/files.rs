@@ -498,6 +498,23 @@ fn solve_never_replaces_a_file() {
     }
 }
 
+/// The program itself makes a picture, not only the library.
+#[test]
+fn solve_writes_a_picture() {
+    let f = Folder::new("program");
+    let files = photos(&f, 120);
+    let out = f.file("a.dng");
+    let mut args = vec![
+        "--rounds", "1", "--steps", "10", "--even", "off", "--out", &out,
+    ];
+    args.extend(files.iter().map(|p| p.to_str().unwrap()));
+    let (good, said) = solve(&args);
+    assert!(good, "{said}");
+    let (w, h, px, _) = read(&out, &[]);
+    assert_eq!((w, h), (240, 240));
+    assert!(px.iter().any(|v| *v != px[0]));
+}
+
 /// Ctrl-C in the middle of `solve`: the picture it was writing goes, and what
 /// was there stays.
 #[cfg(unix)]

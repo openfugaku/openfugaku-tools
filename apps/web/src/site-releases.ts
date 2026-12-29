@@ -64,9 +64,14 @@ function releasedModels(assets: GitHubReleaseNotes['assets']) {
   return releaseModels(models);
 }
 
-/** A published GitHub release as the site shows it; undefined for drafts and tool packages. */
+/** Releases without anything for a camera: tool packages, and the pixel-shift
+ * program for computers. */
+const notForCameras = /^(?:build-[0-9a-f]{40}|pixel-shift-\d+\.\d+\.\d+)$/;
+
+/** A published GitHub release as the site shows it; undefined for drafts and for
+ * releases that aren't for cameras. */
 export function siteRelease(release: GitHubReleaseNotes): SiteRelease | undefined {
-  if (release.draft || !release.published_at || /^build-[0-9a-f]{40}$/.test(release.tag_name))
+  if (release.draft || !release.published_at || notForCameras.test(release.tag_name))
     return undefined;
   const models = releasedModels(release.assets);
   return {

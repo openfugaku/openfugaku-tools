@@ -1,0 +1,44 @@
+name: Pixel shift release
+# Publishes the downloads of `pixel-shift` as the release pixel-shift-VERSION.
+# A maintainer starts it on main; see "Pixel shift program" in CI.md.
+run-name: Pixel shift ${{ inputs.version }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: New version, such as 1.0.0
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: pixel-shift-release
+  cancel-in-progress: false
+jobs:
+  build:
+    name: Pixel shift program
+    uses: ./.github/workflows/pixel-shift-build.yml
+    with:
+      ref: ${{ github.sha }}
+      version: ${{ inputs.version }}
+
+  publish:
+    name: Publish
+    needs: build
+    if: github.repository == 'openfugaku/openfugaku-tools' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pixel-shift-packages
+          path: build/packages
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/distribution/publish-pixel-shift.sh build/packages "$VERSION"

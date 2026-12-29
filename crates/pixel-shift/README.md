@@ -23,6 +23,13 @@ The focus stack of 11 such merges (220 photos) with two places at full size, 700
 500 of its 12480 x 8320 pixels. X-T4, XF50mmF2 at f/4; every picture went through the
 same RAW converter.
 
+## Download
+
+The program for Mac, Windows and Linux is in
+[the releases called "Pixel Shift for computers"](https://github.com/openfugaku/openfugaku-tools/releases?q=%22Pixel+Shift+for+computers%22&expanded=true).
+README.txt in each says how to open it the first time (it isn't signed, so the
+computer warns) and how to merge without a terminal.
+
 ## Use
 
 ```sh

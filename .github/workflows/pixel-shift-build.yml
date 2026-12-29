@@ -1,0 +1,134 @@
+name: Pixel shift program
+# Builds and tests `pixel-shift` on every kind of computer it is offered for,
+# and packs what was tested. The checks call this when the program changed, and
+# Pixel shift release calls it for what it publishes.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to check out, build and pack
+        required: true
+        type: string
+      version:
+        description: Version to name in the downloads; empty for a test build
+        required: false
+        default: ''
+        type: string
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+jobs:
+  build:
+    name: Build and test for ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-15
+          - platform: macos-x64
+            runner: macos-15-intel
+          - platform: windows-x64
+            runner: windows-2025
+          # The oldest system there is: the program runs on its glibc (2.35) and
+          # every later one.
+          - platform: linux-x64
+            runner: ubuntu-22.04
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+      # The C runtime goes into the program, so nobody has to install it.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      # The tool setup of the other jobs has no Windows, and this program needs
+      # nothing but Rust.
+      - &rust
+        name: Install the pinned Rust
+        run: |
+          toolchain=$(sed -n 's/^  { version = "\(nightly-[0-9-]*\)".*/\1/p' mise.toml)
+          [ -n "$toolchain" ] || { echo '::error::No Rust version in mise.toml'; exit 1; }
+          rustup toolchain install "$toolchain" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+      # The slow tests, too, which the debug builds of the checks leave out. They
+      # start this same program.
+      - run: cargo test --release --locked -p fujimod-pixel-shift -p fujimod-multishot
+      - name: Keep the program that was tested
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          mkdir -p "build/programs/$PLATFORM"
+          cp target/release/pixel-shift${{ runner.os == 'Windows' && '.exe' || '' }} "build/programs/$PLATFORM/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pixel-shift-program-${{ matrix.platform }}
+          path: build/programs/
+          if-no-files-found: error
+          retention-days: 3
+
+  pack:
+    name: Pack the downloads
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - *rust
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pixel-shift-program-*
+          path: build/programs
+          merge-multiple: true
+      - env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 scripts/distribution/pixel_shift.py build/programs --out build/packages \
+            --commit "$(git rev-parse HEAD)" --version "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pixel-shift-packages
+          path: build/packages/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  start:
+    name: Unpack and start on ${{ matrix.runner }}
+    needs: pack
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            unpack: ditto -x -k pixel-shift-mac.zip .
+          - runner: macos-15-intel
+            unpack: ditto -x -k pixel-shift-mac.zip .
+          - runner: windows-2025
+            unpack: powershell -Command "Expand-Archive pixel-shift-windows.zip ."
+          - runner: ubuntu-22.04
+            unpack: tar -xzf pixel-shift-linux.tar.gz
+          - runner: ubuntu-24.04
+            unpack: tar -xzf pixel-shift-linux.tar.gz
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pixel-shift-packages
+      - run: ${{ matrix.unpack }}
+      - run: |
+          ls -l pixel-shift
+          pixel-shift/pixel-shift --help
