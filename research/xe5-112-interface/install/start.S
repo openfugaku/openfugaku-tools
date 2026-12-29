@@ -1,10 +1,10 @@
 // Behind the loader's checking part in the block at flash 0x2d000 (SRAM 0xff831000): starts the interface from the
 // camera's own flash, without a card. Entered from the stub at the setup's exit, x30 = back to it.
-// Flash 0xf0060000: {magic, size, checksum, 0}, then FUJIMOD.BIN. The loader's part at 0x7f4 checks that file (CRC,
+// Flash 0xf0060000: {magic, size, checksum, version}, then FUJIMOD.BIN. The loader's part at 0x990 checks that file (CRC,
 // camera, every word it changes) and prepares the start; if anything is wrong, the camera starts as always.
 .text
 .global start
-#define BINDING 0x40e8
+#define BINDING 0x54e0
 start:
     stp x29,x30,[sp,#-64]!
     mov x29,sp
@@ -14,7 +14,7 @@ start:
     adrp x19,LOADER+BINDING
     add x19,x19,#(BINDING&0xfff)
     mov x0,x19
-    bl  LOADER+0xed8              // the lamps' pins
+    bl  LOADER+0x11d4             // the lamps' pins
     mov w1,#1                     // green while it works
     mov w2,#0
     bl  lamp
@@ -51,9 +51,9 @@ start:
     mov x0,x19
     mov x1,x24
     mov w2,w22
-    bl  LOADER+0x7f4
+    bl  LOADER+0x990
     cbz w0,done
-    mov w21,w0                    // 3..8 by the loader
+    mov w21,w0                    // 3..9 by the loader
 fail:
     mov w1,#0                     // red blinks: what was wrong
     mov w2,#1
@@ -78,7 +78,7 @@ done:
     ret
 lamp:
     mov x0,x19
-    b   LOADER+0xf20
+    b   LOADER+0x121c
 wait:                             // w0 = microseconds, by the setup's own delay
     ldr x16,=DELAY
     br  x16

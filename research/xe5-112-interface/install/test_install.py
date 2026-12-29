@@ -22,7 +22,7 @@ STUB = random.Random(1).randbytes(168)
 
 def stand_in() -> bytes:
     """As long as the starter, with its two checksums and the words that change, but without its code."""
-    starter = bytearray(cards.LOADER_AT + 0x6980)
+    starter = bytearray(cards.LOADER_AT + 0x6DB8)
     constants = cards.LOADER_AT + cards.CONSTANTS
     struct.pack_into("<Q", starter, constants + 0xE0, cards.HEAD_SUM)
     struct.pack_into("<Q", starter, constants + 0x100, cards.STOCK_SUM)

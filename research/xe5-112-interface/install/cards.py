@@ -2,8 +2,7 @@
 
   cards.py STARTER NEW_DIRECTORY [--clang CLANG] [--lld LD.LLD]
 
-STARTER is the marble_init.bin that `fujimod-sd-card sd-boot-v2 xe5-112` writes with the loader that README.md names.
-The result:
+STARTER is the marble_init.bin that `fujimod-sd-card sd-boot-v2 xe5-112` writes. The result:
 
   try/      marble_init.bin, FUJIMOD.BIN             runs the interface from the card, writes nothing
   install/  marble_init.bin, FUJIMOD.BIN, FUREZ.BIN  a page that puts the interface into the camera's flash
@@ -30,9 +29,9 @@ LOADER_AT = (
     0x31000  # the starter's own code in marble_init.bin, behind the room for the setup
 )
 LOADER = SRAM + LOADER_AT
-LOADER_CODE = 0x42C0  # its code and constants; only variables follow
+LOADER_CODE = 0x56B8  # its code and constants; only variables follow
 LOADER_ROOM = 0x7800  # from here on its stack
-CONSTANTS = 0x40E8
+CONSTANTS = 0x54E0
 HEAD_SUM, STOCK_SUM = (
     0xBCCA846C,
     0x7ED026BA,
@@ -50,7 +49,7 @@ COPY0, COPY1, COPY_SIZE = 0x1180000, 0x6FB0000, 0x14000
 # Words of the starter that become branches to starter.S: offset, its word, our symbol
 CHANGES = [
     (0x474, 0xF9408261, "installed_setup"),
-    (0x6EC, 0x17FFFFC3, "second_file"),
+    (0x6D0, 0xF940CA61, "second_file"),
 ]
 
 
@@ -158,7 +157,7 @@ def check_starter(starter: bytes) -> None:
     )
     if (head, setup) != (HEAD_SUM, STOCK_SUM):
         raise SystemExit(
-            "this is not the X-E5 1.12 starter with the loader of 9304460f, see README.md"
+            "this is not the X-E5 1.12 starter with the loader that cards.py knows"
         )
 
 
