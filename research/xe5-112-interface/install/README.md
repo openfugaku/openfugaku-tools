@@ -105,7 +105,8 @@ compared byte by byte afterwards:
 
 - install on a factory 1.12 flash, start without a card, remove, start again,
   install again
-- update from the interface versions 1.0 to 1.1.5
+- update from the interface versions 1.1.1 to 1.1.5, and with earlier builds of
+  this card from 1.0 and 1.1
 - install, update and remove from a 128 GB exFAT card
 - finish an install that was cut off in the interface, the block, the stub, or
   the hook itself
