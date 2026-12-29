@@ -393,10 +393,13 @@ pub fn stack(
         )));
     }
     let need = scratch_bytes(n, size);
-    let free = fs4::available_space(&o.scratch).map_err(failed(format!(
-        "the scratch folder {} can't be used",
-        o.scratch.display()
-    )))?;
+    // Windows names the free space of a folder that isn't there, too.
+    let free = std::fs::metadata(&o.scratch)
+        .and_then(|_| fs4::available_space(&o.scratch))
+        .map_err(failed(format!(
+            "the scratch folder {} can't be used",
+            o.scratch.display()
+        )))?;
     if free < need + need / 50 {
         return Err(Problem(format!(
             "too little room on the disk of {}: {:.1} GB are needed while the pictures are put \

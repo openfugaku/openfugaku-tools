@@ -62,7 +62,7 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
       # The slow tests, too, which the debug builds of the checks leave out. They
       # start this same program.
-      - run: cargo test --release --locked -p fujimod-pixel-shift -p fujimod-multishot
+      - run: cargo test --release --locked --no-fail-fast -p fujimod-pixel-shift -p fujimod-multishot
       - name: Keep the program that was tested
         env:
           PLATFORM: ${{ matrix.platform }}
