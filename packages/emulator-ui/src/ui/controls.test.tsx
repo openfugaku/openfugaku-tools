@@ -178,6 +178,68 @@ test('keyboard dials stop at their physical limits and relative dials preserve d
   expect(session.relativeSteps.get('control_ring')).toBe(1);
   expect((command.querySelector('.vals') as HTMLElement).style.backgroundPositionX).toBe('16px');
 });
+test('a tap or Enter presses only a relative dial that has a press, and a drag only turns it', async () => {
+  const relative = { supported: true, relative: true };
+  const { host, engine, session } = mount(
+    [
+      // The dial's own contact shares its id.
+      { id: 'rear_command_dial', label: 'Rear', kind: 'button', ...relative },
+      // The contact is an input of its own, which the emulator resolves from the dial's id.
+      { id: 'front_command_dial', label: 'Front', kind: 'rotary', ...relative },
+      { id: 'front_command_dial.press', label: 'Front press', kind: 'button', supported: true },
+      { id: 'control_ring', label: 'Ring', kind: 'rotary', ...relative },
+    ],
+    {
+      schema: 1,
+      body: 'fixture',
+      layout: ['rear_command_dial', 'front_command_dial', 'control_ring'].map((id) => ({
+        kind: 'control',
+        id,
+        variant: 'ticks',
+      })),
+      combos: [],
+    },
+  );
+  const slider = (id: string) => {
+    const dial = host.querySelector<HTMLElement>(`[role="slider"][data-id="${id}"]`)!;
+    dial.setPointerCapture = vi.fn();
+    dial.hasPointerCapture = () => false;
+    return dial;
+  };
+  const gesture = (id: string, travel: number, end = 'pointerup') => {
+    slider(id).dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 100 }));
+    if (travel) window.dispatchEvent(new MouseEvent('pointermove', { clientX: 100 + travel }));
+    window.dispatchEvent(new MouseEvent(end, { clientX: 100 + travel }));
+  };
+  const key = (id: string, init: KeyboardEventInit) =>
+    slider(id).dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }));
+
+  for (const id of ['rear_command_dial', 'front_command_dial']) {
+    engine.press.mockClear();
+    engine.release.mockClear();
+    gesture(id, 0);
+    key(id, { key: 'Enter' });
+    key(id, { key: ' ' });
+    key(id, { key: 'Enter', repeat: true });
+    await vi.waitFor(() => expect(engine.release).toHaveBeenCalledTimes(3));
+    expect(engine.press.mock.calls).toEqual([[id], [id], [id]]);
+    expect(engine.rotate).not.toHaveBeenCalled();
+  }
+  engine.press.mockClear();
+
+  gesture('rear_command_dial', 40);
+  expect(engine.rotate).toHaveBeenCalledTimes(2);
+  // Neither a turn short of a detent nor a canceled touch is a tap.
+  gesture('rear_command_dial', 8);
+  gesture('rear_command_dial', 0, 'pointercancel');
+  gesture('control_ring', 0);
+  key('control_ring', { key: 'Enter' });
+  session.setPowered(false);
+  key('rear_command_dial', { key: 'Enter' });
+  await Promise.resolve();
+  expect(engine.press).not.toHaveBeenCalled();
+});
+
 test('a mounted empty panel reacts to the guest input inventory arriving later', () => {
   const host = document.createElement('div');
   document.body.append(host);

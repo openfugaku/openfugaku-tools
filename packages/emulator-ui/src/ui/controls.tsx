@@ -216,6 +216,13 @@ export class ControlSession {
     });
     return task;
   }
+  /** Whether a relative dial also has a press, under its own id or as `<id>.press`. */
+  pressable(id: string) {
+    const input = this.inputs.get(id);
+    return (
+      !!input?.relative && (input.kind === 'button' || !!this.inputs.get(`${id}.press`)?.supported)
+    );
+  }
   press(id: string, pointer: number | string, stage?: string) {
     if (
       !this.ready ||
@@ -331,10 +338,14 @@ export class ControlSession {
       window.removeEventListener('pointercancel', end);
       dial.removeEventListener('lostpointercapture', end);
       this.rotation = undefined;
-      // A click without travel turns a positional dial one step, so a tap
-      // moves it the way one detent would; dragging still sets any position.
-      if (tap && travelled < 4 && !ticks && this.step(id, 1))
-        this.detent.step(this.detentSounds[id]);
+      // A click without travel presses a dial that has a press. It turns a
+      // positional dial one step, so a tap moves it the way one detent would;
+      // dragging still sets any position.
+      if (tap && travelled < 4) {
+        if (this.pressable(id)) {
+          if (!this.disabled(id)) void this.pulse(id);
+        } else if (!ticks && this.step(id, 1)) this.detent.step(this.detentSounds[id]);
+      }
       this.changed();
       values.style.transition = ticks
         ? 'background-position-x 140ms ease-out'
@@ -631,6 +642,12 @@ function Dial(props: { session: ControlSession; id: string; node: ControlNode })
       aria-valuemax={Math.max(0, positions.length - 1)}
       aria-valuetext={selected() ?? ''}
       onKeyDown={(event) => {
+        if ([' ', 'Enter'].includes(event.key) && props.session.pressable(props.id)) {
+          event.preventDefault();
+          if (!event.repeat && !props.session.disabled(props.id))
+            void props.session.pulse(props.id);
+          return;
+        }
         if (!['ArrowLeft', 'ArrowDown', 'ArrowRight', 'ArrowUp'].includes(event.key)) return;
         event.preventDefault();
         props.session.detent.beginGesture(event);
