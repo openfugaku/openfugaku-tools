@@ -5,6 +5,11 @@ import test from 'node:test';
 const github = new URL('../../.github/', import.meta.url);
 const main = "github.ref == 'refs/heads/main'";
 
+/** A file below .github, with the line endings of a Windows checkout made the same. */
+function read(file: string): string {
+  return readFileSync(new URL(file, github), 'utf8').replaceAll('\r\n', '\n');
+}
+
 /** The steps of a workflow or action file: each list item with the lines below it. */
 function steps(text: string): string[] {
   return text.split(/\n(?= *- )/).slice(1);
@@ -31,7 +36,7 @@ await test('only main saves the caches that every pull request shares', () => {
       .map((name) => `workflows/${name}`),
   ];
   const found = files.flatMap((file) =>
-    steps(readFileSync(new URL(file, github), 'utf8'))
+    steps(read(file))
       .map(savesOutsideMain)
       .filter((uses) => uses !== undefined)
       .map((uses) => `${file}: ${uses}`),
@@ -40,7 +45,7 @@ await test('only main saves the caches that every pull request shares', () => {
 });
 
 await test('hosted jobs keep incremental state out of the compiler bundle', () => {
-  const setup = readFileSync(new URL('actions/setup/action.yml', github), 'utf8');
+  const setup = read('actions/setup/action.yml');
   const hosted = /== github-hosted \]\]; then\n([\s\S]*?)\n *fi\n/.exec(setup)?.[1] ?? '';
   assert.match(hosted, /^ *echo MBX_SHARED_INCREMENTAL=0$/m);
 });
