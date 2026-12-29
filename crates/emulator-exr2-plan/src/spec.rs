@@ -93,6 +93,9 @@ pub enum SensorControls {
         exposure: String,
         aperture: String,
         projection: Option<serde_json::Value>,
+        /// Connector node whose mounted lens focuses the picture.
+        #[serde(default)]
+        lens_focus: Option<String>,
         frame_clock: Option<serde_json::Value>,
     },
     /// Store-only (register high, register low, value) records; no radiometry.

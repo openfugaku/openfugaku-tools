@@ -98,6 +98,10 @@ fn xe2s_boot_panel_turns_the_mounted_lens_aperture_ring() {
             &mut RefuseAdapters,
         )
         .unwrap();
+    let motor = built.resources.focus_motor("lens");
+    let motor = motor.get().expect("the mount publishes its lens's motor");
+    assert_eq!(motor.travel, [-28., 782.]);
+    assert_eq!((motor.position)(0), -9.);
     let lens = built.node_ids["lens"];
     let next = panel.transition("aperture_ring", "2.8").unwrap();
     let mut moved = false;
@@ -128,4 +132,28 @@ fn xe2s_boot_panel_turns_the_mounted_lens_aperture_ring() {
         7
     );
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn the_x_e2_bodies_focus_their_picture_with_the_mounted_lens() {
+    for configuration in ["xe2-411", "xe2s-111"] {
+        let definition = fujimod_emulator_boot::prepare(configuration, &[])
+            .unwrap()
+            .to_json();
+        let nodes = definition["devices"]["nodes"].as_array().unwrap();
+        let model = |kind: &str| {
+            &nodes
+                .iter()
+                .find(|node| node["model"]["kind"] == kind)
+                .unwrap()["model"]
+        };
+        assert_eq!(
+            model("image-input")["sensor"]["controls"]["lens_focus"],
+            "lens"
+        );
+        assert_eq!(
+            model("external-frames")["radiometric"]["lens_focus"],
+            "lens"
+        );
+    }
 }

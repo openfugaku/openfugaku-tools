@@ -304,6 +304,14 @@ fn connect_sensor(
         .radiometry
         .as_ref()
         .ok_or_else(|| format!("body {body} capture color declares no radiometry"))?;
+    if let Some(name) = &radiometry.lens_focus {
+        let mount = nodes.iter().find(|node| node["name"] == name.as_str());
+        if mount.is_none_or(|node| node["model"]["kind"] != "x-mount-lens") {
+            return Err(format!(
+                "body {body} lens focus {name} is not an X-mount connector node"
+            ));
+        }
+    }
     // The command-window preview field is a fact of the attached sensor part.
     let preview_field = selection
         .body
@@ -369,6 +377,9 @@ fn connect_sensor(
             },
         },
     });
+    if let Some(name) = &radiometry.lens_focus {
+        model["sensor"]["controls"]["lens_focus"] = json!(name);
+    }
     let parameters = node_named(nodes, "parameters", body)?["model"]["bank"].clone();
     let live = node_named(nodes, "external-frames", body)?;
     let dependencies = live["dependencies"]
@@ -389,6 +400,9 @@ fn connect_sensor(
                                    radiometry, true),
         "projection": radiometry.projection,
     });
+    if let Some(name) = &radiometry.lens_focus {
+        live["radiometric"]["lens_focus"] = json!(name);
+    }
     for node in nodes.iter_mut() {
         if node["model"]["kind"] == "statistics" {
             node["model"]["grid"] = json!("sensor_statistics_grid");

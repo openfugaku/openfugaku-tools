@@ -107,6 +107,7 @@ pub struct Sensor {
     radiometry: Option<(Calibration, ExposureHandle, ApertureHandle)>,
     exposed: Option<ExposedFrame>,
     projection: Option<fujimod_emulator_image_formation::optics::Projection>,
+    lens_focus: Option<fujimod_emulator_image_formation::lens_focus::LensFocus>,
 }
 /// A validated readout from one accepted exposure. It retains immutable image
 /// inputs, never the live sensor, controller, frame clock, or exposure handles.
@@ -173,6 +174,7 @@ impl Sensor {
             radiometry: None,
             exposed: None,
             projection: None,
+            lens_focus: None,
         })
     }
     pub fn attach_controls(
@@ -196,6 +198,17 @@ impl Sensor {
         projection: fujimod_emulator_image_formation::optics::Projection,
     ) {
         self.projection = Some(projection);
+    }
+    /// Let the mounted lens focus the picture. A declared projection already does.
+    pub fn attach_lens_focus(
+        &mut self,
+        lens: fujimod_emulator_image_formation::lens_focus::LensFocus,
+    ) -> Result<(), String> {
+        if self.projection.is_some() {
+            return Err("a projected picture takes no second lens focus".into());
+        }
+        self.lens_focus = Some(lens);
+        Ok(())
     }
     pub fn syncing(&self) -> bool {
         self.controls.as_ref().is_some_and(|c| c.syncing())
@@ -339,7 +352,7 @@ impl Sensor {
                 frame = frame.close_shutter()?;
             }
             if let Some(focus) = focus {
-                if self.projection.is_none() {
+                if self.projection.is_none() && self.lens_focus.is_none() {
                     return Err("sampled focus has no optical projection".into());
                 }
                 frame.focus_shift_mm = Some(focus);
@@ -366,7 +379,13 @@ impl Sensor {
         }
         Ok(())
     }
-    pub fn latch(&mut self, tick: u64) -> Result<Option<FrameEdge>, String> {
+    /// Latch the frame completed at `tick`, of a scene in focus at the mounted lens's
+    /// position `scene_focus` (`None`: at every position).
+    pub fn latch(
+        &mut self,
+        tick: u64,
+        scene_focus: Option<fujimod_emulator_imaging::focus::SceneFocus>,
+    ) -> Result<Option<FrameEdge>, String> {
         let valid = match &mut self.controls {
             Some(controls) => controls.frame()?,
             None => true,
@@ -390,6 +409,9 @@ impl Sensor {
             if let (Some(projection), Some(frame)) = (&self.projection, &mut self.exposed) {
                 frame.focus_shift_mm = Some(projection.focus()?);
             }
+            if let (Some(lens), Some(frame)) = (&self.lens_focus, &mut self.exposed) {
+                lens.expose(frame, tick, scene_focus);
+            }
         }
         self.frames.lock().unwrap().latch(tick).map(Some)
     }
@@ -406,7 +428,13 @@ impl Sensor {
         {
             return Err("sensor output window exceeds physical raster".into());
         }
-        if let (Some(projection), Some(frame)) = (&self.projection, &mut self.exposed) {
+        let projection = self.projection.as_ref().or_else(|| {
+            // An exposure of a mounted lens has a focus only while it is out of focus.
+            let defocused = self.exposed.as_ref()?.focus_shift_mm.is_some();
+            let lens = self.lens_focus.as_ref().filter(|_| defocused)?;
+            Some(&**lens.projection())
+        });
+        if let (Some(projection), Some(frame)) = (projection, &mut self.exposed) {
             let [image_left, image_top, image_width, image_height] = self.image_area;
             let x0 = left.clamp(image_left, image_left + image_width);
             let x1 = (left + width).clamp(image_left, image_left + image_width);
@@ -650,7 +678,7 @@ mod tests {
             frames,
         )
         .unwrap();
-        sensor.latch(10).unwrap();
+        sensor.latch(10, None).unwrap();
         let mut full = vec![0; 8 * 4 * 2];
         sensor
             .encode(Packing::U16, [0, 0, 8, 4], &mut full)
@@ -678,6 +706,112 @@ mod tests {
                 assert_eq!(crop.sample(x, y), full.sample(x + 1, y + 1));
             }
         }
+    }
+
+    #[test]
+    fn raw_of_a_mounted_lens_blurs_only_away_from_the_scene_focus() {
+        use fujimod_emulator_devices::parts::optics::{FocusMotor, FocusMotorHandle};
+        use fujimod_emulator_image_formation::lens_focus::LensFocus;
+        use fujimod_emulator_imaging::focus::SceneFocus;
+        const WINDOW: [usize; 4] = [0, 0, 64, 6];
+        let sensor = |motor: Option<FocusMotorHandle>| {
+            let stripes = (0..64 * 6).flat_map(|i| [if i / 4 % 2 == 0 { 0 } else { 255 }; 3]);
+            let frames = Arc::new(Mutex::new(SensorFrames::new(
+                Frame::new(
+                    64,
+                    6,
+                    FramePixels::Rgb24(stripes.collect::<Vec<_>>().into()),
+                )
+                .unwrap(),
+            )));
+            let mut sensor = Sensor::new(
+                Options {
+                    width: 64,
+                    height: 6,
+                    image_area: WINDOW,
+                    cfa: [0, 1, 2].repeat(12),
+                    black: 0,
+                    full_scale: 16380,
+                    reference_white: [256; 3],
+                },
+                frames,
+            )
+            .unwrap();
+            sensor.radiometry = Some((
+                Calibration {
+                    full_scale: 16380,
+                    reference_white: [256; 3],
+                    saturation_lux_seconds: 1.,
+                    color_sample_weights: [2, 5, 2],
+                },
+                Arc::new(Mutex::new(Exposure {
+                    seconds: 0.0001,
+                    analog_gain: 1.,
+                })),
+                Arc::new(Mutex::new(8.)),
+            ));
+            if let Some(motor) = motor {
+                sensor
+                    .attach_lens_focus(LensFocus::new(motor).unwrap())
+                    .unwrap();
+            }
+            sensor
+        };
+        let raw = |sensor: &mut Sensor| {
+            let mut bytes = vec![0; 64 * 6 * 2];
+            sensor.encode(Packing::U16, WINDOW, &mut bytes).unwrap();
+            bytes
+        };
+        // The motor rests at -9 and moves up one unit per tick.
+        let mounted = || {
+            let motor = FocusMotorHandle::default();
+            let moving = FocusMotor {
+                position: Box::new(|now| now as f64 - 9.),
+                travel: [-28., 782.],
+                defocus_circle_um: Some(1_410),
+            };
+            assert!(motor.set(moving).is_ok());
+            motor
+        };
+        let at_rest = Some(SceneFocus::Position(-9.));
+        let expose = |motor, tick, scene| {
+            let mut sensor = sensor(motor);
+            sensor.latch(tick, scene).unwrap();
+            let pixels = raw(&mut sensor);
+            (sensor, pixels)
+        };
+
+        let (_, sharp) = expose(None, 0, None);
+        for (name, motor, tick, scene) in [
+            (
+                "empty mount",
+                Some(FocusMotorHandle::default()),
+                300,
+                at_rest,
+            ),
+            ("no scene focus", Some(mounted()), 300, None),
+            ("sharp at rest", Some(mounted()), 0, at_rest),
+        ] {
+            let (plain, _) = expose(None, tick, None);
+            let (sensor, pixels) = expose(motor, tick, scene);
+            assert_eq!(pixels, sharp, "{name}");
+            assert_eq!(sensor.fingerprint(), plain.fingerprint(), "{name}");
+        }
+        let (mut near, near_raw) = expose(Some(mounted()), 300, at_rest);
+        let (_, far_raw) = expose(Some(mounted()), 700, at_rest);
+        assert_ne!(near_raw, sharp);
+        assert_ne!(near_raw, far_raw);
+
+        // A restored exposure keeps the focus it was taken at.
+        let saved = near.checkpoint().unwrap();
+        let mut restored = sensor(Some(mounted()));
+        restored.restore_checkpoint(&saved).unwrap();
+        assert_eq!(raw(&mut restored), near_raw);
+        let controls = near.controls();
+        near.latch(301, None).unwrap();
+        assert_eq!(raw(&mut near), sharp);
+        near.restore_controls(&controls).unwrap();
+        assert_eq!(raw(&mut near), near_raw);
     }
 
     #[test]
@@ -753,7 +887,7 @@ mod tests {
             .unwrap(),
         );
         sensor.timing(330, 100, None).unwrap();
-        sensor.latch(1).unwrap();
+        sensor.latch(1, None).unwrap();
         // Latching captures focus; raster work is deferred until RAW DMA.
         *focus.lock().unwrap() = 18.5 * 18.5 / (2000. - 18.5);
         let mut first = vec![0; 72];
@@ -802,7 +936,7 @@ mod tests {
             .encode(Packing::U16, [0, 0, 6, 6], &mut actual)
             .unwrap();
         assert_eq!(actual, first);
-        sensor.latch(2).unwrap();
+        sensor.latch(2, None).unwrap();
         sensor
             .encode(Packing::U16, [0, 0, 6, 6], &mut actual)
             .unwrap();
@@ -848,7 +982,7 @@ mod tests {
                 frames.clone(),
             )
             .unwrap();
-            sensor.latch(1).unwrap();
+            sensor.latch(1, None).unwrap();
             let window = [1, 1, 254, 254];
             let row = packing.row_bytes(window[2]);
             let mut expected = vec![0; row * window[3]];
@@ -863,7 +997,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .set_frame(Frame::new(1, 1, FramePixels::Raw16(vec![0])).unwrap());
-            sensor.latch(2).unwrap();
+            sensor.latch(2, None).unwrap();
             assert_eq!(actual.as_slice(), expected);
         }
         fujimod_emulator_devices::work::configure(0).unwrap();
@@ -924,7 +1058,7 @@ mod tests {
             .lock()
             .unwrap()
             .set_frame(Frame::new(8, 6, FramePixels::Raw16((0..48).collect())).unwrap());
-        sensor.latch(1).unwrap();
+        sensor.latch(1, None).unwrap();
         sensor
             .encode(Packing::U16, [0, 0, 8, 6], &mut bytes)
             .unwrap();

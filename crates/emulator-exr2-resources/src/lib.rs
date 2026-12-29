@@ -110,6 +110,7 @@ pub struct Resources {
     pub hdmi_sinks: BTreeMap<String, HdmiSink>,
     pub controllers: BTreeMap<String, irq::Inputs>,
     pub clocks: BTreeMap<String, clock::Output>,
+    focus_motors: BTreeMap<String, optics::FocusMotorHandle>,
     power_supplies: BTreeMap<String, SharedSupply>,
     pub software_sources: BTreeSet<String>,
 }
@@ -128,6 +129,12 @@ impl Resources {
                 Err(format!("{} already names a power supply", entry.key()))
             }
         }
+    }
+
+    /// The focus motor of the lens on the connector node `name`. The node sets it when it is
+    /// built with a lens. Readers sample it at their own time, so it wakes no peer.
+    pub fn focus_motor(&mut self, name: &str) -> optics::FocusMotorHandle {
+        self.focus_motors.entry(name.into()).or_default().clone()
     }
 
     pub fn power_supply(&self, name: &str) -> Result<SharedSupply, String> {

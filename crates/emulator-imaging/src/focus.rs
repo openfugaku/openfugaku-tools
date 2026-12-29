@@ -28,9 +28,13 @@
 //! The blur-circle diameter and the phase separation are both proportional to it (thin lens,
 //! small defocus). These are functional scenario values, not a calibrated lens.
 //!
+//! A sensor model that holds its own lens calls [`motor_defocus`] with that lens's motor
+//! instead, and shares neither with another board.
+//!
 //! Known limit: each board keeps its own scene focus, but the attached lens and the sampled
 //! defocus ([`sample`], read by [`blur`] and [`phase`]) are process-wide. Two boards that
 //! render at the same time in one process share the most recently sampled defocus.
+use fujimod_emulator_devices::parts::optics::FocusMotor;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -126,6 +130,8 @@ struct Attached {
 /// Blur-circle diameter over picture width at a defocus of the full travel, for a lens that
 /// gives none and without `XT5_FOCUS_BLUR`.
 const DEFAULT_BLUR_AT_TRAVEL: f64 = 0.06;
+/// Width of the APS-C sensor the picture covers: relates a lens's blur circle to the picture.
+pub const APS_C_WIDTH_UM: f64 = 23_500.;
 /// Whether `XT5_FOCUS_BLUR` set the blur of [`host_optics`].
 static BLUR_FROM_HOST: AtomicBool = AtomicBool::new(false);
 
@@ -173,6 +179,27 @@ pub fn host_optics(scene: SceneFocus) -> Optics {
     }
 }
 
+/// [`host_optics`] with the lens's own blur, unless `XT5_FOCUS_BLUR` gives one.
+fn lens_optics(scene: SceneFocus, blur_at_travel: Option<f64>) -> Optics {
+    let mut optics = host_optics(scene);
+    if !BLUR_FROM_HOST.load(Ordering::Relaxed)
+        && let Some(blur) = blur_at_travel
+    {
+        optics.blur_at_travel = blur;
+    }
+    optics
+}
+
+/// The defocus at board time `now` of the lens `motor` drives, for a scene in focus at
+/// `scene`. It changes nothing that [`blur`] and [`phase`] report.
+pub fn motor_defocus(motor: &FocusMotor, now: u64, scene: SceneFocus) -> Defocus {
+    let blur = motor
+        .defocus_circle_um
+        .map(|um| f64::from(um) / APS_C_WIDTH_UM);
+    let [min, max] = motor.travel;
+    lens_optics(scene, blur).defocus((motor.position)(now), min, max)
+}
+
 /// Attaches the virtual lens: `position(now)` is the focus motor position at board time `now`,
 /// and `min..=max` its travel. `blur_at_travel` is the lens's blur-circle diameter over the
 /// picture width at a defocus of the whole travel (its focal length, closest distance and
@@ -216,14 +243,11 @@ pub fn defocus_with(optics: &Optics, now: u64) -> Option<Defocus> {
 /// [`phase`] report to renderers. `None` (and no defocus) without a lens or without a scene
 /// focus.
 pub fn sample(now: u64, scene: Option<SceneFocus>) -> Option<Defocus> {
-    let defocus = scene.map(host_optics).and_then(|mut optics| {
-        if !BLUR_FROM_HOST.load(Ordering::Relaxed) {
-            let lens = LENS.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(blur) = lens.as_ref().and_then(|lens| lens.blur_at_travel) {
-                optics.blur_at_travel = blur;
-            }
-        }
-        defocus_with(&optics, now)
+    let defocus = scene.and_then(|scene| {
+        let lens = LENS.lock().unwrap_or_else(|e| e.into_inner());
+        let blur = lens.as_ref().and_then(|lens| lens.blur_at_travel);
+        drop(lens);
+        defocus_with(&lens_optics(scene, blur), now)
     });
     store(defocus.unwrap_or_default());
     defocus
@@ -452,6 +476,27 @@ mod tests {
         detach_lens();
         assert_eq!(defocus_with(&optics, 5_000), None);
         assert_eq!((blur(), phase()), (0., 0.));
+    }
+
+    #[test]
+    fn a_motor_gives_the_defocus_of_its_own_lens_over_board_time() {
+        // A travel that starts below zero, as an X-mount lens reports it.
+        let motor = FocusMotor {
+            position: Box::new(|now| now as f64 / 10. - 28.),
+            travel: [-28., 782.],
+            defocus_circle_um: Some(1_410),
+        };
+        let at = |now, scene| motor_defocus(&motor, now, scene);
+        let focused = at(190, SceneFocus::Position(-9.));
+        assert_eq!((focused.units, focused.blur), (0., 0.));
+        assert!(focused.reachable);
+        let high = at(8_100, SceneFocus::Travel(0.));
+        assert_eq!(high.units, 810.);
+        if !BLUR_FROM_HOST.load(Ordering::Relaxed) {
+            assert!((high.blur - 0.06).abs() < 1e-12);
+        }
+        let half = at(4_050, SceneFocus::Travel(0.));
+        assert!((half.blur - high.blur / 2.).abs() < 1e-12);
     }
 
     fn edge(width: usize, height: usize) -> Vec<u8> {

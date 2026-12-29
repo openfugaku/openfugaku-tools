@@ -461,7 +461,8 @@ impl Device for ClockedFrames {
                 cx.fail("image source has no sensor renderer");
                 return;
             };
-            match renderer.capture() {
+            let scene_focus = fujimod_emulator_imaging::frame::focus_of(cx);
+            match renderer.capture_at(cx.now(), scene_focus) {
                 Ok(Some(frame)) => {
                     image.radiance = renderer
                         .physical()

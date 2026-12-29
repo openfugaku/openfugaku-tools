@@ -3469,6 +3469,7 @@
           ],
           "radiometry": {
             "pixel_clock_hz": 33000000,
+            "lens_focus": "lens",
             "rolling_references": [
               {
                 "horizontal": 706,
