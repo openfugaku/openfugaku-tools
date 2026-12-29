@@ -171,8 +171,11 @@ fn photos_become_a_dng() {
     // with everything that says whose photo it is
     job.personal = true;
     job.regions = vec![vec![0, 0, 60, 30]];
+    assert!(job.run(&|_| ()).is_err(), "the first DNG would be gone");
+    let second = f.file("b.dng");
+    job.out = second.clone().into();
     job.run(&|_| ()).unwrap();
-    let (_, _, part, values) = read(&out, &tags);
+    let (_, _, part, values) = read(&second, &tags);
     let name = Some(Value::Ascii("Somebody".into()));
     assert_eq!(values, [Some(Value::Short(vec![6])), ours, name, stops]);
     assert!(part[..360] == px[..360]);
@@ -437,4 +440,60 @@ fn nothing_to_correct() {
         .unwrap();
     let (top, _) = apply(&l, 6240., 4160., 3120., 0.);
     assert!(top[1].abs() < 1., "{top:?}");
+}
+
+/// The program itself with these arguments: whether it ended well, and what it
+/// said.
+fn solve(args: &[&str]) -> (bool, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pixel-shift"))
+        .arg("solve")
+        .args(["--threads", "2", "--fringes", "off", "--tile", "128,72,16"])
+        .args(args)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    (out.status.success(), said)
+}
+
+/// `solve` never writes over a file, whatever it is told to call its own:
+/// `--out *.RAF` with the output's name forgotten makes a photo the output.
+#[test]
+fn solve_never_replaces_a_file() {
+    let f = Folder::new("replace");
+    let files = photos(&f, 120);
+    let raf: Vec<&str> = files.iter().map(|p| p.to_str().unwrap()).collect();
+    let before: Vec<Vec<u8>> = files.iter().map(|p| std::fs::read(p).unwrap()).collect();
+    // these options, then the photos
+    let refused = |options: &[&str], why: &str| {
+        let count = f.count();
+        let (good, said) = solve(&[options, &raf].concat());
+        assert!(!good && said.contains(why), "{options:?}: {said}");
+        assert!(
+            !said.contains(" frames of "),
+            "{options:?}: only after work"
+        );
+        for (p, b) in files.iter().zip(&before) {
+            assert!(std::fs::read(p).unwrap() == *b, "{options:?} changed {p:?}");
+        }
+        assert_eq!(f.count(), count, "{options:?}");
+    };
+    let [dng, second, report, tif] = ["a.dng", "a-2.dng", "r.json", "a.tif"].map(|n| f.file(n));
+    let there = "exists already";
+    refused(&["--out"], "must end in .dng");
+    refused(&["--out", &tif], "must end in .dng");
+    refused(&["--out", &dng, "--report"], there);
+    refused(&["--odd-only", "--report"], there);
+    refused(&["--law", "--report"], there);
+    for (file, options) in [
+        (
+            &second,
+            &["--region", "0,0,30,30", "--region", "30,30,30,30"][..],
+        ),
+        (&report, &["--report", &report]),
+        (&dng, &[]),
+    ] {
+        std::fs::write(file, "mine").unwrap();
+        refused(&[&["--out", &dng], options].concat(), there);
+        assert_eq!(std::fs::read(file).unwrap(), b"mine");
+    }
 }

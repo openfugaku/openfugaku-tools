@@ -101,6 +101,7 @@ zerocopy = { version = "0.8", default-features = false, features = ["derive", "s
 
 [target.aarch64-apple-darwin.dependencies]
 aead = { version = "0.5", default-features = false, features = ["alloc", "getrandom"] }
+block2 = { version = "0.6" }
 bytemuck = { version = "1", default-features = false, features = ["derive", "extern_crate_alloc", "min_const_generics"] }
 byteorder = { version = "1" }
 bytes = { version = "1" }
@@ -108,6 +109,7 @@ ccm = { version = "0.5" }
 cipher = { version = "0.5", default-features = false, features = ["stream-wrapper"] }
 crypto-common-6f8ce4dd05d13bba = { package = "crypto-common", version = "0.2", default-features = false, features = ["getrandom"] }
 crypto-common-c65f7effa3be6d31 = { package = "crypto-common", version = "0.1", default-features = false, features = ["getrandom"] }
+ctrlc = { version = "3", default-features = false, features = ["termination"] }
 errno = { version = "0.3" }
 form_urlencoded = { version = "1" }
 futures-channel = { version = "0.3", features = ["sink"] }
@@ -121,6 +123,8 @@ libc = { version = "0.2", features = ["extra_traits"] }
 naga = { version = "30", features = ["glsl-in", "msl-out", "wgsl-in", "wgsl-out"] }
 naga-types = { version = "30", default-features = false, features = ["std"] }
 nix = { version = "0.31", features = ["fs", "net", "signal"] }
+objc2 = { version = "0.6" }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFArray", "CFAttributedString", "CFBase", "CFCGTypes", "CFCalendar", "CFCharacterSet", "CFData", "CFDate", "CFDictionary", "CFError", "CFFileSecurity", "CFLocale", "CFMachPort", "CFMessagePort", "CFPlugInCOM", "CFRunLoop", "CFSet", "CFStream", "CFString", "CFURL", "CFUUID", "objc2", "std"] }
 prost-types = { version = "0.14" }
 rmcp = { version = "3", features = ["transport-io"] }
 rustix = { version = "1", features = ["event", "fs", "net", "pipe", "process", "time"] }
@@ -138,6 +142,7 @@ tracing = { version = "0.1", features = ["log"] }
 
 [target.aarch64-apple-darwin.build-dependencies]
 aead = { version = "0.5", default-features = false, features = ["alloc", "getrandom"] }
+block2 = { version = "0.6" }
 bytemuck = { version = "1", default-features = false, features = ["derive", "extern_crate_alloc", "min_const_generics"] }
 byteorder = { version = "1" }
 bytes = { version = "1" }
@@ -145,6 +150,7 @@ ccm = { version = "0.5" }
 cipher = { version = "0.5", default-features = false, features = ["stream-wrapper"] }
 crypto-common-6f8ce4dd05d13bba = { package = "crypto-common", version = "0.2", default-features = false, features = ["getrandom"] }
 crypto-common-c65f7effa3be6d31 = { package = "crypto-common", version = "0.1", default-features = false, features = ["getrandom"] }
+ctrlc = { version = "3", default-features = false, features = ["termination"] }
 displaydoc = { version = "0.2" }
 errno = { version = "0.3" }
 form_urlencoded = { version = "1" }
@@ -159,6 +165,8 @@ libc = { version = "0.2", features = ["extra_traits"] }
 naga = { version = "30", features = ["glsl-in", "msl-out", "wgsl-in", "wgsl-out"] }
 naga-types = { version = "30", default-features = false, features = ["std"] }
 nix = { version = "0.31", features = ["fs", "net", "signal"] }
+objc2 = { version = "0.6" }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFArray", "CFAttributedString", "CFBase", "CFCGTypes", "CFCalendar", "CFCharacterSet", "CFData", "CFDate", "CFDictionary", "CFError", "CFFileSecurity", "CFLocale", "CFMachPort", "CFMessagePort", "CFPlugInCOM", "CFRunLoop", "CFSet", "CFStream", "CFString", "CFURL", "CFUUID", "objc2", "std"] }
 prost-types = { version = "0.14" }
 rmcp = { version = "3", features = ["transport-io"] }
 rustix = { version = "1", features = ["event", "fs", "net", "pipe", "process", "time"] }
@@ -184,6 +192,7 @@ ccm = { version = "0.5" }
 cipher = { version = "0.5", default-features = false, features = ["stream-wrapper"] }
 crypto-common-6f8ce4dd05d13bba = { package = "crypto-common", version = "0.2", default-features = false, features = ["getrandom"] }
 crypto-common-c65f7effa3be6d31 = { package = "crypto-common", version = "0.1", default-features = false, features = ["getrandom"] }
+ctrlc = { version = "3", default-features = false, features = ["termination"] }
 form_urlencoded = { version = "1" }
 futures-channel = { version = "0.3", features = ["sink"] }
 futures-io = { version = "0.3" }
@@ -219,6 +228,7 @@ ccm = { version = "0.5" }
 cipher = { version = "0.5", default-features = false, features = ["stream-wrapper"] }
 crypto-common-6f8ce4dd05d13bba = { package = "crypto-common", version = "0.2", default-features = false, features = ["getrandom"] }
 crypto-common-c65f7effa3be6d31 = { package = "crypto-common", version = "0.1", default-features = false, features = ["getrandom"] }
+ctrlc = { version = "3", default-features = false, features = ["termination"] }
 displaydoc = { version = "0.2" }
 form_urlencoded = { version = "1" }
 futures-channel = { version = "0.3", features = ["sink"] }
@@ -253,6 +263,7 @@ bytes = { version = "1" }
 futures-sink = { version = "0.3" }
 js-sys = { version = "0.3" }
 libc = { version = "0.2" }
+rustix = { version = "1", features = ["fs", "net"] }
 wasm-bindgen = { version = "0.2" }
 wasm-bindgen-futures = { version = "0.4" }
 web-sys = { version = "0.3", features = ["AddEventListenerOptions", "BinaryType", "Blob", "CloseEvent", "CloseEventInit", "Document", "ErrorEvent", "FileReader", "History", "HtmlCanvasElement", "HtmlHeadElement", "HtmlImageElement", "HtmlVideoElement", "ImageBitmap", "ImageData", "Location", "MediaQueryList", "MessageEvent", "Navigator", "NodeList", "OffscreenCanvas", "ProgressEvent", "Usb", "UsbAlternateInterface", "UsbConfiguration", "UsbConnectionEvent", "UsbControlTransferParameters", "UsbDevice", "UsbDeviceFilter", "UsbDeviceRequestOptions", "UsbDirection", "UsbInTransferResult", "UsbInterface", "UsbOutTransferResult", "UsbRecipient", "UsbRequestType", "UsbTransferStatus", "VideoFrame", "WebSocket", "Window", "WorkerGlobalScope", "WorkerNavigator"] }
@@ -263,6 +274,7 @@ bytes = { version = "1" }
 futures-sink = { version = "0.3" }
 js-sys = { version = "0.3" }
 libc = { version = "0.2" }
+rustix = { version = "1", features = ["fs", "net"] }
 syn-f595c2ba2a3f28df = { package = "syn", version = "2", default-features = false, features = ["visit-mut"] }
 wasm-bindgen = { version = "0.2" }
 wasm-bindgen-futures = { version = "0.4" }
@@ -273,6 +285,7 @@ bytes = { version = "1" }
 futures-sink = { version = "0.3" }
 js-sys = { version = "0.3" }
 libc = { version = "0.2", features = ["extra_traits"] }
+nix = { version = "0.31", features = ["fs", "signal"] }
 rustix = { version = "1", features = ["event", "fs", "net", "pipe", "process", "time"] }
 rusty_h264-common = { version = "0.17", default-features = false, features = ["asm", "libm"] }
 rusty_h264-encoder = { version = "0.17", default-features = false, features = ["asm", "libm"] }
@@ -284,6 +297,7 @@ bytes = { version = "1" }
 futures-sink = { version = "0.3" }
 js-sys = { version = "0.3" }
 libc = { version = "0.2", features = ["extra_traits"] }
+nix = { version = "0.31", features = ["fs", "signal"] }
 rustix = { version = "1", features = ["event", "fs", "net", "pipe", "process", "time"] }
 rusty_h264-common = { version = "0.17", default-features = false, features = ["asm", "libm"] }
 rusty_h264-encoder = { version = "0.17", default-features = false, features = ["asm", "libm"] }

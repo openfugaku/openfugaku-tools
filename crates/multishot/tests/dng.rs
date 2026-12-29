@@ -155,11 +155,11 @@ fn read(path: &str) -> (Vec<u16>, Option<Vec<u8>>) {
 fn samples_come_back() {
     let (f, px) = (Folder::new("samples"), picture());
     for p in [Packing::None, Packing::Lossless] {
-        let name = f.file("a.dng");
+        let name = f.file(&format!("{p:?}.dng"));
         write(&name, &px, p, Some(vec![0; 4]));
         assert!(read(&name) == (px.clone(), Some(vec![0; 4])), "{p:?}");
     }
-    assert_eq!(f.count(), 1);
+    assert_eq!(f.count(), 2);
 }
 
 /// LibRaw goes to the next row where a tile's row reaches the picture's width,
@@ -169,7 +169,7 @@ fn samples_come_back() {
 fn narrow_pictures_have_no_wider_tiles() {
     let f = Folder::new("narrow");
     for w in [16, 17, 100, 300, 304, 600, 608, 1000, 12480] {
-        let (name, h) = (f.file("a.dng"), 70);
+        let (name, h) = (f.file(&format!("{w}.dng")), 70);
         let px: Vec<u16> = (0..w * h * 3).map(|i| (i * 7919 % 65521) as u16).collect();
         let mut d =
             DngWriter::create_with(&name, w, h, 64, &info(), &options(Packing::Lossless, None))
@@ -265,4 +265,24 @@ fn a_plain_file_is_as_long_as_its_strips_say() {
         t.ascii(find(&ifd, 305).unwrap()).unwrap(),
         "fujimod-multishot"
     );
+}
+
+/// With `complete_first` a file that is there stays, also one that comes while
+/// the DNG is being written.
+#[test]
+fn a_complete_dng_replaces_nothing() {
+    let f = Folder::new("new");
+    let (path, px) = (f.file("a.dng"), picture());
+    let begin = || DngWriter::create_with(&path, W, H, 64, &info(), &options(Packing::None, None));
+    let kind = |e: std::io::Error| e.kind();
+    let mut dng = begin().unwrap();
+    for (k, rows) in px.chunks(64 * W * 3).enumerate() {
+        dng.write_rows(64 * k, rows.len() / W / 3, rows).unwrap();
+    }
+    std::fs::write(&path, "mine").unwrap();
+    let exists = Some(std::io::ErrorKind::AlreadyExists);
+    assert_eq!(begin().err().map(kind), exists);
+    assert_eq!(dng.finish().err().map(kind), exists);
+    assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+    assert_eq!(f.count(), 1);
 }

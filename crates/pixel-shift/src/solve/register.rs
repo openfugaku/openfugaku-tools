@@ -1,10 +1,12 @@
 //! Where every frame's photosites look in the reference frame.
 //!
 //! Start: a robust affine fit through shifts of coarse patches. The subject may
-//! repeat every few px, so only the lowest frequencies count. Then Gauss-Newton
-//! on the frames' misfit against the solved picture itself, summed over tiles
-//! spread over the frame, and solve again.
-//! All frames move, the reference too; afterwards everything is shifted back so
+//! repeat every few px, so only the lowest frequencies count. (Multishot's
+//! alignment also works here and ends within 0.004 px of it, but on one of four
+//! real sets it left a faulty photosite in: see "Registration and multishot's
+//! alignment" in the README.) Then Gauss-Newton on the frames' misfit against
+//! the solved picture itself, summed over tiles spread over the frame, and solve
+//! again. All frames move, the reference too; afterwards everything is shifted back so
 //! that the reference stays put. (With the reference held fixed, an error the
 //! other frames share would go away only by 1 / frames per round.)
 

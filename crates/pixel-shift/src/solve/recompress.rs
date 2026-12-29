@@ -1,6 +1,7 @@
 //! Writes an existing DNG of ours again: compressed, and with the EXIF and the
 //! lens corrections that a RAF of the set knows. The samples stay the same.
 
+use crate::files;
 use crate::solve::lens::Lens;
 use fujimod_multishot::dng::{DngInfo, DngOptions, DngWriter, Packing};
 use fujimod_multishot::exif::{Value, shot};
@@ -55,9 +56,8 @@ pub fn recompress(
     packing: Packing,
     say: &dyn Fn(String),
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    if Path::new(output).exists() {
-        return Err(format!("{output} exists already; it is not overwritten").into());
-    }
+    files::is_dng(Path::new(output))?;
+    files::all_new([Path::new(output)])?;
     let mut file = File::open(input)?;
     let before = file.metadata()?.len();
     // the directories stand in front of the picture, also after exiftool

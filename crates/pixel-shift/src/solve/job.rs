@@ -1,6 +1,7 @@
 //! One merge from RAFs to DNG: all steps in their order, and the report. For
 //! the command line and for the program that finds sets.
 
+use crate::files;
 use crate::solve::frames::{Map, Noise, Stack};
 use crate::solve::fringes::{self, Fringes};
 use crate::solve::merge::{Layout, merge};
@@ -26,6 +27,7 @@ pub struct Job {
     /// The DNG; more regions: OUT-2.dng, ... Not looked at with `only_law` and
     /// `only_odd`.
     pub out: PathBuf,
+    /// What was measured, as JSON. Like the pictures: never over a file.
     pub report: Option<PathBuf>,
     pub scale: f64,
     pub lens: f64,
@@ -148,6 +150,14 @@ fn run(
     if !(1. ..=4.).contains(&scale) || !(0. ..=2.).contains(&lens) || !(1..=3).contains(&degree) {
         return Err("scale 1 to 4, lens 0 to 2, degree 1 to 3, at least one thread".into());
     }
+    let outs: Vec<PathBuf> = match job.only_law || job.only_odd {
+        true => vec![],
+        false => (0..regions.len().max(1))
+            .map(|i| numbered(&job.out, i + 1))
+            .collect(),
+    };
+    outs.iter().try_for_each(|o| files::is_dng(o))?;
+    files::all_new(outs.iter().chain(&report).map(|p| p.as_path()))?;
     let clock = Instant::now();
 
     let (mut stack, raf) = Stack::read(&files, !job.all_sites)?;
@@ -259,9 +269,9 @@ fn run(
     ));
     if job.only_odd {
         if let Some(path) = report {
-            std::fs::write(
-                path,
-                serde_json::to_string(&json!({
+            files::write_new(
+                &path,
+                &serde_json::to_string(&json!({
                     "hot": hot, "places": places, "changed": changed, "odd": odd,
                     "flat_noise": flat, "gains": reg.gains, "files": names,
                 }))?,
@@ -354,9 +364,9 @@ fn run(
     });
     if job.only_law {
         if let Some(path) = report {
-            std::fs::write(
-                path,
-                serde_json::to_string(
+            files::write_new(
+                &path,
+                &serde_json::to_string(
                     &json!({"fringes": colors, "windows": windows, "files": names}),
                 )?,
             )?;
@@ -445,11 +455,7 @@ fn run(
     let strip = 64;
     let mut pictures = vec![];
     for (i, r) in regions.iter().enumerate() {
-        let name = if i == 0 {
-            job.out.clone()
-        } else {
-            numbered(&job.out, i + 1)
-        };
+        let name = &outs[i];
         let area = [
             px(r[0]),
             px(r[1]),
@@ -461,7 +467,7 @@ fn run(
             options.opcodes = opcodes;
             say(m);
         }
-        let mut dng = DngWriter::create_with(&name, area[2], area[3], strip, &info, &options)?;
+        let mut dng = DngWriter::create_with(name, area[2], area[3], strip, &info, &options)?;
         let stats = merge(
             &setup,
             &optics,
@@ -518,7 +524,7 @@ fn run(
             "fine_contrast": spread, "last_registration_move_px": reg.moved,
             "frames": frames, "local": reg.local,
         });
-        std::fs::write(path, serde_json::to_string_pretty(&r)?)?;
+        files::write_new(&path, &serde_json::to_string_pretty(&r)?)?;
     }
     Ok(())
 }
@@ -549,8 +555,12 @@ fn told(places: &[unsteady::Place], scale: f64) -> Option<String> {
     })
 }
 
-/// OUT.dng -> OUT-2.dng
+/// OUT.dng for the first picture, OUT-2.dng for the second
 fn numbered(out: &Path, i: usize) -> PathBuf {
-    let s = out.to_string_lossy();
-    PathBuf::from(format!("{}-{i}.dng", s.trim_end_matches(".dng")))
+    if i == 1 {
+        return out.into();
+    }
+    let mut name = out.file_stem().unwrap_or_default().to_os_string();
+    name.push(format!("-{i}.dng"));
+    out.with_file_name(name)
 }

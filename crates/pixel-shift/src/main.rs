@@ -1,13 +1,50 @@
+use fujimod_pixel_shift::cli::{self, HELP, Options};
 use fujimod_pixel_shift::solve::command;
+use fujimod_pixel_shift::talk::Talk;
+use fujimod_pixel_shift::{ask, files, system};
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().is_none_or(|a| a != "solve") {
-        eprintln!("usage: pixel-shift solve --help");
-        std::process::exit(2);
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|a| a == "solve") {
+        let args = args[1..].iter().map(|a| a.to_string_lossy().into_owned());
+        if let Err(e) = command::run(args.collect()) {
+            eprintln!("pixel-shift solve: {e}");
+            std::process::exit(1);
+        }
+        return;
     }
-    if let Err(e) = command::run(args[1..].to_vec()) {
-        eprintln!("pixel-shift solve: {e}");
-        std::process::exit(1);
+    // Someone who writes options isn't asked questions, even when the program
+    // got a window of its own.
+    let options = args.iter().any(|a| a.to_string_lossy().starts_with('-'));
+    let talk = Talk::stdout();
+    let o = match Options::read(args.into_iter(), std::env::home_dir()) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    };
+    if o.help {
+        talk.say(HELP);
+        return;
     }
+    // Ctrl-C, the end of the session, a closed window: whatever is being
+    // written goes.
+    let _ = ctrlc::set_handler(|| {
+        files::remove_unfinished();
+        println!("\nStopped. Finished pictures stay, nothing unfinished is left.");
+        std::process::exit(130);
+    });
+    // Errors in the program itself are told in one line where they are caught.
+    std::panic::set_hook(Box::new(|e| eprintln!("\n  ({e})")));
+    let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(o.threads)
+        .build_global();
+    system::step_back();
+    let code = if o.what.is_empty() || o.window || (system::own_window() && !options) {
+        ask::window(o, &mut std::io::stdin().lock(), &talk, &ask::merge)
+    } else {
+        cli::run(&o, &talk)
+    };
+    std::process::exit(code);
 }

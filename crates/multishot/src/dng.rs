@@ -48,7 +48,8 @@ pub enum Packing {
 pub struct DngOptions {
     pub packing: Packing,
     /// Write under another name (`.part`) until the file is complete, so that
-    /// a write that was cut short can't be taken for a picture.
+    /// a write that was cut short can't be taken for a picture. An error, and
+    /// nothing is written, if there is a file with this name already.
     pub complete_first: bool,
     /// The program's name; `None`: this crate's.
     pub software: Option<String>,
@@ -114,14 +115,13 @@ pub fn tile_width(width: usize) -> usize {
 }
 
 /// Packs `rows` rows of `width` RGB pixels into lossless JPEG tiles of
-/// `tile_width(width)` x `tile_rows`, left to right.
+/// `tile` (width and height), left to right.
 pub fn pack_tiles(
     px: &[u16],
     width: usize,
     rows: usize,
-    tile_rows: usize,
+    [across, tile_rows]: [usize; 2],
 ) -> io::Result<Vec<Vec<u8>>> {
-    let across = tile_width(width);
     (0..width.div_ceil(across))
         .into_par_iter()
         .map(|t| {
@@ -272,6 +272,9 @@ impl DngWriter {
             head = header(&entries, &options.exif, &options.gps);
         }
         let path = path.as_ref().to_path_buf();
+        if options.complete_first {
+            free(&path)?;
+        }
         let part = options.complete_first.then(|| {
             let mut part = path.clone().into_os_string();
             part.push(format!(".{}.part", std::process::id()));
@@ -301,7 +304,12 @@ impl DngWriter {
     pub fn write_rows(&mut self, y0: usize, rows: usize, px: &[u16]) -> io::Result<()> {
         self.check(y0, rows, px.len())?;
         if self.options.packing == Packing::Lossless {
-            for tile in pack_tiles(px, self.width, rows, self.strip_rows)? {
+            for tile in pack_tiles(
+                px,
+                self.width,
+                rows,
+                [tile_width(self.width), self.strip_rows],
+            )? {
                 let at = u32::try_from(self.end)
                     .map_err(|_| invalid("image too large for a classic TIFF DNG"))?;
                 self.tiles.push((at, tile.len() as u32));
@@ -358,6 +366,7 @@ impl DngWriter {
         self.out.flush()?;
         if let Some(part) = &self.part {
             self.out.get_ref().sync_all()?;
+            free(&self.path)?;
             std::fs::rename(part, &self.path)?;
             self.part = None;
         }
@@ -371,6 +380,17 @@ impl Drop for DngWriter {
             let _ = std::fs::remove_file(part);
         }
     }
+}
+
+/// An error if there is a file (or a link, whatever it points to) with this name.
+fn free(path: &Path) -> io::Result<()> {
+    if path.symlink_metadata().is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} exists already; it is not overwritten", path.display()),
+        ));
+    }
+    Ok(())
 }
 
 /// Offsets and sizes of the tiles.
