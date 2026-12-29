@@ -105,7 +105,7 @@ compared byte by byte afterwards:
 
 - install on a factory 1.12 flash, start without a card, remove, start again,
   install again
-- update from the interface versions 1.1.1 to 1.1.5, and with earlier builds of
+- update from the interface versions 1.1.1 to 1.1.6, and with earlier builds of
   this card from 1.0 and 1.1
 - install, update and remove from a 128 GB exFAT card
 - finish an install that was cut off in the interface, the block, the stub, or
@@ -114,20 +114,22 @@ compared byte by byte afterwards:
 - a setup with one foreign bit: the page does not appear, and the camera starts
   as if there were no card
 
-On a camera, an X-E5 with firmware 1.12, on 2026-12-28, with the loader from
-before `17a70e7c`:
+On a camera, an X-E5 with firmware 1.12:
 
-- This install card updated the interface from version 1.1 to 1.1.1, then to
-  1.1.2, 1.1.3 and 1.1.5. The page reported "Installed" with the setup checksum
-  `76210b67`, and the camera started the new version without card and dials.
+- On 2026-12-28 this install card, with the loader from before `17a70e7c`, updated
+  the interface from version 1.1 to 1.1.1, then to 1.1.2, 1.1.3 and 1.1.5. The
+  page reported "Installed" with the setup checksum `76210b67`, and the camera
+  started the new version without card and dials.
+- On 2026-12-29 it updated that camera from 1.1.5 to 1.1.6, for the first time with
+  the present loader and from a FAT32 card. The camera starts 1.1.6 without a
+  card.
 - The first install on that camera, version 1.0, and the update to 1.1 were
   written by an earlier page on a 1 GB card, with the same bytes at the same
   places.
 
-**Not tested on a camera:** version 1.1.6 and with it the present loader, an exFAT
-card, the first install and removing with this card, and a Fujifilm firmware
-update with the interface installed. Remove it before you
-update.
+**Not tested on a camera:** version 1.1.7, an exFAT card, the first install and removing with this
+card, and a Fujifilm firmware update with the interface installed. Remove it
+before you update.
 
 ```sh
 python3 research/xe5-112-interface/install/test_install.py

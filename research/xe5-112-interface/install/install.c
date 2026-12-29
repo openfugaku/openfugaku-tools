@@ -334,7 +334,8 @@ static void show(El* m) {
     }
   }
   brand(m, MARGIN);
-  line(m, error ? number : s[0], 98, 42, BRIGHT);
+  // Gold is the key to press, or the result once there is none
+  line(m, error ? number : s[0], 98, 42, at == IS_INSTALLED || at == IS_REMOVED ? GOLD : BRIGHT);
   u32 to = at == IS_REMOVED ? 0 : at == IN_PLACE || at == ASK ? inside : offered;
   if (to) versions(m, de, (at == UPDATE || at == WORKING) && state == LIVE && inside != to ? inside : 0, to);
   int y = to ? 212 : 164;
