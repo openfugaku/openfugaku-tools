@@ -44,7 +44,7 @@ int step(void) {
     t = 0;
   }
   changing = 0;
-  if (fade_kind != NEW_PAGE)  // only the new state takes part
+  if (fade_kind != NEW_PAGE && t < FADE_MS)  // only the new state takes part; afterwards all do, or wait() never ends
     for (int i = 0; i < 21; i++)
       for (u32* k = *(u32**)(0x5ef4dd8UL + 16 * i); k; k = *(u32**)k) k[0x4c / 4] = IS_FRESH(i);
   if (!t || (t < FADE_MS - 30 && !*(volatile u32*)0x5ef5278)) {  // the firmware sometimes aborts it: go on where it was
