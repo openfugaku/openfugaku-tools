@@ -37,6 +37,12 @@ pub struct Session {
     /// part does not answer; the next aperture or DMA read through it fails.
     #[serde(default)]
     pub aperture_fault: Option<String>,
+    /// Mirror of the controller's enable/idle word (`+0x10` bit 0): true once a boot
+    /// stage has enabled the controller. A caller that defers backing the CPU flash
+    /// aperture (an SD-card start, issue #1800 X-T5 block 2) fills it only once this
+    /// turns true.
+    #[serde(default)]
+    pub aperture_enabled: bool,
     pub reads: StorageReads,
     #[serde(default)]
     writes: Vec<WriteOperation>,
@@ -56,7 +62,8 @@ impl Session {
             serde_json::json!({
                 "pages": pages, "write_enable": self.write_enable,
                 "program_mode": self.program_mode, "controller_complete": self.controller_complete,
-                "aperture_fault": self.aperture_fault, "reads": self.reads, "writes": self.writes,
+                "aperture_fault": self.aperture_fault, "aperture_enabled": self.aperture_enabled,
+                "reads": self.reads, "writes": self.writes,
             }),
             sink,
         )

@@ -289,6 +289,30 @@ fn shadow_flash_aperture(
     session.board.write_physical(FLASH_APERTURE_BASE, &bytes)
 }
 
+/// Back the CPU flash aperture from the storage, writing through the board rather than the
+/// session. A deferred SD-card start calls this from its window action the first tick the
+/// controller reports enabled, instead of at board open (issue #1800, X-T5 block 2).
+fn fill_flash_aperture(
+    storage: &flash_storage::Medium,
+    board: &board::Board,
+) -> Result<(), String> {
+    let bytes = match storage {
+        flash_storage::Medium::Nor(storage) => {
+            let mut storage = storage.lock().map_err(|_| "flash storage lock poisoned")?;
+            let bytes = storage.read(0, FLASH_APERTURE_SIZE)?;
+            storage.take_dirty_pages();
+            bytes
+        }
+        flash_storage::Medium::Nand(storage) => {
+            let mut storage = storage.lock().map_err(|_| "flash storage lock poisoned")?;
+            let bytes = storage.read(0, FLASH_APERTURE_SIZE)?;
+            storage.take_dirty_pages();
+            bytes
+        }
+    };
+    board.write_physical(FLASH_APERTURE_BASE, &bytes)
+}
+
 /// Copy the pages the stock firmware programmed or erased since the last call into the aperture
 /// memory, so a CPU read through the aperture sees what a controller read sees. Called between
 /// run slices (1 ms of guest time), so a read in the slice that changes a page can still see the
@@ -523,6 +547,20 @@ fn rom_boot_state(state: &BootState, rom: &RomStart) -> Result<BootState, String
                     .options
                     .insert("inherited_enabled".into(), toml::Value::Boolean(false));
             }
+        }
+    }
+    if sd_card_start {
+        // The mask ROM's SD path leaves the general DMA's bank global enable clear too,
+        // so stage one must enable it before a DMA copy from the flash aperture works
+        // (issue #1800, X-T5 block 2).
+        for window in state
+            .device
+            .iter_mut()
+            .filter(|window| window.kind == "general-dma")
+        {
+            window
+                .options
+                .insert("global_enable_at_reset".into(), toml::Value::Boolean(false));
         }
     }
     let mut options = toml::Table::new();
@@ -1586,11 +1624,42 @@ pub(crate) fn open_from(
         });
     }
     if rom.is_some() && !setup_without_flash {
-        shadow_flash_aperture(storage.as_ref(), &mut session)?;
         let storage = storage.ok_or("early startup flash backing is absent")?;
+        // A mask-ROM start reaches stock setup through the flash aperture before it configures
+        // the controller, so the aperture is backed from the first instruction. An SD-card start
+        // does not: the mask ROM's SD path leaves the flash controller cold, so the CPU flash
+        // aperture starts unbacked and a read through it sees zeroes until stage one enables the
+        // controller. The window action then backs it once, the first tick the controller reports
+        // enabled (issue #1800, X-T5 block 2). Only the NOR controller publishes that state.
+        let defer = matches!(rom.map(|rom| &rom.entry), Some(Entry::CardHandoff(_)))
+            && matches!(storage, flash_storage::Medium::Nor(_));
+        if !defer {
+            fill_flash_aperture(&storage, &session.board)?;
+        }
+        let mut filled = !defer;
         session.window_action = Some(fujimod_emulator_session::WindowAction {
             interval: std::num::NonZeroU64::new((ticks_per_second / 1_000).max(1)).unwrap(),
-            synchronize: Box::new(move |board| sync_flash_aperture(&storage, board)),
+            synchronize: Box::new(move |board| {
+                if !filled {
+                    let enabled = match &storage {
+                        flash_storage::Medium::Nor(storage) => {
+                            storage
+                                .lock()
+                                .map_err(|_| "flash storage lock poisoned")?
+                                .session
+                                .aperture_enabled
+                        }
+                        flash_storage::Medium::Nand(_) => true,
+                    };
+                    if !enabled {
+                        return Ok(());
+                    }
+                    fill_flash_aperture(&storage, board)?;
+                    filled = true;
+                    return Ok(());
+                }
+                sync_flash_aperture(&storage, board)
+            }),
         });
     }
     Ok(Opened {
