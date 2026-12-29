@@ -1807,6 +1807,176 @@ mod tests {
             }
         }
 
+        /// What a crop at `x0`, `y0` of `cw` x `ch` picture pixels, scaled by
+        /// 1/2^`shift`, packs to, computed sample by sample from the decoded
+        /// picture: every output pixel is the rounded mean of its `step` x
+        /// `step` source block, a line holds the contract's padded pixel
+        /// count (the wide contract repeats the last picture pixel there,
+        /// the narrow one leaves zeros), and each pair of pixels shares the
+        /// rounded mean of its chroma.
+        fn packed_reference(
+            ycc: &[u8],
+            width: usize,
+            (x0, y0, cw, ch): (usize, usize, usize, usize),
+            shift: u32,
+            wide: bool,
+        ) -> Vec<u8> {
+            let step = 1usize << shift;
+            let (w, h) = (cw >> shift, ch >> shift);
+            let line = if wide {
+                cw.next_multiple_of(16) >> shift
+            } else {
+                w.next_multiple_of(16)
+            };
+            let stride = line.next_multiple_of(2) * 2;
+            let filled = if wide { line.next_multiple_of(2) } else { w };
+            let n = (step * step) as u32;
+            let mut out = vec![0u8; stride * h];
+            for y in 0..h {
+                let pixel = |x: usize| -> [u8; 3] {
+                    let x = x.min(w - 1);
+                    let mut sum = [0u32; 3];
+                    for sy in 0..step {
+                        for sx in 0..step {
+                            let at = ((y0 + y * step + sy) * width + x0 + x * step + sx) * 3;
+                            for (c, s) in sum.iter_mut().enumerate() {
+                                *s += u32::from(ycc[at + c]);
+                            }
+                        }
+                    }
+                    sum.map(|v| ((v + n / 2) / n) as u8)
+                };
+                for x in 0..filled {
+                    out[y * stride + x / 2 * 4 + x % 2] = pixel(x)[0];
+                }
+                for first in (0..filled).step_by(2) {
+                    let pair: Vec<[u8; 3]> = (first..filled.min(first + 2)).map(pixel).collect();
+                    let count = pair.len() as u32;
+                    for c in 1..3 {
+                        let sum: u32 = pair.iter().map(|p| u32::from(p[c])).sum();
+                        out[y * stride + first / 2 * 4 + c + 1] = ((sum + count / 2) / count) as u8;
+                    }
+                }
+            }
+            out
+        }
+
+        /// Crops whose output width is odd at 1/4 and 1/8 (7, 13 and 1
+        /// pixels, from aligned and odd origins and widths that are not a
+        /// multiple of the scale), under both register contracts: every
+        /// output byte, padding included, equals [`packed_reference`] of the
+        /// same decoded picture.
+        #[test]
+        fn odd_output_widths_at_quarter_and_eighth_scale_pack_like_the_reference() {
+            const W: usize = 128;
+            const H: usize = 64;
+            // Every sample differs from its neighbours, so a pixel taken
+            // from the wrong column or block shows.
+            let source: Vec<u8> = (0..W * H / 2)
+                .flat_map(|i| {
+                    let (x, y) = (i % (W / 2) * 2, i / (W / 2));
+                    let luma = |x: usize| ((x * 37 + y * 11 + x * y) % 256) as u8;
+                    [
+                        luma(x),
+                        luma(x + 1),
+                        ((x * 13 + y * 29) % 256) as u8,
+                        ((x * 7 + y * 53 + 100) % 256) as u8,
+                    ]
+                })
+                .collect();
+            let mut codec = Codec::default();
+            codec.tables(&[1; 128]).unwrap();
+            let mut body = Vec::new();
+            codec.encode(&source, W, H, 0, &mut body, 1 << 18).unwrap();
+            let mut stream = vec![0xff, 0xd8];
+            stream.extend_from_slice(&body);
+            let (ycc, width, height) = decode(&stream, MAX_SIDE, MAX_SIDE).unwrap();
+            assert_eq!((width, height), (W, H));
+            // (scale, (x0, y0, width, height) of the crop): output widths
+            // 7, 13, 1, 7 and 7 at 1/4, and the same at 1/8.
+            let cases = [
+                (2, (0, 0, 28, 16)),
+                (2, (16, 8, 52, 20)),
+                (2, (5, 3, 4, 9)),
+                (2, (3, 1, 31, 27)),
+                (2, (97, 37, 30, 27)),
+                (3, (0, 0, 56, 16)),
+                (3, (8, 8, 104, 24)),
+                (3, (7, 5, 8, 8)),
+                (3, (5, 3, 61, 33)),
+                (3, (69, 31, 59, 33)),
+            ];
+            for wide in [false, true] {
+                for (shift, crop) in cases {
+                    let (x0, y0, cw, ch) = crop;
+                    assert_eq!((cw >> shift) % 2, 1, "{crop:?}");
+                    let want = packed_reference(&ycc, width, crop, shift, wide);
+                    // The wide decoder reaches above 4 GiB; the narrow one
+                    // has 32-bit addresses.
+                    let ram = if wide { RAM } else { 0x1000_0000 };
+                    let (stream_at, output_at) = (ram + 0x1000, ram + 0x4_0000);
+                    let mut h = RecordingHost {
+                        ram: vec![0; 1 << 19],
+                        ram_base: ram,
+                        ..RecordingHost::default()
+                    };
+                    h.ram_write(stream_at, &stream).unwrap();
+                    let mut d = if wide {
+                        Decoder::wide("xp5-jpeg-decoder", BASE, IRQ, 10)
+                    } else {
+                        Decoder::new("jpeg-decoder", BASE, IRQ, 10)
+                    }
+                    .unwrap();
+                    write(&mut d, &mut h, BASE + D_COMMAND, D_INITIALISE);
+                    write(&mut d, &mut h, BASE + D_STATUS, D_INITIALISED);
+                    if wide {
+                        write(&mut d, &mut h, BASE + D_MASK, NORMAL_MASK);
+                        write(
+                            &mut d,
+                            &mut h,
+                            BASE + D_OUTPUT_HIGH,
+                            (output_at >> 32) as u32,
+                        );
+                        write(
+                            &mut d,
+                            &mut h,
+                            BASE + D_STREAM_HIGH,
+                            (stream_at >> 32) as u32,
+                        );
+                    }
+                    write(&mut d, &mut h, BASE + D_SCALE, shift);
+                    write(&mut d, &mut h, BASE + D_OUTPUT, output_at as u32);
+                    write(&mut d, &mut h, BASE + D_LIMIT, want.len() as u32);
+                    write(&mut d, &mut h, BASE + D_STREAM, stream_at as u32);
+                    write(&mut d, &mut h, BASE + D_STREAM_SIZE, stream.len() as u32);
+                    write(&mut d, &mut h, BASE + D_CROP, 1);
+                    let (x1, y1) = (x0 + cw - 1, y0 + ch - 1);
+                    write(&mut d, &mut h, BASE + D_CROP_X, (x1 << 16 | x0) as u32);
+                    write(&mut d, &mut h, BASE + D_CROP_Y, (y1 << 16 | y0) as u32);
+                    write(&mut d, &mut h, BASE + CONTROL, START);
+                    finish(&mut d, &mut h);
+                    let case = format!(
+                        "{} 1/{} {cw}x{ch} at ({x0}, {y0})",
+                        if wide { "wide" } else { "narrow" },
+                        1 << shift
+                    );
+                    assert_eq!(read(&mut d, &mut h, BASE + D_STATUS), DONE, "{case}");
+                    let end = u64::from(read(&mut d, &mut h, BASE + D_END));
+                    assert_eq!(end, output_at as u32 as u64 + want.len() as u64, "{case}");
+                    let got = h.bytes(output_at, want.len()).unwrap();
+                    if let Some(at) = (0..want.len()).find(|&i| got[i] != want[i]) {
+                        panic!(
+                            "{case}: byte {at} is {}, want {} (got {:?}, want {:?})",
+                            got[at],
+                            want[at],
+                            &got[at & !3..(at & !3) + 4],
+                            &want[at & !3..(at & !3) + 4]
+                        );
+                    }
+                }
+            }
+        }
+
         #[test]
         fn unmodeled_formats_and_commands_are_refused() {
             let mut h = host();
