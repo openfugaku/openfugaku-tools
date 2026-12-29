@@ -213,14 +213,14 @@ function diopter(x: number, y: number) {
     ),
   );
 }
-function eyepiece(x: number, y: number, round = false, adjust = true) {
+function eyepiece(x: number, y: number, round = false, adjust = true, eye = false) {
+  const sensor = box(12, -5.5, 4.7, 11, 1.1, 'shade') + path('M12 .2h4.7', 'fine');
   return group(
     x,
     y,
     box(-16, -9.7, 35, 19.4, 2.28, 'mid') +
       (adjust ? diopter(-13.45, 0) : '') +
-      box(12, -5.5, 4.7, 11, 1.1, 'shade') +
-      path('M12 .2h4.7', 'fine') +
+      (eye ? part('eye_sensor', sensor) : sensor) +
       (round
         ? circ(0, 0, 9.3) + circ(0, 0, 7.7, 'thin')
         : box(-10.5, -8.15, 20.8, 16.3, 3.6) + box(-9, -6.9, 17.8, 13.8, 3.2, 'thin')) +
@@ -348,6 +348,7 @@ function range(m: string, w: number, h: number) {
       pro ? 12.7 : 10.85,
       pro || modern || e4 || m === 'X-E5',
       m !== 'X-Pro1',
+      m === 'X-E5',
     );
   if (m === 'X100' || m === 'X100S') {
     const s = m === 'X100S';
