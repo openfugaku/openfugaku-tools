@@ -1162,7 +1162,8 @@ static void go_left(void) { press(entry_categories(OPEN_PAGE) ? BACK : 66); }
 // On the start page. Between Movie and Setup (Playback and Setup) the firmware loads for up to a second, and for a
 // while after that it swallows keys. So each key waits until the one before has worked, and a key that has done nothing
 // is sent again. What counts is where the firmware's cursor is: a key that works late must not be sent twice, or a
-// category would be skipped.
+// category would be skipped. Late can be very late: another task of the firmware takes the keys, and on the camera one
+// that is sent while a picture is being built has to wait for it.
 static u32 pending;   // key that was sent and has not worked yet
 static u32 sent_row;  // the cursor when it was sent
 static u32 loaded;    // the firmware has loaded because of it: when it was ready again, 1 = it still loads
@@ -1205,11 +1206,11 @@ static int lit_icon(void) {
   if (strayed && !fade_running()) wait(90);
   return lit;
 }
-static int in_second_part(int i) { return i >= (in_playback ? 1 : simple ? SETUP : 5); }
+static int second_part(void) { return in_playback ? 1 : simple ? SETUP : 5; }  // its first category
+static int in_second_part(int i) { return i >= second_part(); }
 static int must_wait(void) {
   u32 t = clock_ms() - aimed;
-  return in_second_part(category) != in_second_part(category + (aim > category ? 1 : -1)) &&
-         (t < 100 || (t < 600 && fade_running()));
+  return in_second_part(category) != in_second_part(aim) && (t < 100 || (t < 600 && fade_running()));
 }
 // The icon to which a key leads from icon i; -1 = it opens the category
 static int next_icon(int i, u32 t) {
@@ -1225,7 +1226,7 @@ static void follow_cursor(void) {
   browsed = 1;
 }
 // May the key be sent again? Only if it has done nothing: the cursor is where it was, and the firmware did not load
-static int is_lost(int image) {
+static int is_lost(void) {
   u32 t = clock_ms();
   if (!MENU_OPEN) {
     loaded = 1;
@@ -1239,9 +1240,17 @@ static int is_lost(int image) {
     }
     return 0;
   }
-  return loaded ? t - loaded > 700 : t - since > (image ? 100 : 300);
+  return t - (loaded ? loaded : since) > 700;
 }
-static void catch_up(int image) {
+// One key leads to any icon, also to the one in the other row: the firmware's cursor is first put right before it. Only
+// the way into the other part of the menu goes over the category at its edge, because the firmware loads there.
+static void step_to_aim(void) {
+  int down = aim > category, edge = second_part() - !down;
+  wanted = in_second_part(aim) == in_second_part(category) ? aim : edge;
+  OPEN_ROW = (u32)(down ? wanted - 1 : wanted + 1);
+  send_step(down ? 64 : 60);
+}
+static void catch_up(void) {
   if (sending) return;
   if (pending) {
     if (has_worked()) pending = 0;
@@ -1252,7 +1261,7 @@ static void catch_up(int image) {
         strayed = (clock_ms() - 1000) | 1;
         draw_again();
       }
-    } else if (is_lost(image) && attempts-- > 0) {
+    } else if (is_lost() && attempts-- > 0) {
       since = repeated = clock_ms();
       loaded = 0;
       press(pending);
@@ -1268,8 +1277,7 @@ static void catch_up(int image) {
     if (aim == category || !in_tabs) aim = -1;
     int to = queued ? next_icon(chosen_icon(), queue[0]) : 0, closes = queued && queue[0] == BACK;
     if (aim >= 0 && !closes && (!must_wait() || to < 0)) {
-      wanted = category + (aim > category ? 1 : -1);
-      send_step(aim > category ? 64 : 60);
+      step_to_aim();
       continue;
     }
     if (!queued) return;
@@ -1291,12 +1299,12 @@ static void catch_up(int image) {
 }
 static void tab_key(u32 t) {
   if (queued < 6) queue[queued++] = t;
-  catch_up(0);
+  catch_up();
 }
 static void arrived(void) {
   drawn_at = clock_ms();
   if (in_tabs) expected = 0;
-  if (!opening && !waiting()) catch_up(1);
+  if (!opening && !waiting()) catch_up();
   if ((pending || queued || aim >= 0) && !fade_running()) wait(90);
 }  // each time the categories are built
 // The switch row: the menu closes, gets its other lists and opens again with the start page
@@ -1339,7 +1347,7 @@ static void retry(void) {
   if (quiet ? opening != 0 : waiting()) {
     if (at_categories()) return;
     go_left();
-  } else if (pending || queued || aim >= 0) catch_up(1);
+  } else if (pending || queued || aim >= 0) catch_up();
   else if (!strayed || fade_page != PAGE_START) {
     strayed = 0;
     return;
