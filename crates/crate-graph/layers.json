@@ -168,6 +168,7 @@
       "fujimod-catalog-wiring",
       "fujimod-mcp-core",
       "fujimod-multishot",
+      "fujimod-pixel-shift",
       "fujimod-emulator-controls"
     ]
   },

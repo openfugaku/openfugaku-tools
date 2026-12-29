@@ -23,6 +23,7 @@ members = [
   "crates/fuji-wireless",
   "crates/raw-conversion",
   "crates/multishot",
+  "crates/pixel-shift",
   "crates/sync-protocol",
   "crates/file-send",
   "crates/catalog",
