@@ -1874,18 +1874,263 @@
   ],
   "xt10-131": [
     {
-      "id": "shutter_button",
-      "label": "Shutter button",
-      "kind": "shutter",
+      "id": "aperture_ring",
+      "label": "Aperture ring",
+      "kind": "ring",
       "supported": true,
-      "stages": [
+      "initial": "A",
+      "positions": [
         {
-          "id": "half",
-          "label": "half"
+          "id": "A",
+          "label": "A"
         },
         {
-          "id": "full",
-          "label": "full"
+          "id": "1",
+          "label": "1"
+        },
+        {
+          "id": "1.1",
+          "label": "1.1"
+        },
+        {
+          "id": "1.2",
+          "label": "1.2"
+        },
+        {
+          "id": "1.4",
+          "label": "1.4"
+        },
+        {
+          "id": "1.6",
+          "label": "1.6"
+        },
+        {
+          "id": "1.8",
+          "label": "1.8"
+        },
+        {
+          "id": "2",
+          "label": "2"
+        },
+        {
+          "id": "2.2",
+          "label": "2.2"
+        },
+        {
+          "id": "2.5",
+          "label": "2.5"
+        },
+        {
+          "id": "2.8",
+          "label": "2.8"
+        },
+        {
+          "id": "3.2",
+          "label": "3.2"
+        },
+        {
+          "id": "3.6",
+          "label": "3.6"
+        },
+        {
+          "id": "4",
+          "label": "4"
+        },
+        {
+          "id": "4.5",
+          "label": "4.5"
+        },
+        {
+          "id": "5",
+          "label": "5"
+        },
+        {
+          "id": "5.6",
+          "label": "5.6"
+        },
+        {
+          "id": "6.4",
+          "label": "6.4"
+        },
+        {
+          "id": "7.1",
+          "label": "7.1"
+        },
+        {
+          "id": "8",
+          "label": "8"
+        },
+        {
+          "id": "9",
+          "label": "9"
+        },
+        {
+          "id": "10",
+          "label": "10"
+        },
+        {
+          "id": "11",
+          "label": "11"
+        },
+        {
+          "id": "13",
+          "label": "13"
+        },
+        {
+          "id": "14",
+          "label": "14"
+        },
+        {
+          "id": "16",
+          "label": "16"
+        },
+        {
+          "id": "18",
+          "label": "18"
+        },
+        {
+          "id": "20",
+          "label": "20"
+        },
+        {
+          "id": "22",
+          "label": "22"
+        }
+      ]
+    },
+    {
+      "id": "delete_button",
+      "label": "Delete button",
+      "kind": "button",
+      "supported": true
+    },
+    {
+      "id": "drive_dial",
+      "label": "DRIVE dial",
+      "kind": "dial",
+      "supported": true,
+      "initial": "S",
+      "positions": [
+        {
+          "id": "BKT2",
+          "label": "BKT2"
+        },
+        {
+          "id": "BKT1",
+          "label": "BKT1"
+        },
+        {
+          "id": "CH",
+          "label": "CH"
+        },
+        {
+          "id": "CL",
+          "label": "CL"
+        },
+        {
+          "id": "S",
+          "label": "S"
+        },
+        {
+          "id": "ADV1",
+          "label": "ADV1"
+        },
+        {
+          "id": "ADV2",
+          "label": "ADV2"
+        },
+        {
+          "id": "multiple_exposure",
+          "label": "multiple_exposure"
+        },
+        {
+          "id": "panorama",
+          "label": "panorama"
+        }
+      ]
+    },
+    {
+      "id": "exposure_compensation_dial",
+      "label": "Exposure compensation dial",
+      "kind": "dial",
+      "supported": true,
+      "initial": "0",
+      "positions": [
+        {
+          "id": "+3",
+          "label": "+3"
+        },
+        {
+          "id": "8/3",
+          "label": "8/3"
+        },
+        {
+          "id": "7/3",
+          "label": "7/3"
+        },
+        {
+          "id": "+2",
+          "label": "+2"
+        },
+        {
+          "id": "5/3",
+          "label": "5/3"
+        },
+        {
+          "id": "4/3",
+          "label": "4/3"
+        },
+        {
+          "id": "+1",
+          "label": "+1"
+        },
+        {
+          "id": "2/3",
+          "label": "2/3"
+        },
+        {
+          "id": "1/3",
+          "label": "1/3"
+        },
+        {
+          "id": "0",
+          "label": "0"
+        },
+        {
+          "id": "-1/3",
+          "label": "-1/3"
+        },
+        {
+          "id": "-2/3",
+          "label": "-2/3"
+        },
+        {
+          "id": "-1",
+          "label": "-1"
+        },
+        {
+          "id": "-4/3",
+          "label": "-4/3"
+        },
+        {
+          "id": "-5/3",
+          "label": "-5/3"
+        },
+        {
+          "id": "-2",
+          "label": "-2"
+        },
+        {
+          "id": "-7/3",
+          "label": "-7/3"
+        },
+        {
+          "id": "-8/3",
+          "label": "-8/3"
+        },
+        {
+          "id": "-3",
+          "label": "-3"
         }
       ]
     },
@@ -1911,16 +2156,194 @@
       ]
     },
     {
-      "id": "delete_button",
-      "label": "b (delete) button",
+      "id": "ae_lock_button",
+      "label": "AE-L (exposure lock) button",
+      "kind": "button",
+      "supported": true
+    },
+    {
+      "id": "af_lock_button",
+      "label": "AF-L (focus lock) button",
+      "kind": "button",
+      "supported": true
+    },
+    {
+      "id": "auto_mode_selector_lever",
+      "label": "Auto mode selector lever",
+      "kind": "lever",
+      "supported": true,
+      "initial": "manual",
+      "positions": [
+        {
+          "id": "manual",
+          "label": "manual"
+        },
+        {
+          "id": "AUTO",
+          "label": "AUTO"
+        }
+      ]
+    },
+    {
+      "id": "front_command_dial",
+      "label": "Front command dial",
+      "kind": "button",
+      "supported": true,
+      "relative": true
+    },
+    {
+      "id": "movie_record_button",
+      "label": "Movie-record button (Function button (Fn1))",
       "kind": "button",
       "supported": true
     },
     {
       "id": "playback_button",
-      "label": "a (playback) button",
+      "label": "Playback button",
       "kind": "button",
       "supported": true
+    },
+    {
+      "id": "rear_command_dial",
+      "label": "Rear command dial",
+      "kind": "button",
+      "supported": true,
+      "relative": true
+    },
+    {
+      "id": "disp_back_button",
+      "label": "DISP (display)/BACK button",
+      "kind": "button",
+      "supported": true
+    },
+    {
+      "id": "menu_ok_button",
+      "label": "MENU/OK button",
+      "kind": "button",
+      "supported": true
+    },
+    {
+      "id": "quick_menu_button",
+      "label": "Q (quick menu) button",
+      "kind": "button",
+      "supported": true
+    },
+    {
+      "id": "selector.down",
+      "label": "Selector/function buttons / down",
+      "kind": "button",
+      "supported": true
+    },
+    {
+      "id": "selector.left",
+      "label": "Selector/function buttons / left",
+      "kind": "button",
+      "supported": true
+    },
+    {
+      "id": "selector.right",
+      "label": "Selector/function buttons / right",
+      "kind": "button",
+      "supported": true
+    },
+    {
+      "id": "selector.up",
+      "label": "Selector/function buttons / up",
+      "kind": "button",
+      "supported": true
+    },
+    {
+      "id": "shutter_button",
+      "label": "Shutter button",
+      "kind": "shutter",
+      "supported": true,
+      "stages": [
+        {
+          "id": "half",
+          "label": "half"
+        },
+        {
+          "id": "full",
+          "label": "full"
+        }
+      ]
+    },
+    {
+      "id": "shutter_speed_dial",
+      "label": "Shutter speed dial",
+      "kind": "dial",
+      "supported": true,
+      "initial": "A",
+      "positions": [
+        {
+          "id": "A",
+          "label": "A"
+        },
+        {
+          "id": "4000",
+          "label": "4000"
+        },
+        {
+          "id": "2000",
+          "label": "2000"
+        },
+        {
+          "id": "1000",
+          "label": "1000"
+        },
+        {
+          "id": "500",
+          "label": "500"
+        },
+        {
+          "id": "250",
+          "label": "250"
+        },
+        {
+          "id": "180",
+          "label": "180"
+        },
+        {
+          "id": "125",
+          "label": "125"
+        },
+        {
+          "id": "60",
+          "label": "60"
+        },
+        {
+          "id": "30",
+          "label": "30"
+        },
+        {
+          "id": "15",
+          "label": "15"
+        },
+        {
+          "id": "8",
+          "label": "8"
+        },
+        {
+          "id": "4",
+          "label": "4"
+        },
+        {
+          "id": "2",
+          "label": "2"
+        },
+        {
+          "id": "1",
+          "label": "1"
+        },
+        {
+          "id": "T",
+          "label": "T"
+        },
+        {
+          "id": "B",
+          "label": "B"
+        }
+      ]
     },
     {
       "id": "view_mode_button",
@@ -1929,53 +2352,46 @@
       "supported": true
     },
     {
-      "id": "exposure_compensation_dial",
-      "label": "Exposure compensation dial",
-      "kind": "dial",
+      "id": "battery_chamber_cover_latch",
+      "label": "Battery-chamber cover latch",
+      "kind": "mechanical",
       "supported": false,
-      "unavailable": "A declared action or position has no physical key"
+      "unavailable": "No electronic action or position is established"
     },
     {
-      "id": "auto_mode_selector_lever",
-      "label": "Auto mode selector lever",
-      "kind": "lever",
+      "id": "battery_latch",
+      "label": "Battery latch",
+      "kind": "mechanical",
       "supported": false,
-      "unavailable": "ADC calibration bytes are unavailable"
+      "unavailable": "No electronic action or position is established"
     },
     {
-      "id": "shutter_speed_dial",
-      "label": "Shutter speed dial",
-      "kind": "dial",
+      "id": "diopter_adjustment_control",
+      "label": "Diopter adjustment control",
+      "kind": "mechanical",
       "supported": false,
-      "unavailable": "A declared action or position has no physical key"
-    },
-    {
-      "id": "drive_dial",
-      "label": "DRIVE dial",
-      "kind": "dial",
-      "supported": false,
-      "unavailable": "A declared action or position has no physical key"
+      "unavailable": "No electronic action or position is established"
     },
     {
       "id": "flash_pop_up_lever",
-      "label": "N (flash pop-up) lever",
-      "kind": "lever",
+      "label": "Flash pop-up lever",
+      "kind": "unknown",
+      "supported": false,
+      "unavailable": "No electronic action or position is established"
+    },
+    {
+      "id": "fn7_button",
+      "label": "Function button (Fn7)",
+      "kind": "unknown",
       "supported": false,
       "unavailable": "No electronic action or position is established"
     },
     {
       "id": "lens_release_button",
       "label": "Lens release button",
-      "kind": "button",
+      "kind": "mechanical",
       "supported": false,
       "unavailable": "No electronic action or position is established"
-    },
-    {
-      "id": "front_command_dial",
-      "label": "Front command dial",
-      "kind": "dial",
-      "supported": false,
-      "unavailable": "A declared action or position has no physical key"
     },
     {
       "id": "power_switch",
@@ -1983,90 +2399,6 @@
       "kind": "switch",
       "supported": false,
       "unavailable": "Physical key has no electrical source: POWER"
-    },
-    {
-      "id": "movie_record_button",
-      "label": "Movie-record button (Function button (Fn1))",
-      "kind": "button",
-      "supported": false,
-      "unavailable": "Physical key has no electrical source: MOVIE_REC"
-    },
-    {
-      "id": "diopter_adjustment_control",
-      "label": "Diopter adjustment control",
-      "kind": "dial",
-      "supported": false,
-      "unavailable": "No electronic action or position is established"
-    },
-    {
-      "id": "ae_lock_button",
-      "label": "AE-L (exposure lock) button",
-      "kind": "button",
-      "supported": false,
-      "unavailable": "Physical key has no electrical source: AE-LOCK"
-    },
-    {
-      "id": "rear_command_dial",
-      "label": "Rear command dial",
-      "kind": "dial",
-      "supported": false,
-      "unavailable": "Physical key has no electrical source: CMD_LEFT"
-    },
-    {
-      "id": "af_lock_button",
-      "label": "AF-L (focus lock) button",
-      "kind": "button",
-      "supported": false,
-      "unavailable": "Physical key has no electrical source: AF-LOCK"
-    },
-    {
-      "id": "quick_menu_button",
-      "label": "Q (quick menu) button",
-      "kind": "button",
-      "supported": false,
-      "unavailable": "ADC calibration bytes are unavailable"
-    },
-    {
-      "id": "selector",
-      "label": "Selector/function buttons",
-      "kind": "joystick",
-      "supported": false,
-      "unavailable": "ADC calibration bytes are unavailable"
-    },
-    {
-      "id": "menu_ok_button",
-      "label": "MENU/OK button",
-      "kind": "button",
-      "supported": false,
-      "unavailable": "ADC calibration bytes are unavailable"
-    },
-    {
-      "id": "fn7_button",
-      "label": "Function button (Fn7)",
-      "kind": "button",
-      "supported": false,
-      "unavailable": "No electronic action or position is established"
-    },
-    {
-      "id": "disp_back_button",
-      "label": "DISP (display)/BACK button",
-      "kind": "button",
-      "supported": false,
-      "unavailable": "ADC calibration bytes are unavailable"
-    },
-    {
-      "id": "battery_chamber_cover_latch",
-      "label": "Battery-chamber cover latch",
-      "kind": "lever",
-      "supported": false,
-      "unavailable": "No electronic action or position is established"
-    },
-    {
-      "id": "battery_latch",
-      "label": "Battery latch",
-      "kind": "lever",
-      "supported": false,
-      "unavailable": "No electronic action or position is established"
     }
   ]
 }
