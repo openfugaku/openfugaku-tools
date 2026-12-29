@@ -65,10 +65,10 @@ const bodiesKey = 'bodies';
 const storeBytesKey = (name: string) => `ota/store/${name}`;
 const manifestBytesKey = (firmware: string) => `ota/manifest/${firmware}`;
 /**
- * The asset that names each body a release has: its OTA manifest, or the root file of an
- * X-Processor 4 body, which has no manifest.
+ * The asset that names each body a release has: its OTA manifest, or for a body without one the
+ * root file of an X-Processor 4 body or the mod file of an X-Processor 5 body.
  */
-const bodyAsset = /^(.+)-(?:latest\.json|FFINIT\.BIN)$/;
+const bodyAsset = /^(.+)-(?:latest\.json|FFINIT\.BIN|[A-Z0-9]{1,5}MOD\.BIN)$/;
 const site = 'https://fujimod.com';
 const bodiesCacheUrl = `${site}/ota/bodies.json`;
 const manifestCacheUrl = (firmware: string) => `${site}/ota/${firmware}/latest.json`;

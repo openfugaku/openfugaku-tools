@@ -61,6 +61,15 @@ all of these, each `sd_card_files` entry with the body's `firmware` id:
   `ffinit` and `block0`. Recovery rebuilds the rescue SD card's `FFINIT.BIN` and
   `FUJIMOD/BLOCK0.BIN` with it from the owner's update, in the browser.
 
+An entry with `image_mode` `xp5-sd-boot-v2` (X-Processor 5) is patchless too. Its
+`processor` is `X-Processor 5`, both download switches are off, and its
+`release_manifest` names the release asset with the SD card's manifest
+(`XE5-112-sd-bundle.json`), which the site does not read. The body's SD card holds
+three files alone: the processor's `marble_init.bin` and `FUJIMOD.BIN`, and the
+body's own mod file in `FFDB` (`FFDB/XE5MOD.BIN`). The site offers the body only
+with all three. The Worker finds the body's newest release by its mod file's asset
+(`XE5-112-XE5MOD.BIN`).
+
 Community builds use `xp4-sd-boot-v2-manual`, which has no automatic start, patch
 or rescue SD card.
 
@@ -69,7 +78,8 @@ SD card download orders its cameras by that count.
 
 An optional `sd_card_files` list names the files the release offers for the SD card.
 Each entry has the card `path` in upper-case 8.3 names
-(`FUJIMOD/RECIPES/AGFAOPT.JSN`), the release `asset` that holds it, its
+(`FUJIMOD/RECIPES/AGFAOPT.JSN`; only X-Processor 5's `marble_init.bin`, the name its
+boot ROM looks for, is written otherwise), the release `asset` that holds it, its
 `sha256` and `bytes`, and optionally `title`, `author` and `source`. Entries with a
 `processor` (a catalog processor name such as `EXR Processor II`) are that
 processor's SD boot files at the card root (`FFBOOT.BIN`, `FFSYS.BIN` and

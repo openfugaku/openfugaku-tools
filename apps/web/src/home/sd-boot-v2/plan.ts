@@ -1,4 +1,9 @@
-import { xp4ImageMode, type SdCardFile, type PatchFirmware } from '../../patch/catalog';
+import {
+  xp4ImageMode,
+  xp5StartFile,
+  type SdCardFile,
+  type PatchFirmware,
+} from '../../patch/catalog';
 import type { Firmware } from '../../catalog';
 import {
   sdBootV2FirstInstallManifest,
@@ -34,16 +39,23 @@ export interface SdBootV2Processor {
   shared?: readonly string[];
   /** Root files scoped to one body's catalog firmware id. */
   scoped?: readonly string[];
+  /** The folder that holds each body's one mod file, whose name differs between bodies. */
+  modFolder?: string;
   /** The root file BOOT SETUP → AUTOMATIC starts from the SD card. */
   automatic: string | null;
   /** The root files to delete to remove FujiMod. */
   remove: readonly string[];
-  /** The SD card holds the root files alone: no update store, settings or recipes. */
+  /** The SD card holds the boot files alone: no update store, settings or recipes. */
   rootOnly?: boolean;
   /** Which of a body's SD cards (`SdCardFile.card`) the root files come from. */
   card?: 'install';
   /** Each body also has a rescue SD card, made on the Recovery page. */
   rescue?: boolean;
+  /**
+   * The start buttons are held until the shooting screen shows, and the mods show as an F in its
+   * corner.
+   */
+  holdUntilShooting?: boolean;
 }
 const sdBootV2Processors: Record<string, SdBootV2Processor> = {
   'EXR Processor II': {
@@ -66,6 +78,15 @@ const sdBootV2Processors: Record<string, SdBootV2Processor> = {
     scoped: ['FFSYS.BIN'],
     automatic: 'FFAUTO.BIN',
     remove: ['FFBOOT.BIN', 'FFAUTO.BIN', 'FFSYS.BIN'],
+  },
+  'X-Processor 5': {
+    name: 'X-Processor 5',
+    shared: [xp5StartFile, 'FUJIMOD.BIN'],
+    modFolder: 'FFDB',
+    automatic: null,
+    remove: [xp5StartFile, 'FUJIMOD.BIN'],
+    rootOnly: true,
+    holdUntilShooting: true,
   },
 };
 const xp4Automatic: SdBootV2Processor = {
@@ -111,14 +132,19 @@ function bootFilesFor(
   const shared = sharedBootFilesFor(card, processor);
   if (!boot) return shared;
   const scopedNames = new Set(scopedBootFileNames(boot));
-  if (!scopedNames.size || firmware === undefined) return shared;
+  if ((!scopedNames.size && !boot.modFolder) || firmware === undefined) return shared;
   const scoped = card.filter(
     (file) =>
       file.firmware?.toUpperCase() === firmware.toUpperCase() &&
       file.card === boot.card &&
-      scopedNames.has(file.path),
+      (scopedNames.has(file.path) || inModFolder(boot, file)),
   );
   return [...shared, ...scoped];
+}
+
+/** Whether the file is a body's own mod file. */
+function inModFolder({ modFolder }: SdBootV2Processor, file: SdCardFile) {
+  return modFolder !== undefined && file.path.startsWith(`${modFolder}/`);
 }
 
 function bootFileNames(boot: SdBootV2Processor) {
@@ -189,10 +215,10 @@ export function sdBootV2Files(
   const files = bootFilesFor(card, processor, firmware, imageMode);
   if (!boot) return { files, missing: [] };
   const names = bootFileNames(boot);
-  return {
-    files,
-    missing: names.filter((name) => !files.some((file) => file.path === name)),
-  };
+  const missing = names.filter((name) => !files.some((file) => file.path === name));
+  if (boot.modFolder && !files.some((file) => inModFolder(boot, file)))
+    missing.push(`${boot.modFolder} mod file`);
+  return { files, missing };
 }
 
 /** Cameras whose root files would replace files another chosen camera needs. */
@@ -204,7 +230,10 @@ export function conflicting(
   const folders = new Map(chosen.map(({ id }) => [sdBootV2SystemFolder(id), id]));
   const scopedOwners = new Map(
     chosen
-      .filter(({ processor }) => !!sdBootV2For(processor)?.scoped?.length)
+      .filter(({ processor }) => {
+        const boot = sdBootV2For(processor);
+        return !!boot?.scoped?.length || boot?.modFolder !== undefined;
+      })
       .map(({ processor, id }) => [processor, id]),
   );
   const required = new Map<string, string>();

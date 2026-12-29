@@ -45,9 +45,15 @@ export function InstallSteps(props: {
   files: readonly string[];
   /**
    * SD boot v2's root files: the one automatic boot starts, and those to delete to remove FujiMod.
-   * `rescue`: the Recovery page makes a rescue SD card for this camera.
+   * `rescue`: the Recovery page makes a rescue SD card for this camera. `holdUntilShooting`: the
+   * buttons are held until the shooting screen shows, and the mods show as an F in its corner.
    */
-  boot?: { automatic: string | null; remove: readonly string[]; rescue?: boolean };
+  boot?: {
+    automatic: string | null;
+    remove: readonly string[];
+    rescue?: boolean;
+    holdUntilShooting?: boolean;
+  };
   download: JSX.Element;
   /** Called with a message when a camera lacks boot instructions. */
   onError?: (message: string) => void;
@@ -161,6 +167,11 @@ export function InstallSteps(props: {
             Unzip the download to the SD card’s top level (<FileList files={props.files} />
             ).
           </p>
+          <Show when={props.boot?.holdUntilShooting}>
+            <p>
+              Delete any firmware update (<code>.DAT</code>) file from the SD card.
+            </p>
+          </Show>
         </Step>
         <Step title={installable() ? 'Try it from the SD card first' : 'Boot from the SD card'}>
           <p>
@@ -169,8 +180,13 @@ export function InstallSteps(props: {
             PERFORMANCE.
           </p>
           <p>
-            Hold these only while turning the power switch on. Once the switch is in the ON
-            position, release them. The screen lights while the SD card starts:
+            <Show
+              when={props.boot?.holdUntilShooting}
+              fallback="Hold these only while turning the power switch on. Once the switch is in the ON position, release them. The screen lights while the SD card starts:"
+            >
+              Unplug the USB cable. Hold these while turning the power switch on, and release them
+              once the shooting screen shows:
+            </Show>
           </p>
           {combos('sd')}
           <Show when={error()}>
@@ -186,10 +202,19 @@ export function InstallSteps(props: {
         </Step>
         <Show when={v2()}>
           <Step title="Check FujiMod is running">
-            <p>
-              You should see FujiMod on the LCD screen in the top-left corner. This overlay can be
-              disabled in <strong>SET-UP → DEVTOOLS → BUILD OVERLAY</strong>.
-            </p>
+            <Show
+              when={props.boot?.holdUntilShooting}
+              fallback={
+                <p>
+                  You should see FujiMod on the LCD screen in the top-left corner. This overlay can
+                  be disabled in <strong>SET-UP → DEVTOOLS → BUILD OVERLAY</strong>.
+                </p>
+              }
+            >
+              <p>
+                A few seconds after the shooting screen, you should see a small F in its corner.
+              </p>
+            </Show>
           </Step>
         </Show>
         <Show when={installable()}>

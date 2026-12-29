@@ -563,3 +563,55 @@ test('an automatic X-Processor 4 SD card holds FFINIT.BIN and FFBOOT.BIN alone, 
   expect([...initialCameraSelection([...cameras, x70], files).ids]).toEqual([x70.id]);
   expect([...initialCameraSelection(cameras, files).ids]).toEqual(['XT4-212']);
 });
+
+test('the X-E5 SD card holds its two boot files and its mod file alone', () => {
+  const processor = 'X-Processor 5';
+  const stock = digest('a');
+  const catalog = [{ sha256: stock, processor }] as Firmware[];
+  const entry = {
+    ...release('xe5-112', 1, stock),
+    model: 'X-E5',
+    version: '1.12',
+    image_mode: 'xp5-sd-boot-v2',
+  };
+  const card = [
+    file('marble_init.bin', digest('1'), processor),
+    file('FUJIMOD.BIN', digest('2'), processor),
+    firmwareFile('FFDB/XE5MOD.BIN', digest('3'), 'xe5-112'),
+  ];
+  const others = [
+    firmwareFile('FFDB/OTHERMOD.BIN', digest('4'), 'xt5-431'),
+    file('FUJIMOD/RECIPES/A.JSN', digest('5')),
+  ];
+  for (const missing of card)
+    expect(
+      releaseCameras([entry], catalog, [...card.filter((row) => row !== missing), ...others]),
+    ).toEqual([]);
+
+  const cameras = releaseCameras([entry], catalog, [...card, ...others]);
+  expect(cameras).toMatchObject([{ id: 'XE5-112', model: 'X-E5', processor }]);
+  const input = {
+    cameras,
+    card: [...card, ...others],
+    releases: new Map<string, SdBootV2Release>(),
+    firmwareTags: { 'xe5-112': 'body' },
+    processorTags: { [processor]: 'boot' },
+    excluded: new Set<string>(),
+  };
+  const plan = sdBootV2Plan(input);
+  expect(plan.problems).toEqual([]);
+  expect(plan.files).toEqual([
+    { ...card[0], from: 'release', releaseTag: 'boot' },
+    { ...card[1], from: 'release', releaseTag: 'boot' },
+    { ...card[2], from: 'release', releaseTag: 'body' },
+  ]);
+  expect(sdBootV2Plan({ ...input, card: card.slice(0, 2) }).problems).toEqual([
+    'This release has no FFDB mod file for X-Processor 5 cameras.',
+  ]);
+
+  // It needs its own SD card.
+  const second = { ...cameras[0], id: 'XT5-431', model: 'X-T5' };
+  const x70 = camera('X70-110');
+  expect(conflicting([x70, second], cameras, input.card)).toEqual(new Set([x70.id, second.id]));
+  expect(sdBootV2For(processor)).toMatchObject({ automatic: null, holdUntilShooting: true });
+});

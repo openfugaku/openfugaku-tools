@@ -28,9 +28,12 @@ export interface PatchFirmware {
   patch_sha256?: string;
   /** Omitted for patchless entries, such as `xpp-sd-boot-v2` SD boot bodies. */
   patch_bytes?: number;
-  /** The body's image format. Pro and manual X-Processor 4 images are patchless. */
+  /** The body's image format. Pro, X-Processor 5 and manual X-Processor 4 images are patchless. */
   image_mode?: string;
-  /** The OTA release manifest of an `xpp-sd-boot-v2` body, published next to the index. */
+  /**
+   * A manifest published next to the index: the OTA release manifest of an `xpp-sd-boot-v2` body,
+   * or the SD card manifest of an `xp5-sd-boot-v2` body.
+   */
   release_manifest?: string;
   boot_instructions: string[];
   /** The body's stock update file name, required for installable downloads. */
@@ -40,7 +43,10 @@ export interface PatchFirmware {
 }
 /** A file the release offers for the SD card, published as a release asset. */
 export interface SdCardFile {
-  /** Path on the card, in upper-case 8.3 names: `FUJIMOD/RECIPES/AGFAOPT.JSN`. */
+  /**
+   * Path on the card, in upper-case 8.3 names: `FUJIMOD/RECIPES/AGFAOPT.JSN`. Only X-Processor 5's
+   * `marble_init.bin` is named otherwise.
+   */
   path: string;
   asset: string;
   sha256: string;
@@ -70,6 +76,10 @@ export interface PatchIndex {
 }
 /** An official X-Processor 4 release: an install SD card and a rescue SD card per body. */
 export const xp4ImageMode = 'xp4-sd-boot-v2';
+/** An official X-Processor 5 release: one SD card per body, started by its boot ROM. */
+export const xp5ImageMode = 'xp5-sd-boot-v2';
+/** The file the X-Processor 5 boot ROM starts from the SD card, under the name it looks for. */
+export const xp5StartFile = 'marble_init.bin';
 const hash = /^[0-9a-f]{64}$/;
 const shortName = '[A-Z0-9_~-]{1,8}(?:\\.[A-Z0-9_~-]{1,3})?';
 /** Card paths use the 8.3 names the camera's file system reads. */
@@ -91,7 +101,10 @@ function validateCard(value: unknown, firmwares: ReadonlySet<string>): SdCardFil
     if (
       !file ||
       typeof file.path !== 'string' ||
-      !sdCardPath.test(file.path) ||
+      !(
+        sdCardPath.test(file.path) ||
+        (file.path === xp5StartFile && file.processor === 'X-Processor 5')
+      ) ||
       typeof file.asset !== 'string' ||
       !releaseFilename.test(file.asset) ||
       typeof file.sha256 !== 'string' ||
@@ -146,7 +159,8 @@ export function validateIndex(value: unknown): PatchIndex {
     if (!entry || typeof entry !== 'object')
       throw new Error('A supported firmware entry is invalid.');
     const manual = entry.image_mode === 'xp4-sd-boot-v2-manual';
-    const patchless = manual || entry.image_mode === 'xpp-sd-boot-v2';
+    const xp5 = entry.image_mode === xp5ImageMode;
+    const patchless = manual || xp5 || entry.image_mode === 'xpp-sd-boot-v2';
     const filename = index.patches[entry.sha256];
     const patchBytes = entry.patch_bytes;
     const validPatch = patchless
@@ -161,7 +175,11 @@ export function validateIndex(value: unknown): PatchIndex {
             Array.isArray(entry.mods) &&
             !entry.mods.includes('sd-autostart')
           : typeof entry.release_manifest === 'string' &&
-            releaseFilename.test(entry.release_manifest))
+            releaseFilename.test(entry.release_manifest) &&
+            (!xp5 ||
+              (entry.processor === 'X-Processor 5' &&
+                !entry.downloads?.sd_boot_v1 &&
+                !entry.downloads?.sd_boot_v1_installable)))
       : filename !== undefined &&
         /^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.fmpatch$/.test(filename) &&
         typeof entry.patch_sha256 === 'string' &&
