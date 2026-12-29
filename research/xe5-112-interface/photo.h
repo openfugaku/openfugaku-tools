@@ -153,8 +153,13 @@ static int raw_on;      // RAW as well
 static int wrap(El* e, int x, int y, int width, int h, int step, u32 c, int anchor);
 static u32 message;
 static int wrapped_width;  // longest line of the last wrapped text
-static u32 classic;        // viewfinder, reduced view: only the needle and the lower row
-static u32 upright_at;     // last upright element
+// Zoom, in the accent colour under the recipe: the factor of the digital teleconverter, or of the focus check
+// takes the place of the recipe, which the focus check does not show
+static void zoom_factor(El* e, const char* s, int line) {
+  write_text(e, s, P[P_MARGIN], P[P_YK] + line * P[P_SK] * 38 / 28, P[P_SK], GOLD, 0, 0);
+}
+static u32 classic;     // viewfinder, reduced view: only the needle and the lower row
+static u32 upright_at;  // last upright element
 #include "movie.h"
 // Recipe names for FS1 to FS3: the camera has none, so the FUREZ app leaves them in a part of its settings that the
 // X-E5 has no use for (texts for the top display of larger models): "FZN1", then 32 bytes per dial position with the
@@ -239,6 +244,21 @@ static El* photo(El* e, u32 a, int x, int y) {
       return 0;
     }  // large needle of the reduced view: the same scale at the bottom
     if (e->type == 13 && b == 0x5fb && x < 20) return 0;  // symbols above the scale
+    if (e->type == 13 && (b == 0x5ed || b == 0x5ee)) return zoom_factor(e, b == 0x5ed ? "1.4x" : "2x", 1), (El*)0;
+    if (e->type == 21) {  // focus check: the whole picture as a frame, in it the part that is shown
+      static u32 whole;
+      const u32 size = e->w + e->h;
+      if (is_white(rgb(e))) {
+        whole = size;
+        return e;
+      }
+      color(e, GOLD);
+      draw(e);  // before the text: upright the frame would be missing after it
+      const u32 f = size ? (whole + size / 2) / size : 0;
+      char z[4] = {(char)('0' + f / 10), (char)('0' + f % 10), 'x', 0};
+      if (f < 100) zoom_factor(e, z + (f < 10), 0);
+      return 0;
+    }
     // messages: bright text on dark glass instead of black on white
     if (e->type == 13 && b == 0 && e->w >= 200 && e->h >= 30 && e->h <= 160 && rgb(e) == 0xffffff) {
       if (message && frames - message < 4) return 0;
