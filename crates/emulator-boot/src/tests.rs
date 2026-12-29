@@ -2003,7 +2003,7 @@ fn cable_camera(wired: bool) -> Camera {
         read_limit: 4096,
         ticks_per_second: 1_000_000,
         quantum: 1000,
-        #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+        #[cfg(feature = "xp5-loader")]
         xp5: None,
         #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
         xp4_inputs: None,

@@ -2151,4 +2151,131 @@ label = "NO NAME"
             .unwrap();
         assert!(!setup_sdhci.options.contains_key("initial_power_control"));
     }
+
+    #[test]
+    fn card_handoff_cold_starts_the_flash_controller_and_dma_banks() {
+        // Issue #1800 block 2: the mask ROM's SD-card path hands off with the serial
+        // flash controller and the general DMA's bank global-enable still cold, so an
+        // SD-card (CardHandoff) start must carry both facts down to stage one. A setup
+        // start runs from internal flash with the controller already enabled, so it must
+        // not. This exercises the whole rom_boot_state transform, not the pieces alone.
+        let state: BootState = toml::from_str(
+            r#"
+firmware = "xe5-112"
+ram = []
+[flash]
+volatile_dummy_cycles = 4
+[[device]]
+base = 0xff907000
+size = 0x1000
+kind = "gpio"
+[[device]]
+base = 0xffa00000
+size = 0x20000
+kind = "clock-banks"
+[[device]]
+base = 0xff9b0000
+size = 0x1e0
+kind = "sdhci"
+[device.options.controller]
+base = 0xff9b0000
+protocol = "sdhc"
+transfer_ticks = 1000
+clock_ticks = 1000
+rca = 1
+ram_bytes = 0x80000000
+[[device]]
+base = 0xff900000
+size = 0x1000
+kind = "spi-controller"
+[[device.options.endpoints]]
+[device.options.endpoints.part]
+kind = "power-controller"
+[[device]]
+base = 0xfa000000
+size = 0x100
+kind = "flash-storage-controller"
+[device.options]
+inherited_dummy_cycles = 8
+[[device]]
+base = 0xfa100000
+size = 0x100
+kind = "general-dma"
+[[sd]]
+base = 0xff9b0000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+"#,
+        )
+        .unwrap();
+
+        // An SD-card (CardHandoff) start.
+        let handoff = rom_start::Handoff::for_firmware("xe5-112").unwrap().unwrap();
+        let rom = RomStart::from_card_handoff(handoff, vec![]).unwrap();
+        let card_state = rom_boot_state(&state, &rom).unwrap();
+        let controller = card_state
+            .device
+            .iter()
+            .find(|window| window.kind == "flash-storage-controller")
+            .expect("the flash controller window survives the transform");
+        assert_eq!(
+            controller
+                .options
+                .get("inherited_enabled")
+                .and_then(toml::Value::as_bool),
+            Some(false),
+            "an SD-card start cold-starts the flash controller"
+        );
+        // The stale inherited dummy-cycle hint is dropped on every flash start.
+        assert!(!controller.options.contains_key("inherited_dummy_cycles"));
+        let dma: Vec<_> = card_state
+            .device
+            .iter()
+            .filter(|window| window.kind == "general-dma")
+            .collect();
+        assert!(!dma.is_empty(), "the general DMA window survives the transform");
+        for window in dma {
+            assert_eq!(
+                window
+                    .options
+                    .get("global_enable_at_reset")
+                    .and_then(toml::Value::as_bool),
+                Some(false),
+                "an SD-card start leaves the general DMA bank global-enable clear"
+            );
+        }
+
+        // A setup start runs from internal flash and inherits the running controller.
+        let setup = rom_start::SetupHandoff::for_firmware("xe5-112")
+            .unwrap()
+            .unwrap();
+        let setup_rom = RomStart::from_setup_handoff(setup).unwrap();
+        let setup_state = rom_boot_state(&state, &setup_rom).unwrap();
+        let setup_controller = setup_state
+            .device
+            .iter()
+            .find(|window| window.kind == "flash-storage-controller")
+            .unwrap();
+        assert!(
+            !setup_controller.options.contains_key("inherited_enabled"),
+            "a setup start inherits the already-enabled flash controller"
+        );
+        for window in setup_state
+            .device
+            .iter()
+            .filter(|window| window.kind == "general-dma")
+        {
+            assert!(
+                !window.options.contains_key("global_enable_at_reset"),
+                "a setup start keeps the general DMA banks' default global enable"
+            );
+        }
+    }
 }
