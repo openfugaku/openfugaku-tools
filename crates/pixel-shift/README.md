@@ -41,8 +41,9 @@ cargo run --release -p fujimod-pixel-shift -- solve --out OUT.dng REF.RAF OTHER.
 Give it a folder, single files, or a card in a reader. The program (called
 `pixel-shift` once it is built) looks for sets, says what is wrong with an
 incomplete one, and writes one DNG per set, named after the day and the first
-shifted photo. Without arguments it asks for the photos. `--help` lists the
-options; the most useful ones:
+shifted photo. Without arguments it asks for the photos, and the pictures go to a
+folder `Pixel Shift` next to them, or to the default below if they are on a card.
+`--help` lists the options; the most useful ones:
 
 | Option                  | What it does                                                               |
 | ----------------------- | -------------------------------------------------------------------------- |

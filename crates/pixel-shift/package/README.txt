@@ -9,6 +9,8 @@ focus stack are also put together into one that is sharp everywhere.
 
 WHAT YOU NEED
 
+- An X-T4 with FujiMod and PIXEL SHIFT switched on: SHOOTING SETTING > PIXEL
+  SHIFT in the camera's menu.
 - The RAF files of the set, all 20 (or 8) of them. RAW RECORDING on the camera
   must be UNCOMPRESSED or LOSSLESS COMPRESSED. JPEGs can't be merged.
 - About 2.5 GB of free memory. On the disk 0.5 GB per picture, and 5 GB that
@@ -53,7 +55,8 @@ The pictures carry the date, the lens and, if your camera records them, your
 name, the serial numbers and the place. Remove those before you share a
 picture, if you want to.
 
-In a terminal, "pixel-shift --help" lists the options.
+In a terminal, "pixel-shift --help" lists the options. With photos named there,
+the pictures go to Pixel Shift in your Pictures folder, unless --out says where.
 
 
 HELP AND SOURCE
