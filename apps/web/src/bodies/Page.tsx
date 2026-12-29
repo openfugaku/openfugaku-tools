@@ -34,7 +34,9 @@ function Portrait(props: {
 }) {
   const { model, width, height, depth } = props.body;
   const generation = generations.flat().find((group) => group.models.includes(model));
-  const firmware = firmwareVersions.releases.find((r) => r.product === model);
+  const firmware = firmwareVersions.releases
+    .filter((r) => r.product === model)
+    .sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }))[0];
   const planned = props.progress && releaseBodies.includes(props.progress.firmware_id);
   return (
     <div class="body-portrait">
@@ -62,11 +64,7 @@ function Portrait(props: {
             <dt>{props.requiredVersion ? 'Required firmware' : 'Stock firmware'}</dt>
             <dd>
               <Show when={firmware} fallback={props.requiredVersion ?? props.progress?.version}>
-                {(f) => (
-                  <a href={f().download_url}>
-                    {props.requiredVersion ?? props.progress?.version ?? f().version} ↗
-                  </a>
-                )}
+                {(f) => <a href={f().download_url}>{props.requiredVersion ?? f().version} ↗</a>}
               </Show>
             </dd>
           </div>
@@ -144,7 +142,9 @@ function Progress(props: { progress?: FirmwareProgress }) {
   const groups = props.progress ? phases(props.progress) : [];
   return (
     <section class="body-progress">
-      <h2 class="section-heading">Development progress</h2>
+      <h2 class="section-heading">
+        Development progress{props.progress && ' for firmware ' + props.progress.version}
+      </h2>
       <Show when={groups.length} fallback={<p>No progress recorded yet.</p>}>
         <For each={groups}>
           {(group) => (
@@ -198,7 +198,7 @@ function EmulatorResults(props: { progress: FirmwareProgress }) {
   return (
     <Show when={tests.length}>
       <section class="body-tests">
-        <h2 class="section-heading">Stock firmware in the emulator</h2>
+        <h2 class="section-heading">Stock firmware {props.progress.version} in the emulator</h2>
         <dl>
           <For each={tests}>
             {(test) => (
