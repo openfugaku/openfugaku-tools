@@ -106,8 +106,11 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/mbx-bundle
-        key: mbx-v2-linux-x64-${{ hashFiles('Cargo.lock', 'mise.toml') }}
-        restore-keys: mbx-v2-linux-x64-
+        key: mbx-v3-linux-x64-${{ hashFiles('Cargo.lock', 'mise.toml') }}
+        # Not on main, which saves the bundle: it holds Cargo's target directory,
+        # so a bundle built on top of an older one keeps the older one's files and
+        # grows with every change of Cargo.lock (from 3.0 to 4.7 GB the first time).
+        restore-keys: ${{ github.ref != 'refs/heads/main' && 'mbx-v3-linux-x64-' || '' }}
     - name: Import cached Rust compilations
       if: steps.compiler-cache.outputs.cache-matched-key != ''
       shell: bash

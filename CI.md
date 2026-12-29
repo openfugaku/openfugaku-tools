@@ -11,6 +11,13 @@ The Python tests load an extension built with the same profile, so its compiles
 can come from the shared compiler cache. [Where pull request CI time goes](research/ci-run-time/README.md)
 records the measured costs and the planned fixes.
 
+All GitHub caches share 10 GB, and above that GitHub deletes those unused the
+longest. Only `main` saves the shared caches. The Cache budget job at the end of a
+`main` run lists them in its summary. It fails when they pass 9 GB
+([cache-budget.ts](scripts/ci/cache-budget.ts)) or when the firmware library is
+missing, which Populate firmware cache restores. Its failure does not stop the
+packages from being published.
+
 ## Pull requests
 
 PR CI tests a pull request into `main` on request:

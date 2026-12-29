@@ -69,3 +69,13 @@ await test('the Linux package jobs share no tool archive that only they would us
     assert.match(job, wanted);
   }
 });
+
+await test('main builds its compiler bundle without an older one', () => {
+  const restore = steps(read('actions/setup/action.yml')).find((step) =>
+    step.includes('id: compiler-cache'),
+  );
+  const [, key] = /^ *key: (\S+-)\$\{\{ hashFiles\(/m.exec(restore ?? '') ?? [];
+  assert.ok(key);
+  const fallback = `restore-keys: \${{ github.ref != 'refs/heads/main' && '${key}' || '' }}`;
+  assert.ok(restore?.includes(fallback));
+});

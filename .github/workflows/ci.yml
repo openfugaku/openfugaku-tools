@@ -79,6 +79,30 @@ jobs:
           retention-days: 3
           compression-level: 0
 
+  # After the jobs that save caches. Nothing needs this job: the packages are
+  # published whatever it finds.
+  cache-budget:
+    name: Cache budget
+    needs: [checks, native, javascript]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare main's caches with GitHub's limit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | {key, ref, size_in_bytes, created_at} | tojson' |
+            node scripts/ci/cache-budget.ts | tee -a "$GITHUB_STEP_SUMMARY"
+
   publish:
     needs: [checks, native, javascript]
     if: github.ref == 'refs/heads/main'
