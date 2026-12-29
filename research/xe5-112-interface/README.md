@@ -99,11 +99,12 @@ cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
 cp build/xe5-small/FUJIMOD.BIN build/xe5-small-card
 ```
 
-Copy `marble_init.bin` and `FUJIMOD.BIN` to a FAT32 card and start with both
+Copy `marble_init.bin` and `FUJIMOD.BIN` to a FAT32 or exFAT card and start with both
 dials pressed, as above. An X-E5 has [started from it](#tested-on-a-camera),
 faster than from the 1 GB card. That was with the loader from before `17a70e7c`,
-which read FAT32 only. With the present one, which also reads exFAT, the
-interface starts in the emulator; it has not run with it on a camera.
+which read FAT32 only. The present one also reads exFAT, the format of cards
+larger than 32 GB. With it the interface starts in the emulator from a FAT32 and
+from a 128 GB exFAT card; it has not run with it on a camera yet.
 
 This card needs the installed firmware to be intact. In the emulator it did not
 start with the firmware's setup stage erased from flash, the 1 GB card did.
