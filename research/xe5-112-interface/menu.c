@@ -268,7 +268,7 @@ static int wrap(El* e, int x, int y, int width, int h, int step, u32 c, int anch
   const char* hint = 0;
   for (int i = 0; german() && GERMAN_HINTS[i].text; i++)
     if (GERMAN_HINTS[i].text == e->image) hint = GERMAN_HINTS[i].words;
-  static u16 all_caps[400], z[72];
+  static ROOMY u16 all_caps[400], z[72];
   if (e->a10 || !e->image || e->image >= 0x1379) return 0;
   int rows = LINES(e->image), t = 0;
   if (rows < 1) rows = 1;
@@ -575,22 +575,37 @@ static El* general(El* e, int x, int y) {
 }
 // Choosing entries for "My menu": every entry of the menu, eight on a page. The firmware writes in blue what can be
 // added and puts a check mark behind the rest.
+// The entries of a category are one list, and to its left the firmware keeps a column with the symbols of the
+// categories. Here that is a page of its own before the entries, a list like any other.
 static u32 entries_at;
+static const u32 ENTRY_CATEGORIES[2] = {0x1a0cca8, 0x1a0ec98};  // photo, movie
+static int entry_categories(u32 page) {                         // 1, 2 = page is one of them
+  return page == ENTRY_CATEGORIES[0] ? 1 : page == ENTRY_CATEGORIES[1] ? 2 : 0;
+}
+static int entries_of(u32 page) { return page ? entry_categories((u32)(u64)PAGE(page)->parent) : 0; }
+static u32 entry_category(int of_movie, int i) { return store_text(TAB_NAMES[of_movie][!german()][i]); }
 static El* entries(El* e, int x, int y) {
   static ROOMY El added;
+  const u32 open = OPEN_PAGE;
+  const int categories = entry_categories(open), of = entries_of(open);
   text_glow = 0;
   fadable = 1;
   entries_at = n;
   if (y == 15) {
     if (x == 100) {
       new_page();
-      choices = 1;
+      choices = !categories;
+      leads_on = categories;
       pz = 0;
-      page_title(e, read_text(e));
+      int i = 0;
+      if (of)
+        while (i < 6 && (u32)(u64)PAGE(ENTRY_CATEGORIES[of - 1])->items[i].page != open) i++;
+      page_title(e, of ? entry_category(of - 1, i) : read_text(e));
     }
     return 0;
   }
   if (e->type == 14) return box(e, 0, 0, 640, 480, 0, 100);
+  if (categories) return 0;
   if (x == 120) name_row(e, y);
   El* named = rows[row_of(y)].n;
   if (x == 468 && named) {
@@ -600,11 +615,33 @@ static El* entries(El* e, int x, int y) {
   }
   return 0;
 }
+// "Add items" leads straight to the entries of a category, with the categories to the left. They come first: that one
+// picture is left out, and LEFT is pressed.
+static u32 from_page;  // page on which the last key was pressed
+static int leave_out(void) {
+  if (left_out && clock_ms() - left_out < 300) return 1;
+  left_out = 0;
+  const int i = from_page ? entries_of(OPEN_PAGE) : 0;
+  if (!i || from_page != (u32)(u64)PAGE(ENTRY_CATEGORIES[i - 1])->parent) return 0;
+  from_page = 0;
+  left_out = clock_ms() | 1;
+  press(66);
+  return 1;
+}
+// The symbol of a category: a row with its name
+static El* entry_symbol(El* e, int y) {
+  const int i = (y - 6) / 54;
+  if (e->type != 13 || !(e->image & 0xffffff) || y < 0 || i > 6) return 0;  // the last is "My" itself
+  rows[i].n = e;
+  rows[i].name = entry_category(entry_categories(OPEN_PAGE) - 1, i);
+  if (e->w >= 50) selected = i;
+  return 0;
+}
 // The dots for its pages, the mark at the selected row and the footer
-static El* entries_rest(El* e, int x, int y) {
+static El* entries_rest(El* e, u32 a) {
   text_glow = 0;
   fadable = 1;
-  if (e->w == 534) finish_list(0);
+  if (e->w == 534 || (a < 0x66ae000 && entry_categories(OPEN_PAGE))) finish_list(0);
   return 0;
 }
 static El* shape(El* e) {
@@ -640,6 +677,7 @@ static El* shape(El* e) {
     fixed_page(3);
     return box(e, 0, 0, 640, 480, 0, 100);
   }  // background of the questions
+  if (a >= 0x67a5800 && a < 0x67a7000 && entry_categories(OPEN_PAGE)) return entry_symbol(e, y);
   if (a >= 0x67a3000 && a < 0x67aa000) {
     text_glow = 0;
     fadable = 1;  // category column of the main pages
@@ -787,7 +825,7 @@ static El* shape(El* e) {
   }
   if (entries_at && n - entries_at < 40 &&
       ((a >= 0x6656400 && a < 0x6656600) || (a >= 0x67a1c00 && a < 0x67a3000) || (a >= 0x66acf00 && a < 0x66ae000)))
-    return entries_rest(e, x, y);
+    return entries_rest(e, a);
   int in_main = main_page && n - main_page < 120, in_sub = sub_page && n - sub_page < 120 && sub_page > main_page,
       in_my_menu = a >= 0x6769000 && a < 0x6773000;
   if (a >= 0x6592400 && a < 0x659e400) {
@@ -1067,6 +1105,7 @@ El* interface(El* e, u64 lr) {
     return e;
   }
   text_mute = 0;
+  if (leave_out()) return 0;
   if (splash(e)) goto is_blank;
   if (busy()) {
     if (e->type == 15 && !e->a10) busy_text = e->image;
@@ -1118,18 +1157,27 @@ static void press(u32 t) {
   send_key(m);
   sending--;
 }
-// On the start page. Between Movie and Setup (Playback and Setup) the firmware loads for up to a second and swallows
-// keys. So each key waits until the one before has worked; if the next picture still shows the old state, it is sent
-// again.
-static u32 pending;
-static int attempts;  // key that was sent and has not worked yet
+// One level back. From the categories of "My menu" LEFT leads nowhere, only BACK does
+static void go_left(void) { press(entry_categories(OPEN_PAGE) ? BACK : 66); }
+// On the start page. Between Movie and Setup (Playback and Setup) the firmware loads for up to a second, and for a
+// while after that it swallows keys. So each key waits until the one before has worked, and a key that has done nothing
+// is sent again. What counts is where the firmware's cursor is: a key that works late must not be sent twice, or a
+// category would be skipped.
+static u32 pending;   // key that was sent and has not worked yet
+static u32 sent_row;  // the cursor when it was sent
+static u32 loaded;    // the firmware has loaded because of it: when it was ready again, 1 = it still loads
+static u32 repeated;  // when a key was last sent again
+static u32 asked;     // when a new picture was last asked for
+static int attempts;
 static int has_worked(void) { return pending == 62 ? !in_tabs : category == wanted && MENU_OPEN; }
 // The firmware has taken it, only its picture is still to come
 static int is_taken(void) { return at_categories() ? pending != 62 && OPEN_ROW == (u32)wanted : pending == 62; }
 static void send_step(u32 t) {
   pending = t;
+  sent_row = OPEN_ROW;
   since = clock_ms();
-  attempts = 4;
+  attempts = 12;
+  loaded = 0;
   press(t);
   if (has_worked()) pending = 0;
   else if (t != 62) draw_again();
@@ -1170,6 +1218,29 @@ static int next_icon(int i, u32 t) {
   if (t == 1 || (t == 64 && to == i)) return -1;
   return to < 0 || to > last_tab ? i : to;
 }
+// The cursor is on another category than we think: from there on
+static void follow_cursor(void) {
+  if (!at_categories() || !MENU_OPEN || OPEN_ROW == (u32)category || OPEN_ROW > (u32)last_tab) return;
+  category = (int)OPEN_ROW;
+  browsed = 1;
+}
+// May the key be sent again? Only if it has done nothing: the cursor is where it was, and the firmware did not load
+static int is_lost(int image) {
+  u32 t = clock_ms();
+  if (!MENU_OPEN) {
+    loaded = 1;
+    return 0;
+  }
+  if (loaded == 1) loaded = t | 2;
+  if (is_taken() || (pending != 62 && OPEN_ROW != sent_row)) {  // only the picture is still to come
+    if (t - since > 500 && t - asked > 400) {
+      asked = t;
+      draw_again();
+    }
+    return 0;
+  }
+  return loaded ? t - loaded > 700 : t - since > (image ? 100 : 300);
+}
 static void catch_up(int image) {
   if (sending) return;
   if (pending) {
@@ -1181,16 +1252,19 @@ static void catch_up(int image) {
         strayed = (clock_ms() - 1000) | 1;
         draw_again();
       }
-    } else {
-      if (MENU_OPEN && clock_ms() - since > (image ? 100 : 300) && !is_taken() && attempts-- > 0) {
-        since = clock_ms();
-        press(pending);
-        if (!has_worked()) return;
-        pending = 0;
-      } else return;
-    }
+    } else if (is_lost(image) && attempts-- > 0) {
+      since = repeated = clock_ms();
+      loaded = 0;
+      press(pending);
+      if (!has_worked()) return;
+      pending = 0;
+    } else if (pending != 62 && MENU_OPEN && at_categories() && OPEN_ROW != sent_row && !is_taken()) pending = 0;
+    else return;
   }
+  // The key and its repetition have both worked: back to the icon that is lit
+  if (in_tabs && aim < 0 && !queued && category != lit && repeated && clock_ms() - repeated < 1500) aim = lit;
   while (!pending) {
+    if (in_tabs) follow_cursor();
     if (aim == category || !in_tabs) aim = -1;
     int to = queued ? next_icon(chosen_icon(), queue[0]) : 0, closes = queued && queue[0] == BACK;
     if (aim >= 0 && !closes && (!must_wait() || to < 0)) {
@@ -1264,7 +1338,7 @@ static void retry(void) {
   if (!MENU_OPEN || way) return;
   if (quiet ? opening != 0 : waiting()) {
     if (at_categories()) return;
-    press(66);
+    go_left();
   } else if (pending || queued || aim >= 0) catch_up(1);
   else if (!strayed || fade_page != PAGE_START) {
     strayed = 0;
@@ -1295,7 +1369,7 @@ static int at_end(u32 t) {
     if (!s[9 + i]) return 0;
   return 1;
 }
-void key(u32* m) {
+static void handle_key(u32* m) {
   static u32 swallowed;
   static u32 begun;  // where OK or RIGHT was pressed: our own row or the Bluetooth page. Both act when the key is let
                      // go, and the key that opened the list or the page is let go there too.
@@ -1375,6 +1449,11 @@ void key(u32* m) {
   }
   if (front && deeper && !kind && (t == 1 || t == 62 || t == 68))
     hold_at = clock_ms() | 1;  // "On >": do not show the page below again
+  if (t == 66 && entry_categories(OPEN_PAGE)) {
+    swallowed = t;
+    if (!kind) go_left();
+    return;
+  }
   if (!main_page || foreign > 3 || window) {
     send_key(m);
     return;
@@ -1419,6 +1498,10 @@ void key(u32* m) {
   }
   send_key(m);
 }  // at the end of the list the firmware itself goes to the next category
+void key(u32* m) {
+  if (!sending && !(m[0] & 0xc00)) from_page = MENU_OPEN ? OPEN_PAGE : 0;
+  handle_key(m);
+}
 // On entering a page the firmware asks for the remembered entry (kind 0x16 in, 0x17 back). After browsing in the tab
 // row the new category always starts at the top, or the selection would jump; in the same category and back from a sub
 // page the row stays. 0x7ffffffe = nothing remembered.

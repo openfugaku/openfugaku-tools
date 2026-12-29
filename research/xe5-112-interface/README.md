@@ -34,6 +34,9 @@ and the card builder checks every word it replaces.
   camera held upright, the same elements are arranged for that position.
 - **Focus and subject frames:** the same fine frames with rounded corners, in a
   warm white, a calm green and a calm red.
+- **Magnified picture:** the factor stands at the upper left, 3x to 12x for the
+  focus check on the rear dial and 1.4x or 2x for the digital teleconverter. The
+  firmware itself shows no number for the focus check.
 - **While the camera works:** one large word says that a photo is being stored,
   which takes a moment with clarity in the recipe, or that the sensor is being
   cleaned. A soft light goes through it, and the mark stands small below. This
@@ -84,9 +87,9 @@ LLD 23.1.4, the one of `marble_init.bin` also only with the card tool of `d518c6
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 79,872        | `9527973019efc04a4a8a75f8352776090849800cc60f5edd63692df34883d75e` |
-| `ffboot.bin`      | 1,031,775,232 | `8c0cfbae052d4055dda11cbe5ee2ccdcef3224c5e43023acee2273095bb88c46` |
-| `marble_init.bin` | 230,912       | `02baeab872d96d0ae97039a4fb7610e38f46e9422b5a42ad6524b63f5fd4f365` |
+| `interface.bin`   | 79,616        | `c7d98d6766cac9bca2ceaeda8f72830d8b7722275c54cbe7f808ca30d27cc1a7` |
+| `ffboot.bin`      | 1,031,775,232 | `334088b08d15eab027d79feb64c14c9343a5268e5af06981560e486400df86f5` |
+| `marble_init.bin` | 230,912       | `dff6aab567b54b5328668f816902e7bb8dc62eadebcd898d67b4eae3725491c9` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -229,6 +232,12 @@ One X-E5 with factory 1.12 firmware:
   quickly between the two, as it had with version 1.1.2; later steps were fine.
 - **2026-12-29, version 1.1.7, installed as an update:** starts without a card,
   and the light no longer jumps.
+- **2026-12-29, version 1.1.8, installed as an update:** starts without a card.
+  The owner approved the pages for storing and cleaning and the focus frame, and
+  named three faults. On the start page Setup was sometimes skipped after
+  changing from the simple to the full menu, and the light could not be moved
+  down or left. The way out of "My menu" led over a page with nothing but its
+  title. And the interface covered the factor of a magnified picture.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
 screen. Version 1.1.1 also corrects two faults of version 1.1 that only the
@@ -265,8 +274,22 @@ ended on the expected page and row.
 
 Version 1.1.8 has its own page for storing a photo and for cleaning the sensor,
 and the focus frame with rounded corners. The pages on which entries are added
-to "My menu", moved and removed are lists like all others now. It has not run on
-a camera yet.
+to "My menu", moved and removed are lists like all others now.
+
+Version 1.1.9 corrects the three faults that version 1.1.8 showed on the camera:
+
+- A key on the start page is sent again only if the firmware's cursor has not
+  moved. Version 1.1.8 looked at the picture alone, so a key that worked late was
+  sent twice. In the emulator, with a cursor that reports 200 ms late, 1.1.8
+  ended on the wrong category in 7 of 7 key sequences and 1.1.9 in none.
+- The categories of "My menu" are a list of their own that comes before the
+  entries. The empty page was the firmware's narrow column with their symbols.
+  LEFT now leads back one level at a time.
+- The factor of a magnified picture is shown, on the display and in the
+  viewfinder, also with the camera held upright. The focus check could not be
+  started in the emulated viewfinder; there only the teleconverter is checked.
+
+It has not run on a camera yet.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in

@@ -86,7 +86,13 @@ void motion(int on, u32 kind, u32 axis, int from, int until, int ms, int curve, 
 }
 // Between two pages the firmware shows an empty picture: in the menu the old page stays instead. While closing it
 // draws the quick menu once more with wrong values: that is dropped as well
+static u32 left_out;  // time of a picture that must not be shown (leave_out() in menu.c)
 void present(void) {
+  if (left_out) {
+    left_out = 0;
+    *(volatile u32*)(0x29b43e8UL + 0x24000 + 0x1964) = 0;
+    return;
+  }
   if (has_picture(fade_page)) return;
   if (MENU_OPEN && fade_next == fade_page)
     for (int i = 0; i < 21; i++)
