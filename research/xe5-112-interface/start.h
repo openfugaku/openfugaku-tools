@@ -14,10 +14,10 @@ static u32 aimed;      // when that was chosen, time in ms
 // second, and the new icon would light up late.
 static void draw_again(void) { ((void (*)(int))0x30f8cc8)(2); }
 static int row_count_of(int tabs) { return (tabs + COLUMNS - 1) / COLUMNS; }
-// Where the other pages have their title: mark and name, and quietly at the right the version
+// The mark and, quietly, the version, each 34 from the top and from its side: the place of the title on other pages
 static void start_head(El* e) {
-  brand(e, EDGE);
-  draw(text_element(e, store_text(INTERFACE_VERSION), RIGHT, HEAD_TOP(24), 24, DIM, 1, 0));
+  brand(e, EDGE + 2);
+  draw(text_element(e, store_text(INTERFACE_VERSION), RIGHT + 2, Y_HEAD - 34, 24, DIM, 1, 0));
 }
 // Icon i of `tabs`; `symbol` is the firmware's own image of the category
 static void start_icon(El* e, int i, int tabs, u32 symbol, u32 name, int chosen) {
