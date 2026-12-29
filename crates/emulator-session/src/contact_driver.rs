@@ -699,6 +699,22 @@ impl Session {
             .clone()
             .enqueue(self, id, stage, release)
     }
+    /// Whether `id` can be pressed once every control in `releases` is let go.
+    pub fn admit_press_after<'a>(
+        &self,
+        releases: impl IntoIterator<Item = &'a str>,
+        id: &str,
+        stage: Option<&str>,
+    ) -> Result<(), String> {
+        let mut driver = self
+            .contact_driver
+            .clone()
+            .ok_or("physical input automation is not configured")?;
+        for release in releases {
+            driver.enqueue(self, release, None, true)?;
+        }
+        driver.enqueue(self, id, stage, false)
+    }
     /// Apply a host input when the guest clock reaches `at`.
     pub fn schedule_input(&mut self, at: u64, input: Scheduled) -> Result<(), String> {
         self.contact_driver

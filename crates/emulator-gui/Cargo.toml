@@ -27,5 +27,10 @@ serde.workspace = true
 serde_json.workspace = true
 fujimod-workspace-hack.workspace = true
 
+[dev-dependencies]
+fujimod-catalog-configuration.workspace = true
+fujimod-emulator.workspace = true
+fujimod-emulator-exr2-io.workspace = true
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
