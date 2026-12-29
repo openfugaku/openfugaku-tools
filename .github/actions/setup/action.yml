@@ -10,6 +10,9 @@ inputs:
   build:
     description: Set up compile caches and JavaScript and Python packages; test shards that only run built tests skip it
     default: 'true'
+  tool-cache:
+    description: Read and save the archive of installed tools
+    default: 'true'
 outputs:
   compiler-cache-save-key:
     description: Archive key to populate when the Linux x64 compiler cache lacks an exact hit
@@ -21,6 +24,9 @@ runs:
     # else can read what it saves, and its tool archive alone is about 2 GB of the
     # 10 GB that all caches share, the firmware library of the Rust test shards
     # included. scripts/ci/caches.test.ts checks this.
+    # The archive belongs to one runner image. The Linux package jobs pin an
+    # older image that no other job uses, so they pass tool-cache: 'false' and
+    # download their tools: about a minute in jobs of 20 to 60 minutes, for 3.8 GB.
     # Tools come from GitHub release assets, which throttle busy runners and
     # sometimes cut a download short (a ninja "checksum mismatch"). The cache
     # restore itself can be rate limited (HTTP 429), which sends every tool back
@@ -36,6 +42,7 @@ runs:
         cache_restore_retry_budget: 60s
         cache_save_retry_budget: 60s
         cache_save: ${{ github.ref == 'refs/heads/main' }}
+        cache: ${{ inputs.tool-cache }}
     - if: steps.mise.outcome == 'failure'
       shell: bash
       run: |
@@ -48,6 +55,7 @@ runs:
         cache_restore_retry_budget: 60s
         cache_save_retry_budget: 60s
         cache_save: ${{ github.ref == 'refs/heads/main' }}
+        cache: ${{ inputs.tool-cache }}
     # Every Rust build compiles protobuf schemas, links libjpeg and runs GPU
     # tests on the software Vulkan driver; only the desktop app needs GTK.
     - name: Install Linux build packages

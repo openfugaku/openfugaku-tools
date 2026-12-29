@@ -49,3 +49,23 @@ await test('hosted jobs keep incremental state out of the compiler bundle', () =
   const hosted = /== github-hosted \]\]; then\n([\s\S]*?)\n *fi\n/.exec(setup)?.[1] ?? '';
   assert.match(hosted, /^ *echo MBX_SHARED_INCREMENTAL=0$/m);
 });
+
+await test('the Linux package jobs share no tool archive that only they would use', () => {
+  const setup = steps(read('actions/setup/action.yml')).filter((step) =>
+    step.includes('uses: jdx/mise-action@'),
+  );
+  assert.equal(setup.length, 2);
+  for (const step of setup) assert.match(step, /^ *cache: \$\{\{ inputs\.tool-cache \}\}$/m);
+  const jobs = read('workflows/ci.yml')
+    .split(/\n(?= {2}[\w-]+:\n)/)
+    .filter((job) => job.includes('uses: ./.github/actions/setup'));
+  assert.equal(jobs.length, 2);
+  for (const job of jobs) {
+    assert.match(job, /ubuntu-24\.04/);
+    // The macOS archive stays: the native job on it is the slowest.
+    const wanted = job.includes('macos')
+      ? /^ *tool-cache: \$\{\{ runner\.os == 'macOS' \}\}$/m
+      : /^ *tool-cache: 'false'$/m;
+    assert.match(job, wanted);
+  }
+});
