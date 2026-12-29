@@ -93,11 +93,14 @@ static El* film_page(El* e, u32 a, int x, int y) {
 #endif
 // Splash screen: the mark, exactly in the middle of the screen, then below it name and version. Only soft fades: the
 // firmware redraws about ten times a second here, so motion would stutter.
-static void emblem(El* m, int op) {
+#define MARK_H 184
+#define MARK_TOP (240 - MARK_H / 2)
+// `light` in % is a darker colour, not an opacity: stem and bar overlap, and there it would shine through twice
+static void emblem(El* m, int light) {
+  u32 c = 0;
+  for (int i = 0; i < 24; i += 8) c |= (BRIGHT >> i & 255) * (u32)light / 100 << i;
   m->a48 = 1;
-  El* k = image(m, IMAGE_MARK, OUR_W / 2 - 64, 240 - 92, 184 * 70 / 100, 184, BRIGHT);
-  k->op = op;
-  draw(k);
+  if (light) draw(image(m, IMAGE_MARK, OUR_W / 2 - 64, MARK_TOP, MARK_H * 70 / 100, MARK_H, c));
 }
 int splash_on = 1;  // while it is up the firmware draws no focus frame (hook_focus_frame in entry.S)
 static int splash(El* e) {

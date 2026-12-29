@@ -31,6 +31,12 @@ and the card builder checks every word it replaces.
   below the picture; film simulation, image quality and battery above it. The
   information display, the level and the grid follow the same style. With the
   camera held upright, the same elements are arranged for that position.
+- **Focus and subject frames:** the same fine frames with rounded corners, in a
+  warm white, a calm green and a calm red.
+- **While the camera works:** one large word says that a photo is being stored,
+  which takes a moment with clarity in the recipe, or that the sensor is being
+  cleaned. A soft light goes through it, and the mark stands small below. This
+  replaces the window with the wheel of dots and takes no longer.
 - **Movies:** format and remaining time in one line, and while recording a red
   dot with the elapsed time and a thin red frame.
 - **Playback:** the exposure data at the same places as in the live view, and
@@ -71,15 +77,15 @@ cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
     --ram-patches build/xe5-interface/interface.json
 ```
 
-`build.py` writes 72 changed words and one 80 KB payload. Another compiler
+`build.py` writes 75 changed words and one 80 KB payload. Another compiler
 gives another payload, so these hashes hold only for Apple clang 21.0.0 with
 LLD 23.1.4, the one of `marble_init.bin` also only with the card tool of `d518c608`:
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 79,872        | `feecf1d2ce5bd3380ef1f3561fe084e7af0b986ab49d8a32af3b2bc5a9e90dd1` |
-| `ffboot.bin`      | 1,031,775,232 | `9c66fdd97797978c7246100a20701e283469d8668a05653d801bb111f7e8b457` |
-| `marble_init.bin` | 230,912       | `ef556bcf8abc51b5307408eb31f87a224ede08877a1b063ae2363a18918fcff0` |
+| `interface.bin`   | 79,872        | `9527973019efc04a4a8a75f8352776090849800cc60f5edd63692df34883d75e` |
+| `ffboot.bin`      | 1,031,775,232 | `8c0cfbae052d4055dda11cbe5ee2ccdcef3224c5e43023acee2273095bb88c46` |
+| `marble_init.bin` | 230,912       | `02baeab872d96d0ae97039a4fb7610e38f46e9422b5a42ad6524b63f5fd4f365` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -219,6 +225,8 @@ One X-E5 with factory 1.12 firmware:
   Splash screen, start page, recipe names and goodbye are as they should be. On
   the very first step from Photo to Setup after the update the light jumped
   quickly between the two, as it had with version 1.1.2; later steps were fine.
+- **2026-12-29, version 1.1.7, installed as an update:** starts without a card,
+  and the light no longer jumps.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
 screen. Version 1.1.1 corrects two faults of version 1.1 that the emulator
@@ -249,9 +257,14 @@ the same distance from the upper edge and from the side. The light on the start
 page now stays on the icon that was chosen, even if the firmware reports the
 former category again while it loads the second part of its menu. An emulated
 firmware that did so made the light of version 1.1.6 jump five times a second;
-whether the camera does the same is not proven. In the emulator, 37 key
-sequences through both menus and playback ended on the expected page and row. It
-has not run on a camera yet.
+whether the camera does the same is not proven, but there the light has been
+steady since. In the emulator, 37 key sequences through both menus and playback
+ended on the expected page and row.
+
+Version 1.1.8 has its own page for storing a photo and for cleaning the sensor,
+and the focus frame with rounded corners. The pages on which entries are added
+to "My menu", moved and removed are lists like all others now. It has not run on
+a camera yet.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
@@ -355,6 +368,24 @@ number of what is drawn is at `0x5f8dfb8`: 712 is the dark screen, 717 that page
 `0x64f21b8`, called from `0x609196c`, finishes every picture. An element added
 just before that call appears in the same picture (`bye.h`).
 
+**Storing and cleaning.** Each number of what is drawn has 64 bytes at
+`0x651e5f0 + 64 * number`; the first word is the function that draws it. The
+window "Storing" comes from `0x61b294c` or `0x61b2e68`, under nine numbers from
+201 to 247. A photo with clarity other than 0 shows it. Then 208, a black screen,
+follows for about 0.4 s in the emulator. When the sensor is cleaned from the
+menu, 717 is followed by the firmware's dark screen 712 and by 714. `0x609a234`
+draws the wheel of dots on top of any of them (`busy.h`).
+
+**Frames over the live picture.** `0x64f4dfc` puts a frame on a list, and
+`0x159dea8` turns it into an outline: letters for the steps (`M` move, `L` line,
+`C` curve, `E` close) and a row of floats, 8 for line width and colours, one for
+the number of steps, then the points. Kind 0 is a whole frame, kind 1 only its
+corners. The colour that counts is not the one in the outline but in the block
+of the line, at `+0x18` (`frames.h`).
+
+**Text has a greatest size.** In the viewfinder, which has 1.6 times as many
+pixels, a text 102 pixels high is left out without a message. One of 96 is drawn.
+
 **One function draws everything.** `0x6094410` gets each element, 0x68 bytes:
 
 | Offset           | Meaning                                                      |
@@ -417,7 +448,8 @@ only the first works most of the time.
 | `list.h`, `values.h`, `sliders.h`, `wheels.h` | rows, their values, and the choices                |
 | `photo.h`, `movie.h`, `info.h`, `quick.h`     | live view, movies, information display, quick menu |
 | `playback.h`, `film.h`, `fade.h`              | playback, films and splash screen, transitions     |
-| `bye.h`                                       | the goodbye when the camera is switched off        |
+| `bye.h`, `busy.h`                             | the goodbye, storing a photo, cleaning the sensor  |
+| `frames.h`                                    | focus and subject frames over the live picture     |
 | `text.c`, `font.py`, `font.generated.h`       | the type renderer and its outlines                 |
 | `brand.h`, `mark.py`                          | the mark, its outlines and the version             |
 | `icons.py`, `images.py`, `names.py`           | generators for icons, image numbers and word lists |
