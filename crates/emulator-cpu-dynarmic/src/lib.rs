@@ -434,6 +434,24 @@ fn a32_indexed_transfer(word: u32) -> bool {
     word >> 28 != 15 && writeback && (single || extra)
 }
 
+/// The base register of a multiple load whose register list contains it.
+/// `word` is as fetched: a Thumb instruction has its first halfword low.
+fn listed_load_base(thumb: bool, word: u32) -> Option<u32> {
+    let (base, list) = if !thumb {
+        if word >> 28 == 15 || word & 0x0e50_0000 != 0x0810_0000 {
+            return None;
+        }
+        (word >> 16 & 15, word & 0xffff)
+    } else if word & 0xf800 == 0xc800 {
+        (word >> 8 & 7, word & 0xff)
+    } else if matches!(word & 0xffd0, 0xe890 | 0xe910) {
+        (word & 15, word >> 16)
+    } else {
+        return None;
+    };
+    (base != 15 && list >> base & 1 != 0).then_some(base)
+}
+
 fn unprivileged_transfer_word(word: u32) -> bool {
     let body = word & 0x0fff_ffff;
     let single = body & 0x0c00_0000 == 0x0400_0000;
@@ -6421,8 +6439,20 @@ impl Cpu for Core {
                     (word & 0x0f90_0ff0 == 0x0180_0f90).then_some(word >> 12 & 15)
                 };
                 let saved = rd.map(|rd| (rd, self.reg(rd)));
+                // A multiple load with the base in its list has written
+                // the loaded word to it when a later word aborts. The
+                // handler finds the base as it was.
+                let listed = (self.model == Model::CortexA7)
+                    .then(|| listed_load_base(thumb, word))
+                    .flatten()
+                    .map(|base| (base, self.reg(base)));
                 let status = unsafe { ffi::dynarmic_step(self.inst, &mut executed) };
                 self.shared.step_base.set(None);
+                if let Some((base, value)) = listed
+                    && self.shared.abort.get().is_some()
+                {
+                    self.set_reg(base, value);
+                }
                 if let Some((rd, value)) = saved
                     && self.shared.abort.get().is_some()
                 {

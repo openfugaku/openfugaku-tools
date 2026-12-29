@@ -479,6 +479,32 @@ fn first_destination_base_with_ram_and_a_refused_second_word() {
         &[Target::Ram, Target::Refused(true)],
     );
 }
+// LDM r0, {r0, r1}, as ARM, as 32-bit Thumb and as 16-bit Thumb LDMIA with
+// a NOP behind it. The second word aborts after the first has been read.
+// The base keeps its value, as for the doubleword above; the reference
+// engine stops here too.
+#[test]
+fn listed_base_survives_a_later_word_abort() {
+    for target in [
+        Target::Abort(true),
+        Target::RamAbort { watched: false },
+        Target::RamAbort { watched: true },
+    ] {
+        for (thumb, word) in [
+            (false, 0xe890_0003u32),
+            (true, 0x0003_e890),
+            (true, 0xbf00_c803),
+        ] {
+            let trace = run(&Core::new(Model::CortexA7).unwrap(), thumb, &[word], target);
+            let context = format!("{target:?} thumb={thumb} {word:#010x}");
+            assert_eq!(trace.end.regs[0], 0xffffc, "{context}");
+            assert_eq!(trace.end.regs[14], 8, "{context}");
+            assert_eq!(trace.exceptions.data_abort, 1, "{context}");
+            let abort = trace.abort.unwrap();
+            assert_eq!((abort.dfar, abort.dfsr & 15), (0x100000, 5), "{context}");
+        }
+    }
+}
 #[test]
 fn watches_exclusive() {
     compare(
