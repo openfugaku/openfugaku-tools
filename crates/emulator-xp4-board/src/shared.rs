@@ -1255,6 +1255,87 @@ mod tests {
     use super::*;
     use fujimod_emulator_devices::test_host::{TestHost, write};
 
+    #[test]
+    fn aperture_choices_follow_the_mount_without_watching_spi() {
+        use fujimod_catalog_resolution::ResolvedConfiguration;
+        use fujimod_emulator_devices::capability::LensApertureRing;
+        use fujimod_emulator_devices::parts::switch_panel::{Case, Circuit, Control, Signal, Spec};
+
+        let resolved = ResolvedConfiguration::bundled("xt3-511").unwrap();
+        let catalog = crate::catalog::Catalog::new(&resolved).unwrap();
+        let body = catalog.body_fields().unwrap();
+        let definition = serde_json::from_value(serde_json::json!({
+            "ram_size": 0x10000, "cores": 1, "discovery": false, "cbar": 0xffff0000u32,
+            "gpio": body["gpio"], "gpio_base": catalog.processor_fields().unwrap()["gpio_base"],
+            "xp4_lens_link": body["xp4_lens_link"],
+        }))
+        .unwrap();
+        let (mut session, inputs) =
+            from_definition(definition, None, vec![], vec![], RunEngine::Unicorn).unwrap();
+        let stops = [("A", 0), ("1", 10), ("4", 40), ("22", 220)];
+        session
+            .configure_controls(Spec {
+                controls: vec![Control {
+                    id: "aperture_ring".into(),
+                    label: "Aperture ring".into(),
+                    kind: "ring".into(),
+                    positions: stops.map(|(id, _)| id.into()).into(),
+                    initial: "A".into(),
+                    unavailable: None,
+                }],
+                circuits: vec![Circuit {
+                    controls: vec!["aperture_ring".into()],
+                    cases: stops
+                        .map(|(id, value)| Case {
+                            positions: vec![id.into()],
+                            signals: vec![Signal::LensApertureRing {
+                                node: "xp4-spi0".into(),
+                                value,
+                            }],
+                        })
+                        .into(),
+                }],
+            })
+            .unwrap();
+
+        let choices = |expected: &[&str]| {
+            session.board.read_set_begin().unwrap();
+            session.board.track_contacts();
+            let state = session.control_state().unwrap();
+            let reads = session.board.read_set_end().unwrap();
+            let choices = state.inputs[0].positions.as_ref().unwrap();
+            assert_eq!(
+                choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+                expected
+            );
+            assert!(reads.contacts);
+            reads.devices
+        };
+        let link = inputs.aperture_ring.unwrap();
+        let zoom = choices(&["A", "4", "22"]);
+        link.detach_lens().unwrap();
+        let empty = choices(&["A", "1", "4", "22"]);
+        let prime = serde_json::from_str(include_str!(
+            "../../../catalog/parts/xf50mmf1.0-r-wr-lens/part.json"
+        ))
+        .unwrap();
+        link.attach_lens(&prime).unwrap();
+        let mounted = choices(&["A", "1", "4"]);
+
+        // A separate read of the live position must still watch the controller.
+        let spi = session.node("xp4-spi0").unwrap();
+        session.board.read_set_begin().unwrap();
+        session
+            .board
+            .inspect_capability::<dyn LensApertureRing, _>(spi, |ring| ring.aperture_ring())
+            .unwrap();
+        let reads = session.board.read_set_end().unwrap();
+        assert!(reads.devices.contains(&spi));
+        for devices in [zoom, empty, mounted] {
+            assert!(!devices.contains(&spi), "unexpected SPI watch: {devices:?}");
+        }
+    }
+
     /// The X-T4's DRAM above its 0xf0000000 processor space reaches the bus
     /// around the memories that share its addresses; partly covered pages
     /// stay with the memory.

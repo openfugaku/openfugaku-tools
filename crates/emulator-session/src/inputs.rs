@@ -432,11 +432,7 @@ impl Session {
                     })
                 })
                 && let Ok(node_id) = self.node(node_name)
-                && let Ok(Some(stops)) = self
-                    .board
-                    .inspect_capability::<dyn LensApertureRing, _>(node_id, |ring| {
-                        Ok(ring.aperture_ring_stops())
-                    })
+                && let Ok(Some(stops)) = self.board.aperture_ring_stops(node_id)
             {
                 let allowed: std::collections::BTreeSet<&str> = circuit
                     .cases

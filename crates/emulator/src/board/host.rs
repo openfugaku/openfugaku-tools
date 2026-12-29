@@ -160,9 +160,29 @@ impl Board {
         id: usize,
         observe: impl FnOnce(&C) -> Result<R, String>,
     ) -> Result<R, String> {
+        self.with_capability(id, true, observe)
+    }
+
+    /// Only a host lens change can alter the stop list between runs. Read the
+    /// current mount each time without watching traffic on its controller.
+    pub fn aperture_ring_stops(&self, id: usize) -> Result<Option<Vec<u16>>, String> {
+        use fujimod_emulator_devices::capability::LensApertureRing;
+        self.with_capability::<dyn LensApertureRing, _>(id, false, |ring| {
+            Ok(ring.aperture_ring_stops())
+        })
+    }
+
+    fn with_capability<C: fujimod_emulator_devices::capability::Capability + ?Sized, R>(
+        &self,
+        id: usize,
+        track: bool,
+        observe: impl FnOnce(&C) -> Result<R, String>,
+    ) -> Result<R, String> {
         let slot = self.device_slot(id)?;
         let state = self.state.try_borrow().map_err(|_| "board is executing")?;
-        self.track_device_read(id);
+        if track {
+            self.track_device_read(id);
+        }
         match slot.domain {
             None => {
                 let device = state.bus.device_dyn(slot.device)?;
