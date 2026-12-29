@@ -508,9 +508,11 @@ impl Memory {
         self.mappings.borrow().clone()
     }
 
-    /// Apply page and cache notifications for RAM a domain thread wrote.
+    /// Apply page and cache notifications for RAM written beside running
+    /// processors, by a domain thread or by a device of an overlapped
+    /// settlement.
     ///
-    /// The domain thread already notified its code tracker and the exclusive
+    /// The writer already notified its code tracker and the exclusive
     /// monitors. Bring the owner's page tracking and the other processors'
     /// backing notifications up to date.
     pub(super) fn note_domain_write(
@@ -737,13 +739,6 @@ impl Memory {
             offset += count;
         }
         self.observe_transfer("model-bus-read", address, bytes.len());
-        Ok(())
-    }
-    #[cfg(not(target_os = "emscripten"))]
-    pub(super) fn check_dma_write(&self, address: u64, bytes: usize) -> Result<(), String> {
-        for chunk in self.chunks(address, bytes, Access::Write)? {
-            chunk?;
-        }
         Ok(())
     }
     fn write(

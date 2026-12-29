@@ -15,12 +15,11 @@ use fujimod_emulator_xp5_imaging::imaging::{STATISTICS_BANK_SIZE, STATISTICS_BAS
 
 /// The low end of the built-in lens's focus travel in motor pulses from the home threshold
 /// (`imaging_focus`, position 0). X100VI 1.31, S1 in AF-S with a scene focus distance: the
-/// stock contrast scan reverses lowest at about -185 (the focus driver's absolute position,
-/// which reads 256 below the motor position, goes down to -441).
-const FOCUS_LOW_END: i32 = -200;
-/// The focus travel in pulses from [`FOCUS_LOW_END`]. X100VI 1.31: the same AF-S scan asks for
-/// one move of 3128 pulses; the travel covers it with a margin. A functional value, not a
-/// decoded lens limit.
+/// stock contrast scan reverses lowest at -461 and highest at 2882, after the lens homed on a
+/// cold start.
+const FOCUS_LOW_END: i32 = -480;
+/// The focus travel in pulses from [`FOCUS_LOW_END`]; it covers that scan with a margin, so
+/// the picture keeps changing over all of it. A functional value, not a decoded lens limit.
 const FOCUS_TRAVEL_PULSES: i32 = 3400;
 
 pub fn register_all(
@@ -57,11 +56,10 @@ pub fn register_all(
             // built-in lens's focus motor, so contrast statistics change as the stock AF moves
             // it. Lens units are motor pulses from FOCUS_LOW_END; the travel is
             // FOCUS_TRAVEL_PULSES (see the constants).
-            let motor = actuator.position();
+            let motor = actuator.path();
             fujimod_emulator_imaging::focus::attach_lens(
-                move |_| {
-                    let pulses = motor.load(std::sync::atomic::Ordering::Relaxed);
-                    (pulses - FOCUS_LOW_END).clamp(0, FOCUS_TRAVEL_PULSES) as u16
+                move |now| {
+                    (motor.position(now) - FOCUS_LOW_END).clamp(0, FOCUS_TRAVEL_PULSES) as u16
                 },
                 0,
                 FOCUS_TRAVEL_PULSES as u16,
@@ -514,23 +512,32 @@ pub fn register_all(
         if w.size != 0x1000 {
             return Err("invalid imaging work window size".into());
         }
+        // The fourth MOVDC channel, which the catalog declares as a reset gate, has no scene of
+        // its own: it puts out that of the channel before it.
+        let source = match w.base {
+            work::FOURTH_CHANNEL_BASE => windows
+                .iter()
+                .find(|other| other.kind == "movdc" && other.base == w.base - 0x1000),
+            _ => (w.kind == "movdc").then_some(w),
+        };
         let number = |key: &str| {
-            w.options
+            let options = &source.unwrap_or(w).options;
+            options
                 .get(key)
                 .and_then(toml::Value::as_integer)
                 .and_then(|n| u64::try_from(n).ok())
                 .ok_or_else(|| format!("{} requires {key}", w.kind))
         };
         let work = match w.kind.as_str() {
-            "imaging-reset" => work::Work::reset(w.base)?,
             // Live view follows the sensor's programmed exposure.
-            "movdc" => work::Work::movdc(
+            _ if source.is_some() => work::Work::movdc(
                 w.base,
                 number("frame_period_us")?,
                 u8::try_from(number("source_luma")?).map_err(|e| e.to_string())?,
             )?
             .with_exposure(sensor.exposure())
             .with_frame_clock(sensor.clone()),
+            "imaging-reset" => work::Work::reset(w.base)?,
             _ => work::Work::resize(w.base, number("completion_us")?)?,
         };
         let work = if retain_words(&w.options)? {

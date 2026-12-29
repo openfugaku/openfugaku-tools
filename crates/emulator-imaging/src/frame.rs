@@ -73,6 +73,34 @@ pub fn y0l2_block(luma: [u16; 4], cb: u16, cr: u16) -> u64 {
         })
 }
 
+/// Bytes of `samples` 10-bit samples of one line of a two-plane movie picture: three samples in
+/// each 32-bit word. H.265 movies use this form (X100VI 1.31: a line of 1920 samples has the
+/// pitch 2560); H.264 movies have 8-bit samples.
+pub const fn ten_bit_bytes(samples: usize) -> usize {
+    samples.div_ceil(3) * 4
+}
+
+/// A line of 10-bit samples in the form of [`ten_bit_bytes`]. The words are little-endian and the
+/// first sample is in bits 9..0 `[INFERRED]`: only the codec and the scaler touch the samples.
+pub fn ten_bit_line(samples: &[u16]) -> Vec<u8> {
+    samples
+        .chunks(3)
+        .flat_map(|three| {
+            let word = (0u32..).zip(three).fold(0, |word, (n, sample)| {
+                word | u32::from(*sample & 1023) << (10 * n)
+            });
+            word.to_le_bytes()
+        })
+        .collect()
+}
+
+/// Sample `x` of a line in the form of [`ten_bit_line`].
+pub fn ten_bit_sample(line: &[u8], x: usize) -> u16 {
+    // Bits 9..0, 19..10 and 29..20 of the word: each one spans two bytes.
+    let at = x / 3 * 4 + x % 3;
+    u16::from_le_bytes([line[at], line[at + 1]]) >> (2 * (x % 3)) & 1023
+}
+
 /// A host-supplied virtual scene: colour bars, an RGB picture or a live feed.
 pub enum Scene {
     /// Seven colour bars and black over the top three quarters, a grey ramp below.
@@ -827,10 +855,10 @@ fn host_still_422_with(
 pub enum YuvLayout {
     /// One plane, Y0, Y1, Cb, Cr per horizontal pixel pair: `width * 2` bytes a line.
     Packed422,
-    /// 8-bit two-plane 4:2:0 (NV12): a Y plane of one byte a pixel at the output address, and
-    /// at `chroma` an interleaved Cb, Cr plane with one pair per 2x2 pixel block, `width` bytes
-    /// a line and `ceil(height / 2)` lines, `chroma_stride` bytes apart.
-    TwoPlane420 { chroma: u64, chroma_stride: u32 },
+    /// 8-bit two-plane 4:2:2 (NV16): a Y plane of one byte a pixel at the output address, and
+    /// at `chroma` an interleaved Cb, Cr plane with one pair per horizontal pixel pair, `width`
+    /// bytes a line and as many lines as the Y plane, `chroma_stride` bytes apart.
+    TwoPlane422 { chroma: u64, chroma_stride: u32 },
 }
 
 /// Largest modeled output width and height, and the largest total of programmed plane bytes.
@@ -854,11 +882,11 @@ fn check_geometry(
             sides && stride >= width * 2 && luma_bytes <= MAX_BYTES,
             Some(0),
         ),
-        YuvLayout::TwoPlane420 {
+        YuvLayout::TwoPlane422 {
             chroma,
             chroma_stride,
         } => {
-            let chroma_bytes = u64::from(chroma_stride) * u64::from(height.div_ceil(2));
+            let chroma_bytes = u64::from(chroma_stride) * u64::from(height);
             (
                 sides
                     && chroma != 0
@@ -871,11 +899,11 @@ fn check_geometry(
     };
     let describe = || match layout {
         YuvLayout::Packed422 => format!("{width}x{height} stride {stride:#x} at {address:#x}"),
-        YuvLayout::TwoPlane420 {
+        YuvLayout::TwoPlane422 {
             chroma,
             chroma_stride,
         } => format!(
-            "{width}x{height} two-plane 4:2:0 luma stride {stride:#x} at {address:#x}, \
+            "{width}x{height} two-plane 4:2:2 luma stride {stride:#x} at {address:#x}, \
              chroma stride {chroma_stride:#x} at {chroma:#x}"
         ),
     };
@@ -891,70 +919,41 @@ fn check_geometry(
     Ok(())
 }
 
-/// Writes packed 4:2:2 lines (Y0, Y1, Cb, Cr; `emit` order, top first) as two-plane 4:2:0:
-/// the Y bytes of each line to the luma plane, and the Cb, Cr of each pair of lines, averaged
-/// (rounding up, like the codec's packed-to-I420 conversion), to one chroma line. The last
-/// line of an odd height is its own pair.
+/// Writes packed 4:2:2 lines (Y0, Y1, Cb, Cr) as two-plane 4:2:2: the Y bytes of each line to
+/// the luma plane and its Cb, Cr bytes to the chroma plane.
 struct TwoPlaneWriter {
     address: u64,
     stride: u32,
     chroma: u64,
     chroma_stride: u32,
-    height: usize,
-    even: Vec<u8>,
     line: Vec<u8>,
 }
 impl TwoPlaneWriter {
-    fn new(
-        address: u64,
-        stride: u32,
-        chroma: u64,
-        chroma_stride: u32,
-        width: usize,
-        height: usize,
-    ) -> Self {
+    fn new(address: u64, stride: u32, chroma: u64, chroma_stride: u32, width: usize) -> Self {
         Self {
             address,
             stride,
             chroma,
             chroma_stride,
-            height,
-            even: vec![0; width * 2],
             line: vec![0; width],
         }
     }
     fn row(&mut self, cx: &mut Cx<'_>, y: usize, packed: &[u8]) -> Result<(), String> {
-        for (pair, px) in packed.as_chunks::<4>().0.iter().enumerate() {
-            self.line[pair * 2] = px[0];
-            self.line[pair * 2 + 1] = px[1];
-        }
-        cx.ram_write(self.address + y as u64 * u64::from(self.stride), &self.line)?;
-        if y.is_multiple_of(2) {
-            self.even.copy_from_slice(packed);
-            if y + 1 < self.height {
-                return Ok(());
+        for (plane, stride, first) in [
+            (self.address, self.stride, 0),
+            (self.chroma, self.chroma_stride, 2),
+        ] {
+            for (pair, px) in packed.as_chunks::<4>().0.iter().enumerate() {
+                self.line[pair * 2..][..2].copy_from_slice(&px[first..first + 2]);
             }
+            cx.ram_write(plane + y as u64 * u64::from(stride), &self.line)?;
         }
-        for (pair, (a, b)) in self
-            .even
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(packed.as_chunks::<4>().0.iter())
-            .enumerate()
-        {
-            self.line[pair * 2] = (u16::from(a[2]) + u16::from(b[2])).div_ceil(2) as u8;
-            self.line[pair * 2 + 1] = (u16::from(a[3]) + u16::from(b[3])).div_ceil(2) as u8;
-        }
-        cx.ram_write(
-            self.chroma + (y / 2) as u64 * u64::from(self.chroma_stride),
-            &self.line,
-        )
+        Ok(())
     }
 }
 
 /// The declared flat source ([`paint`]) in any [`YuvLayout`]: a packed 4:2:2 output goes
-/// through [`paint`] unchanged; a two-plane 4:2:0 output gets Y = `luma` and Cb = Cr = 128.
+/// through [`paint`] unchanged; a two-plane output gets Y = `luma` and Cb = Cr = 128.
 pub fn paint_layout(
     cx: &mut Cx<'_>,
     address: u64,
@@ -964,7 +963,7 @@ pub fn paint_layout(
     layout: YuvLayout,
     luma: u8,
 ) -> Result<(), String> {
-    let YuvLayout::TwoPlane420 {
+    let YuvLayout::TwoPlane422 {
         chroma,
         chroma_stride,
     } = layout
@@ -980,7 +979,7 @@ pub fn paint_layout(
         cx.ram_write(address + y * u64::from(stride), &y_line)?;
     }
     let c_line = vec![128; width as usize];
-    for y in 0..u64::from(height.div_ceil(2)) {
+    for y in 0..u64::from(height) {
         cx.ram_write(chroma + y * u64::from(chroma_stride), &c_line)?;
     }
     Ok(())
@@ -988,8 +987,8 @@ pub fn paint_layout(
 
 /// Host-supplied virtual scene for a YCbCr output: the board's picture ([`scene_of`]). Colour bars carry a marker that moves with `frame`; a BMP is scaled
 /// (nearest neighbour) to the output; a live scene's newest frame is scaled bilinearly. A packed
-/// 4:2:2 output matches [`paint`]: Y0,Y1,Cb,Cr per pixel pair. A two-plane 4:2:0 output gets
-/// the same picture as a Y plane and a Cb,Cr plane ([`YuvLayout::TwoPlane420`]).
+/// 4:2:2 output matches [`paint`]: Y0,Y1,Cb,Cr per pixel pair. A two-plane output gets the same
+/// picture as a Y plane and a Cb,Cr plane ([`YuvLayout::TwoPlane422`]).
 /// Returns `false` when the board shows no picture, so the caller paints its declared flat
 /// source.
 pub fn paint_scene(
@@ -1065,11 +1064,11 @@ pub fn paint_scene_with(
                 })?
             }
         }
-        YuvLayout::TwoPlane420 {
+        YuvLayout::TwoPlane422 {
             chroma,
             chroma_stride,
         } => {
-            let mut writer = TwoPlaneWriter::new(address, stride, chroma, chroma_stride, w, h);
+            let mut writer = TwoPlaneWriter::new(address, stride, chroma, chroma_stride, w);
             rows_422_mapped(&view, w, h, Some(marker), map.as_ref(), color, |y, row| {
                 writer.row(cx, y, row)
             })?
@@ -1142,6 +1141,22 @@ pub fn half_422(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ten_bit_lines_hold_three_samples_in_a_word() {
+        assert_eq!(ten_bit_bytes(1920), 2560);
+        assert_eq!(ten_bit_bytes(4), 8);
+        let samples = [0x001, 0x200, 0x3ff, 0x16a];
+        let line = ten_bit_line(&samples);
+        let word = |at: usize| u32::from_le_bytes(line[at..at + 4].try_into().unwrap());
+        assert_eq!(line.len(), 8);
+        assert_eq!(word(0), 0x001 | 0x200 << 10 | 0x3ff << 20);
+        assert_eq!(word(4), 0x16a);
+        let back: Vec<u16> = (0..samples.len())
+            .map(|x| ten_bit_sample(&line, x))
+            .collect();
+        assert_eq!(back, samples);
+    }
 
     /// A picture's brightness is a finite number of stops within ±30; a refused value keeps
     /// the brightness it had.
@@ -1293,11 +1308,11 @@ mod tests {
         }
     }
 
-    /// X-T5 FHD movie MOVDC channel 2 (1920x1080, stride 0xc00) fits as two-plane 4:2:0 but
-    /// not as packed 4:2:2, and every refusal names the geometry.
+    /// X-T5 FHD movie MOVDC channel 2 (1920x1080, stride 0xc00) fits as two planes but not as
+    /// packed 4:2:2, and every refusal names the geometry.
     #[test]
     fn two_plane_geometry_accepts_the_fhd_movie_output_and_names_refusals() {
-        let two_plane = YuvLayout::TwoPlane420 {
+        let two_plane = YuvLayout::TwoPlane422 {
             chroma: 0x1_cdf0_f000,
             chroma_stride: 0xc00,
         };
@@ -1323,17 +1338,17 @@ mod tests {
             (8192, 8192, 0x4000, 0x1000, 0x4000),
             (1919, 1080, 0xc00, 0x1000, 0xc00),
         ] {
-            let layout = YuvLayout::TwoPlane420 {
+            let layout = YuvLayout::TwoPlane422 {
                 chroma,
                 chroma_stride,
             };
             let error = check_geometry(0x1000, width, height, stride, layout).unwrap_err();
             assert!(
-                error.contains(&format!("{width}x{height} two-plane 4:2:0")),
+                error.contains(&format!("{width}x{height} two-plane 4:2:2")),
                 "{error}"
             );
         }
-        let overflow = YuvLayout::TwoPlane420 {
+        let overflow = YuvLayout::TwoPlane422 {
             chroma: u64::MAX - 8,
             chroma_stride: 16,
         };
@@ -1344,13 +1359,13 @@ mod tests {
         );
     }
 
-    /// The two-plane writer gives the packed lines' Y bytes and, per pair of lines, their
-    /// Cb,Cr averaged rounding up; an odd last line is its own pair.
+    /// The two-plane writer gives each packed line's Y bytes and its Cb,Cr bytes to a line of
+    /// their planes.
     #[test]
-    fn two_plane_writer_splits_packed_lines_into_luma_and_half_height_chroma() {
+    fn two_plane_writer_splits_packed_lines_into_luma_and_chroma() {
         use fujimod_emulator_devices::test_host::recording::RecordingHost;
         const BASE: u64 = 0x1000;
-        let (width, height, stride, chroma_stride) = (8usize, 5usize, 12u32, 16u32);
+        let (width, height, stride, chroma_stride) = (8usize, 3usize, 12u32, 16u32);
         let chroma = BASE + 0x100;
         let mut host = RecordingHost {
             ram_base: BASE,
@@ -1364,7 +1379,7 @@ mod tests {
                     .collect()
             })
             .collect();
-        let mut writer = TwoPlaneWriter::new(BASE, stride, chroma, chroma_stride, width, height);
+        let mut writer = TwoPlaneWriter::new(BASE, stride, chroma, chroma_stride, width);
         let mut cx = Cx::new(&mut host, 0, 0, 0);
         for (y, line) in lines.iter().enumerate() {
             writer.row(&mut cx, y, line).unwrap();
@@ -1384,7 +1399,7 @@ mod tests {
                     .all(|v| *v == 0x55)
             );
         }
-        for (row, (cb, cr)) in [(101, 200), (103, 198), (104, 196)].into_iter().enumerate() {
+        for (row, (cb, cr)) in [(100, 200), (101, 199), (102, 198)].into_iter().enumerate() {
             let at = 0x100 + row * chroma_stride as usize;
             assert_eq!(
                 &host.ram[at..at + width],

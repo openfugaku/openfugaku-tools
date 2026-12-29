@@ -44,12 +44,12 @@ dram = true
 # (0x63ee820 -> sqlite3_config(SQLITE_CONFIG_HEAP) 0x644e164), and the allocator's init
 # (0x63f1238 via 0x644e290) writes heap block headers (0x1d4001004, 0x1e0000ff4) about 0.6 s after
 # PLAY; without this region the run stops there with an unmapped write. Playback also uses
-# fixed buffers in this channel (0x1e0001000, 0x1e0801000, 0x1e3801000; 0x63eec40). As in the
-# X-T5 runner, the first 16 KiB granule stays with the SoC's 4-byte bus-drain read window at
-# 0x1c0000000.
+# fixed buffers in this channel (0x1e0001000, 0x1e0801000, 0x1e3801000; 0x63eec40), and the AAC
+# encoder of an MP4 recording keeps its state at 0x1c0001000, so the channel starts at
+# 0x1c0000000. The SoC's bus drain there is not built.
 [[ram]]
-base = 0x1c0004000
-size = 0x3fffc000
+base = 0x1c0000000
+size = 0x40000000
 dram = true
 
 # DDR PHY register and firmware space, two PHYs of 0x1a0000 bytes (the X-T5 runner gives its DDR

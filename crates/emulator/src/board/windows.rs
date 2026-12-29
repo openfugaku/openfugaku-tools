@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 // Give each runnable A-profile processor short, nonoverlapping grants while
 // that hardware work is live.
 const SOFTWARE_INTERRUPT_GRANT: u64 = 256;
+/// How often the peers wait for a late recipient that does not end its software
+/// interrupt. It may need one of them.
+const FRUITLESS_HOLDS: u32 = 2;
 
 /// The instructions one processor runs per turn while software interrupt work
 /// is live. A processor's own hint may ask for more to amortize its handoff,
@@ -80,26 +83,29 @@ enum WindowPass {
     },
 }
 
+/// RAM written beside running processors: the core that knows of it, or `usize::MAX` for a device,
+/// then the physical address and the size.
+#[cfg(not(target_os = "emscripten"))]
+pub(super) type OverlapWrite = (usize, u64, usize);
+
+/// What a settlement beside the next window's processors tells them once they stop: its signals
+/// and where it wrote RAM. The bytes themselves are in memory already.
 #[cfg(not(target_os = "emscripten"))]
 #[derive(Default)]
 pub(super) struct OverlapEffects {
-    pub(super) dma: Vec<parallel_bus::DmaWrite>,
     pub(super) signals: Vec<parallel_bus::Effect>,
-    pub(super) domain_writes: Vec<(usize, u64, usize)>,
+    pub(super) writes: Vec<OverlapWrite>,
 }
 
 #[cfg(not(target_os = "emscripten"))]
 impl OverlapEffects {
     fn publish(self, state: &mut State, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
-        for (owner, physical, bytes) in self.domain_writes {
+        for (owner, physical, bytes) in self.writes {
             state
                 .memory
                 .note_domain_write(cpus, owner, physical, bytes)?;
         }
         state.with_host(cpus, |bus, host| {
-            for (_, address, bytes) in self.dma {
-                host.ram_write(address, &bytes)?;
-            }
             for signal in self.signals {
                 signal.apply(bus, host)?;
             }
@@ -326,16 +332,12 @@ impl Board {
                     && !state.memory.watching_writes()
                     && state.bus.try_lend_worker_devices();
                 if host_devices {
-                    let previous_writes = carried
-                        .as_mut()
-                        .map_or_else(Vec::new, |effects| std::mem::take(&mut effects.dma));
                     self.window_services.begin(
                         state.memory.dma_view(),
                         state.device_workers,
                         state.bus.len(),
                         state.timeline.device_events_through(end),
                         &state.mprofile,
-                        previous_writes,
                     );
                 }
             }
@@ -373,12 +375,11 @@ impl Board {
         #[cfg(target_os = "emscripten")]
         let dma_poll_stop = false;
         #[cfg(not(target_os = "emscripten"))]
-        let (previous_writes, worker_effects, sources) = if host_devices {
+        let (worker_effects, sources) = if host_devices {
             let sources = state.bus.recover_worker_devices();
-            let (previous, effects) = self.window_services.finish(&mut state.mprofile);
-            (previous, effects, sources)
+            (self.window_services.finish(&mut state.mprofile), sources)
         } else {
-            (Vec::new(), Vec::new(), Vec::new())
+            (Vec::new(), Vec::new())
         };
         state.active_slice = None;
         state.code_run = RunCode::Unknown;
@@ -393,10 +394,7 @@ impl Board {
             end
         };
         #[cfg(not(target_os = "emscripten"))]
-        if let Some(mut effects) = carried {
-            if host_devices {
-                effects.dma = previous_writes;
-            }
+        if let Some(effects) = carried {
             effects.publish(&mut state, &self.cpus)?;
             if allow_overlap {
                 // Deliver the preceding window's signals after joining this
@@ -724,6 +722,36 @@ impl Board {
         // preceding settlement. Park the early runs before admitting a new
         // coordinated cohort, whose members all have to enroll at dispatch.
         let restart = early_cohort && bounded.active();
+        // The targets of a multicast SGI often sleep when it is sent. Wake
+        // them before counting the peers, so that they start and stop beside
+        // the sender. Waking one by one inside an uncoordinated pass, a target
+        // can exhaust its allowance or lose its host thread halfway through a
+        // rendezvous, and the sender clears the flags for its next request
+        // before that target has seen them all.
+        if !restart && bounded == SoftwareInterruptWork::Multicast {
+            for (core, done) in completed.iter_mut().enumerate() {
+                if *done && is_window_aprofile(self.cpus[core].model()) {
+                    *done = !self.wake_window_sleeper(core)?;
+                }
+            }
+        }
+        // Recipients of a multicast SGI meet at flags in memory. The first one
+        // to end the interrupt has seen all flags set, but one whose host
+        // thread was paused may not have, and the next request clears them. The
+        // other cores wait until it has ended the interrupt too.
+        let late = self.state.borrow().late_recipients();
+        if late == 0 {
+            self.fruitless_holds.set(0);
+        }
+        let is_late = |core: usize| late & (1 << core) != 0;
+        let hold = !restart
+            && self.fruitless_holds.get() < FRUITLESS_HOLDS
+            && (completed.iter().enumerate()).any(|(core, done)| !done && is_late(core));
+        if hold {
+            for (core, done) in completed.iter_mut().enumerate() {
+                *done |= is_window_aprofile(self.cpus[core].model()) && !is_late(core);
+            }
+        }
         let native_time_scale = if bounded.active() {
             NonZeroU64::MIN
         } else {
@@ -791,6 +819,7 @@ impl Board {
             if !stopping
                 && !boundary_change
                 && failure.is_none()
+                && !hold
                 && start.is_none()
                 && turns.is_none()
                 && runs.iter().any(Option::is_some)
@@ -872,8 +901,9 @@ impl Board {
                                 failure.get_or_insert_with(|| error.to_string());
                             }
                             if !stopping && is_window_aprofile(cpu.model()) {
-                                boundary_change |=
-                                    self.state.borrow().software_interrupt_work() != bounded;
+                                let state = self.state.borrow();
+                                boundary_change |= state.software_interrupt_work() != bounded
+                                    || state.late_recipients() != late;
                             }
                             made_progress = true;
                             if stopping {
@@ -959,7 +989,8 @@ impl Board {
                         {
                             failure = Some(error);
                         }
-                        boundary_change |= state.software_interrupt_work() != bounded;
+                        boundary_change |= state.software_interrupt_work() != bounded
+                            || state.late_recipients() != late;
                     }
                 }
                 if stopping
@@ -1086,7 +1117,14 @@ impl Board {
                 // The owner's own error explains a worker's generic
                 // "owner callback failed", so it comes first.
                 let error = self.state.borrow_mut().error.take();
-                return error.or(failure).map_or(Ok(boundary_change), Err);
+                // The late ones sleep or have spent their allowance.
+                let fruitless = hold && !stopping;
+                if fruitless {
+                    self.fruitless_holds.set(self.fruitless_holds.get() + 1);
+                }
+                return error
+                    .or(failure)
+                    .map_or(Ok(boundary_change || fruitless), Err);
             }
             if !made_progress && !poll_for_window_progress(&self.run_wakeup, generation) {
                 self.run_wakeup.wait_for_change(generation);
@@ -1137,6 +1175,9 @@ impl State {
                 map.gic.software_interrupt_work()
             })
     }
+    fn late_recipients(&self) -> u64 {
+        (self.interrupts.as_ref()).map_or(0, |map| map.gic.late_recipients())
+    }
 
     pub(super) fn window_tick(&self, core: usize) -> Result<Option<u64>, String> {
         self.parallel
@@ -1186,8 +1227,11 @@ impl State {
         // Device events due by the accessor's tick (a command that completes
         // a few ticks after it starts) fire before the access, as between
         // ordered slices; otherwise a poll sees the device frozen at the
-        // window's start until the window ends.
+        // window's start until the window ends. Devices lent to the window
+        // cannot advance here: their port declined the access, so no device
+        // owns the address and the bus answers without one.
         if tick > self.timeline.now()
+            && !self.bus.worker_devices_lent()
             && let Some(end) = self.parallel.as_ref().and_then(|epoch| epoch.fixed_end)
         {
             self.advance_devices(cpus, tick.min(end))?;
@@ -1457,6 +1501,86 @@ mod tests {
         assert_eq!(report.devices[0].samples, 1);
     }
 
+    /// Its event copies one byte, then shows completion in a status word and by interrupt.
+    struct Copier(bool);
+    impl Device for Copier {
+        fn name(&self) -> &'static str {
+            "window-copier"
+        }
+        fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+            u64::from(self.0)
+        }
+        fn write(&mut self, cx: &mut Cx<'_>, _: u64, _: u8, _: u64) {
+            cx.unmodeled();
+        }
+        fn event(&mut self, cx: &mut Cx<'_>, _: u64) {
+            if let Err(error) = cx.ram_write(0x5000, &[7]) {
+                cx.fail(error);
+            }
+            self.0 = true;
+            cx.set_irq(40, true);
+        }
+    }
+
+    /// The next window's processors run beside this settlement and may read the status word before
+    /// the interrupt reaches them, so the byte must already be in memory.
+    #[test]
+    fn a_settlement_beside_running_processors_lands_device_data_at_once() {
+        let mut bus = Bus::new(bus::Mode::Strict);
+        bus.register(PORT, 4096, Box::new(Copier(false))).unwrap();
+        let board = fixed_window_board(bus);
+        let mut state = board.state.borrow_mut();
+        state
+            .timeline
+            .schedule(Target::DeviceEvent(0), 50, 1)
+            .unwrap();
+        state.overlap = Some(OverlapEffects::default());
+        state
+            .finish_worker_window(&board.cpus, 100, Vec::new(), Vec::new())
+            .unwrap();
+        let mut byte = [0];
+        state.memory.read_host(0x5000, &mut byte).unwrap();
+        assert_eq!(byte, [7]);
+        let effects = state.overlap.take().unwrap();
+        assert!(matches!(
+            effects.signals[..],
+            [parallel_bus::Effect::SpiLevel(40, true)]
+        ));
+    }
+
+    /// A device with one deadline, which passes before the program's store.
+    struct Timed(Option<u64>);
+    impl Device for Timed {
+        fn name(&self) -> &'static str {
+            "window-timed"
+        }
+        fn read(&mut self, cx: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+            cx.unmodeled();
+            0
+        }
+        fn write(&mut self, cx: &mut Cx<'_>, _: u64, _: u8, _: u64) {
+            cx.unmodeled();
+        }
+        fn next_deadline(&self, _: u64) -> Option<u64> {
+            self.0
+        }
+        fn advance(&mut self, _: &mut Cx<'_>) {
+            self.0 = None;
+        }
+    }
+
+    /// The mapped page is larger than its device. A store past the device is refused by address;
+    /// it must not advance the devices, which the window's workers hold.
+    #[test]
+    fn fixed_window_refuses_a_store_beside_a_device_with_a_due_deadline() {
+        let mut bus = Bus::new(bus::Mode::Strict);
+        bus.register(PORT, 4096, Box::new(Timed(Some(1)))).unwrap();
+        let mut board = fixed_window_board(bus);
+        set(board.cpu(0).unwrap(), Register::X(1), PORT + 0x1638).unwrap();
+        let error = board.run_until(100, 8).unwrap_err();
+        assert!(error.contains("unmodeled MMIO write4 at 0x9638"), "{error}");
+    }
+
     /// A board with an armed read watch runs its processors one at a time: its hooks read board
     /// state, so they must not run on concurrent window workers.
     #[test]
@@ -1704,6 +1828,214 @@ mod tests {
         assert_eq!(scalar(board.cpu(0).unwrap(), Register::X(0)).unwrap(), 1);
         assert!(board.state.borrow().waiting_event[0]);
         assert!(board.state.borrow().events[1]);
+    }
+
+    /// Three cores of a GICv3 board that takes SGI 11 as a Group 0 interrupt.
+    fn board_with_software_interrupts(released: [bool; 3]) -> Board {
+        use factory::{Graph, MemoryMap, Options, Processor, Ram};
+        use fujimod_emulator_devices::gic::{ProcessorSecurity, SecurityStates};
+        let mut board = Graph {
+            processors: released
+                .map(|released| Processor {
+                    model: Model::ArmV8A,
+                    cpu_backend: Default::default(),
+                    registers: vec![],
+                    released,
+                    parked_until_sgi: false,
+                    mprofile: None,
+                    rprofile: None,
+                })
+                .into(),
+            ram: vec![Ram {
+                base: 0x4000,
+                size: 0x4000,
+            }],
+            dma_mappings: vec![memory::BusMapping::ram(0x4000, 0x4000)],
+            mappings: (0..3)
+                .map(|core| MemoryMap {
+                    core,
+                    address: 0x4000,
+                    physical: 0x4000,
+                    size: 0x4000,
+                    permissions: 7,
+                })
+                .collect(),
+            peripherals: vec![],
+            decoders: vec![],
+            instructions_per_tick: fujimod_emulator_cpu::timeline::Ratio::new(1, 1).unwrap(),
+        }
+        .build(
+            Options::new(RunEngine::Unicorn)
+                .with_translation_cache_size_bytes(1 << 20)
+                .with_parallel_windows(100_000)
+                .unwrap(),
+            Bus::new(bus::Mode::Strict),
+            Some(
+                InterruptMap::gic_v3(
+                    0xfa00_0000,
+                    0xfa08_0000,
+                    0x20000,
+                    3,
+                    64,
+                    SecurityStates::One,
+                )
+                .unwrap(),
+            ),
+        )
+        .unwrap();
+        board
+            .set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        let mut state = board.state.borrow_mut();
+        let gic = &mut state.interrupts.as_mut().unwrap().gic;
+        gic.distributor(0, 0, 4, Some(7)).unwrap();
+        for core in 0..3 {
+            gic.redistributor(core, core, 0x14, 4, Some(0)).unwrap();
+            gic.redistributor(core, core, 0x10100, 4, Some(1 << 11))
+                .unwrap();
+            for (register, value) in [(0xc230, 255), (0xc666, 1)] {
+                gic.system_from(core, register, Some(value), ProcessorSecurity::RESET)
+                    .unwrap();
+            }
+        }
+        drop(state);
+        board
+    }
+
+    /// `core` accesses a register of its GIC CPU interface.
+    fn interrupt_register(board: &Board, core: usize, register: u16, value: Option<u64>) -> u64 {
+        use fujimod_emulator_devices::gic::ProcessorSecurity;
+        let mut state = board.state.borrow_mut();
+        let gic = &mut state.interrupts.as_mut().unwrap().gic;
+        gic.system_from(core, register, value, ProcessorSecurity::RESET)
+            .unwrap()
+    }
+
+    /// Run the first `passes` passes of a window of 100,000 instructions.
+    fn run_window_passes(board: &Board, passes: usize) {
+        let window = board.window_services.begin_processor_window().unwrap();
+        {
+            let mut state = board.state.borrow_mut();
+            let clock = Clock {
+                now: state.timeline.now(),
+                phase: state.timeline.phase(),
+                ratio: state.timeline.ratio(),
+            };
+            let mut epoch = interactive::Epoch::new(
+                3,
+                clock,
+                100_000,
+                fujimod_perf::EngineEndReason::OtherExit,
+            );
+            epoch
+                .set_fixed_clocks(clock.now + 100_000, 100_000, vec![clock; 3])
+                .unwrap();
+            state.parallel = Some(epoch);
+        }
+        for _ in 0..passes {
+            if !board
+                .run_window_processors(NonZeroU64::MIN, &mut None, false)
+                .unwrap()
+            {
+                break;
+            }
+        }
+        board.window_services.set_gic_cohort(None).unwrap();
+        drop(window);
+        board.state.borrow_mut().parallel = None;
+    }
+
+    const NOP: u32 = 0xd503_201f;
+    const ROUND: u32 = 0x9100_0463; // round: add x3, x3, #1
+    const SEND_TO_1_AND_2: u64 = 11 << 24 | 0b110;
+
+    fn load(board: &mut Board, core: usize, address: u64, words: &[u32]) {
+        let bytes: Vec<_> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        board.write_physical(address, &bytes).unwrap();
+        set(board.cpu(core).unwrap(), Register::Pc, address).unwrap();
+    }
+
+    /// Core 0 sent an SGI to two sleeping cores in a run that started before
+    /// its window. The targets must take turns with it from the first pass:
+    /// each measures how far its rounds drift from core 0's.
+    #[test]
+    fn sleeping_targets_of_a_multicast_interrupt_run_beside_its_sender() {
+        let mut board = board_with_software_interrupts([false, true, true]);
+        const AGAIN: u32 = 0x17ff_fffa; // b round
+        let sender = [ROUND, 0xb900_00a3, NOP, NOP, NOP, NOP, AGAIN]; // str w3, [x5]
+        let target = [
+            0xd503_207f, // wfi
+            ROUND,
+            0xb940_00a4, // ldr w4, [x5]
+            0x6b04_0066, // subs w6, w3, w4
+            0x5a86_54c6, // cneg w6, w6, mi
+            0x6b07_00df, // cmp w6, w7
+            0x1a87_80c7, // csel w7, w6, w7, hi
+            AGAIN,
+        ];
+        load(&mut board, 0, 0x4000, &sender);
+        load(&mut board, 1, 0x4100, &target);
+        load(&mut board, 2, 0x4200, &target);
+        for core in 0..3 {
+            set(board.cpu(core).unwrap(), Register::X(5), 0x5000).unwrap();
+        }
+        board.run_until(100, 100_000).unwrap();
+        assert_eq!(board.state.borrow().waiting, [false, true, true]);
+        board.state.borrow_mut().released[0] = true;
+        interrupt_register(&board, 0, 0xc65d, Some(SEND_TO_1_AND_2));
+        run_window_passes(&board, 1);
+        for core in 1..3 {
+            let drift = scalar(board.cpu(core).unwrap(), Register::X(7)).unwrap();
+            assert!(drift * 7 <= 2 * SOFTWARE_INTERRUPT_GRANT, "{drift} rounds");
+        }
+    }
+
+    /// Cores 1 and 2 have acknowledged an SGI of core 0, and core 1 has ended
+    /// it. Cores 0 and 1 count rounds; core 2 runs `late`.
+    fn board_with_a_late_recipient(late: &[u32]) -> Board {
+        let mut board = board_with_software_interrupts([true; 3]);
+        const AGAIN: u32 = 0x17ff_ffff; // b round
+        load(&mut board, 0, 0x4000, &[ROUND, AGAIN]);
+        load(&mut board, 1, 0x4100, &[ROUND, AGAIN]);
+        load(&mut board, 2, 0x4200, &[late, &[ROUND, AGAIN]].concat());
+        set(board.cpu(2).unwrap(), Register::X(4), 11).unwrap();
+        interrupt_register(&board, 0, 0xc65d, Some(SEND_TO_1_AND_2));
+        for core in 1..3 {
+            assert_eq!(interrupt_register(&board, core, 0xc640, None), 11);
+        }
+        interrupt_register(&board, 1, 0xc641, Some(11));
+        assert_eq!(board.state.borrow().late_recipients(), 0b100);
+        board
+    }
+
+    fn rounds(board: &Board) -> [u64; 3] {
+        [0, 1, 2].map(|core| scalar(board.cpu(core).unwrap(), Register::X(3)).unwrap())
+    }
+
+    #[test]
+    fn peers_wait_until_a_late_recipient_has_ended_a_multicast_interrupt() {
+        const END: u32 = 0xd518_c824; // msr icc_eoir0_el1, x4
+        let board = board_with_a_late_recipient(&[NOP, END]);
+        run_window_passes(&board, 1);
+        assert_eq!(board.state.borrow().late_recipients(), 0);
+        assert_eq!(rounds(&board)[..2], [0, 0]);
+        run_window_passes(&board, 1);
+        let rounds = rounds(&board);
+        assert!(rounds.iter().all(|&rounds| rounds > 0), "{rounds:?}");
+    }
+
+    /// It may wait for one of the peers, which then have to run.
+    #[test]
+    fn a_late_recipient_that_ends_nothing_holds_its_peers_only_briefly() {
+        let board = board_with_a_late_recipient(&[]);
+        for _ in 0..FRUITLESS_HOLDS {
+            run_window_passes(&board, 3);
+            let rounds = rounds(&board);
+            assert!(rounds[2] > 0 && rounds[..2] == [0, 0], "{rounds:?}");
+        }
+        run_window_passes(&board, 3);
+        let rounds = rounds(&board);
+        assert!(rounds.iter().all(|&rounds| rounds > 0), "{rounds:?}");
     }
 
     #[test]

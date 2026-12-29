@@ -60,7 +60,13 @@ pub struct Display {
     /// holds. A new host starts its own sequence.
     frames: u64,
     last_rgba: Arc<[u8]>,
+    /// Host only: consecutive scanouts whose registers did not decode. A
+    /// commit that is still running at the scanout leaves part of an update (a
+    /// torn update); that frame keeps the last image, and only a state that
+    /// persists over `TORN_LIMIT` scanouts is an error.
+    torn: u32,
 }
+const TORN_LIMIT: u32 = 8;
 impl Display {
     pub fn new(base: u64, clocks: Clocks, config: Config) -> Result<Self, String> {
         let bank = match base {
@@ -98,6 +104,7 @@ impl Display {
             input: None,
             frames: 0,
             last_rgba: Arc::default(),
+            torn: 0,
         })
     }
     fn publish_fast_view(&self) {
@@ -186,7 +193,21 @@ impl Display {
                 )
             }),
         };
-        let (planes, messages) = decoder.planes(|a, n| cx.ram_bytes(a, n))?;
+        let (planes, messages) = match decoder.planes(|a, n| cx.ram_bytes(a, n)) {
+            Ok(decoded) => {
+                self.torn = 0;
+                decoded
+            }
+            Err(error) if self.torn < TORN_LIMIT => {
+                self.torn += 1;
+                cx.log(&format!(
+                    "display bank{} keeps its last image: {error}",
+                    self.bank
+                ));
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
         for message in messages {
             cx.log(&message);
         }
@@ -283,6 +304,7 @@ impl Display {
         self.input = None;
         self.blank = None;
         self.needs_publication = true;
+        self.torn = 0;
     }
     fn validate_state(&self, state: &State) -> Result<(), String> {
         if state.regs.len() != 0x7d4 / 4
@@ -407,10 +429,13 @@ impl Device for Display {
                 self.publish_fast_view();
                 return;
             }
-            // Category2 invokes the native commit. Scanout at the following
-            // phase observes the registers published during sync/back porch.
+            // Category2 invokes the native commit, which can outlast sync and
+            // back porch: X100VI 1.31 writes 185 registers, and a trapped
+            // write takes the hypervisor engine microseconds. The panel reads
+            // its lines through the whole active area, so one capture stands
+            // for the frame at the end of that area, after the commit.
             let category = [2, 0, 1][self.state.phase];
-            if self.state.phase == 1 {
+            if self.state.phase == 2 {
                 if let Err(e) = self.scanout(cx) {
                     cx.fail(e);
                     return;
@@ -690,6 +715,35 @@ mod tests {
         d.event(&mut cx, token);
         assert_eq!(cx.refusal(), None);
     }
+    /// Runs until `phase` is due: 1 starts the active area, 2 ends it with
+    /// the scanout. Category 2, which invokes the commit, precedes both.
+    fn before(phase: usize, d: &mut Display, h: &mut OutputHost) {
+        while d.state.phase != phase {
+            due(d, h);
+        }
+    }
+    /// The refusal of the next scanout, if any.
+    fn next_scanout(d: &mut Display, h: &mut OutputHost) -> Option<String> {
+        before(2, d, h);
+        h.now = d.next_deadline(h.now).unwrap();
+        let mut cx = Cx::new(h, 0, 0, 0);
+        d.advance(&mut cx);
+        cx.take_refusal()
+    }
+    /// Registers that do not decode keep the last image for `TORN_LIMIT`
+    /// scanouts (a torn update) and refuse at the next; none publishes.
+    fn refusal_after_torn_scanouts(d: &mut Display, h: &mut OutputHost) -> String {
+        let frames = h.frames.len();
+        for scanout in 0..TORN_LIMIT {
+            assert_eq!(next_scanout(d, h), None, "scanout {scanout}");
+        }
+        before(2, d, h);
+        let irqs = h.irqs.len();
+        let refusal = next_scanout(d, h).expect("a persistent decode error refuses");
+        assert_eq!(h.irqs.len(), irqs);
+        assert_eq!(h.frames.len(), frames);
+        refusal
+    }
     fn setup(bank: usize) -> (Display, OutputHost) {
         let mut h = OutputHost {
             ram: vec![0; 256],
@@ -937,8 +991,7 @@ mod tests {
         write(&mut d, &mut h, base + 0x14, 2);
         write(&mut d, &mut h, base + 0x24, 2);
         write(&mut d, &mut h, base + 8, 0);
-        due(&mut d, &mut h);
-        due(&mut d, &mut h);
+        assert_eq!(next_scanout(&mut d, &mut h), None);
         assert_eq!(h.frames.len(), 1);
         assert_eq!(
             (h.frames[0].output, h.frames[0].width, h.frames[0].height),
@@ -998,8 +1051,7 @@ mod tests {
         ] {
             write(&mut d, &mut h, base + o, v);
         }
-        due(&mut d, &mut h);
-        due(&mut d, &mut h);
+        assert_eq!(next_scanout(&mut d, &mut h), None);
         assert_eq!(
             h.frames[0].rgba.as_ref(),
             &[
@@ -1008,18 +1060,92 @@ mod tests {
         );
         // 10-bit three-per-word packing (control bit 8) is not decoded.
         write(&mut d, &mut h, base + a + 0x10, 0x100);
-        due(&mut d, &mut h);
-        due(&mut d, &mut h);
-        h.now = d.next_deadline(h.now).unwrap();
-        let irqs = h.irqs.len();
-        let mut cx = Cx::new(&mut h, 0, 0, 0);
-        d.advance(&mut cx);
-        let refusal = cx.refusal().unwrap();
+        let refusal = refusal_after_torn_scanouts(&mut d, &mut h);
         assert!(refusal.contains("fractional phase"), "{refusal}");
         assert!(refusal.contains("group0"), "{refusal}");
         assert!(refusal.contains("+10(control)=0x100"), "{refusal}");
-        assert_eq!(h.irqs.len(), irqs);
         assert_eq!(h.frames.len(), 1);
+    }
+    /// The group 2 registers of one packed 4:2:2 frame of gray rows, in the
+    /// order of the X100VI 1.31 commit. Movie playback programs each frame as
+    /// both planes.
+    fn picture_commit(address: u64, stride: u64, size: u64) -> [(u64, u64); 10] {
+        [
+            (0, 1),
+            (4, address),
+            (8, 1),
+            (0xc, address),
+            (0x14, stride),
+            (0x10, 0),
+            (0x18, size),
+            (0x1c, 0),
+            (0x20, size),
+            (0x24, 0x10001000),
+        ]
+    }
+    /// Bank 1 showing a black 2x2 picture on group 2, with a white one of 2x1
+    /// at another stride in memory. Returns the group's base.
+    fn playback() -> (Display, OutputHost, u64) {
+        let (mut d, mut h) = setup(1);
+        let group = d.base() + 0x3fc;
+        h.ram[128..160].copy_from_slice(&[16, 16, 128, 128].repeat(8));
+        h.ram[160..192].copy_from_slice(&[235, 235, 128, 128].repeat(8));
+        write(&mut d, &mut h, group - 0x3fc + 8, 1 << 4);
+        for (o, v) in picture_commit(128, 8, 0x20002) {
+            write(&mut d, &mut h, group + o, v);
+        }
+        assert_eq!(next_scanout(&mut d, &mut h), None);
+        assert_eq!(h.frames.len(), 1);
+        assert_eq!(h.frames[0].rgba.as_ref(), [0, 0, 0, 255].repeat(4));
+        (d, h, group)
+    }
+    /// Wherever the start of the active area cuts the commit, the frame shows
+    /// the complete update: neither a refusal nor a mix of both pictures.
+    #[test]
+    fn a_commit_that_outlasts_the_back_porch_is_scanned_out_complete() {
+        let update = picture_commit(160, 16, 0x10002);
+        for written in 0..=update.len() {
+            let (mut d, mut h, group) = playback();
+            let logs = h.logs.len();
+            before(1, &mut d, &mut h);
+            for (o, v) in &update[..written] {
+                write(&mut d, &mut h, group + o, *v);
+            }
+            before(2, &mut d, &mut h);
+            assert_eq!(h.frames.len(), 1, "{written} writes");
+            for (o, v) in &update[written..] {
+                write(&mut d, &mut h, group + o, *v);
+            }
+            assert_eq!(next_scanout(&mut d, &mut h), None, "{written} writes");
+            assert_eq!(h.logs[logs..], ["display bank1 frame2 2x1"]);
+            assert_eq!(h.frames[1].rgba.as_ref(), &[255; 8], "{written} writes");
+        }
+    }
+    #[test]
+    fn a_torn_update_keeps_the_last_image_and_a_completed_one_resumes() {
+        let update = picture_commit(160, 16, 0x10002);
+        for (written, reason) in [
+            // The first address is new and the second still names the old frame.
+            (2, "second plane differs"),
+            // The source is one row and the work size still has two.
+            (7, "exceeds programmed dimensions"),
+        ] {
+            let (mut d, mut h, group) = playback();
+            before(2, &mut d, &mut h);
+            for (o, v) in &update[..written] {
+                write(&mut d, &mut h, group + o, *v);
+            }
+            assert_eq!(next_scanout(&mut d, &mut h), None);
+            assert_eq!(h.frames.len(), 1, "{reason}");
+            assert!(h.logs.last().unwrap().contains(reason), "{:?}", h.logs);
+            for (o, v) in &update[written..] {
+                write(&mut d, &mut h, group + o, *v);
+            }
+            assert_eq!(next_scanout(&mut d, &mut h), None);
+            assert_eq!(h.frames.len(), 2, "{reason}");
+            assert_eq!(h.frames[1].rgba.as_ref(), &[255; 8]);
+            assert_eq!(d.torn, 0);
+        }
     }
     #[test]
     fn converter_publication_binds_a_pair_and_corrupt_headers_still_refuse() {
@@ -1072,6 +1198,9 @@ mod tests {
         assert_eq!(h.frames[1].rgba.as_ref(), &[255; 16]);
         assert_eq!(h.frames[1].sequence, 2);
         h.ram[108] = 1;
+        for _ in 0..TORN_LIMIT {
+            d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).unwrap();
+        }
         assert!(d.scanout(&mut Cx::new(&mut h, 0, 0, 0)).is_err());
         assert_eq!(h.frames.len(), 2);
     }

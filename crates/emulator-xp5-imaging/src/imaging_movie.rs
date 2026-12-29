@@ -1,8 +1,8 @@
 //! Modelled movie data path of the X-T5 4.31 (opt-in, `XT5_MOVIE_PATH=real`). In the YC modes
 //! (FHD) the frame that the MOVDC movie channel develops reaches the H.264 encoder input
-//! ("aEncYC") through RIFP (inline YC) -> RESZ (two-plane 4:2:0) -> TNR. In the RAW modes
-//! (4K) the sensor RAW of each frame reaches it through RIFP (RAW develop, inline) -> RESZ
-//! (two-plane 4:2:0), with no TNR run.
+//! ("aEncYC") through RIFP (inline YC) -> RESZ (two-plane 4:2:0, or 4:2:2 for H.265 4:2:2) ->
+//! TNR. In the RAW modes (4K) the sensor RAW of each frame reaches it through RIFP (RAW
+//! develop, inline) -> RESZ (the same two planes), with no TNR run.
 //!
 //! # Where the encoder input comes from
 //!
@@ -32,7 +32,7 @@
 //!
 //! | stage | words |
 //! |---|---|
-//! | MOVDC 0xff972000 | +0x08 0x101 (two-plane 4:2:0), Y 0x9df80000, C 0x1_cfc54000, pitch 0xc00, 1920x1080 |
+//! | MOVDC 0xff972000 | +0x08 0x101 (two-plane 4:2:2), Y 0x9df80000, C 0x1_cfc54000, pitch 0xc00, 1920x1080 |
 //! | RIFP 0xffd02000 | +0x08 0x10006012 (bits 1..0 = 2), input Y +0x0c 0x9d9a7000, C +0x14/+0x18 0x1_cf67b000, pitch +0x1c 0xc00, +0x20 0x045a0780, +0x28 0x77f, +0x2c 0x437, output +0x40 0xa5401000 / +0x48 0x1_d70d5800, +0x134..+0x13c 0x05000000 |
 //! | RESZ 0xffd0c000 | +0x10 0x10000121, 1920x1080 -> 1920x1080, source words 0 (inline), destination 0xa5401000 / 0x1_d70d5800 pitch 0x1600 |
 //! | TNR 0xffd24000 | +0x08 0x110011, current 0xa5401000 / 0x1_d70d5800, reference 0x6f7f3000 / 0x6fdcc000, output 0x703a5000 / 0x7097e000, pitches 0x1600, +0x80 0x04380780 |
@@ -75,7 +75,7 @@
 //!   address 0 waits for the RIFP run that follows it and is served when that run ends
 //!   ([`super::still::Resz`], [`super::still::RESZ_QUEUED`]).
 //! * RIFP, YC modes ([`rifp_inline_picture`]): a queued run with mode 2 (+0x08 bits 1..0) and
-//!   an input second plane is a two-plane 4:2:0 YC input. The picture of pixels and lines
+//!   an input second plane is a two-plane 4:2:2 YC input. The picture of pixels and lines
 //!   0..=last (+0x28 / +0x2c) from crop origin +0x24 of the input planes is the inline
 //!   picture, which the waiting RESZ start scales
 //!   ([`super::still::ReszJob::scale_two_plane`]). RIFP itself writes nothing: its output
@@ -97,12 +97,15 @@
 use super::still::{ReszJob, YcPicture};
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{Cx, Device};
-use fujimod_emulator_imaging::{frame::ycbcr, xtrans};
+use fujimod_emulator_imaging::{
+    frame::{ten_bit_bytes, ycbcr},
+    xtrans,
+};
 use fujimod_emulator_sensor_input::sensor::Sensor;
 use fujimod_emulator_xp5_io::completion_stub::CompletionStub;
 use serde_json::Value;
 
-/// RIFP: the two-plane 4:2:0 inline picture of a movie run (see the module notes) from the
+/// RIFP: the two-plane 4:2:2 inline picture of a movie run (see the module notes) from the
 /// RIFP words `word`, `None` when the run is not a mode 2 run with an input second plane.
 pub fn rifp_inline_picture(word: impl Fn(u64) -> u32) -> Option<Result<YcPicture, String>> {
     let address = |low: u64| u64::from(word(low)) | (u64::from(word(low + 4) & 7) << 32);
@@ -127,7 +130,6 @@ pub fn rifp_inline_picture(word: impl Fn(u64) -> u32) -> Option<Result<YcPicture
     };
     if luma == 0
         || origin.0 % 2 != 0
-        || origin.1 % 2 != 0
         || size.0 % 2 != 0
         || origin.0 + size.0 > input.0
         || origin.1 + size.1 > input.1
@@ -143,8 +145,16 @@ pub fn rifp_inline_picture(word: impl Fn(u64) -> u32) -> Option<Result<YcPicture
         pitch,
         width: size.0 as u32,
         lines: size.1 as u32,
-        chroma: Some(chroma + origin.1 / 2 * pitch + origin.0),
+        chroma: Some(chroma + origin.1 * pitch + origin.0),
     }))
+}
+
+/// Whether the run develops the whole sensor frame at its own size (+0x08 0x10222010: the RAW
+/// modes of the module notes), into a class-2 (H.264) or a class-3 or class-1 RESZ start (H.265
+/// 4:2:0 or 4:2:2; X100VI 1.31 4K HQ and 6.2K). Its develop is [`super::still::rifp_into_resz`],
+/// not [`rifp_raw_movie`].
+pub fn rifp_whole_frame(word: impl Fn(u64) -> u32) -> bool {
+    word(0x08) == 0x1022_2010
 }
 
 /// Develop the first packed RAW12 stripe into the class-3 RESZ inline input.
@@ -158,7 +168,14 @@ pub fn rifp_raw_movie(
         || (word(0x14) | word(0x18) | word(0x24) | word(0x40) | word(0x44)) != 0
         || word(0x10) & !7 != 0
     {
-        return Err("unsupported RIFP RAW movie mode or stripe layout".into());
+        let words: Vec<_> = (0x08..0x50)
+            .step_by(4)
+            .map(|offset| format!("+{offset:#x} {:#x}", word(offset)))
+            .collect();
+        return Err(format!(
+            "unsupported RIFP RAW movie mode or stripe layout: {}",
+            words.join(", ")
+        ));
     }
     let pitch = word(0x1c) as usize;
     let input = u64::from(word(0x0c)) | (u64::from(word(0x10) & 7) << 32);
@@ -210,12 +227,15 @@ pub fn rifp_raw_movie(
 }
 
 /// TNR 0xffd24000 (kind `imaging-tnr`): a completion stub that, at each start, writes the
-/// engine's output from its registers: the current two-plane 4:2:0 picture, copied to the output
+/// engine's output from its registers: the current two-plane picture, copied to the output
 /// planes. A temporal filter weighs the reference (the previous output) against the current
 /// picture; the weights are not decoded, so the output is the current picture, which a still
 /// scene leaves unchanged by the filter. A start whose layout the model cannot follow is logged
 /// and only completes. Registers:
 ///
+/// * +0x08: the sample form of the pictures in bits 3..0 (and 7..4 and 19..16): 1 for H.264
+///   movies, 3 for H.265 4:2:0 and 2 for H.265 4:2:2 ones (X100VI 1.31). So bit 0 is half as many
+///   chroma as luma lines and bit 1 is 10-bit samples ([`ten_bit_bytes`]) `[INFERRED]`;
 /// * +0x20 / +0x24 and +0x28 / +0x2c: current Y and C (address bits 31..0 / 34..32);
 /// * +0x30 / +0x34 and +0x38 / +0x3c: reference Y and C (the previous output; not read);
 /// * +0x50 / +0x54 and +0x58 / +0x5c: output Y and C;
@@ -240,6 +260,12 @@ impl Tnr {
         let (out_luma, out_chroma) = (address(0x50), address(0x58));
         let (width, lines) = (u64::from(word(0x80) & 0xffff), u64::from(word(0x80) >> 16));
         let pitches = [pitch(0x60), pitch(0x64), pitch(0x78), pitch(0x7c)];
+        let mode = word(0x08);
+        // The bytes of a line, luma samples or chroma pairs.
+        let line = match mode & 2 {
+            0 => width,
+            _ => ten_bit_bytes(width as usize) as u64,
+        };
         let geometry = format!(
             "TNR: {width}x{lines} current {luma:#x} / {chroma:#x} -> output {out_luma:#x} / \
              {out_chroma:#x}, pitches {:#x} {:#x} -> {:#x} {:#x} (+0x08 mode {:#x}; reference \
@@ -248,7 +274,7 @@ impl Tnr {
             pitches[1],
             pitches[2],
             pitches[3],
-            word(0x08),
+            mode,
             address(0x30),
             address(0x38)
         );
@@ -260,28 +286,26 @@ impl Tnr {
             || width > 8192
             || lines == 0
             || lines > 8192
-            || pitches.iter().any(|&p| p < width)
+            || pitches.iter().any(|&p| p < line)
             || [0x24, 0x2c, 0x54, 0x5c]
                 .iter()
                 .any(|&offset| word(offset) & !7 != 0)
         {
             return Err(format!("{geometry} is outside the modelled layout"));
         }
+        let chroma_lines = match mode & 0xf {
+            2 => lines,
+            _ => lines.div_ceil(2),
+        };
         let planes = [
             (luma, pitches[0], out_luma, pitches[2], lines),
-            (
-                chroma,
-                pitches[1],
-                out_chroma,
-                pitches[3],
-                lines.div_ceil(2),
-            ),
+            (chroma, pitches[1], out_chroma, pitches[3], chroma_lines),
         ];
         for (source, source_pitch, output, output_pitch, rows) in planes {
-            let bytes = cx.ram_bytes(source, (source_pitch * (rows - 1) + width) as usize)?;
+            let bytes = cx.ram_bytes(source, (source_pitch * (rows - 1) + line) as usize)?;
             for y in 0..rows {
                 let at = (y * source_pitch) as usize;
-                cx.ram_write(output + y * output_pitch, &bytes[at..at + width as usize])?;
+                cx.ram_write(output + y * output_pitch, &bytes[at..at + line as usize])?;
             }
         }
         Ok(geometry)
@@ -368,6 +392,23 @@ mod tests {
                 chroma: Some(0x1_cf67_b000),
             }
         );
+        // A crop starts at the same line of both planes.
+        let cropped = rifp_inline_picture(|o| match o {
+            0x24 => 3 << 16 | 2,
+            0x28 => 0x3ff,
+            0x2c => 0x1ff,
+            _ => words(o),
+        });
+        assert_eq!(
+            cropped.unwrap().unwrap(),
+            YcPicture {
+                address: 0x9d9a_7000 + 3 * 0xc00 + 2,
+                pitch: 0xc00,
+                width: 0x400,
+                lines: 0x200,
+                chroma: Some(0x1_cf67_b000 + 3 * 0xc00 + 2),
+            }
+        );
         // The still ConvertToYC mode (bits 1..0 = 0) and a run without a second plane are not.
         assert!(rifp_inline_picture(|o| if o == 0x08 { 0x1122_0000 } else { words(o) }).is_none());
         assert!(
@@ -398,15 +439,16 @@ mod tests {
     }
 
     /// TNR copies the current Y and C planes (4 x 4, pitch 8) to the output (pitch 16) and
-    /// leaves the bytes past each line alone; a layout it cannot follow (both output planes at
-    /// one address) writes nothing.
+    /// leaves the bytes past each line alone: two chroma lines, or four of an H.265 4:2:2 movie,
+    /// whose lines, as those of a 4:2:0 one, have 10-bit samples and thus two words.
+    /// A layout it cannot follow (both output planes at one address) writes nothing.
     #[test]
     fn tnr_copies_the_current_picture_to_the_output() {
         let mut ram = vec![0xeeu8; 0x1000];
         for (i, byte) in ram[..32].iter_mut().enumerate() {
             *byte = i as u8;
         }
-        for (i, byte) in ram[0x100..0x110].iter_mut().enumerate() {
+        for (i, byte) in ram[0x100..0x120].iter_mut().enumerate() {
             *byte = 0x80 | i as u8;
         }
         let mut host = RecordingHost {
@@ -414,9 +456,11 @@ mod tests {
             ram,
             ..Default::default()
         };
-        let program = |tnr: &mut Tnr, host: &mut RecordingHost, out_chroma: u64| {
+        let program = |mode: u64, host: &mut RecordingHost, out_chroma: u64| {
+            let mut tnr = Tnr::new(tnr_stub());
             let mut cx = Cx::new(host, 0, 0, 0);
             for (offset, value) in [
+                (0x08, mode),
                 (0x20, RAM),
                 (0x28, RAM + 0x100),
                 (0x50, RAM + 0x400),
@@ -431,21 +475,21 @@ mod tests {
                 tnr.write(&mut cx, 0xffd2_4000 + offset, 4, value & 0xffff_ffff);
             }
         };
-        program(&mut Tnr::new(tnr_stub()), &mut host, RAM + 0x400);
+        program(0x11_0011, &mut host, RAM + 0x400);
         assert!(host.ram[0x400..0xa00].iter().all(|&b| b == 0xee));
-        program(&mut Tnr::new(tnr_stub()), &mut host, RAM + 0x800);
-        for y in 0..4 {
-            let at = 0x400 + y * 16;
-            assert_eq!(host.ram[at..at + 4], host.ram[y * 8..y * 8 + 4]);
-            assert_eq!(host.ram[at + 4], 0xee);
+        for (mode, bytes, chroma_lines) in [(0x11_0011, 4, 2), (0x13_0033, 8, 2), (0x12_0022, 8, 4)]
+        {
+            host.ram[0x400..0xa00].fill(0xee);
+            program(mode, &mut host, RAM + 0x800);
+            for (source, output, lines) in [(0, 0x400, 4), (0x100, 0x800, chroma_lines)] {
+                for y in 0..lines {
+                    let at = output + y * 16;
+                    let line = source + y * 8;
+                    assert_eq!(host.ram[at..at + bytes], host.ram[line..line + bytes]);
+                    assert_eq!(host.ram[at + bytes], 0xee);
+                }
+                assert_eq!(host.ram[output + lines * 16], 0xee);
+            }
         }
-        for y in 0..2 {
-            let at = 0x800 + y * 16;
-            assert_eq!(
-                host.ram[at..at + 4],
-                host.ram[0x100 + y * 8..0x100 + y * 8 + 4]
-            );
-        }
-        assert_eq!(host.ram[0x820], 0xee);
     }
 }

@@ -1071,6 +1071,16 @@ impl Bus {
         true
     }
 
+    /// Whether the mapped devices are with the window's workers.
+    #[cfg(not(target_os = "emscripten"))]
+    pub(super) fn worker_devices_lent(&self) -> bool {
+        self.windows.iter().any(|node| node.device.lent())
+    }
+    #[cfg(target_os = "emscripten")]
+    pub(super) fn worker_devices_lent(&self) -> bool {
+        false
+    }
+
     #[cfg(not(target_os = "emscripten"))]
     pub(super) fn recover_worker_devices(&mut self) -> Vec<usize> {
         let mut sources = Vec::new();
