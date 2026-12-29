@@ -2690,6 +2690,7 @@ impl Board {
             }
             s.active_slice = Some(slice);
             let entered = s.instructions[core];
+            let mut run_start = entered;
             let irq_entries = s.armv7a_irq_entries(&*self.cpus[core], core);
             s.mprofile_loops.begin_run(core, entered + budget as u64);
             drop(s);
@@ -2829,6 +2830,7 @@ impl Board {
                     let mut s = self.state.borrow_mut();
                     s.sync(&**cpu, core)?;
                     s.accounted[core] = 0;
+                    run_start = s.instructions[core];
                     s.run_entries[core] = 0;
                     if !blocks {
                         limit = budget.saturating_sub((s.instructions[core] - entered) as usize);
@@ -2900,6 +2902,10 @@ impl Board {
                 s.code_run = RunCode::Unknown;
             }
             s.sync(&**cpu, core)?;
+            if s.polls.active[core] && s.execution_policy == ExecutionPolicy::Exact {
+                // Only after the last sync can saved progress include skipped poll rounds.
+                s.accounted[core] = s.instructions[core] - run_start;
+            }
             s.sync_threaded_domain(&self.cpus, core)?;
             if let Some(error) = s.error.take() {
                 return Err(error);

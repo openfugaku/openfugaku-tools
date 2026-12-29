@@ -1,6 +1,7 @@
 //! Poll proofs must inspect the instructions fetched through the guest MMU.
 use super::*;
 use fujimod_catalog_configuration::RunEngine;
+use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{Cx, Device};
 
 const CODE_VA: u64 = 0x10000;
@@ -34,6 +35,21 @@ impl Device for Status {
     fn poll_stable(&self, _: u64, _: u8) -> bool {
         true
     }
+    fn checkpoint(&self) -> Result<Checkpoint, String> {
+        Checkpoint::encode(self.name(), &())
+    }
+}
+
+fn poll_keyframe(board: &Board) -> Vec<u8> {
+    // Give both boards the same polling option for future runs.
+    board.set_poll_loops(true).unwrap();
+    board
+        .checkpoint(None)
+        .unwrap()
+        .export()
+        .unwrap()
+        .to_bytes()
+        .unwrap()
 }
 
 fn code(board: &Board, at: u64, words: &[u32]) {
@@ -186,6 +202,26 @@ fn translated_pure_poll_accelerates_despite_an_impure_physical_decoy() {
         skipped > 80,
         "expected translated poll acceleration, skipped {skipped}"
     );
+}
+
+#[test]
+fn translated_poll_preserves_portable_keyframes() {
+    for quantum in [31, 64] {
+        let mut reference = translated(&PURE, &STORES, false);
+        let mut accelerated = translated(&PURE, &STORES, true);
+        for cut in [31, 95] {
+            reference.set_poll_loops(false).unwrap();
+            let before = accelerated.state.borrow().polls.reads[0];
+            reference.run_until(cut, quantum).unwrap();
+            accelerated.run_until(cut, quantum).unwrap();
+            assert_eq!(reference.state.borrow().polls.reads[0], 0);
+            assert!(accelerated.state.borrow().polls.reads[0] > before);
+            assert!(
+                poll_keyframe(&reference) == poll_keyframe(&accelerated),
+                "quantum {quantum}, cut {cut}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -360,13 +396,15 @@ fn translated_a32_poll_proves_mapped_instructions_instead_of_the_physical_decoy(
             (
                 (registers, board.instruction_counts(), board.now(), memory),
                 board.state.borrow().polls.reads[0],
+                poll_keyframe(&board),
             )
         };
-        let (reference, _) = run(false);
+        let (reference, _, off) = run(false);
         assert_eq!(u64::from_le_bytes(reference.3), if pure { 0 } else { 100 });
-        let (accelerated, skipped) = run(true);
+        let (accelerated, skipped, on) = run(true);
         assert_eq!(accelerated, reference);
         assert_eq!(skipped > 80, pure);
+        assert!(off == on, "A32 checkpoint differs, pure={pure}");
         if !pure {
             assert_eq!(skipped, 0);
         }
