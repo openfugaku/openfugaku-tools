@@ -1,10 +1,11 @@
 //! What could lose or damage something: a full disk, a drive that goes away,
 //! damaged photos, no right to write, pictures that exist already.
 
+use fujimod_multishot::exif::{Value, block};
 use fujimod_multishot::unfinished::Unfinished;
 use fujimod_pixel_shift::files::{self, check_folder};
 use fujimod_pixel_shift::findsets::{Found, Shot};
-use fujimod_pixel_shift::merge::{Failed, Solver, Work};
+use fujimod_pixel_shift::merge::{Failed, Solver, Work, titles};
 use fujimod_pixel_shift::rafinfo::{Body, DAMAGED, Photo, Time, read};
 use fujimod_pixel_shift::shifts;
 use fujimod_pixel_shift::solve::job::Job;
@@ -314,5 +315,43 @@ fn damaged_photos() {
         std::fs::write(&p, bytes).unwrap();
         assert_eq!(read(&p).unwrap_err(), DAMAGED);
         assert_eq!(shifts::look(&p).unwrap_err(), DAMAGED);
+    }
+}
+
+/// A DNG that has a set's name already is the set's picture only if it was
+/// taken at the same time, also if another program wrote it. Otherwise the set
+/// would never be merged.
+#[test]
+fn a_picture_of_something_else_with_the_name() {
+    let f = Folder::new("else");
+    let (out, base) = (f.0.join("out"), "2026-01-31 DSCF0001");
+    std::fs::create_dir_all(&out).unwrap();
+    let other = out.join(format!("{base}.dng"));
+    // a photo as it comes from the sensor, which `DngReader` doesn't take
+    let first = [(262, Value::Short(vec![32803]))];
+    for (time, name) in [
+        ("2026:01:31 21:00:00", base.to_string()),
+        ("2026:01:31 09:30:00", format!("{base} (2)")),
+    ] {
+        let exif = [(0x9003, Value::Ascii(time.into()))];
+        std::fs::write(&other, block(&first, &exif, &[])).unwrap();
+        assert_eq!(titles(&[f.set()], &out), [name], "{time}");
+    }
+    let before = std::fs::read(&other).unwrap();
+    let (good, text) = f.merge(&paint, LOTS);
+    assert!(
+        good && f.made() == [format!("{base} (2).dng"), format!("{base}.dng")],
+        "{text}"
+    );
+    assert_eq!(std::fs::read(&other).unwrap(), before);
+}
+
+#[test]
+fn names_of_computers_stay_different() {
+    assert_eq!(system::plain("My-Mac2.local"), "My-Mac2");
+    assert_eq!(system::plain("B\u{fc}ro pc.home"), "B_fc_ro_20_pc");
+    let names = ["B\u{fc}ro", "B\u{e4}ro", "B-ro", "B_ro", "B_fc_ro"].map(system::plain);
+    for (i, n) in names.iter().enumerate() {
+        assert!(!n.contains('.') && !names[..i].contains(n), "{names:?}");
     }
 }

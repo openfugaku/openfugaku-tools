@@ -52,7 +52,7 @@ Until a file is complete it is hidden and has the computer's name and the
 process number in its name. Ctrl-C removes it, also with `solve`. What a killed
 run left in a folder is removed the next time the same computer merges sets
 into it (`solve` doesn't look for such files). Other computers can write to the
-same folder meanwhile, as long as their names differ.
+same folder meanwhile, as long as their names differ before the first dot.
 
 A focus stack's DNG has the time, the color and the lens data of the position in
 the middle; its description names the whole stack.

@@ -8,11 +8,11 @@ use fujimod_multishot::dng_reader::DngReader;
 use fujimod_multishot::exif::{self, EXIF_AT, Value};
 use fujimod_multishot::raf::Raf;
 use fujimod_multishot::source::FrameSource;
-use fujimod_multishot::tiff::find;
+use fujimod_multishot::tiff::{Tiff, find};
 use jpeg_encoder::{Encoder, ImageBuffer, JpegColorType, SamplingFactor, rgb_to_ycbcr};
 use rayon::prelude::*;
 use std::fs::File;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
 
 /// Linear sRGB to XYZ.
@@ -32,10 +32,14 @@ pub struct Picture {
     pub px: Vec<u16>,
 }
 
-/// Time of the shot and serial number of the camera in a DNG of ours.
+/// Time of the shot and serial number of the camera in a DNG, whichever program
+/// wrote it: `DngReader` only takes ours.
 pub fn taken(dng: &Path) -> Option<(String, String)> {
-    let dng = DngReader::open(dng).ok()?;
-    let (t, first) = dng.tags().ok()?;
+    let mut head = vec![];
+    let file = File::open(dng).ok()?;
+    file.take(4 << 20).read_to_end(&mut head).ok()?;
+    let t = Tiff::new(&head).ok()?;
+    let first = t.ifd(t.first_ifd().ok()?).ok()?;
     let exif = t.ifd(t.uint(find(&first, EXIF_AT)?).ok()? as usize).ok()?;
     let text = |tag| find(&exif, tag).and_then(|e| t.ascii(e).ok());
     Some((text(0x9003)?, text(0xa431).unwrap_or_default()))

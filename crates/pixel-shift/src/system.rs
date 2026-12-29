@@ -30,20 +30,25 @@ pub fn runs(pid: u32) -> bool {
     s.process(pid).is_some()
 }
 
-/// This computer's name up to the first dot (what follows changes with the
-/// network), with nothing in it that a file name can't have.
+/// This computer's name as `plain` writes it.
 pub fn host() -> Option<&'static str> {
-    static HOST: LazyLock<String> = LazyLock::new(|| {
-        let name = System::host_name().unwrap_or_default();
-        let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
-        name.split('.')
-            .next()
-            .unwrap_or("")
-            .chars()
-            .map(plain)
-            .collect()
-    });
+    static HOST: LazyLock<String> =
+        LazyLock::new(|| plain(&System::host_name().unwrap_or_default()));
     Some(HOST.as_str()).filter(|h| !h.is_empty())
+}
+
+/// A computer's name up to the first dot (what follows changes with the
+/// network) for a file's name: what is neither an ASCII letter or digit nor "-"
+/// becomes its number, so that different names stay different.
+pub fn plain(name: &str) -> String {
+    let first = name.split('.').next().unwrap_or("");
+    first
+        .chars()
+        .map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '-' => c.to_string(),
+            c => format!("_{:x}_", c as u32),
+        })
+        .collect()
 }
 
 /// Tells the files that this process is writing from those of any other, also
