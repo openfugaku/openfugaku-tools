@@ -799,6 +799,30 @@ fn scene_start(
         .collect()
 }
 
+/// Refuse a run whose `--seconds` end before one of its actions: that input would never
+/// arrive, and the run would look like the camera ignored it.
+fn refuse_actions_after_the_end(
+    actions: &[fujimod_camera::Action],
+    seconds: Option<f64>,
+) -> Result<(), String> {
+    let Some(seconds) = seconds else {
+        return Ok(());
+    };
+    let late: Vec<String> = actions
+        .iter()
+        .filter(|action| action.at_ms > 0)
+        .filter(|action| Duration::from_millis(action.at_ms).as_secs_f64() >= seconds)
+        .map(|action| action.at_ms.to_string())
+        .collect();
+    if late.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "the run ends after --seconds {seconds}, before the actions at {} ms",
+        late.join(", ")
+    ))
+}
+
 /// Resolve a boot's camera and actions to its run configuration, files and inputs.
 fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
     let (camera, base): (CameraDescription, PathBuf) = arguments.camera.parse_json("--camera")?;
@@ -806,6 +830,7 @@ fn resolve_boot(arguments: &Arguments) -> Result<Boot, String> {
         Some(source) => source.parse_json::<fujimod_camera::Actions>("--actions")?,
         None => (fujimod_camera::Actions::default(), PathBuf::from(".")),
     };
+    refuse_actions_after_the_end(&actions.0, arguments.run.seconds)?;
     let camera = &camera;
     for (field, set) in [
         ("boot", camera.boot.is_some()),
@@ -2075,6 +2100,39 @@ mod tests {
             ]))
             .is_err()
         );
+    }
+
+    /// An action the run never reaches is refused before anything boots, for every kind of
+    /// action, and before the camera's firmware is looked up.
+    #[test]
+    fn actions_after_the_end_of_the_run_are_refused() {
+        let run = |seconds: &[&str]| {
+            let mut list = vec![
+                "boot",
+                "--camera",
+                r#"{"body":"xe5"}"#,
+                "--actions",
+                r#"[{"at_ms":0,"hold":{"control":"MENU_OK"}},
+                    {"at_ms":1999,"release":{"control":"MENU_OK"}},
+                    {"at_ms":2000,"press":{"control":"UP"}},
+                    {"at_ms":7500,"picture":"bars"}]"#,
+            ];
+            list.extend(seconds);
+            arguments(parse_command(args(&list)).unwrap())
+        };
+        let error = resolve_boot(&run(&["--seconds", "2"])).err().unwrap();
+        assert_eq!(
+            error,
+            "the run ends after --seconds 2, before the actions at 2000, 7500 ms"
+        );
+        for enough in [&["--seconds", "7.6"][..], &[]] {
+            let (actions, _) = run(enough)
+                .actions
+                .unwrap()
+                .parse_json::<fujimod_camera::Actions>("--actions")
+                .unwrap();
+            assert!(refuse_actions_after_the_end(&actions.0, run(enough).run.seconds).is_ok());
+        }
     }
 
     /// A picture action at 0 ms applies on every runner; a later one needs a runner that
