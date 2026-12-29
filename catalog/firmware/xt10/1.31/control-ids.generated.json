@@ -5541,7 +5541,8 @@
       "event": 565,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "front_command_dial"
       },
       "scanner": {
         "index": 70,

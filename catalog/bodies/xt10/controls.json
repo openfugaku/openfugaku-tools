@@ -1071,10 +1071,11 @@
       "manual_page": 6,
       "short_name": "FRONT DIAL",
       "connection_ids": [
+        "controls-adc-9",
         "controls-encoder-3-13-3-14"
       ],
       "assignable": true,
-      "pushable": false,
+      "pushable": true,
       "default_function": "Rotation selects program shift, fine-tunes shutter speed, or views other pictures in playback; pressing the center activates Fn2, AF mode by default.",
       "mechanical": false,
       "behavior": {
@@ -1089,6 +1090,10 @@
             "kind": "debug_key",
             "name": "CMD2_R"
           }
+        },
+        "press": {
+          "kind": "native_input",
+          "name": "KEY_CMD2_PUSH"
         },
         "endless": true
       }

@@ -1842,7 +1842,7 @@ mod tests {
     }
 
     #[test]
-    fn xt10_lock_and_movie_buttons_resolve_one_band_per_auto_lever_position() {
+    fn xt10_auto_lever_channel_keys_resolve_one_band_per_lever_position() {
         let selection = ReferenceCatalog::bundled()
             .unwrap()
             .resolve_firmware("xt10-131")
@@ -1851,6 +1851,7 @@ mod tests {
             ("AE-LOCK", (0x375e, 0x375c), (0x3772, 0x3770)),
             ("AF-LOCK", (0x3762, 0x3760), (0x3776, 0x3774)),
             ("KEY_FUNCTION3", (0x3766, 0x3764), (0x377a, 0x3778)),
+            ("KEY_CMD2_PUSH", (0x375a, 0x3758), (0x376e, 0x376c)),
         ] {
             let key = super::analog_key(&selection, name).unwrap().unwrap();
             assert_eq!(key.channel, 9, "{name}");
@@ -1859,7 +1860,7 @@ mod tests {
                 .iter()
                 .map(|shift| (super::bounds(&shift.band), super::bounds(&shift.rest)))
                 .collect();
-            // Rests: the lever's two bands with no button pressed.
+            // Rests: the lever's two bands with no key pressed.
             assert_eq!(
                 pairs,
                 [
