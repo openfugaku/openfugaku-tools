@@ -51,8 +51,9 @@ class ImageTests(unittest.TestCase):
                     self.assertTrue(all(inside))
 
     def test_no_image_number_is_used_twice(self) -> None:
-        numbers = [number for _, number, *_ in images.IMAGES]
-        self.assertEqual(len(numbers), len(set(numbers)))
+        for ours in (images.IMAGES, images.PAGE_IMAGES):
+            numbers = [number for _, number, *_ in ours]
+            self.assertEqual(len(numbers), len(set(numbers)))
 
     def test_the_mark_fills_its_image(self) -> None:
         for width, outlines in (

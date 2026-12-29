@@ -25,25 +25,28 @@ Fujifilm's checksum and the changed bits alone.
 ## Build it
 
 ```sh
-loader=crates/recovery/assets/sd-boot-v2-xp5-xe5-loader.generated
-git checkout 9304460f -- $loader.bin $loader.json
 cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
     sd-boot-v2 xe5-112 build/xe5-starter
-git checkout HEAD -- $loader.bin $loader.json
 python3 research/xe5-112-interface/install/cards.py \
     build/xe5-starter/marble_init.bin build/xe5-install
 ```
 
 Part of the loader goes into the flash and checks the interface at every start.
-These cards therefore keep the loader that has run on a camera from there, the
-one before `17a70e7c`. It reads FAT32 cards only. `cards.py` refuses the rebuilt
-one, whose addresses have moved. The starter made this way has the SHA-256
-`3515352a1e816c1021b227e950e6be01199bc32458d2a7b5837c625d441241ef`.
+`cards.py` therefore knows one loader by its addresses, the one of `17a70e7c`, and
+refuses any other. The starter made with it has the SHA-256
+`f5b70f5b2b743078d2ba6f89c5985cd5d27aafa1edeb1d4a117d27ca92b81638`. It reads
+FAT32 and exFAT, so cards larger than 32 GB work as the camera formats them.
 
 The compiler requirements and the way to start from a card are those of the
 [interface](../README.md).
 
 ## What the page does
+
+The page shows the mark and the version of the interface on the card, and draws
+the keys that do something as buttons: MENU/OK filled, the joystick outlined, each
+with its effect beside it. For an update it names both versions, for example
+"From 1.1.5 to 1.1.6". It is in German on a camera set to German, otherwise in
+English.
 
 MENU/OK first only reads. The page compares the flash chip's geometry, the
 header and the setup with firmware 1.12 and names what it found. Only a second
@@ -52,7 +55,7 @@ MENU/OK writes:
 1. The interface goes to `0x60000`, the blank last 128 KB of the partition that
    holds the setup.
 2. The block goes to `0x2d000`: the checking part of the starter with
-   [`start.S`](start.S) behind it, 17 KB. Its first word, the mark, comes last.
+   [`start.S`](start.S) behind it, 22 KB. Its first word, the mark, comes last.
 3. The stub ([`stub.S`](stub.S), 168 bytes) goes to `0x2c4c0`, into the blank end
    of the setup.
 4. Once all of this has been read back and the setup without our bytes still has
@@ -102,14 +105,16 @@ compared byte by byte afterwards:
 
 - install on a factory 1.12 flash, start without a card, remove, start again,
   install again
-- update from the interface versions 1.0, 1.1, 1.1.1, 1.1.2, 1.1.3 and 1.1.4
+- update from the interface versions 1.0 to 1.1.5
+- install, update and remove from a 128 GB exFAT card
 - finish an install that was cut off in the interface, the block, the stub, or
   the hook itself
 - `FUREZ.BIN` missing and cut off, and everything already in place
 - a setup with one foreign bit: the page does not appear, and the camera starts
   as if there were no card
 
-On a camera, an X-E5 with firmware 1.12, on 2026-12-28:
+On a camera, an X-E5 with firmware 1.12, on 2026-12-28, with the loader from
+before `17a70e7c`:
 
 - This install card updated the interface from version 1.1 to 1.1.1, then to
   1.1.2, 1.1.3 and 1.1.5. The page reported "Installed" with the setup checksum
@@ -118,8 +123,9 @@ On a camera, an X-E5 with firmware 1.12, on 2026-12-28:
   written by an earlier page on a 1 GB card, with the same bytes at the same
   places.
 
-**Not tested on a camera:** the first install and removing with this card, and a
-Fujifilm firmware update with the interface installed. Remove it before you
+**Not tested on a camera:** version 1.1.6 and with it the present loader, an exFAT
+card, the first install and removing with this card, and a Fujifilm firmware
+update with the interface installed. Remove it before you
 update.
 
 ```sh

@@ -13,6 +13,7 @@ script reads no firmware either. It computes the checksum of the changed setup f
 
 import argparse
 import pathlib
+import re
 import struct
 import subprocess
 import sys
@@ -161,12 +162,24 @@ def check_starter(starter: bytes) -> None:
         )
 
 
+def version() -> int:
+    """The version in brand.h, one byte for each number: 1.1.6 is 0x10106."""
+    source = (HERE.parent / "brand.h").read_text()
+    found = re.search(r'define INTERFACE_VERSION "(\d+)\.(\d+)\.(\d+)"', source)
+    if not found:
+        raise SystemExit("brand.h does not say the version")
+    major, minor, patch = map(int, found.groups())
+    return major << 16 | minor << 8 | patch
+
+
 def store(program: bytes) -> bytes:
-    """FUREZ.BIN: the interface as it lies in the flash, behind a mark, its size and its sum."""
+    """FUREZ.BIN: the interface as it lies in the flash, behind a mark, its size, its sum and its version."""
     program += bytes(-len(program) % 4)
     if not program.startswith(b"FMSDB2") or 16 + len(program) > COPY_SIZE:
         raise SystemExit("the interface does not fit")
-    head = struct.pack("<4I", STORE_MARK, len(program), rotating_sum(program), 0)
+    head = struct.pack(
+        "<4I", STORE_MARK, len(program), rotating_sum(program), version()
+    )
     return head + program
 
 
@@ -185,6 +198,7 @@ def page(parts: pathlib.Path, total: int) -> interface.Program:
         "TAIL": TAIL,
         "BLOCK": BLOCK,
         "STORE": STORE,
+        "VERSION": version(),
     }
     flags = [
         "-DINSTALL=1",

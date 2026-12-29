@@ -3,7 +3,7 @@
 // starter has put the interface, FUREZ.BIN, at two places in RAM; the first copy with the right sum is used.
 // Of the flash that the camera needs to start, only bits are cleared, in blank space and in one instruction. Nothing
 // there is ever erased, and that instruction comes last.
-#include "../toolkit.h"
+#include "../brand.h"
 static u32 clock_ms(void) {
   u64 t, f;
   __asm__ volatile("mrs %0,cntvct_el0" : "=r"(t));
@@ -41,6 +41,8 @@ static u32 state, busy, error, sum, chip, asked, done;  // done: 2 installed, 3 
 static u32 store, ready;  // store: 0 blank, 1 something else, 2 our interface; ready: everything is in place
 static const u8* const copies[] = {(const u8*)COPY0, (const u8*)COPY1};
 static const u8* payload;
+// Versions, 0x10106 = 1.1.6: the interface on the card, and the one in the flash (0 = unknown)
+static u32 offered = VERSION, inside;
 static u32 store_bytes(void) { return 16 + ((const u32*)payload)[1]; }
 // One page, clearing bits only: never erases. Every address that is not ours is refused.
 static int program_page(u32 at) {
@@ -121,6 +123,14 @@ static int payload_good(void) {
   for (u32 i = 0; i < p[1] / 4; i++) c = (c >> 1 | c << 31) + p[4 + i];
   return c == p[2];
 }
+// From 1.1.6 on, FUREZ.BIN says its version in the fourth word of its head. Before that only its sum tells.
+static u32 version_of(const u32* head) {
+  static const u32 SUMS[] = {0x686083fb, 0x2b38b4b7, 0xa5f08594, 0x6d644b45, 0x55f21d62};  // 1.1.1 to 1.1.5
+  if (head[0] != 0x315a5546) return 0;
+  for (u32 i = 0; i < 5; i++)
+    if (!head[3] && head[2] == SUMS[i]) return 0x10101 + i;
+  return head[3];
+}
 static u32 look(void) {
   u64 r = W64(0x1e01950);
   if (W32(0xef5c0)) return 101;
@@ -135,6 +145,8 @@ static u32 look(void) {
     payload = 0;
   }
   if (!payload) return 106;
+  offered = version_of((const u32*)payload);
+  inside = get(STORE, 256) ? 0 : version_of(back);
   sum = checksum(SETUP, 0);
   u32 word = word_at(HOOK);
   int h = holds(STORE), fits = !(NEW_WORD & ~word) && !(word & ~OLD_WORD) && checksum(SETUP, 1) == STOCK_SUM;
@@ -248,35 +260,58 @@ static int german(void) {
 }  // SCHLIESSEN / EXIT
 enum { START, READY, UPDATE, IN_PLACE, UNKNOWN, ASK, WORKING, IS_INSTALLED, IS_REMOVED, FAILED, NO_FILE };
 static const char* const PAGES[][2][5] = {
-    // state, two lines, what MENU/OK does, what down does
-    [START] = {{"Press MENU/OK", "First it only checks the memory."},
-               {"MENU/OK dr\374cken", "Pr\374ft zuerst nur den Speicher."}},
-    [READY] = {{"Ready", "Writes into the camera's memory.", "Is the battery full?", "MENU/OK: install"},
-               {"Bereit", "Schreibt in den Speicher", "der Kamera. Akku voll?", "MENU/OK: einbauen"}},
-    [UPDATE] = {{"Ready to update", "Writes into the camera's memory.", "Is the battery full?", "MENU/OK: update",
-                 "Down: remove"},
-                {"Bereit zum Aktualisieren", "Schreibt in den Speicher", "der Kamera. Akku voll?",
-                 "MENU/OK: aktualisieren", "Unten: ausbauen"}},
-    [IN_PLACE] = {{"Everything is in place", "FUREZ starts without dials", "and without a card.",
-                   "MENU/OK: on to the camera", "Down: remove"},
-                  {"Alles eingebaut", "FUREZ startet ohne R\344der", "und ohne Karte.", "MENU/OK: weiter zur Kamera",
-                   "Unten: ausbauen"}},
-    [UNKNOWN] = {{"Unknown state", "Please take a photo of this.", 0, "MENU/OK: on to the camera"},
-                 {"Unbekannter Zustand", "Bitte ein Foto davon machen.", 0, "MENU/OK: weiter zur Kamera"}},
-    [ASK] = {{"Remove it again?", "The camera then starts", "as Fujifilm made it.", "MENU/OK: remove", "Down: back"},
-             {"Wieder ausbauen?", "Die Kamera startet danach", "wie von Fuji.", "MENU/OK: ausbauen",
-              "Unten: zur\374ck"}},
+    // state, two lines, what MENU/OK does, what the joystick does
+    [START] = {{"Install FUREZ", "First this only checks", "the camera's memory.", "Check"},
+               {"FUREZ einbauen", "Pr\374ft zuerst nur", "den Speicher der Kamera.", "Pr\374fen"}},
+    [READY] = {{"Ready", "Writes into the camera's memory.", "Is the battery full?", "Install"},
+               {"Bereit", "Schreibt in den Speicher", "der Kamera. Akku voll?", "Einbauen"}},
+    [UPDATE] = {{"Ready to update", "Writes into the camera's memory.", "Is the battery full?", "Update", "Remove"},
+                {"Bereit zum Aktualisieren", "Schreibt in den Speicher", "der Kamera. Akku voll?", "Aktualisieren",
+                 "Ausbauen"}},
+    [IN_PLACE] = {{"Everything is in place", "FUREZ starts without dials", "and without a card.", "On to the camera",
+                   "Remove"},
+                  {"Alles eingebaut", "FUREZ startet ohne R\344der", "und ohne Karte.", "Weiter zur Kamera",
+                   "Ausbauen"}},
+    [UNKNOWN] = {{"Unknown state", "Please take a photo of this.", 0, "On to the camera"},
+                 {"Unbekannter Zustand", "Bitte ein Foto davon machen.", 0, "Weiter zur Kamera"}},
+    [ASK] = {{"Remove it again?", "The camera then starts", "as Fujifilm made it.", "Remove", "Back"},
+             {"Wieder ausbauen?", "Die Kamera startet danach", "wie von Fuji.", "Ausbauen", "Zur\374ck"}},
     [WORKING] = {{"Working", "Do not switch off."}, {"L\344uft", "Bitte nicht ausschalten."}},
     [IS_INSTALLED] = {{"Installed", "Switch off, take out the card,", "refit the battery, switch on."},
                       {"Eingebaut", "Ausschalten. Karte herausnehmen,", "Akku kurz raus, normal starten."}},
     [IS_REMOVED] = {{"Removed", "The camera starts as Fujifilm", "made it."},
                     {"Ausgebaut", "Die Kamera startet wieder", "wie von Fuji."}},
-    [FAILED] = {{"Error 000", "Please take a photo of this.", 0, "MENU/OK: on to the camera"},
-                {"Fehler 000", "Bitte ein Foto davon machen.", 0, "MENU/OK: weiter zur Kamera"}},
-    [NO_FILE] = {{"Error 000", "The file FUREZ.BIN on the card", "is missing or damaged.", "MENU/OK: on to the camera"},
-                 {"Fehler 000", "Die Datei FUREZ.BIN fehlt auf", "der Karte oder ist kaputt.",
-                  "MENU/OK: weiter zur Kamera"}},
+    [FAILED] = {{"Error 000", "Please take a photo of this.", 0, "On to the camera"},
+                {"Fehler 000", "Bitte ein Foto davon machen.", 0, "Weiter zur Kamera"}},
+    [NO_FILE] = {{"Error 000", "The file FUREZ.BIN on the card", "is missing or damaged.", "On to the camera"},
+                 {"Fehler 000", "Die Datei FUREZ.BIN fehlt auf", "der Karte oder ist kaputt.", "Weiter zur Kamera"}},
 };
+// "Version 1.1.6", or "From 1.1.5 to 1.1.6" if `from` is another one
+static void versions(El* m, int de, u32 from, u32 to) {
+  static char z[40];
+  const char* words[] = {from ? de ? "Von " : "From " : "Version ", de ? " auf " : " to "};
+  int n = 0;
+  for (int k = !from; k < 2; k++) {
+    for (const char* w = words[from ? k : 0]; *w;) z[n++] = *w++;
+    for (int at = 16; at >= 0; at -= 8) {
+      u32 part = (k ? to : from) >> at & 255;
+      if (part > 9) z[n++] = '0' + part / 10 % 10;
+      z[n++] = '0' + part % 10;
+      if (at) z[n++] = '.';
+    }
+  }
+  z[n] = 0;
+  line(m, z, 156, 32, BRIGHT);
+}
+// A key as a drawn button with its name on it, and beside it what it does: MENU/OK, or pushing the joystick down
+static void button(El* m, int joystick, const char* does, int y) {
+  u32 c = joystick ? NORMAL : 0;
+  draw(image(m, joystick ? IMAGE_KEY_LINE : IMAGE_KEY, MARGIN, y, 156, 40, joystick ? QUIET : GOLD));
+  if (joystick) draw(image(m, IMAGE_DOWN, MARGIN + 124, y + 16, 14, 9, c));
+  draw(text_element(m, store_text(joystick ? "Joystick" : "MENU/OK"), MARGIN + (joystick ? 66 : 78), y + 7, 24, c, 2,
+                    0));
+  write_text(m, does, MARGIN + 176, y + 4, 30, joystick ? NORMAL : BRIGHT, 0, 0);
+}
 static void show(El* m) {
   int de = german(), at = error == 106             ? NO_FILE
                           : error                  ? FAILED
@@ -298,32 +333,55 @@ static void show(El* m) {
       break;
     }
   }
-  line(m, de ? "FUREZ einbauen" : "Install FUREZ", 40, 46, BRIGHT);
-  line(m, error ? number : s[0], 118, 38, error ? BRIGHT : GOLD);
-  if (s[1]) line(m, s[1], 182, 30, NORMAL);
-  if (s[2]) line(m, s[2], 220, 30, NORMAL);
+  brand(m, MARGIN);
+  line(m, error ? number : s[0], 98, 42, BRIGHT);
+  u32 to = at == IS_REMOVED ? 0 : at == IN_PLACE || at == ASK ? inside : offered;
+  if (to) versions(m, de, (at == UPDATE || at == WORKING) && state == LIVE && inside != to ? inside : 0, to);
+  int y = to ? 212 : 164;
+  if (s[1]) line(m, s[1], y, 28, NORMAL);
+  if (s[2]) line(m, s[2], y + 34, 28, NORMAL);
+  if (s[3]) button(m, 0, s[3], 304);
+  if (s[4]) button(m, 1, s[4], 354);
   if (chip) {
     static char z[] = "Chip 000000   Setup 00000000";
     static const char* const STORED[2][3] = {
         {"Interface: not in the memory", "Interface: another version", "Interface: in the memory"},
         {"Oberfl\344che: fehlt im Speicher", "Oberfl\344che: andere Fassung", "Oberfl\344che: liegt im Speicher"}};
     hex(z + 5, chip, 6), hex(z + 20, sum, 8);
-    line(m, z, 296, 26, MUTED);
-    if (!error) line(m, STORED[de][done == 2 ? 2 : store], 330, 26, MUTED);
+    line(m, z, 416, 18, MUTED);
+    if (!error) line(m, STORED[de][done == 2 ? 2 : store], 440, 18, MUTED);
   }
-  if (s[3]) line(m, s[3], 380, 28, VALUE);
-  if (s[4]) line(m, s[4], 418, 28, VALUE);
+}
+// Our pictures take the places of others while the page is shown; after it the firmware has its own back
+static void pictures(int ours) {
+  static ImageEntry stock[IMAGES];
+  for (u32 i = 0; i < IMAGES; i++) {
+    ImageEntry* t = &((ImageEntry*)0x68d2c8)[OURS[i].id];
+    int is = t->p == (u64)OURS[i].p;
+    if (ours && !is) {
+      stock[i] = *t;
+      register_image(i);
+    } else if (!ours && is) {
+      *t = stock[i];
+    }
+  }
 }
 El* interface(El* e, u64 lr) {
   static u32 anchor, since;
   (void)lr;
-  if (!splash_on) return e;
+  if (!splash_on) {
+    pictures(0);
+    return e;
+  }
   text_mute = 0;
   u32 ms = clock_ms();
   if ((u32)(u64)e == anchor || !anchor || ms - since > 150) {
     anchor = (u32)(u64)e;
     screen720 = 1;
-    El* m = copy(e);
+    static El ground;  // what all others are copied from; it must outlast the 16 places of copy()
+    El* m = &ground;
+    for (int i = 0; i < 26; i++) ((u32*)m)[i] = ((u32*)e)[i];
+    pictures(1);
     m->a48 = 4;
     draw(box(m, 0, 0, OUR_W, 480, 0, 100));
     m->a48 = 1;

@@ -71,6 +71,11 @@ class FlashTests(unittest.TestCase):
 
 
 class PageTests(unittest.TestCase):
+    def test_the_version_is_newer_than_those_known_by_their_sum(self) -> None:
+        source = (HERE / "install.c").read_text()
+        (sums,) = re.findall(r"SUMS\[\] = \{([^}]*)\}", source)
+        self.assertGreater(cards.version(), 0x10100 + len(sums.split(",")))
+
     def test_every_line_fits_a_text_slot(self) -> None:
         source = (HERE / "install.c").read_text()
         for name, end in (("PAGES[]", "static void show"), ("STORED[2]", "hex(z + 5")):
@@ -98,8 +103,9 @@ class CardTests(unittest.TestCase):
     def test_the_card_to_try_runs_the_same_interface(self) -> None:
         stored = self.read("install/FUREZ.BIN")
         self.assertEqual(stored[16:], self.read("try/FUJIMOD.BIN"))
-        mark, size, total, _ = struct.unpack_from("<4I", stored)
+        mark, size, total, version = struct.unpack_from("<4I", stored)
         self.assertEqual((mark, size), (cards.STORE_MARK, len(stored) - 16))
+        self.assertEqual(version, cards.version())
         self.assertEqual(total, cards.rotating_sum(stored[16:]))
 
     def test_the_interface_is_the_one_from_its_own_build(self) -> None:
