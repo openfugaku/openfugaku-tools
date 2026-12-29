@@ -56,7 +56,9 @@ static inline int locked(u32 c) {
 #define SCREEN_H (FINDER ? 768 : 480)
 static int screen720;  // screens with square pixels (photo, playback): 720 wide, 640 in the viewfinder
 #define OUR_W (screen720 && !FINDER ? 720 : 640)
-static El pool[16];
+// For changing data that may start over from zero: it lies beside the unpacked code, where there is room (interface.ld)
+#define ROOMY __attribute__((section(".rodata.roomy")))
+static ROOMY El pool[16];
 static u8 own_space[16];
 static u32 pn, tn;  // own_space: the slot uses our coordinates instead of the firmware's
 static u32 n;       // serial number of the element

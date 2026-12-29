@@ -166,6 +166,18 @@ hook_scene:
     bl  scene_instead
     ldr x30,[sp],#16
     b   scene_firmware        // 0x609efbc
+.global hook_outline      // replaces bl 0x159dea8 at 0x159f4e8: the outline of a frame over the live picture
+hook_outline:
+    if_missing outline_firmware
+    b   frame_outline
+.global hook_wheel        // replaces bl 0x609a234 at 0x609e2a0 and 0x609f964: the wheel of dots while the camera is busy
+hook_wheel:
+    if_missing wheel_firmware
+    str x30,[sp,#-16]!
+    bl  hides_wheel
+    ldr x30,[sp],#16
+    cbnz w0,1b                // the ret above
+    b   wheel_firmware        // 0x609a234
 .global hook_step         // replaces bl 0x64f04ec at 0x64f21dc: one picture has been built
 hook_step:
     if_missing step_firmware

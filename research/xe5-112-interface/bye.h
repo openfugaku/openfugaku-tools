@@ -13,10 +13,14 @@
 #define PAGE_GOODBYE 27  // its number for the fade (fade.h)
 #define GOODBYE_MS 3000  // no longer, should the camera still have something to do with a dark screen
 static u32 goodbye_at;
+int busy(void);
+static void busy_page(int kind);
 // The firmware has drawn everything of a picture and goes on to finish it. In the dark ones there is nothing yet.
 void goodbye(void) {
   if (!SWITCHED_OFF || SCENE != SCENE_DARK) {
     goodbye_at = 0;
+    int kind = splash_on ? 0 : busy();
+    if (kind) busy_page(kind);
     return;
   }
   if (!goodbye_at) goodbye_at = clock_ms() | 1;
@@ -31,6 +35,10 @@ void goodbye(void) {
   draw(text_element(m, store_text(german() ? "Bis bald" : "See you soon"), OUR_W / 2, 424, 22, MUTED, 2, 0));
   screen720 = 0;
 }
-// The page "Sensor cleaning" becomes a dark one, and the goodbye covers the rest of it. When the sensor is cleaned from
-// the menu, it is the same page, and stays.
-u32 scene_instead(u32 scene) { return SWITCHED_OFF && scene == SCENE_CLEANING ? SCENE_DARK : scene; }
+// The page "Sensor cleaning" becomes a dark one. The goodbye covers the rest of it, or, when the sensor is cleaned from
+// the menu, a page of its own (busy.h).
+static int cleaning;
+u32 scene_instead(u32 scene) {
+  cleaning = scene == SCENE_CLEANING;
+  return cleaning ? SCENE_DARK : scene;
+}
