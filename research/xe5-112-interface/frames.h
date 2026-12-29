@@ -24,11 +24,13 @@ void frame_outline(u32 kind, u32* line, const Outline** to, u16* w, u16* h, cons
   // In focus, not in focus, white like our values: in sixteenths
   static const u8 calm[3][3] = {{7, 14, 8}, {15, 5, 4}, {16, 16, 15}};
   if (kind < 2) {
-    u32 red = line[6], green = line[7], blue = line[8];  // positive floats compare like integers
-    int now = green > red && green > blue          ? 0
-              : red > green && red > blue          ? 1
-              : red && red == green && red == blue ? 2
-                                                   : 3;
+    // Positive floats compare like integers, and one step of the exponent (1 << 23) is a factor of two: a red that
+    // is not twice as bright as green is our gold.
+    u32 red = line[6], green = line[7], blue = line[8];
+    int now = green > red && green > blue             ? 0
+              : red > green + (1 << 23) && red > blue ? 1
+              : red && red == green && red == blue    ? 2
+                                                      : 3;
     for (int j = 0; now < 3 && j < 3; j++) line[6 + j] = real(calm[now][j]);
   }
   FRAME_FIRMWARE(kind, line, to, w, h, shape);
