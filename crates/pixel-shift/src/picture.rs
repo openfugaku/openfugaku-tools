@@ -4,16 +4,15 @@
 
 use crate::solve::job::XYZ_TO_XT4;
 use crate::solve::recompress::SOFTWARE;
-use crate::stack::Picture as _;
-use crate::stack::dng::Dng;
-use fujimod_multishot::exif::{self, Value};
+use fujimod_multishot::dng_reader::DngReader;
+use fujimod_multishot::exif::{self, EXIF_AT, Value};
 use fujimod_multishot::raf::Raf;
 use fujimod_multishot::source::FrameSource;
-use fujimod_multishot::tiff::{Tiff, find};
+use fujimod_multishot::tiff::find;
 use jpeg_encoder::{Encoder, ImageBuffer, JpegColorType, SamplingFactor, rgb_to_ycbcr};
 use rayon::prelude::*;
 use std::fs::File;
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 /// Linear sRGB to XYZ.
@@ -35,26 +34,20 @@ pub struct Picture {
 
 /// Time of the shot and serial number of the camera in a DNG of ours.
 pub fn taken(dng: &Path) -> Option<(String, String)> {
-    let mut head = vec![];
-    File::open(dng)
-        .ok()?
-        .take(4 << 20)
-        .read_to_end(&mut head)
-        .ok()?;
-    let t = Tiff::new(&head).ok()?;
-    let first = t.ifd(t.first_ifd().ok()?).ok()?;
-    let exif = t.ifd(t.uint(find(&first, 0x8769)?).ok()? as usize).ok()?;
+    let dng = DngReader::open(dng).ok()?;
+    let (t, first) = dng.tags().ok()?;
+    let exif = t.ifd(t.uint(find(&first, EXIF_AT)?).ok()? as usize).ok()?;
     let text = |tag| find(&exif, tag).and_then(|e| t.ascii(e).ok());
     Some((text(0x9003)?, text(0xa431).unwrap_or_default()))
 }
 
-/// Reads a DNG of this program (compressed).
+/// Reads a DNG of this program.
 pub fn read_dng(path: &Path) -> io::Result<Picture> {
-    let mut f = Dng::open(path).map_err(|e| io::Error::other(e.to_string()))?;
-    let [w, h] = f.size();
+    let mut f = DngReader::open(path)?;
+    let (w, h) = (f.width(), f.height());
     let mut px = vec![0u16; w * h * 3];
     for rows in px.chunks_mut(ROWS * w * 3) {
-        f.read(rows.len() / (w * 3), rows)?;
+        f.read(rows)?;
     }
     Ok(Picture { w, h, px })
 }

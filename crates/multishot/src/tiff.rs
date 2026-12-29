@@ -86,6 +86,14 @@ impl<'a> Tiff<'a> {
         }
     }
 
+    /// The entry's values as the buffer holds them.
+    pub fn bytes(&self, e: &Entry) -> Result<&'a [u8], String> {
+        let at = self.data_at(e)?;
+        let end = at.checked_add(type_size(e.kind) * e.count as usize);
+        end.and_then(|end| self.buf.get(at..end))
+            .ok_or_else(|| "TIFF read out of bounds".into())
+    }
+
     /// Unsigned integer values of a BYTE, SHORT, LONG or IFD entry.
     pub fn uints(&self, e: &Entry) -> Result<Vec<u32>, String> {
         let at = self.data_at(e)?;

@@ -17,7 +17,6 @@
 //! reach, so that they don't show.
 
 pub mod align;
-pub mod dng;
 pub mod fuse;
 pub mod judge;
 pub mod linalg;
@@ -29,6 +28,7 @@ pub mod warp;
 
 use crate::{Problem, Res};
 use align::{Aligner, from_half};
+use fujimod_multishot::dng_reader::DngReader;
 use judge::{FILL_SCALE, Look};
 use noise::{Noise, TILE, USUAL};
 use plane::Plane;
@@ -36,7 +36,7 @@ use rayon::prelude::*;
 use scratch::Sheet;
 use seen::Seen;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use warp::{Map, moved};
 
 fn failed(what: impl std::fmt::Display) -> impl FnOnce(io::Error) -> Problem {
@@ -57,6 +57,20 @@ pub trait Picture: Send {
     /// 3). Called from top to bottom, each row once, one picture after another,
     /// in the thread pool of `stack`.
     fn read(&mut self, rows: usize, to: &mut [u16]) -> io::Result<()>;
+}
+
+impl Picture for DngReader {
+    fn size(&self) -> [usize; 2] {
+        [self.width(), self.height()]
+    }
+    fn read(&mut self, _: usize, to: &mut [u16]) -> io::Result<()> {
+        DngReader::read(self, to)
+    }
+}
+
+/// A merged picture, to read it.
+pub fn open(path: &Path) -> Res<DngReader> {
+    DngReader::open(path).map_err(failed(format!("{} can't be read", path.display())))
 }
 
 /// The next rows of the result, from top to bottom.

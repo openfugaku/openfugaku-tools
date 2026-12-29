@@ -2,6 +2,7 @@
 //! program is the same everywhere.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
 /// Free bytes on the disk of `folder`, which must exist.
@@ -27,6 +28,28 @@ pub fn runs(pid: u32) -> bool {
     let (mut s, pid) = (System::new(), Pid::from_u32(pid));
     s.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
     s.process(pid).is_some()
+}
+
+/// This computer's name up to the first dot (what follows changes with the
+/// network), with nothing in it that a file name can't have.
+pub fn host() -> Option<&'static str> {
+    static HOST: LazyLock<String> = LazyLock::new(|| {
+        let name = System::host_name().unwrap_or_default();
+        let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
+        name.split('.')
+            .next()
+            .unwrap_or("")
+            .chars()
+            .map(plain)
+            .collect()
+    });
+    Some(HOST.as_str()).filter(|h| !h.is_empty())
+}
+
+/// Tells the files that this process is writing from those of any other, also
+/// of one on another computer that writes to the same folder.
+pub fn mark() -> String {
+    format!("{}.{}", host().unwrap_or("unknown"), std::process::id())
 }
 
 /// Lets other programs go first.

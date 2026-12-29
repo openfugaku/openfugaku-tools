@@ -1,7 +1,6 @@
 //! One merge from RAFs to DNG: all steps in their order, and the report. For
 //! the command line and for the program that finds sets.
 
-use crate::files;
 use crate::solve::frames::{Map, Noise, Stack};
 use crate::solve::fringes::{self, Fringes};
 use crate::solve::merge::{Layout, merge};
@@ -12,6 +11,7 @@ use crate::solve::samples::Gather;
 use crate::solve::solver::{Optics, View};
 use crate::solve::tile::{Prior, Setup, units};
 use crate::solve::{auto, blur, unsteady};
+use crate::{files, system};
 use fujimod_multishot::dng::{DngInfo, DngOptions, DngWriter, Packing, XYZ_TO_SRGB};
 use fujimod_multishot::source::FrameSource;
 use serde_json::json;
@@ -433,7 +433,7 @@ fn run(
     };
     let mut options = DngOptions {
         packing,
-        complete_first: true,
+        complete_first: Some(system::mark()),
         software: Some(SOFTWARE.into()),
         description: Some(format!(
             "pixel shift, {} photos, {} to {}",

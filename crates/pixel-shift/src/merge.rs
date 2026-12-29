@@ -1,7 +1,7 @@
 //! Merges the sets that were found: room on the disk and in memory, progress,
 //! names, and plain words when something goes wrong.
 
-use crate::files::{self, Unfinished, check_space, unfinished_name};
+use crate::files::{self, check_space, unfinished};
 use crate::findsets::{Found, span};
 use crate::rafinfo::{DAMAGED, Photo};
 use crate::solve::job::{Job, LOOK};
@@ -341,7 +341,6 @@ impl Work<'_> {
                     free as f64 / 1e9
                 );
             }
-            let part = Unfinished::new(unfinished_name(&self.out, name, "dng"));
             let names = s
                 .positions
                 .iter()
@@ -350,8 +349,9 @@ impl Work<'_> {
             let job = stacks::Job {
                 files: files.to_vec(),
                 names,
+                about: s.about(),
                 to_infinity: s.to_infinity(),
-                out: part.0.clone(),
+                out: dng.clone(),
                 scratch: self.out.clone(),
                 threads: self.threads,
                 memory: stacks::MEMORY.min(free - stacks::AROUND),
@@ -366,10 +366,7 @@ impl Work<'_> {
             let run = catch_unwind(AssertUnwindSafe(|| (self.stacker)(&job, &say)))
                 .unwrap_or_else(|_| Err("an error in the program itself; please report it".into()));
             drop(line);
-            look = Some(
-                run.and_then(|l| Ok((part.put(&dng)?, l).1))
-                    .map_err(|e| self.plain_stack(&e, files))?,
-            );
+            look = Some(run.map_err(|e| self.plain_stack(&e, files))?);
             took = format!(", {:.0} s", t0.elapsed().as_secs_f64());
         }
         let size = |p: &Path| std::fs::metadata(p).map_or(0., |m| m.len() as f64 / 1e6);
@@ -380,9 +377,11 @@ impl Work<'_> {
         ));
         if self.jpeg && !pic.exists() {
             self.room(JPEG_BYTES, "the JPEG")?;
-            let part = Unfinished::new(unfinished_name(&self.out, name, "jpg"));
-            picture::jpeg(&dng, &s.middle().path, &part.0)
-                .and_then(|_| part.put(&pic))
+            unfinished(&pic)
+                .and_then(|f| {
+                    picture::jpeg(&dng, &s.middle().path, f.part())?;
+                    f.done()
+                })
                 .map_err(|e| self.plain_stack(&e.into(), files))?;
             self.say(format!(
                 "  JPEG:    {} ({:.0} MB)",
@@ -442,7 +441,7 @@ impl Work<'_> {
             std::fs::create_dir_all(&self.out).map_err(|e| self.plain(&e.into(), s))?;
             let t0 = Instant::now();
             look.extend(
-                self.merge(s, name, &dng, threads)
+                self.merge(s, &dng, threads)
                     .map_err(|e| self.plain(&e, s))?,
             );
             took = format!(", {:.0} s", t0.elapsed().as_secs_f64());
@@ -455,9 +454,11 @@ impl Work<'_> {
         ));
         if self.jpeg && !pic.exists() {
             self.room(JPEG_BYTES, "the JPEG")?;
-            let part = Unfinished::new(unfinished_name(&self.out, name, "jpg"));
-            picture::jpeg(&dng, &s.photos[0].path, &part.0)
-                .and_then(|_| part.put(&pic))
+            unfinished(&pic)
+                .and_then(|f| {
+                    picture::jpeg(&dng, &s.photos[0].path, f.part())?;
+                    f.done()
+                })
                 .map_err(|e| self.plain(&e.into(), s))?;
             self.say(format!(
                 "  JPEG:    {} ({:.0} MB)",
@@ -477,17 +478,10 @@ impl Work<'_> {
     }
 
     /// Returns what the solver found worth a look.
-    fn merge(
-        &self,
-        s: &Found,
-        name: &str,
-        dng: &Path,
-        threads: usize,
-    ) -> Result<Vec<String>, Failed> {
-        let part = Unfinished::new(unfinished_name(&self.out, name, "dng"));
+    fn merge(&self, s: &Found, dng: &Path, threads: usize) -> Result<Vec<String>, Failed> {
         let mut job = Job::new(
             s.photos.iter().map(|p| p.path.clone()).collect(),
-            part.0.clone(),
+            dng.into(),
         );
         job.personal = true;
         let (line, t0) = (
@@ -527,10 +521,9 @@ impl Work<'_> {
                     .into(),
             )
         })?;
-        if std::fs::metadata(&part.0)?.len() < 1000 {
+        if !dng.exists() {
             return Err("the merge ended without a picture".into());
         }
-        part.put(dng)?;
         Ok(look.into_inner().unwrap())
     }
 
@@ -551,9 +544,9 @@ impl Work<'_> {
             std::fs::create_dir_all(folder)?;
             files::sweep(folder);
             for (p, to) in &todo {
-                let part = Unfinished::new(unfinished_name(folder, &p.name, "raf"));
-                std::fs::copy(&p.path, &part.0)?;
-                part.put(to)?;
+                let file = unfinished(to)?;
+                std::fs::copy(&p.path, file.part())?;
+                file.done()?;
             }
             Ok(())
         };

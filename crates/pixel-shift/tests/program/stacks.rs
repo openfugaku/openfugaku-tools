@@ -539,9 +539,9 @@ fn with_stack() -> Vec<&'static str> {
     vec![STACK, POSITIONS[0], POSITIONS[1], POSITIONS[2]]
 }
 fn pixels(p: &Path) -> Vec<u16> {
-    let mut d = fujimod_pixel_shift::stack::dng::Dng::open(p).unwrap();
+    let mut d = fujimod_pixel_shift::stack::open(p).unwrap();
     let mut px = vec![0; W * H * 3];
-    d.read(H, &mut px).unwrap();
+    d.read(&mut px).unwrap();
     px
 }
 
@@ -559,7 +559,7 @@ fn positions_are_merged_once_and_put_together() {
     // the same as the library makes of these files
     let mut files: Vec<_> = POSITIONS
         .iter()
-        .map(|p| fujimod_pixel_shift::stack::dng::Dng::open(&f.file(p)).unwrap())
+        .map(|p| fujimod_pixel_shift::stack::open(&f.file(p)).unwrap())
         .collect();
     let mut readers: Vec<&mut dyn Picture> = files.iter_mut().map(|p| p as _).collect();
     let mut px = vec![];
@@ -577,6 +577,17 @@ fn positions_are_merged_once_and_put_together() {
     )
     .unwrap();
     assert!(pixels(&f.file(STACK)) == px);
+    // it says that it is a stack, and of what
+    let about = |name: &str| {
+        let d = fujimod_pixel_shift::stack::open(&f.file(name)).unwrap();
+        let (t, first) = d.tags().unwrap();
+        t.ascii(fujimod_multishot::tiff::find(&first, 270).unwrap())
+    };
+    assert_eq!(about(POSITIONS[1]).unwrap(), "position 1");
+    assert_eq!(
+        about(STACK).unwrap(),
+        "focus stack, 3 positions, 60 photos, DSCF0101 to DSCF0160"
+    );
     // time and tags of the one in the middle
     assert_eq!(
         fujimod_pixel_shift::picture::taken(&f.file(STACK)),
@@ -621,8 +632,10 @@ fn nothing_is_overwritten() {
         &three(),
         &no_merge,
         &|j, _| {
-            std::fs::write(&j.out, "ours")?;
+            let file = files::unfinished(&j.out)?;
+            std::fs::write(file.part(), "ours")?;
             std::fs::write(&other, "other")?;
+            file.done()?;
             Ok(vec![])
         },
         LOTS,
@@ -630,7 +643,7 @@ fn nothing_is_overwritten() {
     );
     assert!(
         !good
-            && text.contains("is already there")
+            && text.contains("exists already")
             && std::fs::read(&other).unwrap() == b"other"
             && !f.made().iter().any(|n| n.contains("unfinished")),
         "{text}"
@@ -703,22 +716,21 @@ fn an_early_end_leaves_nothing() {
             .0
     );
     std::fs::remove_file(f.file(STACK)).unwrap();
-    // in the middle: the file is there under the name `stack` gives it, and
-    // under ours
+    // in the middle: the file is there under its other name
     let half = |j: &stacks::Job| {
-        let w = fujimod_pixel_shift::stack::dng::DngWriter::new(&j.out, &j.files[0]).unwrap();
-        std::fs::write(&j.out, "x").unwrap();
+        let file = files::unfinished(&j.out).unwrap();
+        std::fs::write(file.part(), "x").unwrap();
         assert_eq!(
             f.made().iter().filter(|n| n.contains("unfinished")).count(),
-            2
+            1
         );
-        w
+        file
     };
     let (good, text) = f.work(
         &three(),
         &no_merge,
         &|j, _| {
-            let _w = half(j);
+            let _file = half(j);
             Err("oops".into())
         },
         LOTS,
@@ -733,7 +745,7 @@ fn an_early_end_leaves_nothing() {
         &three(),
         &no_merge,
         &|j, _| {
-            let _w = half(j);
+            let _file = half(j);
             panic!("oops")
         },
         LOTS,
@@ -751,16 +763,4 @@ fn an_early_end_leaves_nothing() {
         !good && f.made() == POSITIONS && text.contains("picture 3 can't be read"),
         "{text}"
     );
-    // what a killed program left: only when that program is gone
-    let name = |pid: u32| {
-        format!(
-            "..{}.{pid}.unfinished.dng.{pid}.unfinished",
-            STACK.trim_end_matches(".dng")
-        )
-    };
-    [999_999_999, std::process::id()]
-        .iter()
-        .for_each(|p| std::fs::write(f.file(&name(*p)), "x").unwrap());
-    files::sweep(&f.0.join("out"));
-    assert_eq!(f.made().len(), 4, "{:?}", f.made());
 }

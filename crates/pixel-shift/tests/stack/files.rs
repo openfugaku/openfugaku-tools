@@ -4,8 +4,8 @@ use crate::common::{Dice, options};
 use fujimod_multishot::dng::{DngInfo, DngOptions, DngWriter, Packing};
 use fujimod_multishot::tiff::Tiff;
 use fujimod_pixel_shift::Res;
-use fujimod_pixel_shift::stack::dng::{Dng, DngWriter as StackWriter};
-use fujimod_pixel_shift::stack::{Picture, stack};
+use fujimod_pixel_shift::stack::{Picture, open, stack};
+use fujimod_pixel_shift::system;
 use std::path::{Path, PathBuf};
 
 const W: usize = 300;
@@ -37,12 +37,16 @@ fn write(path: &Path, w: usize, h: usize, seed: u64) {
 
 /// Returns the pixels, too.
 fn put_together(files: &[PathBuf], out: &Path) -> Res<Vec<u16>> {
-    let mut pictures = files
-        .iter()
-        .map(|f| Dng::open(f))
-        .collect::<Res<Vec<_>>>()?;
+    let mut pictures = files.iter().map(|f| open(f)).collect::<Res<Vec<_>>>()?;
+    let tags = DngOptions {
+        packing: Packing::Lossless,
+        complete_first: Some(system::mark()),
+        description: Some("a stack".into()),
+        ..Default::default()
+    };
+    let mut dng = DngWriter::create_like(out, &pictures[files.len() / 2], 64, &tags).unwrap();
     let mut readers: Vec<&mut dyn Picture> = pictures.iter_mut().map(|p| p as _).collect();
-    let (mut dng, mut px) = (StackWriter::new(out, &files[files.len() / 2])?, vec![]);
+    let mut px = vec![];
     stack(&mut readers, &options(), &|_, _| {}, &mut |s| {
         px.extend_from_slice(s.px);
         dng.add(s.px)
@@ -72,14 +76,20 @@ fn dngs_in_and_out() {
     (0..3).for_each(|i| write(&files[i], W, H, i as u64));
     let out = dir.path().join("stack.dng");
     let px = put_together(&files, &out).unwrap();
-    // it holds the result, with the tags of the picture in the middle
-    let (mut d, mut back) = (Dng::open(&out).unwrap(), vec![0; W * H * 3]);
+    // it holds the result, with the tags of the picture in the middle and a
+    // description of its own
+    let (mut d, mut back) = (open(&out).unwrap(), vec![0; W * H * 3]);
     assert_eq!(d.size(), [W, H]);
-    d.read(H, &mut back).unwrap();
+    d.read(&mut back).unwrap();
     assert!(back == px);
-    let tags = [&out, &files[1]].map(|f| tags(f));
-    assert_eq!(tags[0], tags[1]);
-    assert!(tags[0].iter().any(|t| t.0 == 270 && t.2 == "picture 1"));
+    let [mut ours, mut middle] = [&out, &files[1]].map(|f| tags(f));
+    let about = |t: &mut Vec<(u16, Vec<u32>, String)>| {
+        let at = t.iter().position(|t| t.0 == 270).unwrap();
+        t.remove(at).2
+    };
+    assert_eq!(about(&mut ours), "a stack");
+    assert_eq!(about(&mut middle), "picture 1");
+    assert_eq!(ours, middle);
 }
 
 #[test]
@@ -100,10 +110,7 @@ fn dngs_that_cannot_be_used() {
              210",
         ),
         ("none.dng", "none.dng can't be read: "),
-        (
-            "text.dng",
-            "text.dng can't be read: not a merged DNG of this program",
-        ),
+        ("text.dng", "text.dng can't be read: not a merged DNG"),
         ("cut.dng", "picture 2 can't be read: the file is cut off"),
     ] {
         let files = [at("a.dng"), at(second)];

@@ -1,6 +1,7 @@
 //! A DNG with every option, read back: samples, tiles and tags.
 
 use fujimod_multishot::dng::{DngInfo, DngOptions, DngWriter, Packing};
+use fujimod_multishot::dng_reader::DngReader;
 use fujimod_multishot::exif::Value;
 use fujimod_multishot::ljpeg;
 use fujimod_multishot::merge::StripSink;
@@ -22,7 +23,7 @@ fn info() -> DngInfo {
 fn options(packing: Packing, opcodes: Option<Vec<u8>>) -> DngOptions {
     DngOptions {
         packing,
-        complete_first: true,
+        complete_first: Some("here.1".into()),
         software: Some("a test".into()),
         orientation: Some(6),
         description: Some("two photos".into()),
@@ -285,4 +286,75 @@ fn a_complete_dng_replaces_nothing() {
     assert_eq!(dng.finish().err().map(kind), exists);
     assert_eq!(std::fs::read(&path).unwrap(), b"mine");
     assert_eq!(f.count(), 1);
+}
+
+/// Both kinds of our DNGs are read again, in whatever pieces, and a DNG like
+/// another has its tags, also those that only another program could have added.
+#[test]
+fn a_dng_like_another() {
+    let (f, px) = (Folder::new("like"), picture());
+    for p in [Packing::None, Packing::Lossless] {
+        let [old, new] = ["old", "new"].map(|n| f.file(&format!("{n}-{p:?}.dng")));
+        let mut o = options(Packing::None, Some(vec![0; 4]));
+        o.packing = p;
+        // XMP longer than any entry that `Value::read` takes, a DOUBLE, a
+        // name with a blank at the end, and a pointer that would be wrong
+        let more = [
+            (700, Value::Byte(vec![b'x'; 100_000])),
+            (51041, Value::Raw(12, 2, vec![3; 16])),
+            (33432, Value::Ascii("Somebody ".into())),
+            (330, Value::Raw(13, 1, vec![8, 0, 0, 0])),
+        ];
+        o.tags.extend(more.clone());
+        let mut d = DngWriter::create_with(&old, W, H, 32, &info(), &o).unwrap();
+        px.chunks(1000).for_each(|p| d.add(p).unwrap());
+        d.finish().unwrap();
+
+        let mut like = DngReader::open(&old).unwrap();
+        assert_eq!((like.width(), like.height(), like.packing()), (W, H, p));
+        let mut back = vec![0; px.len()];
+        for piece in back.chunks_mut(7 * W * 3) {
+            like.read(piece).unwrap();
+        }
+        assert!(back == px, "{p:?}");
+        assert!(like.read(&mut [0; 3]).is_err(), "more rows than there are");
+
+        let changed = DngOptions {
+            packing: Packing::Lossless,
+            description: Some("another".into()),
+            ..Default::default()
+        };
+        let mut d = DngWriter::create_like(&new, &like, 64, &changed).unwrap();
+        px.chunks(100 * W * 3).for_each(|p| d.add(p).unwrap());
+        d.finish().unwrap();
+        // `read` looks at the EXIF, the GPS and more
+        assert!(read(&new) == (px.clone(), Some(vec![0; 4])));
+        let d = DngReader::open(&new).unwrap();
+        let (t, first) = d.tags().unwrap();
+        for (tag, value) in &more[..3] {
+            let e = find(&first, *tag).unwrap();
+            assert_eq!((e.kind, e.count), value.kind_count());
+            assert!(t.bytes(e).unwrap() == value.bytes(), "{tag}");
+        }
+        assert!(find(&first, 330).is_none());
+        assert_eq!(t.ascii(find(&first, 270).unwrap()).unwrap(), "another");
+    }
+}
+
+#[test]
+fn dngs_that_cannot_be_read() {
+    let (f, px) = (Folder::new("bad"), picture());
+    for p in [Packing::None, Packing::Lossless] {
+        let name = f.file(&format!("{p:?}.dng"));
+        write(&name, &px, p, None);
+        let whole = std::fs::read(&name).unwrap();
+        std::fs::write(&name, &whole[..whole.len() * 2 / 3]).unwrap();
+        let mut d = DngReader::open(&name).unwrap();
+        let e = d.read(&mut vec![0; px.len()]).unwrap_err();
+        assert_eq!(e.to_string(), "the file is cut off");
+    }
+    let text = f.file("text.dng");
+    std::fs::write(&text, "hello").unwrap();
+    let e = DngReader::open(&text).err().unwrap();
+    assert_eq!(e.to_string(), "not a merged DNG");
 }

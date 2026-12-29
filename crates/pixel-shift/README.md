@@ -47,10 +47,15 @@ options; the most useful ones:
 | `--threads N`           | processor cores to use (default: all but one)                              |
 
 It never overwrites or deletes a file, always leaves 5 GB of the disk free, and
-doesn't use the network. A picture that exists already is not made again. The
-hidden files of a run that was cut short are removed by the next one: don't let
-two computers write to the same folder at once, or one may take the other's
-unfinished picture for such a leftover.
+doesn't use the network. A picture that exists already is not made again.
+Until a file is complete it is hidden and has the computer's name and the
+process number in its name. Ctrl-C removes it, also with `solve`. What a killed
+run left in a folder is removed the next time the same computer merges sets
+into it (`solve` doesn't look for such files). Other computers can write to the
+same folder meanwhile, as long as their names differ.
+
+A focus stack's DNG has the time, the color and the lens data of the position in
+the middle; its description names the whole stack.
 
 `pixel-shift solve` runs one merge with every option of the solver at hand; the
 first photo is the reference. `--region X,Y,W,H` makes only a part, `--report`
@@ -77,8 +82,8 @@ answer different questions:
 Use multishot for anything handheld, for things that move, and for exposure
 brackets. Use this for sets from a tripod where the finest detail counts.
 
-RAF reading, the X-Trans layout, TIFF, lossless JPEG and the DNG writer are
-multishot's.
+RAF reading, the X-Trans layout, TIFF, lossless JPEG, and reading and writing
+DNGs are multishot's.
 
 ## How the merge works
 

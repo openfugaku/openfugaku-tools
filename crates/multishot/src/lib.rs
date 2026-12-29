@@ -13,12 +13,15 @@
 //!   reports commanded against measured displacement.
 //! - [`merge`] accumulates every frame's CFA samples onto a finer output grid
 //!   with robustness weights, strip by strip.
-//! - [`dng`] and [`preview`] write the result; [`measure`] and [`demosaic`]
-//!   quantify it against a single demosaiced frame.
+//! - [`dng`] and [`preview`] write the result, [`dng_reader`] reads such a DNG
+//!   again, and [`unfinished`] gives a file its name only once it is complete;
+//!   [`measure`] and [`demosaic`] quantify the result against a single
+//!   demosaiced frame.
 
 pub mod align;
 pub mod demosaic;
 pub mod dng;
+pub mod dng_reader;
 pub mod exif;
 pub mod fit;
 pub mod jpeg;
@@ -37,4 +40,5 @@ pub mod raf_lossless;
 pub mod source;
 pub mod synthetic;
 pub mod tiff;
+pub mod unfinished;
 pub mod xtrans;

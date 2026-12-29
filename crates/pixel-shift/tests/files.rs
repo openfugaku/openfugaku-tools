@@ -497,3 +497,50 @@ fn solve_never_replaces_a_file() {
         assert_eq!(std::fs::read(file).unwrap(), b"mine");
     }
 }
+
+/// Ctrl-C in the middle of `solve`: the picture it was writing goes, and what
+/// was there stays.
+#[cfg(unix)]
+#[test]
+fn a_stopped_solve_leaves_nothing() {
+    use std::time::{Duration, Instant};
+    let f = Folder::new("stopped");
+    let files = photos(&f, 120);
+    let count = f.count();
+    let hidden = || {
+        std::fs::read_dir(&f.0)
+            .unwrap()
+            .filter(|e| {
+                let name = e.as_ref().unwrap().file_name();
+                name.to_string_lossy().ends_with(".unfinished")
+            })
+            .count()
+    };
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_pixel-shift"))
+        .args(["solve", "--threads", "1", "--fringes", "off"])
+        // little work before the picture, and many tiles in it
+        .args(["--rounds", "1", "--steps", "10", "--even", "off"])
+        .args(["--tile", "128,16,16", "--out", &f.file("a.dng")])
+        .args(&files)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while hidden() == 0 {
+        let ended = child.try_wait().unwrap().is_some();
+        if ended || start.elapsed() > Duration::from_secs(300) {
+            let _ = child.kill();
+            panic!("no unfinished picture was seen; ended: {ended}");
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // SAFETY: a signal to the program started above, which was not waited for
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
+    let out = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.code() == Some(130) && said.contains("Stopped."),
+        "{said}"
+    );
+    assert_eq!(f.count(), count);
+}

@@ -9,13 +9,16 @@
 //! EXIF, opcodes for the reader, and a file that has its name only once it is
 //! complete.
 
+use crate::dng_reader::DngReader;
 use crate::exif::{self, Tag, Value};
 use crate::ljpeg;
 use crate::merge::StripSink;
+use crate::tiff::find;
+use crate::unfinished::Unfinished;
 use rayon::prelude::*;
 use std::fs::File;
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub struct DngInfo {
     pub make: String,
@@ -47,10 +50,11 @@ pub enum Packing {
 #[derive(Clone, Debug, Default)]
 pub struct DngOptions {
     pub packing: Packing,
-    /// Write under another name (`.part`) until the file is complete, so that
-    /// a write that was cut short can't be taken for a picture. An error, and
-    /// nothing is written, if there is a file with this name already.
-    pub complete_first: bool,
+    /// Write under another name, which has this mark in it, until the file is
+    /// complete ([`Unfinished`]), so that a write that was cut short can't be
+    /// taken for a picture. An error, and nothing is written, if there is a
+    /// file with this name already.
+    pub complete_first: Option<String>,
     /// The program's name; `None`: this crate's.
     pub software: Option<String>,
     /// How to turn the picture, as TIFF counts; `None`: not at all.
@@ -72,7 +76,7 @@ pub struct DngOptions {
 
 impl DngOptions {
     /// Puts the options into the first directory, in place of what is there.
-    fn apply(&self, entries: &mut Vec<Tag>, width: usize, strip_rows: usize) {
+    fn apply(&self, entries: &mut Vec<Tag>) {
         let text = |t: &Option<String>| t.clone().map(Value::Ascii);
         let stops = |v: f64| Value::SRational(vec![((v * 100.0).round() as i32, 100)]);
         let mut set: Vec<(u16, Option<Value>)> = vec![
@@ -84,14 +88,6 @@ impl DngOptions {
             (51022, self.opcodes.clone().map(Value::Undefined)),
         ];
         set.extend(self.tags.iter().map(|(t, v)| (*t, Some(v.clone()))));
-        if self.packing == Packing::Lossless {
-            entries.retain(|e| !matches!(e.0, 273 | 278 | 279));
-            set.extend([
-                (259, Some(Value::Short(vec![7]))),
-                (322, Some(Value::Long(vec![tile_width(width) as u32]))),
-                (323, Some(Value::Long(vec![strip_rows as u32]))),
-            ]);
-        }
         for (tag, value) in set {
             if let Some(value) = value {
                 entries.retain(|e| e.0 != tag);
@@ -167,12 +163,13 @@ pub struct DngWriter {
     scratch: Vec<u8>,
     options: DngOptions,
     entries: Vec<Tag>,
-    /// The file's name, and the one it has until it is complete.
-    path: PathBuf,
-    part: Option<PathBuf>,
     /// Bytes written so far, and where each compressed tile went.
     end: u64,
     tiles: Vec<(u32, u32)>,
+    /// Rows that [`add`](Self::add) got and that don't fill a strip yet.
+    wait: Vec<u16>,
+    /// Behind `out`: the file is closed before it is removed.
+    unfinished: Option<Unfinished>,
 }
 
 impl DngWriter {
@@ -201,31 +198,21 @@ impl DngWriter {
         info: &DngInfo,
         options: &DngOptions,
     ) -> io::Result<Self> {
-        let lossless = options.packing == Packing::Lossless;
-        if lossless && !strip_rows.is_multiple_of(16) {
-            return Err(invalid("tiles must be a multiple of 16 rows high"));
-        }
-        let strips = height.div_ceil(strip_rows);
-        let strip_bytes = |k: usize| (strip_rows.min(height - k * strip_rows) * width * 6) as u32;
         let neutral: Vec<(u32, u32)> = info
             .wb
             .iter()
             .map(|&g| (((1.0 / g as f64) * 1_000_000.0).round() as u32, 1_000_000))
             .collect();
-        let mut entries: Vec<(u16, Value)> = vec![
+        let entries: Vec<(u16, Value)> = vec![
             (254, Value::Long(vec![0])),
             (256, Value::Long(vec![width as u32])),
             (257, Value::Long(vec![height as u32])),
             (258, Value::Short(vec![16, 16, 16])),
-            (259, Value::Short(vec![1])),
             (262, Value::Short(vec![34892])),
             (271, Value::Ascii(info.make.clone())),
             (272, Value::Ascii(info.model.clone())),
-            (273, Value::Long(vec![0; strips])),
             (274, Value::Short(vec![1])),
             (277, Value::Short(vec![3])),
-            (278, Value::Long(vec![strip_rows as u32])),
-            (279, Value::Long((0..strips).map(strip_bytes).collect())),
             (284, Value::Short(vec![1])),
             (305, Value::Ascii("fujimod-multishot".into())),
             (50706, Value::Byte(vec![1, 4, 0, 0])),
@@ -245,13 +232,71 @@ impl DngWriter {
             (50728, Value::Rational(neutral)),
             (50778, Value::Short(vec![21])),
         ];
-        options.apply(&mut entries, width, strip_rows);
-        let mut tiles = vec![];
+        Self::start(path.as_ref(), [width, height], strip_rows, entries, options)
+    }
+
+    /// A DNG with the size and all tags of another; what `options` has takes
+    /// their place.
+    pub fn create_like(
+        path: impl AsRef<Path>,
+        like: &DngReader,
+        strip_rows: usize,
+        options: &DngOptions,
+    ) -> io::Result<Self> {
+        let damaged = |e: String| io::Error::new(io::ErrorKind::InvalidData, e);
+        let (t, first) = like.tags().map_err(damaged)?;
+        let directory = |tag: u16| -> Result<Vec<Tag>, String> {
+            match find(&first, tag) {
+                Some(e) => exif::copied(&t, &t.ifd(t.uint(e)? as usize)?),
+                None => Ok(vec![]),
+            }
+        };
+        let mut options = options.clone();
+        if options.exif.is_empty() {
+            options.exif = directory(exif::EXIF_AT).map_err(damaged)?;
+        }
+        if options.gps.is_empty() {
+            options.gps = directory(exif::GPS_AT).map_err(damaged)?;
+        }
+        let entries = exif::copied(&t, &first).map_err(damaged)?;
+        let size = [like.width(), like.height()];
+        Self::start(path.as_ref(), size, strip_rows, entries, &options)
+    }
+
+    /// `entries`: the first directory. What it says about strips and tiles is
+    /// replaced.
+    fn start(
+        path: &Path,
+        [width, height]: [usize; 2],
+        strip_rows: usize,
+        mut entries: Vec<Tag>,
+        options: &DngOptions,
+    ) -> io::Result<Self> {
+        let lossless = options.packing == Packing::Lossless;
+        if lossless && !strip_rows.is_multiple_of(16) {
+            return Err(invalid("tiles must be a multiple of 16 rows high"));
+        }
+        let strips = height.div_ceil(strip_rows);
+        let strip_bytes = |k: usize| (strip_rows.min(height - k * strip_rows) * width * 6) as u32;
+        entries.retain(|e| !matches!(e.0, 259 | 273 | 278 | 279 | 322..=325));
+        options.apply(&mut entries);
         if lossless {
+            entries.extend([
+                (259, Value::Short(vec![7])),
+                (322, Value::Long(vec![tile_width(width) as u32])),
+                (323, Value::Long(vec![strip_rows as u32])),
+            ]);
             // Only the number of tiles is known yet; `finish` writes the
             // header again.
-            tiles = vec![(0, 0); width.div_ceil(tile_width(width)) * strips];
+            let tiles = vec![(0, 0); width.div_ceil(tile_width(width)) * strips];
             set_tiles(&mut entries, &tiles);
+        } else {
+            entries.extend([
+                (259, Value::Short(vec![1])),
+                (273, Value::Long(vec![0; strips])),
+                (278, Value::Long(vec![strip_rows as u32])),
+                (279, Value::Long((0..strips).map(strip_bytes).collect())),
+            ]);
         }
         let mut head = header(&entries, &options.exif, &options.gps);
         let data_at = head.len() as u32;
@@ -271,16 +316,9 @@ impl DngWriter {
             }
             head = header(&entries, &options.exif, &options.gps);
         }
-        let path = path.as_ref().to_path_buf();
-        if options.complete_first {
-            free(&path)?;
-        }
-        let part = options.complete_first.then(|| {
-            let mut part = path.clone().into_os_string();
-            part.push(format!(".{}.part", std::process::id()));
-            PathBuf::from(part)
-        });
-        let file = File::create(part.as_ref().unwrap_or(&path))?;
+        let mark = options.complete_first.as_ref();
+        let unfinished = mark.map(|m| Unfinished::new(path, m)).transpose()?;
+        let file = File::create(unfinished.as_ref().map_or(path, |u| u.part()))?;
         let mut writer = Self {
             out: BufWriter::with_capacity(1 << 20, file),
             width,
@@ -290,12 +328,11 @@ impl DngWriter {
             scratch: Vec::new(),
             options: options.clone(),
             entries,
-            path,
-            part,
             end: head.len() as u64,
-            tiles,
+            tiles: vec![],
+            wait: vec![],
+            unfinished,
         };
-        writer.tiles.clear();
         writer.out.write_all(&head)?;
         Ok(writer)
     }
@@ -330,6 +367,20 @@ impl DngWriter {
         Ok(())
     }
 
+    /// The next rows, as many as there are; not together with `write_rows`.
+    pub fn add(&mut self, px: &[u16]) -> io::Result<()> {
+        self.wait.extend_from_slice(px);
+        let mut wait = std::mem::take(&mut self.wait);
+        let strip = self.strip_rows * self.width * 3;
+        let whole = wait.len() / strip * strip;
+        for rows in wait[..whole].chunks_exact(strip) {
+            self.write_rows(self.next_row, self.strip_rows, rows)?;
+        }
+        wait.drain(..whole);
+        self.wait = wait;
+        Ok(())
+    }
+
     fn check(&self, y0: usize, rows: usize, samples: usize) -> io::Result<()> {
         let end = y0 + rows;
         if y0 != self.next_row
@@ -351,6 +402,10 @@ impl DngWriter {
     }
 
     pub fn finish(mut self) -> io::Result<()> {
+        let rest = std::mem::take(&mut self.wait);
+        if !rest.is_empty() {
+            self.write_rows(self.next_row, rest.len() / (self.width * 3), &rest)?;
+        }
         if self.next_row != self.height {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -364,33 +419,12 @@ impl DngWriter {
             self.out.write_all(&head)?;
         }
         self.out.flush()?;
-        if let Some(part) = &self.part {
+        if let Some(unfinished) = self.unfinished.take() {
             self.out.get_ref().sync_all()?;
-            free(&self.path)?;
-            std::fs::rename(part, &self.path)?;
-            self.part = None;
+            unfinished.done()?;
         }
         Ok(())
     }
-}
-
-impl Drop for DngWriter {
-    fn drop(&mut self) {
-        if let Some(part) = &self.part {
-            let _ = std::fs::remove_file(part);
-        }
-    }
-}
-
-/// An error if there is a file (or a link, whatever it points to) with this name.
-fn free(path: &Path) -> io::Result<()> {
-    if path.symlink_metadata().is_ok() {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            format!("{} exists already; it is not overwritten", path.display()),
-        ));
-    }
-    Ok(())
 }
 
 /// Offsets and sizes of the tiles.

@@ -1,12 +1,14 @@
 //! What could lose or damage something: a full disk, a drive that goes away,
 //! damaged photos, no right to write, pictures that exist already.
 
+use fujimod_multishot::unfinished::Unfinished;
 use fujimod_pixel_shift::files::{self, check_folder};
 use fujimod_pixel_shift::findsets::{Found, Shot};
 use fujimod_pixel_shift::merge::{Failed, Solver, Work};
 use fujimod_pixel_shift::rafinfo::{Body, DAMAGED, Photo, Time, read};
 use fujimod_pixel_shift::shifts;
 use fujimod_pixel_shift::solve::job::Job;
+use fujimod_pixel_shift::system;
 use fujimod_pixel_shift::talk::Talk;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -104,12 +106,12 @@ fn paint(j: &Job, _: &(dyn Fn(String) + Sync)) -> Result<(), Failed> {
     Ok(std::fs::write(&j.out, [7; 5000])?)
 }
 
-/// As the solver when it is stopped in the middle: the file it was writing is
-/// there, under its other name.
-fn half(j: &Job) -> PathBuf {
-    let part = PathBuf::from(format!("{}.{}.part", j.out.display(), std::process::id()));
-    std::fs::write(&part, [7; 5000]).unwrap();
-    part
+/// As the solver in the middle of its work: the file it is writing is there,
+/// under its other name, for as long as this is.
+fn half(j: &Job) -> Unfinished {
+    let file = files::unfinished(&j.out).unwrap();
+    std::fs::write(file.part(), [7; 5000]).unwrap();
+    file
 }
 
 /// Every merge of a run is in the log, and a file that is there is refused.
@@ -150,7 +152,7 @@ fn a_full_disk() {
     // others fill it meanwhile
     let (good, text) = f.merge(
         &|j, _| {
-            half(j);
+            let _file = half(j);
             Err(io::Error::from(io::ErrorKind::StorageFull).into())
         },
         LOTS,
@@ -168,7 +170,7 @@ fn a_drive_that_goes_away() {
     let out = f.0.join("out");
     let (good, text) = f.merge(
         &|j, _| {
-            half(j);
+            let _file = half(j);
             std::fs::remove_dir_all(j.out.parent().unwrap()).unwrap();
             Err(io::Error::other("Device not configured").into())
         },
@@ -181,7 +183,7 @@ fn a_drive_that_goes_away() {
     // the photos' drive
     let (good, text) = f.merge(
         &|j, _| {
-            half(j);
+            let _file = half(j);
             std::fs::remove_file(&j.files[3])?;
             Err(io::Error::other("Device not configured").into())
         },
@@ -192,26 +194,25 @@ fn a_drive_that_goes_away() {
         "{text}"
     );
     // what was on the drive when it went is removed when it is back; other
-    // files stay, and those of a program that still runs
-    let me = std::process::id();
-    for n in [
-        ".a.999999999.unfinished.dng.999999999.part",
-        ".a.999999999.unfinished.jpg",
-        &format!(".b.{me}.unfinished.dng"),
-        "a.dng",
-        ".notes.unfinished.txt",
-    ] {
+    // files stay, those of a program that still runs, and those of another
+    // computer, of whose programs nothing is known
+    let (host, me) = (system::host().unwrap(), std::process::id());
+    let mut stay = [
+        format!(".b.dng.{host}.{me}.unfinished"),
+        ".b.dng.another-computer.999999999.unfinished".into(),
+        ".b.dng.999999999.unfinished".into(),
+        format!(".notes.txt.{host}.999999999.unfinished"),
+        format!("b.dng.{host}.999999999.unfinished"),
+        "a.dng".into(),
+    ];
+    stay.sort();
+    let go =
+        ["a.dng", "a.b.jpg", "DSCF0001.RAF"].map(|n| format!(".{n}.{host}.999999999.unfinished"));
+    for n in stay.iter().chain(&go) {
         std::fs::write(out.join(n), "x").unwrap();
     }
     files::sweep(&out);
-    assert_eq!(
-        f.made(),
-        [
-            &format!(".b.{me}.unfinished.dng"),
-            ".notes.unfinished.txt",
-            "a.dng"
-        ]
-    );
+    assert_eq!(f.made(), stay);
 }
 
 #[test]
@@ -240,7 +241,7 @@ fn an_error_in_the_program_leaves_nothing() {
     let f = Folder::new("error");
     let (good, text) = f.merge(
         &|j, _| {
-            half(j);
+            let _file = half(j);
             panic!("oops")
         },
         LOTS,
@@ -265,14 +266,17 @@ fn nothing_is_overwritten() {
     );
     // it appears while the merge runs
     std::fs::remove_file(&dng).unwrap();
-    let (good, _) = f.merge(
+    let (good, text) = f.merge(
         &|j, s| {
-            std::fs::write(j.out.with_file_name("2026-01-31 DSCF0001.dng"), "other")?;
-            paint(j, s)
+            let file = half(j);
+            std::fs::write(&j.out, "other")?;
+            s("done".into());
+            Ok(file.done()?)
         },
         LOTS,
     );
-    assert!(!good && std::fs::read(&dng).unwrap() == b"other" && f.made().len() == 1);
+    assert!(!good && text.contains("exists already"), "{text}");
+    assert!(std::fs::read(&dng).unwrap() == b"other" && f.made().len() == 1);
     assert!((0..8).all(|i| {
         std::fs::read(f.0.join(format!("photos/DSCF{:04}.RAF", 1 + i))).unwrap() == [i as u8; 100]
     }));

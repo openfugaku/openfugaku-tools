@@ -2,11 +2,10 @@
 //! room on the disk, and nothing unfinished left behind.
 
 use crate::{Problem, Res, problem, system};
+use fujimod_multishot::unfinished::{ENDING, Unfinished};
 use std::collections::HashSet;
-use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
 
 /// So much of the disk stays free.
 pub const FLOOR: u64 = 5_000_000_000;
@@ -113,7 +112,7 @@ pub fn writable(folder: &Path) -> bool {
     let Some(there) = nearest(folder).filter(|p| p.is_dir()) else {
         return false;
     };
-    let probe = there.join(format!(".pixel-shift-{}", std::process::id()));
+    let probe = there.join(format!(".pixel-shift-{}", system::mark()));
     let ok = std::fs::File::create_new(&probe).is_ok();
     ok && std::fs::remove_file(&probe).is_ok()
 }
@@ -214,87 +213,33 @@ pub fn write_new(to: &Path, text: &str) -> std::io::Result<()> {
     std::fs::File::create_new(to)?.write_all(text.as_bytes())
 }
 
-/// Files that are being written. They go when the work on them ends early, also
-/// with Ctrl-C.
-static UNFINISHED: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
-
-pub struct Unfinished(pub PathBuf);
-
-impl Unfinished {
-    pub fn new(path: PathBuf) -> Self {
-        UNFINISHED.lock().unwrap().push(path.clone());
-        Self(path)
-    }
-    /// The finished file gets its name; never over another file.
-    pub fn put(self, to: &Path) -> std::io::Result<()> {
-        if taken(to) {
-            return Err(std::io::Error::other(format!(
-                "{} is already there",
-                to.display()
-            )));
-        }
-        std::fs::rename(&self.0, to)
-    }
-}
-
-impl Drop for Unfinished {
-    fn drop(&mut self) {
-        remove(&self.0);
-        UNFINISHED.lock().unwrap().retain(|p| *p != self.0);
-    }
-}
-
-/// The file, and what `solve` and `stack` call it before it is complete.
-fn remove(p: &Path) {
-    let mut part: OsString = p.into();
-    part.push(format!(".{}.part", std::process::id()));
-    let _ = (std::fs::remove_file(p), std::fs::remove_file(part));
-    // removes its file when it goes
-    drop(crate::stack::dng::Unfinished::new(p));
-}
-
-pub fn remove_unfinished() {
-    if let Ok(l) = UNFINISHED.lock() {
-        l.iter().for_each(|p| remove(p));
-    }
-}
-
-/// `.NAME.PID.unfinished.dng`
-pub fn unfinished_name(folder: &Path, title: &str, ending: &str) -> PathBuf {
-    folder.join(format!(
-        ".{title}.{}.unfinished.{ending}",
-        std::process::id()
-    ))
+/// A file of ours that has another name until it is complete.
+pub fn unfinished(path: &Path) -> std::io::Result<Unfinished> {
+    Unfinished::new(path, &system::mark())
 }
 
 /// What an earlier run left behind when it was killed or its drive was pulled
-/// out: hidden files of ours whose program is gone.
+/// out: hidden files of ours whose program is gone. Only those of this
+/// computer: whether a program of another one still runs can't be seen here.
 pub fn sweep(out: &Path) {
+    let Some(host) = system::host() else {
+        return;
+    };
     for p in std::fs::read_dir(out)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
     {
-        let name = p
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        let Some((front, end)) = name.split_once(".unfinished.") else {
-            continue;
-        };
-        let pid = front
-            .rsplit_once('.')
-            .and_then(|(_, n)| n.parse::<u32>().ok());
-        let part = end
-            .strip_prefix("dng.")
-            .and_then(|e| e.strip_suffix(".part").or(e.strip_suffix(".unfinished")))
-            .is_some_and(|n| n.parse::<u32>().ok() == pid);
-        if name.starts_with('.')
-            && (["dng", "jpg", "raf"].contains(&end) || part)
-            && pid.is_some_and(|n| n != std::process::id() && !system::runs(n))
-        {
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        // .NAME.HOST.PID.unfinished
+        let mut parts = name.strip_suffix(ENDING).unwrap_or("").rsplitn(3, '.');
+        let pid = parts.next().and_then(|n| n.parse::<u32>().ok());
+        let ours = parts.next() == Some(host)
+            && parts.next().is_some_and(|n| {
+                n.starts_with('.') && [".dng", ".jpg", ".RAF"].iter().any(|e| n.ends_with(e))
+            });
+        if ours && pid.is_some_and(|n| n != std::process::id() && !system::runs(n)) {
             let _ = std::fs::remove_file(&p);
         }
     }

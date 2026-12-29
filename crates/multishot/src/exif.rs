@@ -19,6 +19,9 @@ pub enum Value {
     Rational(Vec<(u32, u32)>),
     Undefined(Vec<u8>),
     SRational(Vec<(i32, i32)>),
+    /// Kind, count and bytes of an entry of any kind, as a little-endian file
+    /// holds them.
+    Raw(u16, u32, Vec<u8>),
 }
 
 impl Value {
@@ -31,13 +34,14 @@ impl Value {
             Value::Rational(v) => (5, v.len() as u32),
             Value::Undefined(v) => (7, v.len() as u32),
             Value::SRational(v) => (10, v.len() as u32),
+            Value::Raw(kind, count, _) => (*kind, *count),
         }
     }
 
     /// The values as a little-endian TIFF stream holds them.
     pub fn bytes(&self) -> Vec<u8> {
         match self {
-            Value::Byte(v) | Value::Undefined(v) => v.clone(),
+            Value::Byte(v) | Value::Undefined(v) | Value::Raw(_, _, v) => v.clone(),
             Value::Ascii(s) => [s.as_bytes(), &[0]].concat(),
             Value::Short(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
             Value::Long(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
@@ -79,6 +83,21 @@ impl Value {
             _ => return None,
         })
     }
+}
+
+/// Every entry of a little-endian directory as it is, whatever its kind, for
+/// another file. Left out are pointers to further directories, which would
+/// point at nothing there.
+pub fn copied(t: &Tiff, entries: &[Entry]) -> Result<Vec<Tag>, String> {
+    const POINTERS: [u16; 4] = [0x14a, EXIF_AT, GPS_AT, 0xa005];
+    if !t.little {
+        return Err("not a little-endian TIFF".into());
+    }
+    entries
+        .iter()
+        .filter(|e| !POINTERS.contains(&e.tag) && e.kind != 13)
+        .map(|e| Ok((e.tag, Value::Raw(e.kind, e.count, t.bytes(e)?.to_vec()))))
+        .collect()
 }
 
 /// Tags that describe the shot, its time and the lens. Left out: names,

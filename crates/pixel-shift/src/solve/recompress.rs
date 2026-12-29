@@ -1,15 +1,14 @@
 //! Writes an existing DNG of ours again: compressed, and with the EXIF and the
 //! lens corrections that a RAF of the set knows. The samples stay the same.
 
-use crate::files;
 use crate::solve::lens::Lens;
+use crate::{files, system};
 use fujimod_multishot::dng::{DngInfo, DngOptions, DngWriter, Packing};
+use fujimod_multishot::dng_reader::DngReader;
 use fujimod_multishot::exif::{Value, shot};
 use fujimod_multishot::raf::Raf;
 use fujimod_multishot::source::FrameSource;
-use fujimod_multishot::tiff::{Tiff, find};
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use fujimod_multishot::tiff::find;
 use std::path::Path;
 
 /// The name in our DNGs.
@@ -58,38 +57,13 @@ pub fn recompress(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     files::is_dng(Path::new(output))?;
     files::all_new([Path::new(output)])?;
-    let mut file = File::open(input)?;
-    let before = file.metadata()?.len();
-    // the directories stand in front of the picture, also after exiftool
-    let mut head = vec![];
-    (&mut file).take(4 << 20).read_to_end(&mut head)?;
-    let t = Tiff::new(&head).map_err(|e| format!("{input}: {e}"))?;
-    let ifd = t.ifd(t.first_ifd()?)?;
-    let list = |tag: u16| {
-        find(&ifd, tag)
-            .ok_or(format!("{input}: tag {tag} is missing"))
-            .and_then(|e| t.uints(e))
-    };
-    let one = |tag: u16| list(tag).map(|v| v.first().copied().unwrap_or(0));
+    let mut old = DngReader::open(input).map_err(|e| format!("{input}: {e}"))?;
+    let before = std::fs::metadata(input)?.len();
+    let (w, h) = (old.width(), old.height());
+    let (t, ifd) = old.tags()?;
     let text = |tag: u16| find(&ifd, tag).and_then(|e| t.ascii(e).ok());
-    if !t.little
-        || text(305).is_none_or(|t| !t.starts_with(SOFTWARE))
-        || one(262)? != 34892
-        || list(258)? != [16, 16, 16]
-        || one(259)? != 1
-    {
+    if old.packing() != Packing::None || text(305).is_none_or(|t| !t.starts_with(SOFTWARE)) {
         return Err(format!("{input} is not an uncompressed DNG written by this program").into());
-    }
-    let (w, h, rows) = (one(256)? as usize, one(257)? as usize, one(278)? as usize);
-    let (offsets, sizes) = (list(273)?, list(279)?);
-    if w == 0
-        || h == 0
-        || rows == 0
-        || offsets.len() != h.div_ceil(rows)
-        || sizes.len() != offsets.len()
-        || (0..sizes.len()).any(|k| sizes[k] as usize != rows.min(h - k * rows) * w * 6)
-    {
-        return Err(format!("{input}: its strips don't add up to a picture of {w} x {h}").into());
     }
     let ratios = |tag: u16, n: usize| {
         find(&ifd, tag)
@@ -113,9 +87,12 @@ pub fn recompress(
     };
     let mut options = DngOptions {
         packing,
-        complete_first: true,
+        complete_first: Some(system::mark()),
         software: Some(SOFTWARE.into()),
-        orientation: Some(one(274)? as u16),
+        orientation: find(&ifd, 274)
+            .map(|e| t.uint(e))
+            .transpose()?
+            .map(|v| v as u16),
         description: text(270),
         date: text(306),
         exif: find(&ifd, 34665)
@@ -197,27 +174,12 @@ pub fn recompress(
     }
 
     let mut dng = DngWriter::create_with(output, w, h, ROWS, &info, &options)?;
-    // strips of the old file need not be as high as the new tiles
-    let (mut wait, mut done): (Vec<u16>, usize) = (vec![], 0);
-    for (at, n) in offsets.iter().zip(&sizes) {
-        file.seek(SeekFrom::Start(*at as u64))?;
-        let mut b = vec![0u8; *n as usize];
-        file.read_exact(&mut b)?;
-        wait.extend(
-            b.as_chunks::<2>()
-                .0
-                .iter()
-                .map(|b| u16::from_le_bytes([b[0], b[1]])),
-        );
-        while done < h {
-            let n = ROWS.min(h - done);
-            if wait.len() < n * w * 3 {
-                break;
-            }
-            dng.write_rows(done, n, &wait[..n * w * 3])?;
-            wait.drain(..n * w * 3);
-            done += n;
-        }
+    let mut px = vec![0; ROWS * w * 3];
+    for top in (0..h).step_by(ROWS) {
+        let rows = ROWS.min(h - top);
+        let px = &mut px[..rows * w * 3];
+        old.read(px)?;
+        dng.write_rows(top, rows, px)?;
     }
     let after = dng.bytes_written();
     dng.finish()?;

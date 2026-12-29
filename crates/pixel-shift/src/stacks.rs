@@ -15,9 +15,9 @@
 
 use crate::findsets::{Found, Miss, Shot, median, number_step, span};
 use crate::merge::Failed;
-use crate::stack::dng::{Dng, DngWriter};
-use crate::stack::{Options, Picture};
-use crate::{Res, problem};
+use crate::stack::{self, Options, Picture};
+use crate::{Res, problem, system};
+use fujimod_multishot::dng::{DngOptions, DngWriter, Packing};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -53,15 +53,29 @@ impl Stack {
     pub fn middle(&self) -> &Shot {
         &self.positions[self.positions.len() / 2].photos[0]
     }
-    /// DSCF0002..0221
-    pub fn span(&self) -> String {
+    /// All photos in the order they were taken.
+    fn photos(&self) -> Vec<Shot> {
         let mut all: Vec<Shot> = self
             .positions
             .iter()
             .flat_map(|s| s.photos.iter().cloned())
             .collect();
         all.sort_by_key(|p| (p.time, p.number));
-        span(&all)
+        all
+    }
+    /// DSCF0002..0221
+    pub fn span(&self) -> String {
+        span(&self.photos())
+    }
+    /// The DNG's description, in the manner of those of the positions.
+    pub fn about(&self) -> String {
+        let (all, n) = (self.photos(), self.positions.len());
+        format!(
+            "focus stack, {n} positions, {} photos, {} to {}",
+            all.len(),
+            all[0].name,
+            all[all.len() - 1].name
+        )
     }
     pub fn holds(&self, s: &Found) -> bool {
         self.positions
@@ -493,10 +507,15 @@ pub const MEMORY: u64 = 1_800_000_000;
 pub const AROUND: u64 = 250_000_000;
 pub const LEAST_MEMORY: u64 = 1_000_000_000;
 
+/// Rows per tile of the DNG.
+const ROWS: usize = 64;
+
 pub struct Job {
     /// The finished pictures, nearest first, and what to call them.
     pub files: Vec<PathBuf>,
     pub names: Vec<String>,
+    /// What the DNG says about itself.
+    pub about: String,
     /// The last one is focused at infinity.
     pub to_infinity: bool,
     pub out: PathBuf,
@@ -514,11 +533,18 @@ pub fn put_together(j: &Job, say: &(dyn Fn(f64) + Sync)) -> Result<Vec<String>, 
     let mut pictures = j
         .files
         .iter()
-        .map(|f| Dng::open(f))
+        .map(|f| stack::open(f))
         .collect::<Result<Vec<_>, _>>()?;
     let size = pictures[0].size();
+    // time, color and lens are those of the position in the middle
+    let tags = DngOptions {
+        packing: Packing::Lossless,
+        complete_first: Some(system::mark()),
+        description: Some(j.about.clone()),
+        ..Default::default()
+    };
+    let mut dng = DngWriter::create_like(&j.out, &pictures[pictures.len() / 2], ROWS, &tags)?;
     let mut readers: Vec<&mut dyn Picture> = pictures.iter_mut().map(|p| p as _).collect();
-    let mut dng = DngWriter::new(&j.out, &j.files[j.files.len() / 2])?;
     let options = Options {
         threads: j.threads,
         memory: j.memory,

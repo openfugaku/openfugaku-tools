@@ -1,9 +1,22 @@
+use fujimod_multishot::unfinished;
 use fujimod_pixel_shift::cli::{self, HELP, Options};
 use fujimod_pixel_shift::solve::command;
 use fujimod_pixel_shift::talk::Talk;
-use fujimod_pixel_shift::{ask, files, system};
+use fujimod_pixel_shift::{ask, system};
+use std::io::Write;
 
 fn main() {
+    // Ctrl-C, the end of the session, a closed window: whatever is being
+    // written goes.
+    let _ = ctrlc::set_handler(|| {
+        unfinished::remove_all();
+        // eprintln! panics when the window is gone, and the program would go on
+        let _ = writeln!(
+            std::io::stderr(),
+            "\nStopped. Finished pictures stay, nothing unfinished is left."
+        );
+        std::process::exit(130);
+    });
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|a| a == "solve") {
         let args = args[1..].iter().map(|a| a.to_string_lossy().into_owned());
@@ -28,13 +41,6 @@ fn main() {
         talk.say(HELP);
         return;
     }
-    // Ctrl-C, the end of the session, a closed window: whatever is being
-    // written goes.
-    let _ = ctrlc::set_handler(|| {
-        files::remove_unfinished();
-        println!("\nStopped. Finished pictures stay, nothing unfinished is left.");
-        std::process::exit(130);
-    });
     // Errors in the program itself are told in one line where they are caught.
     std::panic::set_hook(Box::new(|e| eprintln!("\n  ({e})")));
     let _ = rayon::ThreadPoolBuilder::new()

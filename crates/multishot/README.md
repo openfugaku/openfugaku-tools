@@ -88,7 +88,8 @@ are refused.
    this one does not write: lossless JPEG tiles (`ljpeg.rs`; every tile is
    decoded and compared before it is written), EXIF, GPS and other tags,
    opcodes, a baseline exposure, and a file that has its name only once it is
-   complete.
+   complete (`unfinished.rs`). `dng_reader.rs` reads these DNGs again, and
+   `DngWriter::create_like` writes one with the tags of another.
 5. **Measurement** (`measure.rs`, `demosaic.rs`, `markesteijn.rs`): ISO
    12233 slanted-edge MTF and flat-patch noise of the merge, of the
    reference alone through the same merge, and of the reference demosaiced
