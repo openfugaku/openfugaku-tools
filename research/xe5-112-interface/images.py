@@ -12,6 +12,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import icons
+import mark
 
 Command = tuple[float, ...]
 Path = list[Command]
@@ -143,15 +144,23 @@ FIRST_CATEGORY = (
 )
 
 
+def upwards(drawing: Path) -> Path:
+    return [(q[0], *(-v if i % 2 else v for i, v in enumerate(q[1:]))) for q in drawing]
+
+
 def category(drawing: Path) -> bytes:
-    upwards: Path = [
-        (q[0], *(-v if i % 2 else v for i, v in enumerate(q[1:]))) for q in drawing
-    ]
-    return tintable(48, 48, (upwards, NON_ZERO), stroke=LINE)
+    return tintable(48, 48, (upwards(drawing), NON_ZERO), stroke=LINE)
 
 
 BATTERY = rounded(0, 0, 30, 15, 4) + rounded(2, 2, 26, 11, 2.2)
-RING = rounded(0, 0, 28, 28, 14) + rounded(2, 2, 24, 24, 12)  # of the wordmark
+
+
+def letter(width: int, outlines: list[Path]) -> tuple[int, int, bytes]:
+    paths = ((upwards(outline), NON_ZERO) for outline in outlines)
+    return width, mark.HEIGHT, tintable(width, mark.HEIGHT, *paths)
+
+
+SMALL_MARK = letter(mark.SMALL_WIDTH, mark.SMALL)
 IMAGES = [  # name, image number of the firmware that it takes over, width, height, data
     (
         "DOT",
@@ -178,13 +187,8 @@ IMAGES = [  # name, image number of the firmware that it takes over, width, heig
         (f"CATEGORY_{name.upper()}", FIRST_CATEGORY + place, 48, 48, category(drawing))
         for place, (name, drawing) in enumerate(CATEGORIES.items())
     ),
-    (
-        "RING",
-        FIRST_CATEGORY + len(CATEGORIES),
-        28,
-        28,
-        tintable(28, 28, (RING, EVEN_ODD)),
-    ),
+    ("MARK", FIRST_CATEGORY + len(CATEGORIES), *letter(mark.LARGE_WIDTH, mark.LARGE)),
+    ("SMALL_MARK", FIRST_CATEGORY + len(CATEGORIES) + 1, *SMALL_MARK),
 ]
 REGISTER = """\
 // Image table at 0x68d2c8, 16 bytes per image: width, height, format (1 tintable, 2 own colours), pointer. The firmware

@@ -17,6 +17,7 @@ sys.path.insert(0, str(HERE))
 import build  # noqa: E402
 import icons  # noqa: E402
 import images  # noqa: E402
+import mark  # noqa: E402
 import menu  # noqa: E402
 import names  # noqa: E402
 
@@ -50,6 +51,17 @@ class ImageTests(unittest.TestCase):
     def test_no_image_number_is_used_twice(self) -> None:
         numbers = [number for _, number, *_ in images.IMAGES]
         self.assertEqual(len(numbers), len(set(numbers)))
+
+    def test_the_mark_fills_its_image(self) -> None:
+        for width, outlines in (
+            (mark.LARGE_WIDTH, mark.LARGE),
+            (mark.SMALL_WIDTH, mark.SMALL),
+        ):
+            values = [command[1:] for path in outlines for command in path]
+            across = [x for value in values for x in value[::2]]
+            down = [y for value in values for y in value[1::2]]
+            self.assertEqual((min(across), max(across)), (0, width))
+            self.assertEqual((min(down), max(down)), (0, mark.HEIGHT))
 
 
 class CompilerTests(unittest.TestCase):
