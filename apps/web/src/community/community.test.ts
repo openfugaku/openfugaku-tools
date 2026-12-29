@@ -63,6 +63,21 @@ test('addresses name people, builds and their files, and refuse everything else'
     expect(communityRoute(path), path).toBeUndefined();
 });
 
+test('a build listed without current_at shows as untested', () => {
+  const { current_at: _, ...older } = build('mina', 'peaking', 'b', 9);
+  const { current_at: __, ...past } = build('mina', 'peaking', 'c', 5, { status: 'past' });
+  const builds = validateBuilds({
+    schema: 1,
+    builds: [older, past, build('tomas', 'grain', 'a', 3)],
+  });
+  expect(builds.map(({ status, current_at }) => [status, current_at])).toEqual([
+    ['untested', null],
+    ['past', null],
+    ['current', '2026-12-03T01:00:00Z'],
+  ]);
+  expect(() => validateBuilds({ schema: 1, builds: [{ ...older, current_at: 'soon' }] })).toThrow();
+});
+
 test('people are listed by their newest build with one build for each branch', () => {
   const builds = validateBuilds({
     schema: 1,

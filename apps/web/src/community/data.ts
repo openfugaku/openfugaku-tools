@@ -90,12 +90,22 @@ function validBuild(value: unknown): value is CommunityBuild {
   );
 }
 
+/** A build listed without `current_at` was published before authors marked one current: its
+ * `current` says only that it is its branch's newest, so it shows as untested. */
+function withCurrentAt(value: unknown): unknown {
+  const build = value as Partial<CommunityBuild> | null;
+  if (!build || typeof build !== 'object' || 'current_at' in build) return value;
+  const status = build.status === 'current' ? 'untested' : build.status;
+  return { ...build, status, current_at: null };
+}
+
 /** The builds of the storage repository's `index.json`. */
 export function validateBuilds(value: unknown): CommunityBuild[] {
   const index = value as { schema?: unknown; builds?: unknown } | null;
-  if (index?.schema !== 1 || !Array.isArray(index.builds) || !index.builds.every(validBuild))
+  const builds: unknown[] = Array.isArray(index?.builds) ? index.builds.map(withCurrentAt) : [];
+  if (index?.schema !== 1 || !Array.isArray(index.builds) || !builds.every(validBuild))
     throw Error('The community build list is invalid.');
-  return [...index.builds].sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
+  return [...builds].sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
 }
 
 const fields = {
