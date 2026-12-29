@@ -14,8 +14,10 @@ import { PowerComboKeys } from './power-combo';
 import type { DetentSound } from '../feedback/detent-sound';
 import { DetentFeedback } from '../feedback/detent';
 
-/** How long a pointer rests on a dial before its press goes down, so a drag never sends one. */
+/** How long a pointer rests on a dial before its press goes down. */
 const DIAL_HOLD_MS = 250;
+/** Pointer travel, in CSS pixels, from which a gesture on a dial is a drag. */
+const DIAL_DRAG_PX = 4;
 
 /** Input protocol and gesture lifetime; Solid owns the panel's rendered state. */
 export class ControlSession {
@@ -293,7 +295,7 @@ export class ControlSession {
     let holdTimer: ReturnType<typeof setTimeout> | undefined;
     const holdWhenStill = () => {
       clearTimeout(holdTimer);
-      if (travelled >= 4 || !this.pressable(id)) return;
+      if (travelled >= DIAL_DRAG_PX || !this.pressable(id)) return;
       holdTimer = setTimeout(() => {
         rotation.held = true;
         this.press(id, event.pointerId);
@@ -305,8 +307,10 @@ export class ControlSession {
       if (next.pointerId !== event.pointerId || rotation.held) return;
       const delta = next.clientX - previous;
       previous = next.clientX;
-      if (Math.abs(delta) > 0) travelled += Math.abs(delta);
-      holdWhenStill();
+      if (delta) {
+        travelled += Math.abs(delta);
+        holdWhenStill();
+      }
       if (rotation.center !== undefined) {
         // Measure travel in CSS pixels, using the actual, uneven label spacing.
         const center = Math.max(centers[0], Math.min(centers.at(-1)!, rotation.center - delta));
@@ -358,7 +362,7 @@ export class ControlSession {
       // A click without travel presses a dial that has a press. It turns a
       // positional dial one step, so a tap moves it the way one detent would;
       // dragging still sets any position.
-      if (tap && travelled < 4 && !rotation.held) {
+      if (tap && travelled < DIAL_DRAG_PX && !rotation.held) {
         if (this.pressable(id)) {
           if (!this.disabled(id)) void this.pulse(id);
         } else if (!relative && this.step(id, 1)) this.detent.step(this.detentSounds[id]);
@@ -383,6 +387,7 @@ export class ControlSession {
   }
   disable() {
     this.ready = false;
+    // A held dial lets go of its contact here, which needs its entry in `holds`.
     this.stopRotation?.();
     this.holds.clear();
     this.stopShutter?.();

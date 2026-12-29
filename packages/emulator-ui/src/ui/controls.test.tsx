@@ -372,6 +372,16 @@ describe('holding a relative dial down', () => {
     expect(await panel.sent()).toEqual([1, 1, 0]);
   });
 
+  test('a finger that rests still holds while its pressure changes', async () => {
+    const { down, send, sent } = dials();
+    down('rear_command_dial');
+    for (let n = 0; n < 10; n++) {
+      vi.advanceTimersByTime(100);
+      send('pointermove');
+    }
+    expect(await sent()).toEqual([1, 0, 0]);
+  });
+
   test('a gesture that has ended does not press later', async () => {
     const { down, send, sent } = dials();
     down('rear_command_dial');
