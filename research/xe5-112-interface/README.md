@@ -105,7 +105,8 @@ dials pressed, as above. An X-E5 has [started from it](#tested-on-a-camera),
 faster than from the 1 GB card. That was with the loader from before `17a70e7c`,
 which read FAT32 only. The present one also reads exFAT, the format of cards
 larger than 32 GB. With it the interface starts in the emulator from a FAT32 and
-from a 128 GB exFAT card; it has not run with it on a camera yet.
+from a 128 GB exFAT card. On the camera it has read a FAT32 card, the one that
+installed version 1.1.6.
 
 This card needs the installed firmware to be intact. In the emulator it did not
 start with the firmware's setup stage erased from flash, the 1 GB card did.
@@ -216,6 +217,9 @@ One X-E5 with factory 1.12 firmware:
 - **2026-12-28, version 1.1.5, installed as an update:** starts without a card.
   Recipe names written over USB appear, and with the camera held upright the
   exposure compensation no longer covers the ISO value.
+- **2026-12-29, version 1.1.6, installed as an update:** starts without a card.
+  Asked about the splash screen, the start page, the recipe names and the
+  goodbye, the camera's owner reported no fault.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
 screen. Version 1.1.1 also corrects two faults of version 1.1 that only the
@@ -240,8 +244,7 @@ Version 1.1.5 reads the names from
 
 Version 1.1.6 has a new mark on the splash screen, the goodbye and the start
 page, which also shows the version. In the emulator, 37 key sequences through
-both menus and playback ended on the expected page and row. It has not run on a
-camera yet.
+both menus and playback ended on the expected page and row.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
