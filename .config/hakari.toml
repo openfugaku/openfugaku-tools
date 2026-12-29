@@ -17,6 +17,8 @@ platforms = [
 # The desktop app's Tauri stack only builds on native hosts. Unifying it into
 # the hack would put GTK, WebView and their helpers in every Wasm build.
 # The camera SDK also builds for mobile targets without the desktop stack.
+# The pixel-shift program is native only, too: its file locks need errno, which
+# doesn't build for the browser.
 [traversal-excludes]
 workspace-members = [
   "fujimod-emulator-gui-app",
@@ -28,4 +30,5 @@ workspace-members = [
   "fujimod-photo-metadata",
   "fujimod-qr",
   "fujimod-raw-conversion",
+  "fujimod-pixel-shift",
 ]
