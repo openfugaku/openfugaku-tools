@@ -104,7 +104,8 @@ dials pressed, as above. An X-E5 has [started from it](#tested-on-a-camera),
 faster than from the 1 GB card. That was with the loader from before `17a70e7c`,
 which read FAT32 only. The present one also reads exFAT, the format of cards
 larger than 32 GB. With it the interface starts in the emulator from a FAT32 and
-from a 128 GB exFAT card; it has not run with it on a camera yet.
+from a 128 GB exFAT card. On the camera it has read a FAT32 card, the one that
+installed version 1.1.6.
 
 This card needs the installed firmware to be intact. In the emulator it did not
 start with the firmware's setup stage erased from flash, the 1 GB card did.
