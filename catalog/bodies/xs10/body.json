@@ -102,9 +102,13 @@
         "luma": 128
       },
       "sensor_input": {
-        "basis": "Declared catalog input.",
+        "basis": "Declared catalog input. Pad 4.5 (logical pad 8) holds the read-out: in a slow live view the X-S10 3.11 firmware makes it a GPIO output that is high (0x024b7fe8) at each end-of-frame callback (GIC 100, 0x0248417c) and counts frame starts (GIC 101, 0x0247fed4) up to the period in 0x0336fcf1, 11 in the observed slow live view. Near the end of the period it gives the pad back to its function (0x024b801c). The pad's role is inferred from that cycle, not measured.",
         "frame_active_ticks": 450450,
         "frame_period_ticks": 900900,
+        "readout_hold": {
+          "pin": 5,
+          "port": 4
+        },
         "statistics_scene": {
           "black_level": 1024,
           "luma": 2048,

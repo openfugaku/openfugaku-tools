@@ -2172,19 +2172,19 @@ mod tests {
         }
     }
 
-    /// The X-T3 holds its sensor's read-out through pad 4.5; no other XP4
-    /// body declares a hold pad.
+    /// The X-T3 and the X-S10 hold their sensor's read-out through pad 4.5; no
+    /// other XP4 body declares a hold pad.
     #[test]
-    fn xt3_holds_its_sensor_readout_through_pad_4_5() {
-        let fields = xt3().body_fields().unwrap();
-        assert_eq!(fields["imaging_readout_hold"], json!([4, 5]));
+    fn xt3_and_xs10_hold_their_sensor_readout_through_pad_4_5() {
+        let mut holding = std::collections::BTreeSet::new();
         for (id, resolved) in xp4_configurations() {
-            if id.starts_with("xt3-") {
-                continue;
-            }
             let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
-            assert!(!fields.contains_key("imaging_readout_hold"), "{id}");
+            if let Some(pad) = fields.get("imaging_readout_hold") {
+                assert_eq!(*pad, json!([4, 5]), "{id}");
+                holding.insert(id.split('-').next().unwrap().to_owned());
+            }
         }
+        assert_eq!(holding.into_iter().collect::<Vec<_>>(), ["xs10", "xt3"]);
     }
 
     /// The X100V declares its live-view color page, which the register storage
