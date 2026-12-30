@@ -41,6 +41,12 @@ pub struct Gic {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
+    /// Retain the board's device publication history for host inspection (default true).
+    #[serde(
+        default = "factory::default_keep_device_records",
+        deserialize_with = "factory::deserialize_keep_device_records"
+    )]
+    pub keep_device_records: bool,
     pub kind: Kind,
     pub cpus: Vec<board::armv7a::Config>,
     pub gic: Gic,
@@ -603,9 +609,15 @@ impl Built {
     /// Adopt the planned device nodes and control wires in the shared session.
     pub fn into_session(
         self,
-        definition: Value,
+        mut definition: Value,
     ) -> Result<fujimod_emulator_session::Session, String> {
         use fujimod_emulator_exr2_resources::{Resources, Wire};
+        // Preserve the original session definition and save bytes for the default.
+        if let Some(devices) = definition.get_mut("devices").and_then(Value::as_object_mut)
+            && devices.get("keep_device_records") == Some(&Value::Bool(true))
+        {
+            devices.remove("keep_device_records");
+        }
         let mut resources = Resources::default();
         resources.encoders = self.encoders;
         for (name, level, node) in self.inputs {
@@ -2086,7 +2098,8 @@ pub fn build_at_epoch(
             cpu_interface: spec.gic.cpu_interface,
         },
     };
-    let mut options = factory::Options::new(engine);
+    let mut options =
+        factory::Options::new(engine).with_keep_device_records(spec.keep_device_records);
     if let Some((tick, instructions)) = epoch {
         options = options.with_epoch(tick, instructions);
     }
@@ -2130,22 +2143,66 @@ mod tests {
     fn graph() -> factory::Graph {
         graph_at(0)
     }
-    fn build_nodes(nodes: Value) -> Result<Built, String> {
-        let spec = serde_json::from_value(json!({
+    fn device_spec(nodes: Value) -> Value {
+        json!({
             "kind": "xpp",
             "cpus": [{"mpidr": 0x80000000_u32, "configuration_base": 0xffff0000_u32,
                       "cycles_per_tick": 64}],
             "gic": {"distributor": 0xffff1000_u64, "cpu_interface": 0xffff2000_u64, "lines": 512},
             "nodes": nodes
-        }))
-        .map_err(|e| e.to_string())?;
+        })
+    }
+    fn build_nodes(nodes: Value) -> Result<Built, String> {
+        build_spec(device_spec(nodes))
+    }
+    fn build_spec(devices: Value) -> Result<Built, String> {
         build(
             graph(),
-            spec,
+            serde_json::from_value(devices).map_err(|e| e.to_string())?,
             &BTreeMap::new(),
             Mode::Strict,
             RunEngine::Unicorn,
         )
+    }
+
+    #[test]
+    fn record_retention_is_checked_separately_from_the_device_graph() {
+        let open = |keep: Option<bool>| {
+            let mut devices = device_spec(json!([]));
+            if let Some(keep) = keep {
+                devices["keep_device_records"] = keep.into();
+            }
+            build_spec(devices.clone())
+                .unwrap()
+                .into_session(json!({"devices": devices}))
+                .unwrap()
+        };
+        let mut default = open(None);
+        let mut explicit = open(Some(true));
+        let mut discarded = open(Some(false));
+        assert!(default.board.device_records().is_ok());
+        let error = discarded.board.device_records().unwrap_err();
+        assert!(error.contains("keep_device_records"), "{error}");
+        let original = default.checkpoint(None).unwrap().export().unwrap();
+        let kept = explicit.checkpoint(None).unwrap().export().unwrap();
+        assert_eq!(original, kept);
+        let saved = default.import_snapshot(&kept).unwrap();
+        default.restore(&saved).unwrap();
+        let saved = explicit.import_snapshot(&original).unwrap();
+        explicit.restore(&saved).unwrap();
+
+        let point = discarded.checkpoint(None).unwrap();
+        let bytes = point.export().unwrap();
+        for error in [
+            default.restore(&point).unwrap_err(),
+            default.import_snapshot(&bytes).err().unwrap(),
+            discarded.import_snapshot(&original).err().unwrap(),
+        ] {
+            assert!(error.contains("keep_device_records"), "{error}");
+        }
+        let saved = discarded.import_snapshot(&bytes).unwrap();
+        discarded.restore(&saved).unwrap();
+        assert!(discarded.board.device_records().is_err());
     }
 
     #[test]

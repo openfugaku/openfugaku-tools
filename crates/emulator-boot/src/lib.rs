@@ -249,6 +249,7 @@ struct FirstStart {
 }
 /// A fully resolved run assembled before loading caller files or creating CPUs.
 pub struct Prepared {
+    keep_device_records: bool,
     // Boxed: the resolved configuration is about 19 KB, and every move of a
     // Prepared value would otherwise copy it on the stack.
     resolved: Box<ResolvedConfiguration>,
@@ -536,6 +537,7 @@ fn prepared(resolved: ResolvedConfiguration) -> Result<Prepared, String> {
         address: rom_identity.address,
     };
     Ok(Prepared {
+        keep_device_records: true,
         resolved: Box::new(resolved),
         execution,
         execution_value,
@@ -563,8 +565,15 @@ pub fn prepare(configuration_id: &str, overlays: &[String]) -> Result<Prepared, 
 }
 
 impl Prepared {
+    /// Choose device record retention for this EXR II board and its power cycles.
+    pub fn with_keep_device_records(mut self, keep: bool) -> Self {
+        self.keep_device_records = keep;
+        self
+    }
+
     fn duplicate(&self) -> Result<Self, String> {
         Ok(Self {
+            keep_device_records: self.keep_device_records,
             resolved: self.resolved.clone(),
             execution: serde_json::from_value(self.execution_value.clone())
                 .map_err(|e| e.to_string())?,
@@ -586,7 +595,7 @@ impl Prepared {
     /// Produce the stable JSON projection used by the native Python adapter.
     pub fn to_json(&self) -> Value {
         let readiness = &self.observation.readiness;
-        json!({
+        let mut document = json!({
             "schema": 1,
             "configuration_id": self.resolved.configuration.id,
             "body_id": self.resolved.configuration.body_id,
@@ -646,7 +655,11 @@ impl Prepared {
                     "name":asset.name,"pattern":asset.pattern,"size":asset.size,
                 })).collect::<Vec<_>>(),
             }
-        })
+        });
+        if !self.keep_device_records {
+            document["keep_device_records"] = json!(false);
+        }
+        document
     }
 }
 
@@ -890,8 +903,14 @@ impl Prepared {
         if expected != resolved {
             return Err("prepared document differs from the bundled catalog".into());
         }
-        let prepared = prepared(resolved)?;
-        let expected = prepared.to_json();
+        let mut prepared = prepared(resolved)?;
+        let mut expected = prepared.to_json();
+        if let Some(keep) = value.get("keep_device_records") {
+            prepared.keep_device_records = keep
+                .as_bool()
+                .ok_or("keep_device_records must be a boolean")?;
+            expected["keep_device_records"] = keep.clone();
+        }
         if expected != *value {
             return Err(format!(
                 "prepared document differs from its preparation at {}",
@@ -2265,7 +2284,8 @@ fn open_prepared_epoch(
             .register_power_supply(supply.resource.clone(), power)?;
     }
     let bus = Bus::from_graph(mode, built.graph)?.shared;
-    let mut options = factory::Options::new(prepared.execution_policy.engine);
+    let mut options = factory::Options::new(prepared.execution_policy.engine)
+        .with_keep_device_records(prepared.keep_device_records);
     if let Some(byte) = ram_fill {
         options = options.with_ram_fill(byte);
     }

@@ -167,6 +167,9 @@ impl Board {
             .map_err(|_| "snapshot import requires a stopped board")?;
         state.checkpoint_boundary()?;
         let header: Header<Saved, decoder::Checkpoint, observe::Entries> = encoded.decode(KIND)?;
+        if header.runtime.records.is_some() != state.records.is_some() {
+            return Err("snapshot keep_device_records differs from the receiving board".into());
+        }
         let n = self.cpus.len();
         if header.processors != n
             || encoded.blobs().len() != n + 1
@@ -514,9 +517,13 @@ pub(super) mod records {
     }
 
     pub fn serialize<S: serde::Serializer>(
-        records: &[Record],
+        records: &Option<Vec<Record>>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
+        // Keep the original array encoding for every recording board.
+        let Some(records) = records else {
+            return serializer.serialize_none();
+        };
         records
             .iter()
             .map(|record| RecordRef {
@@ -533,8 +540,11 @@ pub(super) mod records {
 
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<Vec<Record>, D::Error> {
-        Ok(Vec::<SavedRecord>::deserialize(deserializer)?
+    ) -> Result<Option<Vec<Record>>, D::Error> {
+        let Some(records) = Option::<Vec<SavedRecord>>::deserialize(deserializer)? else {
+            return Ok(None);
+        };
+        let records = records
             .into_iter()
             .map(|record| Record {
                 name: Cow::Owned(record.name),
@@ -544,6 +554,7 @@ pub(super) mod records {
                     .map(|(key, value)| (Cow::Owned(key), value.into()))
                     .collect(),
             })
-            .collect())
+            .collect();
+        Ok(Some(records))
     }
 }

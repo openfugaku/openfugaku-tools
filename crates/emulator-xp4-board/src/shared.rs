@@ -105,6 +105,7 @@ pub fn build_at_epoch(
         .ok_or("XP4 requires an explicit configuration base")?;
     let gic_initial = definition.gic_initial.take();
     let parallel_windows = definition.parallel_windows;
+    let keep_device_records = definition.keep_device_records;
     let translated_code_megabytes = definition.translated_code_megabytes;
     let memory = memory::validate(
         std::mem::take(&mut definition.memory_regions),
@@ -485,7 +486,9 @@ pub fn build_at_epoch(
             cpu_interface: u64::from(cbar) + 0x2000,
         },
     };
-    let mut factory_options = factory::Options::new(engine).with_coherent_ranges(coherence);
+    let mut factory_options = factory::Options::new(engine)
+        .with_keep_device_records(keep_device_records)
+        .with_coherent_ranges(coherence);
     if let Some(size) = translated_code_megabytes {
         factory_options = factory_options.with_translated_code_megabytes(size);
     }

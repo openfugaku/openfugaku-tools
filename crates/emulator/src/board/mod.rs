@@ -96,7 +96,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::rc::{Rc, Weak};
 
-pub use state::{BoardState, FrameState, ProcessorState};
+pub use state::{BoardState, DeviceRecords, FrameState, ProcessorState};
 
 mod interrupts;
 pub use interrupts::{InterruptMap, InterruptRegisters};
@@ -360,7 +360,7 @@ struct State {
     deadlines: Vec<Option<u64>>,
     generations: Vec<u64>,
     error: Option<String>,
-    records: Vec<Record>,
+    records: Option<Vec<Record>>,
     irq_observations: Option<(usize, Vec<Value>)>,
     console: Vec<String>,
     frames: std::collections::BTreeMap<usize, fujimod_emulator_devices::graphics::scanout::Frame>,
@@ -1099,8 +1099,30 @@ impl Board {
         released: Vec<bool>,
         memory: memory::Memory,
     ) -> Result<Self, String> {
+        Self::new_with_device_records(cpus, bus, ratio, interrupts, released, memory, true)
+    }
+
+    /// Like [`Self::new`], with an explicit choice of device record retention.
+    pub fn new_with_device_records(
+        cpus: Vec<Box<dyn Cpu>>,
+        bus: Bus,
+        ratio: Ratio,
+        interrupts: Option<InterruptMap>,
+        released: Vec<bool>,
+        memory: memory::Memory,
+        keep_device_records: bool,
+    ) -> Result<Self, String> {
         Self::new_at(
-            cpus, bus, ratio, interrupts, released, memory, 0, None, None,
+            cpus,
+            bus,
+            ratio,
+            interrupts,
+            released,
+            memory,
+            0,
+            None,
+            None,
+            keep_device_records,
         )
     }
 
@@ -1115,6 +1137,7 @@ impl Board {
         start_tick: u64,
         previous_instructions: Option<Vec<u64>>,
         parallel_window_ticks: Option<windows::WindowTicks>,
+        keep_device_records: bool,
     ) -> Result<Self, String> {
         if cpus.is_empty() || cpus.len() != released.len() || !released.iter().any(|r| *r) {
             return Err("invalid released processor set".into());
@@ -1196,7 +1219,7 @@ impl Board {
             deadlines: vec![None; count],
             generations: vec![0; count],
             error: None,
-            records: vec![],
+            records: keep_device_records.then(Vec::new),
             irq_observations: None,
             console: vec![],
             frames: Default::default(),
@@ -3706,6 +3729,9 @@ impl Board {
         let mut value = json!({"execution_mode":s.bus.mode().name(),"execution_policy":s.execution_policy.name(),"counts_as_boot":s.bus.mode()==bus::Mode::Strict,
             "timeline":s.timeline.save(),"instructions":s.instructions,"epoch_instructions":s.epoch_instructions,"power_off":s.power_off,"released":s.released,"waiting":s.waiting,"waiting_event":s.waiting_event,"events":s.events,"next_core":self.next_core.get(),"slice_left":self.slice_left.get(),"quantum":self.quantum.get(),"failure":s.error,
             "memory_decoders":s.decoders.state(),"dma_mappings":s.memory.state(),"gic":s.interrupts.as_ref().map(|g|g.gic.save()),"core_interrupt_devices":s.core_interrupts.iter().map(|c|c.as_ref().map(|c|c.device)).collect::<Vec<_>>(),"outputs":s.outputs,"implementation_cluster":s.implementation_cluster,"unmodeled_system":s.unmodeled_system.iter().map(|(&(core,register,pc),&(reads,writes))|json!({"core":core,"register":register,"pc":pc,"reads":reads,"writes":writes})).collect::<Vec<_>>(),"armv7a":s.armv7a,"aprofile":s.aprofile.iter().map(|p|p.as_ref().map(|p|p.state(s.timeline.now()).unwrap_or_else(|e|json!({"error":e})))).collect::<Vec<_>>(),"mprofile":s.mprofile.iter().map(|p|p.as_ref().map(|p|p.lock().state(s.timeline.now()))).collect::<Vec<_>>()});
+        if s.records.is_none() {
+            value["keep_device_records"] = json!(false);
+        }
         value["bus"] = bus;
         if let Some(domain) = domain {
             value["domain"] = domain;
@@ -6120,7 +6146,7 @@ struct Services<'a> {
     pins_dirty: &'a mut bool,
     waiting: &'a mut [bool],
     error: &'a mut Option<String>,
-    records: &'a mut Vec<Record>,
+    records: &'a mut Option<Vec<Record>>,
     irq_observations: &'a mut Option<(usize, Vec<Value>)>,
     console: &'a mut Vec<String>,
     frames: &'a mut std::collections::BTreeMap<
@@ -6486,7 +6512,9 @@ impl Host for Services<'_> {
         Ok(())
     }
     fn record(&mut self, record: Record) {
-        self.records.push(record);
+        if let Some(records) = self.records {
+            records.push(record);
+        }
     }
     fn log(&mut self, line: &str) {
         self.console.push(line.into());

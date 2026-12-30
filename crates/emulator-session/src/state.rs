@@ -37,13 +37,18 @@ impl SessionState {
         ) {
             return Some(message);
         }
-        if let Some(message) = self.board.diff(&other.board) {
+        if let Some(message) = self.board.diff_available(&other.board) {
             return Some(format!("board/{message}"));
         }
-        self.resources.diff(&other.resources)
+        self.resources.diff(&other.resources).or_else(|| {
+            self.board
+                .records_notice(&other.board)
+                .map(|message| format!("board/{message}"))
+        })
     }
 
     /// Canonical typed encoding for clients that compare states as bytes.
+    /// Refuses missing device records, as does [Self::to_bytes].
     pub fn to_checkpoint(
         &self,
     ) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
@@ -63,6 +68,7 @@ impl SessionState {
     }
 
     /// Canonical bytes for a client-side direct equality check.
+    /// Refuses missing device records because equal bytes would imply equal histories.
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
         let mut bytes = Vec::new();
         ciborium::into_writer(&self.to_checkpoint()?, &mut bytes)

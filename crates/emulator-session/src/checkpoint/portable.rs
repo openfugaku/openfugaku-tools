@@ -36,11 +36,18 @@ fn identities(definition: &Value) -> Identities {
             .cloned()
             .unwrap_or(Value::Null),
     });
-    let device_graph = json!({
+    let mut device_graph = json!({
         "execution": definition.get("execution").cloned().unwrap_or(Value::Null),
         "devices": definition.get("devices").cloned().unwrap_or(Value::Null),
         "scene": definition.get("scene").cloned().unwrap_or(Value::Null),
     });
+    // X-Processor Pro places this host option alongside its device wiring.
+    // The board keyframe checks retention separately on import.
+    if let Some(devices) = device_graph["devices"].as_object_mut()
+        && devices.get("kind").and_then(Value::as_str) == Some("xpp")
+    {
+        devices.remove("keep_device_records");
+    }
     Identities {
         firmware_images,
         device_graph,
@@ -129,6 +136,11 @@ impl Session {
         self.checkpoint(None)?.export_checkpoint()
     }
     pub(super) fn validate_snapshot(&self, saved: &Snapshot) -> Result<(), String> {
+        if saved.definition.pointer("/devices/keep_device_records")
+            != self.definition.pointer("/devices/keep_device_records")
+        {
+            return Err("snapshot keep_device_records differs from the receiving board".into());
+        }
         if saved.definition != self.definition
             || saved.nodes != self.nodes
             || saved.contacts != self.contacts.keys().cloned().collect::<Vec<_>>()

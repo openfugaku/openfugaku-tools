@@ -32,7 +32,7 @@ struct Saved {
     generations: Vec<u64>,
     error: Option<String>,
     #[serde(with = "portable::records")]
-    records: Vec<Record>,
+    records: Option<Vec<Record>>,
     console: Vec<String>,
     #[serde(with = "portable::frames")]
     frames: BTreeMap<usize, fujimod_emulator_devices::graphics::scanout::Frame>,

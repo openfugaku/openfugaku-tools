@@ -1,5 +1,6 @@
 //! Explicit XP4 processor, wiring and external input selection.
 use super::*;
+use fujimod_emulator::board::factory;
 use fujimod_emulator_cpu::code::TranslatedCodeMegabytes;
 use serde::Deserialize;
 
@@ -47,6 +48,12 @@ pub struct StandaloneDma {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
+    /// Retain the board's device publication history for host inspection (default true).
+    #[serde(
+        default = "factory::default_keep_device_records",
+        deserialize_with = "factory::deserialize_keep_device_records"
+    )]
+    pub keep_device_records: bool,
     /// Explicit ARM backend for a session built directly from this definition.
     #[serde(default)]
     pub cpu_backend: Option<fujimod_catalog_configuration::RunCpuBackend>,

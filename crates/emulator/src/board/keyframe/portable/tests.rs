@@ -76,20 +76,32 @@ fn scheduler_frames_console_and_outputs_are_detached_captured_data() {
 }
 
 #[test]
+fn empty_record_history_keeps_its_original_encoding_and_differs_from_disabled() {
+    #[derive(Serialize, Deserialize)]
+    struct History(#[serde(with = "records")] Option<Vec<Record>>);
+
+    let legacy = Encoded::encode("history", &Vec::<Record>::new()).unwrap();
+    let history: History = legacy.decode("history").unwrap();
+    assert_eq!(history.0, Some(Vec::new()));
+    assert_eq!(Encoded::encode("history", &history).unwrap(), legacy);
+    let disabled = Encoded::encode("history", &History(None)).unwrap();
+    assert_ne!(disabled, legacy);
+    assert!(disabled.decode::<History>("history").unwrap().0.is_none());
+}
+
+#[test]
 fn event_record_hex_values_keep_their_variant_in_portable_archives() {
     let (bytes, expected) = {
         let source = board();
-        source
-            .state
-            .borrow_mut()
-            .records
-            .push(fujimod_emulator_devices::Record::new(
+        source.state.borrow_mut().records.as_mut().unwrap().push(
+            fujimod_emulator_devices::Record::new(
                 "portable-record",
                 [(
                     "address",
                     fujimod_emulator_devices::record::Value::Hex(0x1234),
                 )],
-            ));
+            ),
+        );
         (
             source
                 .checkpoint(None)

@@ -44,6 +44,14 @@ Smaller stores save host memory but can spend more CPU time translating
 code again. The size never changes emulated behavior. Unicorn validates
 the option and ignores it.
 
+Set `"keep_device_records": False` in `Xp4Definition.options` to discard
+device publications. Omitting the option or passing `True` keeps the full
+history. Other values, including `None`, are rejected. With recording off,
+the native `device_records()` raises an error and
+`board.complete_state_json()["board"]["records"]` is `"not_kept"`.
+Complete states with unavailable history compare unequal. Use the same
+setting when restoring a snapshot.
+
 ## Native execution
 
 Use `board.run_report()` to read the board's wall and guest

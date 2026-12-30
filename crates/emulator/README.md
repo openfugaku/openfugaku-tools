@@ -196,6 +196,27 @@ first; XP5 flash pages and display pixels use this path. Other models retain
 their existing observations through a lossless compaction adapter. Export
 does not issue MMIO, advance virtual time, or restore device state.
 
+## Device records
+
+Boards keep every device publication by default. For a run that never reads
+this history, use `factory::Options::with_keep_device_records(false)` or pass
+`false` as the last argument to `Board::new_with_device_records`. The same
+boolean is available as `keep_device_records` in XP4 definitions, X-Processor
+Pro device specifications and XP5 `OpenOptions.execution_options`. EXR II
+accepts it in prepared documents and through `Prepared::with_keep_device_records`.
+
+With recording off, `Board::device_records()` returns an error. Diagnostics
+show `keep_device_records: false`. Complete state uses `DeviceRecords::NotKept`
+(`"not_kept"` in JSON) in place of the records array. Other state remains
+readable. If either history is unavailable, complete states compare unequal
+even to themselves. `diff()` reports missing records only after checking for
+other differences. State encoders for byte comparison (`to_checkpoint()` and
+`to_bytes()`) refuse missing histories. Use `to_json()` to inspect the state.
+
+Keyframes preserve the setting. Portable saves use a null records field
+when disabled and the original array otherwise. Import requires the same
+setting on the receiving board.
+
 ## Durable snapshots
 
 `session.checkpoint(None)?.export()?` returns a versioned binary archive that can

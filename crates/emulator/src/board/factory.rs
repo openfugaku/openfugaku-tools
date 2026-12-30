@@ -92,14 +92,38 @@ pub fn aarch64_el3_bootstrap(engine: RunEngine) -> Option<RunEngine> {
 pub struct ExecutionOptions {
     pub unicorn_workers: bool,
     pub poll_loops: bool,
+    /// Retain the board's device publication history for host inspection.
+    #[serde(
+        deserialize_with = "deserialize_keep_device_records",
+        skip_serializing_if = "is_true"
+    )]
+    pub keep_device_records: bool,
 }
 impl Default for ExecutionOptions {
     fn default() -> Self {
         Self {
             unicorn_workers: false,
             poll_loops: true,
+            keep_device_records: default_keep_device_records(),
         }
     }
+}
+
+/// Boards retain device publications unless explicitly configured to discard them.
+pub fn default_keep_device_records() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+/// Only omission selects the default, including in family-specific definitions.
+pub fn deserialize_keep_device_records<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<bool, D::Error> {
+    serde::Deserialize::deserialize(deserializer)
+        .map_err(|error| serde::de::Error::custom(format!("keep_device_records: {error}")))
 }
 
 pub struct Options {
@@ -172,6 +196,13 @@ impl Options {
         self
     }
 
+    /// Keep all device publications (the default), or discard them at publication.
+    /// Call this after [Self::with_execution_options], which replaces all execution options.
+    pub fn with_keep_device_records(mut self, keep: bool) -> Self {
+        self.execution_options.keep_device_records = keep;
+        self
+    }
+
     /// Set the host code store for each Dynarmic Cortex-A7 on this board.
     pub fn with_translated_code_megabytes(mut self, size: TranslatedCodeMegabytes) -> Self {
         self.translated_code_megabytes = Some(size);
@@ -221,7 +252,7 @@ impl Options {
         self
     }
 
-    /// Select explicit worker and instruction-proven polling choices.
+    /// Replace worker, polling and device record retention choices.
     pub fn with_execution_options(mut self, options: ExecutionOptions) -> Self {
         self.execution_options = options;
         self
@@ -1154,6 +1185,7 @@ impl Graph {
             start_tick,
             previous_instructions,
             options.parallel_window_ticks,
+            options.execution_options.keep_device_records,
         )?;
         board.set_poll_loops(options.execution_options.poll_loops)?;
         {
@@ -1375,9 +1407,15 @@ mod execution_options_tests {
         assert_eq!(defaults, serde_json::from_str("{}").unwrap());
         assert!(!defaults.unicorn_workers);
         assert!(defaults.poll_loops);
+        assert!(defaults.keep_device_records);
+        assert_eq!(
+            serde_json::to_value(defaults).unwrap(),
+            serde_json::json!({"unicorn_workers": false, "poll_loops": true})
+        );
         let first = Options::new(RunEngine::Unicorn).with_execution_options(ExecutionOptions {
             unicorn_workers: true,
             poll_loops: false,
+            keep_device_records: false,
         });
         let second = Options::new(RunEngine::Unicorn);
         assert!(first.execution_options.unicorn_workers);

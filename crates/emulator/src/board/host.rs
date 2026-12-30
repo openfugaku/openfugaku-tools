@@ -30,12 +30,14 @@ impl Board {
     }
 
     /// Every record devices have published, oldest first, each as its name
-    /// and its fields in order.
+    /// and its fields in order. Refuses when the board discards records.
     pub fn device_records(&self) -> Result<serde_json::Value, String> {
         let state = self.state.try_borrow().map_err(|_| "board is executing")?;
+        let records = state.records.as_ref().ok_or(
+            "this board was created with keep_device_records = false: device records are not kept",
+        )?;
         Ok(serde_json::Value::Array(
-            state
-                .records
+            records
                 .iter()
                 .map(|record| {
                     let mut row = serde_json::Map::new();
@@ -531,6 +533,34 @@ mod tests {
             cx.schedule(cx.now() + 1, u64::from(sample));
             Ok(())
         }
+    }
+
+    #[test]
+    fn discarded_publications_release_their_fields_immediately() {
+        use fujimod_emulator_devices::{Record, Value};
+        let mut bus = bus::Bus::new(bus::Mode::Strict);
+        let id = bus
+            .register(0x9000_0000, 0x1000, Box::new(InputProbe))
+            .unwrap();
+        let mut board = Board::new_with_device_records(
+            vec![cpu()],
+            bus,
+            Ratio::new(1, 1).unwrap(),
+            None,
+            vec![true],
+            memory::Memory::default(),
+            false,
+        )
+        .unwrap();
+        let record = Record::new("sample", [("value", Value::Int(7))]);
+        board
+            .device_input::<InputProbe, _>(id, |_, cx| {
+                cx.record(record.clone());
+                assert_eq!(std::sync::Arc::strong_count(&record.fields), 1);
+                Ok(())
+            })
+            .unwrap();
+        assert!(board.state.borrow().records.is_none());
     }
 
     /// Board-wide and bus-local numbers differ once a board has two buses. An

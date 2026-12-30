@@ -15,6 +15,11 @@ Omission keeps Dynarmic's default of 128 MiB per core. Smaller stores trade
 host memory for more frequent re-translation without changing emulated
 behavior. Unicorn validates the field but does not use it.
 
+The optional boolean `keep_device_records` defaults to `true`. Set it to
+`false` to discard device publications and save host memory. The board
+[reports unavailable history](../emulator/README.md#device-records) and
+requires the same setting when importing a keyframe.
+
 Optional devices are explicit constructor inputs. Initial GIC registers are
 validated against the modeled interface; immutable NOR prefixes retain a
 read/execute-only canonical allocation. A connected byte I2C controller takes

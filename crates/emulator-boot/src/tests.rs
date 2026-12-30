@@ -654,6 +654,14 @@ fn shipped_preparation_opens_the_same_board_as_selected_files() {
         preferred_languages: vec![],
         camera: camera_sections(&restored, &reference_camera()).unwrap(),
     };
+    let discarded = restored
+        .duplicate()
+        .unwrap()
+        .with_keep_device_records(false);
+    let session = open_prepared(discarded, inputs.clone()).unwrap();
+    let error = session.board.device_records().unwrap_err();
+    assert!(error.contains("keep_device_records"), "{error}");
+    drop(session);
     let shipped = snapshot(open_prepared(restored, inputs).unwrap());
     assert_eq!(shipped, direct);
 }
@@ -759,6 +767,22 @@ fn restart_payload_reconstructs_the_rom_board_after_wake() {
     assert_ne!(memory, image);
     session.run_with_limits(1000, 100, None, None).unwrap();
     assert!(!session.board.epoch_is_unexecuted());
+}
+
+#[test]
+fn prepared_record_retention_survives_reopening_and_duplication() {
+    let run = prepare("x70-110-rec", &[]).unwrap();
+    let default = run.to_json();
+    assert!(default.get("keep_device_records").is_none());
+    let mut explicit = default.clone();
+    explicit["keep_device_records"] = true.into();
+    assert_eq!(Prepared::from_json(&explicit).unwrap().to_json(), default);
+    let mut document = run.with_keep_device_records(false).to_json();
+    let reopened = Prepared::from_json(&document).unwrap();
+    assert!(!reopened.duplicate().unwrap().keep_device_records);
+    document["keep_device_records"] = Value::Null;
+    let error = Prepared::from_json(&document).err().unwrap();
+    assert!(error.contains("keep_device_records"), "{error}");
 }
 
 #[test]

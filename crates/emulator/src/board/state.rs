@@ -23,6 +23,22 @@ pub struct FrameState {
     pub rgba: Arc<[u8]>,
 }
 
+/// An unavailable history cannot establish equality, even with another
+/// unavailable history. Kept histories serialize as the original array.
+#[derive(Clone, Debug, serde::Serialize)]
+pub enum DeviceRecords {
+    #[serde(rename = "not_kept")]
+    NotKept,
+    #[serde(untagged)]
+    Kept(Vec<String>),
+}
+
+impl PartialEq for DeviceRecords {
+    fn eq(&self, other: &Self) -> bool {
+        matches!((self, other), (Self::Kept(a), Self::Kept(b)) if a == b)
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct BoardState {
     pub(super) memory: memory::Checkpoint,
@@ -30,7 +46,7 @@ pub struct BoardState {
     pub bus: bus::State,
     pub domain: Option<bus::State>,
     pub runtime: Value,
-    pub records: Vec<String>,
+    pub records: DeviceRecords,
     pub console: Vec<String>,
     pub frames: Vec<FrameState>,
     pub pc_entries: Value,
@@ -47,8 +63,16 @@ impl fmt::Debug for BoardState {
 }
 
 impl BoardState {
-    /// First structural difference between two complete board states.
+    const RECORDS_NOTICE: &str = "records cannot be compared: device records were not kept";
+
+    /// First structural difference, or a notice if device records cannot be compared.
     pub fn diff(&self, other: &Self) -> Option<String> {
+        self.diff_available(other)
+            .or_else(|| self.records_notice(other))
+    }
+
+    /// Compare available state so a session can check resources before reporting missing records.
+    pub fn diff_available(&self, other: &Self) -> Option<String> {
         if let Some(message) = self.memory.diff(&other.memory) {
             return Some(format!("memory/{message}"));
         }
@@ -97,7 +121,10 @@ impl BoardState {
         if let Some(message) = diff_value(&self.runtime, &other.runtime, "runtime") {
             return Some(message);
         }
-        if self.records != other.records {
+        if let (DeviceRecords::Kept(left), DeviceRecords::Kept(right)) =
+            (&self.records, &other.records)
+            && left != right
+        {
             return Some("records differ".into());
         }
         if self.console != other.console {
@@ -121,11 +148,22 @@ impl BoardState {
         diff_value(&self.pc_entries, &other.pc_entries, "pc_entries")
     }
 
+    /// An unavailable history prevents equality even if all other state matches.
+    pub fn records_notice(&self, other: &Self) -> Option<String> {
+        (matches!(self.records, DeviceRecords::NotKept)
+            || matches!(other.records, DeviceRecords::NotKept))
+        .then(|| Self::RECORDS_NOTICE.into())
+    }
+
     /// Canonical typed encoding for clients that compare states as bytes.
+    /// Refuses missing records because equal bytes would imply equal histories.
     pub fn to_checkpoint(
         &self,
     ) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
         use fujimod_emulator_devices::checkpoint::Checkpoint;
+        if matches!(self.records, DeviceRecords::NotKept) {
+            return Err(Self::RECORDS_NOTICE.into());
+        }
         let mut processors = Vec::new();
         for processor in &self.processors {
             processors.push(
@@ -311,6 +349,8 @@ impl Board {
         runtime["spin_debt"] = serde_json::json!(s.spins.debt());
         if let Some(object) = runtime.as_object_mut() {
             object.remove("bus");
+            // The complete state represents retention in `records` itself.
+            object.remove("keep_device_records");
         }
         runtime["scheduler"] = serde_json::json!({
             "deadlines":s.deadlines,
@@ -325,11 +365,12 @@ impl Board {
         if let Some(domain) = &s.domain {
             runtime["domain"] = domain.runtime_state();
         }
-        let records = s
-            .records
-            .iter()
-            .map(|record| format!("{record:?}"))
-            .collect();
+        let records = match &s.records {
+            Some(records) => {
+                DeviceRecords::Kept(records.iter().map(|record| format!("{record:?}")).collect())
+            }
+            None => DeviceRecords::NotKept,
+        };
         let console = s.console.clone();
         let frames = s
             .frames
