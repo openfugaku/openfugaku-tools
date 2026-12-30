@@ -96,7 +96,7 @@ Replace `list 0 20` with one command from the table.
 | `download HANDLE EXPECTED_FILENAME DIRECTORY MAX_BYTES` | Check the current name, inspect the original and save through the resumable file destination.                                                                      |
 | `receive DIRECTORY`                                     | Receive the legacy camera-offered queue in state 1. Start image selection on the camera first.                                                                     |
 | `frame legacy FILE`                                     | Start legacy direct remote shooting and save one live-view frame. Use `gallery` to enter from a legacy remote-capable gallery or `xapp` for direct XApp live view. |
-| `capture legacy PREVIEW_FILE`                           | Request **one exposure** and save the returned preview. Use `gallery` to enter from a legacy remote-capable gallery.                                               |
+| `capture legacy PREVIEW_FILE`                           | Request **one exposure** and save the returned preview. Use `gallery` to enter from a legacy remote-capable gallery or `xapp` for direct XApp live view.           |
 
 Handles accept decimal or `0x` hexadecimal. They can change between sessions.
 Use the name from the current listing for a download. A name can repeat across

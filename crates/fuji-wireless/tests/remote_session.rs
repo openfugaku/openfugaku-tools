@@ -83,9 +83,6 @@ fn profiles_sockets_and_original_termination() {
                 .unwrap();
             assert_eq!(sockets.ports, [55741, 55742]);
             let original = shooting.capture().unwrap().transaction();
-            if entry == Entry::XApp {
-                assert!(shooting.shutter(LIMIT, pending()).await.is_err());
-            }
             shooting.stop(LIMIT, pending()).await.unwrap();
             drop(streams);
             let script = shooting.into_session().into_inner();
