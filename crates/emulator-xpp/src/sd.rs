@@ -477,6 +477,48 @@ mod tests {
         }
     }
 
+    fn memory_options(base: u64, bank: u64, update_offset: u64) -> Options {
+        Options {
+            base,
+            register_offset: bank,
+            update_offset,
+            transfer_ticks: 10,
+            clock_ticks: 2,
+            reset_ticks: 3,
+            rca: 1,
+            ram_bytes: 0x10000,
+            high_speed: false,
+            ram_banks: vec![],
+            latency: None,
+        }
+    }
+
+    fn command(d: &mut Controller, h: &mut TestHost, registers: u64, word: u32, arg: u32) {
+        write(d, h, registers + 0x30, 0xffffffff);
+        write(d, h, registers + 8, arg);
+        write(d, h, registers + 12, word);
+        let now = h.now + 10;
+        advance(d, h, now);
+        assert_ne!(read(d, h, registers + 0x30) & 1, 0);
+    }
+
+    fn initialize(d: &mut Controller, h: &mut TestHost, registers: u64) {
+        for (word, arg) in [
+            (0, 0),
+            (0x081a0000, 0x1aa),
+            (0x371a0000, 0),
+            (0x29020000, 0x40100000),
+            (0x02090000, 0),
+            (0x031a0000, 0),
+            (0x071b0000, 0x10600),
+            (0x101a0000, 512),
+            (0x371a0000, 0x10600),
+            (0x061a0000, 2),
+        ] {
+            command(d, h, registers, word, arg);
+        }
+    }
+
     #[test]
     fn relocated_word_bank_initializes_card_and_reads_a_complete_pio_sector() {
         for (bank, update_offset) in [(0x100, 0xb0), (0x200, 0x10)] {
@@ -489,19 +531,7 @@ mod tests {
             .unwrap();
             let expected: Vec<u8> = (0..512).map(|i| (i % 251) as u8).collect();
             card.write_bytes(0, &expected).unwrap();
-            let options = Options {
-                base,
-                register_offset: bank,
-                update_offset,
-                transfer_ticks: 10,
-                clock_ticks: 2,
-                reset_ticks: 3,
-                rca: 1,
-                ram_bytes: 0x10000,
-                high_speed: false,
-                ram_banks: vec![],
-                latency: None,
-            };
+            let options = memory_options(base, bank, update_offset);
             let mut d = Controller::new(options, card, Contacts::new(true, false), None).unwrap();
             let mut h = TestHost::new();
             write(&mut d, &mut h, base, 1);
@@ -518,30 +548,9 @@ mod tests {
             write(&mut d, &mut h, registers + 0x2c, 0x3f07);
             write(&mut d, &mut h, registers + 0x28, 0xf00);
             write(&mut d, &mut h, registers + 0x34, 0xffffffff);
-            let command = |d: &mut Controller, h: &mut TestHost, word, arg| {
-                write(d, h, registers + 0x30, 0xffffffff);
-                write(d, h, registers + 8, arg);
-                write(d, h, registers + 12, word);
-                let now = h.now + 10;
-                advance(d, h, now);
-                assert_ne!(read(d, h, registers + 0x30) & 1, 0);
-            };
-            for (word, arg) in [
-                (0, 0),
-                (0x081a0000, 0x1aa),
-                (0x371a0000, 0),
-                (0x29020000, 0x40100000),
-                (0x02090000, 0),
-                (0x031a0000, 0),
-                (0x071b0000, 0x10600),
-                (0x101a0000, 512),
-                (0x371a0000, 0x10600),
-                (0x061a0000, 2),
-            ] {
-                command(&mut d, &mut h, word, arg);
-            }
+            initialize(&mut d, &mut h, registers);
             write(&mut d, &mut h, registers + 4, 0x10200);
-            command(&mut d, &mut h, 0x113a0010, 0);
+            command(&mut d, &mut h, registers, 0x113a0010, 0);
             write(&mut d, &mut h, registers + 0x30, 0x21);
             let saved = d.checkpoint().unwrap();
             for pass in 0..2 {
@@ -558,6 +567,72 @@ mod tests {
             assert_eq!(read(&mut d, &mut h, registers + 0x30) & 2, 2);
         }
     }
+
+    #[test]
+    fn replacement_requires_initialization_even_between_contact_polls() {
+        for (bank, update) in [(0x100, 0xb0), (0x200, 0x10)] {
+            let base = 0x80000;
+            let registers = base + bank;
+            let blank = || {
+                Card::new(CardOptions {
+                    sectors: 0x800000,
+                    max_dirty_sectors: 4,
+                })
+                .unwrap()
+            };
+            let contacts = Contacts::new(true, false);
+            let mut d = Controller::new(
+                memory_options(base, bank, update),
+                blank(),
+                contacts.clone(),
+                None,
+            )
+            .unwrap();
+            let mut h = TestHost::new();
+            write(&mut d, &mut h, registers + 0x2c, 0x3f03);
+            advance(&mut d, &mut h, 2);
+            write(&mut d, &mut h, registers + 0x2c, 0x3f07);
+            write(&mut d, &mut h, registers + 0x28, 0xf00);
+            write(&mut d, &mut h, registers + 0x34, u32::MAX);
+            initialize(&mut d, &mut h, registers);
+
+            // The guest never samples the empty slot.
+            contacts.set(false, false);
+            let old = d.card_slot_mut().unwrap().replace_card(blank()).unwrap();
+            contacts.set(true, false);
+            let revision = d.card_slot().unwrap().card().revision();
+            write(&mut d, &mut h, registers + 4, 0x10200);
+            // Both PIO and DMA must fail through the guest status registers.
+            for word in [0x193a0026, 0x193a0027, 0x113a0010, 0x123a0037] {
+                write(&mut d, &mut h, registers + 0x30, u32::MAX);
+                write(&mut d, &mut h, registers + 8, 4);
+                write(&mut d, &mut h, registers + 12, word);
+                assert_eq!(read(&mut d, &mut h, registers + 0x30), 0x0001_8000);
+                let slot = d.card_slot().unwrap();
+                assert!(!slot.busy());
+                assert_eq!(slot.card().revision(), revision);
+                assert_eq!(slot.card().dirty_sectors(), 0);
+            }
+            // Clear the error and enumerate again on the same controller.
+            initialize(&mut d, &mut h, registers);
+            write(&mut d, &mut h, registers + 4, 0x10200);
+            command(&mut d, &mut h, registers, 0x193a0026, 4);
+            assert!(d.card_slot_mut().unwrap().replace_card(blank()).is_err());
+            let now = h.now;
+            advance(&mut d, &mut h, now + 10);
+            assert_ne!(read(&mut d, &mut h, registers + 0x30) & 0x10, 0);
+            for _ in 0..128 {
+                write(&mut d, &mut h, registers + 0x20, 0x53535353);
+            }
+            advance(&mut d, &mut h, now + 20);
+            assert_eq!(read(&mut d, &mut h, registers + 0x30) & 0x8002, 2);
+            let card = d.card_slot().unwrap().card();
+            assert_eq!(card.dirty_sectors(), 1);
+            assert_eq!(card.sector(4).unwrap(), [0x53; 512]);
+            assert_eq!(old.dirty_sectors(), 0);
+        }
+    }
+
     #[test]
     fn vendor_words_read_back_and_a_reset_pulse_clears_the_sdhci_bank() {
         let base = 0xfff92000;

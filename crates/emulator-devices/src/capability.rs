@@ -296,7 +296,12 @@ pub trait CardSlot {
     fn busy(&self) -> bool;
     /// The inserted, idle card at the requested revision, for host file access.
     fn readable_card(&self, revision: Option<u64>) -> Result<&Card, String>;
+    /// Insert a different medium. Its card protocol may need initialization.
     fn replace_card(&mut self, card: Card) -> Result<Card, String>;
+    /// Edit the backing image without simulating a physical card swap.
+    fn replace_card_contents(&mut self, card: Card) -> Result<Card, String> {
+        self.replace_card(card)
+    }
     fn retain_card(&mut self, card: Card) -> Result<(), String>;
     fn initialize_revision(&mut self, revision: u64) -> Result<(), String>;
     fn inject_data_fault(&mut self, fault: DataFault) -> Result<(), String>;

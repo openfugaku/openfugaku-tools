@@ -193,8 +193,9 @@ impl Session {
                 Ok(())
             })?;
         let card = fat::format(options, files)?;
-        self.board
-            .edit_capability::<dyn CardSlot, _>(id, |host| host.replace_card(card).map(|_| ()))
+        self.board.edit_capability::<dyn CardSlot, _>(id, |host| {
+            host.replace_card_contents(card).map(|_| ())
+        })
     }
     /// Replace the medium with an explicit image, optionally adding files in one revision.
     pub fn install_card_files(
@@ -203,13 +204,17 @@ impl Session {
         medium: Option<Card>,
         files: &[(String, Vec<u8>)],
     ) -> Result<(), String> {
-        let medium = match medium {
-            Some(medium) => medium,
-            None => self.card_medium(name)?,
-        };
-        let medium = merge_files(medium, files)?;
-        self.insert_card(name, medium, true, false)?;
-        Ok(())
+        if let Some(image) = medium {
+            self.insert_card(name, merge_files(image, files)?, true, false)?;
+            return Ok(());
+        }
+        let image = merge_files(self.card_medium(name)?, files)?;
+        self.admit_card_contacts(name, true, false)?;
+        self.board
+            .edit_capability::<dyn CardSlot, _>(self.node(name)?, |host| {
+                host.replace_card_contents(image).map(|_| ())
+            })?;
+        self.card_contacts(name, true, false)
     }
     pub fn card_medium(&self, name: &str) -> Result<Card, String> {
         self.board
