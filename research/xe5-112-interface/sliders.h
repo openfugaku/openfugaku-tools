@@ -208,9 +208,9 @@ static El* custom_settings(El* e, int x, int y) {
     char t[3] = {'C', (char)('1' + b - 0xb1), 0};
     write_text(e, t, LEFT, h, S_ROW, on ? GOLD : MUTED, 0, 0);
     if (on) draw(box(e, LEFT - 17, h + 4, 4, 27, GOLD, 100));
-    return 0;
-  }
-  if (x == 145 && (e->type == 15 || e->type == 80 || e->type == 19)) {
+  } else if (b == 0x190) {
+    dot(e, x + 5, h + 11, 9, GOLD);  // changed and not saved
+  } else if (x == 145 && (e->type == 15 || e->type == 80 || e->type == 19)) {
     u32 id = typed_name(e);
     if (id) fit_text(e, id, LEFT + 64, h, S_ROW, RIGHT - LEFT - 64, on ? BRIGHT : NORMAL, 0, 0);
   }

@@ -110,9 +110,7 @@ static const char SMALL[] =
     "HERUNTERGELADEN ABGEBROCHEN DIESEN MEHREREN AKTUELLE KORREKT WEITER VERSUCHEN EINF\334GEN EMPFANGEN ERREICHEN "
     "GEEIGNET GESPERRT AB GIBT WIRKLICH W\304HLBAR GESTELLT BLINKT GESUCHT MAXIMAL SECHS GESENDET \334BERSCHRITTEN "
     "ANPASSEN SICHERSTELLEN ABK\334HLEN WIEDERHOLEN DIREKT HERSTELLEN BEIGEF\334GT NIEMALS DANN NOCHMALS WANN "
-    "N\304CHSTE ANDEREN BESTEHENDEN AUSLASSEN ENTL\304DT FUNKTIONIERT FEST NEUESTE K\326NNTE EINIGE DAUERHAFT DARAUF "
-    "JEDEM ANWENDEN NEIGEN VERFOLGEN BEIBEHALTEN DURCHF\334HREN LANGES UNBEDINGT ANZIEHEN BEST\304TIGT AKTIVEN STEHT "
-    "AKTIV GEL\326ST KONVERTIEREN ANDEREM ERST VORHANDENE ";
+    "N\304CHSTE ANDEREN BESTEHENDEN AUSLASSEN ENTL\304DT FUNKTIONIERT FEST NEUESTE K\326NNTE EINIGE ";
 static int in_list(const char* p, const u16* z, int l) {
   while (*p) {
     const char* q = ++p;
@@ -418,14 +416,14 @@ static El* window_part(El* e, int x, int y) {
     return 0;
   }
   Row* z = &rows[row_of(y)];
-  if (x == 330) z->w = e;  // name of a C place, its sign follows
+  if (x == 330) z->name = typed_name(e);  // name of a C place, read at once: the firmware has one buffer for all names
   if (x == 288) {
+    const u32 typed = z->name;  // the signs follow after the last name
     open_window(e);
     if (!is_blank(e)) add_name(e, y);
-    if (IS_PLACE(e) && z->w) {
+    if (IS_PLACE(e) && typed) {
       place_number = e->image & 7;
-      z->name = place_text("", "  ", typed_name(z->w));
-      z->w = 0;
+      z->name = place_text("", "  ", typed);
     }
     return 0;
   }
@@ -479,15 +477,18 @@ static El* general(El* e, int x, int y) {
       if (e->w >= 190 && e->h >= 40) return 0;
     }
     const int empty = n - empty_at < 40;  // "Create new" for a place without settings: its number is the title
+    static int target;                    // the place that a copy goes to; both signs come before the names
     if (IS_PLACE(e)) {
-      place_number = (int)b - 0xb0;
+      *(y > 100 ? &target : &place_number) = b & 7;
       if (empty) page_title(e, place_text("", "", 0));
       return 0;
     }
-    if (x == 122 && y < 100) {
-      if (!empty)
-        fit_text(e, place_text("", "  ", typed_name(e)), EDGE, QUESTION + 40 * dialog_lines++, S_VALUE, RIGHT - EDGE,
-                 BRIGHT, 0, 0);
+    if (b == 0x69 && x == 82) return 0;  // arrow between them: it stands in the line of the target
+    if (x == 122 && y < 200) {
+      if (y > 100) place_number = target;
+      const u32 id = place_text(y > 100 ? "> " : "", "  ", typed_name(e));
+      if (y > 100) *slot_text(id) = 0x2192;
+      if (!empty) fit_text(e, id, EDGE, QUESTION + 40 * dialog_lines++, S_VALUE, RIGHT - EDGE, BRIGHT, 0, 0);
       return 0;
     }
     if (e->type == 15 && y >= 270 && x == 260) {
@@ -728,7 +729,7 @@ static El* shape(El* e) {
   fadable = 0;
   int x = e->x + e->x2, y = e->y + e->y2;
   u32 b = e->image & 0xffffff;
-  if (!((a >= 0x6592000 && a < 0x659e400) || (a >= 0x67a0800 && a < 0x67aa000) || (a >= 0x6636000 && a < 0x6660000) ||
+  if (!((a >= 0x6591ed8 && a < 0x659e400) || (a >= 0x67a0800 && a < 0x67aa000) || (a >= 0x6636000 && a < 0x6660000) ||
         (a >= 0x66af000 && a < 0x66b1000) || (a >= 0x668e000 && a < 0x6691000)))
     foreign++;  // categories, lists, symbols in the rows (FS1-FS3); anything else can be a window
   if (quiet && a >= 0x655f000 && a < 0x67a0000) {
@@ -746,10 +747,11 @@ static El* shape(El* e) {
   }  // back at the photo: the menu ends at once
   if (x == 469 && y == 15) {  // the C place in use
     if (b - 0x879 > 6) return 0;
-    place_number = b - 0x878;
+    place_number = b & 7;
     return text_element(e, place_text("", "", 0), RIGHT, HEAD_TOP(S_HEAD), S_HEAD, MUTED, 1, 0);
   }
-  if (x == 492 && y == 12) return 0;  // which lens: the page before says it
+  if (x == 452 && y == 446) return 0;  // "OK" on the picture of a focus zone: its word is not drawn
+  if (x == 492 && y == 12) return 0;   // which lens: the page before says it
   if (e->type == 14 && b == 0x8ba && e->w == 640) {
     dialog_at = n;
     dialog_lines = 0;
@@ -920,14 +922,14 @@ static El* shape(El* e) {
     return entries_rest(e, a);
   int in_main = main_page && n - main_page < 120, in_sub = sub_page && n - sub_page < 120 && sub_page > main_page,
       in_my_menu = a >= 0x6769000 && a < 0x6773000;
-  if (a >= 0x6592000 && a < 0x659e400) {
+  if (a >= 0x6591ed8 && a < 0x659e400) {
     text_glow = 0;                                  // main pages
     if (a == 0x6592488 || (x == 140 && y == 15)) {  // the second is the name of a custom setting that is being edited
       new_page();
       window = editing = 0;
       return 0;
     }
-    if (IS_PLACE(e) && y == 15) place_number = editing = (int)b - 0xb0;
+    if (IS_PLACE(e) && y == 15) place_number = editing = b & 7;
     fadable = 1;
     if (e->type == 14) return e->w == 0 || x == 0 ? box(e, 0, 0, 640, 480, 0, 100) : 0;
     if (e->type == 13 && b == 0 && e->w == 640) {
@@ -1050,7 +1052,7 @@ static El* shape(El* e) {
   if (IS_PLACE(e) && ((x == 90 && y == 15) || (x == 60 && y == 67))) {
     if (y == 15) new_page();
     fadable = 1;
-    place_number = (int)b - 0xb0;
+    place_number = b & 7;
     page_title(e, y == 15    ? place_text("", "  ", place_name)
                   : german() ? place_text("", " umbenennen", 0)
                              : place_text("Rename ", "", 0));
@@ -1132,7 +1134,7 @@ static El* shape(El* e) {
     fixed_page(18);
     return screen_color(e, x, y);
   }
-  if (a >= 0x66c4100 && a < 0x66c7000) {
+  if (a >= 0x66c4100 && a < 0x66c7800) {
     fixed_page(12);
     return custom_settings(e, x, y);
   }
@@ -1174,10 +1176,13 @@ static El* shape(El* e) {
     return quick_menu(e, x, y);
   }
   // Quick menu, head: name of the selected field on the left, value (each film has its own element) on the right
-  if ((a >= 0x6589000 && a < 0x658a800) || (a >= 0x67a0000 && a < 0x67a0800)) {
-    if (e->type == 13) return 0;
+  if ((a >= 0x6589000 && a < 0x658bc00) || (a >= 0x67a0000 && a < 0x67a0800)) {
+    if (e->type == 13) {
+      if (b >> 4 == 0x91) place_number = b & 7;  // the C place in use, its name follows
+      return 0;
+    }
     if (y < 60) fixed_page(4);
-    if (x == 20 && y == 15) {
+    if ((x == 20 || x == 60) && y == 15) {
       El* k = copy(e);
       if (OPEN_PAGE >> 16 == 0x19d) {  // choosing its fields
         k->type = 15;
@@ -1187,8 +1192,12 @@ static El* shape(El* e) {
       k->sw = k->sh = k->a40 = S_NAME;
       return text(k, BRIGHT);
     }
-    if (x == 20 && y == 51) {
+    if ((x == 20 || x == 21) && y == 51) {
       El* k = copy(e);
+      if (x == 21) {
+        k->type = 15;
+        k->image = place_text("", "  ", typed_name(e));
+      }
       k->sw = k->sh = k->a40 = S_HEAD;
       k->y = HEAD_TOP(S_HEAD);
       k->y2 = 0;
