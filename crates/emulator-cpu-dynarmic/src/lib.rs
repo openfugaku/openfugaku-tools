@@ -6822,6 +6822,7 @@ mod tests {
     use super::*;
 
     mod budget_tails;
+    mod code_store;
     mod transfers;
 
     #[test]
