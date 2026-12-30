@@ -13,7 +13,7 @@ static u32 read_text(El*);
 #define PHOTO_TOP 0xe2ddd2  // minor things over the picture
 #define WARNING 0xe8825c
 #define PHOTO_ELEMENT(a) (a >= 0x67fdb00 && a < 0x6a00000)  // the elements of the photo display
-static u32 frames, photo_at, ev_at, wifi_at, mf_at, ael_at, subject_at, few_at, plug_at, custom_at;
+static u32 frames, photo_at, ev_at, wifi_at, mf_at, ael_at, few_at, plug_at, custom_at;
 static int ev_value, info_on, custom;
 static u32 ev_series;  // exposures of a bracketing series, one bit per third
 enum {
@@ -42,19 +42,20 @@ enum {
   P_QUALITY_ANCHOR,
   P_MF,
   P_MF_ANCHOR,
-  P_EYE,  // middle of the sign
   P_COUNT
 };
-static const s16 PLACES[4][P_COUNT] = {
-    // LCD, viewfinder, both upright
+static const s16 PLACES[5][P_COUNT] = {
+    // LCD, viewfinder, both upright; LCD with a 16:9 picture: the values lie in the black strip below it
     {32, 13,  28,  412, 428, 36, 184, 292, 638, 608, 618, 26, 654,
-     28, 640, 458, 574, 432, 48, 720, 480, 13,  1,   360, 2,  501},
+     28, 640, 458, 574, 432, 48, 720, 480, 13,  1,   360, 2},
     {20, 2,   22,  454, 454, 26, 140, 226, 574, 546, 552, 21, 594,
-     20, 582, 474, 520, 456, 27, 640, 480, 2,   1,   320, 2,  430},
+     20, 582, 474, 520, 456, 27, 640, 480, 2,   1,   320, 2},
     {24, 13,  28,  618, 632, 34, 170, 272, 24,  24, 386, 26, 422,
-     28, 412, 702, 300, 678, 48, 480, 720, 678, 0,  376, 1,  268},
+     28, 412, 702, 300, 678, 48, 480, 720, 678, 0,  376, 1},
     {36, 6,   22,  562, 570, 26, 152, 234, 36,  36, 392, 21, 418,
-     20, 408, 624, 310, 606, 34, 480, 640, 606, 0,  384, 1,  286}};
+     20, 408, 624, 310, 606, 34, 480, 640, 606, 0,  384, 1},
+    {32, 13,  28,  442, 447, 28, 160, 254, 638, 608, 618, 26, 654,
+     28, 640, 474, 574, 447, 48, 720, 480, 13,  1,   360, 2}};
 static const s16* P = PLACES[0];
 static inline int is_white(u32 c) {
   return c == 0xffffff || c == 0xcccccc;
@@ -172,9 +173,9 @@ static int wrapped_width;  // longest line of the last wrapped text
 static void zoom_factor(El* e, const char* s, int line) {
   write_text(e, s, P[P_MARGIN], line ? Y_MODES : P[P_YK], P[P_SK], GOLD, 0, 0);
 }
-// What changes the next picture stands in the same row, one sign beside the other: teleconverter, self-timer, drive
-// mode, flash with its compensation, locks
-static u32 mode_at[7];
+// What changes the next picture stands in the same row, one sign beside the other: teleconverter, what the autofocus
+// looks for (it stays, so it comes first), self-timer, drive mode, flash with its compensation, locks
+static u32 mode_at[8];
 static int mode_place(int i) {
   int x = P[P_MARGIN];
   for (int j = 0; j < i; j++)
@@ -183,19 +184,19 @@ static int mode_place(int i) {
   return x;
 }
 static int mode_of(u32 b) {
-  if ((b >= 0x706 && b <= 0x708) || b == 0x7c2) return 1;
-  if ((b >= 0x50a && b <= 0x52c) || (b >= 0x718 && b <= 0x725)) return 2;
-  if (b >= 0x57a && b <= 0x581) return 3;
-  if (b >= 0x55c && b <= 0x579) return 4;
-  return b == 0x84c ? 5 : b == 0x480 ? 6 : 0;
+  if (b >= 0x542 && b <= 0x54c) return 1;  // animal ... train, eye, face
+  if ((b >= 0x706 && b <= 0x708) || b == 0x7c2) return 2;
+  if ((b >= 0x50a && b <= 0x52c) || (b >= 0x718 && b <= 0x725)) return 3;
+  if (b >= 0x57a && b <= 0x581) return 4;
+  if (b >= 0x55c && b <= 0x579) return 5;
+  return b == 0x84c ? 6 : b == 0x480 ? 7 : 0;
 }
 // Image quality in the room that is left: next to it at the top focus point or MF and the frames left, upright the
-// symbol of the autofocus or the compensation. First a little smaller, then without the last word.
+// compensation. First a little smaller, then without the last word.
 static void quality(El* e, char* q) {
   const int g = P[P_SK], x = X_QUALITY, upright = !P[P_QUALITY_ANCHOR];
   const int beside = SHOWN(few_at) ? 78 : SHOWN(mf_at) ? 30 : 14;
-  const int room = upright ? (SHOWN(subject_at) ? P[P_EYE] - 14 * g / 28 : P[P_SCALE] - 104 * g / 28) - x - 10
-                           : x - P[P_MF] - beside * g / 28;
+  const int room = upright ? P[P_SCALE] - 104 * g / 28 - x - 10 : x - P[P_MF] - beside * g / 28;
   int h = g;
   u32 id = store_text(q);
   while (h > g * 6 / 7 && text_width(slot_text(id), h, 0) > room) h--;
@@ -221,10 +222,15 @@ static void photo_done(void) {
 static u32 classic;     // viewfinder, reduced view: only the needle and the lower row
 static u32 upright_at;  // last upright element
 #include "movie.h"
+#define SETTINGS 0x297b950  // the settings in memory
+// The picture is flatter than the screen: photos in 16:9 (L, M, S), movies in all formats but 9:16, 3:2 and 1.38:1
+static int flat(void) {
+  u32 v = *(volatile u8*)(u64)(SETTINGS + (MOVIE_MODE ? 0x1161b : 0x6a2));  // UI_SETP_MOVIE_ASPECT, size and format
+  return MOVIE_MODE ? v < 2 || v == 4 || v > 5 : v == 2 || v == 11 || v == 20;
+}
 // Recipe names for FS1 to FS3: the camera has none, so the FUREZ app leaves them in a part of its settings that the
 // X-E5 has no use for (texts for the top display of larger models): "FZN1", then 32 bytes per dial position with the
 // film and the name. The name counts while the recipe is on and the camera still has that film there. 0 = no name.
-#define SETTINGS 0x297b950  // the settings in memory
 static u32 recipe_name(int i) {
   const u8* t = (const u8*)(SETTINGS + 5804);
   if (i < 0 || i > 2 || MOVIE_MODE || *(const u32*)t != 0x314e5a46) return 0;  // movies have films of their own
@@ -249,7 +255,7 @@ static El* photo(El* e, u32 a, int x, int y) {
   int t = (e->type == 4 && a != 0x6810188) || e->type == 11 ? 0 : (int)e->type;
   const int finder = FINDER, upright = UPRIGHT;
   screen720 = 1;
-  P = PLACES[finder + 2 * upright];
+  P = PLACES[!finder && !upright && flat() ? 4 : finder + 2 * upright];
   if (upright) upright_at = frames;
   const int centre = P[P_W] / 2, middle = P[P_H] / 2, top_row = y < (upright ? 40 : 20), line = upright ? 420 : 560;
   if (e->type == 14 && e->w == 388) {
@@ -267,7 +273,7 @@ static El* photo(El* e, u32 a, int x, int y) {
       photo_at = frames;
       classic = e->w == 296 ? frames : 0;
       info_on = 0;
-      draw(box(e, 0, BAR, P[P_W], P[P_H] - BAR, 0, 100));
+      draw(box(e, 0, BAR, P[P_W], P[P_H] - BAR, 0, 55));  // glass: the whole picture stays in sight
       if (ev_at && frames - ev_at < 60) ev_scale(e, P[P_SCALE], P[P_YS], ev_value);
       return 0;
     }  // lower bar
@@ -384,14 +390,6 @@ static El* photo(El* e, u32 a, int x, int y) {
       if (digits(e, z)) write_text(e, z, centre, 61, S_HEAD, FAINT, 2, 0);
       return 0;
     }  // date at power-on
-    // What the autofocus looks for (animal ... train, eye, face): a quiet symbol of its own place in the lower bar,
-    // between the ISO value and the compensation. In movies the exposure lock needs the place as long as it lasts.
-    if (e->type == 13 && b >= 0x541 && b <= 0x54c && e->w == 30) {
-      subject_at = frames;
-      if (MOVIE_MODE && LOCKED) return 0;
-      const int w = 42 * P[P_SK] / 28, h = w * 5 / 6, line = upright ? middle_of(QUALITY) : middle_of(P[P_YF], P[P_SF]);
-      return image(e, e->image, P[P_EYE] - w / 2, line - h / 2, w, h, PHOTO_TOP);
-    }
     if (photo_at && frames - photo_at < 90) {
       int program = upright ? finder ? 593 : 633 : 449;                   // row of the program
       if (e->type == 13 && (b == 0x283 || (b >= 0x759 && b <= 0x75e))) {  // C1 to C7: beside the film simulation
@@ -415,7 +413,6 @@ static El* photo(El* e, u32 a, int x, int y) {
       }
       if (t == 0 && y >= 440) {
         char z[28];
-        text_glow = 0;
         int l = digits(e, z + 2);
         if (l) {
           u32 c = photo_color(e);
@@ -510,30 +507,26 @@ static El* photo(El* e, u32 a, int x, int y) {
       ael_here = 1;
       return 0;
     }  // exposure locked: takes the place of the image quality as long as it lasts
-    // Grid: fine bright lines with a hint of shadow, below the head line. Level: only the line, gold = level; small
+    // Grid: one fine bright line from edge to edge, behind the head line only faint (in the viewfinder and with a 16:9
+    // picture that lies above it). A breath of dark on both sides keeps it in sight on snow. Level: only the line, gold = level; small
     // marks instead of scales
     if (a >= (finder ? 0x6897800 : 0x6898000) && a < 0x6899800 && e->type == 13 && !b) {
-      if (upright_at && frames - upright_at < 120) {
-        // The firmware does not turn the grid; the upper edge is always at x = 0, for the other side it flips the whole
-        // picture.
-        int top = PLACES[finder + 2][P_TOP];
-        if (e->w > 400) e = box(e, top, y, P[P_W] - top, e->h, 0, 30);
-      } else if (e->h > 400) {
-        y = P[P_TOP];
-        e = box(e, x, y, e->w, BAR - y, 0, 30);
-      }
+      // The firmware does not turn the grid; upright the upper edge is always at x = 0, for the other side it flips the
+      // whole picture.
+      const int turned = upright_at && frames - upright_at < 120, lying = e->w > e->h;
+      int top = lying == turned && turned >= finder && P != PLACES[4] ? PLACES[finder + 2 * turned][P_TOP] : 0;
       El* k = copy(e);
-      int q = k->w < k->h;
-      if (q) k->w = 1;
-      else k->h = 1;
-      color(k, PHOTO_BRIGHT);
-      k->op = 45;
-      draw(k);
-      if (q) k->x++;
-      else k->y++;
-      color(k, 0);
-      k->op = 30;
-      return k;
+      for (int i = top ? 0 : 2; i < 4; i++) {  // the part behind the head line, the rest; each time dark, bright
+        int from = i < 2 ? 0 : top, to = i < 2 ? top : lying ? e->w : e->h, wide = i & 1 ? 1 : 3;
+        color(k, i & 1 ? PHOTO_TOP : 0);
+        k->op = i == 0 ? 4 : i == 1 ? 22 : i == 2 ? 10 : 56;
+        k->x = e->x + (lying ? from : -(wide / 2));
+        k->y = e->y + (lying ? -(wide / 2) : from);
+        k->w = lying ? to - from : wide;
+        k->h = lying ? wide : to - from;
+        draw(k);
+      }
+      return 0;
     }
     if (e->type == 14 && b >= 0x6cb && b <= 0x6d2) return 0;
     if (e->type == 13 && !b && y >= middle - 3 && y <= middle && (e->w == 160 || e->w == 142) && e->h <= 3) return 0;
@@ -599,11 +592,20 @@ static El* photo(El* e, u32 a, int x, int y) {
       }
     }
     if (a == 0x6810188) return 0;                                            // battery in percent (info display)
-    if (e->type == 13 && (b == 0x9d || b == 0x52d || b == 0x5b0)) return 0;  // dynamic range, bright screen
+    if (e->type == 13 && ((b >= 0x93 && b <= 0x9d) || b == 0x52d || b == 0x5b0 || b == 0x541)) {
+      // Bright screen, arrows below the sign of the autofocus, dynamic range. Of that only what the firmware draws in
+      // yellow is shown, small under the battery: the ISO value does not allow the range that is set.
+      if (b >= 0x98 && b <= 0x9b && !is_white(rgb(e))) {
+        char z[] = "DR 100";
+        z[3] += (1 << (b - 0x98)) - 1;
+        write_text(e, z, P[P_BATTERY] + 34 * P[P_SK] / 28, Y_MODES, P[P_SRADIO], PHOTO_TOP, 1, 0);
+      }
+      return 0;
+    }
     // A calm picture: lasting states that the info screen shows are left out here (only white ones; coloured ones are
     // warnings)
     if (e->type == 13 && b && is_white(rgb(e)) &&
-        ((b >= 0x93 && b <= 0x9d) || (b >= 0x786 && b <= 0x790) || (b >= 0x5c5 && b <= 0x5e2) ||
+        ((b >= 0x786 && b <= 0x790) || (b >= 0x5c5 && b <= 0x5e2) ||
          (b >= 0x84d && b <= 0x877) || (b >= 0x54d && b <= 0x551) || b == 0x44c || b == 0x48c || b == 0x6d3 ||
          b == 0x7bb || b == 0x7bc || (b >= 0x976 && b <= 0x97f) || (b >= 0x746 && b <= 0x756) ||
          (x < 130 && y >= 30 && y <= 130) || (x >= 660 && y >= 310 && y <= 370 && e->w <= 40)))
