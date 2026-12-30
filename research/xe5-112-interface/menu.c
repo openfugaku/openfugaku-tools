@@ -1329,6 +1329,7 @@ static void go_left(void) { press(entry_categories(OPEN_PAGE) ? BACK : 66); }
 // step, and the category opens once the firmware has arrived.
 static u32 since;     // when a key was last sent for it
 static u32 drawn_at;  // when the firmware last drew the categories
+static u32 early;     // OK was pressed before the start page was there, and now the category opens: time in ms
 static int second_part(void) { return in_playback ? 1 : simple ? SETUP : 5; }  // its first category
 static void enter(void) {
   since = clock_ms();
@@ -1388,6 +1389,7 @@ static void arrived(void) {
     const u32 t = queue[0];
     queued--;
     for (int i = 0; i < queued; i++) queue[i] = queue[i + 1];
+    if (in_tabs && t == 1) early = stamp();
     if (in_tabs) tab_key(t);
     else press(t);
   }
@@ -1510,17 +1512,30 @@ static void handle_key(u32* m) {
       return;
     }
   }
-  if (((t == 1 && !kind) || t == 68) && MENU_OPEN && waiting()) {
-    if (!kind && queued < 6) queue[queued++] = 1;
+  // Who presses OK again because the list does not show yet means the same OK, not its first row
+  static u32 again;
+  if (again == t && kind) {
+    if (kind == 0x800) again = 0;
     return;
-  }  // OK before the start page is reached: right after it
+  }
+  again = !kind && (t == 1 || t == 68) && MENU_OPEN && early && clock_ms() - early < 600 ? t : 0;
+  if (again) return;
+  // OK before the start page is reached: right after it, and twice is OK. MENU itself, while no menu is open, is not OK
+  if (((t == 1 && !kind && MENU_OPEN) || t == 68) &&
+      (waiting() ? MENU_OPEN : opening && clock_ms() - opening < 1500)) {
+    if (!kind && queued < 6 && !(queued && queue[queued - 1] == 1)) queue[queued++] = 1;
+    return;
+  }
   // The firmware ignores MENU while the live view comes back
   if (opening && !MENU_OPEN && clock_ms() - opening > 5000) opening = queued = 0;
   if (t == 1) {
     if (kind == 0x800 ? opening != 0 : !MENU_OPEN) opening = stamp();
     if (!MENU_OPEN) {
       main_page = sub_page = 0;
-      if (!kind) prepare_menu();
+      if (!kind) {
+        queued = 0;
+        prepare_menu();
+      }
     }
     send_key(m);
     return;
@@ -1601,8 +1616,12 @@ static void handle_key(u32* m) {
   }
   send_key(m);
 }  // at the end of the list the firmware itself goes to the next category
+#define PAGE_GRID 0x1a0ee90  // the kinds of the framing guide
+#define GRID_SHOWN 0xa54     // UI_SETP_LCD_CUSTOM_GUIDE: 0 = on
 void key(u32* m) {
   if (!sending && !(m[0] & 0xc00)) from_page = MENU_OPEN ? OPEN_PAGE : 0;
+  // Who chooses a grid wants to see it. The firmware has a second switch for that, on the page of the indicators.
+  if ((m[0] == 68 || m[0] == 1) && MENU_OPEN && OPEN_PAGE == PAGE_GRID) write_setting(GRID_SHOWN, 0, 0);
   if ((m[0] & ~0xc00u) == SWITCH_KEY) {
     leaving_at = playing && m[0] & 0x800 ? stamp() : 0;
     if (leaving_at) draw_again();

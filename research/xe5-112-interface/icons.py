@@ -340,8 +340,8 @@ def rays(x: float, y: float, a: float, b: float, n: int = 8) -> Drawing:
 
 
 flash = closed((13, 3), (6, 13.5), (11, 13.5), (10, 21), (17.5, 10), (12.2, 10))
-face = circle(12, 10.2, 3.1) + curve(
-    6.6, 19, (7.4, 15.9, 9.4, 14.8, 12, 14.8), (14.6, 14.8, 16.6, 15.9, 17.4, 19)
+face = circle(12, 8, 4.1) + curve(
+    4.6, 20.4, (5.4, 16.6, 8.2, 14.8, 12, 14.8), (15.8, 14.8, 18.6, 16.6, 19.4, 20.4)
 )
 eye = (
     curve(
@@ -446,7 +446,7 @@ ICONS: dict[str, tuple[Drawing, list[int]]] = {
     ),
     "Flash": (flash, [0x581, 0xAF6]),
     "Flash off": (flash + line((4, 4), (20, 20)), [0x57F]),
-    "Face": (corners(2.6, 4.2) + face, [0x54B, 0xAE9]),
+    "Face": (face, [0x54B, 0x54C, 0xAE9]),
     "Eye": (eye, [0x548, 0xAE6]),
     "Right eye": (
         placed(eye, 0.7, -1.2, 3.4) + word("R", 22.4, 8.4, 7, 2),
