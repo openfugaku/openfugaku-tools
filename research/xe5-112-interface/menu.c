@@ -106,11 +106,7 @@ static const char SMALL[] =
     "STORNIEREN EINES NOCH GELADEN ERMITTELT ABH\304NGIG LIEGT MEISTEN GEHT ENTSPRICHT GEL\326SCHT BEENDEN "
     "W\304HREND VERWERFEN TRAT BEGRENZEN GEHEN FORTSETZEN K\334RZER DRUCKT BEST\304TIGEN BEGRENZTE ZUSCHNEIDBAR "
     "MANUELL VERL\304NGERN GETRENNT GE\304NDERT ERFORDERLICH ANGESCHLOSSEN SOFORT AKTUALISIERT FORMATIEREN "
-    "AUSF\334HREN UNTEN NEUER NEUEM MUSS AUCH ABER WENIGER ZUR\334CK AKTIVIERT BEGRENZT AUFGEZEICHNET BEGINNT "
-    "HERUNTERGELADEN ABGEBROCHEN DIESEN MEHREREN AKTUELLE KORREKT WEITER VERSUCHEN EINF\334GEN EMPFANGEN ERREICHEN "
-    "GEEIGNET GESPERRT AB GIBT WIRKLICH W\304HLBAR GESTELLT BLINKT GESUCHT MAXIMAL SECHS GESENDET \334BERSCHRITTEN "
-    "ANPASSEN SICHERSTELLEN ABK\334HLEN WIEDERHOLEN DIREKT HERSTELLEN BEIGEF\334GT NIEMALS DANN NOCHMALS WANN "
-    "N\304CHSTE ANDEREN BESTEHENDEN AUSLASSEN ENTL\304DT FUNKTIONIERT FEST NEUESTE K\326NNTE EINIGE ";
+    "AUSF\334HREN UNTEN NEUER NEUEM MUSS AUCH GESPERRT ABER WENIGER WEITER AKTIVIERT BEGRENZT ";
 static int in_list(const char* p, const u16* z, int l) {
   while (*p) {
     const char* q = ++p;
@@ -470,6 +466,7 @@ static El* general(El* e, int x, int y) {
     if (k->type == 15) k->a2c = 0;
     e = k;
   }
+  if (y == 446 && (e->type == 13 ? e->w == 30 || e->w == 176 : e->sw == 0x18)) return foot(e, x);
   if (dialog_at &&
       n - dialog_at < 40) {  // questions: title, question and answers one below the other at the left margin
     if (e->type == 13 && b == 0) {
@@ -737,6 +734,7 @@ static El* shape(El* e) {
     quiet = 0;
   }
   if (switching && !MENU_OPEN) reopen();
+  if (a >= 0x68a6800 && a < 0x68a8000 && y == 446) return foot(e, x);  // focus area and zones, over the picture
   if (!MENU_OPEN && PHOTO_ELEMENT(a)) {
     main_page = sub_page = 0;
     if (a < 0x6811000) {
@@ -750,8 +748,7 @@ static El* shape(El* e) {
     place_number = b & 7;
     return text_element(e, place_text("", "", 0), RIGHT, HEAD_TOP(S_HEAD), S_HEAD, MUTED, 1, 0);
   }
-  if (x == 452 && y == 446) return 0;  // "OK" on the picture of a focus zone: its word is not drawn
-  if (x == 492 && y == 12) return 0;   // which lens: the page before says it
+  if (x == 492 && y == 12) return 0;  // which lens: the page before says it
   if (e->type == 14 && b == 0x8ba && e->w == 640) {
     dialog_at = n;
     dialog_lines = 0;
@@ -1015,10 +1012,8 @@ static El* shape(El* e) {
       if (in_sub && x == 103 && (e->a40 == 0x24 || (e->a40 == 0x1e && y > 300))) {
         if (front) return 0;
         int narrow = row_count > 4, h = narrow ? 23 : S_TEXT, l = wrap(e, 0, 0, RIGHT - EDGE, h, 0, MUTED, 0),
-            dy = !narrow ? 30
-                 : l > 3 ? 24
-                         : 26,
-            y0 = 468 - l * dy;  // description: at the bottom, four lines fit too
+            dy = narrow ? 26 : 30,
+            y0 = 468 - l * dy;  // description: at the bottom, three lines fit below five rows
         if (l) {
           wrap(e, EDGE, y0, RIGHT - EDGE, h, dy, MUTED, 0);
           return 0;

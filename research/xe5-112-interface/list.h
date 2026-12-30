@@ -130,6 +130,26 @@ static int append(u16* t, int k, const u16* s) {
   t[k] = 0;
   return k;
 }
+// Footer: what the keys do, in words like "OK  Set". The firmware sets it in fields 180 wide, each word before the sign
+// of its key
+static El* foot(El* e, int x) {
+  static El* words[4];
+  const int i = x / 180 & 3, at = x == 273 ? 0 : i;  // without a first field the second one stands at the margin
+  if (!e->op) return 0;
+  if (e->type == 15) words[i] = e;
+  if (e->w == 176) return box(e, 0, FINDER ? 454 : 434, 640, 46, 0, 100);
+  const u32 id = e->type == 13 && words[i] ? value_name(e->image & 0xffffff) : 0;
+  if (!id) return 0;
+  u16* t = slot_text(id);
+  int k = 0;
+  while (t[k]) k++;
+  append(t, append(t, k, u"  "), slot_text(read_text(words[i])));
+  return text_element(e, id,
+                      !at       ? EDGE
+                      : at == 1 ? 320
+                                : RIGHT,
+                      FINDER ? 456 : 448, 22, MUTED, at == 1 ? 2 : at != 0, 0);
+}
 static u32 range_text(u32 from, u32 until) {
   u32 id = until ? slot() : store_text(german() ? "ab " : "from ");
   u16* t = slot_text(id);
