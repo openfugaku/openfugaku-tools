@@ -2285,6 +2285,20 @@ mod tests {
         }
     }
 
+    /// The X-T3 declares its still develop from its own measured frame
+    /// geometry: the RECC bands read the picture inside a 24-sample,
+    /// 36-line margin, and a RAF read back for RAW CONVERSION starts at
+    /// tile site (0, 0). Its sensor metering facts stay undeclared.
+    #[test]
+    fn xt3_declares_its_still_develop_frame_and_file_site() {
+        let develop = &xt3().board["xp4_still_develop"];
+        assert_eq!(develop["optical_black"], json!([24, 36]));
+        assert_eq!(develop["min_lines"], 1024);
+        assert_eq!(develop["file_site"], json!([0, 0]));
+        assert!(develop["sensor_daylight"].is_null());
+        assert!(develop["sensor_exposure"].is_null());
+    }
+
     /// The X100V power switch drops a supply whose profile words come back through
     /// the loader handoff, so settings survive OFF/ON.
     #[test]

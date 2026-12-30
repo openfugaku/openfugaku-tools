@@ -172,6 +172,18 @@
         "bytes_per_second": 384000,
         "irq_at_end": true
       },
+      "xp4_still_develop": {
+        "basis": "X-T3 5.11 still capture: sensor RAW DMA channel 0 writes one full frame of 6276 x 4212 16-bit samples at 0x473d8fd0 with a stride of 0x31e0. The RECC still bands (three passes programmed at 0x01dc3490) then read 2088 x 6256 regions from the frame at line 36 and sample 24, so the picture lies inside a margin of 24 samples and 36 lines. Any frame of 1024 lines or more is a still picture. RAW CONVERSION from the playback menu reads a RAF's samples back into a buffer over storage DMA channel 1's linked list (declared above) and RECC develops the buffer from its start as mode 0x621000 bands (recfCreateReccParam 0x01e89358); the color filter site at the buffer's start is line 0, sample 0 of the RECC tile, the site X-T4 2.12 fits on the same recf driver path with the same frame geometry. This body's conversion is fitted, not pixel-matched: no X-T3 RAF with its camera JPEG is in the repository to measure against. The daylight white balance, statistics cell counts, sensor exposure law and optical-black level are not measured for this body and stay absent; they serve only the sensor scene read-out's metering in the modeled still path, never a file conversion, whose gains the firmware programs into the RECC color pages itself.",
+        "optical_black": [
+          24,
+          36
+        ],
+        "min_lines": 1024,
+        "file_site": [
+          0,
+          0
+        ]
+      },
       "gpio_interrupts": {
         "basis": "Shutter button. The firmware's key scanner reads GPIO 0.0 (S1) and 0.1 (S2) through the bank's data register (0xfff41014) and reports a key pressed when its level is 0, so both are active low. The firmware registers the two pads' interrupts as GIC 167 and 168, level-sensitive and routed to CPU0, through the GICv2 distributor. Its arm, dispatch and disarm paths write only the distributor, and it arms 167 while S1 is released, so each line is asserted while its pad is low. Lens ready pad 15.1 on two level-sensitive interrupt inputs, as rows 0x6d to 0x70 of the X-T3 5.11 interrupt source table (0x013e6454, sixteen-byte rows whose first word is the line) name them: rows 0x6d and 0x6e give GIC 166, for the pad high (handler 0x010b1b50), and rows 0x6f and 0x70 give GIC 182, for the pad low (handler 0x010b1b84). The lens start-up functions 0x010b178c and 0x010b1974 select each row with 0x0107ee28 and register its handler with 0x0107ebec; both handlers have the masked shapes of the X-T4 2.12 handlers 0x011e2aac and 0x011e2ae0 (similarity 1.0), whose rows 0x6f to 0x72 of table 0x015836bc hold the same lines. The lens mount declares line 182; this route adds line 166. In emulation with the ready pad on line 55 and no line 166, the camera powered the lens and dropped it again every 50 to 150 ms without a frame on the link; with lines 182 and 166 it powers the lens once, reads its identification (LX230A, XF16-80mmF4 R OIS WR) and keeps it on.",
         "routes": [
