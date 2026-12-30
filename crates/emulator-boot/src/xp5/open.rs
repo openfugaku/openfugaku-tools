@@ -343,6 +343,39 @@ fn sync_flash_aperture(
     Ok(())
 }
 
+/// The host window action that keeps the CPU flash aperture in step with the storage. With
+/// `defer`, the aperture starts unbacked and is filled once the controller reports enabled.
+fn flash_aperture_action(
+    storage: flash_storage::Medium,
+    interval: std::num::NonZeroU64,
+    defer: bool,
+) -> fujimod_emulator_session::WindowAction {
+    fujimod_emulator_session::WindowAction {
+        interval,
+        synchronize: Box::new(move |board| {
+            if defer && let flash_storage::Medium::Nor(nor) = &storage {
+                // Whether the fill has run is storage session state, not state of this closure:
+                // restoring a checkpoint rolls it back together with the aperture memory.
+                let (enabled, filled) = {
+                    let nor = nor.lock().map_err(|_| "flash storage lock poisoned")?;
+                    (nor.session.aperture_enabled, nor.session.aperture_filled)
+                };
+                if !filled {
+                    if enabled {
+                        fill_flash_aperture(&storage, board)?;
+                        nor.lock()
+                            .map_err(|_| "flash storage lock poisoned")?
+                            .session
+                            .aperture_filled = true;
+                    }
+                    return Ok(());
+                }
+            }
+            sync_flash_aperture(&storage, board)
+        }),
+    }
+}
+
 /// CPU aperture granule: the X-T5 runner covers bus-routed register space in whole 16 KiB pages.
 const APERTURE_GRANULE: u64 = 0x4000;
 
@@ -1636,31 +1669,8 @@ pub(crate) fn open_from(
         if !defer {
             fill_flash_aperture(&storage, &session.board)?;
         }
-        let mut filled = !defer;
-        session.window_action = Some(fujimod_emulator_session::WindowAction {
-            interval: std::num::NonZeroU64::new((ticks_per_second / 1_000).max(1)).unwrap(),
-            synchronize: Box::new(move |board| {
-                if !filled {
-                    let enabled = match &storage {
-                        flash_storage::Medium::Nor(storage) => {
-                            storage
-                                .lock()
-                                .map_err(|_| "flash storage lock poisoned")?
-                                .session
-                                .aperture_enabled
-                        }
-                        flash_storage::Medium::Nand(_) => true,
-                    };
-                    if !enabled {
-                        return Ok(());
-                    }
-                    fill_flash_aperture(&storage, board)?;
-                    filled = true;
-                    return Ok(());
-                }
-                sync_flash_aperture(&storage, board)
-            }),
-        });
+        let interval = std::num::NonZeroU64::new((ticks_per_second / 1_000).max(1)).unwrap();
+        session.window_action = Some(flash_aperture_action(storage, interval, defer));
     }
     Ok(Opened {
         session,
@@ -2150,6 +2160,97 @@ label = "NO NAME"
             .find(|window| window.base == 0xff9b_0000 && window.kind == "sdhci")
             .unwrap();
         assert!(!setup_sdhci.options.contains_key("initial_power_control"));
+    }
+
+    /// A session whose board has RAM behind the flash aperture and whose bus owns `medium`, so a
+    /// session checkpoint covers both.
+    fn aperture_session(medium: flash_storage::Medium) -> Session {
+        use fujimod_emulator::board::{bus::Bus, factory};
+        let graph: factory::Graph = serde_json::from_value(json!({
+            "processors":[{"model":"cortex-r5f","registers":[],"released":true,"mprofile":null,"rprofile":{"cp14_identity":21930,"tcm":{"btcm":{"bytes":4096,"reset":1879048193},"atcm":{"bytes":8192,"reset":4294934529u32}}}}],
+            "ram":[{"base":0,"size":4096},{"base":FLASH_APERTURE_BASE,"size":FLASH_APERTURE_SIZE}],
+            "dma_mappings":[{"address":FLASH_APERTURE_BASE,"physical":FLASH_APERTURE_BASE,"size":FLASH_APERTURE_SIZE,"permissions":3}],
+            "mappings":[{"core":0,"address":0,"physical":0,"size":4096,"permissions":7}],
+            "peripherals":[],"decoders":[],"instructions_per_tick":[24,1]
+        }))
+        .unwrap();
+        let mut bus = Bus::new(Mode::Strict);
+        let flash = bus
+            .register(
+                FLASH_APERTURE_BASE,
+                FLASH_APERTURE_SIZE as u64,
+                Box::new(flash_storage::Aperture(medium)),
+            )
+            .unwrap();
+        let options = factory::Options::new(fujimod_catalog_configuration::RunEngine::Unicorn);
+        Session {
+            definition: json!({"fixture":"flash-aperture"}),
+            board: graph.build(options, bus, None).unwrap(),
+            controls: None,
+            contact_driver: None,
+            initial_positions: Default::default(),
+            resources: Default::default(),
+            nodes: BTreeMap::from([("flash".into(), flash)]),
+            contacts: BTreeMap::new(),
+            power_cycle: None,
+            window_action: None,
+            recording_frames: Default::default(),
+        }
+    }
+
+    #[test]
+    fn restoring_a_cold_checkpoint_backs_the_flash_aperture_again() {
+        // An SD-card start fills the aperture once the controller is enabled. A checkpoint taken
+        // before that rolls the aperture memory back to unbacked, so the next enable has to fill
+        // it again in the same session.
+        const PAGE: usize = 4096;
+        let image: Vec<u8> = (0..2 * PAGE).map(|i| (i % 251) as u8 + 1).collect();
+        let storage = Arc::new(Mutex::new(
+            flash_storage::Storage::new(image.clone()).unwrap(),
+        ));
+        let medium = flash_storage::Medium::Nor(storage.clone());
+        let mut session = aperture_session(medium.clone());
+        let mut action = flash_aperture_action(medium, std::num::NonZeroU64::MIN, true);
+        let mut tick = |session: &Session| (action.synchronize)(&session.board).unwrap();
+        let aperture = |session: &Session| {
+            let mut bytes = vec![0; 2 * PAGE];
+            session
+                .board
+                .read_physical(FLASH_APERTURE_BASE, &mut bytes)
+                .unwrap();
+            bytes
+        };
+        let enable = || storage.lock().unwrap().session.aperture_enabled = true;
+        let unbacked = vec![0; 2 * PAGE];
+
+        tick(&session);
+        assert_eq!(aperture(&session), unbacked);
+        let cold = session.checkpoint(None).unwrap();
+
+        enable();
+        tick(&session);
+        assert_eq!(aperture(&session), image);
+        let backed = session.checkpoint(None).unwrap();
+
+        session.restore(&cold).unwrap();
+        assert!(!storage.lock().unwrap().session.aperture_enabled);
+        tick(&session);
+        assert_eq!(aperture(&session), unbacked);
+        enable();
+        tick(&session);
+        assert!(
+            aperture(&session) == image,
+            "the restored aperture stays unbacked after the controller is enabled again"
+        );
+
+        // From a checkpoint taken after the fill, only pages changed since then are copied.
+        session.restore(&cold).unwrap();
+        session.restore(&backed).unwrap();
+        storage.lock().unwrap().seed(5, 0xa5).unwrap();
+        tick(&session);
+        let mut changed = image;
+        changed[5] = 0xa5;
+        assert!(aperture(&session) == changed);
     }
 
     #[test]

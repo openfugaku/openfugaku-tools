@@ -43,6 +43,11 @@ pub struct Session {
     /// turns true.
     #[serde(default)]
     pub aperture_enabled: bool,
+    /// Set by a caller that defers backing the CPU flash aperture once it has filled the
+    /// aperture memory. A checkpoint carries it, so restoring one from before the fill makes
+    /// the next enable fill the aperture again.
+    #[serde(default)]
+    pub aperture_filled: bool,
     pub reads: StorageReads,
     #[serde(default)]
     writes: Vec<WriteOperation>,
@@ -63,6 +68,7 @@ impl Session {
                 "pages": pages, "write_enable": self.write_enable,
                 "program_mode": self.program_mode, "controller_complete": self.controller_complete,
                 "aperture_fault": self.aperture_fault, "aperture_enabled": self.aperture_enabled,
+                "aperture_filled": self.aperture_filled,
                 "reads": self.reads, "writes": self.writes,
             }),
             sink,
