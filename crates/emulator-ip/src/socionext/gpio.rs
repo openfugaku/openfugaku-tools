@@ -224,6 +224,13 @@ impl fujimod_emulator_devices::capability::GpioInputs for Gpio {
         }
         Ok(())
     }
+    fn requested_level(
+        &self,
+        pin: fujimod_emulator_devices::parts::pins::Pin,
+    ) -> Result<bool, String> {
+        self.admit_inputs(&[(pin, false)])?;
+        Ok(self.pins.lock().unwrap().inputs[usize::from(pin.port)] & (1 << pin.pin) != 0)
+    }
 }
 impl Device for Gpio {
     fn future_deadline_is_stable(&self) -> bool {

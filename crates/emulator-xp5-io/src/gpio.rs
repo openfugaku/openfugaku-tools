@@ -350,6 +350,16 @@ impl fujimod_emulator_devices::capability::GpioInputs for Gpio {
         }
         Ok(())
     }
+    fn requested_level(
+        &self,
+        pin: fujimod_emulator_devices::parts::pins::Pin,
+    ) -> Result<bool, String> {
+        if pin.port >= 20 || pin.pin >= 16 {
+            return Err("XP5 GPIO input is outside the declared pin range".into());
+        }
+        let pins = self.pins.lock().map_err(|_| "XP5 GPIO pins poisoned")?;
+        Ok(pins.ports[usize::from(pin.port)].input & (1 << pin.pin) != 0)
+    }
 }
 impl Device for Gpio {
     fn gpio_inputs(

@@ -395,7 +395,7 @@ label = "NO NAME"
             before,
             "the wiring hash of an empty-slot run must not change"
         );
-        let resources = board::Resources {
+        let resources = || board::Resources {
             sd: board::sd::resolve(state.sd.clone(), &BTreeMap::new()).unwrap(),
             counting_dial: None,
             adc_samples: None,
@@ -412,16 +412,25 @@ label = "NO NAME"
             pwm: Default::default(),
             power: None,
         };
-        let mut assembly =
-            boot::assemble_devices(windows, boot::Dials::default(), resources, Mode::Strict)
-                .unwrap();
+        let assemble = |windows| {
+            boot::assemble_devices(windows, boot::Dials::default(), resources(), Mode::Strict)
+                .unwrap()
+        };
+        // An earlier build gave the host of an empty slot no line.
+        let mut earlier = assemble(state.device.clone());
+        let mut assembly = assemble(windows);
         for (slot, line) in [(SLOT, 262), (SLOT_2, 269)] {
             let name = format!("{slot:#x}");
+            // Its saved state loads, and the line is in place afterwards.
+            let id = earlier.nodes[&name];
+            let host = earlier.bus.device_dyn_mut(id).unwrap();
+            let saved = host.checkpoint().unwrap();
+            let id = assembly.nodes[&name];
+            let host = assembly.bus.device_dyn_mut(id).unwrap();
+            host.restore_checkpoint(&saved).unwrap();
             let contacts = &assembly.contacts[&name];
             assert!(!contacts.present());
             contacts.set(true, false);
-            let id = assembly.nodes[&name];
-            let host = assembly.bus.device_dyn_mut(id).unwrap();
             let mut cpu = RecordingHost::default();
             // Clock and power on, every status enabled, command complete signalled, then CMD0.
             for (offset, size, value) in [

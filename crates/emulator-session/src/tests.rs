@@ -937,6 +937,27 @@ fn rust_card_insertion_drives_the_declared_native_gpio_contacts() {
 }
 
 #[test]
+fn a_loaded_state_requests_only_card_pads_that_disagree_with_the_contacts() {
+    // A change still waiting in the GPIO queue counts as made.
+    let mut source = card_session();
+    source.card_contacts("sd", false, true).unwrap();
+    let saved = source.checkpoint(None).unwrap().export().unwrap();
+    let mut target = card_session();
+    let point = target.import_snapshot(&saved).unwrap();
+    target.restore(&point).unwrap();
+    assert!(target.checkpoint(None).unwrap().export().unwrap() == saved);
+
+    // Contacts that moved without their pads: both pads follow.
+    let source = card_session();
+    source.contacts["sd"].set(false, true);
+    let stale = source.checkpoint(None).unwrap().export().unwrap();
+    let mut target = card_session();
+    let point = target.import_snapshot(&stale).unwrap();
+    target.restore(&point).unwrap();
+    assert!(target.checkpoint(None).unwrap().export().unwrap() == saved);
+}
+
+#[test]
 fn card_insertion_refuses_full_gpio_queue_before_replacing_media() {
     let mut session = card_session();
     let pins = session.resources.card_pins.get("sd").unwrap();

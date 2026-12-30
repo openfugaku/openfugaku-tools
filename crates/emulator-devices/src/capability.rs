@@ -61,6 +61,8 @@ pub trait GpioInputs {
     /// Apply changes; the board wakes the controller afterwards.
     fn request_inputs(&mut self, changes: &[(crate::parts::pins::Pin, bool)])
     -> Result<(), String>;
+    /// The pin's external level once every requested change is applied.
+    fn requested_level(&self, pin: crate::parts::pins::Pin) -> Result<bool, String>;
 }
 impl Capability for dyn GpioInputs {
     fn of(device: &dyn Device) -> Option<&Self> {

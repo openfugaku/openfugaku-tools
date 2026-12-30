@@ -174,6 +174,32 @@ impl Session {
         contacts.set(present, protected);
         self.board.inputs_changed(self.node(name)?)
     }
+    /// Move the pads that disagree with their slot's restored contacts, as a
+    /// card change at this moment does. Builds that moved only the contacts
+    /// saved such states, and the firmware then goes on using a card that is
+    /// gone. Pads that agree are not requested again.
+    pub(super) fn align_card_pads(&mut self) -> Result<(), String> {
+        for (name, pins) in &self.resources.card_pins {
+            let contacts = self.contacts.get(name).ok_or("no SD host with that name")?;
+            let mut levels = pins.levels(contacts.present(), contacts.protected());
+            self.board
+                .inspect_capability::<dyn GpioInputs, _>(pins.gpio, |gpio| {
+                    for (pin, high) in std::mem::take(&mut levels) {
+                        if gpio.requested_level(pin)? != high {
+                            levels.push((pin, high));
+                        }
+                    }
+                    Ok(())
+                })?;
+            if !levels.is_empty() {
+                self.board
+                    .edit_capability::<dyn GpioInputs, _>(pins.gpio, |gpio| {
+                        gpio.request_inputs(&levels)
+                    })?;
+            }
+        }
+        Ok(())
+    }
     pub fn card_format(
         &mut self,
         name: &str,

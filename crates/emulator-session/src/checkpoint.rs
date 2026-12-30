@@ -1,5 +1,7 @@
 //! A session keyframe owns the stopped machine and its external connections.
 //! Restoring positions does not drive contacts again or emit duplicate edges.
+//! Only an imported state whose card pads disagree with its card contacts has
+//! those pads moved ([`Session::restore`]).
 use super::Session;
 use fujimod_emulator::board::keyframe::Keyframe;
 use fujimod_emulator_devices::parts::switch_panel::SwitchPanel;
@@ -15,6 +17,8 @@ pub struct Snapshot {
     controls: Option<SwitchPanel>,
     contact_driver: Option<super::contact_driver::Driver>,
     initial_positions: std::collections::BTreeMap<String, String>,
+    /// Decoded from a portable state, which another build may have saved.
+    imported: bool,
 }
 impl Snapshot {
     pub fn execution_policy(&self) -> fujimod_emulator_cpu::ExecutionPolicy {
@@ -56,6 +60,7 @@ impl Session {
                 controls: self.controls.clone(),
                 contact_driver: self.contact_driver.clone(),
                 initial_positions: self.initial_positions.clone(),
+                imported: false,
             })
         })();
         span.guest(start, progress(&self.board));
@@ -70,6 +75,8 @@ impl Session {
         let imported = self.import_checkpoint(&saved.export_checkpoint()?)?;
         self.restore(&imported)
     }
+    /// Put back a stopped machine. A keyframe of this session returns exactly;
+    /// an imported state also has its card pads follow its card contacts.
     pub fn restore(&mut self, saved: &Snapshot) -> Result<(), String> {
         let mut span = fujimod_perf::span(fujimod_perf::SpanKind::Restore);
         let start = progress(&self.board);
@@ -83,6 +90,9 @@ impl Session {
             self.recording_frames.borrow_mut().clear();
             if let Some(cycle) = &mut self.power_cycle {
                 cycle.clear_retained();
+            }
+            if saved.imported {
+                self.align_card_pads()?;
             }
             Ok(())
         })();

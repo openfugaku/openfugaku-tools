@@ -410,6 +410,115 @@ mod tests {
         assert!(session.card_state(&slots[1]).unwrap().present);
     }
 
+    const DETECT_SLOTS: [(u64, u8, u8, bool); 2] =
+        [(0xffd0_0000, 11, 12, false), (0xffd0_4000, 9, 3, true)];
+
+    /// Two slots with their own detect pads, the second one active high.
+    fn two_slots(present: [bool; 2]) -> serde_json::Value {
+        let mut value = specification();
+        value["sd"] = json!([]);
+        for ((base, port, pin, active_high), present) in DETECT_SLOTS.into_iter().zip(present) {
+            value["windows"].as_array_mut().unwrap().push(json!({
+                "kind":"sdhci","base":base,"size":0x1e0,"options":{
+                    "detect_gpio":{"port":port,"pin":pin,"active_high":active_high},
+                    "controller":{"base":base,"protocol":"sdhc","transfer_ticks":4,
+                        "clock_ticks":2,"rca":1,"ram_bytes":0x1_0000_0000u64}}}));
+            value["sd"].as_array_mut().unwrap().push(json!({
+                "base":base,"files":[],"present":present,"protected":false,"format":{
+                    "sectors":0x80_0000,"max_dirty_sectors":65536,"partition_start":8192,
+                    "sectors_per_cluster":64,"label":"CARD"}}));
+        }
+        value
+    }
+
+    /// A core at EL1, the level a portable state can hold.
+    fn open_two_slots(present: [bool; 2]) -> (fujimod_emulator_session::Session, Inputs) {
+        let (session, inputs) = open(two_slots(present)).unwrap();
+        session
+            .board
+            .write_register(0, fujimod_emulator_cpu::Register::Pstate, 0x3c5)
+            .unwrap();
+        (session, inputs)
+    }
+
+    fn detect_pads(inputs: &Inputs) -> [bool; 2] {
+        DETECT_SLOTS.map(|(_, port, pin, _)| {
+            inputs
+                .gpio_level(usize::from(port), usize::from(pin))
+                .unwrap()
+        })
+    }
+
+    /// The state an earlier build saved after a card change: it moved only the
+    /// contacts, and the pads stayed as the board was built.
+    fn saved_with_unmoved_pads(start: [bool; 2], change: [bool; 2]) -> Vec<u8> {
+        let (session, inputs) = open_two_slots(start);
+        let built = detect_pads(&inputs);
+        for ((base, ..), present) in DETECT_SLOTS.into_iter().zip(change) {
+            session.contacts[&format!("{base:#x}")].set(present, false);
+        }
+        assert_eq!(detect_pads(&inputs), built);
+        session.checkpoint(None).unwrap().export().unwrap()
+    }
+
+    #[test]
+    fn a_loaded_state_whose_card_was_taken_out_moves_its_detect_pad() {
+        for (left, pads) in [
+            ([false, true], [true, true]),
+            ([true, false], [false, false]),
+            ([false, false], [true, false]),
+        ] {
+            let saved = saved_with_unmoved_pads([true, true], left);
+            let (mut session, inputs) = open_two_slots([true, true]);
+            let point = session.import_snapshot(&saved).unwrap();
+            session.restore(&point).unwrap();
+            assert_eq!(detect_pads(&inputs), pads);
+            for ((base, ..), present) in DETECT_SLOTS.into_iter().zip(left) {
+                let state = session.card_state(&format!("{base:#x}")).unwrap();
+                assert_eq!(state.present, present);
+            }
+        }
+    }
+
+    #[test]
+    fn a_loaded_state_whose_card_was_put_in_moves_its_detect_pad() {
+        let saved = saved_with_unmoved_pads([false, false], [true, false]);
+        let (mut session, inputs) = open_two_slots([false, false]);
+        assert_eq!(detect_pads(&inputs), [true, false]);
+        let point = session.import_snapshot(&saved).unwrap();
+        session.restore(&point).unwrap();
+        assert_eq!(detect_pads(&inputs), [false, false]);
+    }
+
+    #[test]
+    fn a_state_whose_pads_and_contacts_agree_is_unchanged_by_loading() {
+        for change in [[true, false], [false, false], [false, true]] {
+            let (mut source, inputs) = open_two_slots([true, false]);
+            for ((base, ..), present) in DETECT_SLOTS.into_iter().zip(change) {
+                source
+                    .card_contacts(&format!("{base:#x}"), present, false)
+                    .unwrap();
+            }
+            let pads = detect_pads(&inputs);
+            let saved = source.checkpoint(None).unwrap().export().unwrap();
+            let (mut session, inputs) = open_two_slots([true, false]);
+            let point = session.import_snapshot(&saved).unwrap();
+            session.restore(&point).unwrap();
+            assert_eq!(detect_pads(&inputs), pads);
+            assert!(session.checkpoint(None).unwrap().export().unwrap() == saved);
+        }
+    }
+
+    #[test]
+    fn a_keyframe_of_the_same_session_keeps_a_pad_the_host_set_by_hand() {
+        let (mut session, inputs) = open_two_slots([true, true]);
+        inputs.gpio(&mut session, 11, 12, true).unwrap();
+        let keyframe = session.checkpoint(None).unwrap();
+        inputs.gpio(&mut session, 11, 12, false).unwrap();
+        session.restore(&keyframe).unwrap();
+        assert_eq!(detect_pads(&inputs), [true, true]);
+    }
+
     fn open(
         value: serde_json::Value,
     ) -> Result<(fujimod_emulator_session::Session, Inputs), String> {
