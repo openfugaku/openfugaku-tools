@@ -42,18 +42,20 @@ The compiler requirements and the way to start from a card are those of the
 
 ## What the page does
 
-The page shows the mark and the version of the interface on the card, and draws
-the keys that do something as buttons: MENU/OK filled, the joystick outlined, each
-with its effect beside it. For an update it names both versions, for example
-"From 1.1.9 to 1.1.10". It is in German on a camera set to German, otherwise in
-English.
+The page says what the card would install, by the name and the version in
+`FUREZ.BIN`, and draws the keys that do something as buttons: MENU/OK filled, the
+joystick outlined, each with its effect beside it. For an update it names both
+versions, for example "From 1.1.9 to 1.1.10". If something else is installed, it
+offers to replace it. The last line says what lies in the camera's memory. The
+page is in German on a camera set to German, otherwise in English.
 
 MENU/OK first only reads. The page compares the flash chip's geometry, the
 header and the setup with firmware 1.12 and names what it found. Only a second
 MENU/OK writes:
 
 1. The interface goes to `0x60000`, the blank last 128 KB of the partition that
-   holds the setup.
+   holds the setup. If a longer program was there, its end stays behind and is not
+   used.
 2. The block goes to `0x2d000`: the checking part of the starter with
    [`start.S`](start.S) behind it, 22 KB. Its first word, the mark, comes last.
 3. The stub ([`stub.S`](stub.S), 168 bytes) goes to `0x2c4c0`, into the blank end
@@ -86,6 +88,43 @@ zeros, the camera no longer starts by itself. It still starts with both cards,
 but the page cannot repair this, because zeros can only be erased. With the whole
 setup from `0x2c000` zeroed, the cards do not start either. Installing and
 removing never erase there.
+
+## Install a program of your own
+
+The installer and the start in the flash do not depend on the interface. They
+take any `FUJIMOD.BIN` for the X-E5 1.12 of up to 81,904 bytes, or 81,876 with a
+name. Run yours from a card first (`try/`), then wrap it:
+
+```sh
+python3 research/xe5-112-interface/install/pack.py FUJIMOD.BIN FUREZ.BIN \
+    --name "Bird mode" --version 1.0.0
+```
+
+Put the result on the `install/` card in place of its `FUREZ.BIN`. The page then
+says "Install Bird mode", "Version 1.0.0". No compiler is needed.
+
+`FUREZ.BIN` consists of little-endian words:
+
+| Offset      | Content                                                                    |
+| ----------- | -------------------------------------------------------------------------- |
+| 0           | `FUZ1`                                                                     |
+| 4           | length of the program, a multiple of 4                                     |
+| 8           | rotating sum over the program (`rotating_sum` in [`cards.py`](cards.py))   |
+| 12          | version, one byte for each number: 1.0.0 is `0x10000`                      |
+| 16          | the program, a `FUJIMOD.BIN`                                               |
+| 16 + length | optional: `NAME`, the same sum again, 20 bytes of Latin-1 filled with zero |
+
+The name came with version 1.1.10. It lies behind the program because the start
+in the flash expects the program at 16 and reads no further than its end. So the
+start did not have to change, a file without a name still works, and an older
+card installs a file with a name but does not show it. Without a name the page
+says "Install this file".
+
+The first program made for this card by someone else is
+[bird mode](https://github.com/Gilmargolin/xe5-bird-mode). Its author also asked
+for the name.
+
+## Error codes
 
 | Error        | Meaning                                                        |
 | ------------ | -------------------------------------------------------------- |

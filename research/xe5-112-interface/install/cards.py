@@ -44,6 +44,9 @@ HOOK, OLD_WORD = 0x2C364, 0xD5033FDF
 STUB, TAIL, BLOCK, BLOCK_END, STORE = 0x2C4C0, 0x2C400, 0x2D000, 0x3FF00, 0x60000
 NEW_WORD = interface.branch(HOOK, STUB)
 BLOCK_MARK, STORE_MARK = 0x415A5546, 0x315A5546
+# Behind the program in FUREZ.BIN: a mark, the program's sum again, and the name that the page shows, up to 20
+# characters. The start in the flash reads no further than the program, so a file without a name works as well.
+NAME_MARK, NAME_SIZE = 0x454D414E, 20
 
 # Where the starter leaves FUREZ.BIN for the page: zero in the RAM image and untouched until the page looks.
 COPY0, COPY1, COPY_SIZE = 0x1180000, 0x6FB0000, 0x14000
@@ -162,25 +165,41 @@ def check_starter(starter: bytes) -> None:
         )
 
 
-def version() -> int:
-    """The version in brand.h, one byte for each number: 1.1.6 is 0x10106."""
-    source = (HERE.parent / "brand.h").read_text()
-    found = re.search(r'define INTERFACE_VERSION "(\d+)\.(\d+)\.(\d+)"', source)
-    if not found:
-        raise SystemExit("brand.h does not say the version")
-    major, minor, patch = map(int, found.groups())
+def number(version: str) -> int:
+    """A version as one word, one byte for each number: 1.1.6 is 0x10106."""
+    parts = version.split(".")
+    if len(parts) != 3 or not all(part.isdecimal() for part in parts):
+        raise ValueError(f"{version} is not a version like 1.0.0")
+    major, minor, patch = map(int, parts)
+    if max(major, minor, patch) > 255:
+        raise ValueError(f"no number in {version} can be above 255")
     return major << 16 | minor << 8 | patch
 
 
-def store(program: bytes) -> bytes:
-    """FUREZ.BIN: the interface as it lies in the flash, behind a mark, its size, its sum and its version."""
+def version() -> int:
+    """The version in brand.h."""
+    source = (HERE.parent / "brand.h").read_text()
+    found = re.search(r'define INTERFACE_VERSION "([\d.]+)"', source)
+    if not found:
+        raise SystemExit("brand.h does not say the version")
+    return number(found[1])
+
+
+def store(program: bytes, name: str, version: int) -> bytes:
+    """FUREZ.BIN: a program as it lies in the flash, behind a mark, its size, its sum and its version. A name follows."""
     program += bytes(-len(program) % 4)
-    if not program.startswith(b"FMSDB2") or 16 + len(program) > COPY_SIZE:
-        raise SystemExit("the interface does not fit")
-    head = struct.pack(
-        "<4I", STORE_MARK, len(program), rotating_sum(program), version()
-    )
-    return head + program
+    total = rotating_sum(program)
+    behind = b""
+    if name:
+        shown = name.strip() == name and name.isprintable()
+        if not shown or len(name) > NAME_SIZE or max(name) > "\xff":
+            raise SystemExit(f"a name has up to {NAME_SIZE} Latin letters")
+        behind = struct.pack("<2I20s", NAME_MARK, total, name.encode("latin-1"))
+    head = struct.pack("<4I", STORE_MARK, len(program), total, version)
+    stored = head + program + behind
+    if not program.startswith(b"FMSDB2") or len(stored) > COPY_SIZE:
+        raise SystemExit("this is not a program for the start, or it does not fit")
+    return stored
 
 
 def page(parts: pathlib.Path, total: int) -> interface.Program:
@@ -199,6 +218,8 @@ def page(parts: pathlib.Path, total: int) -> interface.Program:
         "BLOCK": BLOCK,
         "STORE": STORE,
         "VERSION": version(),
+        "NAME_MARK": NAME_MARK,
+        "NAME_SIZE": NAME_SIZE,
     }
     flags = [
         "-DINSTALL=1",
@@ -245,7 +266,7 @@ def build(
         "try": {"FUJIMOD.BIN": ours},
         "install": {
             "FUJIMOD.BIN": (directory / "page/FUJIMOD.BIN").read_bytes(),
-            "FUREZ.BIN": store(ours),
+            "FUREZ.BIN": store(ours, "FUREZ", version()),
         },
     }
     for card, files in cards.items():

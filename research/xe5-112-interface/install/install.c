@@ -43,7 +43,11 @@ static const u8* const copies[] = {(const u8*)COPY0, (const u8*)COPY1};
 static const u8* payload;
 // Versions, 0x10106 = 1.1.6: the interface on the card, and the one in the flash (0 = unknown)
 static u32 offered = VERSION, inside;
-static u32 store_bytes(void) { return 16 + ((const u32*)payload)[1]; }
+// And their names, which lie behind the program; "" if the file does not say one
+static char offered_name[NAME_SIZE + 1] = "FUREZ", inside_name[NAME_SIZE + 1];
+#define NAME_WORDS (2 + NAME_SIZE / 4)
+static u32 behind;  // bytes of the name in FUREZ.BIN
+static u32 store_bytes(void) { return 16 + ((const u32*)payload)[1] + behind; }
 // One page, clearing bits only: never erases. Every address that is not ours is refused.
 static int program_page(u32 at) {
   if ((at & 255) || !((at >= BLOCK && at < BLOCK + (u32)(parts_block_end - parts_block)) ||
@@ -131,6 +135,50 @@ static u32 version_of(const u32* head) {
     if (!head[3] && head[2] == SUMS[i]) return 0x10101 + i;
   return head[3];
 }
+// The name of the program with this sum and version. What stands there counts only if it is that program's and can be
+// shown. The versions of FUREZ before 1.1.10 did not have it.
+static int read_name(char* z, const u32* w, u32 total, u32 version) {
+  const u8* c = (const u8*)(w + 2);
+  int i = 0, good = w[0] == NAME_MARK && w[1] == total;
+  for (; good && i < NAME_SIZE && c[i]; i++) {
+    good = c[i] >= ' ' && (c[i] < 0x7f || c[i] > 0xa0);
+    z[i] = c[i];
+  }
+  z[good ? i : 0] = 0;
+  if (good && i) return 1;
+  for (i = 0; version > 0x10100 && version < 0x1010a && i < 6; i++) z[i] = "FUREZ"[i];
+  return 0;
+}
+// Looks for FUREZ.BIN in RAM and reads what it says about itself
+static int offer(void) {
+  for (int i = 0; i < 2; i++) {
+    payload = copies[i];
+    if (!payload_good()) continue;
+    const u32* p = (const u32*)payload;
+    u32 room = COPY_SIZE - 16 - p[1];
+    static const u32 none[NAME_WORDS];
+    offered = version_of(p);
+    behind = 4 * NAME_WORDS;
+    if (!read_name(offered_name, room < behind ? none : p + 4 + p[1] / 4, p[2], offered)) behind = 0;
+    return 1;
+  }
+  payload = 0;
+  return 0;
+}
+static void look_inside(void) {
+  u32 w[NAME_WORDS] = {0}, size, total;
+  inside = 0, inside_name[0] = 0;
+  if (get(STORE, 256) || !(inside = version_of(back))) return;
+  size = back[1], total = back[2];
+  if (!(size & 3) && size < 0x20000 - 16 - sizeof w)
+    for (u32 i = 0; i < NAME_WORDS; i++) w[i] = word_at(STORE + 16 + size + 4 * i);
+  read_name(inside_name, w, total, inside);
+}
+static int same_name(void) {
+  int i = 0;
+  while (offered_name[i] && offered_name[i] == inside_name[i]) i++;
+  return offered_name[i] == inside_name[i];
+}
 static u32 look(void) {
   u64 r = W64(0x1e01950);
   if (W32(0xef5c0)) return 101;
@@ -139,14 +187,8 @@ static u32 look(void) {
   u64 g = W64(r + 8);
   if (W32(g + 0x24) != 0x1000 || W32(g + 0x28) != 256 || W64(g + 0x30) != FLASH) return 103;
   if (checksum(0, 0x800, 0) != HEAD_SUM) return 104;
-  for (int i = 0; i < 2; i++) {
-    payload = copies[i];
-    if (payload_good()) break;
-    payload = 0;
-  }
-  if (!payload) return 106;
-  offered = version_of((const u32*)payload);
-  inside = get(STORE, 256) ? 0 : version_of(back);
+  if (!offer()) return 106;
+  look_inside();
   sum = checksum(SETUP, 0);
   u32 word = word_at(HOOK);
   int h = holds(STORE), fits = !(NEW_WORD & ~word) && !(word & ~OLD_WORD) && checksum(SETUP, 1) == STOCK_SUM;
@@ -247,7 +289,7 @@ void key(u32* m) {
   if (done || error) sum = checksum(SETUP, 0);
   busy = 0;
 }
-static void line(El* m, const char* s, int y, int h, u32 c) { write_text(m, s, MARGIN, y, h, c, 0, 0); }
+static int line(El* m, const char* s, int y, int h, u32 c) { return write_text(m, s, MARGIN, y, h, c, 0, 0); }
 static void hex(char* z, u32 v, int n) {
   while (n--) {
     z[n] = "0123456789abcdef"[v & 15];
@@ -258,20 +300,37 @@ static int german(void) {
   const u16* x = TEXT(0x613, 0);
   return x && base_char(x[0]) == 'S' && base_char(x[1]) == 'C';
 }  // SCHLIESSEN / EXIT
-enum { START, READY, UPDATE, IN_PLACE, UNKNOWN, ASK, WORKING, IS_INSTALLED, IS_REMOVED, FAILED, NO_FILE };
+enum {
+  START,
+  NAMELESS,
+  READY,
+  UPDATE,
+  REPLACE,
+  IN_PLACE,
+  UNKNOWN,
+  ASK,
+  WORKING,
+  IS_INSTALLED,
+  IS_REMOVED,
+  FAILED,
+  NO_FILE
+};
 static const char* const PAGES[][2][5] = {
-    // state, two lines, what MENU/OK does, what the joystick does
-    [START] = {{"Install FUREZ", "First this only checks", "the camera's memory.", "Check"},
-               {"FUREZ einbauen", "Pr\374ft zuerst nur", "den Speicher der Kamera.", "Pr\374fen"}},
+    // state (% = the name on the card), two lines, what MENU/OK does, what the joystick does
+    [START] = {{"Install %", "First this only checks", "the camera's memory.", "Check"},
+               {"% einbauen", "Pr\374ft zuerst nur", "den Speicher der Kamera.", "Pr\374fen"}},
+    [NAMELESS] = {{"Install this file", "First this only checks", "the camera's memory.", "Check"},
+                  {"Diese Datei einbauen", "Pr\374ft zuerst nur", "den Speicher der Kamera.", "Pr\374fen"}},
     [READY] = {{"Ready", "Writes into the camera's memory.", "Is the battery full?", "Install"},
                {"Bereit", "Schreibt in den Speicher", "der Kamera. Akku voll?", "Einbauen"}},
     [UPDATE] = {{"Ready to update", "Writes into the camera's memory.", "Is the battery full?", "Update", "Remove"},
                 {"Bereit zum Aktualisieren", "Schreibt in den Speicher", "der Kamera. Akku voll?", "Aktualisieren",
                  "Ausbauen"}},
-    [IN_PLACE] = {{"Everything is in place", "FUREZ starts without dials", "and without a card.", "On to the camera",
+    [REPLACE] = {{"Ready to replace", "Writes into the camera's memory.", "Is the battery full?", "Replace", "Remove"},
+                 {"Bereit zum Ersetzen", "Schreibt in den Speicher", "der Kamera. Akku voll?", "Ersetzen", "Ausbauen"}},
+    [IN_PLACE] = {{"Everything is in place", "Starts without the dials", "and without a card.", "On to the camera",
                    "Remove"},
-                  {"Alles eingebaut", "FUREZ startet ohne R\344der", "und ohne Karte.", "Weiter zur Kamera",
-                   "Ausbauen"}},
+                  {"Alles eingebaut", "Startet ohne R\344der", "und ohne Karte.", "Weiter zur Kamera", "Ausbauen"}},
     [UNKNOWN] = {{"Unknown state", "Please take a photo of this.", 0, "On to the camera"},
                  {"Unbekannter Zustand", "Bitte ein Foto davon machen.", 0, "Weiter zur Kamera"}},
     [ASK] = {{"Remove it again?", "The camera then starts", "as Fujifilm made it.", "Remove", "Back"},
@@ -286,22 +345,26 @@ static const char* const PAGES[][2][5] = {
     [NO_FILE] = {{"Error 000", "The file FUREZ.BIN on the card", "is missing or damaged.", "On to the camera"},
                  {"Fehler 000", "Die Datei FUREZ.BIN fehlt auf", "der Karte oder ist kaputt.", "Weiter zur Kamera"}},
 };
-// "Version 1.1.6", or "From 1.1.5 to 1.1.6" if `from` is another one
-static void versions(El* m, int de, u32 from, u32 to) {
-  static char z[40];
-  const char* words[] = {from ? de ? "Von " : "From " : "Version ", de ? " auf " : " to "};
-  int n = 0;
-  for (int k = !from; k < 2; k++) {
-    for (const char* w = words[from ? k : 0]; *w;) z[n++] = *w++;
-    for (int at = 16; at >= 0; at -= 8) {
-      u32 part = (k ? to : from) >> at & 255;
-      if (part > 9) z[n++] = '0' + part / 10 % 10;
-      z[n++] = '0' + part % 10;
-      if (at) z[n++] = '.';
-    }
+static char* add(char* z, const char* s) {
+  while (*s) *z++ = *s++;
+  *z = 0;
+  return z;
+}
+static char* add_version(char* z, u32 v) {
+  for (int at = 16; at >= 0; at -= 8) {
+    u32 part = v >> at & 255;
+    if (part > 99) *z++ = '0' + part / 100;
+    if (part > 9) *z++ = '0' + part / 10 % 10;
+    *z++ = '0' + part % 10;
+    if (at) *z++ = '.';
   }
-  z[n] = 0;
-  line(m, z, 156, 32, BRIGHT);
+  *z = 0;
+  return z;
+}
+// "FUREZ 1.1.10", or "Version 1.1.10" without a name
+static char* add_what(char* z, const char* name, u32 v) {
+  z = add(z, *name ? name : v ? "Version" : "");
+  return v ? add_version(add(z, " "), v) : z;
 }
 // A key as a drawn button with its name on it, and beside it what it does: MENU/OK, or pushing the joystick down
 static void button(El* m, int joystick, const char* does, int y) {
@@ -312,45 +375,66 @@ static void button(El* m, int joystick, const char* does, int y) {
                     0));
   write_text(m, does, MARGIN + 176, y + 4, 30, joystick ? NORMAL : BRIGHT, 0, 0);
 }
+static int offer_read;
 static void show(El* m) {
+  static char z[80];
+  if (!offer_read) offer(), offer_read = 1;
   int de = german(), at = error == 106             ? NO_FILE
                           : error                  ? FAILED
                           : busy                   ? WORKING
                           : done == 2              ? IS_INSTALLED
                           : done == 3              ? IS_REMOVED
                           : asked                  ? ASK
-                          : !state                 ? START
+                          : !state                 ? *offered_name ? START : NAMELESS
                           : ready                  ? IN_PLACE
                           : state == UNKNOWN_SETUP ? UNKNOWN
                           : state == FRESH         ? READY
+                          : inside && !same_name() ? REPLACE
                                                    : UPDATE;
   const char* const* s = PAGES[at][de];
-  static char number[12];
-  for (int i = 0; i < 11 && error; i++) {
-    number[i] = s[0][i];
-    if (number[i] == '0') {
-      number[i] = '0' + error / 100 % 10, number[i + 1] = '0' + error / 10 % 10, number[i + 2] = '0' + error % 10;
+  char* t = z;
+  for (const char* c = s[0]; *c; c++) {
+    if (*c == '%') {
+      t = add(t, offered_name);
+    } else if (error && *c == '0') {
+      *t++ = '0' + error / 100 % 10, *t++ = '0' + error / 10 % 10, *t++ = '0' + error % 10;
       break;
+    } else {
+      *t++ = *c;
     }
   }
+  *t = 0;
   brand(m, MARGIN);
   // Gold is the key to press, or the result once there is none
-  line(m, error ? number : s[0], 98, 42, at == IS_INSTALLED || at == IS_REMOVED ? GOLD : BRIGHT);
-  u32 to = at == IS_REMOVED ? 0 : at == IN_PLACE || at == ASK ? inside : offered;
-  if (to) versions(m, de, (at == UPDATE || at == WORKING) && state == LIVE && inside != to ? inside : 0, to);
-  int y = to ? 212 : 164;
+  fit_text(m, store_text(z), MARGIN, 98, 42, OUR_W - 2 * MARGIN, at == IS_INSTALLED || at == IS_REMOVED ? GOLD : BRIGHT,
+           0, 0);
+  // Below it what this is about: the version alone if the title has the name, or the step to another version
+  int now = at == IN_PLACE || at == ASK, step = at == UPDATE && inside && inside != offered;
+  z[0] = 0;
+  if (step) add_version(add(add_version(add(z, de ? "Von " : "From "), inside), de ? " auf " : " to "), offered);
+  else if (at != IS_REMOVED && at != NO_FILE)
+    add_what(z, at == START ? "" : now ? inside_name : offered_name, now ? inside : offered);
+  if (z[0]) fit_text(m, store_text(z), MARGIN, 156, 32, OUR_W - 2 * MARGIN, BRIGHT, 0, 0);
+  int y = z[0] ? 212 : 164;
   if (s[1]) line(m, s[1], y, 28, NORMAL);
   if (s[2]) line(m, s[2], y + 34, 28, NORMAL);
   if (s[3]) button(m, 0, s[3], 304);
   if (s[4]) button(m, 1, s[4], 354);
   if (chip) {
-    static char z[] = "Chip 000000   Setup 00000000";
-    static const char* const STORED[2][3] = {
-        {"Interface: not in the memory", "Interface: another version", "Interface: in the memory"},
-        {"Oberfl\344che: fehlt im Speicher", "Oberfl\344che: andere Fassung", "Oberfl\344che: liegt im Speicher"}};
-    hex(z + 5, chip, 6), hex(z + 20, sum, 8);
-    line(m, z, 416, 18, MUTED);
-    if (!error) line(m, STORED[de][done == 2 ? 2 : store], 440, 18, MUTED);
+    static char numbers[] = "Chip 000000   Setup 00000000";
+    hex(numbers + 5, chip, 6), hex(numbers + 20, sum, 8);
+    line(m, numbers, 416, 18, MUTED);
+    if (error) return;
+    // What lies in the camera's memory, whether it is the same build, and whether the camera starts it
+    int new = done == 2, there = new || inside;
+    int x = MARGIN + line(m, de ? "Im Speicher: " : "In the memory: ", 440, 18, MUTED);
+    if (there) add_what(z, new ? offered_name : inside_name, new ? offered : inside);
+    else add(z, store ? de ? "unbekannte Daten" : "unknown data" : de ? "nichts" : "nothing");
+    x += write_text(m, z, x, 440, 18, MUTED, 0, 0);
+    if (there && (done == 3 || (!new && state != LIVE)))
+      write_text(m, de ? " (ausgeschaltet)" : " (switched off)", x, 440, 18, MUTED, 0, 0);
+    else if (there && !new && store == 1 && inside == offered && same_name())
+      write_text(m, de ? " (andere Fassung)" : " (another build)", x, 440, 18, MUTED, 0, 0);
   }
 }
 // Our pictures take the places of others while the page is shown; after it the firmware has its own back

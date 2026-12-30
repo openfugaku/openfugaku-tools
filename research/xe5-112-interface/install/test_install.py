@@ -58,11 +58,40 @@ class FlashTests(unittest.TestCase):
             )
 
     def test_only_an_interface_that_fits_is_stored(self) -> None:
-        stored = cards.store(b"FMSDB2" + bytes(95))
+        stored = cards.store(b"FMSDB2" + bytes(95), "", 1)
         self.assertEqual(struct.unpack_from("<2I", stored), (cards.STORE_MARK, 104))
         for wrong in (bytes(100), b"FMSDB2" + bytes(cards.COPY_SIZE - 16)):
             with self.assertRaises(SystemExit):
-                cards.store(wrong)
+                cards.store(wrong, "", 1)
+
+    def test_the_name_lies_behind_the_program(self) -> None:
+        """The start in the flash reads the head and the program only, so both stay as they are without a name."""
+        program = b"FMSDB2" + bytes(98)
+        plain = cards.store(program, "", 0x10000)
+        named = cards.store(program, "Bird mode", 0x10000)
+        self.assertEqual(len(plain), 16 + len(program))
+        self.assertEqual(named[: len(plain)], plain)
+        mark, total, name = struct.unpack("<2I20s", named[len(plain) :])
+        self.assertEqual(mark, cards.NAME_MARK)
+        self.assertEqual(total, struct.unpack_from("<I", plain, 8)[0])
+        self.assertEqual(name, b"Bird mode" + bytes(11))
+
+    def test_only_a_name_that_the_page_can_show_is_stored(self) -> None:
+        program = b"FMSDB2" + bytes(98)
+        cards.store(program, "x" * cards.NAME_SIZE, 1)
+        for wrong in ("x" * (cards.NAME_SIZE + 1), " x", "x\n", "\u20ac"):
+            with self.subTest(name=wrong), self.assertRaises(SystemExit):
+                cards.store(program, wrong, 1)
+        room = cards.COPY_SIZE - 16
+        cards.store(b"FMSDB2".ljust(room, b"\0"), "", 1)
+        with self.assertRaises(SystemExit):
+            cards.store(b"FMSDB2".ljust(room, b"\0"), "x", 1)
+
+    def test_a_version_is_three_numbers(self) -> None:
+        self.assertEqual(cards.number("1.1.10"), 0x1010A)
+        for wrong in ("1.1", "1.1.256", "1.1.x", "v1.1.1"):
+            with self.subTest(version=wrong), self.assertRaises(ValueError):
+                cards.number(wrong)
 
     def test_another_starter_is_refused(self) -> None:
         cards.check_starter(stand_in())
@@ -78,15 +107,18 @@ class PageTests(unittest.TestCase):
 
     def test_every_line_fits_a_text_slot(self) -> None:
         source = (HERE / "install.c").read_text()
-        for name, end in (("PAGES[]", "static void show"), ("STORED[2]", "hex(z + 5")):
-            start = source.index(name)
-            lines = re.findall(
-                r'"((?:[^"\\]|\\.)*)"', source[start : source.index(end, start)]
-            )
-            self.assertGreater(len(lines), 5)
-            for line in lines:
-                with self.subTest(line=line):
-                    self.assertLessEqual(len(re.sub(r"\\\d{3}", "x", line)), 32)
+        start = source.index("PAGES[]")
+        lines = re.findall(
+            r'"((?:[^"\\]|\\.)*)"',
+            source[start : source.index("static char* add", start)],
+        )
+        self.assertGreater(len(lines), 5)
+        for line in lines:
+            with self.subTest(line=line):
+                length = len(re.sub(r"\\\d{3}", "x", line))
+                if "%" in line:
+                    length += cards.NAME_SIZE - 1
+                self.assertLessEqual(length, 32)
 
 
 @unittest.skipUnless(CLANG and LLD, "needs clang and ld.lld")
@@ -102,11 +134,12 @@ class CardTests(unittest.TestCase):
 
     def test_the_card_to_try_runs_the_same_interface(self) -> None:
         stored = self.read("install/FUREZ.BIN")
-        self.assertEqual(stored[16:], self.read("try/FUJIMOD.BIN"))
+        program = self.read("try/FUJIMOD.BIN")
+        self.assertEqual(stored, cards.store(program, "FUREZ", cards.version()))
         mark, size, total, version = struct.unpack_from("<4I", stored)
-        self.assertEqual((mark, size), (cards.STORE_MARK, len(stored) - 16))
+        self.assertEqual((mark, size), (cards.STORE_MARK, len(program)))
         self.assertEqual(version, cards.version())
-        self.assertEqual(total, cards.rotating_sum(stored[16:]))
+        self.assertEqual(total, cards.rotating_sum(program))
 
     def test_the_interface_is_the_one_from_its_own_build(self) -> None:
         interface.build(self.directory / "own", CLANG, LLD, small=True)
