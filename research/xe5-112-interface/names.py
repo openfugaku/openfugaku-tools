@@ -9,10 +9,13 @@ the firmware's own text for it.
 
 `german` translates whole names, or the first words of a name (the longest entry
 wins). `german_text` gives the shortened German menu texts of the firmware plain
-words. `german_hints` replaces its explanations, which run over several lines, by
-text number. Change the words in names.json to change them on the camera.
+words; the camera holds a checksum instead of the firmware's text, which is
+much shorter. `german_hints` and `english_hints` replace its explanations, which
+run over several lines, by text number. Change the words in names.json to change
+them on the camera.
 """
 
+import itertools
 import json
 import pathlib
 import sys
@@ -29,6 +32,27 @@ def c_string(text: str) -> str:
         for byte in text.encode("latin-1")
     ]
     return '"' + "".join(parts) + '"'
+
+
+def checksum(text: str) -> int:
+    """24 bits that stand for a text of the firmware (plain_german in menu.c)."""
+    total = 0
+    for byte in text.encode("latin-1"):
+        total = (total ^ byte) * 0x1000193 & 0xFFFFFFFF
+    return total >> 8
+
+
+def german_table(texts: dict[str, str]) -> tuple[bytes, str]:
+    """The checksums in ascending order, each as its distance to the one before, and the names in the same order."""
+    order = sorted((checksum(text), name) for text, name in texts.items())
+    keys = [0, *(key for key, _ in order), 1 << 24]
+    steps = [after - before for before, after in itertools.pairwise(keys)]
+    if 0 in steps[1:]:
+        raise SystemExit("two German texts have the same checksum")
+    return (
+        b"".join(step.to_bytes(3, "little") for step in steps),
+        "".join(f"{name}\n" for _, name in order),
+    )
 
 
 def header(words: dict[str, Any]) -> str:
@@ -54,12 +78,17 @@ def header(words: dict[str, Any]) -> str:
     texts = words["german_text"]
     if long := [text for text in texts.values() if len(text) > LONGEST]:
         raise SystemExit(f"longer than {LONGEST} characters: {', '.join(long)}")
-    german_text = "".join(f"{text}\t{name}\n" for text, name in texts.items())
-    hints = "".join(
-        f"{{{text},{c_string(words_)}}},"
-        for text, words_ in words["german_hints"].items()
+    german_keys, german_text = german_table(texts)
+    for language in ("GERMAN", "ENGLISH"):
+        hints = "".join(
+            f"{{{text},{c_string(words_)}}},"
+            for text, words_ in words[f"{language.lower()}_hints"].items()
+        )
+        lines.append(f"static const Hint {language}_HINTS[]={{{hints}{{0,0}}}};")
+    lines.append("static const Hint* const HINTS[]={GERMAN_HINTS,ENGLISH_HINTS};")
+    lines.append(
+        f"static const u8 GERMAN_KEYS[]={{{','.join(map(str, german_keys))}}};"
     )
-    lines.append(f"static const Hint GERMAN_HINTS[]={{{hints}{{0,0}}}};")
     lines.append(f"static const char GERMAN_TEXT[]={c_string(german_text)};")
     return "\n".join(lines) + "\n"
 

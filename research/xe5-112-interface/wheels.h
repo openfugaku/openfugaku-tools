@@ -57,7 +57,7 @@ static El* white_balance_field(El* e, int x, int y) {
   if (e->type == 13 && y == 10 && b) {
     u32 id = number_name(b);
     if (id) {
-      draw(text_element(e, id, RIGHT, HEAD_TOP(S_HEAD), S_HEAD, FAINT, 1, 0));
+      draw(text_element(e, id, RIGHT, HEAD_TOP(S_HEAD) - 12, S_HEAD, FAINT, 1, 0));
       return 0;
     }
   }
@@ -73,23 +73,36 @@ static El* white_balance_field(El* e, int x, int y) {
   }
   return e;
 }
-#define VIDEO_CENTRE 212
+// Colour temperature: one large number, the digit to change is gold, the ones it can become stand above and below it
+static El* kelvin(El* e, int x, int y) {
+  film_side = n;
+  if (e->type == 15 && y == 15) page_title(e, read_text(e));
+  if (x == 470) write_text(e, "K", LEFT + 154, FILM_CENTRE - 22, 46, FAINT, 0, 0);
+  if (e->type != 80) return 0;
+  int k = (y - 344) / 48, h = k ? 30 : 46;
+  El* d = text_element(e, read_text(e), LEFT + 14 + (x - 188) * 27 / 56 + (x > 350 ? 13 : 0),
+                       FILM_CENTRE + k * 64 - h * 47 / 100, h, k || rgb(e) ? PHOTO_BRIGHT : GOLD, 2, 0);
+  if (k) d->op = 66;
+  draw(d);
+  return 0;
+}
+#define VIDEO_CENTRE 226
+// Movie mode, and slow motion: what is recorded, how fast, how fast it plays
 static El* movie_mode(El* e, int x, int y) {
   film_side = n;
   u32 b = e->image & 0xffffff;
-  int align_right = x >= 430;
-  lx = align_right ? RIGHT - LEFT - 170 : 0;
+  lx = x >= 420 ? RIGHT - LEFT - 170 : x >= 230 ? 200 : 0;
   without_mark = 1;
-  if (e->type == 80 && e->w == 86 && b) wheel_entry(e, (y - 175) / 48, VIDEO_CENTRE);
-  else if (e->type == 13 && b == 0 && e->w == 100 && rgb(e) == GOLD)
+  if (b && e->h == 32) wheel_entry(e, (y - 175) / 48, VIDEO_CENTRE);
+  else if (e->type == 13 && b == 0 && e->w >= 100 && rgb(e) == GOLD)
     draw(box(e, LEFT + lx - 17, VIDEO_CENTRE - 17, 4, 34, GOLD, 100));
   lx = without_mark = 0;
-  if (e->type == 15 && y == 320) {
+  if (e->type == 15 && y >= 320 && y < 330) {
     u32 id = read_text(e);
     if (id) draw(text_element(e, id, EDGE, 392, S_TEXT, VALUE, 0, 0));
     return 0;
   }
-  if (e->type == 19 && y == 320) {
+  if (e->type == 19) {
     El* k = copy(e);
     place(k, RIGHT - 120, 392);
     k->sw = k->sh = k->a40 = S_TEXT;

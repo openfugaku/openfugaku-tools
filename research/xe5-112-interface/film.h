@@ -42,11 +42,8 @@ static void wheel_list(El* e) {
   static const char* const FS[4] = {"FS1", "FS2", "FS3", "C"};
   int position = dial_position();
   if (position < 0) return;
-  static El g;
-  {
-    u32 *q = (u32*)&g, *r = (u32*)TEXT_TEMPLATE;
-    for (int i = 0; i < 26; i++) q[i] = r[i];
-  }
+  static ROOMY El g;
+  copy_to(&g, TEXT_TEMPLATE);
   g.a48 = e->a48;
   e = &g;  // the disc is rotated: only take its layer
   for (int k = -2; k <= 2; k++) {
@@ -65,6 +62,18 @@ static int film_page_on(void) { return film_side && n - film_side < 140; }
 static El* film_page(El* e, u32 a, int x, int y) {
   u32 b = e->image & 0xffffff;
   film_side = n;
+  if (a < 0x670b400) {  // the filters of Acros and Monochrome (page 0x6708d00)
+    static int film;
+    if (e->type != 80) return 0;
+    if (x == 475) film = b < 0xcea ? 11 : 6;
+    int k = (y - 220) / 50, filter = ((int)b - 0xce3) / 2;
+    if (x != 550 || !b || k < -2 || k > 2) return 0;
+    El* q = copy(e);
+    q->a10 = 0;
+    q->image = 0x6f4 + (u32)filter;  // "+Ye FILTER"
+    list_entry(e, k, FILM_CENTRE, 0, filter ? read_text(q) : film_name(film));
+    return 0;
+  }
   if (e->type == 80 && x == 475 && b) {
     int k = (y - 220) / 50, f = b >= 0xb53 && b <= 0xb5e   ? LIST[b - 0xb53]
                                 : b >= 0xce2 && b <= 0xce9 ? 11

@@ -42,7 +42,7 @@ static int lit_icon(void);
 static u32 opening;  // MENU was pressed, time in ms: the menu always opens with the start page, even if the firmware
                      // remembers a sub page
 static u32 back_at, switching;  // switching: BACK was sent to close the menu for the other one
-static u32 way;                 // on the way to pairing (pair()): time it opened
+static u32 way;                 // on the way to an entry of Net (open_in_net()): time it opened
 static void lead(void);
 static int waiting(void) { return expected && clock_ms() - expected < 3000; }
 static int quiet;            // quiet: do not show the remembered sub page
@@ -55,10 +55,11 @@ static int browsed;                // another category was chosen on the start p
 static El *chosen, *front;
 static int base_there;  // selected row of the page; first element of the choice window
 // categories
-static const char* const TAB_NAMES[2][2][8] = {{{"Bild", "Fokus", "Foto", "Blitz", "Film", "Setup", "Netz", "Mein"},
-                                                {"Image", "Focus", "Photo", "Flash", "Movie", "Setup", "Net", "My"}},
-                                               {{"Film", "Bild", "Fokus", "Ton", "TC", "Setup", "Netz", "Mein"},
-                                                {"Movie", "Image", "Focus", "Audio", "TC", "Setup", "Net", "My"}}};
+static const char* const TAB_NAMES[2][2][8] = {
+    {{"Bild", "Fokus", "Foto", "Blitz", "Film", "Setup", "Netz", "Mein"},
+     {"Image", "Focus", "Photo", "Flash", "Movie", "Setup", "Network", "My"}},
+    {{"Film", "Bild", "Fokus", "Ton", "TC", "Setup", "Netz", "Mein"},
+     {"Movie", "Image", "Focus", "Audio", "TC", "Setup", "Network", "My"}}};
 static const u16 TAB_IMAGES[2][8] = {{0x2c9, 0x2ca, 0x2cb, 0x2cc, 0x1d3, 0x2cf, 0x2d0, 0x2d1},
                                      {0x1d3, 0x2c9, 0x2ca, 0x2cd, 0x2ce, 0x2cf, 0x2d0, 0x2d1}};  // photo, movie mode
 // playback menu: only three categories
@@ -73,23 +74,14 @@ static int german(void) {
   return x && base_char(x[0]) == 'S' && base_char(x[1]) == 'C';
 }  // SCHLIESSEN / EXIT / SALIR
 // CAPITALS -> normal capitalization
-static const char* const KEEP[] = {
-    "RGB",  "GMT",  "MM",  "DD",   "YY",   "AELAFL", "AF",  "MF",    "AF-S", "AF-C",  "RAW",   "TIFF",
-    "JPEG", "HEIF", "ISO", "AE",   "AWB",  "WB",     "USB", "HDMI",  "LED",  "EVF",   "LCD",   "DR",
-    "TTL",  "ND",   "BKT", "HDR",  "IBIS", "OIS",    "SD",  "PC",    "AI",   "F-LOG", "WI-FI", "ID",
-    "NR",   "EV",   "TV",  "EXIF", "GPS",  "FS",     "FX",  "LUT",   "FTP",  "CL",    "CH",    "HD",
-    "WLAN", "SSID", "WPS", "IP",   "IR",   "AEL",    "AFL", "AF-ON", "OK",   "XLR",   "DSF",   "FUJI",
-    "XF",   "GF",   "FP",  "EF",   "ES",   "MS",     "MP4", "MOV",   "NP-W", "QR",    0};
+static const char KEEP[] =
+    " RGB GMT MM DD YY AELAFL AF MF AF-S AF-C RAW TIFF JPEG HEIF ISO AE AWB WB USB HDMI LED EVF LCD DR TTL ND BKT "
+    "HDR IBIS OIS SD PC AI F-LOG WI-FI ID NR EV TV EXIF GPS FS FX LUT FTP CL CH HD WLAN SSID WPS IP IR AEL AFL "
+    "AF-ON OK XLR DSF FUJI XF GF FP EF ES MS MOV NP-W QR OS IEEE WA MP AAC DPOF DNS FTPS SFTP HTTP HTTPS GB HQ HLG "
+    "HSS IPTC LPCM LAN SSD WEP WPA TKIP GOP LT AC SW CW CCW DHCP DCI DIS ";
 static int upper(u32 c) { return (c >= 'A' && c <= 'Z') || (c >= 0xc0 && c <= 0xde && c != 0xd7); }
+static int digit(u32 c) { return c >= '0' && c <= '9'; }
 static int is_part(u32 c) { return upper(c) || c == '-'; }
-static int keeps(const u16* z, int l) {
-  for (int k = 0; KEEP[k]; k++) {
-    int j = 0;
-    while (j < l && KEEP[k][j] && (u32)KEEP[k][j] == base_char(z[j])) j++;
-    if (j == l && !KEEP[k][j]) return 1;
-  }
-  return 0;
-}
 // Small words and verbs stay lower case in German titles
 static const char SMALL[] =
     " D DER DIE DAS DES DEM DEN EIN EINE EINEN EINER EINEM UND ODER MIT OHNE BEI BEIM IM IN INS ZU ZUM ZUR VON VOM AUS "
@@ -101,9 +93,28 @@ static const char SMALL[] =
     "BEARBEITEN ENTSCHEIDEN UM SCHALTEN "
     "SORTIEREN EINGESCHALTET AUSGESCHALTET ERHALTEN VOLLST\304NDIG GELADENE PASST AUTOMATISCH GEW\304HLT VERF\334GBAR "
     "ERKENNT NUR "
-    "GEGEN\334BER K\334RZESTE EXTERNEM EINGEBEN L\326SCHEN SENDEN HALTEN BEGINNEN SCANNEN HERUNTERZULADEN ";
-static int small(const u16* z, int l) {
-  for (const char* p = SMALL; *p;) {
+    "GEGEN\334BER K\334RZESTE EXTERNEM EINGEBEN L\326SCHEN SENDEN HALTEN BEGINNEN SCANNEN HERUNTERZULADEN "
+    "WIEDER LANGE NEUES VOLL SICH BEVOR ERREICHT ABGESCHALTET N\304HERT FESTHALTEN AUSZUFAHREN TRENNEN BEREIT BEENDET "
+    "VERBUNDEN KOMPATIBEL INITIALISIERT \334BERTRAGEN AUSGESCH "
+    "HOCH NIEDRIG DIESER H\326HER SEIN MAX M\326GLICH AUSF\334HRBAR ABGESCHLOSSEN VERWENDEN AUSSCHALTEN PR\334FEN "
+    "KEINE ZUR\334CKS LADEN UNTERBROCHEN L\304UFT ERNEUT FESTLEGEN G\334LTIGEN AUSW GESCH\334TZT WARTEN TRAUEN "
+    "ANGEORDNET GEFUNDEN ABBRECHEN AUSGEW\304HLT INTERNES EXTERNES AUFNEHMEN EMPFOHLEN FEHLGESCHLAGEN ETWAS "
+    "LANGSAMER DAUERT DURCHF\334HRBAR SCHNELL SCHWACH KOMPATIBLEM VERWENDBAR \326FFNEN STARK AKTUALISIEREN "
+    "AKTIVIEREN DEAKTIVIERT LANGSAM DIESE DIESES ARBEITET DASS NEUE EINLEGEN SCHNELLER R\334CKSETZEN GEDR\334CKT "
+    "KOMMUNIZIEREN FORMATIERT SCHALTET BLEIBT DAUERN VORHANDEN ANGEWENDET MEHR PASSENDES WURDE BESCH\304DIGT NEUSTE "
+    "BEREITS INSTALLIERT ANGEBRACHT GESP GLEICHZEITIG EINRICHTEN SUCHEN VIELE UMGESTELLT HOHE EINGESTELLT BESTEHEN "
+    "STORNIEREN EINES NOCH GELADEN ERMITTELT ABH\304NGIG LIEGT MEISTEN GEHT ENTSPRICHT GEL\326SCHT BEENDEN "
+    "W\304HREND VERWERFEN TRAT BEGRENZEN GEHEN FORTSETZEN K\334RZER DRUCKT BEST\304TIGEN BEGRENZTE ZUSCHNEIDBAR "
+    "MANUELL VERL\304NGERN GETRENNT GE\304NDERT ERFORDERLICH ANGESCHLOSSEN SOFORT AKTUALISIERT FORMATIEREN "
+    "AUSF\334HREN UNTEN NEUER NEUEM MUSS AUCH ABER WENIGER ZUR\334CK AKTIVIERT BEGRENZT AUFGEZEICHNET BEGINNT "
+    "HERUNTERGELADEN ABGEBROCHEN DIESEN MEHREREN AKTUELLE KORREKT WEITER VERSUCHEN EINF\334GEN EMPFANGEN ERREICHEN "
+    "GEEIGNET GESPERRT AB GIBT WIRKLICH W\304HLBAR GESTELLT BLINKT GESUCHT MAXIMAL SECHS GESENDET \334BERSCHRITTEN "
+    "ANPASSEN SICHERSTELLEN ABK\334HLEN WIEDERHOLEN DIREKT HERSTELLEN BEIGEF\334GT NIEMALS DANN NOCHMALS WANN "
+    "N\304CHSTE ANDEREN BESTEHENDEN AUSLASSEN ENTL\304DT FUNKTIONIERT FEST NEUESTE K\326NNTE EINIGE DAUERHAFT DARAUF "
+    "JEDEM ANWENDEN NEIGEN VERFOLGEN BEIBEHALTEN DURCHF\334HREN LANGES UNBEDINGT ANZIEHEN BEST\304TIGT AKTIVEN STEHT "
+    "AKTIV GEL\326ST KONVERTIEREN ANDEREM ERST VORHANDENE ";
+static int in_list(const char* p, const u16* z, int l) {
+  while (*p) {
     const char* q = ++p;
     int j = 0;
     while (*p && *p != ' ') {
@@ -120,24 +131,19 @@ static int only_symbol(const u16* s) {
     if (s[i] != ' ' && s[i] != 0xe120 && !(s[i] >= 0xf000 && s[i] < 0xf900)) return 0;
   return 1;
 }
-// Plain words for a German menu text (german_text in names.json): new length, 0 = not in the list
+// Plain words for a German menu text (german_text in names.json, found by the checksum of the text): new length, 0 =
+// not in the list
 static int plain_german(u16* z, int l) {
-  for (const char* p = GERMAN_TEXT; *p; p++) {
-    int j = 0;
-    while (*p != '\t') {
-      if (j < l && (u32)(u8)*p == base_char(z[j])) j++;
-      else j = l + 1;
-      p++;
-    }
-    p++;
-    if (j == l) {
-      for (j = 0; *p != '\n'; j++) z[j] = (u8)*p++;
-      z[j] = 0;
-      return j;
-    }
-    while (*p != '\n') p++;
-  }
-  return 0;
+  u32 sum = 0, key = 0;
+  for (int j = 0; j < l; j++) sum = (sum ^ base_char(z[j])) * 0x1000193;
+  sum >>= 8;
+  const char* p = GERMAN_TEXT;
+  for (const u8* k = GERMAN_KEYS; (key += k[0] | k[1] << 8 | k[2] << 16) < sum; k += 3)
+    while (*p++ != '\n');
+  if (key != sum) return 0;
+  for (l = 0; *p != '\n';) z[l++] = (u8)*p++;
+  z[l] = 0;
+  return l;
 }
 // New slot with the text in normal capitalization; unknown symbols are dropped, film symbols outside "Film" become a
 // suffix
@@ -168,9 +174,10 @@ static u32 capitalize(const u16* s, int title, int sentence) {
         (!l && c == '-' && upper(base_char(s[j + 1]))))
       continue;
     if (!l && (c == ' ' || c == 0xe120 || c == '/' || c == 0xe12f || c == 0x3000)) continue;
+    if (c == '(' && l && l < max - 1 && (upper(base_char(z[l - 1])) || digit(base_char(z[l - 1])))) z[l++] = ' ';
     if (l < max) z[l++] = c;
   }
-  while (l && (z[l - 1] == ' ' || z[l - 1] == 0xe120)) l--;
+  while (l && (z[l - 1] == ' ' || z[l - 1] == 0xe120 || z[l - 1] == 0x3000)) l--;
   z[l] = 0;
   i = l;
   if (i == 1 && !sentence) return id;
@@ -188,7 +195,7 @@ static u32 capitalize(const u16* s, int title, int sentence) {
     z[k] = 0;
     return id;
   }
-  int first = sentence && !(base_char(z[0]) >= '0' && base_char(z[0]) <= '9'), plain = title ? plain_german(z, i) : 0;
+  int first = sentence && !digit(base_char(z[0])), plain = title ? plain_german(z, i) : 0;
   if (plain) i = plain;
   for (int a = plain; a < i;) {
     if (!upper(base_char(z[a]))) {
@@ -200,22 +207,23 @@ static u32 capitalize(const u16* s, int title, int sentence) {
     }
     int b = a;
     while (b < i && is_part(base_char(z[b]))) b++;
-    int g = keeps(z + a, b - a);
+    int g = in_list(KEEP, z + a, b - a);
     l = b - a;
-    g |= (l == 1 && a > 0 && (i - a < 3 || (base_char(z[a - 1]) >= '0' && base_char(z[a - 1]) <= '9'))) ||
-         (first && l == 2 && base_char(z[a]) == 'I' && base_char(z[a + 1]) == 'S');
+    g |= (l == 1 && a > 0 && (i - a < 3 || z[a - 1] == '+' || digit(base_char(z[a - 1])))) ||
+         (l == 2 && base_char(z[a]) == 'I' && base_char(z[a + 1]) == 'S' && base_char(z[b + 1]) == 'M');  // IS mode
     {
       u32 f = b < i ? base_char(z[b]) : 0;
-      if ((f >= 'a' && f <= 'z') || (l == 1 && f == ':')) g = 1;
-    }  // already in mixed case (Fn, Bluetooth), or a colour (R:0 B:0)
-    if (!g && title && !first && small(z + a, l)) {
+      if ((f >= 'a' && f <= 'z') || (l == 1 && (f == ':' || digit(f) || (f == '.' && base_char(z[b + 1]) == '2'))))
+        g = 1;
+    }  // already in mixed case (Fn, Bluetooth), a colour (R:0 B:0) or H.264
+    if (!g && title && !first && in_list(SMALL, z + a, l)) {
       for (int j = a; j < b; j++)
         if (upper(base_char(z[j]))) z[j] += 32;
     } else if (!g)
       for (int m = a; m < b;) {
         int t = m;
-        while (t < b && base_char(z[t]) != '-') t++;  // parts between hyphens
-        if (!keeps(z + m, t - m))
+        while (t < b && base_char(z[t]) != '-') t++;                // parts between hyphens
+        if ((t - m > 1 || l == 1) && !in_list(KEEP, z + m, t - m))  // AE-L
           for (int j = m; j < t; j++)
             if (upper(base_char(z[j])) && !(j == m && (title || (first && m == a)))) z[j] += 32;
         m = t + 1;
@@ -266,8 +274,8 @@ static int fact_row(int y) { return y >= 60 && y <= 440; }
 // Long texts (descriptions, questions): wrapped here in normal capitalization; returns the number of lines
 static int wrap(El* e, int x, int y, int width, int h, int step, u32 c, int anchor) {
   const char* hint = 0;
-  for (int i = 0; german() && GERMAN_HINTS[i].text; i++)
-    if (GERMAN_HINTS[i].text == e->image) hint = GERMAN_HINTS[i].words;
+  for (const Hint* p = HINTS[!german()]; p->text; p++)
+    if (p->text == e->image) hint = p->words;
   static ROOMY u16 all_caps[400], z[72];
   if (e->a10 || !e->image || e->image >= 0x1379) return 0;
   int rows = LINES(e->image), t = 0;
@@ -276,7 +284,8 @@ static int wrap(El* e, int x, int y, int width, int h, int step, u32 c, int anch
   for (int i = 0; i < rows && i < 8 && !hint; i++) {
     const u16* q = TEXT(e->image, i);
     if (!q) break;
-    if (t) all_caps[t++] = anchor == 2 ? '\n' : ' ';
+    if (anchor != 2 && t && base_char(all_caps[t - 1]) == '-') t -= (base_char(*q) & 0x60) == 0x60;  // a divided word
+    else if (t) all_caps[t++] = anchor == 2 ? '\n' : ' ';
     while (*q && t < 398) all_caps[t++] = *q++;
   }
   all_caps[t] = 0;
@@ -318,7 +327,6 @@ static u32 title;  // id of the page: checksum of its title
 static void new_page(void) {
   list_clear();
   front = 0;
-  deeper = 0;
   base_there = 0;
   chosen = 0;
   title = 0;
@@ -332,7 +340,7 @@ static void page_title(El* m, u32 id) {  // 0 = the same once more
     title = 0x10000;
     for (const u16* q = slot_text(id); *q;) title = title * 31 + *q++;
   }
-  if (id && text_width(slot_text(id), S_TITLE, 0))
+  if (id && (m->type == 13 || text_width(slot_text(id), S_TITLE, 0)))  // a C place: also with letters that Geist lacks
     fit_text(m, id, EDGE - 2, Y_TITLE, S_TITLE, RIGHT - EDGE, BRIGHT, 0, 0);
   else if (id) draw(camera_text(m, EDGE, Y_TITLE + 8, BRIGHT));
 }
@@ -361,8 +369,6 @@ static void name_row(El* e, int y) {
 static int open_window(El* e) {
   if (front) return 0;
   front = e;
-  deeper = 0;
-  fade_parent = fade_next;
   list_clear();
   choices = 1;
   draw(box(e, 0, 0, 640, 480, 0, 100));
@@ -377,6 +383,27 @@ static El* front_text(El* e) {
   k->a10 = e->a10;
   return k;
 }
+// The place of a custom setting: the firmware draws its number as a symbol, C1 to C7. Here it is written, with the
+// name of the place behind it
+#define IS_PLACE(e) ((e)->type == 13 && ((e)->image & 0xffffff) - 0xb1 < 7)
+static int place_number;  // from 1
+static int editing;       // the menu shows the settings of this place, 0 = those of the camera
+static u32 place_text(const char* before, const char* after, u32 name) {
+  char t[32];
+  int i = 0;
+  while (*before) t[i++] = *before++;
+  t[i++] = 'C';
+  t[i++] = (char)('0' + place_number);
+  while (*after) t[i++] = *after++;
+  t[i] = 0;
+  u32 id = store_text(t);
+  if (name) append(slot_text(id), i, slot_text(name));
+  return id;
+}
+static u32 typed_name(El* e) {  // as it was typed; without a name of its own the one of the firmware
+  const char* s = (const char*)plain_string(e);
+  return s ? store_text(s) : read_text(e);
+}
 static El* window_part(El* e, int x, int y) {
   if (e->type == 13 && (e->image & 0xffffff) == 0) {
     if ((x == 270 || x == 276) && e->h == 42) {
@@ -385,23 +412,23 @@ static El* window_part(El* e, int x, int y) {
       return 0;
     }
     if (x == 270 && e->h == 34) {
-      int i = row_of(y), q = row_y(i);
-      if (q >= 0 && i != selected && front) dot(front, LEFT - 19, q + 13, 9, GOLD);
+      if (front) value_dot(front, row_of(y));
       return 0;
     }
     return 0;
   }
+  Row* z = &rows[row_of(y)];
+  if (x == 330) z->w = e;  // name of a C place, its sign follows
   if (x == 288) {
     open_window(e);
     if (!is_blank(e)) add_name(e, y);
+    if (IS_PLACE(e) && z->w) {
+      place_number = e->image & 7;
+      z->name = place_text("", "  ", typed_name(z->w));
+      z->w = 0;
+    }
     return 0;
   }
-  if (x == 618 && (e->image & 0xffffff) == 0xb0) {
-    int q = front ? row_y(row_of(y)) : -1;
-    if (q >= 0 && e->image) deeper = 1;
-    if (deeper && rows[row_of(y)].n->image != 0x1362) draw(icon_element(front, ICON_NEXT, RIGHT - 22, q + 4, 28, GOLD));
-    return 0;
-  }  // another page lies behind this choice
   if (x == 535) {
     open_window(e);
     if (!is_blank(e)) add_value(e, y);
@@ -411,10 +438,11 @@ static El* window_part(El* e, int x, int y) {
 }
 // All other pages: bars behind text are dropped, the selection becomes the gold mark, text takes the colours of the
 // interface. Over the live picture choice lists lie on dark glass.
-static u32 dialog_at, frame_at, check_at;
-static int dialog_lines;                            // lines of the question so far
-#define QUESTION (headed ? TOP : 74)                // top of the question; most of these pages have no head
-#define CHECK(y) ((y) + 32 - ((y) - 60) / 48 * 2)   // rows with check boxes: the firmware sets eight, 48 apart
+static u32 dialog_at, frame_at, check_at, empty_at, column_at;
+static int column_from, column_until;              // the wheel with numbers that is being turned (interval, bracketing)
+static int dialog_lines;                           // lines of the question so far
+#define QUESTION (headed ? TOP : 74)               // top of the question; most of these pages have no head
+#define CHECK(y) ((y) + 32 - ((y) - 60) / 48 * 2)  // rows with check boxes: the firmware sets eight, 48 apart
 #define ANSWER(y) (384 + ((y) - 366) * PITCH / 42)  // the firmware sets the answers 42 apart, the last one at 366
 // Texts in windows: in the right width instead of stretched to 720, and not squeezed into a narrow field
 static El* fitted(El* k) {
@@ -434,6 +462,7 @@ static El* page_mark(El* e, int y, int h) {
   return gold_mark(e, &s, LEFT - 17, y, 4, h);
 }
 static El* glass(El* e, int x, int y) { return box(e, x, y, e->w, e->h, 0, 72); }
+#include "keyboard.h"
 #include "sliders.h"
 static El* general(El* e, int x, int y) {
   u32 b = e->image & 0xffffff, c = rgb(e);
@@ -449,9 +478,25 @@ static El* general(El* e, int x, int y) {
       if (e->w == 6 && e->h == 42) return page_mark(e, ANSWER(y + 6) + 4, 27);
       if (e->w >= 190 && e->h >= 40) return 0;
     }
+    const int empty = n - empty_at < 40;  // "Create new" for a place without settings: its number is the title
+    if (IS_PLACE(e)) {
+      place_number = (int)b - 0xb0;
+      if (empty) page_title(e, place_text("", "", 0));
+      return 0;
+    }
+    if (x == 122 && y < 100) {
+      if (!empty)
+        fit_text(e, place_text("", "  ", typed_name(e)), EDGE, QUESTION + 40 * dialog_lines++, S_VALUE, RIGHT - EDGE,
+                 BRIGHT, 0, 0);
+      return 0;
+    }
     if (e->type == 15 && y >= 270 && x == 260) {
       u32 id = read_text(e);
       if (id) return fit_text(e, id, LEFT, ANSWER(y), S_ROW, RIGHT - LEFT, c == 0 ? BRIGHT : MUTED, 0, 0), (El*)0;
+    }
+    if (e->type == 19 && y >= 60 && y < 300) {  // the paired device that is about to be deleted
+      fit_text(e, device_name(e), EDGE, QUESTION + 40 * dialog_lines++, S_VALUE, RIGHT - EDGE, BRIGHT, 0, 0);
+      return 0;
     }
     if (e->type == 15 && y >= 60 && y < 300) {
       int l = wrap(e, EDGE, QUESTION + 40 * dialog_lines, RIGHT - EDGE, S_VALUE, 40, dialog_lines ? VALUE : BRIGHT, 0);
@@ -459,7 +504,8 @@ static El* general(El* e, int x, int y) {
       if (l) return 0;
     }
   }
-  if (e->type == 14 && (b == 0x1f || b == 0x22b || b == 0x219 || b == 0x885 || (b >= 0x2a7 && b <= 0x2ac)) &&
+  if (e->type == 14 &&
+      (b == 0x1f || b == 0x22b || b == 0x219 || b == 0x885 || b == 0x918 || (b >= 0x2a7 && b <= 0x2ac)) &&
       e->w == 640 && e->h == 480)
     return box(e, 0, 0, 640, 480, 0, 100);  // background of the menu pages
   // pages with check boxes (display settings): name on the left, On or Off on the right as in every other row
@@ -476,12 +522,17 @@ static El* general(El* e, int x, int y) {
       return 0;
     }
   }
+  if (e->type == 14 && (b == 0x1c2 || b == 0x1c3)) {
+    if (b == 0x1c3) column_at = n, column_from = x, column_until = x + e->w;
+    return 0;
+  }
   if (e->type == 14 && (b == 0x1ce || b == 0x1cf)) return b == 0x1cf ? glass(e, x, y) : 0;  // wheel of the choice
   if (e->type == 13 && b == 0) {
     if (e->op == 0) return e;
     if (e->w == 6 && e->h == 42) return box(e, x - 1, y + 11, 3, 20, GOLD, 100);
     if (e->w == 20 && e->h == 36 && y == 12) return 0;  // colour blocks beside "Erase"
     if (e->w == 200 && e->h == 42) return 0;
+    if (c == GOLD && n - column_at < 30) return 0;
     if (c == 0x8f897f && e->w >= 580 && e->h >= 100) return 0;  // bar behind the state of the pairing
     if (e->w == 240 && e->op == 0x3c) {
       frame_at = n;
@@ -496,7 +547,6 @@ static El* general(El* e, int x, int y) {
     if (c == 0xe1be00 && e->w == 50 && e->h >= 42) return 0;  // box of the warning sign
     if (e->w == 8 && e->h == 2) return 0;
     if (c == 0 && e->w == 50 && e->h == 50) return box(e, x - 10, y, 70, 50, 0, 62);
-    if (c == 0 && e->w == 400 && y == 12) return box(e, 0, 0, 640, HEAD_H, 0, 62);
     if (c == 0 && e->op >= 0x1e && e->op <= 0x3c && e->h >= 24 && e->h <= 60 && e->w >= 170)
       return 0;                                                                     // boxes behind title and footer
     if (x == 0 && e->w == 59 && e->h == 480) return box(e, 0, 0, 60, 480, 0, 100);  // strip of the drive modes
@@ -508,8 +558,9 @@ static El* general(El* e, int x, int y) {
     color(k, GOLD);
     return k;
   }  // warning sign
-  if ((e->type == 13 || e->type == 14) && b >= 0x8b7 && b <= 0x8b9) return 0;  // shadow beside the strip
-  if (e->type == 13 && (b == 0x2f || b == 0xb0)) return 0;                     // arrows
+  if ((e->type == 13 || e->type == 14) && b >= 0x8b7 && b <= 0x8b9) return 0;           // shadow beside the strip
+  if (e->type == 13 && (b == 0x2f || b == 0xb0 || b == 0x1d6 || b == 0x1d7)) return 0;  // arrows, symbols of a wheel
+  int turned = n - column_at < 40 && x >= column_from && x < column_until;  // in the wheel that is being turned
   if ((e->type == 80 || e->type == 13) && (e->image >> 24) == 0xff) {
     if (b == 0x8cd) return e;
     if (b == 0x234) {
@@ -521,9 +572,9 @@ static El* general(El* e, int x, int y) {
       color(k, GOLD);
       return k;
     }
-    if (c == 0xffffff || c == 0xdcdcdc) {
+    if (turned || c == 0xffffff || c == 0xdcdcdc) {
       El* k = copy(e);
-      color(k, NORMAL);
+      color(k, turned ? MUTED : NORMAL);
       return k;
     }
     return e;
@@ -534,7 +585,17 @@ static El* general(El* e, int x, int y) {
             : c == 0xa0a0a0 || c == 0x8c8c8c || c == 0x8f897f                  ? VALUE
             : locked(c)                                                        ? DIM
                                                                                : c;
-    if ((x == 90 || x == 100) && y == 15 && e->type != 19) {
+    if (turned) f = c ? MUTED : GOLD;  // its number, and the next ones
+    if (e->type != 19 && (((x == 90 || x == 100) && y == 15) || (x == 130 && y == 12) || e->image == 0x4ba)) {
+      if (e->image == 0xd04) {
+        empty_at = n;
+        return 0;
+      }
+      if (e->image == 0x4ba) {  // focal length: its name in place of that of the lens
+        e = copy(e);
+        e->image--;
+        draw(box(e, 0, 0, 640, 100, 0, 100));
+      }
       u32 id = read_text(e);
       if (id) {
         page_title(e, id);
@@ -545,6 +606,14 @@ static El* general(El* e, int x, int y) {
         e->image < 0x1379 && LINES(e->image) > 1 && wrap(e, x, y, (e->a28 & 0xffff) + 20, 28, 34, f, 0))
       return 0;  // hints with several lines
     El* k = copy(e);
+    if ((u32)(u64)e >> 16 == 0x674) f = c == GOLD ? VALUE : f;  // mm
+    if ((u32)(u64)e >> 16 == 0x673) {
+      if (y < 70) {  // names of the wheels: clear of the title
+        f = VALUE;
+        place(k, c == GOLD ? x - 30 : x, y + 13);
+      }
+      if (e->type == 19 && y == 236) place(k, x, 231);  // h, m, s: on the line of the numbers
+    }
     if (y == 448 && e->sw == 0x18 && e->type == 15) k->a2c = k->a30 = 0;  // footer: text right beside its symbol
     if ((x == 90 || x == 100) && y == 15 && e->sw == 0x1e) {
       f = BRIGHT;
@@ -559,12 +628,6 @@ static El* general(El* e, int x, int y) {
         return 0;
       }
     }  // hint below the question
-    if (e->type == 15 && y == 12 && x == 130) {
-      place(k, EDGE - 2, HEAD_TOP(S_NAME));
-      k->a2c = 0;
-      k->sw = k->sh = k->a40 = S_NAME;
-      f = BRIGHT;
-    }  // title over the picture
     if (frame_at && n - frame_at < 14 && x == 250) {
       place(k, 234, y);
       k->a2c = 0;
@@ -584,32 +647,43 @@ static int entry_categories(u32 page) {                         // 1, 2 = page i
 }
 static int entries_of(u32 page) { return page ? entry_categories((u32)(u64)PAGE(page)->parent) : 0; }
 static u32 entry_category(int of_movie, int i) { return store_text(TAB_NAMES[of_movie][!german()][i]); }
+// "Setup" has groups: the entries of "Display" are one page deeper, and the firmware draws them with other elements
+static int in_group(u32 page) { return page && entries_of((u32)(u64)PAGE(page)->parent); }
+static u32 entries_title(El* e) {
+  const u32 open = OPEN_PAGE;
+  const int of = entries_of(open);
+  if (!of && !in_group(open)) return read_text(e);
+  const Page* above = PAGE(open)->parent;
+  int i = 0;
+  while (i < 6 && (u32)(u64)above->items[i].page != open) i++;
+  if (of) return entry_category(of - 1, i);
+  El* k = copy(e);
+  k->image = above->names[i].label ? above->names[i].label : above->names[i].inner_label;
+  return read_text(k);
+}
 static El* entries(El* e, int x, int y) {
   static ROOMY El added;
   const u32 open = OPEN_PAGE;
-  const int categories = entry_categories(open), of = entries_of(open);
+  const int categories = entry_categories(open);
   text_glow = 0;
   fadable = 1;
   entries_at = n;
   if (y == 15) {
-    if (x == 100) {
+    if (x == 100 || x == 90) {
       new_page();
       choices = !categories;
       leads_on = categories;
       pz = 0;
-      int i = 0;
-      if (of)
-        while (i < 6 && (u32)(u64)PAGE(ENTRY_CATEGORIES[of - 1])->items[i].page != open) i++;
-      page_title(e, of ? entry_category(of - 1, i) : read_text(e));
+      page_title(e, entries_title(e));
     }
     return 0;
   }
   if (e->type == 14) return box(e, 0, 0, 640, 480, 0, 100);
   if (categories) return 0;
-  if (x == 120) name_row(e, y);
+  if (x == 120 || x == 103) name_row(e, y);
   El* named = rows[row_of(y)].n;
   if (x == 468 && named) {
-    for (u32 i = 0; i < sizeof(El) / 4; i++) ((u32*)&added)[i] = ((const u32*)named)[i];
+    copy_to(&added, named);
     added.image = store_text(german() ? "Dabei" : "Added");
     add_value(&added, y);
   }
@@ -641,7 +715,7 @@ static El* entry_symbol(El* e, int y) {
 static El* entries_rest(El* e, u32 a) {
   text_glow = 0;
   fadable = 1;
-  if (e->w == 534 || (a < 0x66ae000 && entry_categories(OPEN_PAGE))) finish_list(0);
+  if (e->w == 534 || e->w == 571 || (a < 0x66ae000 && entry_categories(OPEN_PAGE))) finish_list(0);
   return 0;
 }
 static El* shape(El* e) {
@@ -654,7 +728,7 @@ static El* shape(El* e) {
   fadable = 0;
   int x = e->x + e->x2, y = e->y + e->y2;
   u32 b = e->image & 0xffffff;
-  if (!((a >= 0x6592400 && a < 0x659e400) || (a >= 0x67a0800 && a < 0x67aa000) || (a >= 0x6636000 && a < 0x6660000) ||
+  if (!((a >= 0x6592000 && a < 0x659e400) || (a >= 0x67a0800 && a < 0x67aa000) || (a >= 0x6636000 && a < 0x6660000) ||
         (a >= 0x66af000 && a < 0x66b1000) || (a >= 0x668e000 && a < 0x6691000)))
     foreign++;  // categories, lists, symbols in the rows (FS1-FS3); anything else can be a window
   if (quiet && a >= 0x655f000 && a < 0x67a0000) {
@@ -662,7 +736,7 @@ static El* shape(El* e) {
     quiet = 0;
   }
   if (switching && !MENU_OPEN) reopen();
-  if (!MENU_OPEN && a >= 0x6800000 && a < 0x6a00000) {
+  if (!MENU_OPEN && PHOTO_ELEMENT(a)) {
     main_page = sub_page = 0;
     if (a < 0x6811000) {
       if (fade_next == 14 || fade_next == 15) return 0;
@@ -670,6 +744,12 @@ static El* shape(El* e) {
     } else fixed_page(PAGE_PHOTO);
     return photo(e, a, x, y);
   }  // back at the photo: the menu ends at once
+  if (x == 469 && y == 15) {  // the C place in use
+    if (b - 0x879 > 6) return 0;
+    place_number = b - 0x878;
+    return text_element(e, place_text("", "", 0), RIGHT, HEAD_TOP(S_HEAD), S_HEAD, MUTED, 1, 0);
+  }
+  if (x == 492 && y == 12) return 0;  // which lens: the page before says it
   if (e->type == 14 && b == 0x8ba && e->w == 640) {
     dialog_at = n;
     dialog_lines = 0;
@@ -683,7 +763,7 @@ static El* shape(El* e) {
     fadable = 1;  // category column of the main pages
     if (a == 0x67a7f80 || a == 0x67a7f18) {
       main_page = n;
-      foreign = 0;
+      foreign = flash_at = 0;  // a list: its rows must not count as parts of the flash page
       in_tabs = (a == 0x67a7f18);
       log_key(0x90000 | in_tabs);
       if (in_tabs) switched = 0;
@@ -697,7 +777,8 @@ static El* shape(El* e) {
       start = in_tabs || waiting();
       if (start && !quiet) {
         fade(PAGE_START);
-        start_head(e);
+        if (editing) page_title(e, place_text("", "", 0));
+        else start_head(e);
       }
       pz_alt = pz ? pz : 1;
       pz = 0;
@@ -731,7 +812,8 @@ static El* shape(El* e) {
                      : simple && k == SETUP ? 0x2cf
                                             : TAB_IMAGES[movie][k],
                      store_text(tab_text(k)), at);
-      } else if (active && !start) page_title(e, store_text(tab_text(i)));
+      } else if (active && !start)
+        page_title(e, editing ? place_text("", "  ", store_text(tab_text(i))) : store_text(tab_text(i)));
       return 0;
     }
     if (e->w == 8 && e->h == 8) {
@@ -757,7 +839,7 @@ static El* shape(El* e) {
   if (a >= 0x67a0800 && a < 0x67a1c00) {
     if (a == 0x67a0948 || a == 0x67a09b0) {
       sub_page = n;
-      main_page = 0;
+      main_page = entries_at = 0;
       if (opening && clock_ms() - opening < 5000) {
         if (!quiet || clock_ms() - back_at > 400) {
           back_at = clock_ms();
@@ -775,7 +857,8 @@ static El* shape(El* e) {
     return 0;
   }  // narrow column of the sub pages
   if (a >= 0x6628e00 && a < 0x6629100) return 0;  // curtain that slides in when a sub page opens
-  if ((a >= 0x6759a00 && a < 0x675ac00) || (a >= 0x6584d00 && a < 0x6585c00) || (a >= 0x6582e00 && a < 0x6583000)) {
+  if ((a >= 0x6758700 && a < 0x675ac00) || (a >= 0x6584d00 && a < 0x6585c00) || (a >= 0x6582e00 && a < 0x6583000) ||
+      (a >= 0x657f600 && a < 0x6580900) || (a >= 0x6754100 && a < 0x6755180)) {  // headphones, microphone
     main_page = sub_page = 0;
     fixed_page(19);
     return level(e, x, y);
@@ -796,12 +879,20 @@ static El* shape(El* e) {
     if (e->type == 15) wrap(e, EDGE, TOP, RIGHT - EDGE, S_VALUE, 40, BRIGHT, 0);
     return 0;
   }
+  if (keyboard_open() && !IS_PLACE(e) &&
+      ((a >= 0x66b1200 && a < 0x66b6d00) || (a >= 0x67aa000 && a < 0x67be000 && y >= 60) ||
+       (n - keys_at < 20 && ((a >= 0x6655000 && a < 0x6656000) || (a >= 0x66a6000 && a < 0x66a6600))))) {
+    main_page = sub_page = 0;
+    return keyboard(e, x, y);
+  }
   if (a >= 0x66b6b00 && a < 0x66b7800) return 0;  // large displays: sketch of the picture with its fields
   if (a >= 0x6729100 && a < 0x672e200) {
     main_page = sub_page = 0;
     fixed_page(22);
     return date_and_time(e, x, y);
   }
+  if (film_page_on() && a >= 0x66a1a00 && a < 0x66a2000)
+    return 0;  // footer in movie mode and of the colour temperature
   if ((a >= 0x6585f00 && a < 0x6586300) || (a >= 0x669f000 && a < 0x66a1c00) ||
       (a >= 0x6690000 && a < 0x669f000 && flash_on()) || (a >= 0x6758300 && a < 0x6758400) ||
       (flash_on() && ((a >= 0x6655c00 && a < 0x6656600) || (a >= 0x66aca00 && a < 0x66ace00)))) {
@@ -819,22 +910,24 @@ static El* shape(El* e) {
     fixed_page(20);
     return pixel_mapping(e, x, y);
   }
-  if (a >= 0x6765800 && a < 0x6768400) {
+  if ((a >= 0x6765800 && a < 0x6768400) ||  // the entries of "Display" have elements of their own
+      (((a >= 0x6768400 && a < 0x6769000) || (a >= 0x6722000 && a < 0x6725000)) && in_group(OPEN_PAGE))) {
     main_page = sub_page = 0;
     return entries(e, x, y);
   }
   if (entries_at && n - entries_at < 40 &&
-      ((a >= 0x6656400 && a < 0x6656600) || (a >= 0x67a1c00 && a < 0x67a3000) || (a >= 0x66acf00 && a < 0x66ae000)))
+      ((a >= 0x6655000 && a < 0x6656600) || (a >= 0x67a1c00 && a < 0x67a3000) || (a >= 0x66acf00 && a < 0x66ae000)))
     return entries_rest(e, a);
   int in_main = main_page && n - main_page < 120, in_sub = sub_page && n - sub_page < 120 && sub_page > main_page,
       in_my_menu = a >= 0x6769000 && a < 0x6773000;
-  if (a >= 0x6592400 && a < 0x659e400) {
-    text_glow = 0;  // main pages
-    if (a == 0x6592488) {
+  if (a >= 0x6592000 && a < 0x659e400) {
+    text_glow = 0;                                  // main pages
+    if (a == 0x6592488 || (x == 140 && y == 15)) {  // the second is the name of a custom setting that is being edited
       new_page();
-      window = 0;
+      window = editing = 0;
       return 0;
     }
+    if (IS_PLACE(e) && y == 15) place_number = editing = (int)b - 0xb0;
     fadable = 1;
     if (e->type == 14) return e->w == 0 || x == 0 ? box(e, 0, 0, 640, 480, 0, 100) : 0;
     if (e->type == 13 && b == 0 && e->w == 640) {
@@ -860,23 +953,25 @@ static El* shape(El* e) {
     }  // FS1-FS3: the value belongs to the film recipe
     if (e->type == 13 && b == 0) {  // bars and marks
       if (e->w == 640 && e->h == 480) return 0;
-      if (e->w == 6 && e->h == 34 && (x == 83 || x == 435)) {
-        int q = row_y(row_of(y));
+      if (e->w == 6 && e->h == 34 && (x == 83 || x == 435 || x == 540)) {
         if (!painted) current = row_of(y);
-        else if (q >= 0 && row_of(y) != selected) dot(e, LEFT - 19, q + 13, 9, GOLD);
+        else value_dot(e, row_of(y));
         return 0;
       }  // the value that is set now
-      if ((x == 106 || x == 89 || x == 274 || x == 441 || x == 476) && e->w > 300) {
-        if (!front) finish_list(in_main);
+      if ((x == 106 || x == 89 || x == 274 || x == 441 || x == 476 || x == 546) && e->w > 300) {
+        if (!front && !(in_sub && names_late)) finish_list(in_main);
         return 0;
       }
-      if ((x == 100 || x == 83 || x == 268 || x == 435 || x == 470) && e->w == 6)
+      if ((x == 100 || x == 83 || x == 268 || x == 435 || x == 470 || x == 540) && e->w == 6)
         return n - check_at < 20 ? page_mark(e, CHECK(y) + 6, 25) : 0;
-      if (y >= 440 && e->w >= 176) return 0;  // footer
+      if (y >= 440 && e->w >= 176) {
+        if (!front && in_sub && names_late) finish_list(0);
+        return 0;
+      }  // footer
       if (in_sub && x == 54 && e->w == 586) return 0;
     }  // box of the description
-    if (in_sub &&
-        (b == 0x15a || b == 0x158 || b == 0x159 || (b >= 0x15b && b <= 0x15d) || (a >= 0x668c000 && a < 0x668f000)))
+    if (in_sub && (b == 0x15a || b == 0x158 || b == 0x159 || (b >= 0x15b && b <= 0x15d) ||
+                   (a >= 0x668c000 && a < 0x668f000) || (a >= 0x67ba000 && a < 0x67bc000)))
       return 0;                                       // pictures of the camera with its keys and dials
     if (in_sub && a >= 0x66e4600 && a < 0x66e6000) {  // AF range: near distance, "~", far distance or infinity, "m"
       Row* z = &rows[row_of(y)];
@@ -895,7 +990,8 @@ static El* shape(El* e) {
     }
     if (e->type == 14 && x == 235) return 0;  // frame of the choice window
     if (e->type == 14 && in_sub && x == 0 && y == 0) return box(e, 0, 0, 640, 480, 0, 100);
-    if (b == 0x22e && in_my_menu) return 0;  // line above the description
+    if (b == 0x22e && in_my_menu) return 0;                     // line above the description
+    if (x == 530 && a >= 0x66f6000 && a < 0x66f7000) return 0;  // "images" behind their number in a folder
     if (e->type == 13 && (x == 618 || b == 0x2f)) {
       if (x == 618) leads_on = 1;
       return 0;
@@ -904,6 +1000,7 @@ static El* shape(El* e) {
         fact_row(y - 8 < 60 ? y + 24 : y)) {
       if (in_sub && e->a40 == 0x20 &&
           (x == 103 || x == 448 || x == 484 || (x == 288 && a >= 0x66fb000 && a < 0x66fc000) ||
+           (x == 554 && a >= 0x66d6000 && a < 0x66d7400) ||  // parts of the display: symbols, here with a name
            (x == 138 && in_my_menu))) {
         name_row(e, y);
         return 0;
@@ -945,10 +1042,26 @@ static El* shape(El* e) {
     if (!front && !window) finish_list(1);
     return 0;
   }  // BACK / CLOSE
+  static u32 place_name;
+  if (x == 129 && y == 15 && e->sw == 0x1e) {  // name of a custom setting; its number comes after it
+    place_name = typed_name(e);
+    return 0;
+  }
+  if (IS_PLACE(e) && ((x == 90 && y == 15) || (x == 60 && y == 67))) {
+    if (y == 15) new_page();
+    fadable = 1;
+    place_number = (int)b - 0xb0;
+    page_title(e, y == 15    ? place_text("", "  ", place_name)
+                  : german() ? place_text("", " umbenennen", 0)
+                             : place_text("Rename ", "", 0));
+    return 0;
+  }
   if ((e->type == 80 || e->type == 15) && x == 90 && y == 15 && e->sw == 0x1e) {
     new_page();
     fadable = 1;
-    u32 id = read_text(e);
+    if (e->image == 0x78a) return 0;  // name of a custom setting: its number belongs to the title
+    choices = in_group(OPEN_PAGE);
+    u32 id = entries_title(e);
     if (id) {
       page_title(e, id);
       return 0;
@@ -960,7 +1073,17 @@ static El* shape(El* e) {
     return text(k, BRIGHT);
   }  // title of the sub pages
   if (e->type == 13 && x == 530 && y == 15) return 0;  // page number of the sub pages
-  if (a >= 0x670b000 && a < 0x6711000) {
+  const int transfer = a - 0x6762c00 < 0xd00;
+  if (transfer ||
+      (a >= 0x6773000 && a < 0x6774800 && y > 60)) {  // state of the transfers, approvals: clear of the title
+    if (x == 328) return 0;                           // colons
+    if (transfer) x -= 102 - EDGE;
+    y = 92 + (y - 64) * 19 / 20;
+    e = copy(e);
+    place(e, x, y);
+    return general(e, x, y);
+  }
+  if (a >= 0x6708d00 && a < 0x6711000) {
     fixed_page(5);
     return film_page(e, a, x, y);
   }
@@ -972,9 +1095,17 @@ static El* shape(El* e) {
     fixed_page(7);
     return white_balance_field(e, x, y);
   }
+  if (a >= 0x6727600 && a < 0x6728f00) {
+    fixed_page(17);
+    return kelvin(e, x, y);
+  }
   if (a >= 0x6741c00 && a < 0x6743400) {
     fixed_page(8);
     return movie_mode(e, x, y);
+  }
+  if (a >= 0x6736800 && a < 0x6739030) {
+    fixed_page(8);
+    return movie_mode(e, x, y - 28);
   }
   if (a >= 0x6702a00 && a < 0x6703800) {
     fixed_page(24);
@@ -1001,15 +1132,14 @@ static El* shape(El* e) {
     fixed_page(18);
     return screen_color(e, x, y);
   }
-  if (a >= 0x66c4200 && a < 0x66c7000) {
+  if (a >= 0x66c4100 && a < 0x66c7000) {
     fixed_page(12);
     return custom_settings(e, x, y);
   }
   if (film_page_on() && a >= 0x66ac100 && a < 0x66b1000) return 0;  // footer below the sliders
-  if ((a >= 0x6561c00 && a < 0x6562000) || (film_page_on() && a >= 0x66a1c00 && a < 0x66a2000))
-    return 0;  // strip of the drive modes; footer in movie mode
+  if (a >= 0x6561c00 && a < 0x6562000) return 0;                    // strip of the drive modes
   if (film_page_on()) {
-    if ((a >= 0x6635000 && a < 0x6635400) || (a >= 0x66a4000 && a < 0x66a5000) || a == 0x6659520) return 0;
+    if ((a >= 0x6634f00 && a < 0x6635400) || (a >= 0x66a4000 && a < 0x66a5000) || a == 0x6659520) return 0;
   }
   if (a >= (FINDER ? 0x65fd000 : 0x65ff000) && a < 0x6602000) return wheel(e, a, x, y);
   if ((a >= 0x65ba000 && a < 0x65cf000) || (a >= 0x65a5000 && a < 0x65ba000)) {
@@ -1038,16 +1168,21 @@ static El* shape(El* e) {
     table_y = 316;
     return info_display(e, x, y);
   }
-  if ((a >= 0x678b000 && a < 0x6793000) || (a >= 0x666f000 && a < 0x6675000 && e->w == 80 && e->h == 48)) {
+  if ((a >= 0x6780000 && a < 0x67a0000) ||
+      (a >= 0x6660000 && a < 0x6690000 && e->type == 13 && b - 0xf6 < 34 && (e->w == 80 || e->w == 150))) {
     fixed_page(4);
     return quick_menu(e, x, y);
   }
-  if ((a >= 0x6589000 && a < 0x658a800) ||
-      a == 0x67a0740) {  // quick menu, head: name of the selected field on the left, value on the right
+  // Quick menu, head: name of the selected field on the left, value (each film has its own element) on the right
+  if ((a >= 0x6589000 && a < 0x658a800) || (a >= 0x67a0000 && a < 0x67a0800)) {
     if (e->type == 13) return 0;
     if (y < 60) fixed_page(4);
     if (x == 20 && y == 15) {
       El* k = copy(e);
+      if (OPEN_PAGE >> 16 == 0x19d) {  // choosing its fields
+        k->type = 15;
+        k->image = store_text(german() ? "Schnellmen\374" : "Quick menu");
+      }
       place(k, EDGE - 2, HEAD_TOP(S_NAME));
       k->sw = k->sh = k->a40 = S_NAME;
       return text(k, BRIGHT);
@@ -1060,8 +1195,8 @@ static El* shape(El* e) {
       return align_right(text(k, VALUE), RIGHT, 300);
     }
   }
-  if (a >= 0x66aee00 && a < 0x66af300) return 0;  // quick menu, footer
-  if (a >= 0x6800000 && a < 0x6a00000) return photo(e, a, x, y);
+  if ((a >= 0x66aee00 && a < 0x66af300) || (a >= 0x66afb00 && a < 0x66afd30)) return 0;  // quick menu, footers
+  if (PHOTO_ELEMENT(a)) return photo(e, a, x, y);
   return general(e, x, y);
 }
 // Many firmware elements follow the place and width of the one drawn last (0x5ef0950 ...). A replaced or dropped
@@ -1315,18 +1450,24 @@ static void switch_menu(void) {
   switching = clock_ms() | 1;
   press(BACK);
 }
-// Pairing only starts from Net, a category that the simple menu does not have: the full menu opens there, and RIGHT
-// keys lead over the start page to its page "Bluetooth and smartphone", where the cursor is on the entry already. The
-// firmware does not take the last key while it still builds that page, so OK stays with the photographer.
-static int at_pairing(void) {
-  const u32* s = (const u32*)0x263ef30;  // 0: open page, 3: entry
-  return simple && MENU_OPEN && s[0] == BLUETOOTH_PAGE && !s[3];
+// The rows of the Bluetooth page and the USB mode only open from Net, a category that the simple menu does not have:
+// the menu of Setup takes OK there as the end of a choice. The full menu opens instead, and RIGHT keys lead over the
+// start page to the same entry. If the firmware does not take the last key while it still builds that page, OK stays
+// with the photographer.
+static Page* goal;     // the page to open there, forgotten with the next key
+static u32 goal_item;  // its entry for the cursor
+static int at_net_entry(void) {
+  return simple && MENU_OPEN &&
+         (OPEN_PAGE == BLUETOOTH_PAGE ||
+          (PAGE(OPEN_PAGE) == SETUP_PAGE && SETUP_PAGE->items[OPEN_ROW].item == USB_ITEM));
 }
-static void pair(void) {
-  pairing = 1;
+static void open_in_net(void) {
+  goal = OPEN_PAGE == BLUETOOTH_PAGE ? PAGE(BLUETOOTH_PAGE) : NET_PAGE;
+  goal_item = PAGE(OPEN_PAGE)->items[OPEN_ROW].item;
+  net_entry = goal == NET_PAGE ? goal_item : BLUETOOTH_ITEM;
   switching = clock_ms() | 1;
-  press(BACK);
-  press(BACK);  // Bluetooth, Setup
+  if (goal != NET_PAGE) press(BACK);
+  press(BACK);  // Setup
 }
 static void lead(void) {
   if (!way) return;
@@ -1334,7 +1475,7 @@ static void lead(void) {
   if (clock_ms() - way < 400) return;
   way = 0;
   press(66);
-  for (int i = 0; i < 3; i++) press(62);
+  for (int i = goal == NET_PAGE; i < 3; i++) press(62);
 }
 // Called after each fade. Right after switching on, and while the other part of the menu is being loaded, the firmware
 // sometimes does not take a key that is sent. It is sent again until it has worked, then the next one follows.
@@ -1358,7 +1499,7 @@ static void retry(void) {
 }
 static void reopen(void) {
   switching = 0;
-  way = pairing ? clock_ms() | 1 : 0;
+  way = net_entry ? clock_ms() | 1 : 0;
   prepare_menu();
   main_page = sub_page = 0;
   opening = clock_ms() | 1;
@@ -1379,10 +1520,10 @@ static int at_end(u32 t) {
 }
 static void handle_key(u32* m) {
   static u32 swallowed;
-  static u32 begun;  // where OK or RIGHT was pressed: our own row or the Bluetooth page. Both act when the key is let
+  static u32 begun;  // where OK or RIGHT was pressed: our own row or an entry of Net. Both act when the key is let
                      // go, and the key that opened the list or the page is let go there too.
   u32 ev = m[0], t = ev & ~0xc00u, kind = ev & 0xc00;
-  if (!sending) way = 0;
+  if (!sending) goal = 0, way = 0;
   if (!kind) begun = 0;
   log_key(ev | (main_page && foreign < 4 ? 0x10000 : 0) | (window ? 0x20000 : 0) | (in_tabs ? 0x40000 : 0) |
           (u32)(selection & 15) << 20 | (u32)row_count << 24 | (u32)sheet << 28);
@@ -1413,10 +1554,10 @@ static void handle_key(u32* m) {
       return;
     }
   }
-  if ((t == 1 || t == 62 || t == 68) && at_pairing()) {
-    if (!kind) begun = BLUETOOTH_PAGE;
-    if (begun == BLUETOOTH_PAGE) {
-      if (kind == 0x800) pair();
+  if ((t == 1 || t == 62 || t == 68) && at_net_entry()) {
+    if (!kind) begun = OPEN_PAGE;
+    if (begun == OPEN_PAGE) {
+      if (kind == 0x800) open_in_net();
       return;
     }
   }
@@ -1455,8 +1596,6 @@ static void handle_key(u32* m) {
     if (!kind) swallowed = t;
     return;
   }
-  if (front && deeper && !kind && (t == 1 || t == 62 || t == 68))
-    hold_at = clock_ms() | 1;  // "On >": do not show the page below again
   if (t == 66 && entry_categories(OPEN_PAGE)) {
     swallowed = t;
     if (!kind) go_left();
@@ -1515,6 +1654,11 @@ void key(u32* m) {
 // page the row stays. 0x7ffffffe = nothing remembered.
 u32 remembered_entry(u32 a, u32 kind, u32 s, u32 d) {
   log_key(0xc0000 | (kind & 0xff) << 8 | (s & 0xff));
+  if (kind == 0x16 && goal && goal_item && s == goal->number) {
+    u32 i = goal_item;
+    goal_item = 0;  // the pages below Net have its number too
+    return i;
+  }
   if ((switched && s) || (kind == 0x16 && s > 0x80 && s < 0xa0 && browsed)) return END_OF_LIST;
   return ((u32 (*)(u32, u32, u32, u32))0x303d07cUL)(a, kind, s, d);
 }

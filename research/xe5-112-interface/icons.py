@@ -543,7 +543,7 @@ ICONS: dict[str, tuple[Drawing, list[int]]] = {
     ),
     "Bluetooth": (
         line((6.6, 7.4), (17.2, 16.6), (12, 21), (12, 3), (17.2, 7.4), (6.6, 16.6)),
-        [0x5C9],
+        [0x5C9, 0x193],
     ),
     "Card": (
         [

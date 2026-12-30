@@ -80,12 +80,16 @@ static int across(int ei) {
   int b = ei ? OUR_W : FW[1], h = ei ? 480 : FW[3];
   return (100 * b * SCREEN_H + SCREEN_W * h / 2) / (SCREEN_W * h);
 }  // text width in % that looks undistorted on the screen
+static void copy_to(El* k, const El* e) {
+  u32* a = (u32*)k;
+  const u32* b = (const u32*)e;
+  for (u32 i = 0; i < sizeof(El) / 4; i++) a[i] = b[i];
+}
 static El* copy(El* e) {
   int i = pn++ & 15;
   El* k = &pool[i];
   own_space[i] = is_ours(e);
-  u32 *a = (u32*)k, *b = (u32*)e;
-  for (int i = 0; i < 26; i++) a[i] = b[i];
+  copy_to(k, e);
   return k;
 }
 static void color(El* e, u32 c) {
@@ -233,8 +237,8 @@ static void draw(El* e) {
   int ei = is_ours(e), fb = ei ? OUR_W : FW[1], fh = ei ? 480 : FW[3], db = SCREEN_W, dh = SCREEN_H, b0 = FW[1],
       h0 = FW[3], t = e->type;
   El k;
-  u32 *a = (u32*)&k, *q = (u32*)e, b = e->image & 0xffffff;
-  for (int i = 0; i < 26; i++) a[i] = q[i];
+  u32 b = e->image & 0xffffff;
+  copy_to(&k, e);
   if (rgb(e) == GOLD) color(&k, accent);
   if (!fb || !fh || !b0 || (fb == db && fh == dh && b0 == db && h0 == dh) ||
       (!ei && ((t != 13 && t != 14 && t != 15 && t != 80 && t != 19 && t != 20 && t != 0) ||

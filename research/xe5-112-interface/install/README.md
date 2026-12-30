@@ -105,7 +105,7 @@ compared byte by byte afterwards:
 
 - install on a factory 1.12 flash, start without a card, remove, start again,
   install again
-- update from the interface versions 1.1.1 to 1.1.8, and with earlier builds of
+- update from the interface versions 1.1.1 to 1.1.9, and with earlier builds of
   this card from 1.0 and 1.1
 - install, update and remove from a 128 GB exFAT card
 - finish an install that was cut off in the interface, the block, the stub, or
@@ -128,9 +128,15 @@ On a camera, an X-E5 with firmware 1.12:
   written by an earlier page on a 1 GB card, with the same bytes at the same
   places.
 
-**Not tested on a camera:** version 1.1.10, an exFAT card, the first install and
-removing with this card, and a Fujifilm firmware update with the interface
-installed. Remove it before you update.
+- On 2026-12-30 the owner of a second X-E5 with firmware 1.12
+  [reported](https://github.com/openfugaku/openfugaku-tools/issues/1526#issuecomment-8208064065)
+  a first install with the card of version 1.1.8 and a `FUREZ.BIN` of their own.
+  That camera starts without a card and without the dials, also after its
+  automatic power-off.
+
+**Not tested on a camera:** version 1.1.10, an exFAT card, removing with this
+card, and a Fujifilm firmware update with the interface installed. Remove it
+before you update.
 
 ```sh
 python3 research/xe5-112-interface/install/test_install.py
