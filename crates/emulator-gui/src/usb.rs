@@ -83,6 +83,16 @@ impl UsbShare {
             ));
         };
         let port = port.clone();
+        let plugged = run
+            .session()
+            .board
+            .inspect_capability::<dyn fujimod_emulator_devices::capability::UsbPort, _>(
+                run.session().node(&port)?,
+                |controller| Ok(controller.cable_connected()),
+            )?;
+        if !plugged {
+            fujimod_emulator_boot::plug_usb_cable(run.session_mut(), true)?;
+        }
         let descriptors = UsbHost::new(&mut Guest(run), &port, DEVICE_TIMEOUT)?.enumerate()?;
         let (send, requests) = mpsc::channel();
         let device = EmulatedPort {

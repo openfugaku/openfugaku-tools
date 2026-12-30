@@ -297,6 +297,13 @@ impl Facts {
         };
         true
     }
+    /// The same facts reading another bounded range of the same boot.
+    pub fn with_ram(&self, ram: Region) -> Facts {
+        Facts {
+            ram: Some(ram),
+            ..self.clone()
+        }
+    }
     pub fn validate(self) -> Result<Plan> {
         let review = self.review();
         if !review.ready {

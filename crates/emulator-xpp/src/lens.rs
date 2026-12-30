@@ -333,6 +333,14 @@ impl LensPort {
             lines,
         })
     }
+    /// A board epoch that begins at `tick`: the first sample is the first
+    /// poll period multiple after it.
+    pub fn starting_after(mut self, tick: u64) -> Result<Self, String> {
+        self.line.poll_at = (tick / self.timing.poll + 1)
+            .checked_mul(self.timing.poll)
+            .ok_or("Lens poll deadline overflow")?;
+        Ok(self)
+    }
     /// Declare the focus axis, with the lens at `position`.
     pub fn set_focus(&mut self, position: i16, infinity: i16, near: i16) -> Result<(), String> {
         if infinity >= near || !(infinity..=near).contains(&position) {
