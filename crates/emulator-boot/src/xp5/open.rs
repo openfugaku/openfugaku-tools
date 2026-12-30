@@ -2318,7 +2318,9 @@ label = "NO NAME"
         .unwrap();
 
         // An SD-card (CardHandoff) start.
-        let handoff = rom_start::Handoff::for_firmware("xe5-112").unwrap().unwrap();
+        let handoff = rom_start::Handoff::for_firmware("xe5-112")
+            .unwrap()
+            .unwrap();
         let rom = RomStart::from_card_handoff(handoff, vec![]).unwrap();
         let card_state = rom_boot_state(&state, &rom).unwrap();
         let controller = card_state
@@ -2341,7 +2343,10 @@ label = "NO NAME"
             .iter()
             .filter(|window| window.kind == "general-dma")
             .collect();
-        assert!(!dma.is_empty(), "the general DMA window survives the transform");
+        assert!(
+            !dma.is_empty(),
+            "the general DMA window survives the transform"
+        );
         for window in dma {
             assert_eq!(
                 window

@@ -183,7 +183,11 @@ impl Display {
     /// not measured on hardware (issue #1800, X-T5 block 3); an all-zero (reset,
     /// unprogrammed) register pair keeps the opaque black canvas used before.
     fn backdrop(&self) -> [u8; 4] {
-        let (chroma, luma) = if self.bank == 0 { (0x48, 0x4c) } else { (0x50, 0x54) };
+        let (chroma, luma) = if self.bank == 0 {
+            (0x48, 0x4c)
+        } else {
+            (0x50, 0x54)
+        };
         let chroma = self.state.regs[chroma / 4];
         let luma = self.state.regs[luma / 4];
         if chroma == 0 && luma == 0 {
@@ -249,13 +253,9 @@ impl Display {
             .into_iter()
             .map(|p| raster::capture_into(|a, row| cx.ram_read(a, row), p, width, height))
             .collect::<Result<Vec<_>, _>>()?;
-        if self
-            .input
-            .as_ref()
-            .is_some_and(|(w, h, bd, old)| {
-                (*w, *h, *bd) == (width, height, backdrop) && *old == captured
-            })
-        {
+        if self.input.as_ref().is_some_and(|(w, h, bd, old)| {
+            (*w, *h, *bd) == (width, height, backdrop) && *old == captured
+        }) {
             // The same picture again: no publication, but the request is done.
             cx.clear_scanout_request(self.bank);
             return Ok(());
@@ -981,7 +981,10 @@ mod tests {
         due(&mut d, &mut h);
         due(&mut d, &mut h);
         assert_eq!(h.frames.len(), 1);
-        assert_eq!(h.frames[0].rgba.as_ref(), [0, 0, 0, 255].repeat(4).as_slice());
+        assert_eq!(
+            h.frames[0].rgba.as_ref(),
+            [0, 0, 0, 255].repeat(4).as_slice()
+        );
 
         // Programming a white backdrop republishes the same blank screen, now white.
         write(&mut d, &mut h, base + 0x50, 0x0200_0200);
