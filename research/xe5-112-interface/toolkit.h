@@ -227,13 +227,14 @@ static int fadable, backdrop_new(void);
 // Layers: a smaller number is in front. The rows of the menus are in 15, their title and the start page in 13; the next
 // elements are drawn `fresh` layers further in front. 1 = new state of a selection (change.h)
 static int fresh;
-#define IS_FRESH(layer) ((layer) == 14 || (layer) == 12)
+static u32 fresh_layers;                 // the layers of that state in the picture being built: windows have others
 static u32 clock_ms(void), stamp(void);  // 1 = the next elements take part in the fade (fade.h)
 static int scaled(int v, int from, int to) { return (v * to * 2 + (v < 0 ? -from : from)) / (2 * from); }
 static u32 accent = GOLD;
 static void draw(El* e) {
   if (e >= pool && e < pool + 16) {
     if (fresh) e->a48 -= (u32)fresh;
+    if (fresh == 1) fresh_layers |= 1u << (e->a48 & 31);
     e->a64 = fadable && e->op == 100 && (e->type != 13 || e->w < 600 || e->h < 400 || backdrop_new());
   }
   int ei = is_ours(e), fb = ei ? OUR_W : FW[1], fh = ei ? 480 : FW[3], db = SCREEN_W, dh = SCREEN_H, b0 = FW[1],

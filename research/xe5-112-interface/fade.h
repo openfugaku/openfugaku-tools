@@ -59,10 +59,13 @@ int step(void) {
     t = 0;
   }
   changing = 0;
-  // Only the layers of an old state or of a rolling list take part. Otherwise all do, or wait() never ends
-  if (dying || (fade_kind == ROLL && t < FADE_MS))
+  // Only the layers of an old state or of a rolling list take part. Otherwise all do: a fade without any part never
+  // ends, and neither does the firmware's own motion after it
+  if (!fresh_layers) dying = 0;
+  const int rolling = fade_kind == ROLL && t < FADE_MS && fresh_layers;
+  if (dying || rolling)
     for (int i = 0; i < 21; i++)
-      for (u32* k = *(u32**)(0x5ef4dd8UL + 16 * i); k; k = *(u32**)k) k[0x4c / 4] = IS_FRESH(i);
+      for (u32* k = *(u32**)(0x5ef4dd8UL + 16 * i); k; k = *(u32**)k) k[0x4c / 4] = fresh_layers >> i & 1;
   const int other = rest != (dying ? 0 : 100);
   if (other) rest = 100 - rest;
   // The firmware sometimes aborts it: go on where it was. An old state never stays, however late it was drawn, and what
@@ -71,13 +74,13 @@ int step(void) {
     // A picture every 30 ms, and the firmware ends one step before the final value: aim one step beyond it
     int n = t < FADE_MS ? (int)(FADE_MS - t) / 30 : 0, ms = n > 1 ? FADE_MS - (int)t : 30,
         first = fade_kind == NEW_PAGE ? 20 : 100, from = n > 1 ? first + (rest - first) * (int)t / FADE_MS : rest;
-    if (fade_kind == ROLL && !dying)
-      animation(1, 1, 0, roll * ms / FADE_MS, 0, ms, 0, 0, 0, 0, 0, 0, 0, motion_over, 0x60c2e34);
+    if (rolling && !dying) animation(1, 1, 0, roll * ms / FADE_MS, 0, ms, 0, 0, 0, 0, 0, 0, 0, motion_over, 0x60c2e34);
     else
       animation(1, 0x10, 0, from, n > 1 ? from + ((rest - from) * n + (rest ? n - 2 : 0)) / (n - 1) : rest, ms, 0, 0, 0,
                 0, 0, 0, 0, fade_off, 0x60c2e34);
   }
   dying = 0;
+  fresh_layers = 0;
   return ((int (*)(void))0x64f04ec)();
 }
 static int was(int (*f)(u32)) {
