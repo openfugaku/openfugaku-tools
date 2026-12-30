@@ -30,14 +30,16 @@ and the card builder checks every word it replaces.
   to the next category.
 - **Accent colour:** gold, red, orange, green, blue or white, chosen in Setup.
 - **Live view:** shutter speed, aperture, ISO and an exposure scale in one bar
-  below the picture; film simulation, image quality and battery above it. The
-  information display, the level and the grid follow the same style. With the
+  of dark glass at the lower edge, so the whole picture stays in sight; film
+  simulation, image quality and battery above. The information display, the level
+  and the grid, one fine line from edge to edge, follow the same style. With the
   camera held upright, the same elements are arranged for that position. What
   changes the next picture (teleconverter, self-timer, drive mode, flash, locks)
-  stands in one row below the film simulation, the sign of the eye or subject
-  detection in the bar. Warnings of the camera appear as text below the upper
-  row. States that last, such as white balance or shutter type, are left to the
-  information display.
+  stands in one row below the film simulation, and first in it what the
+  autofocus looks for. Warnings of the camera appear as text below the upper row.
+  States that last, such as white balance or shutter type, are left to the
+  information display. Only a dynamic range other than the one that is set shows
+  as small text below the battery.
 - **Focus and subject frames:** the same fine frames with rounded corners, in a
   warm white, a calm green and a calm red.
 - **Magnified picture:** the factor stands at the upper left, 3x to 12x for the
@@ -101,9 +103,9 @@ LLD 23.1.4, the one of `marble_init.bin` also only with the card tool of `d518c6
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 80,128        | `0a27eec6a2b36dabd661ab70ceb39a549c383a325ecf0c6ffac0d89ee943ef28` |
-| `ffboot.bin`      | 1,031,775,232 | `923036c19be6fce08eb7b6b936e8596ad5a307bf0a45c6bcd77db22092b7686b` |
-| `marble_init.bin` | 230,912       | `fb7e0e009a6a63a9d64d1034aa43caa154a47c6237b8ab19b6b5f263e550e097` |
+| `interface.bin`   | 80,640        | `6fda017b17f1d9e97076b536c226e06aec3c73f86f78a47c5455dbc83b0f220c` |
+| `ffboot.bin`      | 1,031,775,232 | `52d9550f61b937f1f4500510b8f3a1f9cde04505de6c19ecd71ff2f01425a800` |
+| `marble_init.bin` | 230,912       | `8390b6075e822fb5eadeaaa6c656e6f6f31213c215194cbc4058cee63584321a` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -257,6 +259,12 @@ One X-E5 with factory 1.12 firmware:
   skipped. The live view no longer showed the aperture, although the viewfinder
   did. LEFT from the settings of C1 to C7 led to a page that belonged to neither.
   Switched off during playback, the camera showed no goodbye.
+- **2026-12-30, version 1.1.11, installed as an update:** starts without a card.
+  The owner found that everything works better and named what was left. On the start
+  page the stick sometimes had to be pressed twice. The sign for the head and the
+  eye did not match the others and stood too close to the exposure compensation.
+  The grid could not be seen after its kind had been chosen, and the firmware's
+  own sign "DR100" appeared at the right.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
 screen. Version 1.1.1 also corrects two faults of version 1.1 that only the
@@ -360,10 +368,36 @@ faster, and the word on the pages for storing and cleaning is half as large.
 The walk through the menu had not found the first fault because it waits after
 each key. Another tool now presses random keys at random moments on the start page,
 opens and closes lists and the whole menu, and compares light, cursor and opened
-page with a simple model. The version on the card came through 37 key sequences
+page with a simple model. Version 1.1.11 came through 37 key sequences
 without a difference and through eleven random runs without a fault. Every page that
 can be opened from the lists of the photo menu was also opened right after a step,
 and eight choice windows were closed during quick steps.
+
+Version 1.1.12 changes what the owner named after 1.1.11, and the bar:
+
+- The stick or MENU/OK, pressed while the start page is still opening, is kept and
+  opens the category as soon as the page is there. A second press meant for the
+  same step no longer falls into the list that opens.
+- The sign for faces, eyes and subjects is a line drawing like the others and stands
+  first in the row below the film simulation.
+- The grid is one line without a shadow, from edge to edge, and keeps its thirds of
+  the whole picture. Choosing a kind of grid also switches it on. The firmware has a
+  second switch for that on another page, and the simple menu did not say so.
+- The bar with the exposure values is dark glass instead of black, so nothing of the
+  picture is hidden. The values have the fine dark edge of the other texts, which
+  keeps them readable on snow. Photos in 16:9 and movies leave a black strip above
+  and below the picture; there the values stand in the lower one, like the head
+  line in the upper one.
+- "DR100" to "DR800" is text in the interface's own type. The firmware draws the
+  sign in yellow if the range differs from the one that is set; 1.1.11 had only left
+  out the white one.
+
+In the emulator version 1.1.12 came through the same 37 key sequences without a
+difference and through eleven random runs without a fault. Every row that can be
+opened in the lists of the simple and the full menu was also opened right after a
+step, 269 cases in all, and 19 choice windows were closed during quick steps. The
+goodbye was looked at from the live view, playback, both levels of the menu, movie
+mode and the viewfinder.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in

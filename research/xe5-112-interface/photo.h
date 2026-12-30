@@ -1,5 +1,5 @@
-// Photo display: at the bottom a black bar across the full width with shutter speed (gold), aperture, ISO and a fine
-// exposure scale; at the top the program (gold), film simulation, image quality and battery. The rest of the picture
+// Photo display: at the bottom a bar of dark glass across the full width with shutter speed (gold), aperture, ISO and a
+// fine exposure scale; at the top the program (gold), film simulation, image quality and battery. The rest of the picture
 // stays free. Elements that are not handled here (warnings, histogram, level ...) stay where they are and only get the
 // new colours. This screen works in 720 x 480, in the viewfinder in 640 x 480, where the values sit in the black strips
 // above and below the picture. With the camera held upright the firmware turns its elements and places them in 480 x
@@ -9,7 +9,7 @@
 #include "values.h"
 static u32 read_text(El*);
 #define PHOTO_BRIGHT 0xf5f2ea
-#define FAINT 0xb9b2a6      // on the black bar
+#define FAINT 0xb9b2a6      // on the bar
 #define PHOTO_TOP 0xe2ddd2  // minor things over the picture
 #define WARNING 0xe8825c
 #define PHOTO_ELEMENT(a) (a >= 0x67fdb00 && a < 0x6a00000)  // the elements of the photo display
