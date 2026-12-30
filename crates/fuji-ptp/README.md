@@ -75,8 +75,12 @@ writes the focus area as a PTP string. Re-read the grid after changing crops.
 
 `Tether::autofocus` runs a focus cycle without exposing a frame. It selects
 the [gesture pair for the model and current focus mode](https://github.com/gphoto/libgphoto2/blob/29e59e2d03620cb65da0ebde4ea4113a697757ca/camlibs/ptp2/config.c#L4034)
-only if both gestures are advertised. Manual focus uses instant AF. The X-Pro2
-skips status polling and reports `Unconfirmed`. Other models return `Locked`
+only if both gestures are advertised. Manual focus uses instant AF. In AF-S
+and AF-C the X-Pro2 uses the half press (`0x0200`/`4`): a real X-Pro2 on 5.11
+refused libgphoto2's `0x9100`/`1` with `0x2002`, while its half press moved
+the focus and reported AF status. That camera refused every gesture during
+live view and instant AF (`0xa000`/`6`) in manual focus, so on the X-Pro2
+`autofocus` returns an error in both cases without pressing anything. A cycle returns `Locked`
 only on AF status 2. The cycle releases the focus lock before returning,
 including after a reported failure or timeout. Use `half_press` instead to
 hold focus for a shot. Tests use scripted camera replies.

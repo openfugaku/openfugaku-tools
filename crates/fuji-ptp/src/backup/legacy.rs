@@ -1,5 +1,6 @@
-//! X100F and X-T3 sample-layout inspection and reviewed offline editing. Firmware was not recorded
-//! by the public layout source. Numeric protocol facts are independently encoded
+//! X100F and X-T3 sample-layout inspection and reviewed offline editing, and
+//! X-Pro2 inspection only. Firmware was not recorded by the public layout source;
+//! the X-Pro2 layout comes from one owner's file on firmware 5.11. Numeric protocol facts are independently encoded
 //! from grawji 7cd98fe46b48ee0112b784b12019fbfd78a77838; see LEGACY_BACKUP.md.
 mod edit;
 use super::{NativeLook, SettingsFile};
@@ -13,6 +14,8 @@ pub const SOURCE: &str = "https://github.com/p5k369/grawji/blob/7cd98fe46b48ee01
 pub enum Layout {
     X100F,
     XT3,
+    /// X100F field offsets, 32 bytes earlier, with slot names. Inspection only.
+    XPro2,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
@@ -36,7 +39,7 @@ impl std::fmt::Display for Field {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slot {
     pub number: u8,
-    /// X100F has no name location in the published layout.
+    /// X100F has no name location in the published layout; X-T3 and X-Pro2 do.
     pub name: Option<String>,
     pub fields: Vec<Field>,
 }
@@ -88,7 +91,8 @@ impl<'a> Inspector<'a> {
         let layout = match (file.model(), file.bytes().len()) {
             ("X100F", 5660) => Layout::X100F,
             ("X-T3", 33404) => Layout::XT3,
-            _ => return Err("not a documented X100F/X-T3 sample layout".into()),
+            ("X-Pro2", 5628) => Layout::XPro2,
+            _ => return Err("not a documented X100F/X-T3/X-Pro2 layout".into()),
         };
         Ok(Self { file, layout })
     }
@@ -96,7 +100,12 @@ impl<'a> Inspector<'a> {
         self.layout
     }
     pub fn firmware_evidence(&self) -> &'static str {
-        "Unrecorded in public layout source; sample layout only"
+        match self.layout {
+            Layout::XPro2 => {
+                "X-Pro2 firmware 5.11: one owner's X Acquire file, checked against the camera's C1 and C5"
+            }
+            _ => "Unrecorded in public layout source; sample layout only",
+        }
     }
     fn anchor(&self, slot: u8) -> Result<usize, String> {
         if !(1..=7).contains(&slot) {
@@ -105,13 +114,14 @@ impl<'a> Inspector<'a> {
         Ok(match self.layout {
             Layout::X100F => 3909,
             Layout::XT3 => 31658,
+            Layout::XPro2 => 3877,
         } + usize::from(slot - 1) * 256)
     }
     fn positions(&self, slot: u8) -> Result<Vec<(Setting, usize)>, String> {
         use Setting::*;
         let a = self.anchor(slot)?;
         let fields = match self.layout {
-            Layout::X100F => vec![
+            Layout::X100F | Layout::XPro2 => vec![
                 (FilmSimulation, a),
                 (WhiteBalance, a - 33),
                 (Kelvin, a - 32),
@@ -141,15 +151,23 @@ impl<'a> Inspector<'a> {
     }
     pub fn slot(&self, slot: u8) -> Result<Slot, String> {
         let a = self.anchor(slot)?;
-        let name = if self.layout == Layout::XT3 {
-            let bytes = &self.file.bytes()[a + 67..a + 83];
-            let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
-            if !bytes[..end].iter().all(|b| (0x20..=0x7e).contains(b)) {
-                return Err("unrecognized X-T3 slot name encoding".into());
+        // X-Pro2 names start 59 bytes after the anchor and run, zero-filled, to
+        // the end of the slot's 256-byte record; the maximum length is not known.
+        let span = match self.layout {
+            Layout::XT3 => Some((a + 67, a + 83)),
+            Layout::XPro2 => Some((a + 59, a + 187)),
+            Layout::X100F => None,
+        };
+        let name = match span {
+            Some((start, end)) => {
+                let bytes = &self.file.bytes()[start..end];
+                let len = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+                if !bytes[..len].iter().all(|b| (0x20..=0x7e).contains(b)) {
+                    return Err("unrecognized slot name encoding".into());
+                }
+                Some(String::from_utf8(bytes[..len].to_vec()).unwrap())
             }
-            Some(String::from_utf8(bytes[..end].to_vec()).unwrap())
-        } else {
-            None
+            None => None,
         };
         let fields = self
             .positions(slot)?
@@ -225,8 +243,8 @@ impl<'a> Inspector<'a> {
         }
         Ok(result)
     }
-    /// X100F has no published whole-file checksum rule here: None is not proof
-    /// that the camera has no integrity checks. No checksum is ever rewritten.
+    /// X100F and X-Pro2 have no known whole-file checksum rule here: None is not
+    /// proof that the camera has no integrity checks. No checksum is ever rewritten.
     pub fn checksum(&self) -> Option<Checksum> {
         if self.layout != Layout::XT3 {
             return None;

@@ -5,9 +5,39 @@
   "firmware_id": "xpro2-511",
   "regions": [
     {
-      "name": "dram",
-      "address": 0,
-      "size": 1073741824,
+      "name": "configuration-mirror",
+      "address": 40271872,
+      "size": 4325376,
+      "constant": false
+    },
+    {
+      "name": "bss-0",
+      "address": 375264,
+      "size": 147392,
+      "constant": false
+    },
+    {
+      "name": "bss-3",
+      "address": 9949632,
+      "size": 228480,
+      "constant": false
+    },
+    {
+      "name": "bss-4",
+      "address": 10473920,
+      "size": 228480,
+      "constant": false
+    },
+    {
+      "name": "bss-5",
+      "address": 14893056,
+      "size": 1777664,
+      "constant": false
+    },
+    {
+      "name": "bss-6",
+      "address": 26095616,
+      "size": 7163904,
       "constant": false
     }
   ]

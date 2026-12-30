@@ -441,8 +441,11 @@ impl<'a, T: Transport> Tether<'a, T> {
             return Err(Error::Protocol("no such pending frame".into()));
         }
         let info = self.session.object_info(handle).await?;
+        // PTP defines AssociationType only for association objects, so the
+        // format alone identifies a folder. X-Pro2 5.11 fills the field on
+        // plain tethered files: 1 on a RAF read from the camera, 7 on a JPEG
+        // in the emulator.
         if info.storage != STILLS
-            || info.association_type != 0
             || crate::media::kind(&info) == crate::media::Kind::Folder
             || matches!(info.size, 0 | u32::MAX)
         {
