@@ -179,6 +179,25 @@ impl<'a> UsbHost<'a> {
         Ok(data.len())
     }
 
+    /// Let a short slice of guest time pass, as a host idles between
+    /// transactions while the device works.
+    pub fn idle(&mut self) -> Result<(), String> {
+        self.guest.settle()
+    }
+
+    /// The guest's virtual tick, read without changing anything.
+    pub fn guest_now(&self) -> u64 {
+        self.guest.session().board.now()
+    }
+
+    /// Send a zero-length packet, which ends an OUT transfer that filled its
+    /// last packet.
+    pub fn bulk_out_zero_length(&mut self, endpoint: u8) -> Result<(), String> {
+        self.wait(UsbHostWait::OutTaken(endpoint))?;
+        self.input(|port, cx| port.host_out(cx, endpoint, &[]))?;
+        self.wait(UsbHostWait::OutTaken(endpoint))
+    }
+
     /// Read up to `length` bytes; a short packet ends the transfer.
     pub fn bulk_in(&mut self, endpoint: u8, length: usize) -> Result<Vec<u8>, String> {
         if length == 0 {

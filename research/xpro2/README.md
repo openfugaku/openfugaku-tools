@@ -45,6 +45,9 @@ on a physical camera. Touch-only Menu Tap is out of scope for the X-Pro2.
 4. [Continue physical qualification and feature work](NEXT-STEPS.md).
 5. [Publish only the reviewed branch](PUBLISHING.md).
 
+[facts-status.md](facts-status.md) lists the catalog facts still missing
+compared with the X-T20 2.11.
+
 ## Relationship to current upstream
 
 The contribution branch carries this handoff on top of upstream. The three

@@ -302,6 +302,26 @@ pub struct SdSlotCard {
     /// slot keeps its SD host, and a run's card for that slot fills it.
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
     pub present: bool,
+    /// The GPIO input the firmware reads as the slot's card-detect switch,
+    /// when the body declares one. The board drives it from `present`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detect: Option<SdCardDetect>,
+}
+
+/// A slot's card-detect switch on one GPIO input pin.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetSdCardDetect"))]
+pub struct SdCardDetect {
+    /// Declared basis.
+    pub basis: String,
+    /// GPIO bank.
+    pub port: u8,
+    /// Pin within the bank.
+    pub pin: u8,
+    /// The pin's level while a card is in the slot.
+    pub present_level: bool,
 }
 
 fn yes() -> bool {

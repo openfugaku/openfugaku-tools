@@ -195,6 +195,42 @@
             "ff80_read"
           ],
           "type": "object"
+        },
+        {
+          "description": "After the enumeration of an application-profile board, configure the\ndevice and run a read-only PTP session on its still-image interface:\nGetDeviceInfo, OpenSession, storages, object information, the first\nfile's thumbnail and contents, every listed device property's value,\nCloseSession.",
+          "properties": {
+            "ptp_session": {
+              "$ref": "#/$defs/PtpSession"
+            }
+          },
+          "required": [
+            "ptp_session"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "After the enumeration of an application-profile board (and after a\n`ptp_session`, when both are given), tether the camera as fujimod's\nUSB tether does: take host priority, inspect every control, shoot\nonce, download the frame, and return priority. The camera's PC\nconnection mode must be USB tether shooting.",
+          "properties": {
+            "ptp_tether": {
+              "$ref": "#/$defs/PtpTether"
+            }
+          },
+          "required": [
+            "ptp_tether"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "After the enumeration of an application-profile board (and after\n`ptp_session` and `ptp_tether`, when given), run the read-only PTP\nchecks a real X-Pro2 went through, for the camera's PC connection\nmode: in USB tether shooting the focus area descriptor, the battery\nand histogram values, autofocus, live view frames and InitiateCapture\nduring live view; in USB RAW CONV./BACKUP RESTORE the settings\nbackup download; otherwise the card walked folder by folder.",
+          "properties": {
+            "ptp_checks": {
+              "$ref": "#/$defs/PtpChecks"
+            }
+          },
+          "required": [
+            "ptp_checks"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -407,6 +443,21 @@
       "required": [
         "control"
       ],
+      "type": "object"
+    },
+    "PtpChecks": {
+      "additionalProperties": false,
+      "description": "The read-only PTP checks right after the USB enumeration; it takes no options.",
+      "type": "object"
+    },
+    "PtpSession": {
+      "additionalProperties": false,
+      "description": "A read-only PTP session right after the USB enumeration; it takes no options.",
+      "type": "object"
+    },
+    "PtpTether": {
+      "additionalProperties": false,
+      "description": "A USB tether exchange right after the USB enumeration; it takes no options.",
       "type": "object"
     },
     "UsbCable": {

@@ -427,7 +427,12 @@ impl Driver {
         Ok(actuator.states[0].position.clone())
     }
     pub fn busy(&self) -> bool {
-        self.active.is_some() || !self.pending.is_empty() || !self.scheduled.is_empty()
+        self.in_transition() || !self.scheduled.is_empty()
+    }
+    /// Whether a host input is being applied or waits to be, not counting
+    /// inputs scheduled for a later tick.
+    pub fn in_transition(&self) -> bool {
+        self.active.is_some() || !self.pending.is_empty()
     }
     /// The guest time of the next scheduled host input.
     pub fn next_scheduled(&self) -> Option<u64> {
@@ -705,6 +710,44 @@ impl Session {
             .as_mut()
             .ok_or("physical input automation is not configured")?
             .schedule(at, input)
+    }
+    /// Replace the connected panel and its contact driver with the ones
+    /// `connect` installs, such as the panel the firmware's loaded calibration
+    /// gives in place of a provisional one. The persistent positions of the
+    /// old panel and the host inputs still scheduled carry over; a failed
+    /// connect leaves the old panel and driver in place.
+    pub fn replace_controls<T>(
+        &mut self,
+        connect: impl FnOnce(&mut Session) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if self
+            .contact_driver
+            .as_ref()
+            .is_some_and(Driver::in_transition)
+        {
+            return Err("wait for queued physical transitions before replacing the panel".into());
+        }
+        let initial = self.initial_positions.clone();
+        let positions = self
+            .contact_driver
+            .as_ref()
+            .map(|driver| driver.persistent_positions(self))
+            .unwrap_or_default();
+        let panel = self.controls.take();
+        let driver = self.contact_driver.take();
+        self.initial_positions.extend(positions);
+        let connected = connect(self).and_then(|value| {
+            if let Some(driver) = &driver {
+                driver.reinstall(self)?;
+            }
+            Ok(value)
+        });
+        if connected.is_err() {
+            self.initial_positions = initial;
+            self.controls = panel;
+            self.contact_driver = driver;
+        }
+        connected
     }
     pub fn configure_contact_driver(&mut self, mut spec: Spec) -> Result<(), String> {
         if self.contact_driver.is_some() {
