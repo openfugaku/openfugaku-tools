@@ -20,8 +20,8 @@ test.each(['0.3.0', 'v0.3.1'])('thanks the camera contributors and CI donors on 
     expect(host.querySelector('time')?.dateTime).toBe('2026-12-16');
     expect(host.textContent).toContain('X-E2 and X-E2S');
     expect([...host.querySelectorAll('a')].map((a) => a.textContent)).toEqual([
-      'Christopher',
-      'Shane',
+      '@chris-rudmin',
+      '@shanecranor',
       '@immanuel-lam',
       '@mrk1987',
       '@PhilippMolitor',

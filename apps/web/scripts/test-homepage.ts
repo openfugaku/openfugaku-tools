@@ -269,10 +269,11 @@ for (const engine of [chromium, webkit]) {
           (url) => url.searchParams.getAll('body').length === release.firmwares.length,
         );
       }
-      const recipeGroup = page.getByRole('group', { name: 'Recipes' });
-      const recipeToggle = recipeGroup.getByRole('checkbox', { name: /^Recipes/ });
+      const recipeGroup = page.getByRole('group', { name: 'Extras' });
+      const recipeToggle = recipeGroup.getByRole('checkbox', {
+        name: `Recipes (${recipes.length})`,
+      });
       const recipeList = recipeGroup.locator('.home-recipe-list input');
-      assert.equal((await recipeGroup.locator('small').innerText()).trim(), String(recipes.length));
       assert.ok(await recipeToggle.isChecked());
       assert.equal(await recipeToggle.evaluate((el: HTMLInputElement) => el.indeterminate), false);
       assert.equal(await recipeList.count(), recipes.length);
