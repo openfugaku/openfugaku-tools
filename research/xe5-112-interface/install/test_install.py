@@ -134,8 +134,12 @@ class CardTests(unittest.TestCase):
         interface.build(cls.directory / "own", CLANG, LLD, small=True)
         size = (cls.directory / "own/FUJIMOD.BIN").stat().st_size + 16 + NAME_ROOM
         if cards.COPY_SIZE < size <= cards.COPY_SIZE + 4096:
-            print(f"with this clang the interface is {size - cards.COPY_SIZE} bytes too long")
-            longer = unittest.mock.patch.object(cards, "COPY_SIZE", cards.COPY_SIZE + 4096)
+            print(
+                f"with this clang the interface is {size - cards.COPY_SIZE} bytes too long"
+            )
+            longer = unittest.mock.patch.object(
+                cards, "COPY_SIZE", cards.COPY_SIZE + 4096
+            )
             longer.start()
             cls.addClassCleanup(longer.stop)
         cards.build(stand_in(), cls.directory / "a", CLANG, LLD)
