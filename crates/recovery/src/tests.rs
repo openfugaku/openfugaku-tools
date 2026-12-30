@@ -248,6 +248,35 @@ fn xt5_431_startup_is_the_stock_selector_startup() {
     }
 }
 
+/// The stock updater of X-T5 4.32 is 4.31's, moved: the comparison and both version setters are the
+/// same bytes, so the recovery card and the green LED card of 4.32 need no other kind of fact.
+#[test]
+fn xt5_432_builds_the_recovery_and_green_led_cards() {
+    let status = availability("xt5-432").unwrap();
+    assert!(status.can_build, "{:?}", status.missing);
+    let earlier = Recipe::bundled("xt5-431").unwrap().unwrap();
+    let recipe = Recipe::bundled("xt5-432").unwrap().unwrap();
+    assert_eq!(
+        green_led::filenames(&recipe).unwrap(),
+        ["marble_init.bin".to_string()]
+    );
+    let (old, new) = (earlier.updater.unwrap(), recipe.updater.unwrap());
+    assert_eq!((old.public_version, new.public_version), ([4, 49], [4, 50]));
+    assert_eq!(new.comparison.address, old.comparison.address);
+    assert_eq!(new.comparison.sha256, old.comparison.sha256);
+    assert_eq!(new.version_context, old.version_context);
+    for (new, old) in [
+        (&new.current_major_setter, &old.current_major_setter),
+        (&new.current_minor_setter, &old.current_minor_setter),
+    ] {
+        assert_eq!(new.sha256, old.sha256);
+        assert_eq!(new.address, old.address + 176);
+    }
+    // These hold the release number and moved calls.
+    assert_ne!(new.version_getter.sha256, old.version_getter.sha256);
+    assert_ne!(new.version_producer.sha256, old.version_producer.sha256);
+}
+
 #[test]
 fn gfx100ii_250_startup_is_the_stock_selector_startup() {
     let recipe = Recipe::bundled("gfx100ii-250").unwrap().unwrap();
