@@ -1,3 +1,5 @@
+import xe5Controls from '../../../../catalog/bodies/xe5/controls.json';
+import { bodyPanel } from '../panels';
 import type { PhysicalControls } from 'fujimod';
 import x70 from '../../../../catalog/bodies/x70/controls.json';
 import { render } from '@solidjs/web';
@@ -717,4 +719,74 @@ test('a catalog power switch sends positions and waits for the modeled supply st
   expect(engine.setPosition).toHaveBeenLastCalledWith(id, 'RUN');
   expect(session.powered).toBe(false);
   expect(engine.power).not.toHaveBeenCalled();
+});
+
+test('X-E5 film selections, command dials and focus stick reach the engine independently', () => {
+  const film = xe5Controls.controls.film_simulation_dial;
+  const commands = ['front_command_dial', 'rear_command_dial'];
+  const buttons = [
+    ...xe5Controls.ladders
+      .flatMap((ladder) => ladder.rungs.map((band) => band.control_id))
+      .filter((id) => id !== 'bluetooth_button'),
+    'control_lever.toward_lens',
+    'control_lever.toward_grip',
+  ];
+  const { host, engine, session } = mount(
+    [
+      {
+        id: 'film_simulation_dial',
+        label: film.name,
+        kind: 'dial',
+        supported: true,
+        positions: film.positions,
+        initial: film.positions[0]!.id,
+      },
+      ...commands.map((id) => ({
+        id,
+        label: id,
+        kind: 'dial' as const,
+        supported: true,
+        relative: true,
+      })),
+      ...buttons.map((id) => ({ id, label: id, kind: 'button' as const, supported: true })),
+    ],
+    bodyPanel('xe5')!,
+  );
+  const stop = session.listen();
+  session.powered = true;
+  flush();
+  const turn = (id: string, key: string) => {
+    const slider = host.querySelector('[role="slider"][data-id="' + id + '"]')!;
+    slider.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    flush();
+    return slider.getAttribute('aria-valuetext');
+  };
+  for (const p of film.positions.slice(1)) {
+    expect(turn('film_simulation_dial', 'ArrowRight')).toBe(p.id);
+    expect(engine.setPosition).toHaveBeenLastCalledWith('film_simulation_dial', p.id);
+  }
+  for (const p of film.positions.slice(0, -1).reverse()) {
+    expect(turn('film_simulation_dial', 'ArrowLeft')).toBe(p.id);
+    expect(engine.setPosition).toHaveBeenLastCalledWith('film_simulation_dial', p.id);
+  }
+  for (const id of commands) {
+    turn(id, 'ArrowRight');
+    turn(id, 'ArrowLeft');
+  }
+  expect(engine.rotate.mock.calls).toEqual(
+    commands.flatMap((id) => [
+      [id, 1],
+      [id, -1],
+    ]),
+  );
+  for (const id of buttons) {
+    const button = host.querySelector<HTMLButtonElement>('button[data-id="' + id + '"]');
+    expect(button, id).toBeTruthy();
+    button!.setPointerCapture = vi.fn();
+    button!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    expect(engine.press).toHaveBeenLastCalledWith(id, undefined);
+    button!.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    expect(engine.release).toHaveBeenLastCalledWith(id);
+  }
+  stop();
 });
