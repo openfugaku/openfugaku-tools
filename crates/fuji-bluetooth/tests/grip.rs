@@ -46,10 +46,11 @@ fn exact_packets() {
         (Buttons::Focus, 16),
         (Buttons::Shutter, 48),
         (Buttons::Movie, 64),
-        (Buttons::Zoom(Zoom::TeleFast), 1),
-        (Buttons::Zoom(Zoom::TeleSlow), 3),
-        (Buttons::Zoom(Zoom::WideFast), 4),
-        (Buttons::Zoom(Zoom::WideSlow), 12),
+        (Buttons::Zoom(Zoom::TeleSlow), 1),
+        (Buttons::Zoom(Zoom::TeleFast), 3),
+        (Buttons::Zoom(Zoom::WideSlow), 4),
+        (Buttons::Zoom(Zoom::WideFast), 12),
+        (Buttons::Lock, 128),
     ] {
         assert_eq!(button.packet(), [0, 0, byte]);
     }
@@ -87,6 +88,18 @@ fn focus_shutter_and_watchdog_do_not_extend_hold() {
         vec![[0, 0, 0], [0, 0, 16], [0, 0, 48], [0, 0, 0]]
     );
     assert_eq!(s.buttons(), ButtonState::Released);
+}
+#[test]
+fn lock_excludes_other_buttons_and_expires() {
+    let (mut s, w) = ready(VecDeque::new());
+    block_on(s.press(Buttons::Lock)).unwrap();
+    assert!(block_on(s.press(Buttons::Shutter)).is_err());
+    assert!(block_on(s.advance(Duration::from_millis(100))).unwrap());
+    block_on(s.press(Buttons::Shutter)).unwrap();
+    assert_eq!(
+        *w.lock().unwrap(),
+        vec![[0, 0, 0], [0, 0, 128], [0, 0, 0], [0, 0, 48]]
+    );
 }
 #[test]
 fn send_errors_cleanup_and_cleanup_errors_remain_owned() {
@@ -145,7 +158,7 @@ fn unsubscribe_and_reconnect_never_restore_held_input() {
     block_on(s.release()).unwrap();
     assert_eq!(
         *w.lock().unwrap(),
-        vec![[0, 0, 0], [0, 0, 3], [0, 0, 0], [0, 0, 0]]
+        vec![[0, 0, 0], [0, 0, 1], [0, 0, 0], [0, 0, 0]]
     );
     s.disconnected();
     assert!(s.into_peripheral().is_ok());

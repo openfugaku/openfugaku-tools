@@ -23,6 +23,9 @@ pub enum Buttons {
     Shutter,
     Movie,
     Zoom(Zoom),
+    /// The remote's lock slider. While it is on, the camera ignores the other
+    /// buttons. The hold limit applies here too: send it again to stay locked.
+    Lock,
 }
 impl Buttons {
     pub const fn packet(self) -> [u8; 3] {
@@ -34,10 +37,11 @@ impl Buttons {
                 Self::Focus => 0x10,
                 Self::Shutter => 0x30,
                 Self::Movie => 0x40,
-                Self::Zoom(Zoom::TeleFast) => 1,
-                Self::Zoom(Zoom::TeleSlow) => 3,
-                Self::Zoom(Zoom::WideFast) => 4,
-                Self::Zoom(Zoom::WideSlow) => 12,
+                Self::Zoom(Zoom::TeleSlow) => 1,
+                Self::Zoom(Zoom::TeleFast) => 3,
+                Self::Zoom(Zoom::WideSlow) => 4,
+                Self::Zoom(Zoom::WideFast) => 12,
+                Self::Lock => 0x80,
             },
         ]
     }
