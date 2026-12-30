@@ -4,7 +4,7 @@
 #pragma once
 #include "change.h"
 #include "toolkit.h"
-#define FADE_MS 180
+#define FADE_MS (fade_kind == NEW_PAGE ? 180 : 120)
 typedef void (*Animation)(int on, u32 kind, u32 axis, int from, int until, int ms, int curve, int, u64 loop, u64, u64,
                           u64, u64, void (*end)(void), u64 go_on);
 #define animation ((Animation)0x64f06f4)
@@ -16,22 +16,33 @@ typedef void (*Animation)(int on, u32 kind, u32 axis, int from, int until, int m
 #define PAGE_PLAYBACK 2
 // The firmware's motion between two pages, 0 = none. 4 = to or from a page behind a choice: until it ends the firmware
 // draws the page below once more, which must not be shown. It starts no other motion and draws no new page before it
-// has heard of the end, and our fade takes the place of the motion: fade_off() reports the end.
+// has heard of the end. Our fades take the place of the motion, so each of them reports it when it is over.
 #define MOTION (*(volatile u32*)0x5f8dd20)
-#define motion_ended ((void (*)(void))0x60c2d08)
+static void (*motion_end)(void);  // what the firmware does then: for some pages only this draws the new one
+static void motion_over(void) {
+  if (MOTION && motion_end) motion_end();
+}
 static u32 fade_before;  // the page before fade_page, the one shown; fade_at: start of the fade
 static void retry(void);
 static void fade_off(void) {
   fade_at -= FADE_MS;
   animation(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-  motion_ended();
+  motion_over();
   retry();
 }  // to the end
-// A fade that changes nothing: fade_off() is called after `ms`
-static void wait(int ms) { animation(1, 0x10, 0, 100, 100, ms, 0, 0, 0, 0, 0, 0, 0, fade_off, 0x60c2e34); }
+// A fade that changes nothing: fade_off() is called after `ms`. Fades are only started while the firmware draws or by
+// the end of one, never by a key: that comes in another task, and a step just being made would reach the screen broken
+// (the live view flashed through the menu)
+static int rest = 100;  // opacity of what takes part, once the fade is over
+static void wait(int ms) { animation(1, 0x10, 0, rest, rest, ms, 0, 0, 0, 0, 0, 0, 0, fade_off, 0x60c2e34); }
 // fade_next: page being built
 static int fade_running(void) { return fade_next != fade_page || clock_ms() - fade_at < FADE_MS + 120; }
-static void fade(u32 k) { fade_next = k; }  // the last call wins: a choice window lies above its page
+static int has_picture(u32 k) { return k <= PAGE_PLAYBACK; }
+static int playing;        // the last picture was a stored photo, not the live view; menus in between do not change it
+static void fade(u32 k) {  // the last call wins: a choice window lies above its page
+  fade_next = k;
+  if (has_picture(k)) playing = k == PAGE_PLAYBACK;
+}
 // The picture is built (replaces bl 0x64f04ec at 0x64f21dc): if the page has changed, the fade starts here
 int step(void) {
   headed = 0;
@@ -48,22 +59,27 @@ int step(void) {
     t = 0;
   }
   changing = 0;
-  if (fade_kind != NEW_PAGE && t < FADE_MS)  // only the new state takes part; afterwards all do, or wait() never ends
+  // Only the layers of an old state or of a rolling list take part. Otherwise all do, or wait() never ends
+  if (dying || (fade_kind == ROLL && t < FADE_MS))
     for (int i = 0; i < 21; i++)
       for (u32* k = *(u32**)(0x5ef4dd8UL + 16 * i); k; k = *(u32**)k) k[0x4c / 4] = IS_FRESH(i);
-  if (!t || (t < FADE_MS - 30 && !*(volatile u32*)0x5ef5278)) {  // the firmware sometimes aborts it: go on where it was
-    // A picture every 30 ms, and the firmware ends one step before the final value: aim one step beyond 100
-    int n = (FADE_MS - t) / 30, least = fade_kind == NEW_PAGE ? 20 : 0,
-        from = n > 1 ? least + (100 - least) * t / FADE_MS : 100;
-    if (fade_kind == ROLL)
-      animation(1, 1, 0, roll * (int)(FADE_MS - t) / FADE_MS, 0, FADE_MS - t, 0, 0, 0, 0, 0, 0, 0, 0, 0x60c2e34);
+  const int other = rest != (dying ? 0 : 100);
+  if (other) rest = 100 - rest;
+  // The firmware sometimes aborts it: go on where it was. An old state never stays, however late it was drawn, and what
+  // still runs for one must not take a whole page away
+  if (!t || other || (!*(volatile u32*)0x5ef5278 && (dying || t < FADE_MS - 30))) {
+    // A picture every 30 ms, and the firmware ends one step before the final value: aim one step beyond it
+    int n = t < FADE_MS ? (int)(FADE_MS - t) / 30 : 0, ms = n > 1 ? FADE_MS - (int)t : 30,
+        first = fade_kind == NEW_PAGE ? 20 : 100, from = n > 1 ? first + (rest - first) * (int)t / FADE_MS : rest;
+    if (fade_kind == ROLL && !dying)
+      animation(1, 1, 0, roll * ms / FADE_MS, 0, ms, 0, 0, 0, 0, 0, 0, 0, motion_over, 0x60c2e34);
     else
-      animation(1, 0x10, 0, from, n > 1 ? from + ((100 - from) * n + n - 2) / (n - 1) : 100, FADE_MS - t, 0, 0, 0, 0, 0,
-                0, 0, fade_off, 0x60c2e34);
+      animation(1, 0x10, 0, from, n > 1 ? from + ((rest - from) * n + (rest ? n - 2 : 0)) / (n - 1) : rest, ms, 0, 0, 0,
+                0, 0, 0, 0, fade_off, 0x60c2e34);
   }
+  dying = 0;
   return ((int (*)(void))0x64f04ec)();
 }
-static int has_picture(u32 k) { return k <= PAGE_PLAYBACK; }
 static int was(int (*f)(u32)) {
   return f(fade_page) || (fade_running() && f(fade_before));
 }  // was true for the page the fade comes from
@@ -78,10 +94,11 @@ static void fixed_page(u32 k) {
 // reported
 void motion(int on, u32 kind, u32 axis, int from, int until, int ms, int curve, int x, u64 s, u64 a, u64 b, u64 c,
             u64 d, void (*end)(void)) {
+  if (on) motion_end = end;
   if (on && kind == 1 && MENU_OPEN) {
     kind = 0x10;
     axis = 0;
-    from = until = 100;
+    from = until = rest;
     ms = 30;
     curve = 0;
   }

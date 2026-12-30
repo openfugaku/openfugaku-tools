@@ -8,17 +8,19 @@
 #define PAGE_START 26  // its number for the fade (fade.h)
 #define COLUMNS 4      // icons in a row; more categories make a second row
 static int start;      // the start page is shown, not a list
-static int aim = -1;   // category to which the keys lead; the firmware follows step by step (-1 = it is there)
-static u32 aimed;      // when that was chosen, time in ms
-// Has the firmware draw the page once more. While the other part of the menu is being loaded, it only does that twice a
-// second, and the new icon would light up late.
-static void draw_again(void) { ((void (*)(int))0x30f8cc8)(2); }
 static int row_count_of(int tabs) { return (tabs + COLUMNS - 1) / COLUMNS; }
 // The mark and, quietly, the version, each 34 from the top and from its side: the place of the title on other pages
 static void start_head(El* e) {
   brand(e, EDGE + 2);
   draw(text_element(e, store_text(INTERFACE_VERSION), RIGHT + 2, Y_HEAD - 34, 24, DIM, 1, 0));
 }
+// A key shows in the very next picture: the new icon is lit at once, and only the one that was left dies away, without
+// its colour, so that there is never more than one in the accent colour. With OK the others step back at once: Setup
+// and Net take up to a second to load, and the photographer sees that the key has arrived.
+#define BACKGROUND 0x35322d
+#define ENTERED 64
+static u32 entering;  // OK was pressed and the category does not show yet: time in ms
+static int tone(int state, int i) { return i == (state & 63) ? 2 : state < ENTERED; }  // 2 = lit, 0 = stepped back
 // Icon i of `tabs`; `symbol` is the firmware's own image of the category
 static void start_icon(El* e, int i, int tabs, u32 symbol, u32 name, int chosen) {
   int lines = row_count_of(tabs), columns = tabs < COLUMNS ? tabs : COLUMNS, cell = 588 / columns,
@@ -27,16 +29,17 @@ static void start_icon(El* e, int i, int tabs, u32 symbol, u32 name, int chosen)
   if (symbol == 0x1d3) symbol = 0x2d2;  // Movie
   static Selection s;
   static int before;
+  if (entering) chosen |= ENTERED;
   if (!i) before = selected_before(&s, chosen, PAGE_START);
-  int lit = i == chosen, turns = before >= 0 && (lit || i == before);
-  for (int k = !turns; k < 2; k++) {  // when it changes: first the old state, then the new one over it
-    int on = k ? lit : !lit;
-    if (turns && k) {
-      fresh = 1;
-      draw(box(e, x - 72, y - 4, 144, h + 48, 0, 100));
-    }
-    draw(image(e, IMAGE_CATEGORY_IMAGE + symbol - 0x2c9, x - w / 2, y, w, h, on ? GOLD : QUIET));
-    draw(text_element(e, name, x, y + h + 13, 28, on ? BRIGHT : MUTED, 2, 0));
+  int now = tone(chosen, i), old = before < 0 || now == 2 ? now : tone(before, i);
+  for (fresh = 0; fresh <= (old != now); fresh++) {  // the new state and, dying away over it, the old one
+    int t = fresh ? old : now;
+    dying |= fresh;
+    draw(image(e, IMAGE_CATEGORY_IMAGE + symbol - 0x2c9, x - w / 2, y, w, h,
+               t == 2 ? fresh ? AFTERGLOW : GOLD
+               : t    ? QUIET
+                      : BACKGROUND));
+    draw(text_element(e, name, x, y + h + 13, 28, t == 2 ? BRIGHT : t ? MUTED : BACKGROUND, 2, 0));
   }
   fresh = 0;
 }

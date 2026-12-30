@@ -19,10 +19,7 @@ static El* quick_menu(El* e, int x, int y) {
     named = 0;
     return box(e, 0, 0, 640, 480, 0, 100);
   }
-  if (e->type == 14 && (e->w == 160 || e->w == 220)) {
-    static Selection field;
-    return gold_mark(e, &field, x0 - 17, y0 + 37, 3, 20);
-  }
+  if (e->type == 14 && (e->w == 160 || e->w == 220)) return box(e, x0 - 17, y0 + 37, 3, 20, GOLD, 100);
   if (b == 0xbbf) return 0;  // "ISO": already part of the value
   if ((e->image >> 24) != 0xff || !b || s < 0 || s > 3 || z < 0 || z > 3) return 0;
   int l;

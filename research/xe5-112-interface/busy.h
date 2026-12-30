@@ -1,15 +1,15 @@
-// While the camera stores a photo (that takes a moment when a recipe uses clarity) or cleans the sensor: one large word
-// that says so, with a soft light going through it, and small below it the mark. The splash screen has the same two
-// places the other way round. This replaces the firmware's pages "STORING" and "SENSOR CLEANING" together with their
-// wheel of dots, and costs no time: the camera goes on working behind it.
+// While the camera stores a photo (that takes a moment when a recipe uses clarity) or cleans the sensor: one quiet word
+// in the middle that says so, with a soft light going through it, and near the lower edge, smaller still, the mark.
+// This replaces the firmware's pages "STORING" and "SENSOR CLEANING" together with their wheel of dots, and costs no
+// time: the camera goes on working behind it.
 #pragma once
 #include "bye.h"
 #define PAGE_BUSY 28       // its number for the fade (fade.h)
 #define SCENE_STORED 208   // these two are black, for a moment after a photo was stored
 #define SCENE_CLEANED 714  // or the sensor was cleaned: there the word goes out
-#define S_BUSY 60          // 96 pixels in the viewfinder; the firmware leaves out text with more than about 100
+#define S_BUSY 30          // the size of a title
 #define LIGHT_MS 1500      // one way of the light through the word
-#define LIGHT_W 170        // it reaches this far to both sides
+#define LIGHT_W 90         // it reaches this far to both sides
 #define LEAST 42           // how bright the word is without it, in %
 #define UNLIT 0x66635a     // the same as a colour
 #define OUT_MS 240
@@ -36,7 +36,7 @@ static void busy_page(int kind) {
   if (!busy_until || t - busy_until > 500) busy_at = t;
   u32 out = kind == DONE ? (t - busy_until) * 100 / OUT_MS : 0;
   if (kind != DONE) {
-    busy_until = t | 1;
+    busy_until = stamp();
     shown = kind == CLEANING ? 0x20c : busy_text;
   }
   screen720 = 1;
@@ -51,8 +51,8 @@ static void busy_page(int kind) {
     draw(box(m, 0, 0, OUR_W, 480, 0, out < 100 ? (int)out : 100));
   }
   m->a48 = 2;
-  int w = 40 * 74 / 100 * across(1) / 100;
-  draw(image(m, IMAGE_SMALL_MARK, (OUR_W - w) / 2, 404, w, 40, DIM));
+  int w = 28 * 74 / 100 * across(1) / 100;
+  draw(image(m, IMAGE_SMALL_MARK, (OUR_W - w) / 2, 416, w, 28, DIM));
   w = 0;
   if ((id = capitalize(TEXT(shown, 0), german(), 1))) {
     int h = fit_name(id, S_BUSY, OUR_W - 2 * MARGIN, 0), b = text_width(slot_text(id), h, 0);
