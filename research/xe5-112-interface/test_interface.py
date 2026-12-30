@@ -93,7 +93,22 @@ class PackTests(unittest.TestCase):
         decoder = lzma.LZMADecompressor(
             format=lzma.FORMAT_RAW, filters=[build.LZMA_FILTER]
         )
-        self.assertEqual(decoder.decompress(stream, len(unpacked)), unpacked)
+        self.assertEqual(
+            decoder.decompress(stream, len(unpacked)), build.absolute(unpacked)
+        )
+
+    def test_calls_of_one_function_become_the_same_word(self) -> None:
+        calls = struct.pack("<4I", 0x94000010, 0xD503201F, 0x9400000E, 0x97FFFFFD)
+        self.assertEqual(
+            struct.unpack("<4I", build.absolute(calls)),
+            (0x94000010, 0xD503201F, 0x94000010, 0x94000000),
+        )
+
+    def test_addresses_in_one_page_become_the_same_word(self) -> None:
+        # adrp x0 to the third page of the data: from its first and from its second page
+        code = struct.pack("<1025I", 0xD0000000, *[0xD503201F] * 1023, 0xB0000000)
+        words = struct.unpack("<1025I", build.absolute(code))
+        self.assertEqual((words[0], words[-1]), (0xD0000000, 0xD0000000))
 
     def test_constants_without_room_for_the_marker_are_refused(self) -> None:
         for constants in (bytearray(255), bytearray(b"\1" * 256)):
@@ -134,6 +149,27 @@ class NameTests(unittest.TestCase):
         words = self.words | {"german_text": {"X": "x" * (names.LONGEST + 1)}}
         with self.assertRaises(SystemExit):
             names.header(words)
+
+    def test_german_names_are_found_by_the_checksum_of_the_text(self) -> None:
+        """The way plain_german in menu.c goes through the table."""
+        texts = self.words["german_text"]
+        steps, found = names.german_table(texts)
+        for text, name in texts.items():
+            key = place = 0
+            for place in range(len(texts)):
+                key += int.from_bytes(steps[3 * place : 3 * place + 3], "little")
+                if key >= names.checksum(text):
+                    break
+            with self.subTest(text=text):
+                self.assertEqual(key, names.checksum(text))
+                self.assertEqual(found.split("\n")[place], name)
+
+    def test_texts_with_the_same_checksum_are_refused(self) -> None:
+        with (
+            unittest.mock.patch.object(names, "checksum", return_value=1),
+            self.assertRaises(SystemExit),
+        ):
+            names.german_table({"A": "a", "B": "b"})
 
     def test_longer_german_entries_come_first(self) -> None:
         """The interface takes the first entry that fits the beginning of a name."""
@@ -207,6 +243,33 @@ class BuildTests(unittest.TestCase):
     def test_everything_fits_the_free_area(self) -> None:
         self.assertLessEqual(self.result["end"], build.FREE_AREA_END)
         self.assertLessEqual(build.FREE_AREA + self.result["code"], build.FREE_AREA_END)
+
+    def test_data_that_reaches_the_next_image_is_refused(self) -> None:
+        # .unpacked and the room of unpack.c share one image of the firmware (interface.ld)
+        room = 0x8E9608 - 0x8C5000 - 0x2200
+        for size, fits in ((room - 0x100, True), (room + 0x100, False)):
+            directory = self.directory / f"data-{size:x}"
+            directory.mkdir()
+            source = directory / "data.S"
+            source.write_text(
+                f"""
+                .section .text.start, "ax"
+                .global _start
+                _start: .quad table, room, data_packed
+                .section .rodata, "a"
+                table: .zero {size}
+                .section .bss.work, "aw", @nobits
+                room: .zero 0x2200
+                """
+            )
+            compiler = build.Compiler(CLANG, LLD, directory, log=False)
+            objects = [compiler.compile(source)]
+            with self.subTest(size=hex(size)):
+                if fits:
+                    compiler.link(objects, b"packed")
+                else:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        compiler.link(objects, b"packed")
 
     def test_every_hook_leads_into_the_payload(self) -> None:
         words = {word["address"]: word for word in self.patch["words"]}

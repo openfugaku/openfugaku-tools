@@ -23,10 +23,10 @@ WEIGHTS = [500, 640]
 # Only these characters exist in bold (shutter speed, aperture, ISO, program, FS1); their points come first.
 BOLD = set('0123456789/.,fFISOAHLPMCTBUEs+-\u00b1"')
 GERMAN = "\u00c4\u00d6\u00dc\u00e4\u00f6\u00fc\u00df"
-OTHERS = "ÄÖÜäöüßéèêàâçôûùîïëñóíáú°±×µ²³·–—…•’‘“”„«»©®™∞→←↑↓−÷¿¡"
+OTHERS = "ÄÖÜäöüßéèêàâçôûùîïëñóíáú°±·–’“”„«»→←¿¡"
 LATIN = {chr(code) for code in range(0x20, 0x7F)} | set(OTHERS)
 CHARACTERS = sorted(BOLD) + sorted(LATIN - BOLD)
-KERNING_FROM = 26  # smaller pairs are dropped, in 1/1000 em
+KERNING_FROM = 30  # smaller pairs are dropped, in 1/1000 em
 
 
 def tables(font: TTFont, tag: str, feature: str) -> list[Any]:

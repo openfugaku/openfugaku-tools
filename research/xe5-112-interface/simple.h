@@ -35,7 +35,7 @@ struct Page {
 // want_simple: the menu to open; simple, movie: the open menu is the simple one, that of movie mode; switched: it opens
 // at the first category, not where it was closed
 static int simple, movie, switched;
-static int pairing;  // the full menu opens once, at Net > Bluetooth (pair() in menu.c)
+static u32 net_entry;  // the full menu opens once, at this entry of Net (open_in_net() in menu.c)
 #define SETUP (SIMPLE_TABS - 1)
 #define FULL_SETUP SIMPLE_PAGES  // its list in the full menu: the usual one with our rows
 #define TABLES (SIMPLE_PAGES + 1)
@@ -51,6 +51,7 @@ static Page* menu_page(int i) { return i < COPIES ? &menu_pages[i] : PAGE(STOCK_
 #define SETUP_CATEGORY 0x12c
 #define NET_CATEGORY 0x12d
 #define BLUETOOTH_ITEM 0x249
+#define USB_ITEM 0x24e
 #define BLUETOOTH_PAGE 0x18f7840
 #define FLASH_PAGE PAGE(0x1994ff8)
 #define SETUP_PAGE PAGE(0x1dc0370)
@@ -142,7 +143,7 @@ static void prepare_menu(void) {
   if (!ready) collect_menus();
   movie = MOVIE_MODE;
   int photo = !movie && !PLAYBACK_MODE;
-  simple = want_simple && photo && !pairing;
+  simple = want_simple && photo && !net_entry;
   label_row(SWITCH_LABEL, SWITCH_NAMES[simple][!german()]);
   label_row(ACCENT_LABEL, ACCENT_NAME[!german()]);
   for (int i = 0; i < SIMPLE_PAGES; i++) {
@@ -155,10 +156,10 @@ static void prepare_menu(void) {
   root_items[SIMPLE_TABS].item = simple ? END_OF_LIST : MOVIE_CATEGORY;
   root_items[SIMPLE_TABS].page = simple ? 0 : PAGE(0x19d40a0);  // an end is only an end without a page
   if (simple) switched = 1;                                     // the simple menu always opens at the recipes
-  if (pairing) {
-    pairing = 0;
+  if (net_entry) {
     LAST_CATEGORY[0] = LAST_CATEGORY_COPY[0] = NET_CATEGORY;
-    LAST_CATEGORY[1] = LAST_CATEGORY_COPY[1] = BLUETOOTH_ITEM;
+    LAST_CATEGORY[1] = LAST_CATEGORY_COPY[1] = net_entry;
+    net_entry = 0;
     return;
   }
   u32 last = LAST_CATEGORY[0], first = root_items[0].item;

@@ -96,14 +96,16 @@ static El* level(El* e, int x, int y) {
   film_side = n;
   u32 b = e->image & 0xffffff;
   if (e->type == 14 && e->w == 640) return box(e, 0, 0, 640, 480, 0, 100);
+  static int width;  // of the value: "dB" follows it
   if (e->type == 15) {
     if (y == 15) page_title(e, read_text(e));
+    else if (y == 223) write_text(e, "dB", EDGE + width + 8, FILM_CENTRE - 6, S_TEXT, FAINT, 0, 0);
     else wrap(e, EDGE, 400, RIGHT - EDGE, S_TEXT, 32, PHOTO_BRIGHT, 0);
     return 0;
   }
   if ((e->type == 19 || e->type == 80) && y == 223) {
     u32 id = read_text(e);
-    if (id) draw(text_element(e, id, EDGE, FILM_CENTRE - 22, 46, PHOTO_BRIGHT, 0, 0));
+    if (id) width = fit_text(e, id, EDGE, FILM_CENTRE - 22, 46, 200, PHOTO_BRIGHT, 0, 0);
     return 0;
   }
   if (b == 0xa0) {
@@ -112,9 +114,10 @@ static El* level(El* e, int x, int y) {
     color(k, FAINT);
     return k;
   }
-  int full = x == 91 && e->w == 10 ? 362 : x == 90 && e->w == 10 ? 302 : 0;  // filled column (volume), knob
+  const int knob = (u32)(u64)e >= 0x6756000 || (u32)(u64)e < 0x6754000;  // of the display; else the microphone's column
+  int full = e->w != 10 ? 0 : x == 91 ? 362 : x == 90 ? knob ? 302 : 350 : 0;
   if (b || !full) return 0;
-  int left = full == 362 ? full - e->h : y - 74;
+  int left = full != 302 ? full - e->h : y - 74;
   if (left < 0) left = 0;
   if (left > full) left = full;
   draw(box(e, SCALE_X, SCALE_TOP, 2, SCALE_H, FAINT, 100));
@@ -208,7 +211,7 @@ static El* custom_settings(El* e, int x, int y) {
     return 0;
   }
   if (x == 145 && (e->type == 15 || e->type == 80 || e->type == 19)) {
-    u32 id = read_text(e);
+    u32 id = typed_name(e);
     if (id) fit_text(e, id, LEFT + 64, h, S_ROW, RIGHT - LEFT - 64, on ? BRIGHT : NORMAL, 0, 0);
   }
   return 0;

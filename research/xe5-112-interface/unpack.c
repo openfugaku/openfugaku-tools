@@ -1,4 +1,4 @@
-// Unpacks the drawing code, type, icons and texts (LZMA, raw stream, lc 0, lp 0, pb 0) from the free area to their
+// Unpacks the drawing code, type, icons and texts (LZMA, raw stream, lc 0, lp 2, pb 2) from the free area to their
 // place in an image of the firmware. The firmware reloads its images at start-up, so this happens at the first drawing
 // and is checked at every one.
 #include "element.h"
@@ -41,16 +41,20 @@ static u32 reverse_tree(W* p, int n) {
   }
   return r;
 }
-static u32 long_mark(W* p) {
-  if (!get_bit(p)) return tree(p + 2, 3);
-  if (!get_bit(p + 1)) return 8 + tree(p + 10, 3);
-  return 16 + tree(p + 18, 8);
+static u32 long_mark(W* p, u32 at) {  // at: place within a word, 0-3
+  if (!get_bit(p)) return tree(p + 2 + 8 * at, 3);
+  if (!get_bit(p + 1)) return 8 + tree(p + 34 + 8 * at, 3);
+  return 16 + tree(p + 66, 8);
 }
 #define LIT 1200
-static void unpack(u8* z, u8* end, W* p) {  // p: room for the probabilities
-  for (int i = 0; i < LIT + 768; i++) p[i] = 1024;
-  W *is_match = p, *is_rep = p + 12, *r0 = p + 24, *r1 = p + 36, *r2 = p + 48, *r0l = p + 60, *len = p + 80,
-    *rep_len = p + 360, *pos_slot = p + 640, *special = p + 900, *off = p + 1040;
+#define PROBABILITIES (LIT + 4 * 768)
+// Behind the data in the same image of the firmware (interface.ld)
+static __attribute__((section(".bss.work"), aligned(256))) W work[PROBABILITIES];
+static void unpack(u8* z, u8* end) {
+  W* p = work;
+  for (int i = 0; i < PROBABILITIES; i++) p[i] = 1024;
+  W *is_match = p, *is_rep = p + 48, *r0 = p + 60, *r1 = p + 72, *r2 = p + 84, *r0l = p + 96, *len = p + 144,
+    *rep_len = p + 466, *pos_slot = p + 788, *special = p + 1044, *off = p + 1184;
   const u8* start = z;
   input = data_packed + 1;
   range = 0xffffffff;
@@ -58,8 +62,9 @@ static void unpack(u8* z, u8* end, W* p) {  // p: room for the probabilities
   for (int i = 0; i < 4; i++) value = value << 8 | *input++;
   u32 s = 0, d0 = 0, d1 = 0, d2 = 0, d3 = 0;
   while (z < end) {
-    if (!get_bit(is_match + s)) {
-      W* l = p + LIT;
+    u32 at = (u64)z & 3;
+    if (!get_bit(is_match + 4 * s + at)) {
+      W* l = p + LIT + 768 * at;
       u32 m = 1;
       if (s >= 7) {
         u32 v = z[-(long)d0 - 1];
@@ -79,7 +84,7 @@ static void unpack(u8* z, u8* end, W* p) {  // p: room for the probabilities
     u32 n;
     if (get_bit(is_rep + s)) {
       if (!get_bit(r0 + s)) {
-        if (!get_bit(r0l + s)) {
+        if (!get_bit(r0l + 4 * s + at)) {
           s = s < 7 ? 9 : 11;
           *z = z[-(long)d0 - 1];
           z++;
@@ -99,13 +104,13 @@ static void unpack(u8* z, u8* end, W* p) {  // p: room for the probabilities
         d1 = d0;
         d0 = t;
       }
-      n = long_mark(rep_len);
+      n = long_mark(rep_len, at);
       s = s < 7 ? 8 : 11;
     } else {
       d3 = d2;
       d2 = d1;
       d1 = d0;
-      n = long_mark(len);
+      n = long_mark(len, at);
       s = s < 7 ? 7 : 10;
       u32 k = tree(pos_slot + (n < 4 ? n : 3) * 64, 6);
       d0 = k;
@@ -136,9 +141,19 @@ static void unpack(u8* z, u8* end, W* p) {  // p: room for the probabilities
     }
   }
 }
+// Calls and page addresses are packed with their target (absolute() in build.py): back to the distance, then the
+// checksum
 static int sum_matches(void) {
-  u32 s = 0;
-  for (const u32* p = (const u32*)DATA_PLACE; p < (const u32*)data_end; p++) s += *p;
+  u32 s = 0, i = 0;
+  for (u32* p = (u32*)DATA_PLACE; p < (u32*)data_end; p++, i++) {
+    u32 w = *p;
+    if (w >> 26 == 0x25) w = 0x94000000 | ((w - i) & 0x3ffffff);
+    if ((w & 0x9f000000) == 0x90000000) {
+      u32 page = ((w >> 3 & 0x1ffffc) | (w >> 29 & 3)) - (i >> 10);
+      w = (w & 0x9f00001f) | (page & 3) << 29 | (page & 0x1ffffc) << 3;
+    }
+    s += * p = w;
+  }
   return s == data_sum;
 }
 // The new code has to reach memory before any core fetches it
@@ -161,7 +176,7 @@ int ensure_data(void) {
   if (data_state < 0) return 0;
   data_state = 0;
   if (tries++ < 20) {
-    unpack(DATA_PLACE, data_end, (W*)(((u64)data_end + 255) & ~255UL));
+    unpack(DATA_PLACE, data_end);
     int whole = sum_matches();
     if (whole) publish(DATA_PLACE, data_end);
     data_state = whole;
