@@ -92,6 +92,17 @@ impl Ntp {
     }
 }
 
+/// A time when the access point carries no frames, as when a station moves
+/// out of range in the middle of a transfer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Outage {
+    /// TCP payload bytes the station delivers to the host before the outage.
+    pub after_bytes: u64,
+    /// How long every frame in either direction is lost.
+    pub milliseconds: u64,
+}
+
 /// One configured access point and its attached virtual network. A present
 /// WPA2 passphrase advertises RSN/CCMP; absence advertises an open network.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -115,6 +126,9 @@ pub struct AccessPoint {
     /// its imports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pc: Option<crate::pc::PcOptions>,
+    /// One outage, once the station has delivered enough to the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outage: Option<Outage>,
 }
 
 impl AccessPoint {
@@ -157,6 +171,13 @@ impl AccessPoint {
         }
         if let Some(ntp) = &self.ntp {
             ntp.validate()?;
+        }
+        if self
+            .outage
+            .as_ref()
+            .is_some_and(|outage| outage.milliseconds == 0)
+        {
+            return Err("virtual access point outage must last at least 1 ms".into());
         }
         Ok(())
     }
@@ -300,6 +321,11 @@ pub struct Network {
     polls: u64,
     dns_questions: u64,
     ntp_requests: u64,
+    /// TCP payload bytes the station has delivered to the host, in order.
+    delivered: u64,
+    /// When the configured outage ends, while it lasts.
+    outage_end_ms: Option<u64>,
+    outage_over: bool,
     pc: crate::pc::Pc,
     /// The station's latest IPv4 packets: protocol, destination and, for
     /// TCP and UDP, ports and TCP flags.
@@ -357,6 +383,9 @@ impl Network {
             "polls": self.polls,
             "dns_questions": self.dns_questions,
             "ntp_requests": self.ntp_requests,
+            "delivered": self.delivered,
+            "outage_end_ms": self.outage_end_ms,
+            "outage_over": self.outage_over,
             "pc": self.pc.fingerprint(),
             "recent": self.recent,
         })
@@ -370,8 +399,31 @@ impl Network {
         self.lease.as_ref()
     }
 
+    /// Whether the configured outage is under way at `now_ms`. It starts
+    /// once the station has delivered its bytes.
+    fn silent(&mut self, ap: &AccessPoint, now_ms: u64) -> bool {
+        let Some(outage) = &ap.outage else {
+            return false;
+        };
+        if self.outage_over || self.delivered < outage.after_bytes {
+            return false;
+        }
+        let end = *self
+            .outage_end_ms
+            .get_or_insert(now_ms.saturating_add(outage.milliseconds));
+        if now_ms < end {
+            return true;
+        }
+        self.outage_end_ms = None;
+        self.outage_over = true;
+        false
+    }
+
     /// Consume one Ethernet frame from the station and return frames for it.
     pub fn receive(&mut self, ap: &AccessPoint, frame: &[u8], now_ms: u64) -> Vec<Vec<u8>> {
+        if self.silent(ap, now_ms) {
+            return Vec::new();
+        }
         let Ok(ethernet) = EthernetFrame::new_checked(frame) else {
             return Vec::new();
         };
@@ -404,6 +456,9 @@ impl Network {
     /// Poll host-side TCP streams and produce any newly available frames.
     pub fn poll(&mut self, ap: &AccessPoint, now_ms: u64) -> Vec<Vec<u8>> {
         self.polls = self.polls.saturating_add(1);
+        if self.silent(ap, now_ms) {
+            return Vec::new();
+        }
         let mut frames = match &ap.pc {
             Some(pc) => self.pc.poll(pc, (pc.mac, ap.host), now_ms),
             None => Vec::new(),
@@ -887,6 +942,7 @@ impl Network {
                         }
                         connection.guest_next =
                             connection.guest_next.wrapping_add(payload.len() as u32);
+                        self.delivered = self.delivered.saturating_add(payload.len() as u64);
                     }
                     if !remove {
                         frames.push(Self::tcp_segment(
@@ -1319,6 +1375,7 @@ mod tests {
             wpa2_passphrase: None,
             ntp: None,
             pc: None,
+            outage: None,
         }
     }
 
@@ -1805,6 +1862,72 @@ mod tests {
         let count = host.read(&mut received).unwrap();
         assert_eq!(&received[..count], request);
     }
+
+    #[test]
+    fn an_outage_loses_every_frame_until_it_ends() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut ap = ap();
+        ap.local_port = listener.local_addr().unwrap().port();
+        ap.outage = Some(Outage {
+            after_bytes: 4,
+            milliseconds: 100,
+        });
+        ap.validate().unwrap();
+        let mut network = Network {
+            guest_mac: Some([2, 0, 0, 0, 0, 2]),
+            ..Default::default()
+        };
+        let syn = tcp_packet(40001, 443, 2000, 0, (true, false, false, false), &[]);
+        let frames = network.receive(&ap, &syn, 0);
+        let ethernet = EthernetFrame::new_checked(&frames[0]).unwrap();
+        let ip = Ipv4Packet::new_checked(ethernet.payload()).unwrap();
+        let server = TcpPacket::new_checked(ip.payload()).unwrap().seq_number().0 as u32 + 1;
+        let segment = |seq, payload: &[u8]| {
+            tcp_packet(
+                40001,
+                443,
+                seq,
+                server,
+                (false, true, false, false),
+                payload,
+            )
+        };
+        network.receive(&ap, &segment(2001, &[]), 1);
+        let (mut host, _) = listener.accept().unwrap();
+        host.set_read_timeout(Some(std::time::Duration::from_millis(200)))
+            .unwrap();
+        // The fourth byte is acknowledged, and the outage starts.
+        assert!(!network.receive(&ap, &segment(2001, b"abcd"), 10).is_empty());
+        assert!(network.receive(&ap, &segment(2005, b"efgh"), 20).is_empty());
+        host.write_all(b"reply").unwrap();
+        assert!(network.poll(&ap, 109).is_empty());
+        // It ends 100 ms later: the retransmission and the host's bytes
+        // cross.
+        let mut frames = network.receive(&ap, &segment(2005, b"efgh"), 110);
+        assert!(!frames.is_empty());
+        let replied = |frames: &[Vec<u8>]| frames.iter().any(|frame| frame.ends_with(b"reply"));
+        for _ in 0..500 {
+            if replied(&frames) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            frames = network.poll(&ap, 111);
+        }
+        assert!(replied(&frames));
+        let mut received = [0u8; 8];
+        host.read_exact(&mut received).unwrap();
+        assert_eq!(&received, b"abcdefgh");
+        // One outage: later frames cross at once.
+        assert!(
+            !network
+                .receive(&ap, &segment(2009, b"ijkl"), 500)
+                .is_empty()
+        );
+        ap.outage.as_mut().unwrap().milliseconds = 0;
+        assert!(ap.validate().is_err());
+    }
+
     #[test]
     fn checkpoint_validation_accepts_idle_and_dhcp_roundtrip() {
         let ap = ap();
