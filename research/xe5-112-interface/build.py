@@ -114,9 +114,9 @@ LZMA_FILTER = {
     "id": lzma.FILTER_LZMA1,
     "preset": 9 | lzma.PRESET_EXTREME,
     "lc": 0,
-    "lp": 0,
-    "pb": 0,
-    "nice_len": 273,
+    "lp": 2,
+    "pb": 2,
+    "mf": lzma.MF_BT2,
     "depth": 2000,
 }
 
@@ -185,6 +185,19 @@ def read_elf(path: pathlib.Path) -> Linked:
     return Linked(code, constants, symbols, end)
 
 
+def absolute(data: bytes) -> bytes:
+    """Every `bl` and `adrp` with its target instead of the distance: the same target looks the same and packs better."""
+    words = []
+    for i, word in enumerate(struct.unpack(f"<{len(data) // 4}I", data)):
+        if word >> 26 == 0x25:
+            word = 0x94000000 | (word + i) & 0x3FFFFFF
+        elif word & 0x9F000000 == 0x90000000:
+            page = (word >> 3 & 0x1FFFFC | word >> 29 & 3) + (i >> 10)
+            word = word & 0x9F00001F | (page & 3) << 29 | (page & 0x1FFFFC) << 3
+        words.append(word)
+    return struct.pack(f"<{len(words)}I", *words)
+
+
 def pack(constants: bytes | bytearray) -> tuple[bytes, bytes]:
     """The constants as they lie in memory (with the marker at their end) and as a raw LZMA stream."""
     if len(constants) % 256 or any(constants[-4:]):
@@ -192,7 +205,14 @@ def pack(constants: bytes | bytearray) -> tuple[bytes, bytes]:
             "the constants need 256-byte alignment and four free bytes at their end"
         )
     marked = bytes(constants[:-4]) + MARKER
-    return marked, lzma.compress(marked, format=lzma.FORMAT_RAW, filters=[LZMA_FILTER])
+    data = absolute(marked)
+    streams = [  # short matches pack this data better, how short is a matter of luck
+        lzma.compress(
+            data, format=lzma.FORMAT_RAW, filters=[LZMA_FILTER | {"nice_len": length}]
+        )
+        for length in range(16, 72, 4)
+    ]
+    return marked, min(streams, key=len)
 
 
 def find_clang() -> str:

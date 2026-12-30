@@ -30,7 +30,12 @@ and the card builder checks every word it replaces.
 - **Live view:** shutter speed, aperture, ISO and an exposure scale in one bar
   below the picture; film simulation, image quality and battery above it. The
   information display, the level and the grid follow the same style. With the
-  camera held upright, the same elements are arranged for that position.
+  camera held upright, the same elements are arranged for that position. What
+  changes the next picture (teleconverter, self-timer, drive mode, flash, locks)
+  stands in one row below the film simulation, the sign of the eye or subject
+  detection in the bar. Warnings of the camera appear as text below the upper
+  row. States that last, such as white balance or shutter type, are left to the
+  information display.
 - **Focus and subject frames:** the same fine frames with rounded corners, in a
   warm white, a calm green and a calm red.
 - **Magnified picture:** the factor stands at the upper left, 3x to 12x for the
@@ -40,6 +45,13 @@ and the card builder checks every word it replaces.
   which takes a moment with clarity in the recipe, or that the sensor is being
   cleaned. A soft light goes through it, and the mark stands small below. This
   replaces the window with the wheel of dots and takes no longer.
+- **Text entry:** names, author and copyright, file and folder names, network
+  keys and addresses share one page. The typed text stands large above plain
+  letters, and the character to change has the accent colour.
+- **C1 to C7:** each place shows its sign and its name in one line, also while
+  its settings are edited. An empty place asks whether to create it.
+- **Quick menu:** names and values without tiles, with 16, 12, 8 or 4 fields.
+  The pages where its fields are chosen look the same, with names only.
 - **Movies:** format and remaining time in one line, and while recording a red
   dot with the elapsed time and a thin red frame.
 - **Playback:** the exposure data at the same places as in the live view, and
@@ -86,9 +98,9 @@ LLD 23.1.4, the one of `marble_init.bin` also only with the card tool of `d518c6
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 79,616        | `c7d98d6766cac9bca2ceaeda8f72830d8b7722275c54cbe7f808ca30d27cc1a7` |
-| `ffboot.bin`      | 1,031,775,232 | `334088b08d15eab027d79feb64c14c9343a5268e5af06981560e486400df86f5` |
-| `marble_init.bin` | 230,912       | `dff6aab567b54b5328668f816902e7bb8dc62eadebcd898d67b4eae3725491c9` |
+| `interface.bin`   | 80,640        | `8917f1a711edc76b39b8b9c398ca1e87b0205cd8fae712c8bdd4f77070499210` |
+| `ffboot.bin`      | 1,031,775,232 | `c0b4527e5541581f825591eccaa47cc55bf3e189cac0e866c98de9e89caa2379` |
+| `marble_init.bin` | 230,912       | `8a333a5868255ab141fade6f6fb16a5fcfe363e9d4606b565e5d8992a5cd0736` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -261,6 +273,22 @@ it draws, 1.1.9 was wrong or still wandering in 2 of 9 key sequences and 1.1.10 
 none, also with every key 350 ms late. That keys wait this long on the camera is
 an assumption; this version has not run on one yet.
 
+The owner of the camera also named pages that stayed on the screen although the
+next one was open, after a second key in quick succession: ISO Auto, the recipes
+behind FS1 to FS3, and face and eye detection. The firmware moves such a page in
+and draws no other one before that motion has ended. The interface fades instead,
+and now reports the end of its fade in place of the motion (`fade.h`). The list of
+paired devices was empty because the firmware draws their names after the mark of
+the selected row, and later than all other names.
+
+For this version a tool walks through the whole menu in the emulator. It opens
+every row with OK and with RIGHT, also with a second key 60 and 180 ms later,
+takes values, goes back, and compares page, row and picture; the pictures were
+looked at as well. It found four more faults: the list behind an occupied place of
+C1 to C7 was black, the Flash list stayed empty after BACK, the list for adding
+display settings to "My menu" was the firmware's, and the quick menu with 12, 8 or
+4 fields kept its tiles.
+
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
 German; the emulator also in English and with single pages in Spanish, Chinese
@@ -275,16 +303,19 @@ photographs that matter.
   menus.
 - After a change of language, the interface's own two rows in Setup keep the old
   language until the menu is opened again.
-- Pairing with a smartphone starts from the full menu only. In the simple menu,
-  "Pair new device" leads to that page of the full menu, where it takes one more
-  press.
+- The simple menu borrows the connection mode and the pages behind Bluetooth from
+  the full menu. The first one takes about two seconds to open, and the screen is
+  dark meanwhile. BACK leads to the list in the full menu and then out of the
+  menu; the next MENU opens the simple menu again.
 - Movies keep the landscape layout when the camera is held upright.
 - Waking from power-off without the dials starts the camera's own firmware.
 - Capitals are turned into normal spelling by word lists (`names.json`), which
   exist for English and German. The German list also shortens or rewords some
-  labels and hints.
-- Some rarely used pages keep parts of the firmware's look: the tone curve, the
-  keyboard for text input and the Frame.io status.
+  labels and hints. It holds a checksum of 24 bits in place of the firmware's
+  text, and `names.py` refuses a list in which two of them are equal.
+- Some rarely used pages keep parts of the firmware's look: the tone curve and
+  the choice of an access point in the network settings. The latter does not
+  pass the function that this interface replaces.
 - The histogram colours are the firmware's.
 - Playback shows the film of a picture, not the name of the recipe. A picture
   does not store that name.
@@ -444,6 +475,7 @@ only the first works most of the time.
 | `start.h`, `accent.h`, `change.h`             | start page, accent colour, moving the selection    |
 | `menu.json`, `menu.py`, `simple.h`            | what the simple menu shows, its tables, its pages  |
 | `list.h`, `values.h`, `sliders.h`, `wheels.h` | rows, their values, and the choices                |
+| `keyboard.h`                                  | text entry                                         |
 | `photo.h`, `movie.h`, `info.h`, `quick.h`     | live view, movies, information display, quick menu |
 | `playback.h`, `film.h`, `fade.h`              | playback, films and splash screen, transitions     |
 | `bye.h`, `busy.h`                             | the goodbye, storing a photo, cleaning the sensor  |

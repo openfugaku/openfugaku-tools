@@ -14,26 +14,30 @@ typedef void (*Animation)(int on, u32 kind, u32 axis, int from, int until, int m
          // below 0x100
 #define PAGE_PHOTO 1
 #define PAGE_PLAYBACK 2
+// The firmware's motion between two pages, 0 = none. 4 = to or from a page behind a choice: until it ends the firmware
+// draws the page below once more, which must not be shown. It starts no other motion and draws no new page before it
+// has heard of the end, and our fade takes the place of the motion: fade_off() reports the end.
+#define MOTION (*(volatile u32*)0x5f8dd20)
+#define motion_ended ((void (*)(void))0x60c2d08)
 static u32 fade_before;  // the page before fade_page, the one shown; fade_at: start of the fade
 static void retry(void);
 static void fade_off(void) {
   fade_at -= FADE_MS;
   animation(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  motion_ended();
   retry();
 }  // to the end
 // A fade that changes nothing: fade_off() is called after `ms`
 static void wait(int ms) { animation(1, 0x10, 0, 100, 100, ms, 0, 0, 0, 0, 0, 0, 0, fade_off, 0x60c2e34); }
-// fade_next: page being built; fade_parent: page below the choice window; hold_at: time of a key that leads deeper
-// through it
-static u32 fade_parent, hold_at;
+// fade_next: page being built
 static int fade_running(void) { return fade_next != fade_page || clock_ms() - fade_at < FADE_MS + 120; }
 static void fade(u32 k) { fade_next = k; }  // the last call wins: a choice window lies above its page
 // The picture is built (replaces bl 0x64f04ec at 0x64f21dc): if the page has changed, the fade starts here
 int step(void) {
   headed = 0;
   u32 t = clock_ms() - fade_at;
-  if (fade_next != fade_page && !(hold_at && fade_next == fade_parent && clock_ms() - hold_at < 1500)) {
-    hold_at = t = 0;
+  if (fade_next != fade_page && MOTION != 4) {
+    t = 0;
     fade_before = fade_page;
     fade_page = fade_next;
     fade_at = clock_ms();
