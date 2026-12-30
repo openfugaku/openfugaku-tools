@@ -98,9 +98,9 @@ LLD 23.1.4, the one of `marble_init.bin` also only with the card tool of `d518c6
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 80,640        | `8917f1a711edc76b39b8b9c398ca1e87b0205cd8fae712c8bdd4f77070499210` |
-| `ffboot.bin`      | 1,031,775,232 | `c0b4527e5541581f825591eccaa47cc55bf3e189cac0e866c98de9e89caa2379` |
-| `marble_init.bin` | 230,912       | `8a333a5868255ab141fade6f6fb16a5fcfe363e9d4606b565e5d8992a5cd0736` |
+| `interface.bin`   | 80,640        | `1213219d3160a557db0eb28b015ecd7a122604a90c7a078be1cba81c23f83af7` |
+| `ffboot.bin`      | 1,031,775,232 | `5dc394d304375d2c1eb9f63eabceb7f66d658e521842aa73b71795bcc4c007db` |
+| `marble_init.bin` | 230,912       | `bb4c4bdd5da291c402b04fd977f55f88efa99f4fc90ef9e237ccb5157524a2c9` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -313,7 +313,8 @@ photographs that matter.
   exist for English and German. The German list also shortens or rewords some
   labels and hints. It holds a checksum of 24 bits in place of the firmware's
   text, and `names.py` refuses a list in which two of them are equal.
-- Some rarely used pages keep parts of the firmware's look: the tone curve and
+- Some rarely used pages keep parts of the firmware's look: the tone curve, the
+  list of movie settings, a few signs in the quick menu of the movie mode, and
   the choice of an access point in the network settings. The latter does not
   pass the function that this interface replaces.
 - The histogram colours are the firmware's.
