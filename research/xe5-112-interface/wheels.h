@@ -173,6 +173,7 @@ static int flash_on(void) { return flash_at && n - flash_at < 40; }
 static El* flash(El* e, int x, int y) {
   flash_at = n;
   u32 b = e->image & 0xffffff;
+  if (y > 440) return foot(e, x);
   if (e->type == 14) return b == 0x90d ? box(e, 0, 0, 640, 480, 0, 100) : 0;
   if (e->type == 13 && !b)
     return rgb(e) == GOLD && e->w == 6 ? box(e, x - (x < 100 ? 82 : 60), y + e->h / 2 - 13, 4, 26, GOLD, 100) : 0;
@@ -181,16 +182,7 @@ static El* flash(El* e, int x, int y) {
     if (id && y == 68) page_title(e, id);
     if (id && y == 15)
       draw(text_element(e, id, RIGHT, HEAD_TOP(S_HEAD), S_HEAD, MUTED, 1, 0));  // name of the selected field
-    if (id && y > 440) return text_element(e, id, x == 485 ? 270 : 60, 446, S_TEXT, MUTED, 0, 0);
     return 0;
-  }
-  if (y > 440) {
-    if (!b) return 0;
-    El* k = copy(e);
-    place(k, x == 455 ? 236 : 26, 446);
-    color(k, MUTED);
-    El* i = as_icon(k);
-    return i ? i : k;
   }
   if (b == 0xd42) return write_text(e, german() ? "Aus" : "Off", EDGE, y + 2, S_VALUE, BRIGHT, 0, 0), (El*)0;
   if (e->type == 13 && b >= 0x16c && b <= 0x16f)

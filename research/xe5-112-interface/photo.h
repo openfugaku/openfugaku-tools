@@ -366,29 +366,6 @@ static El* photo(El* e, u32 a, int x, int y) {
     }
     if (e->type == 15 && rgb(e) == 0 && e->a10 == 0 && (warning || wrap(e, centre, y, line, 28, 32, PHOTO_BRIGHT, 2)))
       return 0;
-    // footer of the focus area choice: a bar as in the photo display, three hints. The firmware never turns it.
-    const int hints = finder ? 52 : 92;
-    if (y == 446 && e->type == 13 && b == 0 && e->w == 176 && e->h == 30)
-      return x == hints ? box(e, 0, PLACES[finder][P_BAR], 720, 480 - PLACES[finder][P_BAR], 0, 100) : 0;
-    if (a >= (finder ? 0x68a6800 : 0x68a7000) && a < 0x68a8000 && y == 446 && e->op) {
-      int xs = PLACES[finder][P_MARGIN] + (x - hints) / 180 * (finder ? 210 : 240);
-      if (e->type == 15) {
-        screen720 = 1;
-        u32 id = read_text(e);
-        if (id) {
-          if (finder) fit_text(e, id, xs + 30, 454, 24, 168, PHOTO_BRIGHT, 0, 0);
-          else fit_text(e, id, xs + 38, 439, S_HEAD, 192, PHOTO_BRIGHT, 0, 0);
-          return 0;
-        }
-      }
-      if (e->type == 13 && e->w == 30) {
-        El* k = copy(e);
-        place(k, xs, finder ? 455 : 435);
-        if (finder) k->w = k->h = 23;
-        color(k, FAINT);
-        return k;
-      }
-    }
     if (!upright && t == 0 && y >= 50 && y <= 80 && x >= 300) {
       char z[24];
       if (digits(e, z)) write_text(e, z, centre, 61, S_HEAD, FAINT, 2, 0);
