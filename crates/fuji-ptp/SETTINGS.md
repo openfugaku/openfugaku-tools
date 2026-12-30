@@ -51,8 +51,8 @@ operations are also available directly.
    can replace both can forge a matching pair.
 2. Before restoring a saved original, download the current settings for
    recovery. Call `current.reopen_original(saved, &receipt)`. It checks the
-   current camera, file identity, size and receipt. X100F and X-T3 also require
-   the published file sizes. X-T3 requires its known checksum. X-T5, X-S20 and
+   current camera, file identity, size and receipt. X100F, X-T3 and X-Pro2 also
+   require their known file sizes. X-T3 requires its known checksum. X-T5, X-S20 and
    X-E5 use whole-file transfers without assuming a slot layout. X100VI
    requires the 1.31 layout described below.
 3. Close the download session. After reviewing the exact candidate, create a

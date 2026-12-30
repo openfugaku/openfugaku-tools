@@ -1,9 +1,10 @@
 # X-Pro2 emulator preview
 
 The local X-Pro2 5.11 profile uses the shared FujiMod web worker, RGB scene
-input and camera panel. The panel lists the physical controls from the X-Pro2
-catalog. Controls without a matching runtime input are disabled. The stock
-preview has working selector directions, MENU/OK and DISP/BACK.
+input and the hand-arranged X-Pro2 panel the desktop window also uses
+(`packages/emulator-ui/src/panels/xpro2.json`). The graph's contact catalog
+decides which controls work: staging keeps its entries as they are and adds
+the catalog controls it does not list as unavailable.
 
 ## Run locally
 

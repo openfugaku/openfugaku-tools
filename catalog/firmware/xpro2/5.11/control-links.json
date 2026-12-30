@@ -1,0 +1,6197 @@
+{
+  "$schema": "https://fujimod.com/schemas/control-links.schema.json",
+  "schema": 1,
+  "id": "xpro2-511-control-links",
+  "firmware_id": "xpro2-511",
+  "inputs": [
+    {
+      "id": "row-4",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-0",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 0,
+          "lower": 1,
+          "upper": 20
+        }
+      },
+      "basis": "A kind_4 scanner row on source 0 reads the combined contact on GPIO 0-0, as on the X-T20 2.11 (rows 3 and 4 there have the same sources and operands); the pin reads high in the declared power-on GPIO words, so it is active low. The shutter button's S1 and S2 stages own the half- and full-press rows."
+    },
+    {
+      "id": "row-5",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-1",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 1,
+          "lower": 1,
+          "upper": 21
+        }
+      },
+      "basis": "A kind_4 scanner row on source 1 reads the combined contact on GPIO 0-1, as on the X-T20 2.11 (rows 3 and 4 there have the same sources and operands); the pin reads high in the declared power-on GPIO words, so it is active low. The shutter button's S1 and S2 stages own the half- and full-press rows."
+    },
+    {
+      "id": "row-10",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_mode_selector"
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-10-9-10-10",
+        "expected_levels": [
+          true,
+          false
+        ],
+        "callback": 11823796
+      },
+      "basis": "The kind_5 row's callback compares GPIO bank 10 pins 9 and 10, the focus mode selector's contacts, against this position's pattern: 0xb48118 stores the two pin levels at 0xe87ab4 and 0xe87ab5, and the callback requires bytes 1 and 0. The X-T20 2.11 rows 71 to 73 read the same pins with the same patterns."
+    },
+    {
+      "id": "row-11",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_mode_selector"
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-10-9-10-10",
+        "expected_levels": [
+          true,
+          true
+        ],
+        "callback": 11823652
+      },
+      "basis": "The kind_5 row's callback compares GPIO bank 10 pins 9 and 10, the focus mode selector's contacts, against this position's pattern: 0xb48118 stores the two pin levels at 0xe87ab4 and 0xe87ab5, and the callback requires bytes 1 and 1. The X-T20 2.11 rows 71 to 73 read the same pins with the same patterns."
+    },
+    {
+      "id": "row-12",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_mode_selector"
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-10-9-10-10",
+        "expected_levels": [
+          false,
+          true
+        ],
+        "callback": 11823724
+      },
+      "basis": "The kind_5 row's callback compares GPIO bank 10 pins 9 and 10, the focus mode selector's contacts, against this position's pattern: 0xb48118 stores the two pin levels at 0xe87ab4 and 0xe87ab5, and the callback requires bytes 0 and 1. The X-T20 2.11 rows 71 to 73 read the same pins with the same patterns."
+    },
+    {
+      "id": "row-13",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.up"
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-13-3-13-4-13-5-13-6",
+        "expected_levels": [
+          false,
+          true,
+          true,
+          true
+        ],
+        "callback": 11824336
+      },
+      "basis": "The kind_5 row's callback 0xb46cd0 turns four direction flags at 0xe87abc into one physical key and compares it with the row's: the input poll at 0xb48274, after it reads the focus mode contacts and the shutter speed dial, stores the inverted levels of GPIO bank 13 pins 3, 4, 5 and 6 (read through 0xb0c294 as 0xd0003 to 0xd0006) at 0xe87abc, 0xe87ac0, 0xe87ac4 and 0xe87ac8, so a pressed contact reads low; the callback gives up and right or left precedence over up alone, then down and right or left over down alone, then right, then left. The pins read high in the declared power-on GPIO words. The X-T2 4.41 callback 0xc97c80 is the same routine over 0x1005004 with its own physical keys, and the X-T4 2.12 reads its focus stick as four active-low contacts the same way."
+    },
+    {
+      "id": "row-14",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.down"
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-13-3-13-4-13-5-13-6",
+        "expected_levels": [
+          true,
+          false,
+          true,
+          true
+        ],
+        "callback": 11824336
+      },
+      "basis": "The kind_5 row's callback 0xb46cd0 turns four direction flags at 0xe87abc into one physical key and compares it with the row's: the input poll at 0xb48274, after it reads the focus mode contacts and the shutter speed dial, stores the inverted levels of GPIO bank 13 pins 3, 4, 5 and 6 (read through 0xb0c294 as 0xd0003 to 0xd0006) at 0xe87abc, 0xe87ac0, 0xe87ac4 and 0xe87ac8, so a pressed contact reads low; the callback gives up and right or left precedence over up alone, then down and right or left over down alone, then right, then left. The pins read high in the declared power-on GPIO words. The X-T2 4.41 callback 0xc97c80 is the same routine over 0x1005004 with its own physical keys, and the X-T4 2.12 reads its focus stick as four active-low contacts the same way."
+    },
+    {
+      "id": "row-15",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.right"
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-13-3-13-4-13-5-13-6",
+        "expected_levels": [
+          true,
+          true,
+          false,
+          true
+        ],
+        "callback": 11824336
+      },
+      "basis": "The kind_5 row's callback 0xb46cd0 turns four direction flags at 0xe87abc into one physical key and compares it with the row's: the input poll at 0xb48274, after it reads the focus mode contacts and the shutter speed dial, stores the inverted levels of GPIO bank 13 pins 3, 4, 5 and 6 (read through 0xb0c294 as 0xd0003 to 0xd0006) at 0xe87abc, 0xe87ac0, 0xe87ac4 and 0xe87ac8, so a pressed contact reads low; the callback gives up and right or left precedence over up alone, then down and right or left over down alone, then right, then left. The pins read high in the declared power-on GPIO words. The X-T2 4.41 callback 0xc97c80 is the same routine over 0x1005004 with its own physical keys, and the X-T4 2.12 reads its focus stick as four active-low contacts the same way."
+    },
+    {
+      "id": "row-16",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.left"
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-13-3-13-4-13-5-13-6",
+        "expected_levels": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "callback": 11824336
+      },
+      "basis": "The kind_5 row's callback 0xb46cd0 turns four direction flags at 0xe87abc into one physical key and compares it with the row's: the input poll at 0xb48274, after it reads the focus mode contacts and the shutter speed dial, stores the inverted levels of GPIO bank 13 pins 3, 4, 5 and 6 (read through 0xb0c294 as 0xd0003 to 0xd0006) at 0xe87abc, 0xe87ac0, 0xe87ac4 and 0xe87ac8, so a pressed contact reads low; the callback gives up and right or left precedence over up alone, then down and right or left over down alone, then right, then left. The pins read high in the declared power-on GPIO words. The X-T2 4.41 callback 0xc97c80 is the same routine over 0x1005004 with its own physical keys, and the X-T4 2.12 reads its focus stick as four active-low contacts the same way."
+    },
+    {
+      "id": "row-17",
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-13-3-13-4-13-5-13-6",
+        "expected_levels": [
+          false,
+          true,
+          false,
+          true
+        ],
+        "callback": 11824336
+      },
+      "basis": "The kind_5 row's callback 0xb46cd0 turns four direction flags at 0xe87abc into one physical key and compares it with the row's: the input poll at 0xb48274, after it reads the focus mode contacts and the shutter speed dial, stores the inverted levels of GPIO bank 13 pins 3, 4, 5 and 6 (read through 0xb0c294 as 0xd0003 to 0xd0006) at 0xe87abc, 0xe87ac0, 0xe87ac4 and 0xe87ac8, so a pressed contact reads low; the callback gives up and right or left precedence over up alone, then down and right or left over down alone, then right, then left. The pins read high in the declared power-on GPIO words. The X-T2 4.41 callback 0xc97c80 is the same routine over 0x1005004 with its own physical keys, and the X-T4 2.12 reads its focus stick as four active-low contacts the same way."
+    },
+    {
+      "id": "row-18",
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-13-3-13-4-13-5-13-6",
+        "expected_levels": [
+          true,
+          false,
+          false,
+          true
+        ],
+        "callback": 11824336
+      },
+      "basis": "The kind_5 row's callback 0xb46cd0 turns four direction flags at 0xe87abc into one physical key and compares it with the row's: the input poll at 0xb48274, after it reads the focus mode contacts and the shutter speed dial, stores the inverted levels of GPIO bank 13 pins 3, 4, 5 and 6 (read through 0xb0c294 as 0xd0003 to 0xd0006) at 0xe87abc, 0xe87ac0, 0xe87ac4 and 0xe87ac8, so a pressed contact reads low; the callback gives up and right or left precedence over up alone, then down and right or left over down alone, then right, then left. The pins read high in the declared power-on GPIO words. The X-T2 4.41 callback 0xc97c80 is the same routine over 0x1005004 with its own physical keys, and the X-T4 2.12 reads its focus stick as four active-low contacts the same way."
+    },
+    {
+      "id": "row-19",
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-13-3-13-4-13-5-13-6",
+        "expected_levels": [
+          false,
+          true,
+          true,
+          false
+        ],
+        "callback": 11824336
+      },
+      "basis": "The kind_5 row's callback 0xb46cd0 turns four direction flags at 0xe87abc into one physical key and compares it with the row's: the input poll at 0xb48274, after it reads the focus mode contacts and the shutter speed dial, stores the inverted levels of GPIO bank 13 pins 3, 4, 5 and 6 (read through 0xb0c294 as 0xd0003 to 0xd0006) at 0xe87abc, 0xe87ac0, 0xe87ac4 and 0xe87ac8, so a pressed contact reads low; the callback gives up and right or left precedence over up alone, then down and right or left over down alone, then right, then left. The pins read high in the declared power-on GPIO words. The X-T2 4.41 callback 0xc97c80 is the same routine over 0x1005004 with its own physical keys, and the X-T4 2.12 reads its focus stick as four active-low contacts the same way."
+    },
+    {
+      "id": "row-20",
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-13-3-13-4-13-5-13-6",
+        "expected_levels": [
+          true,
+          false,
+          true,
+          false
+        ],
+        "callback": 11824336
+      },
+      "basis": "The kind_5 row's callback 0xb46cd0 turns four direction flags at 0xe87abc into one physical key and compares it with the row's: the input poll at 0xb48274, after it reads the focus mode contacts and the shutter speed dial, stores the inverted levels of GPIO bank 13 pins 3, 4, 5 and 6 (read through 0xb0c294 as 0xd0003 to 0xd0006) at 0xe87abc, 0xe87ac0, 0xe87ac4 and 0xe87ac8, so a pressed contact reads low; the callback gives up and right or left precedence over up alone, then down and right or left over down alone, then right, then left. The pins read high in the declared power-on GPIO words. The X-T2 4.41 callback 0xc97c80 is the same routine over 0x1005004 with its own physical keys, and the X-T4 2.12 reads its focus stick as four active-low contacts the same way."
+    },
+    {
+      "id": "row-21",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14334,
+            "upper": 14332,
+            "when": {
+              "kind": "rows_inactive",
+              "rows": [
+                13,
+                14,
+                15,
+                16,
+                17,
+                18,
+                19,
+                20
+              ]
+            }
+          }
+        ],
+        "callback": 11826568,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb47588 returns one only when none of the four focus stick direction flags at 0xe87abc is set and the ADC channel 3 sample at 0xe87972 lies between the configuration u16 bounds at 0x37fe (lower) and 0x37fc (upper), read through 0xb94ac4; the band sits on the same resistor ladder as the selector, AF-L, Q, DISP/BACK, delete, playback and MENU/OK rows. The released-direction condition is expressed through the eight direction rows, which hold their pressed state exactly when one of the flags selects them."
+    },
+    {
+      "id": "row-32",
+      "target": {
+        "kind": "control",
+        "control_id": "power_switch"
+      },
+      "electrical": {
+        "kind": "serial_status",
+        "connection_id": "power-switch-status",
+        "endpoint": 2,
+        "register": 96,
+        "mask": 1,
+        "active_value": 0
+      },
+      "basis": "The kind_5 row's callback 0xb46af8 returns the inverse of bit 0 of the word at 0xe29a90, so the row reads active while that bit is clear. The word holds sub-CPU register 0x60: register-table row 5 (0xd7fc58 + 5 * 6, register 0x60, shift 0, eight bits), read through 0xb2dae0 by the startup reader 0xb480b8 and by the input poll 0xb48384. The poll rereads it whenever GPIO bank 0 pin 2 reads high and for eight polls after the pin falls (countdown 0xe87ad8); the pin reads high in the declared power-on GPIO words, so the register is read on every poll. The sub-CPU sits on serial port 2 (endpoint 2), as the body's sub-CPU declaration says. The declared power-on value 0x10 has bit 0 clear, which reads as ON. Rows 6 and 7 of the same table read bits 4 to 7 and bit 2 of register 0x60, and no row reads bit 0 alone; that the sub-CPU sets bit 0 while the switch is OFF follows from the callback and is not measured on a camera."
+    },
+    {
+      "id": "row-54",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14022,
+            "upper": 14020
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 89 is band 2."
+    },
+    {
+      "id": "row-55",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14026,
+            "upper": 14024
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 90 is band 3."
+    },
+    {
+      "id": "row-56",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14030,
+            "upper": 14028
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 91 is band 4."
+    },
+    {
+      "id": "row-57",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14034,
+            "upper": 14032
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 92 is band 5."
+    },
+    {
+      "id": "row-58",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14038,
+            "upper": 14036
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 93 is band 6."
+    },
+    {
+      "id": "row-59",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14042,
+            "upper": 14040
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 94 is band 7."
+    },
+    {
+      "id": "row-60",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14046,
+            "upper": 14044
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 96 is band 8."
+    },
+    {
+      "id": "row-61",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14050,
+            "upper": 14048
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 97 is band 9."
+    },
+    {
+      "id": "row-62",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14054,
+            "upper": 14052
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 98 is band 10."
+    },
+    {
+      "id": "row-63",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14058,
+            "upper": 14056
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 99 is band 11."
+    },
+    {
+      "id": "row-64",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14062,
+            "upper": 14060
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 100 is band 12."
+    },
+    {
+      "id": "row-65",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14066,
+            "upper": 14064
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 101 is band 13."
+    },
+    {
+      "id": "row-66",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14070,
+            "upper": 14068
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 102 is band 14."
+    },
+    {
+      "id": "row-67",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14074,
+            "upper": 14072
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 103 is band 15."
+    },
+    {
+      "id": "row-68",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14078,
+            "upper": 14076
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 104 is band 16."
+    },
+    {
+      "id": "row-69",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14082,
+            "upper": 14080
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 14086,
+            "upper": 14084
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 14090,
+            "upper": 14088
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 105 is bands 17, 18, 19."
+    },
+    {
+      "id": "row-70",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14018,
+            "upper": 14016
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 14094,
+            "upper": 14092
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 14098,
+            "upper": 14096
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 14102,
+            "upper": 14100
+          }
+        ],
+        "callback": 11823940,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b44 compares the shutter speed dial's position index at 0xe29a8c with the row's physical key through table 0xd91838. 0xb48140 reads ADC channel 6 and takes the first of 22 bands whose configuration u16 bounds (lower at 0x36c2 + 4n, upper at 0x36c0 + 4n) hold the sample; band n+1 is the index. Physical key 88 is bands 1, 20, 21, 22."
+    },
+    {
+      "id": "row-71",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 0,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 106 (ISO_A) is entry 0. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-72",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 1,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 127 (ISO_H1) is entry 1. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-73",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 2,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 126 (I12800) is entry 2. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-74",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 3,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 125 (I6400_2_3) is entry 3. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-75",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 4,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 124 (I6400_1_3) is entry 4. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-76",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 5,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 123 (I6400) is entry 5. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-77",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 6,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 122 (I3200_2_3) is entry 6. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-78",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 7,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 121 (I3200_1_3) is entry 7. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-79",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 8,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 120 (I3200) is entry 8. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-80",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 9,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 119 (I1600_2_3) is entry 9. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-81",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 10,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 118 (I1600_1_3) is entry 10. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-82",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 11,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 117 (I1600) is entry 11. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-83",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 12,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 116 (I800_2_3) is entry 12. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-84",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 13,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 115 (I800_1_3) is entry 13. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-85",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 14,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 114 (I800) is entry 14. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-86",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 15,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 113 (I400_2_3) is entry 15. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-87",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 16,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 112 (I400_1_3) is entry 16. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-88",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 17,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 111 (I400) is entry 17. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-89",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 18,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 110 (I200_2_3) is entry 18. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-90",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 19,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 109 (I200_1_3) is entry 19. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-91",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 20,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 108 (I200) is entry 20. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "row-92",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc_index_difference",
+        "minuend": {
+          "connection_id": "controls-adc-5",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14186,
+              "upper": 14184
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14190,
+              "upper": 14188
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14194,
+              "upper": 14192
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14198,
+              "upper": 14196
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14202,
+              "upper": 14200
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14206,
+              "upper": 14204
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14210,
+              "upper": 14208
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14214,
+              "upper": 14212
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14218,
+              "upper": 14216
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14222,
+              "upper": 14220
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14226,
+              "upper": 14224
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14230,
+              "upper": 14228
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14234,
+              "upper": 14232
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14238,
+              "upper": 14236
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14242,
+              "upper": 14240
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14246,
+              "upper": 14244
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14250,
+              "upper": 14248
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14254,
+              "upper": 14252
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14258,
+              "upper": 14256
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14262,
+              "upper": 14260
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14266,
+              "upper": 14264
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14270,
+              "upper": 14268
+            }
+          ]
+        },
+        "subtrahend": {
+          "connection_id": "controls-adc-6",
+          "bands": [
+            {
+              "kind": "configuration_u16",
+              "lower": 14018,
+              "upper": 14016
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14022,
+              "upper": 14020
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14026,
+              "upper": 14024
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14030,
+              "upper": 14028
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14034,
+              "upper": 14032
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14038,
+              "upper": 14036
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14042,
+              "upper": 14040
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14046,
+              "upper": 14044
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14050,
+              "upper": 14048
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14054,
+              "upper": 14052
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14058,
+              "upper": 14056
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14062,
+              "upper": 14060
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14066,
+              "upper": 14064
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14070,
+              "upper": 14068
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14078,
+              "upper": 14076
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14082,
+              "upper": 14080
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14086,
+              "upper": 14084
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14090,
+              "upper": 14088
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14094,
+              "upper": 14092
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14098,
+              "upper": 14096
+            },
+            {
+              "kind": "configuration_u16",
+              "lower": 14102,
+              "upper": 14100
+            }
+          ]
+        },
+        "difference": 21,
+        "callback": 11824020,
+        "expected_result": 1
+      },
+      "basis": "The kind_5 row's callback 0xb46b94 reads the sensitivity dial against the shutter speed dial: 0xb481a0 takes ADC channel 5 as the first of 22 bands whose configuration u16 bounds are at 0x376a + 4n (lower) and 0x3768 + 4n (upper), index n+1 at 0xe2a5f8; the shutter speed dial's index is at 0xe29a8c (row 54). The row is active when table 0xd91850[(ring index - dial index) mod 22] is its physical key; physical key 107 (ISO_L) is entry 21. Checked in the emulator: with the dial in band 0 the ring in bands 0, 19 and 5 reads ISO AUTO, 250 and 6400; with the dial in band 2, ring bands 19 and 9 read ISO 400 and 4000."
+    },
+    {
+      "id": "debug-36",
+      "electrical": {
+        "kind": "gpio_quadrature",
+        "connection_id": "controls-encoder-rear",
+        "phase_map": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "transitions": [
+          0,
+          1,
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "reset": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "decoder_event": 1,
+        "guard": 11842648,
+        "threshold": 1
+      },
+      "basis": "The X-Pro2 5.11 dial poller 0xb4a154 walks the four entries at 0xe2a634. Each entry names its UI event (+0x00), its descriptor (+0x0c), its decoder event (+0x10) and its stable-poll threshold (+0x14, 1). The descriptor's phase reader 0xb4a89c forms 2*A+B from its two pins and looks it up in the identity phase map; when the phase changes, the poller reads the descriptor's transition table at new phase * 4 + old phase (1 for 1 to 0, 2 for 0 to 1) and, on its entry's decoder event, calls the descriptor's guard, which returns and sets a latch byte; the step is posted only if the latch was clear. The descriptor's poll hook clears the latch whenever pin A reads high, that is in phases 2 and 3, so the reset table is 0, 0, 1, 1. This is the decoder the X70 1.10 control ring uses, with the same phase map, transitions and reset (its guard 0x9434a0 is the same latch). Rear dial: entry 0xe2a634 posts CMD_LEFT (0x24) on decoder event 1. Descriptor 0xe2a6c0 reads GPIO bank 1 pins 2 (A) and 3 (B) through 0xb0c294 as 0x10002 and 0x10003; its guard 0xb4b458 latches byte 0xe88e54, which the poll hook 0xb4b51c clears when 0x10002 reads high."
+    },
+    {
+      "id": "debug-37",
+      "electrical": {
+        "kind": "gpio_quadrature",
+        "connection_id": "controls-encoder-rear",
+        "phase_map": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "transitions": [
+          0,
+          1,
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "reset": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "decoder_event": 2,
+        "guard": 11842648,
+        "threshold": 1
+      },
+      "basis": "The X-Pro2 5.11 dial poller 0xb4a154 walks the four entries at 0xe2a634. Each entry names its UI event (+0x00), its descriptor (+0x0c), its decoder event (+0x10) and its stable-poll threshold (+0x14, 1). The descriptor's phase reader 0xb4a89c forms 2*A+B from its two pins and looks it up in the identity phase map; when the phase changes, the poller reads the descriptor's transition table at new phase * 4 + old phase (1 for 1 to 0, 2 for 0 to 1) and, on its entry's decoder event, calls the descriptor's guard, which returns and sets a latch byte; the step is posted only if the latch was clear. The descriptor's poll hook clears the latch whenever pin A reads high, that is in phases 2 and 3, so the reset table is 0, 0, 1, 1. This is the decoder the X70 1.10 control ring uses, with the same phase map, transitions and reset (its guard 0x9434a0 is the same latch). Rear dial: entry 0xe2a650 posts CMD_RIGHT (0x25) on decoder event 2, through the same descriptor 0xe2a6c0 and guard 0xb4b458 as CMD_LEFT."
+    },
+    {
+      "id": "debug-60",
+      "electrical": {
+        "kind": "gpio_quadrature",
+        "connection_id": "controls-encoder-front",
+        "phase_map": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "transitions": [
+          0,
+          1,
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "reset": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "decoder_event": 2,
+        "guard": 11842724,
+        "threshold": 1
+      },
+      "basis": "The X-Pro2 5.11 dial poller 0xb4a154 walks the four entries at 0xe2a634. Each entry names its UI event (+0x00), its descriptor (+0x0c), its decoder event (+0x10) and its stable-poll threshold (+0x14, 1). The descriptor's phase reader 0xb4a89c forms 2*A+B from its two pins and looks it up in the identity phase map; when the phase changes, the poller reads the descriptor's transition table at new phase * 4 + old phase (1 for 1 to 0, 2 for 0 to 1) and, on its entry's decoder event, calls the descriptor's guard, which returns and sets a latch byte; the step is posted only if the latch was clear. The descriptor's poll hook clears the latch whenever pin A reads high, that is in phases 2 and 3, so the reset table is 0, 0, 1, 1. This is the decoder the X70 1.10 control ring uses, with the same phase map, transitions and reset (its guard 0x9434a0 is the same latch). Front dial: entry 0xe2a688 posts CMD2_L (0x3c) on decoder event 2. Descriptor 0xe2a6ec reads GPIO bank 1 pins 4 (A) and 5 (B) as 0x10004 and 0x10005; its guard 0xb4b4a4 latches byte 0xe88e55, which the poll hook 0xb4b4f0 clears when 0x10004 reads high."
+    },
+    {
+      "id": "debug-61",
+      "electrical": {
+        "kind": "gpio_quadrature",
+        "connection_id": "controls-encoder-front",
+        "phase_map": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "transitions": [
+          0,
+          1,
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "reset": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "decoder_event": 1,
+        "guard": 11842724,
+        "threshold": 1
+      },
+      "basis": "The X-Pro2 5.11 dial poller 0xb4a154 walks the four entries at 0xe2a634. Each entry names its UI event (+0x00), its descriptor (+0x0c), its decoder event (+0x10) and its stable-poll threshold (+0x14, 1). The descriptor's phase reader 0xb4a89c forms 2*A+B from its two pins and looks it up in the identity phase map; when the phase changes, the poller reads the descriptor's transition table at new phase * 4 + old phase (1 for 1 to 0, 2 for 0 to 1) and, on its entry's decoder event, calls the descriptor's guard, which returns and sets a latch byte; the step is posted only if the latch was clear. The descriptor's poll hook clears the latch whenever pin A reads high, that is in phases 2 and 3, so the reset table is 0, 0, 1, 1. This is the decoder the X70 1.10 control ring uses, with the same phase map, transitions and reset (its guard 0x9434a0 is the same latch). Front dial: entry 0xe2a66c posts CMD2_R (0x3d) on decoder event 1, through the same descriptor 0xe2a6ec and guard 0xb4b4a4 as CMD2_L."
+    }
+  ]
+}
