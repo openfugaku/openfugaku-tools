@@ -1,0 +1,42 @@
+{
+  "firmware_id": "xpro2-511",
+  "service_usb": {
+    "vendor_id": 1227,
+    "product_id": 65408
+  },
+  "product": "X-Pro2",
+  "internal_version": "2.45",
+  "entry": {
+    "physical_keys": ["8DIR_U", "S2"],
+    "usb_condition": "Power on with the focus stick held up and the shutter button fully pressed; the camera then enumerates as 04cb:ff80."
+  },
+  "read_gate": {
+    "offset": 247,
+    "enabled_value": 1,
+    "ram_only": true
+  },
+  "slow_read_bytes": 248,
+  "anchors": {
+    "configuration_reader": {
+      "address": 12142212,
+      "size": 164
+    },
+    "cmd_dispatcher": {
+      "address": 11400136,
+      "size": 300
+    },
+    "configuration_pointer_word": 15367864,
+    "cmd_slot": 15212868,
+    "cmd_sibling_slot": 15212864,
+    "flash_driver_marker": 15216312,
+    "configuration_mirror_initializer": 12144140
+  },
+  "basis": {
+    "service_usb": "Vendor 0x04cb, product 0xff80 observed in service mode on a physical X-Pro2 5.11.",
+    "product": "Device info Product read from a physical X-Pro2 5.11 in service mode.",
+    "internal_version": "Device info InternalVersion read from a physical X-Pro2 5.11 in service mode.",
+    "entry": "Chord is the X-T2's (selector up + full shutter at power-on), checked on a physical X-Pro2 5.11. The emulator does not corroborate it: it models no USB, so with the chord held it boots to REC as usual.",
+    "read_gate": "Debug byte 0xF7 read 0 on a physical X-Pro2 5.11; the CMD dispatcher 0xadf3c8 refuses with status 4 while configuration byte 0xF7 is 0. The write is configuration RAM only.",
+    "slow_read_bytes": "Memory reads of 256 bytes are accepted on the X-T2 (issue 321); 248 is the bound the other published service setups use. Not measured on an X-Pro2."
+  }
+}

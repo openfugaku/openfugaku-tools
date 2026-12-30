@@ -969,10 +969,7 @@ impl Camera {
         if let Some(inputs) = self.xp5.as_ref().and_then(|facts| facts.inputs.as_ref()) {
             return inputs.usb_cable(&mut self.session, connected);
         }
-        if self.session.resources.logic_level("usb_cable").is_err() {
-            return Err("this board wires no USB cable input".into());
-        }
-        self.session.logic_input("usb_cable", connected)
+        plug_usb_cable(&mut self.session, connected)
     }
 
     /// Borrow the XP4 host input handle (lens aperture ring, GPIO, etc.) when present.
@@ -1041,6 +1038,18 @@ impl Camera {
     pub fn xp4_profile_header(&self) -> Result<Option<[u8; 16]>, String> {
         fujimod_emulator_xp4_board::shared::power_profile_header(&self.session)
     }
+}
+
+/// Plug or unplug the USB cable on a session that is not an XP5 camera.
+pub fn plug_usb_cable(session: &mut Session, connected: bool) -> Result<(), String> {
+    if session.resources.logic_level("usb_cable").is_ok() {
+        return session.logic_input("usb_cable", connected);
+    }
+    #[cfg(feature = "application-startup")]
+    if session.node("usb").is_ok() {
+        return fujimod_emulator_xpp::board::usb_cable(session, connected);
+    }
+    Err("this board wires no USB cable input".into())
 }
 
 fn graph_read_limit(session: &Session) -> Result<usize, String> {

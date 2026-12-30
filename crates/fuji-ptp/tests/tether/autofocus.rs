@@ -101,18 +101,14 @@ fn focus_steps(model: &str, mode: u16, actions: &[u16]) -> Vec<Exchange> {
 fn focus_and_unlock_follow_model_mode_and_reported_status() {
     block_on(async {
         for (model, mode, start, stop) in [
-            ("X-Pro2", 0x8001, 0x9100, 1),
+            ("X-Pro2", 0x8001, 0x0200, 4),
             ("GFX100RF", 0x8002, 0x9300, 5),
             ("GFX100RF", 1, 0xa000, 6),
         ] {
             let mut steps = focus_steps(model, mode, &[start, stop]);
             steps.extend([set(0xd208, start), capture()]);
-            let expected = if model == "X-Pro2" {
-                FocusResult::Unconfirmed
-            } else {
-                steps.extend([get(0xd209, 1), get(0xd209, 2)]);
-                FocusResult::Locked
-            };
+            steps.extend([get(0xd209, 1), get(0xd209, 2)]);
+            let expected = FocusResult::Locked;
             steps.extend([set(0xd208, stop), capture(), get(0xd207, 1)]);
             let mut s = session(steps);
             let mut t = Tether::usb(&mut s, timing()).await.unwrap();
@@ -147,5 +143,38 @@ fn requires_unlock_capability_and_cleans_up_failed_or_timed_out_focus() {
             t.release().await.unwrap();
             assert!(s.into_inner().into_inner().0.is_empty());
         }
+    });
+}
+#[test]
+fn x_pro2_refuses_autofocus_in_manual_focus_and_during_live_view_without_gestures() {
+    block_on(async {
+        // Manual focus: 0xa000/6 answered 0x2002 on a real X-Pro2 5.11.
+        let mut steps = focus_steps("X-Pro2", 1, &[0xa000, 6]);
+        steps.truncate(4);
+        steps.push(get(0xd207, 1));
+        let mut s = session(steps);
+        let mut t = Tether::usb(&mut s, timing()).await.unwrap();
+        assert!(t.autofocus().await.is_err());
+        assert!(!t.has_held_button());
+        t.release().await.unwrap();
+        assert!(s.into_inner().into_inner().0.is_empty());
+
+        // Live view: every advertised gesture answered 0x2002.
+        let mut base = focus_steps("X-Pro2", 0x8001, &[0x0200, 4]).into_iter();
+        let steps = vec![
+            base.next().unwrap(),
+            base.next().unwrap(),
+            call(INITIATE_OPEN_CAPTURE, &[0, 0]),
+            base.next().unwrap(),
+            call(TERMINATE_OPEN_CAPTURE, &[0]),
+            get(0xd207, 1),
+        ];
+        let mut s = session(steps);
+        let mut t = Tether::usb(&mut s, timing()).await.unwrap();
+        t.start_live_view().await.unwrap();
+        assert!(t.autofocus().await.is_err());
+        assert!(!t.has_held_button());
+        t.release().await.unwrap();
+        assert!(s.into_inner().into_inner().0.is_empty());
     });
 }
