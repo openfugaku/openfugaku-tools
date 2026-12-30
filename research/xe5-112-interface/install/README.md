@@ -45,7 +45,7 @@ The compiler requirements and the way to start from a card are those of the
 The page says what the card would install, by the name and the version in
 `FUREZ.BIN`, and draws the keys that do something as buttons: MENU/OK filled, the
 joystick outlined, each with its effect beside it. For an update it names both
-versions, for example "From 1.1.9 to 1.1.10". If something else is installed, it
+versions, for example "From 1.1.11 to 1.1.12". If something else is installed, it
 offers to replace it. The last line says what lies in the camera's memory. The
 page is in German on a camera set to German, otherwise in English.
 
@@ -144,7 +144,7 @@ compared byte by byte afterwards:
 
 - install on a factory 1.12 flash, start without a card, remove, start again,
   install again
-- update from the interface versions 1.1.1 to 1.1.9, and with earlier builds of
+- update from the interface versions 1.1.1 to 1.1.11, and with earlier builds of
   this card from 1.0 and 1.1
 - install, update and remove from a 128 GB exFAT card
 - finish an install that was cut off in the interface, the block, the stub, or
@@ -162,7 +162,7 @@ On a camera, an X-E5 with firmware 1.12:
 - On 2026-12-29 it updated that camera from 1.1.5 to 1.1.6, for the first time with
   the present loader and from a FAT32 card. The camera starts 1.1.6 without a
   card. The updates from 1.1.6 to 1.1.7, to 1.1.8 and to 1.1.9 went the same way
-  on that day.
+  on that day, and those to 1.1.10 and 1.1.11 on 2026-12-30.
 - The first install on that camera, version 1.0, and the update to 1.1 were
   written by an earlier page on a 1 GB card, with the same bytes at the same
   places.
@@ -173,7 +173,7 @@ On a camera, an X-E5 with firmware 1.12:
   That camera starts without a card and without the dials, also after its
   automatic power-off.
 
-**Not tested on a camera:** version 1.1.10, an exFAT card, removing with this
+**Not tested on a camera:** version 1.1.12, an exFAT card, removing with this
 card, and a Fujifilm firmware update with the interface installed. Remove it
 before you update.
 
