@@ -770,6 +770,60 @@ fn restart_payload_reconstructs_the_rom_board_after_wake() {
 }
 
 #[test]
+fn exr2_discards_device_records_before_and_after_wake() {
+    use fujimod_emulator_cpu::arm;
+    use fujimod_emulator_devices::exr2::clock;
+
+    // The GPU's largest transfer needs 64 MiB. Leave NAND erased with no camera settings.
+    let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
+    resolved.reference.body.dram_bytes = Some(64 << 20);
+    exr2_inputs(&mut resolved).settings = None;
+    let mut run = prepared(resolved).unwrap().with_keep_device_records(false);
+    let update = vec![0; run.flash_offset + 1];
+    // STR r1,[r0] releases the supply hold, then WFI waits for power loss.
+    let program = [0xe580_1000u32, 0xe320_f003, 0xeaff_fffe]
+        .map(u32::to_le_bytes)
+        .concat();
+    run.update = Content::identify(&update);
+    run.boot_rom.content = Content::identify(&program);
+    let inputs = InputBytes {
+        update,
+        boot_rom: Some(program),
+        nand: None,
+        settings: None,
+        clock_seconds_2000: None,
+        preferred_languages: vec![],
+        camera: BTreeMap::new(),
+    };
+    let mut session = open_prepared(run, inputs).unwrap();
+    let error = session.board.device_records().unwrap_err();
+    assert!(error.contains("keep_device_records"), "{error}");
+
+    let wake = {
+        let clocks = session.resources.clock("clocks").unwrap();
+        let alarm = clocks.power_alarm().unwrap().unwrap();
+        let mut alarm = alarm.lock().unwrap();
+        alarm.write(0, 0x69, 1).unwrap(); // One second.
+        alarm.write(0, 0x68, 1).unwrap(); // Enable the countdown.
+        alarm.next_deadline().unwrap()
+    };
+    session
+        .board
+        .write_register(0, arm::CORE[0], clock::BASE + 0x84)
+        .unwrap();
+    session.board.write_register(0, arm::CORE[1], 0).unwrap();
+    session.board.run_until(wake, 1000).unwrap();
+    assert!(session.powered_off());
+    session
+        .run_window(u64::MAX, 1000, None, Some(wake))
+        .unwrap();
+    assert!(!session.powered_off());
+    assert!(session.board.epoch_is_unexecuted());
+    let error = session.board.device_records().unwrap_err();
+    assert!(error.contains("keep_device_records"), "{error}");
+}
+
+#[test]
 fn prepared_record_retention_survives_reopening_and_duplication() {
     let run = prepare("x70-110-rec", &[]).unwrap();
     let default = run.to_json();

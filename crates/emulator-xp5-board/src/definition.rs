@@ -304,8 +304,11 @@ mod tests {
             "storage":null,"companion":null,"displays":[],"interrupts":null,"aprofile":[]})
     }
     fn graph() -> factory::Graph {
+        graph_at(0x3cd)
+    }
+    fn graph_at(pstate: u64) -> factory::Graph {
         serde_json::from_value(json!({"processors":[{"model":"armv8a","released":true,
-            "registers":[["Pc",0x10000],["Pstate",0x3cd],
+            "registers":[["Pc",0x10000],["Pstate",pstate],
                 [{"Arm64System":{"op0":3,"op1":6,"crn":1,"crm":1,"op2":0}},0x401],
                 [{"Arm64System":{"op0":3,"op1":4,"crn":1,"crm":1,"op2":0}},0x80000000u64],
                 [{"X":1},0x11000]],"mprofile":null,"rprofile":null}],
@@ -316,23 +319,76 @@ mod tests {
             "decoders":[],"instructions_per_tick":[1,1]})).unwrap()
     }
 
+    fn open_with_execution_options(
+        options: serde_json::Value,
+    ) -> Result<fujimod_emulator_session::Session, String> {
+        open_graph_with_execution_options(graph(), options)
+    }
+
+    fn open_graph_with_execution_options(
+        graph: factory::Graph,
+        options: serde_json::Value,
+    ) -> Result<fujimod_emulator_session::Session, String> {
+        let spec = specification();
+        let definition: Definition = serde_json::from_value(spec.clone()).unwrap();
+        let (session, _) = definition.open(
+            graph,
+            &BTreeMap::new(),
+            RunEngine::Unicorn,
+            Mode::Strict,
+            json!({"devices": spec, "execution_options": options}),
+        )?;
+        Ok(session)
+    }
+
+    #[test]
+    fn keep_device_records_requires_a_boolean() {
+        for bad in [
+            json!(null),
+            json!(0),
+            json!(1),
+            json!("false"),
+            json!([]),
+            json!({}),
+        ] {
+            let error = open_with_execution_options(json!({"keep_device_records": bad}))
+                .err()
+                .unwrap();
+            assert!(
+                error.contains("keep_device_records") && error.contains("boolean"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn execution_options_control_device_records_and_snapshot_import() {
+        // Durable ARMv8-A state covers EL0 and EL1, so these boards start at EL1h.
+        let open = |options| open_graph_with_execution_options(graph_at(0x3c5), options).unwrap();
+        let kept = open(json!({}));
+        let discarded = open(json!({"keep_device_records": false}));
+        assert!(kept.board.device_records().is_ok());
+        assert_eq!(
+            discarded.board.device_records().unwrap_err(),
+            "this board was created with keep_device_records = false: device records are not kept"
+        );
+        let state = discarded.board.complete_state().unwrap();
+        assert_eq!(state.to_json()["records"], "not_kept");
+
+        for (source, receiver) in [(&kept, &discarded), (&discarded, &kept)] {
+            let bytes = source.checkpoint(None).unwrap().export().unwrap();
+            let error = receiver.import_snapshot(&bytes).err().unwrap();
+            assert!(error.contains("keep_device_records"), "{error}");
+        }
+    }
+
     #[test]
     fn execution_options_survive_definition_reopening() {
         for poll_loops in [false, true] {
-            let spec = specification();
-            let value = json!({"devices": spec, "execution_options": {
+            let session = open_with_execution_options(json!({
                 "unicorn_workers": false, "poll_loops": poll_loops
-            }});
-            let definition: Definition = serde_json::from_value(value["devices"].clone()).unwrap();
-            let (session, _) = definition
-                .open(
-                    graph(),
-                    &BTreeMap::new(),
-                    RunEngine::Unicorn,
-                    Mode::Strict,
-                    value,
-                )
-                .unwrap();
+            }))
+            .unwrap();
             assert_eq!(session.board.poll_loops(), poll_loops);
             let declared = session.definition.clone();
             drop(session);

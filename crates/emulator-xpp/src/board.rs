@@ -2166,6 +2166,29 @@ mod tests {
     }
 
     #[test]
+    fn keep_device_records_requires_a_boolean() {
+        for bad in [
+            json!(null),
+            json!(0),
+            json!(1),
+            json!("false"),
+            json!([]),
+            json!({}),
+        ] {
+            let mut devices = device_spec(json!([]));
+            devices["keep_device_records"] = bad;
+            let error = serde_json::from_value::<Spec>(devices)
+                .err()
+                .unwrap()
+                .to_string();
+            assert!(
+                error.contains("keep_device_records") && error.contains("boolean"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
     fn record_retention_is_checked_separately_from_the_device_graph() {
         let open = |keep: Option<bool>| {
             let mut devices = device_spec(json!([]));
