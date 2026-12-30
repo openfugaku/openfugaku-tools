@@ -140,6 +140,7 @@ static void series_mark(u32 i) {
 #define QUALITY P[P_YQUALITY], P[P_SK]
 #define UPRIGHT (FW[0] != 0)                      // camera held upright
 #define LOCKED (ael_at && frames - ael_at < 160)  // exposure locked
+static int ael_here, quality_waits;               // in this picture: the lock, the image quality without its place
 // Film dial: the firmware keeps its position as a number (0-4 and 7 films, 8-10 = FS1-FS3, 11 = C); here in dial order
 // 0-9
 static u32 wheel_at;
@@ -204,6 +205,18 @@ static void quality(El* e, char* q) {
     id = store_text(q);
   }
   draw(text_element(e, id, x, P[P_YQUALITY] + (g - h) * 78 / 100, h, PHOTO_TOP, P[P_QUALITY_ANCHOR], 0));
+}
+// A picture is complete. The lock comes after the image quality, whose place it takes: when it has gone, one more
+// picture brings that back at once.
+static void photo_done(void) {
+  static u32 before;
+  if (frames - before < 12) return;  // not the live view
+  before = frames;
+  if (!ael_here) {
+    ael_at = 0;
+    if (quality_waits) draw_again();
+  }
+  ael_here = quality_waits = 0;
 }
 static u32 classic;     // viewfinder, reduced view: only the needle and the lower row
 static u32 upright_at;  // last upright element
@@ -494,6 +507,7 @@ static El* photo(El* e, u32 a, int x, int y) {
       if (MOVIE_MODE) write_text(e, "AEL", P[P_AEL] - shift, P[P_YAEL], P[P_SK], FAINT, 1, 0);
       else if (LOCKED) write_text(e, "AEL", X_QUALITY, QUALITY, GOLD, P[P_QUALITY_ANCHOR], 0);
       ael_at = frames;
+      ael_here = 1;
       return 0;
     }  // exposure locked: takes the place of the image quality as long as it lasts
     // Grid: fine bright lines with a hint of shadow, below the head line. Level: only the line, gold = level; small
@@ -560,7 +574,8 @@ static El* photo(El* e, u32 a, int x, int y) {
     if (!MOVIE_MODE) {
       if (e->type == 13 && top_row) {  // image size and quality as one text
         if (b == 0x7f) {
-          if (!LOCKED) write_text(e, "RAW", X_QUALITY, QUALITY, PHOTO_TOP, P[P_QUALITY_ANCHOR], 0);
+          if (LOCKED) quality_waits = 1;
+          else write_text(e, "RAW", X_QUALITY, QUALITY, PHOTO_TOP, P[P_QUALITY_ANCHOR], 0);
           return 0;
         }
         if (b >= 0x7c && b <= 0x7e) return 0;
@@ -576,7 +591,8 @@ static El* photo(El* e, u32 a, int x, int y) {
           if (raw_on)
             for (const char* w = "RAW + "; *w;) q[k++] = *w++;
           for (const char* w = Q[german()][b - 0x5c0]; (q[k] = *w++);) k++;
-          if (!LOCKED) quality(e, q);
+          if (LOCKED) quality_waits = 1;
+          else quality(e, q);
           raw_on = 0;
           return 0;
         }

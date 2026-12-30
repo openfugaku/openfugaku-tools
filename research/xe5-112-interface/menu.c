@@ -12,6 +12,8 @@ static u32 clock_ms(void) {
   __asm__ volatile("mrs %0,cntfrq_el0" : "=r"(f));
   return (u32)(t / ((u32)f >= 1000000 ? (u32)f / 1000 : 9660));
 }  // ms; cntfrq_el0 is not set on the camera, the counter runs at 9.66 MHz
+// A time to remember. Never 0, which means none, and never ahead of the clock: a difference would be huge then
+static u32 stamp(void) { return (clock_ms() - 1) | 1; }
 #ifdef LOG_KEYS
 // log from 0xf40e80: a counter, then 31 pairs {entry, time in ms}
 static void log_key(u32 v) {
@@ -33,18 +35,25 @@ static void log_key(u32 v) {
 #include "frames.h"
 void send_key(u32*);
 static u32 main_page, sub_page, foreign;  // last drawn: main page, sub page; elements of other screens since then
-static int wanted = -1, queued;
+static int queued;
 static u32 expected;  // LEFT was sent to get from the first list to the start page, time in ms
-static u32 since;
-static u8 queue[6];  // start page: next category, queued keys
+static u8 queue[6];   // keys that wait for the start page or for the list behind it
 static void press(u32), arrived(void), reopen(void);
-static int lit_icon(void);
+static int second_part(void);
 static u32 opening;  // MENU was pressed, time in ms: the menu always opens with the start page, even if the firmware
                      // remembers a sub page
 static u32 back_at, switching;  // switching: BACK was sent to close the menu for the other one
 static u32 way;                 // on the way to an entry of Net (open_in_net()): time it opened
 static void lead(void);
 static int waiting(void) { return expected && clock_ms() - expected < 3000; }
+// The light stays where it was when the menu was closed, even if no list was open then: the firmware opens the last
+// list. Another menu (movie, playback, simple) begins with the category of the firmware.
+static int other_menu(void) {
+  static int last;
+  const int menu = 1 | playing << 1 | movie << 2 | simple << 3, other = menu != last;
+  last = menu;
+  return other;
+}
 static int quiet;            // quiet: do not show the remembered sub page
 static int window, in_tabs;  // choice window open; category column active
 static s16 py[8];
@@ -52,6 +61,11 @@ static int pz, pz_alt = 1, sheet;  // page dots
 static int in_playback;            // 1 = playback menu
 static int last_tab = 6;           // last category that can be selected ("My" is locked while it is empty)
 static int browsed;                // another category was chosen on the start page
+static u32 shown;                  // the category that is lit there in the picture
+static int crossing;               // on the way to the other part of the menu (enter())
+static void put_cursor(void) {
+  if (MENU_OPEN && at_categories() && !crossing) OPEN_ROW = (u32)category;
+}
 static El *chosen, *front;
 static int base_there;  // selected row of the page; first element of the choice window
 // categories
@@ -338,10 +352,21 @@ static void page_title(El* m, u32 id) {  // 0 = the same once more
     fit_text(m, id, EDGE - 2, Y_TITLE, S_TITLE, RIGHT - EDGE, BRIGHT, 0, 0);
   else if (id) draw(camera_text(m, EDGE, Y_TITLE + 8, BRIGHT));
 }
+// On the way into and out of the settings of C1 to C7 the firmware changes the page first and what it draws second: one
+// picture has the title of another page and no rows
+static int between_pages(int is_main) {
+  for (int i = 0; i < 11; i++)
+    if (rows[i].n) return 0;
+  return OPEN_PAGE && (PAGE(OPEN_PAGE)->kind == 0) != is_main;
+}
 static void finish_list(int is_main) {
   if (painted) return;
   if (is_main && start && !front) {
     painted = 1;
+    return;
+  }
+  if (!front && between_pages(is_main)) {
+    left_out = stamp();
     return;
   }
   main_list = is_main;
@@ -451,10 +476,7 @@ static El* fitted(El* k) {
   return k;
 }
 // The gold mark of pages that the firmware sets itself
-static El* page_mark(El* e, int y, int h) {
-  static Selection s;
-  return gold_mark(e, &s, LEFT - 17, y, 4, h);
-}
+static El* page_mark(El* e, int y, int h) { return box(e, LEFT - 17, y, 4, h, GOLD, 100); }
 static El* glass(El* e, int x, int y) { return box(e, x, y, e->w, e->h, 0, 72); }
 #include "keyboard.h"
 #include "sliders.h"
@@ -696,7 +718,7 @@ static int leave_out(void) {
   const int i = from_page ? entries_of(OPEN_PAGE) : 0;
   if (!i || from_page != (u32)(u64)PAGE(ENTRY_CATEGORIES[i - 1])->parent) return 0;
   from_page = 0;
-  left_out = clock_ms() | 1;
+  left_out = stamp();
   press(66);
   return 1;
 }
@@ -734,7 +756,8 @@ static El* shape(El* e) {
     quiet = 0;
   }
   if (switching && !MENU_OPEN) reopen();
-  if (a >= 0x68a6800 && a < 0x68a8000 && y == 446) return foot(e, x);  // focus area and zones, over the picture
+  // Focus area and zones, over the picture. On the monitor the digits of the aperture lie there too.
+  if (a >= 0x68a6800 && a < 0x68a8000 && y == 446 && e->type) return foot(e, x);
   if (!MENU_OPEN && PHOTO_ELEMENT(a)) {
     main_page = sub_page = 0;
     if (a < 0x6811000) {
@@ -770,14 +793,15 @@ static El* shape(El* e) {
       lead();
       if (opening) {
         opening = 0;
-        expected = in_tabs ? 0 : clock_ms() | 1;
+        expected = in_tabs ? 0 : stamp();
         if (expected) press(66);
+        else if (other_menu() && OPEN_ROW < 8) category = (int)OPEN_ROW;
       }
+      if (in_tabs) put_cursor();  // from a list the firmware may come back to another category
       start = in_tabs || waiting();
       if (start && !quiet) {
         fade(PAGE_START);
-        if (editing) page_title(e, place_text("", "", 0));
-        else start_head(e);
+        start_head(e);
       }
       pz_alt = pz ? pz : 1;
       pz = 0;
@@ -797,20 +821,21 @@ static El* shape(El* e) {
       if (last && (in_playback || !simple)) last_tab = off ? z - 2 : z - 1;
       if (active && !(off && !simple)) {
         log_key(0xa0000 | i);
-        if (!in_tabs) browsed = 0;
-        else if (i != category) browsed = 1;
-        category = i;
+        if (!in_tabs) {
+          browsed = crossing = 0;
+          if (!waiting() || other_menu()) category = i;
+        }
         arrived();
       }
       if (start && last) {  // all at once: only now it is certain which one is selected
-        int at = lit_icon();
+        shown = (u32)category;
         tab_count = last_tab + 1;
         for (int k = 0; k < tab_count; k++)
           start_icon(e, k, tab_count,
                      in_playback            ? PLAYBACK_IMAGES[k]
                      : simple && k == SETUP ? 0x2cf
                                             : TAB_IMAGES[movie][k],
-                     store_text(tab_text(k)), at);
+                     store_text(tab_text(k)), category);
       } else if (active && !start)
         page_title(e, editing ? place_text("", "  ", store_text(tab_text(i))) : store_text(tab_text(i)));
       return 0;
@@ -841,8 +866,7 @@ static El* shape(El* e) {
       main_page = entries_at = 0;
       if (opening && clock_ms() - opening < 5000) {
         if (!quiet || clock_ms() - back_at > 400) {
-          back_at = clock_ms();
-          opening = back_at | 1;
+          opening = back_at = stamp();
           press(66);
           wait(90);
         }
@@ -1244,7 +1268,7 @@ El* interface(El* e, u64 lr) {
     return e;
   }
   text_mute = 0;
-  if (leave_out()) return 0;
+  if (leave_out() || leaving()) return 0;
   if (splash(e)) goto is_blank;
   if (busy()) {
     if (e->type == 15 && !e->a10) busy_text = e->image;
@@ -1298,160 +1322,86 @@ static void press(u32 t) {
 }
 // One level back. From the categories of "My menu" LEFT leads nowhere, only BACK does
 static void go_left(void) { press(entry_categories(OPEN_PAGE) ? BACK : 66); }
-// On the start page. Between Movie and Setup (Playback and Setup) the firmware loads for up to a second, and for a
-// while after that it swallows keys. So each key waits until the one before has worked, and a key that has done nothing
-// is sent again. What counts is where the firmware's cursor is: a key that works late must not be sent twice, or a
-// category would be skipped. Late can be very late: another task of the firmware takes the keys, and on the camera one
-// that is sent while a picture is being built has to wait for it.
-static u32 pending;   // key that was sent and has not worked yet
-static u32 sent_row;  // the cursor when it was sent
-static u32 loaded;    // the firmware has loaded because of it: when it was ready again, 1 = it still loads
-static u32 repeated;  // when a key was last sent again
-static u32 asked;     // when a new picture was last asked for
-static int attempts;
-static int has_worked(void) { return pending == 62 ? !in_tabs : category == wanted && MENU_OPEN; }
-// The firmware has taken it, only its picture is still to come
-static int is_taken(void) { return at_categories() ? pending != 62 && OPEN_ROW == (u32)wanted : pending == 62; }
-static void send_step(u32 t) {
-  pending = t;
-  sent_row = OPEN_ROW;
-  since = clock_ms();
-  attempts = 12;
-  loaded = 0;
-  press(t);
-  if (has_worked()) pending = 0;
-  else if (t != 62) draw_again();
-}
-// Has the firmware still time for it? While it loads the other part, the menu counts as closed, but it draws the
-// categories twice a second. Right after the battery was changed that takes longest.
-static u32 drawn_at;
-static int loading(void) {
-  return pending && (clock_ms() - since < 2500 || (!MENU_OPEN && clock_ms() - drawn_at < 1200));
-}
-// Setup and Net (playback: the same two) are the second part of the menu. While the firmware loads the other part it
-// draws nothing, and a fade stands still. So the new icon first lights up completely; only then the step is sent.
-static int chosen_icon(void) { return aim < 0 ? category : aim; }
-// The icon that is lit: the one the photographer chose. If the firmware reports another category without a key, as it
-// can while it loads, the light stays where it is, and only follows once the menu has been there for a while.
-static int lit;
-static u32 strayed;
-static int lit_icon(void) {
-  int at = chosen_icon();
-  if (at == lit || fade_page != PAGE_START || (strayed && clock_ms() - strayed > 700)) {
-    lit = at;
-    strayed = 0;
-  } else if (!MENU_OPEN) strayed = 0;
-  else if (!strayed) strayed = clock_ms() | 1;
-  if (strayed && !fade_running()) wait(90);
-  return lit;
-}
+// On the start page the cursor is ours: a key only moves the light, and the firmware learns the category with OK. So no
+// key has to be sent for a step, none can get lost or work twice, and no category is skipped.
+// Setup and Net (playback: the same two) are the second part of the menu, another mode of the firmware. It changes to
+// it where the parts meet and loads for up to a second. If the category lies in the other part, OK first makes that one
+// step, and the category opens once the firmware has arrived.
+static u32 since;     // when a key was last sent for it
+static u32 drawn_at;  // when the firmware last drew the categories
 static int second_part(void) { return in_playback ? 1 : simple ? SETUP : 5; }  // its first category
-static int in_second_part(int i) { return i >= second_part(); }
-static int must_wait(void) {
-  u32 t = clock_ms() - aimed;
-  return in_second_part(category) != in_second_part(aim) && (t < 100 || (t < 600 && fade_running()));
+static void enter(void) {
+  since = clock_ms();
+  const int part = SCENE == SCENE_SECOND;
+  crossing = (category >= second_part()) != part;
+  OPEN_ROW = (u32)(crossing ? second_part() - !part : category);
+  press(!crossing ? 62 : part ? 60 : 64);
 }
-// The icon to which a key leads from icon i; -1 = it opens the category
-static int next_icon(int i, u32 t) {
+// It still opens. While the firmware loads the other part, the menu counts as closed, but it draws the categories twice
+// a second. Right after the battery was changed that takes longest.
+static int loading(void) {
+  const u32 t = clock_ms();
+  if (entering && (!in_tabs || t - entering > 12000 || (!MENU_OPEN && t - entering > 2500 && t - drawn_at > 1200)))
+    entering = crossing = 0;
+  return entering != 0;
+}
+// A key that is sent right after loading can get lost: again, but not before it is certain
+static void go_on(void) {
+  if (!MENU_OPEN) since = clock_ms();
+  else if (!at_categories()) return;
+  else if ((crossing && (SCENE == SCENE_SECOND) == (category >= second_part())) || clock_ms() - since > 1000) enter();
+}
+// The icon to which a key leads; -1 = it opens the category
+static int next_icon(u32 t) {
+  const int i = category;
   int to = i + (t == 62 ? 1 : t == 66 ? -1 : t == 60 ? -COLUMNS : 0);
   if (t == 64 && i / COLUMNS < last_tab / COLUMNS) to = i + COLUMNS < last_tab ? i + COLUMNS : last_tab;
   if (t == 1 || (t == 64 && to == i)) return -1;
   return to < 0 || to > last_tab ? i : to;
 }
-// The cursor is on another category than we think: from there on
-static void follow_cursor(void) {
-  if (!at_categories() || !MENU_OPEN || OPEN_ROW == (u32)category || OPEN_ROW > (u32)last_tab) return;
-  category = (int)OPEN_ROW;
-  browsed = 1;
-}
-// May the key be sent again? Only if it has done nothing: the cursor is where it was, and the firmware did not load
-static int is_lost(void) {
-  u32 t = clock_ms();
-  if (!MENU_OPEN) {
-    loaded = 1;
-    return 0;
-  }
-  if (loaded == 1) loaded = t | 2;
-  if (is_taken() || (pending != 62 && OPEN_ROW != sent_row)) {  // only the picture is still to come
-    if (t - since > 500 && t - asked > 400) {
-      asked = t;
-      draw_again();
-    }
-    return 0;
-  }
-  return t - (loaded ? loaded : since) > 700;
-}
-// One key leads to any icon, also to the one in the other row: the firmware's cursor is first put right before it. Only
-// the way into the other part of the menu goes over the category at its edge, because the firmware loads there.
-static void step_to_aim(void) {
-  int down = aim > category, edge = second_part() - !down;
-  wanted = in_second_part(aim) == in_second_part(category) ? aim : edge;
-  OPEN_ROW = (u32)(down ? wanted - 1 : wanted + 1);
-  send_step(down ? 64 : 60);
-}
-static void catch_up(void) {
-  if (sending) return;
-  if (pending) {
-    if (has_worked()) pending = 0;
-    else if (!loading()) {  // the key is lost: the light goes back
-      pending = 0;
-      aim = -1;
-      if (MENU_OPEN) {
-        strayed = (clock_ms() - 1000) | 1;
-        draw_again();
-      }
-    } else if (is_lost() && attempts-- > 0) {
-      since = repeated = clock_ms();
-      loaded = 0;
-      press(pending);
-      if (!has_worked()) return;
-      pending = 0;
-    } else if (pending != 62 && MENU_OPEN && at_categories() && OPEN_ROW != sent_row && !is_taken()) pending = 0;
-    else return;
-  }
-  // The key and its repetition have both worked: back to the icon that is lit
-  if (in_tabs && aim < 0 && !queued && category != lit && repeated && clock_ms() - repeated < 1500) aim = lit;
-  while (!pending) {
-    if (in_tabs) follow_cursor();
-    if (aim == category || !in_tabs) aim = -1;
-    int to = queued ? next_icon(chosen_icon(), queue[0]) : 0, closes = queued && queue[0] == BACK;
-    if (aim >= 0 && !closes && (!must_wait() || to < 0)) {
-      step_to_aim();
-      continue;
-    }
-    if (!queued) return;
-    u32 t = queue[0];
-    queued--;
-    for (int i = 0; i < queued; i++) queue[i] = queue[i + 1];
-    if (!in_tabs || closes) {
-      aim = -1;
-      press(t);
-      continue;
-    }
-    if (to < 0) send_step(62);
-    else if (to != chosen_icon()) {
-      aim = lit = to;
-      aimed = clock_ms();
-      if (aim == category || must_wait()) draw_again();
-    }
-  }
-}
 static void tab_key(u32 t) {
-  if (queued < 6) queue[queued++] = t;
-  catch_up();
+  if (opening || waiting() || loading()) {
+    if (queued < 6 && !(entering && (t == 1 || t == 62))) queue[queued++] = (u8)t;  // OK twice is OK
+    return;
+  }
+  if (t == BACK) {
+    put_cursor();
+    press(BACK);
+    return;
+  }
+  const int to = next_icon(t);
+  if (to < 0) {
+    entering = stamp();
+    enter();
+  } else if (to != category) {
+    category = to;
+    browsed = 1;
+    put_cursor();
+  } else return;
+  draw_again();  // the picture shows it and goes on from there (retry()); here, beside the drawing, no fade may start
 }
+// Each time the categories are built: the keys that had to wait
 static void arrived(void) {
   drawn_at = clock_ms();
   if (in_tabs) expected = 0;
-  if (!opening && !waiting()) catch_up();
-  if ((pending || queued || aim >= 0) && !fade_running()) wait(90);
-}  // each time the categories are built
+  while (queued && !opening && !waiting() && !loading()) {
+    const u32 t = queue[0];
+    queued--;
+    for (int i = 0; i < queued; i++) queue[i] = queue[i + 1];
+    if (in_tabs) tab_key(t);
+    else press(t);
+  }
+  if (loading()) {
+    go_on();
+    if (!fade_running()) wait(90);
+  }
+}
 // The switch row: the menu closes, gets its other lists and opens again with the start page
 static void switch_menu(void) {
   want_simple = !simple;
   keep_choices();
   switched = 1;
-  switching = clock_ms() | 1;
+  switching = stamp();
   press(BACK);
 }
 // The rows of the Bluetooth page and the USB mode only open from Net, a category that the simple menu does not have:
@@ -1469,7 +1419,7 @@ static void open_in_net(void) {
   goal = OPEN_PAGE == BLUETOOTH_PAGE ? PAGE(BLUETOOTH_PAGE) : NET_PAGE;
   goal_item = PAGE(OPEN_PAGE)->items[OPEN_ROW].item;
   net_entry = goal == NET_PAGE ? goal_item : BLUETOOTH_ITEM;
-  switching = clock_ms() | 1;
+  switching = stamp();
   if (goal != NET_PAGE) press(BACK);
   press(BACK);  // Setup
 }
@@ -1492,21 +1442,19 @@ static void retry(void) {
   if (quiet ? opening != 0 : waiting()) {
     if (at_categories()) return;
     go_left();
-  } else if (pending || queued || aim >= 0) catch_up();
-  else if (!strayed || fade_page != PAGE_START) {
-    strayed = 0;
-    return;
-  } else if (clock_ms() - strayed > 700) draw_again();
+  } else if (loading()) go_on();
+  else if (fade_page == PAGE_START && in_tabs && shown != (u32)category) draw_again();
+  else return;
   if (fade_running()) return;
   wait(90);
   *(volatile u32*)(0x29b43e8UL + 0x24000 + 0x194c) = 0;  // no picture is being built: the firmware need not wait for it
 }
 static void reopen(void) {
   switching = 0;
-  way = net_entry ? clock_ms() | 1 : 0;
+  way = net_entry ? stamp() : 0;
   prepare_menu();
   main_page = sub_page = 0;
-  opening = clock_ms() | 1;
+  opening = stamp();
   press(1);
 }
 // The pages of Setup end where they end. The firmware would go on to the next one, and behind the last to the page that
@@ -1531,11 +1479,8 @@ static void handle_key(u32* m) {
   if (!kind) begun = 0;
   log_key(ev | (main_page && foreign < 4 ? 0x10000 : 0) | (window ? 0x20000 : 0) | (in_tabs ? 0x40000 : 0) |
           (u32)(selection & 15) << 20 | (u32)row_count << 24 | (u32)sheet << 28);
-  if (in_tabs && loading() && (t == 1 || t == 68)) {
-    if (!kind) tab_key(1);
-    return;
-  }  // OK while the other part of the menu is being loaded: right after it
-  if (in_tabs && t == BACK && (loading() || (MENU_OPEN && aim >= 0))) {
+  if (in_tabs && loading() && (t == 1 || t == 68)) return;  // it already opens
+  if (in_tabs && t == BACK && loading()) {
     if (!kind) tab_key(BACK);
     return;
   }  // the same for BACK; the firmware counts the menu as closed meanwhile
@@ -1569,18 +1514,18 @@ static void handle_key(u32* m) {
     if (!kind && queued < 6) queue[queued++] = 1;
     return;
   }  // OK before the start page is reached: right after it
+  // The firmware ignores MENU while the live view comes back
+  if (opening && !MENU_OPEN && clock_ms() - opening > 5000) opening = queued = 0;
   if (t == 1) {
-    if (kind == 0x800 ? opening != 0 : !MENU_OPEN) opening = clock_ms() | 1;
+    if (kind == 0x800 ? opening != 0 : !MENU_OPEN) opening = stamp();
     if (!MENU_OPEN) {
       main_page = sub_page = 0;
-      aim = -1;
       if (!kind) prepare_menu();
     }
     send_key(m);
     return;
   }  // MENU while no menu is open (otherwise it is OK)
   if (!MENU_OPEN && !opening && !loading()) {
-    aim = -1;
     send_key(m);
     return;
   }
@@ -1635,12 +1580,19 @@ static void handle_key(u32* m) {
   if (in_tabs) {
     if (kind == 0x800) return;
     swallowed = t;
-    if (t == 62 || t == 66 || !kind) tab_key(t);
+    if (!kind) tab_key(t);
     return;
   }
-  if (t == 60 && at_top) {
+  // The settings of C1 to C7 belong to the page of their place: LEFT leads back there, not to the start page. The other
+  // categories lie below and above, the first and the last row are the way.
+  if (editing && t == 66) {
     swallowed = t;
-    if (!kind) press(66);
+    if (!kind) press(BACK);
+    return;
+  }
+  if (t == 60 && at_top && !(editing && category)) {
+    swallowed = t;
+    if (!kind && !editing) press(66);
     return;
   }  // above the first row lies the start page
   if (t == 64 && at_bottom) {
@@ -1651,6 +1603,10 @@ static void handle_key(u32* m) {
 }  // at the end of the list the firmware itself goes to the next category
 void key(u32* m) {
   if (!sending && !(m[0] & 0xc00)) from_page = MENU_OPEN ? OPEN_PAGE : 0;
+  if ((m[0] & ~0xc00u) == SWITCH_KEY) {
+    leaving_at = playing && m[0] & 0x800 ? stamp() : 0;
+    if (leaving_at) draw_again();
+  }
   handle_key(m);
 }
 // On entering a page the firmware asks for the remembered entry (kind 0x16 in, 0x17 back). After browsing in the tab

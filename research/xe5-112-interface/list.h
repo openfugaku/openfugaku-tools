@@ -178,9 +178,10 @@ static int leads(u32 text) {
     }
   return found > 0 ? 2 - all : found;
 }
-static void paint_row(Row* z, int y, int bright, int lit) {  // bright: the selected row, lit: drawn in its colours
+// bright: the selected row, lit: 1 = drawn in its colours, 2 = dying away (change.h)
+static void paint_row(Row* z, int y, int bright, int lit) {
   El* m = z->n ? z->n : z->w;
-  u32 c = lit ? BRIGHT : z->off ? DIM : NORMAL, cw = lit ? GOLD : z->off ? DIM : VALUE;
+  u32 c = lit ? BRIGHT : z->off ? DIM : NORMAL, cw = lit == 2 ? AFTERGLOW : lit ? GOLD : z->off ? DIM : VALUE;
   int xr = RIGHT;
   u32 what = z->n ? z->n->image : 0;
   int on = leads(what);
@@ -234,7 +235,7 @@ static void paint_row(Row* z, int y, int bright, int lit) {  // bright: the sele
     if (z->mark) {
       char t[4] = "FS1";
       t[2] += z->mark - 1;
-      write_text(m, t, LEFT + b + 12, y + 13, 20, lit ? GOLD : DIM, 0, 0);
+      write_text(m, t, LEFT + b + 12, y + 13, 20, lit ? cw : DIM, 0, 0);
     }
   } else if (z->n) {
     El* k = camera_text(z->n, LEFT, y + 4, c);
@@ -261,14 +262,10 @@ static int row_y(int i) {
   return q < 0 || q >= VISIBLE ? -1 : TOP + q * PITCH;
 }
 static void dot(El* m, int x, int y, int d, u32 c) { draw(image(m, IMAGE_DOT, x, y, (d * 8 + 4) / 9, d, c)); }
-static int just_left = -1;  // row that the mark has just left
-// Gold dot at the value that is set now; in front of the black that takes away the mark there
+// Gold dot at the value that is set now
 static void value_dot(El* m, int i) {
   int y = i == selected ? -1 : row_y(i);
-  if (y < 0) return;
-  fresh = i == just_left;
-  dot(m, LEFT - 19, y + 13, 9, GOLD);
-  fresh = 0;
+  if (y >= 0) dot(m, LEFT - 19, y + 13, 9, GOLD);
 }
 static void page_title(El*, u32), page_dots(El*);
 static void paint_list(u32 page) {
@@ -316,26 +313,15 @@ static void paint_list(u32 page) {
     fresh = 0;
   } else
     for (int k = from; k < from + VISIBLE && k < n; k++) {
-      int y = TOP + (k - from) * PITCH, turns = before >= 0 && (k == w || k == before);
-      if (turns) {
-        paint_row(&rows[r[k]], y, k == w, k != w);
-        fresh = 1;
-        draw(box(m, LEFT - 4, y - 4, 640 - LEFT - 12, PITCH - 6, 0, 100));
-      }
+      int y = TOP + (k - from) * PITCH;
       paint_row(&rows[r[k]], y, k == w, k == w);
-      fresh = 0;
+      if (k == before && k != w) {
+        fresh = dying = 1;
+        paint_row(&rows[r[k]], y, 0, 2);
+        fresh = 0;
+      }
     }
-  if (w >= 0) {
-    if (before >= 0 && top_before < 0 && before >= from && before < from + VISIBLE) {
-      int y = TOP + (before - from) * PITCH + 4;
-      draw(box(m, LEFT - 17, y, 4, 27, GOLD, 100));
-      fresh = 1;
-      draw(box(m, LEFT - 17, y, 4, 27, 0, 100));
-    }
-    draw(box(m, LEFT - 17, TOP + (w - from) * PITCH + 4, 4, 27, GOLD, 100));
-    fresh = 0;
-  }
-  just_left = before >= 0 && before < n && top_before < 0 ? r[before] : -1;
+  if (w >= 0) draw(box(m, LEFT - 17, TOP + (w - from) * PITCH + 4, 4, 27, GOLD, 100));
   if (current >= 0) value_dot(m, current);
   if (n > VISIBLE) {
     int h = VISIBLE * PITCH - 26, g = h * VISIBLE / n;

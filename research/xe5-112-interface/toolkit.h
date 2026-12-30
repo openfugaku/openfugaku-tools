@@ -144,6 +144,8 @@ static inline u32 store_text(const char* c) {
   z[i] = 0;
   return id;
 }
+// Has the firmware draw the page once more
+static void draw_again(void) { ((void (*)(int))0x30f8cc8)(2); }
 // Text from a slot as an element; anchor: 0 left, 1 right, 2 centre.
 static int text_width(const u16* s, int h, int bold) {
   h = (h * SCREEN_H + 240) / 480;
@@ -226,7 +228,7 @@ static int fadable, backdrop_new(void);
 // elements are drawn `fresh` layers further in front. 1 = new state of a selection (change.h)
 static int fresh;
 #define IS_FRESH(layer) ((layer) == 14 || (layer) == 12)
-static u32 clock_ms(void);  // 1 = the next elements take part in the fade (fade.h)
+static u32 clock_ms(void), stamp(void);  // 1 = the next elements take part in the fade (fade.h)
 static int scaled(int v, int from, int to) { return (v * to * 2 + (v < 0 ? -from : from)) / (2 * from); }
 static u32 accent = GOLD;
 static void draw(El* e) {
