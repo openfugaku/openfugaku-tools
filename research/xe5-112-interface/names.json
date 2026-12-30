@@ -523,6 +523,18 @@
       "names": ["Preset\tS", "Preset\tA", "Preset\tM", "Preset\tP"]
     },
     {
+      "first": "0x758",
+      "names": [
+        "Preset\tC1",
+        "Preset\tC2",
+        "Preset\tC3",
+        "Preset\tC4",
+        "Preset\tC5",
+        "Preset\tC6",
+        "Preset\tC7"
+      ]
+    },
+    {
       "first": "0xecc",
       "names": [
         "\tImage size",
@@ -669,6 +681,17 @@
     {
       "first": "0x348",
       "names": ["Move", "Remove"]
+    },
+    {
+      "first": "0x649",
+      "names": [
+        "Multi purpose",
+        "Ignore obstacles",
+        "Speeding up, slowing down",
+        "Suddenly appearing",
+        "Erratic movement",
+        "Custom set"
+      ]
     },
     {
       "first": "0x742",
@@ -892,6 +915,12 @@
     ["0xe7c", "0x673", "playback"]
   ],
   "german": {
+    "Multi purpose": "Vielseitig",
+    "Ignore obstacles": "Hindernisse ignorieren",
+    "Speeding up, slowing down": "Motiv wird schneller, langsamer",
+    "Suddenly appearing": "Motiv taucht plötzlich auf",
+    "Erratic movement": "Motiv bewegt sich sprunghaft",
+    "Custom set": "Eigene Einstellung",
     "High speed rec": "Zeitlupe",
     "High speed rec, HDMI only": "Zeitlupe nur über HDMI",
     "Face, eye off": "Gesicht, Auge aus",
@@ -1250,12 +1279,6 @@
     "FIRMWARE UPDATE": "Firmware-Update",
     "VORDERES EINSTELLRAD": "Vorderes Rad",
     "HINTERES EINSTELLRAD": "Hinteres Rad",
-    "EINSTELLEN 1 MEHRZWECK": "Vielseitig",
-    "EINSTELLEN 2 HINDERNIS IGNORIEREN& MOTIV WEITER VERFOLGEN": "Hindernisse ignorieren",
-    "EINSTELLEN 3 FÜR BESCHLEUNIGENDES/ VERLANGSAMDES MOTIV": "Motiv wird schneller, langsamer",
-    "EINSTELLEN 4 FÜR PLÖTZLICH ERSCHEINENDES MOTIV": "Motiv taucht plötzlich auf",
-    "EINSTELLEN 5 FÜR SPRUNGHAFT BEWEGENDES & BESCH./VERLNGS. MOTIV": "Motiv bewegt sich sprunghaft",
-    "EINSTELLEN 6 BENUTZERDEFINIERT": "Eigene Einstellung",
     "EINSTELLEN DETAIL": "Eigene Einstellung",
     "VERFOLGUNGS-EMPFINDLICHK.": "Verfolgung halten",
     "GESCHW.VERFOLG.-EMPFINDL.K": "Tempowechsel",
