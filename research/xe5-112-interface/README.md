@@ -23,7 +23,8 @@ and the card builder checks every word it replaces.
   "Simple menu" there switches back. [`menu.json`](menu.json) says what is in
   it.
 - **Start page:** MENU shows the categories as large line icons, the selected
-  one in the accent colour.
+  one in the accent colour. With OK the others step back at once, also when the
+  firmware still has to load what comes next.
 - **Lists:** a large title and six large rows with their values, no lines or
   boxes. An arrow marks each row that leads deeper. Down at the last row goes on
   to the next category.
@@ -42,9 +43,9 @@ and the card builder checks every word it replaces.
 - **Magnified picture:** the factor stands at the upper left, 3x to 12x for the
   focus check on the rear dial and 1.4x or 2x for the digital teleconverter. The
   firmware itself shows no number for the focus check.
-- **While the camera works:** one large word says that a photo is being stored,
+- **While the camera works:** one quiet word says that a photo is being stored,
   which takes a moment with clarity in the recipe, or that the sensor is being
-  cleaned. A soft light goes through it, and the mark stands small below. This
+  cleaned. A soft light goes through it, and the mark stands small far below. This
   replaces the window with the wheel of dots and takes no longer.
 - **Text entry:** names, author and copyright, file and folder names, network
   keys and addresses share one page. The typed text stands large above plain
@@ -67,8 +68,9 @@ and the card builder checks every word it replaces.
 - **Start and end:** a splash screen with the mark, an italic _ƒ_, and the
   version, and no live picture before it. Switching off shows the same mark at
   the same place with a short goodbye.
-- **Transitions:** a short cross-fade between pages and when the selection
-  moves. Only a long list rolls, by one row. Nothing moves sideways.
+- **Transitions:** a short cross-fade between pages. The selection answers in
+  the very next picture: the new entry is lit at once, and only the one that was
+  left dies away. A long list rolls by one row. Nothing moves sideways.
 - **Type and icons:** [Geist](https://github.com/vercel/geist-font) with its
   own anti-aliased renderer, and line icons drawn for this interface. Characters
   that Geist lacks, such as Chinese, are still drawn by the firmware.
@@ -99,9 +101,9 @@ LLD 23.1.4, the one of `marble_init.bin` also only with the card tool of `d518c6
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 80,640        | `1213219d3160a557db0eb28b015ecd7a122604a90c7a078be1cba81c23f83af7` |
-| `ffboot.bin`      | 1,031,775,232 | `5dc394d304375d2c1eb9f63eabceb7f66d658e521842aa73b71795bcc4c007db` |
-| `marble_init.bin` | 230,912       | `bb4c4bdd5da291c402b04fd977f55f88efa99f4fc90ef9e237ccb5157524a2c9` |
+| `interface.bin`   | 80,128        | `0a27eec6a2b36dabd661ab70ceb39a549c383a325ecf0c6ffac0d89ee943ef28` |
+| `ffboot.bin`      | 1,031,775,232 | `923036c19be6fce08eb7b6b936e8596ad5a307bf0a45c6bcd77db22092b7686b` |
+| `marble_init.bin` | 230,912       | `fb7e0e009a6a63a9d64d1034aa43caa154a47c6237b8ab19b6b5f263e550e097` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -250,6 +252,11 @@ One X-E5 with factory 1.12 firmware:
   changing from the simple to the full menu, and the light could not be moved
   down or left. The way out of "My menu" led over a page with nothing but its
   title. And the interface covered the factor of a magnified picture.
+- **2026-12-30, version 1.1.10, installed as an update:** starts without a card.
+  The owner named four faults. On some ways over the start page Setup was still
+  skipped. The live view no longer showed the aperture, although the viewfinder
+  did. LEFT from the settings of C1 to C7 led to a page that belonged to neither.
+  Switched off during playback, the camera showed no goodbye.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
 screen. Version 1.1.1 also corrects two faults of version 1.1 that only the
@@ -313,8 +320,7 @@ upper end the cursor even ran on to the last category. Now the cursor is put rig
 before the chosen category, one key does the rest, and a key counts as lost only
 after 700 ms. In the emulator, with keys that reach the firmware 160 ms late while
 it draws, 1.1.9 was wrong or still wandering in 2 of 9 key sequences and 1.1.10 in
-none, also with every key 350 ms late. That keys wait this long on the camera is
-an assumption; this version has not run on one yet.
+none, also with every key 350 ms late. On the camera that was not enough.
 
 The owner of the camera also named pages that stayed on the screen although the
 next one was open, after a second key in quick succession: ISO Auto, the recipes
@@ -331,6 +337,33 @@ looked at as well. It found four more faults: the list behind an occupied place 
 C1 to C7 was black, the Flash list stayed empty after BACK, the list for adding
 display settings to "My menu" was the firmware's, and the quick menu with 12, 8 or
 4 fields kept its tiles.
+
+Version 1.1.11 corrects the four faults of version 1.1.10:
+
+- On the start page no key goes to the firmware any more until a category is
+  opened. The light moves in the interface alone, so no key can get lost there or
+  work twice. Opening a category in the other part of the menu, Setup or Network,
+  first makes the one step that has the firmware load it
+  ([how](#findings-that-apply-to-other-x-e5-work)).
+- The aperture is back. A rule for the hints at the lower edge had taken it for
+  one of them.
+- LEFT from the settings of C1 to C7 leads to the page of that place, and pages
+  that the firmware has only half built on the way are left out.
+- Switching off during playback shows the goodbye. The firmware draws only two or
+  three more pictures there, so it comes without a fade.
+
+The light also stays on its icon when the menu is closed and opened again, and the
+image quality returns as soon as the exposure is no longer locked. A key during a
+fade no longer lets the live view flash through the menu, the selection answers
+faster, and the word on the pages for storing and cleaning is half as large.
+
+The walk through the menu had not found the first fault because it waits after
+each key. Another tool now presses random keys at random moments on the start page,
+opens and closes lists and the whole menu, and compares light, cursor and opened
+page with a simple model. The version on the card came through 37 key sequences
+without a difference and through eleven random runs without a fault. Every page that
+can be opened from the lists of the photo menu was also opened right after a step,
+and eight choice windows were closed during quick steps.
 
 **Not tested on a camera:** a full session of shooting or recording, every
 single page of the menu, and other lenses than the owner's. The camera ran in
@@ -364,8 +397,8 @@ photographs that matter.
 - The histogram colours are the firmware's.
 - Playback shows the film of a picture, not the name of the recipe. A picture
   does not store that name.
-- Switched off during playback, the camera shows no goodbye. The firmware draws
-  nothing more there.
+- While the live view comes back after the menu was closed, for up to half a
+  second, the camera ignores MENU. Fujifilm's own menu does the same.
 
 ## Findings that apply to other X-E5 work
 
@@ -399,9 +432,21 @@ further.
 for each step. It changes the finished elements, which hang in one list per layer
 (`0x5ef4dd8 + 16 * layer`), and shows them again. Kind `0x10` changes the
 opacity, kind 1 the position. It takes only elements whose flag at `+0x4c` is
-set. To cross-fade a selection, the interface draws the old state, covers it and
-draws the new one, both in a layer further in front. Only that layer is then
-flagged (`change.h`).
+set. When the selection moves, the interface draws the old state of the entry that
+was left, covers it and draws its new one, both in a layer further in front. Only
+that layer is then flagged (`change.h`).
+
+**Animations belong to the task that draws.** A key arrives in another one. If it
+starts an animation while a step of the last one is being made, that step reaches
+the screen broken: up to version 1.1.10 the live view could flash through the menu
+for two pictures when a key came during a fade. A key now only notes what it
+changes and asks for a new picture (`0x30f8cc8`), and all else follows from there.
+
+**A fade needs a part that takes part.** The firmware makes the next step only when
+the last one changed something. If no part of the picture is flagged, the fade
+stands still for ever, and so does the page change that waits for its end. The
+layers of the old state differ between a list and a choice window, so they are
+noted while the picture is drawn instead of being written down as numbers.
 
 **A timer without a task.** An animation calls the function given to it on its
 last step and does not touch its own state afterwards, so that function may start
@@ -411,10 +456,14 @@ the next one. An animation from 100 to 100 is therefore a timer (`fade.h`).
 Setup and Network is being loaded, the menu drops keys that are sent to it. The
 open page at `0x263ef30` and its row at `0x263ef3c` show whether a key was
 taken. `0x15fcf20` only leaves a key as a message for another task, so the row
-can change much later, above all while a page is being drawn. The interface
-keeps the photographer's keys until then and sends its own again if nothing has
-changed for 700 ms. The row may be written: the next key counts from there.
-During that loading the firmware draws the page only twice a second.
+can change much later, above all while a page is being drawn. The row may be
+written: the next key counts from there. The interface therefore keeps the light
+of the start page itself and writes the row before the key that opens a category.
+Setup and Network cannot be opened by writing the row alone. The step from the
+last category before them to Setup, or back, has to be a real key, and the menu
+counts as closed for up to a second then. The number of the screen at `0x5f8dfb8`
+tells which part is loaded: 363 the first one, 364 Setup and Network, in playback
+365 and 364. During that loading the firmware draws the page only twice a second.
 `0x30f8cc8(2)` has the page on the screen drawn once more at any time, and the
 interface calls it so that the new icon lights up at once.
 
