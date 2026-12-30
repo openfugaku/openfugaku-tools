@@ -4,6 +4,13 @@ sp = 0xff83c000
 slot = 0xff9b0000
 stage_max_bytes = 0x3c000
 
+# The reset stage needs cores 1 to 3. Core 0 sends them SGI 0 (0x2580), and every core enters the
+# stage at address 0, which picks its work by core number (0x223c, 0x2804). Core 3 unpacks section 4
+# (0x43f4) and core 0 waits for it (0x43dc), so with those cores held the start stands still there.
+# INFERRED: the X-T5's own boot ROM was not read. That it parks the cores and branches them to 0 on
+# SGI 0 is what the X100VI 1.31 hand-off declares; the stage above agrees with it.
+secondary_wake_entry = 0x0
+
 [power_controller_registers]
 "0" = 0x8202
 "10" = 0x0002

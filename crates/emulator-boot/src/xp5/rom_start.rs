@@ -165,8 +165,7 @@ pub(crate) struct Handoff {
     /// Where the boot ROM sends the cores it parks once they take an SGI. Declared, the hand-off
     /// stands in for that park: cores other than 0 start in a park routine at the ROM base
     /// ([`secondary_park`]) instead of staying held, and branch here on the SGI that wakes them.
-    /// Omitted, they stay held (the X-T5 and X-H2 hand-offs, whose reset stage wakes no parked
-    /// core).
+    /// Omitted, they stay held (the X-H2 hand-offs).
     #[serde(default)]
     pub secondary_wake_entry: Option<u64>,
 }
@@ -573,15 +572,21 @@ mod tests {
             (0xff80_0000, 0xff83_c000, 0xff9b_0000, 0x3c000)
         );
         assert_eq!(handoff.secondary_wake_entry, Some(0));
-        // The X-T5 and X-H2 hand-offs keep their parked cores held.
-        for firmware in ["xt5-431", "xh2-530"] {
-            let other = Handoff::for_firmware(firmware).unwrap().unwrap();
-            assert_eq!(other.secondary_wake_entry, None);
-        }
+        // The X-H2 hand-off keeps its parked cores held.
+        let other = Handoff::for_firmware("xh2-530").unwrap().unwrap();
+        assert_eq!(other.secondary_wake_entry, None);
         let park = secondary_park(0x1234_5678_9abc_def0);
         assert_eq!(park.len(), 24);
         assert_eq!(&park[..4], &0xd503_207fu32.to_le_bytes()); // wfi
         assert_eq!(&park[16..], &0x1234_5678_9abc_def0u64.to_le_bytes());
+    }
+
+    #[test]
+    fn the_x_t5_card_handoffs_let_the_reset_stage_wake_the_parked_cores() {
+        for firmware in ["xt5-431", "xt5-432"] {
+            let handoff = Handoff::for_firmware(firmware).unwrap().unwrap();
+            assert_eq!(handoff.secondary_wake_entry, Some(0), "{firmware}");
+        }
     }
 
     #[test]
