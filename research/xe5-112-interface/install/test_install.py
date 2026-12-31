@@ -8,7 +8,6 @@ import struct
 import sys
 import tempfile
 import unittest
-import unittest.mock
 import zlib
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -19,7 +18,6 @@ import cards  # noqa: E402
 LLD = shutil.which("ld.lld") or ""
 CLANG = interface.find_clang()
 STUB = random.Random(1).randbytes(168)
-NAME_ROOM = 8 + cards.NAME_SIZE
 
 
 def stand_in() -> bytes:
@@ -103,7 +101,7 @@ class FlashTests(unittest.TestCase):
 
 class PageTests(unittest.TestCase):
     def test_the_version_is_newer_than_those_known_by_their_sum(self) -> None:
-        source = (HERE / "install.c").read_text()
+        source = (HERE / "flash.h").read_text()
         (sums,) = re.findall(r"SUMS\[\] = \{([^}]*)\}", source)
         self.assertGreater(cards.version(), 0x10100 + len(sums.split(",")))
 
@@ -112,7 +110,7 @@ class PageTests(unittest.TestCase):
         start = source.index("PAGES[]")
         lines = re.findall(
             r'"((?:[^"\\]|\\.)*)"',
-            source[start : source.index("static char* add", start)],
+            source[start : source.index("};", start)],
         )
         self.assertGreater(len(lines), 5)
         for line in lines:
@@ -129,19 +127,6 @@ class CardTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.directory = pathlib.Path(tempfile.mkdtemp())
         cls.addClassCleanup(shutil.rmtree, cls.directory)
-        # Another clang than Apple's 21 makes the interface a little longer than the place in the flash. That is no
-        # fault of the card, so these checks allow it; building a real card with it still stops.
-        interface.build(cls.directory / "own", CLANG, LLD, small=True)
-        size = (cls.directory / "own/FUJIMOD.BIN").stat().st_size + 16 + NAME_ROOM
-        if cards.COPY_SIZE < size <= cards.COPY_SIZE + 4096:
-            print(
-                f"with this clang the interface is {size - cards.COPY_SIZE} bytes too long"
-            )
-            longer = unittest.mock.patch.object(
-                cards, "COPY_SIZE", cards.COPY_SIZE + 4096
-            )
-            longer.start()
-            cls.addClassCleanup(longer.stop)
         cards.build(stand_in(), cls.directory / "a", CLANG, LLD)
 
     def read(self, name: str) -> bytes:
@@ -150,13 +135,27 @@ class CardTests(unittest.TestCase):
     def test_the_card_to_try_runs_the_same_interface(self) -> None:
         stored = self.read("install/FUREZ.BIN")
         program = self.read("try/FUJIMOD.BIN")
-        self.assertEqual(stored, cards.store(program, "FUREZ", cards.version()))
+        piece = self.read("interface/PIECE.BIN")
+        self.assertEqual(stored, cards.store(program, "FUREZ", cards.version(), piece))
+        self.assertEqual(stored, self.read("try/FUREZ.BIN"))
+        self.assertEqual(stored[-len(piece) :], piece)
         mark, size, total, version = struct.unpack_from("<4I", stored)
         self.assertEqual((mark, size), (cards.STORE_MARK, len(program)))
         self.assertEqual(version, cards.version())
         self.assertEqual(total, cards.rotating_sum(program))
 
+    def test_only_the_piece_that_the_program_asks_for_is_stored(self) -> None:
+        program = self.read("try/FUJIMOD.BIN")
+        piece = self.read("interface/PIECE.BIN")
+        self.assertEqual(cards.wanted_piece(program), piece[:16])
+        for wrong in (b"", piece[:8] + bytes(8) + piece[16:]):
+            with self.assertRaises(SystemExit):
+                cards.store(program, "", 1, wrong)
+        with self.assertRaises(SystemExit):
+            cards.store(b"FMSDB2" + bytes(98), "", 1, piece)
+
     def test_the_interface_is_the_one_from_its_own_build(self) -> None:
+        interface.build(self.directory / "own", CLANG, LLD, small=True)
         own = (self.directory / "own/FUJIMOD.BIN").read_bytes()
         self.assertEqual(own, self.read("try/FUJIMOD.BIN"))
 

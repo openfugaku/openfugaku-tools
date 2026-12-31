@@ -3,10 +3,13 @@
 This directory builds two small SD cards for people without a compiler or
 Fujifilm's update file:
 
-| Folder     | Files                                         | What it does                                                                                            |
-| ---------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `try/`     | `marble_init.bin`, `FUJIMOD.BIN`              | runs the interface from the card and writes nothing                                                     |
-| `install/` | `marble_init.bin`, `FUJIMOD.BIN`, `FUREZ.BIN` | shows a page that puts the interface into the camera's flash, updates it there or switches it off again |
+| Folder     | What it does                                                                                            |
+| ---------- | ------------------------------------------------------------------------------------------------------- |
+| `try/`     | runs the interface from the card and writes nothing                                                     |
+| `install/` | shows a page that puts the interface into the camera's flash, updates it there or switches it off again |
+
+Each holds `marble_init.bin`, `FUJIMOD.BIN` and `FUREZ.BIN`. The last one is the
+interface itself and the same on both cards.
 
 After installing, the camera starts the interface by itself, without a card and
 without holding the dials. The firmware 1.12 in the camera stays and keeps
@@ -45,7 +48,7 @@ The compiler requirements and the way to start from a card are those of the
 The page says what the card would install, by the name and the version in
 `FUREZ.BIN`, and draws the keys that do something as buttons: MENU/OK filled, the
 joystick outlined, each with its effect beside it. For an update it names both
-versions, for example "From 1.1.11 to 1.1.12". If something else is installed, it
+versions, for example "From 1.1.12 to 1.2.0". If something else is installed, it
 offers to replace it. The last line says what lies in the camera's memory. The
 page is in German on a camera set to German, otherwise in English.
 
@@ -69,7 +72,7 @@ erased. Only an older interface or block is erased, in 4 KB pieces, and the
 block's mark is cleared before that.
 
 **At every start** the stub checks the block, and the block checks the
-interface: its sum, the camera, and every word that it is going to change. If
+interface: its sums, the camera, and every word that it is going to change. If
 anything is wrong, the camera starts as Fujifilm made it.
 
 **Removing** clears the block's mark. The stub then does nothing, and the camera
@@ -89,10 +92,18 @@ but the page cannot repair this, because zeros can only be erased. With the whol
 setup from `0x2c000` zeroed, the cards do not start either. Installing and
 removing never erase there.
 
+## Updates without a card
+
+From version 1.2 on, the interface takes a new `FUREZ.BIN` from an app, over USB or
+Bluetooth, and shows a page like the one of this card
+([how it works](../README.md#updates-without-a-card)). Only MENU/OK there writes,
+and only the interface itself, at `0x60000`. The first install, the step from 1.1 to
+1.2, and a later version with a new start block still need the card.
+
 ## Install a program of your own
 
 The installer and the start in the flash do not depend on the interface. They
-take any `FUJIMOD.BIN` for the X-E5 1.12 of up to 81,904 bytes, or 81,876 with a
+take any `FUJIMOD.BIN` for the X-E5 1.12 of up to 131,056 bytes, or 131,028 with a
 name. Run yours from a card first (`try/`), then wrap it:
 
 ```sh
@@ -113,12 +124,20 @@ says "Install Bird mode", "Version 1.0.0". No compiler is needed.
 | 12          | version, one byte for each number: 1.0.0 is `0x10000`                      |
 | 16          | the program, a `FUJIMOD.BIN`                                               |
 | 16 + length | optional: `NAME`, the same sum again, 20 bytes of Latin-1 filled with zero |
+| behind that | optional: a second piece, see below                                        |
 
 The name came with version 1.1.10. It lies behind the program because the start
 in the flash expects the program at 16 and reads no further than its end. So the
 start did not have to change, a file without a name still works, and an older
 card installs a file with a name but does not show it. Without a name the page
 says "Install this file".
+
+The second piece came with version 1.2, because the interface had outgrown the free
+memory that a `FUJIMOD.BIN` can fill. It starts with `FUZ2`, its length, its sum and a
+zero, and [`piece.S`](piece.S) puts it to `0x1141000` before the program starts. A
+program asks for its piece by repeating these 16 bytes at the end of its code. One
+that does not ask starts as before, so your own program needs nothing of this. The
+page puts a new start block into the camera together with the interface.
 
 The first program made for this card by someone else is
 [bird mode](https://github.com/Gilmargolin/xe5-bird-mode). Its author also asked
@@ -137,6 +156,15 @@ for the name.
 | 600 and more | writing the hook                                               |
 | 503–599      | removing                                                       |
 
+The page of an update that an app has sent counts in the same way:
+
+| Error        | Meaning                                                                       |
+| ------------ | ----------------------------------------------------------------------------- |
+| 101–115      | the memory does not hold the running version, or no room; nothing was written |
+| 201–296, 299 | writing the interface; "Try again" writes all of it once more                 |
+| 297          | the copy in memory was damaged; nothing was written, send it again            |
+| 298          | the copy changed during writing; try again, or send it again                  |
+
 ## Tested
 
 In this repository's emulator, each from a true cold start, with the flash
@@ -144,7 +172,7 @@ compared byte by byte afterwards:
 
 - install on a factory 1.12 flash, start without a card, remove, start again,
   install again
-- update from the interface versions 1.1.1 to 1.1.11, and with earlier builds of
+- update from the interface versions 1.1.1 to 1.1.12, and with earlier builds of
   this card from 1.0 and 1.1
 - install, update and remove from a 128 GB exFAT card
 - finish an install that was cut off in the interface, the block, the stub, or
@@ -173,7 +201,7 @@ On a camera, an X-E5 with firmware 1.12:
   That camera starts without a card and without the dials, also after its
   automatic power-off.
 
-**Not tested on a camera:** version 1.1.12, an exFAT card, removing with this
+**Not tested on a camera:** versions 1.1.12 and 1.2.0, an exFAT card, removing with this
 card, and a Fujifilm firmware update with the interface installed. Remove it
 before you update.
 

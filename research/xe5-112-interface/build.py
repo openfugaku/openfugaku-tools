@@ -2,10 +2,13 @@
 
   build.py NEW_DIRECTORY [--small-card] [--clang CLANG] [--lld LD.LLD] [--log]
 
-Writes interface.json and interface.bin, the input of `fujimod-sd-card sd-boot-v1-startup --ram-patches`, or with
---small-card FUJIMOD.BIN, which goes on the card beside the `marble_init.bin` of `fujimod-sd-card sd-boot-v2`. It reads
-no firmware: every word it replaces is listed here with its stock value, and the card builder or the start on the camera
-checks each one.
+Writes interface.json, interface.bin and piece.bin, the input of `fujimod-sd-card sd-boot-v1-startup --ram-patches`, or
+with --small-card FUJIMOD.BIN and PIECE.BIN. install/cards.py puts these two on a card, with a starter that knows the
+second piece. It reads no firmware: every word it replaces is listed here with its stock value, and the card builder or
+the start on the camera checks each one.
+
+The interface consists of two pieces. The core lies in the free area and is complete: the entries, core.c, unpack.c and
+the changing data. The drawing code, type, icons and texts are packed; the core unpacks them.
 """
 
 import argparse
@@ -28,15 +31,39 @@ import menu  # noqa: E402
 # The free area: zero in the RAM image and not touched by the running firmware.
 FREE_AREA = 0xF2D000
 FREE_AREA_END = 0xF40F00
+CORE_SIZE = (
+    0x6400  # what the core may use of it; other cameras have less room than the X-E5
+)
 KEY_LOG = 0xF40E80  # the last 0x80 bytes hold the key log of a --log build
-# The drawing code, type, icons and texts go here at the first drawing (unpack.c, interface.ld).
-UNPACKED = 0x8C5000
+# The firmware loads the font of its menu to 0x1061000, in whole blocks of 128 KB: two for the Latin languages, one for
+# Thai, three for Arabic, seven each for Japanese, Korean and simplified Chinese, eleven for traditional Chinese. Those
+# eleven reach up to its first program part at 0x11C1000, but the font itself ends at 0x119855F: ten blocks hold all of it.
+# With this word changed, the last 128 KB before the program are free in every language.
+FONT_BLOCKS = {"address": 0x1C96BD0, "old": 11, "new": 10}
+# The core unpacks the drawing code, type and icons to these 128 KB, and the words behind itself (interface.ld).
+UNPACKED, UNPACKED_SIZE = 0x11A1000, 0x20000
+WORK_SIZE = 0x2200  # the room of unpack.c at the end of the free area
+# The second piece lies at SLOT: a mark, its size, its sum, a zero, then the packed data. The last 16 bytes of the core
+# repeat the first 16 of the piece that belongs to it, so the start and core.c notice one that is missing, damaged or from
+# another version. It is read before the font is loaded; only the font for traditional Chinese covers it later.
+SLOT, SLOT_SIZE = 0x1141000, 0x20000
+PIECE_MARK = 0x325A5546
+# In the camera's flash (install/cards.py): HOOK, the instruction of Fujifilm's setup that becomes a branch to STUB;
+# BLOCK, our start, which the stub calls; STORE, the interface in the blank last 128 KB of that partition. Behind the
+# program there: NAME_MARK, the sum of the program again, and a name.
+HOOK, STUB, BLOCK, STORE = 0x2C364, 0x2C4C0, 0x2D000, 0x60000
+BLOCK_MARK, STORE_MARK = 0x415A5546, 0x315A5546
+NAME_MARK, NAME_SIZE = 0x454D414E, 20
+# An interface that waits in RAM for its way into the flash: zero in the RAM image and untouched while the camera runs, in
+# every language but traditional Chinese.
+COPY0, COPY_SIZE = 0x1180000, 0x20000
 MARKER = b"ERUF"
 
 # Where each hook continues in the firmware, after the instruction it replaced.
 CONTINUE = {
     "draw_continue": 0x6094414,
     "param_continue": 0x64F8E90,
+    "text_continue": 0x64F31E4,
     "measure_continue": 0x64F9220,
     "render_continue": 0x64F9300,
     "focus_frame_continue": 0x64F4E00,
@@ -57,15 +84,20 @@ CONTINUE = {
     "search_firmware": 0x13F2ABC,
     "write_register": 0x9ED80,
     "overlay_firmware": 0x15FB82C,
+    "grid_continue": 0x64F3584,
+    "settings_in_firmware": 0x13F1CB8,
+    "settings_out_firmware": 0x13F1AB8,
 }
 # First instructions replaced by a branch: address, stock word, our symbol.
 ENTRIES = [
     (0x6094410, 0xD10583FF, "_start"),
     (0x64F8E8C, 0xA9BD7BFD, "hook_param"),
+    (0x64F31E0, 0xA9BF7BFD, "hook_text"),
     (0x64F921C, 0xA9BD7BFD, "hook_measure"),
     (0x64F92FC, 0xD101C3FF, "hook_render"),
     (0x64F4DFC, 0xA9B97BFD, "hook_focus_frame"),
     (0x64F2068, 0xA9BC7BFD, "hook_present"),
+    (0x64F3580, 0xA9A27BFD, "hook_grid"),
 ]
 # Calls redirected to us: address of the bl, its stock target, our symbol.
 CALLS = [
@@ -89,6 +121,9 @@ CALLS = [
     (0x11F570C, 0x11F50F8, "hook_category"),
     (0x1553D58, 0x9ED80, "hook_planes"),
     (0x159F4E8, 0x159DEA8, "hook_outline"),
+    (0x11F3C38, 0x13F1CB8, "hook_settings_in"),
+    (0x11F3BE8, 0x13F1AB8, "hook_settings_out"),
+    (0x13F27B4, 0x13F1AB8, "hook_settings_out"),
 ]
 # Pointers in the firmware's tables redirected to ours: address, stock value, our symbol, offset.
 POINTERS = [
@@ -147,6 +182,7 @@ class Program(NamedTuple):
     calls: list[tuple[int, int, str]]
     pointers: list[tuple[int, int, str, int]]
     colors: list[tuple[int, int, int, int, int]]
+    inline: bool = False  # in one piece: the core holds the packed data itself
 
 
 INTERFACE = Program(HERE / "menu.c", (), ENTRIES, CALLS, POINTERS, COLORS)
@@ -154,7 +190,7 @@ INTERFACE = Program(HERE / "menu.c", (), ENTRIES, CALLS, POINTERS, COLORS)
 
 class Linked(NamedTuple):
     code: bytearray
-    constants: bytearray
+    constants: list[bytearray]  # what is unpacked: at UNPACKED and behind the core
     symbols: dict[str, int]
     end: int  # of the free area in use
 
@@ -163,6 +199,24 @@ def branch(address: int, target: int, *, link: bool = False) -> int:
     return (0x94000000 if link else 0x14000000) | (
         ((target - address) >> 2) & 0x3FFFFFF
     )
+
+
+def receiver_flags() -> list[str]:
+    """What receive.c knows about the flash."""
+    places = {
+        "HOOK": HOOK,
+        "NEW_WORD": branch(HOOK, STUB),
+        "BLOCK": BLOCK,
+        "BLOCK_MARK": BLOCK_MARK,
+        "STORE": STORE,
+        "STORE_MARK": STORE_MARK,
+        "NAME_MARK": NAME_MARK,
+        "NAME_SIZE": NAME_SIZE,
+        "PIECE_MARK": PIECE_MARK,
+        "COPY0": COPY0,
+        "COPY_SIZE": COPY_SIZE,
+    }
+    return [f"-D{name}={value:#x}" for name, value in places.items()]
 
 
 def palette_words(colors: list[tuple[int, int, int, int, int]]) -> list[dict[str, int]]:
@@ -184,36 +238,34 @@ def palette_words(colors: list[tuple[int, int, int, int, int]]) -> list[dict[str
 
 
 def read_elf(path: pathlib.Path) -> Linked:
-    """The two loaded sections and the symbols."""
+    """The loaded sections and the symbols."""
     elf = path.read_bytes()
     (table,) = struct.unpack_from("<Q", elf, 40)
     (count,) = struct.unpack_from("<H", elf, 60)
     sections = [
         struct.unpack_from("<IIQQQQIIQQ", elf, table + 64 * i) for i in range(count)
     ]
-    code = constants = None
+    code = None
+    constants: dict[int, bytearray] = {}
     symbols: dict[str, int] = {}
     end = 0
     for _, kind, flags, address, offset, size, link, *_ in sections:
         if kind == 1 and flags & 2 and size:
             content = bytearray(elf[offset : offset + size])
-            if address == UNPACKED:
-                constants = content
+            if address != FREE_AREA:
+                constants[address] = content
                 continue
-            if address != FREE_AREA or code is not None:
-                raise SystemExit(f"unexpected section at {address:#x}")
-            code = content
-        if flags & 2 and address >= FREE_AREA:
-            end = max(end, address + size)
+            code, end = content, address + size
         if kind == 2:
             names = sections[link][4]
             for entry in range(offset, offset + size, 24):
                 name, _, _, _, value, _ = struct.unpack_from("<IBBHQQ", elf, entry)
                 stop = elf.index(b"\0", names + name)
                 symbols[elf[names + name : stop].decode()] = value
-    if code is None or constants is None:
-        raise SystemExit("the code or the constants are missing")
-    return Linked(code, constants, symbols, end)
+    places = [symbols[s] for s in ("data_start", "more_start") if s in symbols]
+    if code is None or sorted(constants) != sorted(places):
+        raise SystemExit("not the sections of interface.ld")
+    return Linked(code, [constants[place] for place in places], symbols, end)
 
 
 def late(words: list[dict[str, int]], part: range) -> bytes:
@@ -251,13 +303,13 @@ def absolute(data: bytes) -> bytes:
     return struct.pack(f"<{len(words)}I", *words)
 
 
-def pack(constants: bytes | bytearray) -> tuple[bytes, bytes]:
-    """The constants as they lie in memory (with the marker at their end) and as a raw LZMA stream."""
-    if len(constants) % 256 or any(constants[-4:]):
+def pack(constants: list[bytearray]) -> tuple[bytes, bytes]:
+    """The constants as they lie in memory (with a marker at the end of each part) and as one raw LZMA stream."""
+    if any(len(part) % 256 or any(part[-4:]) for part in constants):
         raise SystemExit(
             "the constants need 256-byte alignment and four free bytes at their end"
         )
-    marked = bytes(constants[:-4]) + MARKER
+    marked = b"".join(bytes(part[:-4]) + MARKER for part in constants)
     data = absolute(marked)
     streams = [  # short matches pack this data better, how short is a matter of luck
         lzma.compress(
@@ -266,6 +318,23 @@ def pack(constants: bytes | bytearray) -> tuple[bytes, bytes]:
         for length in range(16, 72, 4)
     ]
     return marked, min(streams, key=len)
+
+
+def rotating_sum(content: bytes) -> int:
+    """The sum that core.c and the start on the camera form (install/stub.S, start.S, piece.S)."""
+    total = 0
+    for at in range(0, len(content), 4):
+        word = int.from_bytes(content[at : at + 4], "little")
+        total = (word + (total >> 1 | (total & 1) << 31)) & 0xFFFFFFFF
+    return total
+
+
+def second_piece(stream: bytes) -> bytes:
+    """The packed data behind their head."""
+    data = stream + bytes(-len(stream) % 4)
+    if 16 + len(data) > SLOT_SIZE:
+        raise SystemExit("the packed data are too long for their place")
+    return struct.pack("<4I", PIECE_MARK, len(data), rotating_sum(data), 0) + data
 
 
 def find_clang() -> str:
@@ -316,16 +385,21 @@ class Compiler:
         subprocess.run([*self.command, *flags, "-c", source, "-o", output], check=True)
         return output
 
-    def link(self, objects: list[pathlib.Path], stream: bytes) -> Linked:
-        packed = self.directory / "packed.S"
-        (self.directory / "packed.lzma").write_bytes(stream)
-        packed.write_text(
-            '.section .packed,"a"\n.global data_packed\n'
-            f'data_packed: .incbin "{self.directory / "packed.lzma"}"\n'
-        )
+    def link(self, objects: list[pathlib.Path], *, inline: bool) -> Linked:
         output = self.directory / "interface.elf"
-        limit = KEY_LOG if self.log else FREE_AREA_END
-        symbols = {"LIMIT": limit, **CONTINUE}
+        top = KEY_LOG if self.log else FREE_AREA_END
+        work = (top & -256) - WORK_SIZE
+        # In one piece, the packed data need the room behind the core, and there are no words
+        more = work - 256 if inline else FREE_AREA + CORE_SIZE
+        symbols = {
+            "FREE_AREA": FREE_AREA,
+            "MORE": more,
+            "WORK": work,
+            "UNPACKED": UNPACKED,
+            "UNPACKED_END": UNPACKED + UNPACKED_SIZE,
+            "SLOT": SLOT,
+            **CONTINUE,
+        }
         command = [
             self.lld,
             "-nostdlib",
@@ -343,9 +417,7 @@ class Compiler:
             "-T",
             str(HERE / "interface.ld"),
         ]
-        subprocess.run(
-            [*command, *objects, self.compile(packed), "-o", output], check=True
-        )
+        subprocess.run([*command, *objects, "-o", output], check=True)
         return read_elf(output)
 
 
@@ -370,36 +442,58 @@ def build(
         ]
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
     compiler = Compiler(clang, lld, work, log=log)
-    entry = ["-DTEXT_RENDER=text_render", *program.flags]
+    core = [*program.flags]
     if small:
         later = [address for address, *_ in program.entries]
         later += [address for address, *_ in program.calls]
         later += [address for address, *_ in program.pointers]
         later += [word["address"] for word in palette_words(program.colors)]
-        entry += [
+        core += [
             "-DSMALL_CARD=1",
             f"-DMODULE_WORDS={sum(address in MODULE for address in later)}",
             f"-DOVERLAY_WORDS={sum(address in OVERLAY for address in later)}",
         ]
+    entry = ["-DTEXT_RENDER=text_render"]
     objects = [
-        compiler.compile(HERE / "entry.S", *entry),
         compiler.compile(program.source, "-Oz", *program.flags),
         compiler.compile(HERE / "text.c", "-Os"),
         compiler.compile(HERE / "unpack.c", "-Oz"),
     ]
-    # Two passes: link once to get the constants, pack them, then link with the packed stream.
-    unpacked, stream = pack(compiler.link(objects, b"x").constants)
-    code, constants, symbols, end = compiler.link(objects, stream)
-    if pack(constants) != (unpacked, stream):
-        raise SystemExit("the constants changed between the two links")
+    if program is INTERFACE:
+        objects.append(compiler.compile(HERE / "receive.c", "-Oz", *receiver_flags()))
+    packed = work / "packed.lzma"
+    if program.inline:
+        packed.write_bytes(b"x")
+        core += ["-DINLINE=1", f'-DPACKED="{packed}"']
+
+    def link() -> Linked:
+        ours = [
+            compiler.compile(HERE / "entry.S", *entry, *core),
+            compiler.compile(HERE / "core.c", "-Oz", *core),
+        ]
+        return compiler.link(ours + objects, inline=program.inline)
+
+    linked = link()
+    unpacked, stream = pack(linked.constants)
+    piece = b"" if program.inline else second_piece(stream)
+    if program.inline:  # once more, now with the packed data
+        packed.write_bytes(stream)
+        linked = link()
+        if pack(linked.constants) != (unpacked, stream):
+            raise SystemExit("the constants changed between the two links")
+    code, _, symbols, end = linked
+    if piece:
+        at = symbols["piece"] - FREE_AREA
+        if at + 16 != len(code) or len(code) % 256:
+            raise SystemExit(
+                "the head of the second piece is not at the end of the core"
+            )
+        code[at:] = piece[:16]
     code += bytes(-len(code) % 256)
-    at = symbols["data_packed"] - FREE_AREA
-    if code[at : at + len(stream)] != stream:
-        raise SystemExit("the packed stream is not where the linker says")
     total = sum(struct.unpack(f"<{len(unpacked) // 4}I", unpacked)) & 0xFFFFFFFF
     struct.pack_into("<I", code, symbols["data_sum"] - FREE_AREA, total)
 
-    words = palette_words(program.colors)
+    words = [FONT_BLOCKS, *palette_words(program.colors)]
     words += [
         {"address": a, "old": old, "new": branch(a, symbols[name])}
         for a, old, name in program.entries
@@ -433,16 +527,25 @@ def build(
             for a, old, name, call in LOADED
         ]
         (directory / "FUJIMOD.BIN").write_bytes(small_card(code, words))
+        if piece:
+            (directory / "PIECE.BIN").write_bytes(piece)
         return summary(code, unpacked, stream, end, words)
-    (directory / "interface.bin").write_bytes(code)
-    payload = {
-        "address": FREE_AREA,
-        "file": "interface.bin",
-        "sha256": hashlib.sha256(code).hexdigest(),
-        "replaces": hashlib.sha256(bytes(len(code))).hexdigest(),
-    }
+    payloads = []
+    for address, name, content in (
+        (FREE_AREA, "interface.bin", bytes(code)),
+        (SLOT, "piece.bin", piece),
+    ):
+        if not content:
+            continue
+        (directory / name).write_bytes(content)
+        payloads.append({
+            "address": address,
+            "file": name,
+            "sha256": hashlib.sha256(content).hexdigest(),
+            "replaces": hashlib.sha256(bytes(len(content))).hexdigest(),
+        })
     (directory / "interface.json").write_text(
-        json.dumps({"words": words, "payloads": [payload]}, indent=1) + "\n"
+        json.dumps({"words": words, "payloads": payloads}, indent=1) + "\n"
     )
     return summary(code, unpacked, stream, end, words)
 

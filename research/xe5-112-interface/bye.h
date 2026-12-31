@@ -20,6 +20,8 @@ static u32 goodbye_at, leaving_at;
 int busy(void);
 static int leaving(void) { return leaving_at && clock_ms() - leaving_at < GOODBYE_MS && !busy(); }
 static void busy_page(int kind);
+static int update_open(void);
+static void update_page(void);
 static void photo_done(void);
 // The firmware has drawn everything of a picture and goes on to finish it. In the dark ones there is nothing yet.
 void goodbye(void) {
@@ -28,6 +30,7 @@ void goodbye(void) {
     goodbye_at = 0;
     int kind = splash_on ? 0 : busy();
     if (kind) busy_page(kind);
+    else if (!splash_on && update_open()) update_page();
     return;
   }
   if (!goodbye_at) goodbye_at = stamp();

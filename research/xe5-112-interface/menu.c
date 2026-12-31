@@ -89,14 +89,16 @@ static int german(void) {
 }  // SCHLIESSEN / EXIT / SALIR
 // CAPITALS -> normal capitalization
 static const char KEEP[] =
-    " RGB GMT MM DD YY AELAFL AF MF AF-S AF-C RAW TIFF JPEG HEIF ISO AE AWB WB USB HDMI LED EVF LCD DR TTL ND BKT "
+    " RGB ATOMOS GMT MM DD YY AELAFL AF MF AF-S AF-C RAW TIFF JPEG HEIF ISO AE AWB WB USB HDMI LED EVF LCD DR TTL ND "
+    "BKT "
     "HDR IBIS OIS SD PC AI F-LOG WI-FI ID NR EV TV EXIF GPS FS FX LUT FTP CL CH HD WLAN SSID WPS IP IR AEL AFL "
     "AF-ON OK XLR DSF FUJI XF GF FP EF ES MS MOV NP-W QR OS IEEE WA MP AAC DPOF DNS FTPS SFTP HTTP HTTPS GB HQ HLG "
     "HSS IPTC LPCM LAN SSD WEP WPA TKIP GOP LT AC SW CW CCW DHCP DCI DIS ";
 static int upper(u32 c) { return (c >= 'A' && c <= 'Z') || (c >= 0xc0 && c <= 0xde && c != 0xd7); }
 static int digit(u32 c) { return c >= '0' && c <= '9'; }
 static int is_part(u32 c) { return upper(c) || c == '-'; }
-// Small words and verbs stay lower case in German titles
+// Small words and verbs stay lower case in German titles, but for those that are nouns or begin a sentence in a text of
+// the firmware (test_interface.py names them)
 static const char SMALL[] =
     " D DER DIE DAS DES DEM DEN EIN EINE EINEN EINER EINEM UND ODER MIT OHNE BEI BEIM IM IN INS ZU ZUM ZUR VON VOM AUS "
     "AUF F\334R NACH VOR \334BER UNTER DURCH ALS AN AM BIS WIRD WERDEN IST SIND KANN K\326NNEN SOLL SOLLEN NICHT WENN "
@@ -120,7 +122,15 @@ static const char SMALL[] =
     "STORNIEREN EINES NOCH GELADEN ERMITTELT ABH\304NGIG LIEGT MEISTEN GEHT ENTSPRICHT GEL\326SCHT BEENDEN "
     "W\304HREND VERWERFEN TRAT BEGRENZEN GEHEN FORTSETZEN K\334RZER DRUCKT BEST\304TIGEN BEGRENZTE ZUSCHNEIDBAR "
     "MANUELL VERL\304NGERN GETRENNT GE\304NDERT ERFORDERLICH ANGESCHLOSSEN SOFORT AKTUALISIERT FORMATIEREN "
-    "AUSF\334HREN UNTEN NEUER NEUEM MUSS AUCH GESPERRT ABER WENIGER WEITER AKTIVIERT BEGRENZT ";
+    "AUSF\334HREN UNTEN NEUER NEUEM MUSS AUCH GESPERRT ABER WENIGER WEITER AKTIVIERT BEGRENZT ZUR\334CK "
+    "AUFGEZEICHNET BEGINNT HERUNTERGELADEN ABGEBROCHEN DIESEN MEHREREN AKTUELLE KORREKT VERSUCHEN EINF\334GEN "
+    "EMPFANGEN ERREICHEN GEEIGNET AB GIBT WIRKLICH W\304HLBAR GESTELLT BLINKT GESUCHT MAXIMAL SECHS GESENDET "
+    "\334BERSCHRITTEN ANPASSEN SICHERSTELLEN WIEDERHOLEN DIREKT HERSTELLEN BEIGEF\334GT NIEMALS DANN NOCHMALS WANN "
+    "N\304CHSTE ANDEREN BESTEHENDEN AUSLASSEN ENTL\304DT FUNKTIONIERT NEUESTE K\326NNTE DAUERHAFT DARAUF JEDEM "
+    "ANWENDEN BEIBEHALTEN DURCHF\334HREN LANGES UNBEDINGT ANZIEHEN BEST\304TIGT AKTIVEN STEHT AKTIV GEL\326ST "
+    "KONVERTIEREN ANDEREM ERST VORHANDENE FALLS VORBEREITET VERBUNDENEM BEAUFTRAGT AKTUELL EXISTIERT HOCHGEFAHREN "
+    "UNG\334LTIG \334BERNOMMEN AUFTRAGEN ZUS\304TZLICH VERL\304NGERT STOPPEN AUFGEZEICHNETE GEWECHSELT UMSCHALTEN "
+    "DARGESTELLT EINMAL BEFINDEN AUSGESETZT PLANEN ERINNERN ANGEGEBENEN BENACHRICHTIGEN JEDES ";
 static int in_list(const char* p, const u16* z, int l) {
   while (*p) {
     const char* q = ++p;
@@ -207,7 +217,7 @@ static u32 capitalize(const u16* s, int title, int sentence) {
   if (plain) i = plain;
   for (int a = plain; a < i;) {
     if (!upper(base_char(z[a]))) {
-      if (sentence != 2 && a > 4 && (base_char(z[a]) == '.' || base_char(z[a]) == '?') &&
+      if (sentence != 2 && a > 4 && (base_char(z[a]) == '.' || base_char(z[a]) == '?' || base_char(z[a]) == '!') &&
           (z[a + 1] == ' ' || z[a + 1] == 0xe120))
         first = 1;
       a++;
@@ -480,6 +490,9 @@ static El* page_mark(El* e, int y, int h) { return box(e, LEFT - 17, y, 4, h, GO
 static El* glass(El* e, int x, int y) { return box(e, x, y, e->w, e->h, 0, 72); }
 #include "keyboard.h"
 #include "sliders.h"
+#include "grid.h"
+#include "movie_list.h"
+#include "update.h"
 static El* general(El* e, int x, int y) {
   u32 b = e->image & 0xffffff, c = rgb(e);
   if ((u32)(u64)e - 0x6572700 < 0x600 && (x == 70 || x == 105)) {  // pairing: at the left margin like everything else
@@ -488,7 +501,8 @@ static El* general(El* e, int x, int y) {
     if (k->type == 15) k->a2c = 0;
     e = k;
   }
-  if (y == 446 && (e->type == 13 ? e->w == 30 || e->w == 176 : e->sw == 0x18)) return foot(e, x);
+  if (y == 446 && (e->type == 13 ? e->w == 30 || e->w == 176 : e->sw == 0x18))
+    return SCENE == SCENE_QUICK_MOVIE ? 0 : foot(e, x);
   if (dialog_at &&
       n - dialog_at < 40) {  // questions: title, question and answers one below the other at the left margin
     if (e->type == 13 && b == 0) {
@@ -748,6 +762,11 @@ static El* shape(El* e) {
   fadable = 0;
   int x = e->x + e->x2, y = e->y + e->y2;
   u32 b = e->image & 0xffffff;
+  if (e->image == FOCUS_POINTS) {
+    El* k = copy(e);
+    if (rgb(k) == 0x8f897f) color(k, NORMAL);
+    return k;
+  }
   if (!((a >= 0x6591ed8 && a < 0x659e400) || (a >= 0x67a0800 && a < 0x67aa000) || (a >= 0x6636000 && a < 0x6660000) ||
         (a >= 0x66af000 && a < 0x66b1000) || (a >= 0x668e000 && a < 0x6691000)))
     foreign++;  // categories, lists, symbols in the rows (FS1-FS3); anything else can be a window
@@ -922,6 +941,11 @@ static El* shape(El* e) {
     main_page = sub_page = 0;
     fixed_page(23);
     return flash(e, x, y);
+  }
+  if (IS_MOVIE_LIST(a)) {
+    main_page = sub_page = 0;
+    fixed_page(30);
+    return movie_list(e, x, y);
   }
   if (a >= 0x6743400 && a < 0x6746000) {
     main_page = sub_page = 0;
@@ -1160,7 +1184,7 @@ static El* shape(El* e) {
   if (film_page_on() && a >= 0x66ac100 && a < 0x66b1000) return 0;  // footer below the sliders
   if (a >= 0x6561c00 && a < 0x6562000) return 0;                    // strip of the drive modes
   if (film_page_on()) {
-    if ((a >= 0x6634f00 && a < 0x6635400) || (a >= 0x66a4000 && a < 0x66a5000) || a == 0x6659520) return 0;
+    if ((a >= 0x6634f00 && a < 0x6635400) || (a >= 0x66a4000 && a < 0x66a5800) || a == 0x6659520) return 0;
   }
   if (a >= (FINDER ? 0x65fd000 : 0x65ff000) && a < 0x6602000) return wheel(e, a, x, y);
   if ((a >= 0x65ba000 && a < 0x65cf000) || (a >= 0x65a5000 && a < 0x65ba000)) {
@@ -1274,6 +1298,7 @@ El* interface(El* e, u64 lr) {
     if (e->type == 15 && !e->a10) busy_text = e->image;
     goto is_blank;
   }
+  if (update_shown) goto is_blank;
   {
     El* k = shape(e);
     if (k) {
@@ -1308,7 +1333,6 @@ is_blank:;
 // Keys. Events: 1 MENU, 9 BACK, 60 up, 62 right, 64 down, 66 left; +0x400 held, +0x800 released.
 // On the start page the keys go from icon to icon, and OK or down in the last row opens the category. In every list
 // right goes in and left goes back, at last to the start page.
-#define BACK 9
 static int sending;
 static void press(u32 t) {
   u32 m[2] = {t, 0};
@@ -1521,8 +1545,7 @@ static void handle_key(u32* m) {
   again = !kind && (t == 1 || t == 68) && MENU_OPEN && early && clock_ms() - early < 600 ? t : 0;
   if (again) return;
   // OK before the start page is reached: right after it, and twice is OK. MENU itself, while no menu is open, is not OK
-  if (((t == 1 && !kind && MENU_OPEN) || t == 68) &&
-      (waiting() ? MENU_OPEN : opening && clock_ms() - opening < 1500)) {
+  if (((t == 1 && !kind && MENU_OPEN) || t == 68) && (waiting() ? MENU_OPEN : opening && clock_ms() - opening < 1500)) {
     if (!kind && queued < 6 && !(queued && queue[queued - 1] == 1)) queue[queued++] = 1;
     return;
   }
@@ -1619,6 +1642,9 @@ static void handle_key(u32* m) {
 #define PAGE_GRID 0x1a0ee90  // the kinds of the framing guide
 #define GRID_SHOWN 0xa54     // UI_SETP_LCD_CUSTOM_GUIDE: 0 = on
 void key(u32* m) {
+  const u32 pressed = m[0] & 0xc00 ? 0 : m[0];
+  if (!sending && (pressed - 1 < 71 || pressed & 0x2000) && (MENU_OPEN || update_shown)) awake();
+  if (!sending && update_key(m[0])) return;
   if (!sending && !(m[0] & 0xc00)) from_page = MENU_OPEN ? OPEN_PAGE : 0;
   // Who chooses a grid wants to see it. The firmware has a second switch for that, on the page of the indicators.
   if ((m[0] == 68 || m[0] == 1) && MENU_OPEN && OPEN_PAGE == PAGE_GRID) write_setting(GRID_SHOWN, 0, 0);

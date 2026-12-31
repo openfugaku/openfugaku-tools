@@ -4,8 +4,10 @@
 
 STARTER is the marble_init.bin that `fujimod-sd-card sd-boot-v2 xe5-112` writes. The result:
 
-  try/      marble_init.bin, FUJIMOD.BIN             runs the interface from the card, writes nothing
+  try/      marble_init.bin, FUJIMOD.BIN, FUREZ.BIN  runs the interface from the card, writes nothing
   install/  marble_init.bin, FUJIMOD.BIN, FUREZ.BIN  a page that puts the interface into the camera's flash
+
+FUREZ.BIN holds both pieces of the interface; the starter takes the second one from it. It is the same file on both cards.
 
 Nothing in them comes from Fujifilm's firmware: the starter reads the installed firmware from the camera's flash. This
 script reads no firmware either. It computes the checksum of the changed setup from the one that the starter knows.
@@ -33,6 +35,7 @@ LOADER = SRAM + LOADER_AT
 LOADER_CODE = 0x56B8  # its code and constants; only variables follow
 LOADER_ROOM = 0x7800  # from here on its stack
 CONSTANTS = 0x54E0
+STARTER_ROOM = 0x38800  # of marble_init.bin; the camera's boot program keeps its own data behind it
 HEAD_SUM, STOCK_SUM = (
     0xBCCA846C,
     0x7ED026BA,
@@ -40,16 +43,18 @@ HEAD_SUM, STOCK_SUM = (
 DELAY = 0xFF80135C  # the setup's delay in microseconds
 
 # In the flash: the isb before the setup's jump into the firmware becomes a branch to the stub by clearing bits.
-HOOK, OLD_WORD = 0x2C364, 0xD5033FDF
-STUB, TAIL, BLOCK, BLOCK_END, STORE = 0x2C4C0, 0x2C400, 0x2D000, 0x3FF00, 0x60000
+HOOK, OLD_WORD = interface.HOOK, 0xD5033FDF
+STUB, TAIL, BLOCK, BLOCK_END = interface.STUB, 0x2C400, interface.BLOCK, 0x3FF00
+STORE = interface.STORE
 NEW_WORD = interface.branch(HOOK, STUB)
-BLOCK_MARK, STORE_MARK = 0x415A5546, 0x315A5546
+BLOCK_MARK, STORE_MARK = interface.BLOCK_MARK, interface.STORE_MARK
 # Behind the program in FUREZ.BIN: a mark, the program's sum again, and the name that the page shows, up to 20
-# characters. The start in the flash reads no further than the program, so a file without a name works as well.
-NAME_MARK, NAME_SIZE = 0x454D414E, 20
+# characters. Last comes the second piece of the interface (../build.py), if the program has one. All three parts can be
+# missing for a program of your own; the start in the flash looks for the second piece only if the program asks for it.
+NAME_MARK, NAME_SIZE = interface.NAME_MARK, interface.NAME_SIZE
 
 # Where the starter leaves FUREZ.BIN for the page: zero in the RAM image and untouched until the page looks.
-COPY0, COPY1, COPY_SIZE = 0x1180000, 0x6FB0000, 0x14000
+COPY0, COPY1, COPY_SIZE = interface.COPY0, 0x6FB0000, interface.COPY_SIZE
 # Words of the starter that become branches to starter.S: offset, its word, our symbol
 CHANGES = [
     (0x474, 0xF9408261, "installed_setup"),
@@ -57,13 +62,14 @@ CHANGES = [
 ]
 
 
-def rotating_sum(content: bytes) -> int:
-    """The sum that stub.S and start.S form."""
-    total = 0
-    for at in range(0, len(content), 4):
-        word = int.from_bytes(content[at : at + 4], "little")
-        total = (word + (total >> 1 | (total & 1) << 31)) & 0xFFFFFFFF
-    return total
+PIECE = {
+    "SLOT": interface.SLOT,
+    "SLOT_SIZE": interface.SLOT_SIZE,
+    "PIECE_MARK": interface.PIECE_MARK,
+    "NAME_MARK": NAME_MARK,
+    "STORE_MARK": STORE_MARK,
+}
+rotating_sum = interface.rotating_sum
 
 
 def sram(at: int) -> int:
@@ -111,7 +117,7 @@ class Assembler(NamedTuple):
 def flash_parts(starter: bytes, assemble: Assembler) -> tuple[bytes, bytes]:
     """The block at 0x2d000, the starter's checking part with start.S behind it, and the stub at 0x2c4c0."""
     loader = starter[LOADER_AT : LOADER_AT + LOADER_CODE]
-    start, _ = assemble("start", LOADER + len(loader), STORE_MARK=STORE_MARK)
+    start, _ = assemble("start", LOADER + len(loader), **PIECE)
     body = loader + start
     body += bytes(-len(body) % 4)
     if len(body) > LOADER_ROOM:
@@ -144,6 +150,7 @@ def change_starter(starter: bytes, assemble: Assembler) -> bytes:
         COPY0=COPY0,
         COPY1=COPY1,
         COPY_SIZE=COPY_SIZE,
+        **PIECE,
     )
     for offset, old, name in CHANGES:
         (word,) = struct.unpack_from("<I", changed, LOADER_AT + offset)
@@ -151,6 +158,8 @@ def change_starter(starter: bytes, assemble: Assembler) -> bytes:
             raise SystemExit(f"the starter has {word:#x} at {offset:#x}, not {old:#x}")
         new = interface.branch(LOADER + offset, symbols[name])
         struct.pack_into("<I", changed, LOADER_AT + offset, new)
+    if len(changed) + len(code) > STARTER_ROOM:
+        raise SystemExit("no room for starter.S behind the starter")
     return bytes(changed) + code
 
 
@@ -185,8 +194,19 @@ def version() -> int:
     return number(found[1])
 
 
-def store(program: bytes, name: str, version: int) -> bytes:
-    """FUREZ.BIN: a program as it lies in the flash, behind a mark, its size, its sum and its version. A name follows."""
+def wanted_piece(program: bytes) -> bytes:
+    """The head of the second piece that a program asks for: the last 16 bytes of its code, or nothing."""
+    if len(program) < 0x58:
+        return b""
+    (size,) = struct.unpack_from("<I", program, 0x14)
+    head = program[0x38 + size : 0x48 + size]
+    mark = head[:4] == struct.pack("<I", interface.PIECE_MARK)
+    return head if size >= 16 and len(head) == 16 and mark else b""
+
+
+def store(program: bytes, name: str, version: int, piece: bytes = b"") -> bytes:
+    """FUREZ.BIN: a program as it lies in the flash, behind a mark, its size, its sum and its version. Its name and its
+    second piece follow."""
     program += bytes(-len(program) % 4)
     total = rotating_sum(program)
     behind = b""
@@ -196,7 +216,9 @@ def store(program: bytes, name: str, version: int) -> bytes:
             raise SystemExit(f"a name has up to {NAME_SIZE} Latin letters")
         behind = struct.pack("<2I20s", NAME_MARK, total, name.encode("latin-1"))
     head = struct.pack("<4I", STORE_MARK, len(program), total, version)
-    stored = head + program + behind
+    if piece[:16] != wanted_piece(program):
+        raise SystemExit("this is not the second piece of this program")
+    stored = head + program + behind + piece
     if not program.startswith(b"FMSDB2") or len(stored) > COPY_SIZE:
         raise SystemExit("this is not a program for the start, or it does not fit")
     return stored
@@ -220,6 +242,7 @@ def page(parts: pathlib.Path, total: int) -> interface.Program:
         "VERSION": version(),
         "NAME_MARK": NAME_MARK,
         "NAME_SIZE": NAME_SIZE,
+        "PIECE_MARK": interface.PIECE_MARK,
     }
     flags = [
         "-DINSTALL=1",
@@ -230,6 +253,7 @@ def page(parts: pathlib.Path, total: int) -> interface.Program:
     needed = {
         "_start",
         "hook_param",
+        "hook_text",
         "hook_measure",
         "hook_render",
         "hook_focus_frame",
@@ -243,6 +267,7 @@ def page(parts: pathlib.Path, total: int) -> interface.Program:
         [call for call in interface.CALLS if call[2] in needed],
         [],
         [],
+        inline=True,
     )
 
 
@@ -262,11 +287,13 @@ def build(
     interface.build(directory / "page", clang, lld, small=True, program=program)
     changed = change_starter(starter, assemble)
     ours = (directory / "interface/FUJIMOD.BIN").read_bytes()
+    piece = (directory / "interface/PIECE.BIN").read_bytes()
+    stored = store(ours, "FUREZ", version(), piece)
     cards = {
-        "try": {"FUJIMOD.BIN": ours},
+        "try": {"FUJIMOD.BIN": ours, "FUREZ.BIN": stored},
         "install": {
             "FUJIMOD.BIN": (directory / "page/FUJIMOD.BIN").read_bytes(),
-            "FUREZ.BIN": store(ours, "FUREZ", version()),
+            "FUREZ.BIN": stored,
         },
     }
     for card, files in cards.items():

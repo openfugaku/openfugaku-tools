@@ -63,17 +63,14 @@ static Page* menu_page(int i) { return i < COPIES ? &menu_pages[i] : PAGE(STOCK_
 static int at_categories(void) { return OPEN_PAGE == 0x19dfc18 || OPEN_PAGE == 0x194d270 || OPEN_PAGE == 0x1967088; }
 #define PLAYBACK_MODE ((*(volatile u32*)0x2a2c3a8 & ~2u) == 4)
 static int category;  // the open tab
-Item root_items[] = {{0x11f, &menu_pages[0]},      {0x120, &menu_pages[1]},           {PHOTO_CATEGORY, &menu_pages[2]},
+// The firmware's list as it is; core.c puts in our copies of the first three pages once the interface is there.
+Item root_items[] = {{0x11f, PAGE(0x19a87b0)},     {0x120, PAGE(0x1995ea0)},          {PHOTO_CATEGORY, PAGE(0x19dc6b8)},
                      {FLASH_CATEGORY, FLASH_PAGE}, {MOVIE_CATEGORY, PAGE(0x19d40a0)}, {SETUP_CATEGORY, SETUP_PAGE},
                      {NET_CATEGORY, NET_PAGE},     {0x129, PAGE(0x1db9990)},          {END_OF_LIST, 0}};
 static Item items[TABLES][MENU_ROWS + 1];
 static Name names[TABLES][MENU_ROWS];
 #define ITEMS (int)(sizeof(SIMPLE_ITEMS) / sizeof(SIMPLE_ITEMS[0]))
 static u16 labels[ITEMS], titles[ITEMS];  // the firmware's texts that our names replace: of the row, of its page
-static struct {
-  Item* items;
-  Name* names;
-} stock[SIMPLE_PAGES];  // the lists of the full menu
 static int ready;
 static int add_item(int table, int row, const Page* from, const Item* item) {
   const Name* name = &from->names[item - from->items];
@@ -104,10 +101,6 @@ static void collect_menus(void) {
   int row[TABLES];
   ready = 1;
   for (int i = 0; i < TABLES; i++) row[i] = 0;
-  for (int i = 0; i < SIMPLE_PAGES; i++) {
-    stock[i].items = PAGE(STOCK_PAGES[i])->items;
-    stock[i].names = PAGE(STOCK_PAGES[i])->names;
-  }
   for (int i = 0; i < ITEMS; i++) {
     const Page* p = PAGE(SIMPLE_ITEMS[i].page);
     int table = SIMPLE_ITEMS[i].place;
@@ -148,8 +141,8 @@ static void prepare_menu(void) {
   label_row(ACCENT_LABEL, ACCENT_NAME[!german()]);
   for (int i = 0; i < SIMPLE_PAGES; i++) {
     int table = simple ? i : i == SETUP && photo ? FULL_SETUP : -1;
-    menu_page(i)->items = table < 0 ? stock[i].items : items[table];
-    menu_page(i)->names = table < 0 ? stock[i].names : names[table];
+    menu_page(i)->items = table < 0 ? (Item*)(u64)STOCK_LISTS[i][0] : items[table];
+    menu_page(i)->names = table < 0 ? (Name*)(u64)STOCK_LISTS[i][1] : names[table];
   }
   root_items[SETUP].item = simple ? SETUP_CATEGORY : FLASH_CATEGORY;
   root_items[SETUP].page = simple ? SETUP_PAGE : FLASH_PAGE;

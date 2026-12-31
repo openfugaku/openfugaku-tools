@@ -1,20 +1,33 @@
 ENTRY(_start)
-/* .unpacked: the drawing code, type, icons and texts. unpack.c puts them at the first drawing into image 0xa97 of the
-   firmware (a painted film canister, 0x8c41d8-0x8e9608): the interface draws no canisters, and the firmware loads its
-   images only at start-up. The firmware maps 0x4000-0x1714000 in one piece, writable and executable, so this place has
-   the same rights as the free area.
-   .work: room of unpack.c, in the rest of the same image; the next image begins at 0x8e9608.
-   .all: the free area with the entries, unpack.c, the changing data and, at its end, .unpacked packed. The addresses
-   do not depend on the length of the packed stream. */
+/* .all: the free area with the entries, core.c, unpack.c and the changing data.
+   The unpacked data lie in two places that no language of the camera needs (build.py says why):
+   .more, the words, in the free area behind the core. Behind them, from WORK, is the room of unpack.c.
+   .unpacked: our own texts, which the firmware reads there, the drawing code, type and icons, in the 128 KB between the
+   font of the menu and the firmware's first program part. The firmware maps 0x4000-0x1714000 in one piece, writable and
+   executable, so this place has the same rights as the free area.
+   Both places end with a marker; core.c looks for them at every drawing. */
 SECTIONS {
-  . = 0x8c5000;
-  .unpacked : { *menu.o(.text*) *install.o(.text*) *text.o(.text*) *(.rodata*) . += 4; . = ALIGN(256); }
-  data_end = .;
-  .work (NOLOAD) : { *(.bss.work) }
-  ASSERT(. <= 0x8e9608, "data too large")
-  . = 0xf2d000;
-  .all : { *(.text.start) *(.text*) *(.data*) . = ALIGN(8); *(.bss*) *(COMMON) . = ALIGN(8); *(.packed) }
+  .all FREE_AREA : {
+    *(.text.start) *(EXCLUDE_FILE(*menu.o *install.o *text.o *receive.o) .text* EXCLUDE_FILE(*menu.o *install.o *text.o *receive.o) .rodata*)
+    *(.data*) . = ALIGN(8); *(.bss*) *(COMMON)
+    . = ALIGN(. + 16, 256) - 16; *(.packed)
+  }
   end = .;
-  ASSERT(end <= LIMIT, "interface too large")
+  ASSERT(end <= MORE, "interface too large")
+  .more MORE : {
+    more_start = .;
+    *menu.o(.rodata.str* .rodata.roomy .rodata.SMALL .rodata.GERMAN* .rodata.NAMES*)
+    *receive.o(.rodata.roomy)
+    . += 4; . = ALIGN(256);
+  }
+  more_end = .;
+  ASSERT(. <= WORK, "words too large")
+  .unpacked UNPACKED : {
+    data_start = .;
+    *(.rodata.texts) *(.text*) *(.rodata*)
+    . += 4; . = ALIGN(256);
+  }
+  data_end = .;
+  ASSERT(. <= UNPACKED_END, "data too large")
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) *(.ARM*) }
 }

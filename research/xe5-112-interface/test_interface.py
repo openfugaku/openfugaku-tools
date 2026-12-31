@@ -1,9 +1,11 @@
 """Checks that need no camera and no firmware. The build tests need ld.lld and clang with the AArch64 target."""
 
+import hashlib
 import json
 import lzma
 import os
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
@@ -88,9 +90,10 @@ class CompilerTests(unittest.TestCase):
 
 class PackTests(unittest.TestCase):
     def test_marker_and_stream(self) -> None:
-        constants = bytearray(bytes(range(200)) + bytes(56)) * 3
-        unpacked, stream = build.pack(constants)
-        self.assertEqual(unpacked, bytes(constants[:-4]) + build.MARKER)
+        part = bytearray(bytes(range(200)) + bytes(56)) * 3
+        unpacked, stream = build.pack([part, part[256:]])
+        marked = bytes(part[:-4]) + build.MARKER
+        self.assertEqual(unpacked, marked + marked[256:])
         decoder = lzma.LZMADecompressor(
             format=lzma.FORMAT_RAW, filters=[build.LZMA_FILTER]
         )
@@ -114,7 +117,7 @@ class PackTests(unittest.TestCase):
     def test_constants_without_room_for_the_marker_are_refused(self) -> None:
         for constants in (bytearray(255), bytearray(b"\1" * 256)):
             with self.assertRaises(SystemExit):
-                build.pack(constants)
+                build.pack([bytearray(256), constants])
 
 
 class PaletteTests(unittest.TestCase):
@@ -179,6 +182,33 @@ class NameTests(unittest.TestCase):
         self.assertEqual(keys, sorted(keys, key=len, reverse=True))
 
 
+class SmallWordTests(unittest.TestCase):
+    """SMALL in menu.c: the words that stay lower case in German titles."""
+
+    # Each of them is a noun in a text of the firmware or begins a sentence there: "Nach dem Abkühlen der Kamera",
+    # "Schwenken, Neigen und Verfolgen", "Fest auf ... eingestellt", "Deaktivieren Sie ...", "Einige Bilder ...".
+    CAPITALIZED = {"ABKÜHLEN", "DEAKTIVIEREN", "EINIGE", "FEST", "NEIGEN", "VERFOLGEN"}
+
+    def setUp(self) -> None:
+        source = (HERE / "menu.c").read_text()
+        start = source.index("static const char SMALL[] =")
+        parts = re.findall(r'"([^"]*)"', source[start : source.index(";", start)])
+        text = re.sub(
+            r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), "".join(parts)
+        )
+        self.assertTrue(
+            text.startswith(" ") and text.endswith(" ")
+        )  # in_list() looks for a blank on each side
+        self.words = text.split()
+
+    def test_words_that_need_a_capital_are_left_out(self) -> None:
+        self.assertEqual(self.CAPITALIZED & set(self.words), set())
+
+    def test_every_word_is_in_capitals_and_there_once(self) -> None:
+        self.assertEqual([word for word in self.words if word != word.upper()], [])
+        self.assertEqual(len(self.words), len(set(self.words)))
+
+
 class MenuTests(unittest.TestCase):
     def setUp(self) -> None:
         self.menu = json.loads((HERE / "menu.json").read_text())
@@ -241,36 +271,88 @@ class BuildTests(unittest.TestCase):
                     (self.directory / "b" / name).read_bytes(),
                 )
 
-    def test_everything_fits_the_free_area(self) -> None:
-        self.assertLessEqual(self.result["end"], build.FREE_AREA_END)
-        self.assertLessEqual(build.FREE_AREA + self.result["code"], build.FREE_AREA_END)
+    def test_the_core_keeps_to_its_share_of_the_free_area(self) -> None:
+        end = build.FREE_AREA + build.CORE_SIZE
+        self.assertLessEqual(end, build.FREE_AREA_END)
+        self.assertLessEqual(self.result["end"], end)
+        self.assertLessEqual(build.FREE_AREA + self.result["code"], end)
 
-    def test_data_that_reaches_the_next_image_is_refused(self) -> None:
-        # .unpacked and the room of unpack.c share one image of the firmware (interface.ld)
-        room = 0x8E9608 - 0x8C5000 - 0x2200
-        for size, fits in ((room - 0x100, True), (room + 0x100, False)):
-            directory = self.directory / f"data-{size:x}"
-            directory.mkdir()
-            source = directory / "data.S"
-            source.write_text(
-                f"""
-                .section .text.start, "ax"
-                .global _start
-                _start: .quad table, room, data_packed
-                .section .rodata, "a"
-                table: .zero {size}
-                .section .bss.work, "aw", @nobits
-                room: .zero 0x2200
-                """
-            )
-            compiler = build.Compiler(CLANG, LLD, directory, log=False)
-            objects = [compiler.compile(source)]
-            with self.subTest(size=hex(size)):
-                if fits:
-                    compiler.link(objects, b"packed")
-                else:
-                    with self.assertRaises(subprocess.CalledProcessError):
-                        compiler.link(objects, b"packed")
+    def test_the_core_ends_with_the_head_of_its_second_piece(self) -> None:
+        core = (self.directory / "a/interface.bin").read_bytes()
+        piece = (self.directory / "a/piece.bin").read_bytes()
+        self.assertEqual(core[-16:], piece[:16])
+        mark, size, total, zero = struct.unpack_from("<4I", piece)
+        self.assertEqual((mark, size, zero), (build.PIECE_MARK, len(piece) - 16, 0))
+        self.assertEqual(total, build.rotating_sum(piece[16:]))
+
+    def test_both_pieces_lie_where_the_image_is_blank(self) -> None:
+        places = [payload["address"] for payload in self.patch["payloads"]]
+        self.assertEqual(places, [build.FREE_AREA, build.SLOT])
+        for payload in self.patch["payloads"]:
+            size = (self.directory / "a" / payload["file"]).stat().st_size
+            blank = hashlib.sha256(bytes(size)).hexdigest()
+            self.assertEqual(payload["replaces"], blank)
+
+    def test_data_without_room_are_refused(self) -> None:
+        words = (
+            build.FREE_AREA_END - build.WORK_SIZE - build.FREE_AREA - build.CORE_SIZE
+        )
+        for section, room in (
+            (".rodata.table", build.UNPACKED_SIZE),
+            (".rodata.GERMAN", words),
+        ):
+            for size, fits in ((room - 0x100, True), (room, False)):
+                directory = self.directory / f"data{section}-{size:x}"
+                directory.mkdir()
+                source = directory / "menu.S"
+                source.write_text(
+                    f"""
+                    .section .text.start, "ax"
+                    .global _start
+                    _start: .quad table
+                    .section {section}, "a"
+                    table: .zero {size}
+                    """
+                )
+                compiler = build.Compiler(CLANG, LLD, directory, log=False)
+                objects = [compiler.compile(source)]
+                with self.subTest(section=section, size=hex(size)):
+                    if fits:
+                        compiler.link(objects, inline=False)
+                    else:
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            compiler.link(objects, inline=False)
+
+    def test_no_font_of_the_menu_reaches_our_places(self) -> None:
+        # address, size in blocks of 128 KB, and where the font in them ends (0x65343E0 of the firmware), by font set
+        first, block = 0x1061000, 0x20000
+        fonts = [
+            (3, 0x5E47E),
+            (11, 0x13755F),
+            (7, 0x91F97),
+            (7, 0xCA205),
+            (7, 0xD5EEA),
+            (2, 0x30806),
+            (1, 0x13212),
+        ]
+        word = build.FONT_BLOCKS
+        self.assertEqual(word["address"], 0x1C96BB0 + 24 * 1 + 8)
+        self.assertEqual(word["old"], fonts[1][0])
+        self.assertIn(word, self.patch["words"])
+        fonts[1] = (word["new"], fonts[1][1])
+        for blocks, size in fonts:
+            self.assertLessEqual(size, blocks * block)
+            self.assertLessEqual(first + blocks * block, build.UNPACKED)
+        self.assertEqual(build.UNPACKED + build.UNPACKED_SIZE, build.PROGRAM.start)
+        # all but the one for traditional Chinese leave the second piece alone
+        self.assertEqual(
+            [
+                i
+                for i, (blocks, _) in enumerate(fonts)
+                if first + blocks * block > build.SLOT
+            ],
+            [1],
+        )
 
     def test_every_hook_leads_into_the_payload(self) -> None:
         words = {word["address"]: word for word in self.patch["words"]}
@@ -295,6 +377,16 @@ class BuildTests(unittest.TestCase):
                 self.assertEqual(words[address]["old"], stock)
                 new = words[address]["new"]
                 self.assertTrue(build.FREE_AREA <= new < build.FREE_AREA_END)
+
+    def test_the_copies_begin_as_the_firmware_has_them(self) -> None:
+        """While the interface is off, the firmware uses these tables as if they were its own."""
+        code = (self.directory / "a/interface.bin").read_bytes()
+        words = {word["address"]: word for word in self.patch["words"]}
+        root = words[0x19DFC38]["new"] - build.FREE_AREA
+        for place, page in enumerate(menu.copied()):
+            with self.subTest(page=hex(page.address)):
+                (target,) = struct.unpack_from("<Q", code, root + 16 * place + 8)
+                self.assertEqual(target, page.address)
 
     def test_the_log_build_leaves_room_for_the_log(self) -> None:
         result = build.build(self.directory / "log", CLANG, LLD, log=True)
@@ -363,9 +455,9 @@ class SmallCardTests(unittest.TestCase):
             self.assertEqual([address for address, _, _ in table], sorted(wanted))
             late += len(wanted)
         hooks = build.ENTRIES + build.CALLS + build.POINTERS + build.LOADED
-        self.assertEqual(
-            late + self.count, len(hooks) + len(build.PALETTES) * len(build.COLORS)
-        )
+        self.assertIn(tuple(build.FONT_BLOCKS.values()), self.words)
+        colors = len(build.PALETTES) * len(build.COLORS)
+        self.assertEqual(late + self.count, 1 + len(hooks) + colors)
 
 
 class GeneratedTests(unittest.TestCase):

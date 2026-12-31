@@ -3,6 +3,8 @@
 #pragma once
 #define MOVIE_MODE (*(volatile u32*)0x29e5bc0 == 0x2d)  // the drive mode
 #define RECORDING 0xe5533d
+static u32 take_at;  // when the time of a take was last drawn
+#define TAKE_RUNS (take_at && frames - take_at < 160)
 static int movie_time(char* z, const char* t, int whole) {  // " 1h14m02s" -> "1h 14m" or "1:14:02"
   int n[3] = {0, 0, 0}, i = 0, k = 0;
   for (; *t && i < 3; t++) {
@@ -27,7 +29,7 @@ static int movie_display(El* e, u32 a, u32 b, int t, int x, int y) {
                                         "DCI HQ", "4K",   "4K HQ",  "FHD", "4K LP", "FHD LP", "HD"};
   static const char* const RATES[17] = {"2x",  "4x",     "",    "8x",  "10x",    "240", "200", "120",   "100",
                                         "60p", "59.94p", "50p", "30p", "29.97p", "25p", "24p", "23.98p"};
-  static u32 size, rate, take_at;
+  static u32 size, rate;
   const int finder = FINDER;
   if (e->type == 13) {
     if (b >= 0x24c && b <= 0x25a) {
@@ -65,7 +67,7 @@ static int movie_display(El* e, u32 a, u32 b, int t, int x, int y) {
     char s[24], z[48];
     int k = 0, take = y >= (UPRIGHT ? 40 : 20), i = 0;
     if (!digits(e, s)) return 0;
-    if (!take && take_at && frames - take_at < 160) return 0;
+    if (!take && TAKE_RUNS) return 0;
     if (!take)
       while (i < 2) {
         const char* w = i++ ? rate ? RATES[rate - 0x25b] : "" : size ? SIZES[size - 0x24c] : "";

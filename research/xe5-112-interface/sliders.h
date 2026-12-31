@@ -32,12 +32,18 @@ static El* sliders(El* e, int x, int y) {
   film_side = n;
   int s = x < 250 ? 0 : COLUMN;
   u32 b = e->image & 0xffffff;
-  if (e->type == 13 && b && e->w == 160) {
+  if (e->type == 13 && e->w == 160) {  // the tone curve, on a light field with two axes
     El* k = copy(e);
-    color(k, PHOTO_BRIGHT);
-    return k;
-  }  // the tone curve
-  if (e->type == 13 && b == 0 && e->w == 160) return e;
+    place(k, RIGHT - 160, y);
+    if (b) {
+      color(k, PHOTO_BRIGHT);
+      return k;
+    }
+    k->op = 35;
+    draw(k);
+    draw(box(e, RIGHT - 160, y, 2, 160, FAINT, 70));
+    return box(e, RIGHT - 160, y + 158, 160, 2, FAINT, 70);
+  }
   if (e->type == 80 && y == 223) {
     u32 id = read_text(e);
     if (id) {

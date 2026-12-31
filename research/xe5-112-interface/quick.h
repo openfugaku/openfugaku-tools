@@ -1,9 +1,12 @@
 // Quick menu (Q): 16, 12, 8 or 4 fields without tiles, name quiet, value large; the selected field has the gold mark.
-// The pages where its fields are chosen look the same, with names only.
+// The pages where its fields are chosen look the same, with names only. The keys are not explained: 524 = in movie
+// mode.
 #pragma once
+#define SCENE_QUICK_MOVIE 524
 #include "change.h"
 #include "toolkit.h"
 #include "values.h"
+static int digits(El*, char*);
 static u16 named;  // fields whose name is already in this picture
 static void field_text(El* e, u32 id, int x, int y, int h, u32 c, int bold) {
   El* k = text_element(e, id, x, y, h, c, 0, bold);
@@ -21,7 +24,16 @@ static El* quick_menu(El* e, int x, int y) {
   }
   if (e->type == 14 && (e->w == 160 || e->w == 220)) return box(e, x0 - 17, y0 + 37, 3, 20, GOLD, 100);
   if (b == 0xbbf) return 0;  // "ISO": already part of the value
+  if (e->type == 2) {        // movie mode: shutter speed, aperture and colour temperature are numbers
+    char t[24] = "f/";
+    int l = s < 4 && z ? digits(e, t + 2) : 0, number = t[2] != 'A';
+    if (!l) return 0;
+    if (s == 3 && number) t[l + 2] = ' ', t[l + 3] = 'K', t[l + 4] = 0;
+    field_text(e, store_text(!number ? "Auto" : t + 2 * (s != 0)), x0, y0 - 20, 32, locked(rgb(e)) ? DIM : BRIGHT, 0);
+    return 0;
+  }
   if ((e->image >> 24) != 0xff || !b || s < 0 || s > 3 || z < 0 || z > 3) return 0;
+  if (e->h == 22) y0 -= 27;  // the small signs of those three stand lower than the tiles
   int l;
   const char* t = name(NAMES_TILE, b, &l);
   u32 c = locked(rgb(e)) ? DIM : choosing && rgb(e) ? MUTED : BRIGHT;

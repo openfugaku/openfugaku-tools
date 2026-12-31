@@ -1,9 +1,9 @@
 // Photo display: at the bottom a bar of dark glass across the full width with shutter speed (gold), aperture, ISO and a
-// fine exposure scale; at the top the program (gold), film simulation, image quality and battery. The rest of the picture
-// stays free. Elements that are not handled here (warnings, histogram, level ...) stay where they are and only get the
-// new colours. This screen works in 720 x 480, in the viewfinder in 640 x 480, where the values sit in the black strips
-// above and below the picture. With the camera held upright the firmware turns its elements and places them in 480 x
-// 720 (viewfinder 480 x 640); the bar then has two rows. PLACES holds the positions for all four.
+// fine exposure scale; at the top the program (gold), film simulation, image quality and battery. The rest of the
+// picture stays free. Elements that are not handled here (warnings, histogram, level ...) stay where they are and only
+// get the new colours. This screen works in 720 x 480, in the viewfinder in 640 x 480, where the values sit in the
+// black strips above and below the picture. With the camera held upright the firmware turns its elements and places
+// them in 480 x 720 (viewfinder 480 x 640); the bar then has two rows. PLACES holds the positions for all four.
 #pragma once
 #include "toolkit.h"
 #include "values.h"
@@ -46,16 +46,11 @@ enum {
 };
 static const s16 PLACES[5][P_COUNT] = {
     // LCD, viewfinder, both upright; LCD with a 16:9 picture: the values lie in the black strip below it
-    {32, 13,  28,  412, 428, 36, 184, 292, 638, 608, 618, 26, 654,
-     28, 640, 458, 574, 432, 48, 720, 480, 13,  1,   360, 2},
-    {20, 2,   22,  454, 454, 26, 140, 226, 574, 546, 552, 21, 594,
-     20, 582, 474, 520, 456, 27, 640, 480, 2,   1,   320, 2},
-    {24, 13,  28,  618, 632, 34, 170, 272, 24,  24, 386, 26, 422,
-     28, 412, 702, 300, 678, 48, 480, 720, 678, 0,  376, 1},
-    {36, 6,   22,  562, 570, 26, 152, 234, 36,  36, 392, 21, 418,
-     20, 408, 624, 310, 606, 34, 480, 640, 606, 0,  384, 1},
-    {32, 13,  28,  442, 447, 28, 160, 254, 638, 608, 618, 26, 654,
-     28, 640, 474, 574, 447, 48, 720, 480, 13,  1,   360, 2}};
+    {32, 13, 28, 412, 428, 36, 184, 292, 638, 608, 618, 26, 654, 28, 640, 458, 574, 432, 48, 720, 480, 13, 1, 360, 2},
+    {20, 2, 22, 454, 454, 26, 140, 226, 574, 546, 552, 21, 594, 20, 582, 474, 520, 456, 27, 640, 480, 2, 1, 320, 2},
+    {24, 13, 28, 618, 632, 34, 170, 272, 24, 24, 386, 26, 422, 28, 412, 702, 300, 678, 48, 480, 720, 678, 0, 376, 1},
+    {36, 6, 22, 562, 570, 26, 152, 234, 36, 36, 392, 21, 418, 20, 408, 624, 310, 606, 34, 480, 640, 606, 0, 384, 1},
+    {32, 13, 28, 442, 447, 28, 160, 254, 638, 608, 618, 26, 654, 28, 640, 474, 574, 447, 48, 720, 480, 13, 1, 360, 2}};
 static const s16* P = PLACES[0];
 static inline int is_white(u32 c) {
   return c == 0xffffff || c == 0xcccccc;
@@ -508,12 +503,12 @@ static El* photo(El* e, u32 a, int x, int y) {
       return 0;
     }  // exposure locked: takes the place of the image quality as long as it lasts
     // Grid: one fine bright line from edge to edge, behind the head line only faint (in the viewfinder and with a 16:9
-    // picture that lies above it). A breath of dark on both sides keeps it in sight on snow. Level: only the line, gold = level; small
-    // marks instead of scales
+    // picture that lies above it). A breath of dark on both sides keeps it in sight on snow. Level: only the line, gold
+    // = level; small marks instead of scales
     if (a >= (finder ? 0x6897800 : 0x6898000) && a < 0x6899800 && e->type == 13 && !b) {
       // The firmware does not turn the grid; upright the upper edge is always at x = 0, for the other side it flips the
       // whole picture.
-      const int turned = upright_at && frames - upright_at < 120, lying = e->w > e->h;
+      const int turned = upright_at && frames - upright_at<120, lying = e->w> e->h;
       int top = lying == turned && turned >= finder && P != PLACES[4] ? PLACES[finder + 2 * turned][P_TOP] : 0;
       El* k = copy(e);
       for (int i = top ? 0 : 2; i < 4; i++) {  // the part behind the head line, the rest; each time dark, bright
@@ -591,7 +586,7 @@ static El* photo(El* e, u32 a, int x, int y) {
         }
       }
     }
-    if (a == 0x6810188) return 0;                                            // battery in percent (info display)
+    if (a == 0x6810188) return 0;  // battery in percent (info display)
     if (e->type == 13 && ((b >= 0x93 && b <= 0x9d) || b == 0x52d || b == 0x5b0 || b == 0x541)) {
       // Bright screen, arrows below the sign of the autofocus, dynamic range. Of that only what the firmware draws in
       // yellow is shown, small under the battery: the ISO value does not allow the range that is set.
@@ -605,10 +600,10 @@ static El* photo(El* e, u32 a, int x, int y) {
     // A calm picture: lasting states that the info screen shows are left out here (only white ones; coloured ones are
     // warnings)
     if (e->type == 13 && b && is_white(rgb(e)) &&
-        ((b >= 0x786 && b <= 0x790) || (b >= 0x5c5 && b <= 0x5e2) ||
-         (b >= 0x84d && b <= 0x877) || (b >= 0x54d && b <= 0x551) || b == 0x44c || b == 0x48c || b == 0x6d3 ||
-         b == 0x7bb || b == 0x7bc || (b >= 0x976 && b <= 0x97f) || (b >= 0x746 && b <= 0x756) ||
-         (x < 130 && y >= 30 && y <= 130) || (x >= 660 && y >= 310 && y <= 370 && e->w <= 40)))
+        ((b >= 0x786 && b <= 0x790) || (b >= 0x5c5 && b <= 0x5e2) || (b >= 0x84d && b <= 0x877) ||
+         (b >= 0x54d && b <= 0x551) || b == 0x44c || b == 0x48c || b == 0x6d3 || b == 0x7bb || b == 0x7bc ||
+         (b >= 0x976 && b <= 0x97f) || (b >= 0x746 && b <= 0x756) || (x < 130 && y >= 30 && y <= 130) ||
+         (x >= 660 && y >= 310 && y <= 370 && e->w <= 40)))
       return 0;
     if ((t == 0 || t == 15) && x < 150 && y >= 30 && y <= 130 && is_white(rgb(e))) return 0;  // number of transfers
     if (e->type == 13 && ((e->w == 30 && e->h == 14) || (finder && e->w == 26 && e->h == 12)) && b >= 0x480 &&

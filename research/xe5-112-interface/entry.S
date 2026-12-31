@@ -1,5 +1,6 @@
-// Entries from the firmware. Only this file and unpack.c lie ready in the free area. Everything else is unpacked at the
-// first drawing, so each entry first asks whether it is there; if not, the camera goes on by itself. Then follows the
+#include "core.h"
+// Entries from the firmware. Only this file, core.c and unpack.c lie ready in the free area. Everything else has to be
+// unpacked first, so each entry asks whether it is there; if not, the camera goes on by itself. Then follows the
 // instruction that the entry replaced.
 .macro if_missing otherwise
     adrp x9,data_state
@@ -60,6 +61,21 @@ hook_param:
     b.ne 2b
     stp x29,x30,[sp,#-0x30]!
     b   param_continue          // 0x64f8e90
+.global hook_text             // 0x64f31e0(x0 = number, w1 = line): the text with this number; ours are in our memory
+hook_text:
+    mov x10,#FIRST_TEXT
+    sub x10,x0,x10
+    cmp x10,#TEXTS
+    b.hs text_firmware
+    if_missing text_firmware
+    adrp x0,texts
+    add x0,x0,:lo12:texts
+    add x10,x10,x10,lsl #5
+    add x0,x0,x10,lsl #1
+    ret
+text_firmware:
+    stp x29,x30,[sp,#-16]!
+    b   text_continue           // 0x64f31e4
 .global hook_measure          // 0x64f921c(x0 = text, x1 = output, w2)
 hook_measure:
     if_missing measure_firmware
@@ -111,6 +127,11 @@ send_key:
 hook_focus_frame:
     adrp x9,splash_on
     ldr w9,[x9,:lo12:splash_on]
+#ifndef INSTALL
+    adrp x10,update_shown     // nor while the page of an update is
+    ldr w10,[x10,:lo12:update_shown]
+    orr w9,w9,w10
+#endif
     cbz w9,3f
     mov w0,#0
     ret
@@ -148,6 +169,30 @@ hook_present:
 present_firmware:
     stp x29,x30,[sp,#-0x40]!
     b   present_continue         // 0x64f206c
+.global hook_grid            // 0x64f3580 puts one part of a page on the screen (grid.h): x0-x3 = place, x5 = picture or text
+hook_grid:
+    if_missing grid_firmware
+    stp x29,x30,[sp,#-80]!
+    mov x29,sp
+    stp x0,x1,[sp,#16]
+    stp x2,x3,[sp,#32]
+    stp x4,x5,[sp,#48]
+    stp x6,x7,[sp,#64]
+    mov x4,x5
+    mov x5,x30
+    bl  grid
+    mov w9,w0
+    ldp x0,x1,[sp,#16]
+    ldp x2,x3,[sp,#32]
+    ldp x4,x5,[sp,#48]
+    ldp x6,x7,[sp,#64]
+    ldp x29,x30,[sp],#80
+    cbnz w9,grid_firmware
+    mov w0,#-1                // nothing drawn
+    ret
+grid_firmware:
+    stp x29,x30,[sp,#-0x1e0]!
+    b   grid_continue         // 0x64f3584
 .global hook_motion        // replaces bl 0x6091d34 at 0x60c2d00
 hook_motion:
     if_missing motion_firmware
@@ -196,15 +241,25 @@ hook_end_category:
     b end_category
 .global hook_category     // replaces bl 0x11f50f8 at 0x11f52f4 and 0x11f570c: the category that a page belongs to
 hook_category:
-    if_missing category_of_firmware
+    if_missing category_off
     b category_of
+category_off:
+    str x30,[sp,#-16]!
+    bl  stock_page
+    ldr x30,[sp],#16
+    b   category_of_firmware
 .global hook_place        // replaces bl 0x11f4f64 at 0x11f52e8 and 0x11f5700: the place of that category in the list
 hook_place:
-    if_missing place_of_firmware
+    if_missing place_off
     b place_of
+place_off:
+    str x30,[sp,#-16]!
+    bl  stock_page
+    ldr x30,[sp],#16
+    b   place_of_firmware
 .global hook_origin       // replaces bl 0x11f3d20 at 0x11f5680: x19 = the page above the page x22, w0 = its number
 hook_origin:
-    if_missing origin_firmware
+    if_missing origin_off
     stp x29,x30,[sp,#-16]!
     mov x0,x19
     mov x1,x22
@@ -214,22 +269,43 @@ hook_origin:
     ldr w0,[x19]
     ldp x29,x30,[sp],#16
     b   origin_firmware
+origin_off:
+    stp x0,x30,[sp,#-16]!
+    mov x0,x22
+    bl  stock_page
+    mov x22,x0
+    ldp x0,x30,[sp],#16
+    b   origin_firmware
 .global hook_search       // replaces bl 0x13f2abc at 0x2dc5888, 0x2dc5a80 and 0x2dc5e14: a page by number and setting
 hook_search:
     if_missing search_firmware
     b page_with
+.global hook_settings_in  // replaces bl 0x13f1cb8 at 0x11f3c38: is the settings file at x0 with w1 bytes valid
+hook_settings_in:
+    if_missing settings_in_firmware
+    b settings_in
+.global hook_settings_out // replaces bl 0x13f1ab8 at 0x11f3be8 and 0x13f27b4: packs the settings for a backup
+hook_settings_out:
+    if_missing settings_out_firmware
+    b settings_out
 #endif
 #ifdef SMALL_CARD
 // The small card starts the firmware that is installed in the camera. The starter changes only the first part of the
 // program; the firmware loads the other two later, and their words are changed here, right after each is loaded.
 .global hook_module       // replaces ret at 0x15b6a74: the part at 0x2d80000 is loaded; x0 = result
-hook_module:
+hook_module:                  // The interface decides here whether it runs; if not, no word is changed.
+    stp x0,x30,[sp,#-16]!
+    bl  data_at_start
+    mov w9,w0
+    ldp x0,x30,[sp],#16
+    cbz w9,7f
     adrp x9,module_words
     add x9,x9,:lo12:module_words
     mov w10,#MODULE_WORDS
     b   apply
 .global hook_overlay      // replaces bl 0x15fb82c at 0x15fa9e4: w0 = number of the overlay that is loaded
 hook_overlay:
+    if_missing overlay_firmware
     cmp w0,#2             // 0x6091000-0x69f0000
     b.eq 5f
     b   overlay_firmware  // 0x15fb82c
@@ -266,4 +342,15 @@ apply:                    // x9 = {address, stock, new}[w10]; keeps x0-x8. Chang
 module_words: .space 12*MODULE_WORDS     // build.py fills both tables after linking
 .global overlay_words
 overlay_words: .space 12*OVERLAY_WORDS
+#endif
+// The end of the code: the packed data themselves (the page of the installing card), or mark, size and sum of the second
+// piece that belongs to it (build.py). The start on the camera looks for them in the last 16 bytes.
+.section .packed,"a"
+#ifdef INLINE
+.global data_packed
+data_packed: .incbin PACKED
+#else
+.balign 16
+.global piece
+piece: .space 16
 #endif

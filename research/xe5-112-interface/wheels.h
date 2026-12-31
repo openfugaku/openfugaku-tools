@@ -6,6 +6,8 @@ static u32 number_name(u32 b) {  // symbol in the wheel -> name in names.py
   if (b == 0x1d1) return store_text("6.2K 16:9");
   if (b == 0x1d2) return store_text("4K 16:9");
   if (b == 0x1d5) return store_text("FHD 16:9");
+  if (b == 0x704) return store_text("DCI 17:9");
+  if (b == 0x705) return store_text("FHD 9:16");
   if (b == 0x887) return store_text("Auto");
   if (b == 0xb51) return store_text_n("Strong", 6);
   if (b == 0xb52) return store_text_n("Weak", 4);
@@ -47,31 +49,38 @@ static El* white_balance(El* e, int x, int y) {
   }  // shift
   return 0;
 }
-// White balance shift: only the colour field and the values
+// White balance shift: the colour field, and red and blue as two values like those of the display colour
+static El* frame(El* e, int x, int y, int w, int h, int line, u32 c) {
+  draw(box(e, x, y, w, line, c, 100));
+  draw(box(e, x, y + h - line, w, line, c, 100));
+  draw(box(e, x, y + line, line, h - 2 * line, c, 100));
+  return box(e, x + w - line, y + line, line, h - 2 * line, c, 100);
+}
+static void shift_value(El* e, const char* name, int v, int x) {
+  char t[3] = {v < 0 ? '-' : '+', (char)('0' + (v < 0 ? -v : v)), 0};
+  write_text(e, name, x, FILM_CENTRE - 64, S_TEXT, FAINT, 0, 0);
+  write_text(e, v ? t : "0", x, FILM_CENTRE - 22, 46, PHOTO_BRIGHT, 0, 0);
+}
 static El* white_balance_field(El* e, int x, int y) {
+  film_side = n;
   u32 b = e->image & 0xffffff;
-  (void)x;
-  (void)y;
-  if (e->type == 13 && b == 0) return 0;
-  if (b >= 0x896 && b <= 0x8b6) return 0;
+  if (b == 0x893) {
+    El* k = copy(e);
+    place(k, RIGHT - 300, y);
+    draw(k);
+    return box(e, RIGHT - 300, y, 300, 300, 0, 35);  // its colours are only a hint; pictures have no opacity
+  }
+  if (e->type == 13 && b == 0x894) {  // the mark: one step is 15 wide
+    shift_value(e, "R", (x - 446) / 15, EDGE);
+    shift_value(e, "B", (212 - y) / 15, EDGE + 110);
+    return frame(e, x + RIGHT - 606, y - 2, 20, 20, 3, GOLD);
+  }
   if (e->type == 13 && y == 10 && b) {
     u32 id = number_name(b);
-    if (id) {
-      draw(text_element(e, id, RIGHT, HEAD_TOP(S_HEAD) - 12, S_HEAD, FAINT, 1, 0));
-      return 0;
-    }
+    if (id) draw(text_element(e, id, RIGHT, HEAD_TOP(S_HEAD) - 12, S_HEAD, FAINT, 1, 0));
   }
-  if (e->type == 15 && y == 15) {
-    page_title(e, read_text(e));
-    return 0;
-  }
-  if (e->type == 19) {
-    El* k = copy(e);
-    color(k, BRIGHT);
-    k->y += 6;
-    return k;
-  }
-  return e;
+  if (e->type == 15 && y == 15) page_title(e, read_text(e));
+  return 0;
 }
 // Colour temperature: one large number, the digit to change is gold, the ones it can become stand above and below it
 static El* kelvin(El* e, int x, int y) {

@@ -37,10 +37,15 @@ installed_setup:
     b   LOADER+0x4b0
 
 // The starter has read FUJIMOD.BIN and is about to check it. If the card also holds FUREZ.BIN, this copies it to two
-// places in RAM where the page of the installing card looks for it. x23 = the starter's file, x22 = its buffer,
-// [sp,#0x80] = its count of bytes read; x19-x20 and w24 are still needed, x25-x28 are not in use yet.
+// places in RAM where the page of the installing card looks for it. If the program needs a second piece, it is taken from
+// there, too; without the right one the starter gets the size 0 for the program and refuses it. x23 = the starter's file,
+// x22 = its buffer, [sp,#0x80] = its count of bytes read, x20 = the size of FUJIMOD.BIN; x19 and w24 are still needed,
+// x25-x28 are not in use yet.
 .global second_file          // replaces ldr x1,[x19,#0x190] at 0x6d0
 second_file:
+    ldr x27,=COPY0
+    str wzr,[x27]            // nothing there yet
+    mov x28,x27              // the end of a whole file
     mov x0,x23
     adr x1,name
     mov w2,#1
@@ -82,8 +87,29 @@ second_file:
     ldr x0,=COPY1
     mov x1,x26
     bl  LOADER+CLEAN
-9:  ldr x1,[x19,#0x190]
+    add x28,x27,x26
+9:  ldr x0,[x19,#0x190]
+    mov w1,w20
+    mov x2,x28
+    mov x3,x28
+    subs x4,x28,x27
+    b.eq 3f
+    sub x4,x4,#16
+    ldr w9,[x27]
+    ldr w10,=STORE_MARK
+    cmp w9,w10
+    b.ne 3f
+    ldr w9,[x27,#4]          // the size of the program in it
+    cmp x4,w9,uxtw
+    b.lo 3f
+    add x2,x27,#16
+    add x2,x2,w9,uxtw
+3:  bl  piece
+    cmp w0,#0
+    csel x20,x20,xzr,eq
+    ldr x1,[x19,#0x190]
     b   LOADER+0x6d4
+#include "piece.S"
 name: .asciz "FUREZ.BIN"
 .balign 4
 .ltorg

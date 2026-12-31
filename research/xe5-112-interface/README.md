@@ -57,7 +57,13 @@ and the card builder checks every word it replaces.
 - **Quick menu:** names and values without tiles, with 16, 12, 8 or 4 fields.
   The pages where its fields are chosen look the same, with names only.
 - **Movies:** format and remaining time in one line, and while recording a red
-  dot with the elapsed time and a thin red frame.
+  dot with the elapsed time and a thin red frame. The list of the movie settings
+  and the quick menu of the movie mode look like the others.
+- **Focus area:** fine dots for the points and the same calm frame as in the live
+  view.
+- **Updates without a card:** an app sends a new version over USB or Bluetooth,
+  and the camera asks before it puts it in. See
+  [below](#updates-without-a-card).
 - **Playback:** the exposure data at the same places as in the live view, and
   redrawn histogram and information pages.
 - **Film dial and other wheels:** a plain list instead of the painted
@@ -97,15 +103,17 @@ cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
     --ram-patches build/xe5-interface/interface.json
 ```
 
-`build.py` writes 75 changed words and one 80 KB payload. Another compiler
-gives another payload, so these hashes hold only for Apple clang 21.0.0 with
+`build.py` writes 81 changed words and two payloads: the core of the interface,
+and its drawing code, type and texts, which are packed. Another compiler gives
+other payloads, so these hashes hold only for Apple clang 21.0.0 with
 LLD 23.1.4, the one of `marble_init.bin` also only with the card tool of `d518c608`:
 
 | File              | Bytes         | SHA-256                                                            |
 | ----------------- | ------------- | ------------------------------------------------------------------ |
-| `interface.bin`   | 80,640        | `6fda017b17f1d9e97076b536c226e06aec3c73f86f78a47c5455dbc83b0f220c` |
-| `ffboot.bin`      | 1,031,775,232 | `52d9550f61b937f1f4500510b8f3a1f9cde04505de6c19ecd71ff2f01425a800` |
-| `marble_init.bin` | 230,912       | `8390b6075e822fb5eadeaaa6c656e6f6f31213c215194cbc4058cee63584321a` |
+| `interface.bin`   | 12,800        | `2c82c606742cd8d2ff08d62481cfcc131c072afc7991e9636a984e4eb2178ca3` |
+| `piece.bin`       | 77,792        | `ac15d6beeff6f74434c77d75ff82d5714ea4e70c6ff307f3b27c0e3147671628` |
+| `ffboot.bin`      | 1,031,775,232 | `2e0b148e6ad5a949cc84766de26a705c290fbbd72667781cc072efce1ef97f51` |
+| `marble_init.bin` | 230,912       | `d50c0b4d158be277108b691bfdab7f433f5883ea7b66248137e5aac1cff802a9` |
 
 Copy the files from `build/xe5-card` to a FAT32 card. Unplug USB, remove and
 refit the battery with the card inserted, hold both dials pressed and switch
@@ -116,17 +124,19 @@ the card's firmware hangs, remove the battery.
 
 The card above carries the whole firmware. The second kind, SD boot v2, starts
 the 1.12 firmware that is installed in the camera and only brings the changes,
-about 307 KB:
+about 335 KB:
 
 ```sh
-python3 research/xe5-112-interface/build.py build/xe5-small --small-card
 cargo run --release -p fujimod-recovery --bin fujimod-sd-card -- \
-    sd-boot-v2 xe5-112 build/xe5-small-card
-cp build/xe5-small/FUJIMOD.BIN build/xe5-small-card
+    sd-boot-v2 xe5-112 build/xe5-starter
+python3 research/xe5-112-interface/install/cards.py \
+    build/xe5-starter/marble_init.bin build/xe5-cards
 ```
 
-Copy `marble_init.bin` and `FUJIMOD.BIN` to a FAT32 or exFAT card and start with both
-dials pressed, as above. An X-E5 has [started from it](#tested-on-a-camera),
+Copy the three files in `build/xe5-cards/try` to a FAT32 or exFAT card and start with
+both dials pressed, as above. `FUJIMOD.BIN` is the core; the packed rest lies in
+`FUREZ.BIN`, and the starter needs both from the same build. The other folder,
+`install/`, is the [card that writes to the camera](install/). An X-E5 has [started from it](#tested-on-a-camera),
 faster than from the 1 GB card. That was with the loader from before `17a70e7c`,
 which read FAT32 only. The present one also reads exFAT, the format of cards
 larger than 32 GB. With it the interface starts in the emulator from a FAT32 and
@@ -204,6 +214,49 @@ names at 5964. They were in the next file it made and in the flash, and after a
 cold start the interface showed them. On 2026-12-28 an X-E5 took over names
 written there over USB. They were in the next files it sent, and version 1.1.5
 showed them.
+
+## Updates without a card
+
+The camera takes a file with all of its settings over USB and over Bluetooth, and
+hands one out. The interface uses this way for its own updates:
+
+1. An app cuts the new `FUREZ.BIN` into parts and sends each one as a settings
+   file with a wrong sum. The firmware refuses such a file, as it always does, and
+   changes no setting. `hook_settings_in` sees it first and keeps the part.
+2. The next settings file that the camera hands out carries the answer: the
+   version that runs, which blocks of 4 KB have arrived, and what stands in the
+   way. The app sends what is missing.
+3. Once everything is there and the sum of the whole is right, the camera shows a
+   page over the live picture or a photo: from which version to which, MENU/OK to
+   put it in, BACK for later. It waits for the end of a menu or a take. A key
+   counts there only after the page has been in sight for 0.7 seconds, so one that
+   was meant for the menu installs nothing.
+4. Only MENU/OK there writes, and only the place of the interface at `0x60000`,
+   never the start block or Fujifilm's setup. Every sector is read back. The new
+   version runs from the next start on. If writing fails, the page says so and
+   offers to try again; the new version is still in memory. If the power goes off
+   in between, the camera starts with Fujifilm's own interface, and the card
+   repairs it. So the clock that switches the camera off starts anew with every
+   part and before writing, and nothing is written once it is going off.
+
+`receive.c` does the first two steps, `update.h` draws the page.
+[`parts.py`](parts.py) says how a part and the answer look, byte by byte, and makes
+all parts from a backup of the camera's settings:
+
+```sh
+python3 research/xe5-112-interface/parts.py FUREZ.BIN SETTINGS.DAT build/parts
+```
+
+An update has to find the version in the flash that is running. If the interface was
+started from a card and the camera's memory holds another version or none, every file
+is refused, because the start block there may not be able to load it. A part can also
+name the start block that its version needs. The apps and `parts.py` leave that open:
+the one that comes with 1.2 loads every version so far. In both cases, and while the
+camera is set to traditional Chinese, whose font needs the memory, the
+[installing card](install/) does it.
+
+**This has not run on a camera yet.** In the emulator the parts were handed to the
+firmware's own import, because its USB port and its Bluetooth do not work there.
 
 ## Tested on a camera
 
@@ -399,8 +452,29 @@ step, 269 cases in all, and 19 choice windows were closed during quick steps. Th
 goodbye was looked at from the live view, playback, both levels of the menu, movie
 mode and the viewfinder.
 
-**Not tested on a camera:** a full session of shooting or recording, every
-single page of the menu, and other lenses than the owner's. The camera ran in
+Version 1.2 takes updates from an app and redraws the pages that had kept the
+firmware's look: the list of movie settings, the quick menu of the movie mode, the
+tone curve, the grid for the white balance shift, the access points and the focus
+area. For this it needed room. The free area was full, so the drawing code, the type,
+the icons and the texts now lie in 128 KB that the firmware sets aside for its menu
+font and never uses, and the interface comes in two pieces.
+
+In the emulator version 1.2.0 came through the same 37 key sequences with the same end
+states as 1.1.12, and through fourteen random runs without a fault. Every row that can
+be opened in the lists of the simple and the full menu and in the menu of the movie
+mode was also opened right after a step, 352 cases in all, and 21 choice windows were
+closed during quick steps. The cards updated from versions 1.1.10, 1.1.11 and 1.1.12;
+with a missing, cut off or altered file, and after a power cut at seven moments of
+writing, the camera started either Fujifilm's interface or a complete one of this
+project. The update from an app was tried with parts damaged, missing, doubled and in
+another order, with a wrong file, with a menu open, in playback, while recording, with
+MENU/OK pressed just before the page came, with a flash that fails, and with the
+camera about to switch itself off. A review of this part had found nine weak points
+before; each has a test now.
+
+**Not tested on a camera:** versions 1.1.12 and 1.2.0, an update from an app, a full
+session of shooting or recording, every single page of the menu, and other lenses
+than the owner's. The camera ran in
 German; the emulator also in English and with single pages in Spanish, Chinese
 and Arabic. The remaining languages are untested. Do not rely on this for
 photographs that matter.
@@ -424,10 +498,8 @@ photographs that matter.
   exist for English and German. The German list also shortens or rewords some
   labels and hints. It holds a checksum of 24 bits in place of the firmware's
   text, and `names.py` refuses a list in which two of them are equal.
-- Some rarely used pages keep parts of the firmware's look: the tone curve, the
-  list of movie settings, a few signs in the quick menu of the movie mode, and
-  the choice of an access point in the network settings. The latter does not
-  pass the function that this interface replaces.
+- Fujifilm's traditional Chinese needs the memory in which an update from an app
+  is collected. In that language the camera says so, and the card updates it.
 - The histogram colours are the firmware's.
 - Playback shows the film of a picture, not the name of the recipe. A picture
   does not store that name.
@@ -525,6 +597,12 @@ number of what is drawn is at `0x5f8dfb8`: 712 is the dark screen, 717 that page
 `0x64f21b8`, called from `0x609196c`, finishes every picture. An element added
 just before that call appears in the same picture (`bye.h`).
 
+**Staying on.** For each key that it gets, the firmware starts its clocks anew:
+`0x2f42110` the one that switches the camera off, `0x2f42524` and `0x2f42394` those
+that dim the screen. A key that the interface handles alone, such as the stick on the
+start page since version 1.1.11, never gets there. So 1.1.11 and 1.1.12 could switch
+off while somebody was going through the categories. `key()` now calls the three itself.
+
 **Storing and cleaning.** Each number of what is drawn has 64 bytes at
 `0x651e5f0 + 64 * number`; the first word is the function that draws it. The
 window "Storing" comes from `0x61b294c` or `0x61b2e68`, under nine numbers from
@@ -605,12 +683,17 @@ only the first works most of the time.
 | `list.h`, `values.h`, `sliders.h`, `wheels.h` | rows, their values, and the choices                |
 | `keyboard.h`                                  | text entry                                         |
 | `photo.h`, `movie.h`, `info.h`, `quick.h`     | live view, movies, information display, quick menu |
+| `movie_list.h`, `grid.h`, `focus_area.h`      | movie settings, access points, focus area          |
 | `playback.h`, `film.h`, `fade.h`              | playback, films and splash screen, transitions     |
+| `receive.c`, `receive.h`, `update.h`          | a new version from an app, and its page            |
+| `parts.py`, `test_parts.py`                   | the parts of such a version, for tests             |
 | `bye.h`, `busy.h`                             | the goodbye, storing a photo, cleaning the sensor  |
 | `frames.h`                                    | focus and subject frames over the live picture     |
 | `text.c`, `font.py`, `font.generated.h`       | the type renderer and its outlines                 |
 | `brand.h`, `mark.py`                          | the mark, its outlines and the version             |
 | `icons.py`, `images.py`, `names.py`           | generators for icons, image numbers and word lists |
+| `core.c`, `core.h`                            | whether the interface is there at all              |
+| `toolkit.h`, `element.h`                      | colours, elements, own texts                       |
 | `unpack.c`, `interface.ld`                    | LZMA and the memory layout                         |
 | [`install/`](install/)                        | cards to try and to install it without a compiler  |
 

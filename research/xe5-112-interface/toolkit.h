@@ -3,7 +3,7 @@
 // real pixels while drawing (LCD 720 x 480, viewfinder 1024 x 768). Our own elements use OUR_W x 480. draw() converts
 // both to real pixels first, so text and lines are never stretched and are sharp everywhere.
 #pragma once
-#include "element.h"
+#include "core.h"
 #include "images.generated.h"
 void draw_raw(El*);                                             // the original drawing function
 static void draw(El*);                                          // the same, in real pixels
@@ -28,6 +28,7 @@ static inline int locked(u32 c) {
   return c == 0x646464 || c == 0x55514a || c == 0x3c3c3c || c == 0x3a3733 || c == 0x9c8000;
 }  // cannot be selected
 // Layout: margins and type sizes (cell height) of every screen
+#define BACK 9   // among the keys
 #define EDGE 28  // left margin, 640 wide: titles, descriptions and the gold mark
 #define LEFT 45  // rows that can be selected stand beside the mark
 #define RIGHT 610
@@ -63,9 +64,9 @@ static u8 own_space[16];
 static u32 pn, tn;  // own_space: the slot uses our coordinates instead of the firmware's
 static u32 n;       // serial number of the element
 static int headed;  // this picture has a title
-// Our texts live in free slots of the firmware's text table (0x13a0-0x13df, 32 characters each).
-static u32 slot(void) { return 0x13a0 + tn++ % 62; }  // the last two are labels of rows (simple.h)
-static u16* slot_text(u32 id) { return (u16*)(u64)(0xe6df80 + (id - 0x1379) * 66); }
+__attribute__((section(".rodata.texts"))) u16 texts[TEXTS][33];
+static u32 slot(void) { return FIRST_TEXT + tn++ % (TEXTS - 2); }  // the last two are labels of rows (simple.h)
+static u16* slot_text(u32 id) { return texts[id - FIRST_TEXT]; }
 static u32 base_char(u16 c) {
   return c >= 0xe100 && c < 0xe200 ? c - 0xe100 : c;
 }  // the menu font has a second set of letters

@@ -1,7 +1,8 @@
 // Behind the loader's checking part in the block at flash 0x2d000 (SRAM 0xff831000): starts the interface from the
 // camera's own flash, without a card. Entered from the stub at the setup's exit, x30 = back to it.
-// Flash 0xf0060000: {magic, size, checksum, version}, then FUJIMOD.BIN. The loader's part at 0x990 checks that file (CRC,
-// camera, every word it changes) and prepares the start; if anything is wrong, the camera starts as always.
+// Flash 0xf0060000: {magic, size, checksum, version}, then FUJIMOD.BIN, its name and its second piece. The loader's part
+// at 0x990 checks the program (CRC, camera, every word it changes) and prepares the start; if anything is wrong with it
+// or with the second piece, the camera starts as always.
 .text
 .global start
 #define BINDING 0x54e0
@@ -48,6 +49,12 @@ start:
     dsb sy
     cmp w12,w23
     b.ne fail
+    mov x0,x24
+    mov w1,w22
+    mov x2,x9
+    add x3,x20,#0x20,lsl #12      // the end of the 128 KB for it
+    bl  piece
+    cbnz w0,fail
     mov x0,x19
     mov x1,x24
     mov w2,w22
@@ -76,6 +83,7 @@ done:
     ldp x23,x24,[sp,#48]
     ldp x29,x30,[sp],#64
     ret
+#include "piece.S"
 lamp:
     mov x0,x19
     b   LOADER+0x121c

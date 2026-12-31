@@ -1,13 +1,11 @@
-// Unpacks the drawing code, type, icons and texts (LZMA, raw stream, lc 0, lp 2, pb 2) from the free area to their
-// place in an image of the firmware. The firmware reloads its images at start-up, so this happens at the first drawing
-// and is checked at every one.
+// Unpacks the drawing code, type, icons and texts (LZMA, raw stream, lc 0, lp 2, pb 2) to their two places
+// (interface.ld): one stream, whose first part goes to data_start and whose rest goes to more_start.
 #include "element.h"
-#define DATA_PLACE ((u8*)0x8c5000UL)
-extern u8 data_end[];
-extern const u8 data_packed[];
+extern u8 data_start[], data_end[], more_start[], more_end[];
+#define FIRST ((u32)(data_end - data_start))
+#define ALL (FIRST + (u32)(more_end - more_start))
+static u8* place(u32 n) { return n < FIRST ? data_start + n : more_start + (n - FIRST); }
 __attribute__((section(".data.sum"))) volatile u32 data_sum = 1;  // set by build.py
-extern int splash_on;
-int planes_held;  // pictures for which the live picture waited (hook_planes in entry.S)
 typedef u16 W;
 static const u8* input;
 static u32 range, value;
@@ -48,26 +46,25 @@ static u32 long_mark(W* p, u32 at) {  // at: place within a word, 0-3
 }
 #define LIT 1200
 #define PROBABILITIES (LIT + 4 * 768)
-// Behind the data in the same image of the firmware (interface.ld)
-static __attribute__((section(".bss.work"), aligned(256))) W work[PROBABILITIES];
-static void unpack(u8* z, u8* end) {
-  W* p = work;
+extern W WORK[];  // room behind the words (WORK_SIZE in build.py)
+_Static_assert(PROBABILITIES * sizeof(W) <= 0x2200, "no room");
+static void decode(const u8* packed) {
+  W* p = WORK;
   for (int i = 0; i < PROBABILITIES; i++) p[i] = 1024;
   W *is_match = p, *is_rep = p + 48, *r0 = p + 60, *r1 = p + 72, *r2 = p + 84, *r0l = p + 96, *len = p + 144,
     *rep_len = p + 466, *pos_slot = p + 788, *special = p + 1044, *off = p + 1184;
-  const u8* start = z;
-  input = data_packed + 1;
+  input = packed + 1;
   range = 0xffffffff;
   value = 0;
   for (int i = 0; i < 4; i++) value = value << 8 | *input++;
-  u32 s = 0, d0 = 0, d1 = 0, d2 = 0, d3 = 0;
+  u32 s = 0, d0 = 0, d1 = 0, d2 = 0, d3 = 0, z = 0, end = ALL;
   while (z < end) {
-    u32 at = (u64)z & 3;
+    u32 at = z & 3;
     if (!get_bit(is_match + 4 * s + at)) {
       W* l = p + LIT + 768 * at;
       u32 m = 1;
       if (s >= 7) {
-        u32 v = z[-(long)d0 - 1];
+        u32 v = *place(z - d0 - 1);
         do {
           u32 vb = v >> 7 & 1;
           v <<= 1;
@@ -77,7 +74,7 @@ static void unpack(u8* z, u8* end) {
         } while (m < 256);
       }
       while (m < 256) m = m << 1 | get_bit(l + m);
-      *z++ = m;
+      *place(z++) = m;
       s = s < 4 ? 0 : s < 10 ? s - 3 : s - 6;
       continue;
     }
@@ -86,7 +83,7 @@ static void unpack(u8* z, u8* end) {
       if (!get_bit(r0 + s)) {
         if (!get_bit(r0l + 4 * s + at)) {
           s = s < 7 ? 9 : 11;
-          *z = z[-(long)d0 - 1];
+          *place(z) = *place(z - d0 - 1);
           z++;
           continue;
         }
@@ -133,10 +130,10 @@ static void unpack(u8* z, u8* end) {
           d0 += (r << 4) + reverse_tree(off, 4);
         }
       }
-      if (d0 >= (u64)(z - start)) return;  // end of the stream, or a damaged one that points before the data
+      if (d0 >= z) return;  // end of the stream, or a damaged one that points before the data
     }
     for (n += 2; n && z < end; n--) {
-      *z = z[-(long)d0 - 1];
+      *place(z) = *place(z - d0 - 1);
       z++;
     }
   }
@@ -144,9 +141,9 @@ static void unpack(u8* z, u8* end) {
 // Calls and page addresses are packed with their target (absolute() in build.py): back to the distance, then the
 // checksum
 static int sum_matches(void) {
-  u32 s = 0, i = 0;
-  for (u32* p = (u32*)DATA_PLACE; p < (u32*)data_end; p++, i++) {
-    u32 w = *p;
+  u32 s = 0;
+  for (u32 i = 0; i < ALL / 4; i++) {
+    u32 *p = (u32*)place(4 * i), w = *p;
     if (w >> 26 == 0x25) w = 0x94000000 | ((w - i) & 0x3ffffff);
     if ((w & 0x9f000000) == 0x90000000) {
       u32 page = ((w >> 3 & 0x1ffffc) | (w >> 29 & 3)) - (i >> 10);
@@ -166,25 +163,10 @@ static void publish(const u8* from, const u8* to) {
   for (u64 a = (u64)from & ~(i - 1); a < (u64)to; a += i) __asm__ volatile("ic ivau, %0" : : "r"(a));
   __asm__ volatile("dsb ish\n isb");
 }
-int data_state;  // 1 = all there, 0 = not yet, -1 = failed; every entry asks it (entry.S)
-// Called while drawing: 1 = all there. The last four bytes of the data are a marker: if it is missing, the place was
-// overwritten and is filled again. If that fails, the whole interface stays off and the camera shows its usual one. The
-// table entry of the canister then points to its neighbour
-int ensure_data(void) {
-  static int tries;
-  if (data_state > 0 && ((volatile u32*)data_end)[-1] == 0x46555245) return 1;
-  if (data_state < 0) return 0;
-  data_state = 0;
-  if (tries++ < 20) {
-    unpack(DATA_PLACE, data_end);
-    int whole = sum_matches();
-    if (whole) publish(DATA_PLACE, data_end);
-    data_state = whole;
-    *(volatile u64*)(0x68d2c8UL + 16 * 0xa97 + 8) = *(volatile u64*)(0x68d2c8UL + 16 * 0xa96 + 8);
-  }
-  if (!data_state) {
-    data_state = -1;
-    splash_on = 0;
-  }
-  return data_state > 0;
+// 1 = all there
+int unpack(const u8* packed) {
+  decode(packed);
+  if (!sum_matches()) return 0;
+  publish(data_start, data_end);
+  return 1;
 }

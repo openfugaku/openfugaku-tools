@@ -155,6 +155,10 @@ def category(drawing: Path) -> bytes:
 BATTERY = rounded(0, 0, 30, 15, 4) + rounded(2, 2, 26, 11, 2.2)
 
 
+def point(radius: float) -> bytes:
+    return tintable(24, 24, (upwards(icons.circle(12, 12, radius)), NON_ZERO))
+
+
 def letter(width: int, outlines: list[Path]) -> tuple[int, int, bytes]:
     paths = ((upwards(outline), NON_ZERO) for outline in outlines)
     return width, mark.HEIGHT, tintable(width, mark.HEIGHT, *paths)
@@ -183,6 +187,9 @@ IMAGES = [  # name, image number of the firmware that it takes over, width, heig
         8,
         tintable(24, 8, (rounded(0, 0, 24, 8, 1), NON_ZERO)),
     ),
+    # The points of the focus area: fine dots instead of the firmware's little boxes. Its large ones stay a little larger.
+    ("FOCUS_POINT", 0x449, 24, 24, point(3)),
+    ("LARGE_FOCUS_POINT", 0x448, 24, 24, point(4)),
     *(
         (f"CATEGORY_{name.upper()}", FIRST_CATEGORY + place, 48, 48, category(drawing))
         for place, (name, drawing) in enumerate(CATEGORIES.items())
@@ -219,6 +226,10 @@ static const struct { u16 id,b,h,form; const u32* p; } OURS[]={OUR_IMAGES};
 enum { IMAGES = sizeof(OURS) / sizeof(OURS[0]) };
 static inline void register_image(u32 i) {
   ImageEntry* t = &((ImageEntry*)0x68d2c8)[OURS[i].id];
+#ifndef INSTALL
+  _Static_assert(IMAGES <= TAKEN_IMAGES, "core.h");
+  if (t->p != (u64)OURS[i].p) taken_images[i] = (TakenImage){(volatile u64*)t, *(volatile u64*)t, t->p};
+#endif
   t->b = OURS[i].b;
   t->h = OURS[i].h;
   t->form = OURS[i].form;

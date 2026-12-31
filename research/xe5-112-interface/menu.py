@@ -34,6 +34,7 @@ class Page(NamedTuple):
 
 
 ROOT = 0x19DFC18
+ROOT_ITEMS, ROOT_WORDS = 0x19DF828, 36  # its list, with the entry that ends it
 SETUP = 0x1DC0370
 # The first four are the categories that the simple menu shows.
 PAGES = {
@@ -118,6 +119,7 @@ def header(menu: dict[str, Any]) -> str:
         for page in copied()
     )
     stock = ",".join(f"{page.address:#x}" for page in PAGES.values())
+    lists = ",".join(f"{{{page.items:#x},{page.names:#x}}}" for page in PAGES.values())
     names = ",".join(
         strings(page["names"]) for page in list(pages.values())[:CATEGORIES]
     )
@@ -129,6 +131,9 @@ def header(menu: dict[str, Any]) -> str:
         f"#define MENU_ROWS {ROWS}",
         f"#define PAGE_COPIES {{{copies}}}",
         f"static const u32 STOCK_PAGES[]={{{stock}}};",
+        f"static const u32 STOCK_LISTS[][2]={{{lists}}};",
+        f"#define STOCK_ROOT {ROOT_ITEMS:#x}",
+        f"#define STOCK_ROOT_WORDS {ROOT_WORDS}",
         f"static const char* const SIMPLE_NAMES[][2]={{{names}}};",
         f"static const char* const SWITCH_NAMES[][2]={{{strings(switch['to_simple'])},{strings(switch['to_full'])}}};",
         "static const struct {u32 place,page,item; const char* names[2];} "

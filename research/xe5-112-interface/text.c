@@ -211,11 +211,13 @@ static void icon(int row_of, Sheet* b) {
     }
   }
 }
-#define GLOW (text_glow ? 2 : 0)
+// The frame of the focus area is a line, like the other frames over the picture. When its corners are painted,
+// text_glow already belongs to the texts of the page.
+#define GLOWS(s) (text_glow && (u32)(s)[0] - ICON_DOWN > ICON_CORNER + 3 - ICON_DOWN)
 int text_measure(const u16* s, u32* off) {
   if (s && off && IS_ICON(s)) {
     if (!measure_firmware(ONE_A, off)) return 0;
-    off[0] = text_param[0] + 1 + 2 * GLOW;
+    off[0] = text_param[0] + 1 + (GLOWS(s) ? 4 : 0);
     off[2] = off[0] * off[1];
     return 1;
   }
@@ -400,7 +402,7 @@ int text_render(const u16* s, Target* z, void* x2) {
   Metrics m = metrics_now();
   int bold = text_bold != 0, b = drawing ? 0 : width(s, &m, bold, 1);
   if (b <= 0 && !drawing) return 0;
-  int style = text_param[2] != 0, soft = text_glow, d = soft ? 2 : style ? text_param[3] : 0, W = b + 2 * d + 2;
+  int style = text_param[2] != 0, soft = GLOWS(s), d = soft ? 2 : style ? text_param[3] : 0, W = b + 2 * d + 2;
   u32 mw[3];
   if (!measure_firmware(drawing ? ONE_A : s, mw)) return 0;
   if (drawing) {
