@@ -1,0 +1,23 @@
+{
+  "$schema": "https://fujimod.com/schemas/ui-scene-names.generated.schema.json",
+  "schema": 1,
+  "id": "x20-103-ui-scene-names",
+  "firmware_id": "x20-103",
+  "firmware_sha256": "7e3dd41696b6ffbd02a8d4b6555eba766a4850b18cbc0f69939f6487d8e0914b",
+  "ui_scene_names": {
+    "UILIB_SUB_SCR_DPOFALLCANCEL": 148,
+    "UILIB_SUB_SCR_DRVMENU": 22,
+    "UILIB_SUB_SCR_LCDOFF": 319,
+    "UILIB_SUB_SCR_LCDSET": 272,
+    "UILIB_SUB_SCR_NEWSOUNDSETCHILD": 252,
+    "UILIB_SUB_SCR_PLAYINFO": 106,
+    "UILIB_SUB_SCR_PLAYMENU": 236,
+    "UILIB_SUB_SCR_PLAYMODE": 102,
+    "UILIB_SUB_SCR_PLAYSTART": 101,
+    "UILIB_SUB_SCR_RECMENU": 234,
+    "UILIB_SUB_SCR_RECMODE": 18,
+    "UILIB_SUB_SCR_RECQMENU": 242,
+    "UILIB_SUB_SCR_RECSTART": 1,
+    "UILIB_SUB_SCR_SETUP": 240
+  }
+}

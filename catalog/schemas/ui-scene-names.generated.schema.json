@@ -30,7 +30,7 @@
         "minimum": 0,
         "type": "integer"
       },
-      "description": "Every name returned by the stock routine, without renaming or aliases.",
+      "description": "Every name returned by the stock routine, without renaming or aliases.\nA firmware without that routine lists only the scenes located by\ntheir command codes, under the names the same scenes carry elsewhere.",
       "type": "object"
     }
   },
