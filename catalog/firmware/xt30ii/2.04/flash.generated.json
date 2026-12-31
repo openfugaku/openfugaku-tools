@@ -1,0 +1,93 @@
+{
+  "$schema": "https://fujimod.com/schemas/flash.generated.schema.json",
+  "schema": 1,
+  "id": "xt30ii-204-flash",
+  "firmware_id": "xt30ii-204",
+  "device": {
+    "kind": "serial-nor"
+  },
+  "window": {
+    "address": 4026531840,
+    "size": 67108864
+  },
+  "e1_window": {
+    "address": 4026531840,
+    "size": 67108864
+  },
+  "update_image": {
+    "dat_offset": 628,
+    "xor": 255
+  },
+  "reader": {
+    "symbol": "stock flash reader",
+    "alignment": 128,
+    "scratch": {
+      "state": {
+        "address": 24647908,
+        "size": 96
+      },
+      "pointer": 24647964,
+      "size": 24647928
+    },
+    "part": {
+      "address": 24647996,
+      "descriptors": [
+        24219680,
+        24220100,
+        24220520
+      ]
+    }
+  },
+  "transport": "xp4-stock-query",
+  "code_ranges": [
+    {
+      "name": "flash command routine",
+      "address": 18650500,
+      "size": 948
+    },
+    {
+      "name": "stock flash reader",
+      "address": 18651448,
+      "size": 772
+    },
+    {
+      "name": "flash DMA transfer",
+      "address": 18650052,
+      "size": 324
+    },
+    {
+      "name": "flash controller initialization",
+      "address": 18652628,
+      "size": 312
+    },
+    {
+      "name": "flash read preparation",
+      "address": 18655092,
+      "size": 88
+    },
+    {
+      "name": "flash scratch copy",
+      "address": 18647640,
+      "size": 144
+    }
+  ],
+  "state_checks": [
+    {
+      "name": "flash driver initialized",
+      "address": 24647908,
+      "size": 4,
+      "value": 2003199317
+    },
+    {
+      "name": "flash read mode",
+      "address": 24648000,
+      "size": 1,
+      "value": 0
+    }
+  ],
+  "control": {
+    "offset": 0,
+    "size": 32768,
+    "sha256": "009003adaa7f4c42ff65bf0f1c66d605328b0c0a0f95099d94ab827f1d50c3d4"
+  }
+}

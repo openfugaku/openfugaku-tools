@@ -1138,7 +1138,7 @@ fn xp4_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Result<
     }
     if matches!(
         firmware,
-        "xt3-511" | "xt30-201" | "x100v-301" | "xe4-201" | "xt4-212"
+        "xt3-511" | "xt30-201" | "x100v-301" | "xe4-201" | "xt4-212" | "xt30ii-204"
     ) {
         return xp4_packet_flash(index, firmware, image_origin);
     }
@@ -1749,6 +1749,17 @@ fn xp4_packet_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> 
             0x138,
             LATER_XP4_STATE,
         ),
+        "xt30ii-204" => (
+            0x011c9584,
+            0x011c9938,
+            0x011c93c4,
+            0x011c9dd4,
+            0x011ca774,
+            61,
+            0x017818e4,
+            0x138,
+            LATER_XP4_STATE,
+        ),
         _ => return Err("unsupported XP4 packet flash layout".into()),
     };
     const HIGH_LEVEL_BYTES: u64 = 0x3b4;
@@ -1885,7 +1896,7 @@ const XT3_STATE: Xp4StateLayout = Xp4StateLayout {
 };
 
 /// The driver state layout of the later XP4 bodies (X-T30 2.01, X-E4 2.01,
-/// X-T4 2.12, GFX100S 2.13).
+/// X-T4 2.12, X-T30 II 2.04, GFX100S 2.13).
 const LATER_XP4_STATE: Xp4StateLayout = Xp4StateLayout {
     part: 0x58,
     mode: 0x5c,
