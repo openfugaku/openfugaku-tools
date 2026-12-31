@@ -8,11 +8,11 @@ pub struct PinLevel {
     pub pin: Pin,
     pub high: bool,
 }
-/// An explicitly fixed-low input for a selected byte-wide serial connection.
+/// Pad and controller requirements for a byte-wide serial connection.
 /// Presence is a second physical pad constraint, not a firmware predicate.
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct FixedLowByteInput {
+pub struct Spi0Connection {
     pub required: [u32; 3],
     pub selection: PinLevel,
     pub presence: PinLevel,
@@ -22,5 +22,5 @@ pub struct FixedLowByteInput {
 pub struct Options {
     pub transfer_ticks: u64,
     pub max_program_bytes: usize,
-    pub spi0: Option<FixedLowByteInput>,
+    pub spi0: Option<Spi0Connection>,
 }

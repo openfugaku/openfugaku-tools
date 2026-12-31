@@ -3,14 +3,14 @@
 //! uses programmed black, WB/exposure, radial shading and the measured film
 //! law, with the approximate hue stage of FFF44500 bit 12. Spatial filtering
 //! remains unmodeled.
-use fujimod_emulator_imaging::exr2_isp::dma::{Raster, Transfer, physical};
-use fujimod_emulator_imaging::exr2_isp::word;
 use fujimod_emulator_devices::exr2::irq_routes::Irq;
-use fujimod_emulator_imaging::film::{Film, HueStage, still_offset};
-use fujimod_emulator_image_processing::raw::{Cfa, Packing, RawView};
 use fujimod_emulator_devices::{Cx, Device};
-use std::sync::Arc;
+use fujimod_emulator_image_processing::raw::{Cfa, Packing, RawView};
+use fujimod_emulator_imaging::exr2_isp::dma::{Raster, Transfer, physical};
 use fujimod_emulator_imaging::exr2_isp::options::still::Options;
+use fujimod_emulator_imaging::exr2_isp::word;
+use fujimod_emulator_imaging::film::{Film, HueStage, still_offset};
+use std::sync::Arc;
 
 pub struct StillProcessor {
     r: Vec<u32>,
@@ -164,8 +164,12 @@ impl StillProcessor {
         self.dma
             .prepare_deferred(cx.now(), self.delay, dst, dst.width * 2)?;
         if let Some(raster) = raw_output {
-            self.raw_dma
-                .prepare_deferred(cx.now(), self.delay, raster, packing.row_bytes(raster.width))?;
+            self.raw_dma.prepare_deferred(
+                cx.now(),
+                self.delay,
+                raster,
+                packing.row_bytes(raster.width),
+            )?;
         }
         let raw = RawView {
             bytes: &self.source,
@@ -288,7 +292,10 @@ impl Device for StillProcessor {
         // replaces bit 0 with a second main-window output kind; with bit 1
         // (0x12) the firmware writes the RAW back in place and programs the
         // main window as one row of one-byte samples. That output's content
-        // is not derivable from register programming, so 0x12 refuses.
+        // is not derivable from register programming, so 0x12 refuses. Bit 24
+        // adds an input: a column correction table at the DRAM address in
+        // 0x70, two 12-bit packed rows X20 1.03 writes before START
+        // (`0x1167b1c`). Like RAW defect correction it is not modeled.
         if o == 0x10004 {
             if v & 0x10 != 0 {
                 cx.fail(format!(
@@ -296,11 +303,14 @@ impl Device for StillProcessor {
                 ));
                 return;
             }
-            if !matches!(v, 1 | 3) {
+            let table = v & 0x0100_0000 != 0;
+            if !matches!(v & !0x0100_0000, 1 | 3)
+                || (table && physical(self.r[0x10070 / 4] as u64, 1).is_err())
+            {
                 cx.fail(format!("unmodeled still processor START {v:#x}"));
                 return;
             }
-            if let Err(e) = self.start(cx, v as u32) {
+            if let Err(e) = self.start(cx, v as u32 & !0x0100_0000) {
                 cx.fail(e);
                 return;
             }

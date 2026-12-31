@@ -1,3 +1,4 @@
+import { connectPeer, type PeerChannel } from '../../../../crates/usb-proxy/web/peer.ts';
 import type { LoadingProgress } from './download-progress';
 import type { ReportSubmission } from './report';
 import type { CameraPerformance } from './performance';
@@ -29,9 +30,29 @@ export type NativeDisplayState = {
   title: string | null;
   sequence: number;
 };
+export type NativeCatalog = {
+  configuration: string;
+  body: string;
+  model: string;
+  firmware: string;
+  controls: unknown;
+};
+export type NativeSessionState = {
+  inputs: ControlInput[];
+  positions: Record<string, string>;
+  poweredOn: boolean;
+  poweredOff: boolean;
+};
+function supplied(state: NativeSessionState) {
+  return state.poweredOn && !state.poweredOff;
+}
 type Reply = { type: 'reply'; serial: number; result: unknown };
 type Failure = { type: 'error'; serial?: number; error: string; fault?: EngineFault };
 type NativeState = { type: 'native-state'; display: NativeDisplayState };
+type NativeCatalogMessage = { type: 'catalog' } & Omit<NativeCatalog, 'controls'> & {
+    controls: NativeCatalog['controls'];
+  };
+type NativeSessionMessage = { type: 'state' } & NativeSessionState;
 type FrameListeners = Set<(frame: Frame) => void>;
 
 class Listeners<T> {
@@ -45,12 +66,16 @@ class Listeners<T> {
   }
 }
 
-const FRAME_HEADER_BYTES = 20;
-const FRAME_MAGIC = 'FJMF';
+const text = new TextEncoder();
+const decoder = new TextDecoder();
 
-/** Engine API client for a native session hosted by a development machine. */
+/**
+ * Engine API client for a native session served in a share room: commands
+ * and state on the room's data channel, the LCD as its video track.
+ */
 export class RemoteEngine implements Engine {
-  private socket?: WebSocket;
+  private peer?: Promise<PeerChannel>;
+  private video?: HTMLVideoElement;
   private serial = 0;
   private pending = new Map<
     number,
@@ -64,77 +89,82 @@ export class RemoteEngine implements Engine {
   private saveListeners = new Listeners<SaveEvent>();
   private powerListeners = new Listeners<boolean>();
   private nativeStateListeners = new Listeners<NativeDisplayState>();
+  private catalogListeners = new Listeners<NativeCatalog>();
+  private sessionListeners = new Listeners<NativeSessionState>();
+  private latestCatalog?: NativeCatalog;
+  private latestSession?: NativeSessionState;
+  private lastPoweredOn?: boolean;
   private progress?: LoadingProgress;
   private unavailable?: Error;
   private disposed = false;
   private disposePromise?: Promise<void>;
   private frameSequence = 0;
-  private latestFrame?: ArrayBuffer;
-  private processingFrames = false;
 
   constructor(
     private readonly url: string,
     private readonly onError: (error: Error) => void,
   ) {}
 
-  private async connect(): Promise<WebSocket> {
-    if (this.disposed) throw Error('Emulator closed.');
-    if (this.unavailable) throw this.unavailable;
-    if (this.socket?.readyState === WebSocket.OPEN) return this.socket;
-    if (this.socket?.readyState === WebSocket.CONNECTING) {
-      const socket = this.socket;
-      await new Promise<void>((resolve, reject) => {
-        socket.addEventListener('open', () => resolve(), { once: true });
-        socket.addEventListener(
-          'error',
-          () => reject(Error('Native emulator connection failed.')),
-          {
-            once: true,
-          },
-        );
-      });
-      return socket;
-    }
-    const socket = new WebSocket(this.url);
-    socket.binaryType = 'arraybuffer';
-    this.socket = socket;
-    socket.addEventListener('message', (event: MessageEvent<ArrayBuffer | string>) => {
-      if (typeof event.data === 'string') this.receiveJson(event.data);
-      else this.queueFrame(event.data);
-    });
-    socket.addEventListener('error', () => this.fail(Error('Native emulator connection failed.')));
-    socket.addEventListener('close', () => this.fail(Error('Native emulator connection closed.')));
-    await new Promise<void>((resolve, reject) => {
-      socket.addEventListener('open', () => resolve(), { once: true });
-      socket.addEventListener(
-        'error',
-        () => reject(this.unavailable ?? Error('Native emulator connection failed.')),
-        { once: true },
-      );
-    });
-    return socket;
+  /** Join a native session that publishes events before the first command. */
+  async open(): Promise<void> {
+    await this.connect();
   }
 
-  private queueFrame(packet: ArrayBuffer) {
-    this.latestFrame = packet;
-    if (this.processingFrames) return;
-    this.processingFrames = true;
-    void this.drainFrames();
+  private connect(): Promise<PeerChannel> {
+    if (this.disposed) return Promise.reject(Error('Emulator closed.'));
+    if (this.unavailable) return Promise.reject(this.unavailable);
+    this.peer ??= connectPeer(this.url, { video: true }).then((peer) => {
+      peer.onclose = () => this.fail(Error('Native emulator connection closed.'));
+      void peer.send(text.encode(JSON.stringify({ type: 'hello' })));
+      void this.receiveMessages(peer);
+      void peer.video?.then((track) => this.showVideo(track));
+      return peer;
+    });
+    this.peer.catch((error: unknown) =>
+      this.fail(error instanceof Error ? error : Error(String(error))),
+    );
+    return this.peer;
   }
 
-  private async drainFrames() {
-    try {
-      while (this.latestFrame) {
-        const packet = this.latestFrame;
-        this.latestFrame = undefined;
-        await this.receiveFrame(packet);
+  private async receiveMessages(peer: PeerChannel) {
+    while (!this.disposed) {
+      let bytes: Uint8Array;
+      try {
+        bytes = await peer.receive();
+      } catch {
+        return;
       }
-    } catch (error) {
-      this.fail(error instanceof Error ? error : Error(String(error)));
-    } finally {
-      this.processingFrames = false;
-      if (this.latestFrame) this.queueFrame(this.latestFrame);
+      this.receiveJson(decoder.decode(bytes));
     }
+  }
+
+  /** Publish each decoded video frame as an LCD image, at the display's own pace. */
+  private showVideo(track: MediaStreamTrack) {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = new MediaStream([track]);
+    this.video = video;
+    const next = () => {
+      if (this.disposed) return;
+      video.requestVideoFrameCallback(async () => {
+        if (video.videoWidth && video.videoHeight) {
+          const bitmap = await createImageBitmap(video);
+          try {
+            const sequence = ++this.frameSequence;
+            const frame = { bitmap, width: bitmap.width, height: bitmap.height, sequence };
+            for (const listener of this.framesListeners) listener(frame);
+          } finally {
+            bitmap.close();
+          }
+        }
+        next();
+      });
+    };
+    next();
+    void video
+      .play()
+      .catch((error: unknown) => this.fail(error instanceof Error ? error : Error(String(error))));
   }
 
   private fail(error: Error) {
@@ -150,6 +180,9 @@ export class RemoteEngine implements Engine {
       | Reply
       | Failure
       | NativeState
+      | NativeCatalogMessage
+      | NativeSessionMessage
+      | ({ type: 'metrics' } & CameraPerformance)
       | { type: 'progress'; message: string; percent?: number };
     try {
       message = JSON.parse(source) as typeof message;
@@ -161,8 +194,26 @@ export class RemoteEngine implements Engine {
       this.progress?.(message.message, message.percent);
       return;
     }
+    if (message.type === 'metrics') {
+      const { type: _, ...metrics } = message;
+      this.metricListeners.emit(metrics);
+      return;
+    }
     if (message.type === 'native-state') {
       this.nativeStateListeners.emit(message.display);
+      return;
+    }
+    if (message.type === 'catalog') {
+      this.latestCatalog = message;
+      this.catalogListeners.emit(message);
+      return;
+    }
+    if (message.type === 'state') {
+      const previous = this.latestSession && supplied(this.latestSession);
+      this.latestSession = message;
+      this.sessionListeners.emit(message);
+      const on = supplied(message);
+      if (previous !== on) this.powerListeners.emit(on);
       return;
     }
     if (message.type === 'error') {
@@ -179,43 +230,20 @@ export class RemoteEngine implements Engine {
     request?.resolve(message.result);
   }
 
-  private async receiveFrame(packet: ArrayBuffer) {
-    if (this.disposed || packet.byteLength < FRAME_HEADER_BYTES) return;
-    const bytes = new Uint8Array(packet);
-    if (String.fromCharCode(...bytes.subarray(0, 4)) !== FRAME_MAGIC) {
-      this.fail(Error('Native emulator sent an invalid LCD frame.'));
-      return;
-    }
-    const header = new DataView(packet);
-    const width = header.getUint32(4, false);
-    const height = header.getUint32(8, false);
-    const sequence = Number(header.getBigUint64(12, false));
-    if (sequence <= this.frameSequence) return;
-    const bitmap = await createImageBitmap(
-      new Blob([bytes.subarray(FRAME_HEADER_BYTES)], { type: 'image/jpeg' }),
-    );
-    try {
-      for (const listener of this.framesListeners) listener({ bitmap, width, height, sequence });
-      this.frameSequence = sequence;
-    } finally {
-      bitmap.close();
-    }
-  }
-
   private async rpc<T>(action: string, args: Record<string, unknown> = {}): Promise<T> {
-    const socket = await this.connect();
+    const peer = await this.connect();
     const serial = ++this.serial;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(serial, {
         resolve: (value) => resolve(value as T),
         reject,
       });
-      try {
-        socket.send(JSON.stringify({ type: 'rpc', serial, action, args }));
-      } catch (error) {
-        this.pending.delete(serial);
-        reject(error instanceof Error ? error : Error(String(error)));
-      }
+      peer
+        .send(text.encode(JSON.stringify({ type: 'rpc', serial, action, args })))
+        .catch((error: unknown) => {
+          this.pending.delete(serial);
+          reject(error instanceof Error ? error : Error(String(error)));
+        });
     });
   }
 
@@ -302,8 +330,18 @@ export class RemoteEngine implements Engine {
   insertCard(_present: boolean): Promise<void> {
     return this.unavailableMethod('Card insertion');
   }
-  powerCycle(_inputs: BootInput[], _progress: LoadingProgress): Promise<void> {
-    return this.unavailableMethod('Power cycle');
+  async powerCycle(inputs: BootInput[], progress: LoadingProgress): Promise<void> {
+    this.progress = progress;
+    progress('Powering on camera…');
+    try {
+      await this.rpc('power_cycle', { inputs });
+      if (this.lastPoweredOn !== true) {
+        this.lastPoweredOn = true;
+        this.powerListeners.emit(true);
+      }
+    } finally {
+      this.progress = undefined;
+    }
   }
   cardState(): Promise<CardState> {
     return this.unavailableMethod('Card state');
@@ -339,41 +377,50 @@ export class RemoteEngine implements Engine {
   setPosition(id: string, position: string): Promise<void> {
     return this.rpc('set_position', { id, position });
   }
+  /** Hold the camera to the wall clock, or let it run as fast as the host allows. */
+  setRealTime(on: boolean): Promise<void> {
+    return this.rpc('real_time', { on });
+  }
   setScene(_scene: Scene | null): Promise<void> {
     return this.unavailableMethod('Scene input');
   }
-  power(_on: boolean): Promise<void> {
-    return this.unavailableMethod('Power input');
+  async power(on: boolean): Promise<void> {
+    await this.rpc('power', { on });
   }
   powerChanges(listener: (on: boolean) => void) {
+    if (this.latestSession) listener(supplied(this.latestSession));
     return this.powerListeners.add(listener);
   }
   nativeState(listener: (state: NativeDisplayState) => void) {
     return this.nativeStateListeners.add(listener);
   }
+  catalog(listener: (catalog: NativeCatalog) => void) {
+    if (this.latestCatalog) listener(this.latestCatalog);
+    return this.catalogListeners.add(listener);
+  }
+  sessionState(listener: (state: NativeSessionState) => void) {
+    if (this.latestSession) listener(this.latestSession);
+    return this.sessionListeners.add(listener);
+  }
   dispose(): Promise<void> {
     if (this.disposePromise) return this.disposePromise;
     if (this.disposed) return Promise.resolve();
     this.disposed = true;
-    const socket = this.socket;
-    if (socket?.readyState !== WebSocket.OPEN) {
-      socket?.close(1000, 'Preview closed');
-      return Promise.resolve();
-    }
-    const serial = ++this.serial;
-    this.disposePromise = new Promise<void>((resolve) => {
-      const timeout = window.setTimeout(() => socket.close(1000, 'Preview closed'), 3000);
-      const finish = () => {
-        window.clearTimeout(timeout);
-        resolve();
-      };
-      socket.addEventListener('close', finish, { once: true });
-      socket.addEventListener('error', finish, { once: true });
-      socket.send(JSON.stringify({ type: 'rpc', serial, action: 'close', args: {} }));
-    });
     const error = Error('Emulator closed.');
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
+    this.video?.pause();
+    if (this.video) this.video.srcObject = null;
+    this.disposePromise = (this.peer ?? Promise.reject(error)).then(
+      async (peer) => {
+        const serial = ++this.serial;
+        await peer
+          .send(text.encode(JSON.stringify({ type: 'rpc', serial, action: 'close', args: {} })))
+          .catch(() => {});
+        peer.close();
+      },
+      () => {},
+    );
     return this.disposePromise;
   }
 }

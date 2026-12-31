@@ -33,6 +33,12 @@ installed translation gets one line, `HOSTSTART SIZE guest_<pc>`, so Samply
 attributes samples inside generated code to the guest address that generated
 them.
 
+Dynarmic cores write perf's jitdump when `FUJIMOD_JITDUMP_DIR` names a
+directory: one timed record per emitted block, kept across code cache clears,
+in `jit-PID.dump`. Record with `perf record -k mono`, then
+`perf inject --jit` gives each sample the block that held its address at the
+time. CPU worker threads are named `cpu<core index>-<model>`.
+
 The reference workload, `controls/hero/ev_dial` with a saved card and clock,
 is 1,853,033,658 guest instructions and 159,279,534 virtual ticks. Core 0
 makes 293,421 engine calls and core 1 273,143; core 0 translates 93,380 blocks
@@ -47,12 +53,12 @@ shape from the engine design notes: `bl` to a two-instruction leaf that
 returns with `bx lr`, then `subs` and `bne` — five guest instructions in
 three blocks. 1,073 samples of a 200M-instruction run, self samples:
 
-| Cost | Share |
-|---|---:|
+| Cost                                                     | Share |
+| -------------------------------------------------------- | ----: |
 | `helper_lookup_tb_ptr` (includes `cpu_get_tb_cpu_state`) | 46.9% |
-| leaf block (`add`, `bx lr`) | 24.4% |
-| caller block (`bl`) | 15.8% |
-| loop block (`subs`, `bne`) | 12.3% |
+| leaf block (`add`, `bx lr`)                              | 24.4% |
+| caller block (`bl`)                                      | 15.8% |
+| loop block (`subs`, `bne`)                               | 12.3% |
 
 Only the `bx lr` exit entered C: `bl` and `bne` are direct branches that
 use QEMU's patched `goto_tb` chain. Recomputing the block state and probing
@@ -71,30 +77,41 @@ Coarse accounting has one implementation: the block debits the budget in
 generated code. A fast block enters the block helper only when the budget runs
 out or a pause arrives, and exact accounting keeps its ring write there.
 
-## Plan
+## Execution paths
+
+The board caches device deadlines when the model declares them stable. A
+change to the device or a declared input invalidates the cached deadline.
+Models can expose stable status reads for instruction-proven polling loops.
+Exact runs leave out whole rounds of such a loop up to the next device
+deadline, or up to the tick at which the model says the value may change. An
+AArch64 processor whose slice ends in such a loop stays held there while its
+peers run.
+Interactive Unicorn runs test exits at block entry with QEMU's inline test
+and no check after guest loads and stores. Supported exclusive instructions
+execute without leaving translated code (see Walkthroughs). The Method 4
+decoder reads whole tokens and copies literal slices. Overlapping matches
+copy from the already-decoded output.
+
+In the recorded block accounting comparison, debiting the budget in translated
+code instead of the hook helper left host instructions unchanged (30.9G for
+three boots either way). Translated accounting was worth 2.2x on short-block
+code. A whole guide still spends nearly a callback per thousand guest
+instructions in that comparison.
+
+## Next
 
 In expected order of return, each measured by CPU time to input readiness and
 host instructions retired (load barely changes them):
 
-1. Polled status registers as fast reads. Each register a boot loop polls is
-   published as an atomic the CPU reads without entering the device. Then let
-   interactive runs skip a polling loop whose only input is such a register
-   until the device's next deadline, as exact runs already do.
-2. Block hook calls. Debiting the budget in translated code instead of the
-   hook helper left host instructions unchanged (30.9G for three boots either
-   way): most blocks reach the hook because the interactive budget is short or
-   the accounting mode changed. Find why, and widen the interactive window.
-   Translated accounting is now the default and is worth 2.2x on short-block
-   code, but a whole guide still spends nearly a callback per thousand guest
-   instructions, so the interactive window is still the thing to widen.
-3. Done: interactive runs test exits at block entry with QEMU's inline test
-   and no check after guest loads and stores.
-4. Done: exclusives without leaving translated code (below).
-5. Firmware decompression in whole tokens and slices instead of per byte.
-6. Translation cost: fewer generated helper calls per block (items 2 and 3)
-   shrink every block; then measure what remains.
-7. Device access bookkeeping: wake only the dependents an access can affect and
-   update deadlines incrementally.
+- Polled status registers as fast reads. Each register a boot loop polls is
+  published as an atomic the CPU reads without entering the device. Then let
+  interactive runs skip a polling loop whose only input is such a register
+  until the device's next deadline, as exact runs already do.
+- Block hook calls. In the recorded comparison, most blocks reached the
+  hook because the interactive budget was short or the accounting mode
+  changed. Find why, and widen the interactive window.
+- Translation cost: fewer generated helper calls per block shrink every
+  block; then measure what remains.
 
 The ISP statistics producer and image output channels, which dominate live view,
 are optimized with the scene and ISP work.
@@ -114,13 +131,13 @@ guide passes at 11.2 camera seconds in 22.0 CPU seconds (0.51x).
 Engine time in that guide, as shares of the whole run sampled after boot (the
 remainder is Python observation, PNG decoding and live-view scene rendering):
 
-| Cost | Share |
-|---|---|
-| Stores on the slow path (`store_helper`), including state restores for MMIO inside a block | 16% |
-| Translating guest code (`tb_gen_code`) | 13% |
-| Instruction callbacks: exclusives 5%, failed loop proofs 2%, register reads that restore state | 11% |
-| Per-access exit checks (`helper_check_exit_request`) | 7% |
-| Per-block hook helper (`helper_uc_tracecode`) | 7% |
+| Cost                                                                                           | Share |
+| ---------------------------------------------------------------------------------------------- | ----- |
+| Stores on the slow path (`store_helper`), including state restores for MMIO inside a block     | 16%   |
+| Translating guest code (`tb_gen_code`)                                                         | 13%   |
+| Instruction callbacks: exclusives 5%, failed loop proofs 2%, register reads that restore state | 11%   |
+| Per-access exit checks (`helper_check_exit_request`)                                           | 7%    |
+| Per-block hook helper (`helper_uc_tracecode`)                                                  | 7%    |
 
 Core 0 left translated code 1.73M times ("check exit, no sync"), once per
 600 guest instructions: an emulated LDREX, STREX or CP14 identity read wrote
@@ -161,11 +178,11 @@ of a one-shot translation, I/O recompile, a guest store to a code page, an
 emulation exit address, the embedder's translation removal, a watchpoint, an
 embedder instruction restart, or a physical write to code.
 
-| Change | ev_dial host instructions | Boot host instructions |
-|---|---|---|
-| Before | 213.1–213.7G | 19.1–19.2G |
-| Replaced exclusives and identity reads | 207–213G | 19.1–19.2G |
-| 256 MiB translation cache | 196.1–197.6G | 18.4G |
+| Change                                 | ev_dial host instructions | Boot host instructions |
+| -------------------------------------- | ------------------------- | ---------------------- |
+| Before                                 | 213.1–213.7G              | 19.1–19.2G             |
+| Replaced exclusives and identity reads | 207–213G                  | 19.1–19.2G             |
+| 256 MiB translation cache              | 196.1–197.6G              | 18.4G                  |
 
 ev_dial host instructions are the runner's per-guide records
 (`host_instructions`); boot counts the whole process for construction and 65M

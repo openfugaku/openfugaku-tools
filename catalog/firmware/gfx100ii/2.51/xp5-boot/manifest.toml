@@ -1,0 +1,87 @@
+# Cold OS boot: the boot ROM's handoff to the boot-setup stage at 0xff800000. The setup start
+# loads this manifest's streams and RAM and branches to the stage's base (setup-handoff.toml);
+# at that start the manifest's preload is cleared and the device windows come from the handoff.
+version = 1
+firmware = "gfx100ii-251"
+load_firmware = true
+# Host execution only, as on the other XP5 bodies: the companion M4 serves the stabilizer and
+# lens traffic far more than it waits in delay loops, so it runs in block execution. The guest
+# state is the same either way.
+mprofile_block_execution = true
+
+# The XP5 SoC maps DRAM in three ports 0x100000000 apart. This body's bus-drain selector
+# (0x15c7548, catalog/bodies/gfx100ii/body.json) ends the first port at 0xc0000000 and names the
+# second at 0x1c0000000 and the third at 0x2c0000000, so the first port spans 0xc0000000 bytes,
+# this body's dram_bytes (3221225472). Installed capacity is unmeasured; the ports are the
+# firmware's. The drain at 0xc0000000 is just outside this RAM and is built as a device.
+[[ram]]
+base = 0
+size = 0x80000000
+dram = true
+
+[[ram]]
+base = 0x80000000
+size = 0x40000000
+dram = true
+
+# The second and third DRAM ports the drain selector names. Their size is UNVERIFIED for the
+# GFX 100 II; each is modeled as 1 GiB of RAM, so the
+# drains at 0x1c0000000 and 0x2c0000000 read RAM and those drains are not built.
+[[ram]]
+base = 0x1c0000000
+size = 0x40000000
+dram = true
+
+[[ram]]
+base = 0x2c0000000
+size = 0x40000000
+dram = true
+
+# M-core (companion) local SRAM, the same XP5 SoC window as the other bodies. The extent and the
+# source of the stock M-core image copy are UNVERIFIED for the GFX 100 II.
+[[ram]]
+base = 0xfa200000
+size = 0x100000
+
+# DDR PHY register and firmware space, two PHYs of 0x1a0000 bytes below their mailbox pages, as
+# on the other XP5 bodies. Extents unverified for the GFX 100 II.
+[[ram]]
+base = 0xfb000000
+size = 0x1a0000
+
+[[ram]]
+base = 0xfb400000
+size = 0x1a0000
+
+# Boot SRAM, 256 KiB. The setup start runs its stage here from the boot-setup stream, and the
+# stage computes its own stack at 0xff815f00 inside this window.
+[[ram]]
+base = 0xff800000
+size = 0x40000
+
+# SD-interface slots. Slot 1 is the CFexpress socket and slot 2 the SD card socket
+# (catalog/bodies/gfx100ii/body.json storage_slots); both read as empty here, and the run input
+# supplies each slot's media. The filesystem format is the run's, as on the other bodies.
+[[sd]]
+base = 0xff9b0000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+
+[[sd]]
+base = 0xff9b4000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"

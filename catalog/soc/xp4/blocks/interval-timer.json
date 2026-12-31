@@ -1,0 +1,49 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "interval-timer",
+  "base": 4294165248,
+  "size": 80,
+  "kind": "timer",
+  "clock_id": "cpu-tick",
+  "interrupts": [
+    {
+      "output": "channel0",
+      "line": 57
+    },
+    {
+      "output": "channel1",
+      "line": 58
+    },
+    {
+      "output": "channel2",
+      "line": 59
+    },
+    {
+      "output": "channel3",
+      "line": 60
+    },
+    {
+      "output": "channel4",
+      "line": 61
+    },
+    {
+      "output": "channel5",
+      "line": 62
+    },
+    {
+      "output": "channel6",
+      "line": 63
+    },
+    {
+      "output": "channel7",
+      "line": 64
+    }
+  ],
+  "device": {
+    "model": "interval_timer",
+    "layout": "xp4",
+    "clock": "cpu-tick",
+    "basis": "XP4 interval timer, eight channels, window 0x50. The run times and sample windows of its users are declared stand-ins; the clock is the processor cpu-tick domain."
+  }
+}

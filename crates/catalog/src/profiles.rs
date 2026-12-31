@@ -1,6 +1,9 @@
-//! Declared hardware profiles selected independently from run inputs.
+//! Declared body boards, device graphs and SoC register layouts.
 
 use crate::parts::Pin;
+pub use fujimod_catalog_run_inputs::{
+    Contrast, EncoderLevels, EncoderOutputs, FocusImagingOptics, RegisterJobCompletion,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -20,6 +23,9 @@ pub struct PartAssemblies {
     /// Declared contact actuators.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact_actuators: Option<Vec<String>>,
+    /// Declared motor-driven contact cams.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact_cams: Option<Vec<String>>,
     /// Declared serial outputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serial_outputs: Option<Vec<String>>,
@@ -165,12 +171,36 @@ pub struct PrimaryControlBus {
     pub transfer_ticks: u64,
 }
 
+/// One further register chip on the secondary bus.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    feature = "schema",
+    schemars(rename = "HardwareSecondaryBusRegisterChip")
+)]
+pub struct SecondaryBusRegisterChip {
+    /// Seven-bit chip address.
+    pub address: u64,
+    /// Why this chip and its registers are believed.
+    pub basis: String,
+    /// Bus modes in which the chip answers.
+    pub modes: Vec<u64>,
+    /// Initial register values, each `[register, value]`.
+    pub values: Vec<Vec<u64>>,
+    /// Writable bits, each `[register, mask]`.
+    pub write_masks: Vec<Vec<u64>>,
+}
+
 /// Declared control bus1 replies facts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareSecondaryBusRegisters"))]
 pub struct SecondaryBusRegisters {
+    /// Further register chips on the bus, each with its own register map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_registers: Option<Vec<SecondaryBusRegisterChip>>,
     /// Declared pwic address.
     pub pwic_address: u64,
     /// Declared pwic modes.
@@ -347,27 +377,6 @@ pub struct ControllerModels {
     /// Declared window analysis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_analysis: Option<WindowAnalysis>,
-}
-
-/// Raw ADC codes for one encoder phase channel.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct EncoderLevels {
-    pub low: u16,
-    pub high: u16,
-}
-
-/// Physical encoder output levels; channel order is high phase bit, low phase bit.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum EncoderOutputs {
-    Gpio,
-    Adc {
-        channels: [usize; 2],
-        levels: [EncoderLevels; 2],
-    },
 }
 
 /// Declared encoders options facts.
@@ -567,6 +576,9 @@ pub struct Radiometry {
     pub rolling_references: Vec<RollingReference>,
     /// Invalid readouts while a sensor drive-mode change acquires sync.
     pub mode_change_frames: u8,
+    /// Drive modes (register 0 bits 2..7) whose entry keeps sync.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub synced_modes: Vec<u8>,
     /// Declared saturation lux seconds.
     pub saturation_lux_seconds: f64,
     /// Declared leaf shutter; absent for a focal-plane body.
@@ -581,6 +593,24 @@ pub struct Radiometry {
     pub ticks_per_second: u64,
     /// Declared white luminance.
     pub white_luminance: f64,
+    /// Live-view calibration declared separately from the still readout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_view: Option<RadiometricCalibration>,
+}
+
+/// Declared calibration of one radiometric path.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    feature = "schema",
+    schemars(rename = "HardwareRadiometricCalibration")
+)]
+pub struct RadiometricCalibration {
+    /// Raw response to the reference white, per colour.
+    pub reference_white: Vec<u64>,
+    /// Exposure that saturates the reference white.
+    pub saturation_lux_seconds: f64,
 }
 
 /// Declared capture color facts.
@@ -670,18 +700,6 @@ pub struct FocusAxis {
     pub steps_per_mm: f64,
 }
 
-/// Declared contrast facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareContrast"))]
-pub struct Contrast {
-    /// Declared kind.
-    pub kind: String,
-    /// Declared luma bits.
-    pub luma_bits: u64,
-}
-
 /// Declared face detector facts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -690,20 +708,6 @@ pub struct Contrast {
 pub struct FaceDetector {
     /// Declared mode.
     pub mode: String,
-}
-
-/// Declared focus imaging optics facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareFocusImagingOptics"))]
-pub struct FocusImagingOptics {
-    /// Declared maximum radius.
-    pub maximum_radius: u64,
-    /// Declared pulses per radius.
-    pub pulses_per_radius: u64,
-    /// Declared target position.
-    pub target_position: i64,
 }
 
 /// Declared raster facts.
@@ -765,7 +769,7 @@ pub struct IrisMechanics {
     /// Declared boundary.
     pub boundary: String,
     /// Declared travel limits.
-    pub travel_limits: Vec<u64>,
+    pub travel_limits: Vec<i64>,
 }
 
 /// Declared iris optics facts.
@@ -774,10 +778,34 @@ pub struct IrisMechanics {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareIrisOptics"))]
 pub struct IrisOptics {
+    /// What moves the iris: `lens` (the lens unit's second motor, the default)
+    /// or `bridge` (the stepper behind the bus1 motor bridge).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actuator: Option<String>,
     /// Declared output.
     pub output: String,
     /// Declared positions.
     pub positions: Vec<Vec<f64>>,
+}
+
+/// A neutral-density filter swung in by a lens-unit output register.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "HardwareNdFilter"))]
+pub struct NdFilter {
+    /// Why the actuator and its factor are believed.
+    pub basis: String,
+    /// Light reduction while the filter is in (8 = 3 EV).
+    pub factor: f64,
+    /// Coil bit that swings the filter in.
+    pub insert_mask: u64,
+    /// Wire that publishes the current transmission factor.
+    pub output: String,
+    /// Lens-unit output register that drives the actuator.
+    pub register: u64,
+    /// Coil bit that swings the filter out.
+    pub remove_mask: u64,
 }
 
 /// Declared sensor capture facts.
@@ -825,6 +853,9 @@ pub struct Imaging {
     /// Declared iris optics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iris_optics: Option<IrisOptics>,
+    /// Declared neutral-density filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nd_filter: Option<NdFilter>,
     /// Declared sensor capture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensor_capture: Option<SensorCapture>,
@@ -895,20 +926,60 @@ pub struct Touch {
     pub ticks_per_second: u64,
 }
 
-/// Declared body profile facts.
+/// Hardware event that clocks a peripheral's register window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum PeripheralClockStart {
+    /// First connection of the HDMI sink, through the transmitter input.
+    HdmiSink,
+    /// The XP5 LZ/OSD engine's clock-controller latch.
+    LzClock,
+}
+
+/// Opt-in response to accesses before a peripheral's hardware clock starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PeripheralClockGate {
+    pub start: PeripheralClockStart,
+    /// Clock-controller register for a register-backed gate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub register: Option<u64>,
+    /// Enable bit within the clock-controller register.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bit: Option<u8>,
+    /// Stop guest execution on the access. Otherwise reads return zero and writes are discarded.
+    pub stall: bool,
+}
+
+/// A body's board: the one complete description of the hardware it models.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-pub struct BodyProfile {
-    /// Body-declared register behavior overriding the selected processor defaults.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub register_maps: Option<RegisterLayouts>,
+pub struct BodyBoard {
+    /// Body-specific device replacements on processor blocks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub block_overrides: Vec<BlockOverride>,
+    /// MMIO windows that start unclocked, by SoC block ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub peripheral_clock_gates: BTreeMap<String, PeripheralClockGate>,
     /// Firmware descriptor order of body devices; `sensor` refers to the installed sensor endpoint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_bus_order: Option<Vec<String>>,
     /// Exported construction topology, including native node identities and hardware parameters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub construction: Option<fujimod_catalog_construction::ConstructionProfile>,
+    /// Each construction node's startup values and scheduling limits, by node identity.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub native_device_inputs: BTreeMap<String, fujimod_catalog_run_inputs::RunNativeDeviceInputs>,
+    /// The construction node carrying the microcontroller packet, for a body
+    /// with no attached microcontroller part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcu: Option<fujimod_catalog_run_inputs::RunMcuPacket>,
+    /// The board timer rate of a construction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticks_per_second: Option<u64>,
     /// Declared attachments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<PartAssemblies>,
@@ -964,32 +1035,15 @@ pub struct BodyProfile {
     pub touch: Option<Touch>,
 }
 
-/// Declared boot rom facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// A body-specific replacement for one processor block's device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareBootRom"))]
-pub struct BootRom {
-    /// Declared basis.
-    pub basis: String,
-    /// Declared sha256.
-    pub sha256: String,
-    /// Declared size.
-    pub size: u64,
-}
-
-/// Declared discovery mmio facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareDiscoveryWindow"))]
-pub struct DiscoveryWindow {
-    /// Declared address.
-    pub address: u64,
-    /// Declared basis.
-    pub basis: String,
-    /// Declared size.
-    pub size: u64,
+pub struct BlockOverride {
+    /// Processor block whose device this body replaces.
+    pub block_id: String,
+    /// Replacement device model and parameters.
+    pub device: crate::soc::BlockDevice,
 }
 
 /// Declared instructions per tick facts.
@@ -1002,18 +1056,6 @@ pub struct InstructionRate {
     pub denominator: u64,
     /// Declared numerator.
     pub numerator: u64,
-}
-
-/// Declared private mmio facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareCoreWindow"))]
-pub struct CoreWindow {
-    /// Declared address.
-    pub address: u64,
-    /// Declared size.
-    pub size: u64,
 }
 
 /// Declared adc facts.
@@ -1133,10 +1175,15 @@ pub struct DisplayFrames {
 }
 
 /// Register-backed display timing, with phase lines taken from the frame routes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareDisplayTimingBanks"))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
 pub struct DisplayTimingBanks {
     /// Two timing-register page bases, in output order.
     pub bases: [u64; 2],
@@ -1145,10 +1192,15 @@ pub struct DisplayTimingBanks {
 }
 
 /// Status bits of one display output register.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareDisplayStatusBits"))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
 pub struct DisplayStatusBits {
     /// Word offset from the output base.
     pub offset: u64,
@@ -1181,10 +1233,15 @@ pub struct DisplayOutput {
 }
 
 /// Host output index and capture period of a display output's OSD layers.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareDisplayScanout"))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
 pub struct DisplayScanout {
     /// Host output index of the captured frames.
     pub output: u64,
@@ -1376,6 +1433,8 @@ pub struct XppSdHost {
     pub size: u64,
     /// Ticks of one command or data transfer.
     pub transfer_ticks: u64,
+    /// Offset of the vendor update port before the SDHCI bank.
+    pub update_offset: u64,
 }
 
 /// X-Processor 4 SD host: one standard SDHCI register bank at the window base.
@@ -1424,10 +1483,15 @@ pub struct ResetGates {
 }
 
 /// Status bits of a register block that always read set.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareRegisterIdleBits"))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
 pub struct RegisterIdleBits {
     /// Bits that read set.
     pub mask: u32,
@@ -1464,10 +1528,15 @@ pub struct RegisterBlock {
 }
 
 /// A register-block word that always reads one value.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareRegisterFixedWord"))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
 pub struct RegisterFixedWord {
     /// Word offset in the block.
     pub offset: u64,
@@ -1477,10 +1546,15 @@ pub struct RegisterFixedWord {
 
 /// Command law of a register block: writing exactly `value` to `word` sets
 /// the `mask` field of the `status` word to `state`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareRegisterBlockCommand"))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
 pub struct RegisterBlockCommand {
     /// Field of the status word.
     pub mask: u32,
@@ -1494,9 +1568,8 @@ pub struct RegisterBlockCommand {
     pub word: u64,
 }
 
-/// Job law of a register block: each start finishes one job after the
-/// declared ticks; the status bit is set and the level interrupt line is high
-/// until the status bit is written.
+/// Each start finishes one job after the declared ticks. By default a job
+/// with neither a status nor a stop bit pulses its interrupt.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -1506,13 +1579,15 @@ pub struct RegisterBlockJob {
     pub irq_route: u32,
     /// Start bit.
     pub start: RegisterIdleBits,
-    /// Status bit the job sets; writing it clears it. Without one the job
-    /// ends with an interrupt edge.
+    /// Status bit the job sets. Writing it clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<RegisterIdleBits>,
     /// Bit that stops the block; it reads back clear once written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<RegisterIdleBits>,
+    /// Override the default start-bit or interrupt behavior at completion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion: Option<RegisterJobCompletion>,
     /// Device ticks a job takes.
     pub ticks: u64,
 }
@@ -1610,6 +1685,9 @@ pub struct FrameSync {
     pub interrupts: u64,
     /// Frame period in device ticks.
     pub period_ticks: u64,
+    /// Bit 0 of +0x00 reads set again at once after a write clears it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads_set_after_clear: bool,
     /// Declared size.
     pub size: u64,
     /// Sources every frame latches.
@@ -1788,6 +1866,11 @@ pub struct IntervalTimer {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareTimerLayout"))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
 pub enum TimerLayout {
     /// Eight channels at +0x10 + n*8; control select bits set.
     Xp4,
@@ -1878,6 +1961,9 @@ pub struct Lcdc {
     /// Declared video layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_layout: Option<String>,
+    /// Declared overlay layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_layout: Option<String>,
 }
 
 /// Declared loader dma facts.
@@ -1974,11 +2060,14 @@ pub struct UsbRegisters {
 }
 
 /// Declared register maps facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareRegisterLayouts"))]
 pub struct RegisterLayouts {
+    /// Declared input-capture banks as (base, channel count).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input_capture_banks: Vec<(u64, u8)>,
     /// Declared adc.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adc: Option<Adc>,
@@ -2048,9 +2137,9 @@ pub struct RegisterLayouts {
     /// Declared HDMI transmitter without a sink.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hdmi_tx: Option<HdmiTransmitter>,
-    /// Declared X-Processor Pro SD channel.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub xpp_sd: Option<XppSdHost>,
+    /// Declared X-Processor Pro SD hosts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub xpp_sd_hosts: Vec<XppSdHost>,
     /// Declared X-Processor 4 SD hosts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sd_hosts: Vec<SdHost>,
@@ -2124,6 +2213,11 @@ pub struct RegisterLayouts {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareResetRelease"))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
 pub struct ResetRelease {
     /// Qualification of the release mechanism for this firmware.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2139,210 +2233,6 @@ pub struct ResetRelease {
     pub source: u64,
     /// Declared target.
     pub target: u64,
-}
-
-/// Declared atcm facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareAtcm"))]
-pub struct Atcm {
-    /// Declared basis.
-    pub basis: String,
-    /// Declared reset base.
-    pub reset_base: u64,
-    /// Declared reset enabled.
-    pub reset_enabled: bool,
-    /// Declared size.
-    pub size: u64,
-}
-
-/// Declared tcm facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareTcm"))]
-pub struct Tcm {
-    /// Declared atcm.
-    pub atcm: Atcm,
-    /// Declared btcm.
-    pub btcm: Atcm,
-}
-
-/// Declared diagnostic headers facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareDiagnosticHeaders"))]
-pub struct DiagnosticHeaders {
-    /// Declared address.
-    pub address: u64,
-    /// Declared name.
-    pub name: String,
-    /// Declared offset.
-    pub offset: u64,
-}
-
-/// Declared images facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareBootImage"))]
-pub struct BootImage {
-    /// Declared address.
-    pub address: u64,
-    /// Declared name.
-    pub name: String,
-    /// Declared offset.
-    pub offset: u64,
-    /// Declared size.
-    pub size: u64,
-}
-
-/// Declared nand layouts facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareNandBootLayout"))]
-pub struct NandBootLayout {
-    /// Declared basis.
-    pub basis: String,
-    /// Declared entry labels.
-    pub entry_labels: BTreeMap<String, String>,
-    /// Declared images.
-    pub images: Vec<BootImage>,
-    /// Declared name.
-    pub name: String,
-}
-
-/// Declared update boot facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareUpdateBoot"))]
-pub struct UpdateBoot {
-    /// Declared diagnostic headers.
-    pub diagnostic_headers: Vec<DiagnosticHeaders>,
-    /// Declared flash dat bias.
-    pub flash_dat_bias: u64,
-    /// Declared nand layouts.
-    pub nand_layouts: BTreeMap<String, NandBootLayout>,
-}
-
-/// Declared windows options facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareBlockParameters"))]
-pub struct BlockParameters {
-    /// Declared memory-configuration commit latency in guest ticks.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub commit_ticks: Option<u64>,
-    /// Declared command latency us.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub command_latency_us: Option<u64>,
-    /// Declared read-only clock configuration input.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub configuration_word: Option<u32>,
-    /// Declared companion irq base.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub companion_irq_base: Option<u64>,
-    /// Declared virtual time from an I2C byte command to its completion.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub byte_ns: Option<u64>,
-    /// Declared interrupt line of the block.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub interrupt: Option<u32>,
-    /// Declared receive request.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receive_request: Option<u64>,
-    /// Declared source hz.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_hz: Option<u64>,
-    /// Declared ticks per second.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ticks_per_second: Option<u64>,
-    /// Declared self-clearing reset-request offset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trigger_offset: Option<u64>,
-    /// Declared transmit request.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub transmit_request: Option<u64>,
-}
-
-/// Declared windows facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(rename = "HardwareRegisterWindow"))]
-pub struct RegisterWindow {
-    /// Declared attachment.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attachment: Option<String>,
-    /// Declared base.
-    pub base: u64,
-    /// Declared kind.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-    /// Declared name.
-    pub name: String,
-    /// Declared options.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub options: Option<BlockParameters>,
-    /// Declared size.
-    pub size: u64,
-}
-
-/// Declared soc profile facts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct SocProfile {
-    /// Qualification of the declared processor cache capacities.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cache_basis: Option<String>,
-    /// Declared board ticks per second.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub board_ticks_per_second: Option<u64>,
-    /// Declared boot rom.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub boot_rom: Option<BootRom>,
-    /// Declared cpu model.
-    pub cpu_model: String,
-    /// Declared discovery mmio.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub discovery_mmio: Option<Vec<DiscoveryWindow>>,
-    /// Declared engines.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engines: Option<Vec<String>>,
-    /// Declared instructions per tick.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instructions_per_tick: Option<InstructionRate>,
-    /// Declared limits.
-    pub limits: Vec<String>,
-    /// Declared mmu.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mmu: Option<String>,
-    /// Declared private mmio.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub private_mmio: Option<Vec<CoreWindow>>,
-    /// Declared register maps.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub register_maps: Option<RegisterLayouts>,
-    /// Declared reset release.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reset_release: Option<ResetRelease>,
-    /// Declared runtime abi.
-    pub runtime_abi: String,
-    /// Declared tcm.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tcm: Option<Tcm>,
-    /// Declared update boot.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub update_boot: Option<UpdateBoot>,
-    /// Declared windows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub windows: Option<Vec<RegisterWindow>>,
 }
 
 /// Device implementations selected by a declared hardware graph.
@@ -2532,6 +2422,11 @@ impl DeviceGraph {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename = "HardwareResetCheck"))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
 pub struct ResetCheck {
     /// Address of the expected word.
     pub address: u64,

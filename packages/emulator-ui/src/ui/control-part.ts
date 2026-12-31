@@ -21,6 +21,35 @@ export function marking(control: PhysicalControl): Marking {
   };
 }
 
+/** What a device panel's node prints on its control. */
+export interface PanelMark {
+  face?: string[];
+  icon?: ControlIcon;
+  variant?: string;
+  caption?: string;
+}
+
+function nodeMarking(node: PanelMark): Marking {
+  const icon = node.variant === 'record' ? 'record' : node.icon;
+  return {
+    ...(node.face ? { face: node.face } : {}),
+    ...(icon ? { icon } : {}),
+    ...(node.caption ? { shortName: node.caption } : {}),
+  };
+}
+
+/** A panel control's marking: the device panel's explicit face or icon wins;
+ * otherwise the catalog marks the control. */
+export function panelMarking(
+  controls: PhysicalControls | undefined,
+  id: string,
+  node: PanelMark,
+): Marking {
+  if (node.face?.length || node.icon) return nodeMarking(node);
+  const control = controls?.controls[id.split('.')[0]!];
+  return control ? marking(control) : nodeMarking(node);
+}
+
 /** Map only the declared mechanism and action; a manual name never selects a drawing. */
 export function controlPart(
   control: PhysicalControl,
@@ -39,13 +68,13 @@ export function controlPart(
     case 'shutter': {
       if (action !== undefined) throw invalid();
       if (stage !== undefined && stage !== 'half' && stage !== 'full') throw invalid();
-      if (stage !== undefined && !(`${stage}_press` in behavior.stages)) throw invalid();
+      if (stage !== undefined && !(`${stage}_press` in (behavior.stages ?? {}))) throw invalid();
       return { kind: 'shutter', marking: mark, ...(stage ? { stage } : {}) };
     }
     case 'pad':
       if (action === 'press') {
         if (!behavior.press && !control.pushable) throw invalid();
-      } else if (action !== undefined && !(action in behavior.directions)) throw invalid();
+      } else if (action !== undefined && !(action in (behavior.directions ?? {}))) throw invalid();
       if (action !== undefined && !['up', 'down', 'left', 'right', 'press'].includes(action))
         throw invalid();
       return {
@@ -76,12 +105,13 @@ export function controlPart(
           held: action as Extract<ControlPart, { kind: 'command' }>['held'],
         };
       }
-      if (action !== undefined && !behavior.motion.positions.some((p) => p.id === action))
+      if (action !== undefined && !(behavior.motion.positions ?? []).some((p) => p.id === action))
         throw invalid();
       return { kind: 'positions', marking: mark, position: action };
     case 'switch':
     case 'lever':
-      if (action !== undefined && !behavior.positions.some((p) => p.id === action)) throw invalid();
+      if (action !== undefined && !(behavior.positions ?? []).some((p) => p.id === action))
+        throw invalid();
       return { kind: 'positions', marking: mark, position: action };
     case 'touch':
       throw new Error('Touch controls have no physical face');

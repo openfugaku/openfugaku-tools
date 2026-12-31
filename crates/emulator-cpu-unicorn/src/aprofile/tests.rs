@@ -148,6 +148,28 @@ unsafe fn high_address_read(offset: u64, size: u32, data: *mut c_void) -> u64 {
 unsafe fn high_address_write(_: u64, _: u32, _: u64, _: *mut c_void) {}
 
 #[test]
+fn exclusive_translation_abort_reaches_el1_without_completing_the_load() {
+    let cpu = cpu();
+    let sys = |n| Register::Arm64System(arm::SystemRegister::from_encoding(n));
+    let set = |reg, n: u64| cpu.write_register(reg, &n.to_le_bytes()).unwrap();
+    code(&cpu, &[0x885f7c26, 0xd503207f]); // LDXR W6, [X1]; WFI
+    cpu.write_memory(0x3000, &0x609u64.to_le_bytes()).unwrap();
+    set(Register::Pstate, 0x3c5);
+    set(sys(0xc600), 0x2000);
+    set(sys(0xc100), 0x3000);
+    set(sys(0xc102), 0x1a59c251c); // 36-bit VA, only first GiB mapped.
+    set(sys(0xc510), 0xff4404);
+    set(sys(0xc080), 0x30d00801);
+    set(Register::X(1), 0x4000_0000);
+    set(Register::X(6), 91);
+    run(&cpu, 0x1000, 2);
+    assert_eq!(value(&cpu, Register::Pc), 0x2200);
+    assert_eq!(value(&cpu, sys(0xc201)), 0x1000);
+    assert_eq!(value(&cpu, sys(0xc300)), 0x4000_0000);
+    assert_eq!(value(&cpu, sys(0xc290)), 0x96000005);
+    assert_eq!(value(&cpu, Register::X(6)), 91);
+}
+#[test]
 fn x100vi_el1_mmio_read_uses_scr_rw_and_reaches_callback() {
     let raw = crate::test_support::library()
         .open(Model::ArmV8A, 1 << 20)
@@ -429,12 +451,251 @@ fn high_code_aliases_keep_shared_backing_dependencies() {
     }
     cpu.write_memory(0x1000, &0xd2800020u32.to_le_bytes())
         .unwrap();
+    cpu.write_memory(0x3000, &0x91000421u32.to_le_bytes())
+        .unwrap(); // add x1,x1,#1 on a separate backing page
     run(&cpu, high, 1);
     assert_eq!(value(&cpu, Register::X(0)), 1);
+    run(&cpu, 0x3000, 1);
+    assert_eq!(value(&cpu, Register::X(1)), 1);
+    let counter = |name| cpu.raw().exit_counters().unwrap()[name];
+    let translations = counter("translations");
+    let flushes = counter("translation_flushes");
+
+    // Rewrite the low alias; the high alias must observe the new code.
     cpu.write_memory(0x1000, &0xd2800040u32.to_le_bytes())
         .unwrap();
     run(&cpu, high, 1);
     assert_eq!(value(&cpu, Register::X(0)), 2);
+    let after_alias = counter("translations");
+    assert!(after_alias > translations);
+    assert_eq!(counter("translation_flushes"), flushes);
+
+    // The independent backing page must retain its warmed translation.
+    run(&cpu, 0x3000, 1);
+    assert_eq!(value(&cpu, Register::X(1)), 2);
+    assert_eq!(counter("translations"), after_alias);
+    assert_eq!(counter("translation_flushes"), flushes);
+}
+
+fn cortex_a7(start: u64, size: usize) -> Core {
+    let raw = crate::test_support::library()
+        .open(Model::CortexA7, 1 << 20)
+        .unwrap();
+    let cpu = Core::new(raw, Memory::default()).unwrap();
+    cpu.map_zeroed(start, size, 7).unwrap();
+    cpu.write_register(arm::CPSR, &0xd3u32.to_le_bytes())
+        .unwrap();
+    cpu
+}
+
+#[test]
+fn armv7a_exact_budget_survives_entry_trace_changes() {
+    let cpu = cortex_a7(0x1000, 0x4000);
+    code(&cpu, &[0xe280_0001, 0xe280_0001, 0xe280_0001, 0xeaff_fffb]);
+    let r0 = arm::CORE[0];
+    for trace in [0, 12, 0] {
+        cpu.set_entry_trace(trace).unwrap();
+        for count in 1..=23 {
+            cpu.write_register(r0, &0u32.to_le_bytes()).unwrap();
+            assert!(matches!(run(&cpu, 0x1000, count), Exit::Stopped));
+            assert_eq!(cpu.instruction_progress(), Some(count as u64));
+            assert_eq!(value(&cpu, Register::Pc), 0x1000 + (count % 4) as u64 * 4);
+            assert_eq!(value(&cpu, r0), (count - count / 4) as u64);
+            if trace != 0 {
+                let expected = (count.saturating_sub(trace)..count)
+                    .map(|i| 0x1000 + (i % 4) as u64 * 4)
+                    .collect::<Vec<_>>();
+                assert_eq!(cpu.take_entries().unwrap(), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn armv7a_predicated_arithmetic_preserves_flags_at_each_stop() {
+    let cpu = cortex_a7(0x1000, 0x4000);
+    code(
+        &cpu,
+        &[
+            0xe150_0001, // cmp r0, r1
+            0x2040_0001, // subhs r0, r0, r1
+            0x2382_2080, // orrhs r2, r2, #128
+            0x31a0_3221, // movlo r3, r1, lsr #4
+            0xa3a0_402a, // movge r4, #42
+            0xeaff_fffe, // b .
+        ],
+    );
+
+    for (left, right) in [
+        (0u32, 1u32),
+        (1, 1),
+        (0x7fff_ffff, u32::MAX),
+        (0x8000_0000, 1),
+        (u32::MAX, 0),
+    ] {
+        let result = left.wrapping_sub(right);
+        let carry = left >= right;
+        let signed_ge = (left as i32) >= (right as i32);
+        let overflow = ((left ^ right) & (left ^ result) & 0x8000_0000) != 0;
+        let flags = (result & 0x8000_0000)
+            | u32::from(result == 0) << 30
+            | u32::from(carry) << 29
+            | u32::from(overflow) << 28;
+
+        for budget in 1..=8 {
+            cpu.write_register(arm::CPSR, &0xd3u32.to_le_bytes())
+                .unwrap();
+            for (register, initial) in arm::CORE.into_iter().zip([left, right, 1, 2, 3]) {
+                cpu.write_register(register, &initial.to_le_bytes())
+                    .unwrap();
+            }
+
+            assert!(matches!(run(&cpu, 0x1000, budget), Exit::Stopped));
+            assert_eq!(cpu.instruction_progress(), Some(budget as u64));
+            assert_eq!(value(&cpu, Register::Pc), 0x1000 + budget.min(5) as u64 * 4);
+            assert_eq!(value(&cpu, arm::CPSR) & 0xf000_0000, u64::from(flags));
+            let expected = [
+                if budget >= 2 && carry { result } else { left },
+                right,
+                if budget >= 3 && carry { 129 } else { 1 },
+                if budget >= 4 && !carry { right >> 4 } else { 2 },
+                if budget >= 5 && signed_ge { 42 } else { 3 },
+            ];
+            for (register, expected) in arm::CORE.into_iter().zip(expected) {
+                assert_eq!(value(&cpu, register), u64::from(expected));
+            }
+        }
+    }
+}
+
+#[test]
+fn armv7a_warm_indirect_targets_follow_code_replacement() {
+    let cpu = cortex_a7(0x1000, 0x4000);
+    cpu.write_register(arm::CORE[4], &0x1000u32.to_le_bytes())
+        .unwrap();
+    code(&cpu, &[0xe12f_ff13]); // bx r3
+    let target = |address, add: u32| {
+        // add r0, r0, #add; bx r4
+        let words = [0xe280_0000 | add, 0xe12f_ff14];
+        let bytes: Vec<_> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        cpu.write_memory(address, &bytes).unwrap();
+    };
+    let verify = |address: u32, result| {
+        cpu.write_register(arm::CORE[3], &address.to_le_bytes())
+            .unwrap();
+        assert!(matches!(run(&cpu, 0x1000, 600), Exit::Stopped));
+        assert_eq!(cpu.instruction_progress(), Some(600));
+        assert_eq!(value(&cpu, Register::Pc), 0x1000);
+        assert_eq!(value(&cpu, arm::CORE[0]), result);
+    };
+    target(0x2000, 1);
+    target(0x3000, 3);
+    verify(0x2000, 200);
+    verify(0x3000, 800);
+    target(0x3000, 2);
+    verify(0x3000, 1200);
+    verify(0x2000, 1400);
+}
+
+#[test]
+fn armv7a_mmio_tightening_settles_the_restarted_block() {
+    let cpu = cortex_a7(0x1000, 0x4000);
+    cpu.write_register(arm::CORE[1], &0x8000u32.to_le_bytes())
+        .unwrap();
+    code(
+        &cpu,
+        &[
+            0xe282_2001,
+            0xe282_2001,
+            0xe591_0000,
+            0xe282_2001,
+            0xe581_0000,
+        ],
+    );
+    let mut device = Device {
+        cpu: &cpu,
+        reads: vec![],
+        writes: vec![],
+        tighten: true,
+    };
+    unsafe {
+        cpu.map_mmio(
+            0x8000,
+            0x1000,
+            Mmio {
+                read,
+                write,
+                data: (&mut device as *mut Device<'_>).cast(),
+            },
+        )
+        .unwrap();
+    }
+    assert!(matches!(run(&cpu, 0x1000, 5), Exit::Stopped));
+    assert_eq!(device.reads, [3]);
+    assert!(device.writes.is_empty());
+    assert_eq!(cpu.instruction_progress(), Some(3));
+    assert_eq!(value(&cpu, Register::Pc), 0x100c);
+    assert_eq!(value(&cpu, arm::CORE[0]), 42);
+    assert_eq!(value(&cpu, arm::CORE[2]), 2);
+
+    assert!(matches!(run(&cpu, 0x100c, 2), Exit::Stopped));
+    assert_eq!(device.reads, [3]);
+    assert_eq!(device.writes, [2]);
+    assert_eq!(cpu.instruction_progress(), Some(2));
+    assert_eq!(value(&cpu, Register::Pc), 0x1014);
+    assert_eq!(value(&cpu, arm::CORE[2]), 3);
+}
+
+#[test]
+fn armv7a_wired_cbar_preserves_exact_limits_and_observers() {
+    let cpu = cortex_a7(0x1000, 0x4000);
+    const CBAR: u32 = 0xee9f_1f10;
+    const CONDITIONAL: u32 = 0x0e9f_2f10;
+    const BASE: u32 = 0x1200_0000;
+    code(&cpu, &[CBAR, 0xe280_0001, CONDITIONAL]);
+    assert!(matches!(
+        run(&cpu, 0x1000, 1),
+        Exit::BeforeInstruction(CBAR)
+    ));
+    assert!(cpu.set_armv7a_configuration_base(BASE));
+
+    assert!(matches!(run(&cpu, 0x1000, 1), Exit::Stopped));
+    assert_eq!(cpu.instruction_progress(), Some(1));
+    assert_eq!(value(&cpu, Register::Pc), 0x1004);
+    assert_eq!(value(&cpu, arm::CORE[1]), u64::from(BASE));
+    assert_eq!(value(&cpu, arm::CORE[0]), 0);
+    assert!(matches!(run(&cpu, 0x1000, 2), Exit::Stopped));
+    assert_eq!(cpu.instruction_progress(), Some(2));
+    assert_eq!(value(&cpu, Register::Pc), 0x1008);
+    assert_eq!(value(&cpu, arm::CORE[0]), 1);
+    assert!(matches!(
+        run(&cpu, 0x1008, 1),
+        Exit::BeforeInstruction(CONDITIONAL)
+    ));
+
+    cpu.set_entry_trace(8).unwrap();
+    assert!(matches!(run(&cpu, 0x1000, 1), Exit::Stopped));
+    assert_eq!(cpu.take_entries().unwrap(), [0x1000]);
+    assert_eq!(value(&cpu, arm::CORE[1]), u64::from(BASE));
+    cpu.set_entry_trace(0).unwrap();
+    cpu.write_register(arm::CORE[1], &0u32.to_le_bytes())
+        .unwrap();
+
+    unsafe {
+        cpu.install_hook(Hook::Instruction {
+            range: HookRange::Inclusive {
+                begin: 0x1000,
+                end: 0x1000,
+            },
+            callback: intercept,
+            data: (&cpu as *const Core).cast_mut().cast(),
+        })
+        .unwrap();
+    }
+    assert!(matches!(run(&cpu, 0x1000, 2), Exit::Stopped));
+    assert_eq!(cpu.instruction_progress(), Some(0));
+    assert_eq!(value(&cpu, Register::Pc), 0x1000);
+    assert_eq!(value(&cpu, arm::CORE[1]), 0);
 }
 
 fn a32_code_rewritten_in_place_runs_the_new_code(base: u64) {
@@ -445,7 +706,8 @@ fn a32_code_rewritten_in_place_runs_the_new_code(base: u64) {
         .unwrap();
     let cpu = Core::new(raw, Memory::default()).unwrap();
     cpu.map_zeroed(0, 0x8000, 7).unwrap();
-    cpu.write_register(arm::CPSR, &0xd3u64.to_le_bytes()).unwrap();
+    cpu.write_register(arm::CPSR, &0xd3u64.to_le_bytes())
+        .unwrap();
     let words = |address: u64, words: &[u32]| {
         let bytes = words
             .iter()
@@ -462,10 +724,42 @@ fn a32_code_rewritten_in_place_runs_the_new_code(base: u64) {
     // routine: ldr r1, [pc, #8]; ldr r2, [pc, #8]; str r1, [r2]; bx r2; mov r0, #2; base
     words(
         routine,
-        &[0xe59f1008, 0xe59f2008, 0xe5821000, 0xe12fff12, 0xe3a00002, base as u32],
+        &[
+            0xe59f1008,
+            0xe59f2008,
+            0xe5821000,
+            0xe12fff12,
+            0xe3a00002,
+            base as u32,
+        ],
     );
     run(&cpu, base, 7);
     assert_eq!(value(&cpu, arm::CORE[0]), 2);
+}
+
+#[test]
+fn graph_mpidr_policy_uses_native_reads_in_exact_and_interactive_runs() {
+    let raw = crate::test_support::library()
+        .open(Model::CortexA7, 1 << 20)
+        .unwrap();
+    let cpu = Core::new(raw, Memory::default()).unwrap();
+    cpu.map_zeroed(0x1000, 0x1000, 7).unwrap();
+    cpu.write_register(arm::CPSR, &0xd3u32.to_le_bytes())
+        .unwrap();
+    let mpidr = 0xee10_0fb0;
+    code(&cpu, &[mpidr]);
+    cpu.set_armv7a_affinity(0x8000_0001).unwrap();
+
+    cpu.select_armv7a_affinity_policy(ExecutionPolicy::Exact)
+        .unwrap();
+    assert!(matches!(run(&cpu, 0x1000, 1), Exit::Stopped));
+    assert_eq!(value(&cpu, arm::CORE[0]), 0x8000_0001);
+
+    cpu.select_armv7a_affinity_policy(ExecutionPolicy::Interactive)
+        .unwrap();
+    assert!(matches!(run(&cpu, 0x1000, 1), Exit::Stopped));
+    assert_eq!(value(&cpu, arm::CORE[0]), 0x8000_0001);
+    assert_eq!(cpu.instruction_progress(), Some(1));
 }
 
 #[test]
@@ -496,7 +790,8 @@ fn code_rewritten_again_while_a_peer_has_not_flushed_runs_the_new_code() {
             cpu.map_backing(0, 0x4000, 7, NonNull::new(backing.as_ptr()).unwrap())
                 .unwrap()
         }
-        cpu.write_register(arm::CPSR, &0xd3u64.to_le_bytes()).unwrap();
+        cpu.write_register(arm::CPSR, &0xd3u64.to_le_bytes())
+            .unwrap();
         cpu
     };
     let cpu = core(shared.processor());
@@ -508,4 +803,318 @@ fn code_rewritten_again_while_a_peer_has_not_flushed_runs_the_new_code() {
         run(&cpu, 0, 1);
         assert_eq!(value(&cpu, arm::CORE[0]), u64::from(n));
     }
+}
+
+#[test]
+fn a32_thumb_code_runs_one_counted_instruction_per_block() {
+    // ARM: add r0, pc, #1; bx r0. Thumb at 8: movs r1, #41; movs r2, #1; adds r1, r1, r2;
+    // movw r3, #5 (a 32-bit Thumb-2 instruction). Every budget stops after exactly that
+    // many instructions.
+    let halfwords: [u16; 5] = [0x2129, 0x2201, 0x1889, 0xf240, 0x0305];
+    let pcs = [0x4, 0x8, 0xa, 0xc, 0xe, 0x12];
+    for (budget, pc) in (1..).zip(pcs) {
+        let raw = crate::test_support::library()
+            .open(Model::CortexA7, 1 << 20)
+            .unwrap();
+        let cpu = Core::new(raw, Memory::default()).unwrap();
+        cpu.map_zeroed(0, 0x1000, 7).unwrap();
+        cpu.write_register(arm::CPSR, &0xd3u64.to_le_bytes())
+            .unwrap();
+        let mut bytes: Vec<u8> = [0xe28f0001u32, 0xe12fff10]
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        bytes.extend(halfwords.iter().flat_map(|h| h.to_le_bytes()));
+        cpu.write_memory(0, &bytes).unwrap();
+        run(&cpu, 0, budget);
+        assert_eq!(value(&cpu, Register::Pc) & !1, pc, "budget {budget}");
+        assert_eq!(
+            cpu.instruction_progress(),
+            Some(budget as u64),
+            "budget {budget}"
+        );
+        if budget >= 5 {
+            assert_eq!(value(&cpu, arm::CORE[1]), 42);
+        }
+        assert_eq!(value(&cpu, arm::CORE[3]), if budget == 6 { 5 } else { 0 });
+    }
+}
+#[test]
+fn guest_profile_is_forwarded_to_the_block_counter() {
+    let cpu = cpu();
+    // Four ADDs and a backward branch to the start: one block entered each iteration.
+    code(
+        &cpu,
+        &[0x91000400, 0x91000400, 0x91000400, 0x91000400, 0x17fffffc],
+    );
+    cpu.start_guest_profile().unwrap();
+    assert!(cpu.start_guest_profile().is_err());
+    run(&cpu, 0x1000, 15);
+    cpu.guest_profile_phase(GuestProfilePhase::Key).unwrap();
+    run(&cpu, 0x1000, 15);
+    let blocks = cpu.finish_guest_profile().unwrap().unwrap();
+    let entry = blocks
+        .iter()
+        .find(|block| block.address == 0x1000)
+        .expect("the loop block is profiled through the wrapper");
+    assert!(entry.idle_instructions > 0 && entry.key_instructions > 0);
+    assert!(cpu.finish_guest_profile().unwrap().is_none());
+}
+#[test]
+fn watched_entries_keep_the_registers_of_the_first_entries() {
+    let cpu = cpu();
+    // x0 += 1 four times, then a backward branch to the entry: the entry is reached each iteration.
+    code(
+        &cpu,
+        &[0x91000400, 0x91000400, 0x91000400, 0x91000400, 0x17fffffc],
+    );
+    cpu.write_register(Register::X(0), &5u64.to_le_bytes())
+        .unwrap();
+    cpu.watch_guest_entries(&[0x1000]).unwrap();
+    cpu.start_guest_profile().unwrap();
+    run(&cpu, 0x1000, 100);
+    cpu.finish_guest_profile().unwrap().unwrap();
+    let samples = cpu.take_guest_entry_samples().unwrap();
+    assert_eq!(samples.len(), 20, "100 instructions are 20 entries");
+    assert!(samples.iter().all(|sample| sample.address == 0x1000));
+    assert_eq!(samples[0].registers[0], 5);
+    assert_eq!(samples[1].registers[0], 9, "four ADDs per iteration");
+    assert!(cpu.take_guest_entry_samples().unwrap().is_empty());
+}
+
+unsafe fn ignore_instruction(_: u64, _: u32, _: *mut std::ffi::c_void) {}
+
+#[test]
+fn a32_thumb_pair_with_an_arm_exclusive_encoding_runs_as_thumb() {
+    // ARM: add r0, pc, #1; bx r0. Thumb at 8: cmp r1, #6; ite ls; rsbls.w r1, r1, #4;
+    // movhi r1, #0; movs r2, #7. The word at 0xa (`ite ls` and the first half of
+    // `rsbls.w`, 0xf1c1bf94) also encodes an ARM STREXB. With exclusive exits and an
+    // instruction hook the engine must not retire it as that ARM instruction.
+    let halfwords: [u16; 6] = [0x2906, 0xbf94, 0xf1c1, 0x0104, 0x2100, 0x2207];
+    let raw = crate::test_support::library()
+        .open(Model::CortexA7, 1 << 20)
+        .unwrap();
+    let cpu = Core::new(raw, Memory::default()).unwrap();
+    cpu.map_zeroed(0, 0x1000, 7).unwrap();
+    cpu.write_register(arm::CPSR, &0xd3u64.to_le_bytes())
+        .unwrap();
+    cpu.set_armv7a_owner_exclusives(true).unwrap();
+    unsafe {
+        cpu.install_hook(Hook::Instruction {
+            range: HookRange::All,
+            callback: ignore_instruction,
+            data: std::ptr::null_mut(),
+        })
+        .unwrap();
+    }
+    let mut bytes: Vec<u8> = [0xe28f0001u32, 0xe12fff10]
+        .iter()
+        .flat_map(|w| w.to_le_bytes())
+        .collect();
+    bytes.extend(halfwords.iter().flat_map(|h| h.to_le_bytes()));
+    cpu.write_memory(0, &bytes).unwrap();
+    cpu.write_register(arm::CORE[1], &2u64.to_le_bytes())
+        .unwrap();
+    let exit = run(&cpu, 0, 7);
+    assert!(
+        !matches!(exit, Exit::BeforeInstruction(_)),
+        "a Thumb pair exited as an ARM framework instruction"
+    );
+    assert_ne!(
+        value(&cpu, arm::CPSR) & 0x20,
+        0,
+        "the core left Thumb state"
+    );
+    assert_eq!(value(&cpu, Register::Pc) & !1, 0x14);
+    assert_eq!(value(&cpu, arm::CORE[1]), 2);
+    assert_eq!(value(&cpu, arm::CORE[2]), 7);
+}
+
+#[test]
+fn smc_enters_the_guest_monitor_and_returns_after_the_call() {
+    for immediate in [0u32, 1, 0xabcd] {
+        let cpu = cpu();
+        let sys = |r| Register::Arm64System(arm::SystemRegister::from_encoding(r));
+        let set = |r, v: u64| cpu.write_register(r, &v.to_le_bytes()).unwrap();
+        set(sys(0xf088), 0x401); // Nonsecure lower EL, AArch64.
+        set(sys(0xe088), 1 << 31);
+        set(sys(0xf600), 0x2000);
+        set(Register::Sp, 0x4800);
+        set(Register::Pstate, 0xa000_03c5);
+        set(Register::Sp, 0x3800);
+        // ADD x0,x0,#1; SMC #imm; ADD x0,x0,#1
+        code(
+            &cpu,
+            &[0x91000400, 0xd4000003 | (immediate << 5), 0x91000400],
+        );
+        // ADD x0,x0,#4; ERET
+        cpu.write_memory(0x2400, &[0x00, 0x10, 0x00, 0x91, 0xe0, 0x03, 0x9f, 0xd6])
+            .unwrap();
+        assert!(matches!(run(&cpu, 0x1000, 6), Exit::Stopped));
+        assert_eq!(cpu.instruction_progress(), Some(2));
+        assert_eq!(value(&cpu, Register::Pc), 0x2400);
+        assert_eq!(value(&cpu, Register::Pstate), 0xa000_03cd);
+        assert_eq!(value(&cpu, Register::Sp), 0x4800);
+        assert_eq!(value(&cpu, sys(0xf201)), 0x1008);
+        assert_eq!(value(&cpu, sys(0xf200)), 0xa000_03c5);
+        assert_eq!(value(&cpu, sys(0xf290)), u64::from(0x5e00_0000 | immediate));
+        assert_eq!(value(&cpu, Register::X(0)), 1);
+        run(&cpu, 0x2400, 2);
+        assert_eq!(value(&cpu, Register::Pc), 0x1008);
+        assert_eq!(value(&cpu, Register::Pstate), 0xa000_03c5);
+        assert_eq!(value(&cpu, Register::Sp), 0x3800);
+        run(&cpu, 0x1008, 1);
+        assert_eq!(value(&cpu, Register::X(0)), 6);
+    }
+}
+
+#[test]
+fn smc_refuses_disabled_or_redirected_calls_before_writing_el3() {
+    let cpu = cpu();
+    let sys = |r| Register::Arm64System(arm::SystemRegister::from_encoding(r));
+    let set = |r, v: u64| cpu.write_register(r, &v.to_le_bytes()).unwrap();
+    set(sys(0xf201), 0x3300);
+    set(Register::Pstate, 0x3c5);
+    for (scr, hcr) in [(0x481, 0), (0x401, 1 << 19)] {
+        set(sys(0xf088), scr);
+        set(sys(0xe088), hcr | (1 << 31));
+        assert!(arm64::enter_smc(&cpu, 0x1004, 1).is_err());
+        assert_eq!(value(&cpu, sys(0xf201)), 0x3300);
+        assert_eq!(value(&cpu, Register::Pstate), 0x3c5);
+    }
+}
+
+#[test]
+fn svc_enters_guest_el1_and_returns_after_the_call() {
+    for (mode, vector, immediate) in [
+        (0, 0x2400, 0u32),
+        (0, 0x2400, 0xabcd),
+        (4, 0x2000, 1),
+        (5, 0x2200, 0xffff),
+    ] {
+        let cpu = cpu();
+        let sys = |r| Register::Arm64System(arm::SystemRegister::from_encoding(r));
+        let set = |r, v: u64| cpu.write_register(r, &v.to_le_bytes()).unwrap();
+        set(sys(0xf088), 0x401);
+        set(sys(0xe088), 1 << 31);
+        set(sys(0xc600), 0x2000);
+        set(sys(0xc300), 0x1234);
+        set(Register::Pstate, 0x3c5);
+        set(Register::Sp, 0x4800);
+        let saved = 0xa000_0000 | mode;
+        set(Register::Pstate, saved);
+        let stack = if mode == 5 { 0x4800 } else { 0x3800 };
+        set(Register::Sp, stack);
+        // ADD x0,x0,#1; SVC #imm; ADD x0,x0,#1
+        code(
+            &cpu,
+            &[0x91000400, 0xd4000001 | (immediate << 5), 0x91000400],
+        );
+        // The guest handler adds four and returns.
+        cpu.write_memory(vector, &[0x00, 0x10, 0x00, 0x91, 0xe0, 0x03, 0x9f, 0xd6])
+            .unwrap();
+        assert!(matches!(run(&cpu, 0x1000, 6), Exit::Stopped));
+        assert_eq!(cpu.instruction_progress(), Some(2));
+        assert_eq!(value(&cpu, Register::Pc), vector);
+        assert_eq!(value(&cpu, Register::Pstate) & 0xf00003ff, 0xa00003c5);
+        assert_eq!(value(&cpu, Register::Sp), 0x4800);
+        assert_eq!(value(&cpu, sys(0xc201)), 0x1008);
+        assert_eq!(value(&cpu, sys(0xc200)), saved);
+        assert_eq!(value(&cpu, sys(0xc290)), u64::from(0x5600_0000 | immediate));
+        assert_eq!(value(&cpu, sys(0xc300)), 0x1234);
+        assert_eq!(value(&cpu, Register::X(0)), 1);
+        run(&cpu, vector, 2);
+        assert_eq!(value(&cpu, Register::Pc), 0x1008);
+        assert_eq!(value(&cpu, Register::Pstate), saved);
+        assert_eq!(value(&cpu, Register::Sp), stack);
+        run(&cpu, 0x1008, 1);
+        assert_eq!(value(&cpu, Register::X(0)), 6);
+    }
+}
+
+#[test]
+fn svc_refuses_redirected_and_unsupported_entries_before_writing_el1() {
+    let cpu = cpu();
+    let sys = |r| Register::Arm64System(arm::SystemRegister::from_encoding(r));
+    let set = |r, v: u64| cpu.write_register(r, &v.to_le_bytes()).unwrap();
+    set(sys(0xc201), 0x3300);
+    set(sys(0xf088), 0x401);
+    set(sys(0xe088), (1 << 31) | (1 << 27));
+    for (mode, pc) in [(0, 0x1004), (9, 0x1004), (5, 0x1002)] {
+        set(Register::Pstate, mode);
+        assert!(arm64::enter_svc(&cpu, pc, 1).is_err());
+        assert_eq!(value(&cpu, sys(0xc201)), 0x3300);
+        assert_eq!(value(&cpu, Register::Pstate), mode);
+    }
+}
+
+#[test]
+fn vector_list_translation_fault_keeps_the_post_index_base() {
+    // X-E5 1.12 Linux userspace reached LD1 {v1.16b,v2.16b},[x2],#32.
+    // Exercise its load and store forms against an absent translation.
+    for (word, start, syndrome) in [
+        (0x4cdfa041, 0x4000_0000, 0x96000005),
+        (0x4c9fa041, 0x4000_0000, 0x96000045),
+        // The load starts on a valid page and crosses into an absent one.
+        (0x4cdfa041, 0x3fff_fff8, 0x96000005),
+    ] {
+        let cpu = cpu();
+        let sys = |n| Register::Arm64System(arm::SystemRegister::from_encoding(n));
+        let set = |reg, n: u64| cpu.write_register(reg, &n.to_le_bytes()).unwrap();
+        code(&cpu, &[word, 0xd503207f]);
+        cpu.map_zeroed(0x3fff_f000, 4096, 7).unwrap();
+        cpu.write_memory(0x3000, &0x609u64.to_le_bytes()).unwrap();
+        set(Register::Pstate, 0x3c5);
+        set(sys(0xc600), 0x2000);
+        set(sys(0xc100), 0x3000);
+        set(sys(0xc102), 0x1a59c251c);
+        set(sys(0xc510), 0xff4404);
+        set(sys(0xc082), 3 << 20);
+        set(sys(0xc080), 0x30d00801);
+        set(Register::X(2), start);
+        run(&cpu, 0x1000, 2);
+        assert_eq!(value(&cpu, Register::Pc), 0x2200);
+        assert_eq!(value(&cpu, sys(0xc201)), 0x1000);
+        assert_eq!(value(&cpu, sys(0xc300)), 0x4000_0000);
+        assert_eq!(value(&cpu, sys(0xc290)), syndrome);
+        assert_eq!(value(&cpu, Register::X(2)), start);
+    }
+}
+
+#[test]
+fn dc_zva_fault_is_a_restartable_write_from_user_mode() {
+    // X-E5 1.12 userspace zeroes a new page with DC ZVA, X3.
+    let cpu = cpu();
+    let sys = |n| Register::Arm64System(arm::SystemRegister::from_encoding(n));
+    let set = |reg, n: u64| cpu.write_register(reg, &n.to_le_bytes()).unwrap();
+    code(&cpu, &[0xd50b7423, 0xd503207f]);
+    cpu.write_memory(0x3000, &0x649u64.to_le_bytes()).unwrap();
+    set(Register::Pstate, 0x3c5);
+    set(sys(0xc600), 0x2000);
+    set(sys(0xc100), 0x3000);
+    set(sys(0xc102), 0x1a59c251c);
+    set(sys(0xc510), 0xff4404);
+    set(sys(0xc080), 0x30d04801); // DZE and MMU enabled
+    set(Register::X(3), 0x4000_0000);
+    set(Register::Pstate, 0);
+    run(&cpu, 0x1000, 2);
+    assert_eq!(value(&cpu, Register::Pc), 0x2400);
+    assert_eq!(value(&cpu, sys(0xc201)), 0x1000);
+    assert_eq!(value(&cpu, sys(0xc300)), 0x4000_0000);
+    assert_eq!(value(&cpu, sys(0xc290)), 0x92000045);
+    assert_eq!(value(&cpu, Register::X(3)), 0x4000_0000);
+
+    // No page fault on the mapped code page. Never zero memory in the
+    // diagnostic walk or fabricate a syndrome for a translated access.
+    set(Register::Pstate, 0);
+    set(Register::Pc, 0x1000);
+    set(Register::X(3), 0x1000);
+    assert!(
+        arm64::enter_abort(&cpu, false)
+            .unwrap_err()
+            .contains("that translates")
+    );
+    let mut bytes = [0; 4];
+    cpu.read_memory(0x1000, &mut bytes).unwrap();
+    assert_eq!(u32::from_le_bytes(bytes), 0xd50b7423);
 }

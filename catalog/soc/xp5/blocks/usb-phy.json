@@ -1,0 +1,21 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "usb-phy",
+  "base": 4290918400,
+  "size": 1028,
+  "kind": "usb-controller",
+  "device": {
+    "model": "usb_phy",
+    "basis": "USB PHY programming port"
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "xe5-112",
+        "xt5-431"
+      ]
+    }
+  ]
+}

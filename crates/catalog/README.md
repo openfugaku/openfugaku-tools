@@ -22,7 +22,7 @@ crate, so a consumer rebuilds only when the documents it reads change:
   `persistent_inputs`, the persistent inputs a run supplies.
 - `fujimod-catalog-bulk`: stock diagnostic bulk-read facts.
 - `fujimod-catalog` (this crate): the bundled reference catalog of SoCs,
-  parts, bodies and firmware and their hardware profiles. It keeps the control
+  parts, bodies and firmware and their hardware descriptions. It keeps the control
   and remote documents as JSON values so edits to their typed decoders do not
   rebuild the reference catalog.
 - `fujimod-catalog-configuration`: the bundled emulator run configurations,
@@ -37,8 +37,8 @@ crate, so a consumer rebuilds only when the documents it reads change:
 The facade exposes `fujimod-catalog` as `fujimod::catalog`,
 `fujimod-catalog-configuration` as `fujimod::catalog_configuration` and
 `fujimod-catalog-resolution` as `fujimod::catalog_resolution`; enabling
-`app80` exposes `fujimod-catalog-service` as `fujimod::catalog_service`,
-`workflows` exposes `fujimod-catalog-workflows` as `fujimod::catalog_workflows`, and
+`catalog-service` exposes `fujimod-catalog-service` as `fujimod::catalog_service`,
+`catalog-workflows` exposes `fujimod-catalog-workflows` as `fujimod::catalog_workflows`, and
 both expose `fujimod-catalog-firmware-identity` as
 `fujimod::catalog_firmware_identity`. Definitions stay in
 JSON rather than becoming another set of Rust constants. Callers supply the
@@ -46,7 +46,7 @@ selected identity and SHA-256 when loading a definition. Matching those values
 qualifies the data; identifying a connected camera and checking execution
 eligibility remain responsibilities of its workflow.
 
-The first schema is `fujimod_catalog_service::Definition` for App80. It contains firmware
+`fujimod_catalog_service::Definition` describes an App80 service. It contains firmware
 identity, an explicit ff80 mailbox location/limit, and the ordered service table.
 Each entry preserves its command byte, label, callback-kind word, handler and
 parameter-table addresses, mode availability and table-declared transition.
@@ -112,21 +112,28 @@ one whose bindings read them, so native builds skip them: derive with
 `#[cfg_attr(all(target_arch = "wasm32", not(target_os = "emscripten")), derive(tsify::Tsify))]`
 and write tsify attributes under the same condition.
 
-Hardware profiles preserve qualified device graphs and controller settings while
-reference records continue to own identity, memory, and physical attachments.
-`fujimod_catalog_construction::HardwareSelection` selects one entry from `Soc.hardware.profiles`
-and one from `Body.hardware.profiles`. Profile IDs distinguish REC, service,
-and discovery hardware configurations. Resolution refuses unknown profiles.
-Profiles contain no input file locations. A device graph records closed device
-kinds, named references, alternatives, and separate construction and attachment
-orders; both orders must cover its declared nodes exactly once. Run presets own
-execution policy and reset/scene inputs independently of these profiles.
+The record layout and the home of each fact are defined in the
+[catalog README](../../catalog/README.md); this crate implements it. A body has
+one hardware description, `Body.hardware`, the same every time it is opened:
+its board (`hardware.board`: the device graph, controllers, imaging, encoders
+and, for an EXR II body, the exported construction with each node's startup
+values), its resting reset inputs (`hardware.reset_inputs` and the processor's
+`hardware.inputs`) and its bus facts. What differs between opens of one body
+(a connected cable, an inserted card, held controls, settings, scene) is a
+camera-description or run choice, never a second hardware description. A
+device graph records closed device kinds, named references, alternatives, and
+separate construction and attachment orders; both orders must cover its
+declared nodes exactly once.
 
 `fujimod_catalog_construction::ConstructionProfile` retains an exported native topology with
 closed model variants, ordered nodes, windows, dependencies, boot eligibility,
-and typed endpoint parameters. Run presets own each node's execution/reset
-options. Firmware `layouts` retain qualified boot plans, immutable table
-identities, and persistent record formats. Reusable persistent asset/placement
+and typed endpoint parameters; the board's `native_device_inputs` hold each
+node's startup values. A firmware record says how the firmware starts
+(`start`) and, for a body of unknown DRAM capacity, the address space its
+memory plan reaches (`dram_address_space`), with `bus_limit_bytes` when the
+plan places bus-master buffers in DRAM above what the processors map. Firmware `layouts` retain
+qualified boot plans, immutable table identities, and persistent record
+formats. Reusable persistent asset/placement
 types are shared rather than declaring types for individual named assets.
 
 `provenance::CatalogAnnotations` and `rehearsal::Rehearsal` describe explicit
@@ -157,6 +164,13 @@ read side effects are excluded.
 
 Both formats are generated facts, have JSON Schemas derived from their Rust
 value types, and are checked when the catalog is loaded.
+
+`ReferenceCatalog::workflow(firmware_id)` returns an optional
+`service-workflow.generated.json` definition. It carries the located service
+setup and, when available, debug persistence. `fujimod-catalog-workflows`
+validates the closed fields, address ranges and declared firmware identity;
+review and execution authorization remain caller policy. Its JSON Schema is
+generated from the same Rust types.
 
 Parallel NAND facts use a byte-offset source window and a page-based reader
 ABI. `reader.nand` records the 512-byte or 2 KiB page contract, destination

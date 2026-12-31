@@ -10,11 +10,7 @@
       "limits": [
         "The USB cable starts disconnected. Cable state and four-tick endpoint timing are declared emulator inputs; device behavior is not physically qualified."
       ],
-      "usb_connected": false,
-      "hardware_selection": {
-        "soc_profile_id": "exr2-service-transports",
-        "body_profile_id": "xt1-service-transports"
-      }
+      "usb_connected": false
     }
   }
 }

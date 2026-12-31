@@ -287,6 +287,250 @@
     "lcd_touchscreen": {
       "label": "Screen",
       "text": "Screen"
+    },
+    "lcd_monitor_touchscreen": {
+      "label": "Screen",
+      "text": "Screen"
+    },
+    "main_command_dial": {
+      "label": "Main command dial",
+      "text": "Main dial"
+    },
+    "main_command_dial.increase": {
+      "label": "Main command dial right",
+      "text": "Main dial right"
+    },
+    "main_command_dial.decrease": {
+      "label": "Main command dial left",
+      "text": "Main dial left"
+    },
+    "on_off_switch": {
+      "label": "Power",
+      "text": "Power"
+    },
+    "fn_button": {
+      "label": "Fn",
+      "text": "Fn"
+    },
+    "sub_command_dial": {
+      "label": "Sub-command dial",
+      "text": "Sub-command dial"
+    },
+    "sub_command_dial.press": {
+      "label": "Sub-command dial press",
+      "text": "Sub-command press"
+    },
+    "sub_command_dial.increase": {
+      "label": "Sub-command dial right",
+      "text": "Sub-command right"
+    },
+    "sub_command_dial.decrease": {
+      "label": "Sub-command dial left",
+      "text": "Sub-command left"
+    },
+    "fn_dial": {
+      "label": "Fn dial",
+      "text": "Fn dial"
+    },
+    "fn_dial.increase": {
+      "label": "Fn dial right",
+      "text": "Fn right"
+    },
+    "fn_dial.decrease": {
+      "label": "Fn dial left",
+      "text": "Fn left"
+    },
+    "function_button": {
+      "label": "Fn",
+      "text": "Fn"
+    },
+    "function_dial": {
+      "label": "Fn dial",
+      "text": "Fn dial"
+    },
+    "function_dial.increase": {
+      "label": "Fn dial right",
+      "text": "Fn right"
+    },
+    "function_dial.decrease": {
+      "label": "Fn dial left",
+      "text": "Fn left"
+    },
+    "lcd_monitor": {
+      "label": "LCD monitor",
+      "text": "Screen"
+    },
+    "display_back_button": {
+      "label": "DISP / BACK",
+      "text": "DISP/BACK"
+    },
+    "focus_assist_button": {
+      "label": "Focus assist",
+      "text": "FOCUS ASSIST"
+    },
+    "metering_dial": {
+      "label": "Metering dial",
+      "text": "Metering"
+    },
+    "sensitivity_dial": {
+      "label": "ISO sensitivity dial",
+      "text": "ISO"
+    },
+    "sensitivity_dial_lock_release": {
+      "label": "ISO dial lock release",
+      "text": "ISO lock"
+    },
+    "shutter_speed_dial_lock_release": {
+      "label": "Shutter speed dial lock release",
+      "text": "Shutter speed lock"
+    },
+    "ae_l_button": {
+      "label": "AE-L",
+      "text": "AE-L"
+    },
+    "af_l_button": {
+      "label": "AF-L",
+      "text": "AF-L"
+    },
+    "q_button": {
+      "label": "Q",
+      "text": "Q"
+    },
+    "memory_card_slot_cover_latch": {
+      "label": "Memory card slot cover latch",
+      "text": "Card cover"
+    },
+    "focus_stick": {
+      "label": "Focus stick",
+      "text": "Focus stick"
+    },
+    "focus_stick.press": {
+      "label": "Focus stick press",
+      "text": "Focus stick press"
+    },
+    "connector_cover_latch": {
+      "label": "Connector cover latch",
+      "text": "Connector cover"
+    },
+    "movie_recording_button": {
+      "label": "Movie recording",
+      "icon": "record"
+    },
+    "focus_stick.up": {
+      "label": "Focus stick up",
+      "icon": "up",
+      "text": "Focus stick up"
+    },
+    "focus_stick.down": {
+      "label": "Focus stick down",
+      "icon": "down",
+      "text": "Focus stick down"
+    },
+    "focus_stick.left": {
+      "label": "Focus stick left",
+      "icon": "left",
+      "text": "Focus stick left"
+    },
+    "focus_stick.right": {
+      "label": "Focus stick right",
+      "icon": "right",
+      "text": "Focus stick right"
+    },
+    "dial_lock_release": {
+      "label": "Dial lock",
+      "text": "Dial lock"
+    },
+    "still_movie_mode_dial": {
+      "label": "Still / movie",
+      "text": "STILL/MOVIE"
+    },
+    "af_on_button": {
+      "label": "AF-ON",
+      "text": "AF-ON"
+    },
+    "ael_button": {
+      "label": "AE-L",
+      "text": "AE-L"
+    },
+    "disp_back_bluetooth_button": {
+      "label": "DISP / BACK",
+      "text": "DISP/BACK"
+    },
+    "lcd_tilt_lock_release": {
+      "label": "Screen tilt lock",
+      "text": "Screen tilt lock"
+    },
+    "fn6_button": {
+      "label": "Fn6",
+      "text": "Fn6"
+    },
+    "focus_ring": {
+      "label": "Focus ring",
+      "text": "Focus ring"
+    },
+    "focus_ring.increase": {
+      "label": "Focus ring",
+      "text": "Focus ring"
+    },
+    "focus_ring.decrease": {
+      "label": "Focus ring",
+      "text": "Focus ring"
+    },
+    "viewfinder_selector": {
+      "label": "Viewfinder",
+      "text": "Viewfinder"
+    },
+    "touch_screen": {
+      "label": "Screen",
+      "text": "Screen"
+    },
+    "ael_afl_button": {
+      "label": "AE-L / AF-L",
+      "text": "AE-L/AF-L"
+    },
+    "bluetooth_button": {
+      "label": "Bluetooth",
+      "text": "Bluetooth"
+    },
+    "control_lever": {
+      "label": "Control lever",
+      "text": "Control lever"
+    },
+    "drive_delete_button": {
+      "label": "Drive / Delete",
+      "text": "DRIVE/DELETE"
+    },
+    "film_simulation_dial": {
+      "label": "Film simulation",
+      "text": "Film simulation"
+    },
+    "play_button": {
+      "label": "Playback",
+      "icon": "play"
+    },
+    "afon_button": {
+      "label": "AF-ON",
+      "text": "AF-ON"
+    },
+    "fn3_button": {
+      "label": "Fn3",
+      "text": "Fn3"
+    },
+    "iso_button": {
+      "label": "ISO",
+      "text": "ISO"
+    },
+    "secondary_monitor_backlight_button": {
+      "label": "Monitor backlight",
+      "text": "Monitor backlight"
+    },
+    "wb_button": {
+      "label": "White balance",
+      "text": "WB"
+    },
+    "eye_sensor": {
+      "label": "Eye sensor",
+      "text": "Eye sensor"
     }
   },
   "icons": {

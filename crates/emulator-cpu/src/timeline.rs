@@ -9,8 +9,7 @@
 //! worth of entries. A waiting processor consumes none: it idles at the
 //! frontier. One busy processor advances the frontier by each of its entries.
 use serde_json::{Value, json};
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::BTreeSet;
 
 /// Instructions per board tick. The representation is retained because a
 /// checkpoint's fractional phase uses units of 1/numerator ticks.
@@ -18,6 +17,11 @@ use std::collections::BinaryHeap;
 pub struct Ratio {
     numerator: u64,
     denominator: u64,
+}
+impl serde::Serialize for Ratio {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&self.parts(), serializer)
+    }
 }
 impl<'de> serde::Deserialize<'de> for Ratio {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -53,6 +57,16 @@ impl Ratio {
                 (0, phase)
             });
         }
+        // The common span fits 64 bits; the wide form is the same value.
+        if let Some(fraction) = entries
+            .checked_mul(self.denominator)
+            .and_then(|span| span.checked_add(phase))
+        {
+            return Ok((
+                u128::from(fraction / self.numerator),
+                fraction % self.numerator,
+            ));
+        }
         let fraction = u128::from(phase) + u128::from(entries) * u128::from(self.denominator);
         Ok((
             fraction / u128::from(self.numerator),
@@ -69,6 +83,10 @@ impl Ratio {
         if now >= deadline {
             return Ok(0);
         }
+        // `phase < numerator` and `deadline > now` keep the difference positive.
+        if let Some(span) = (deadline - now).checked_mul(self.numerator) {
+            return Ok((span - phase).div_ceil(self.denominator));
+        }
         let need = u128::from(deadline - now) * u128::from(self.numerator) - u128::from(phase);
         Ok(need
             .div_ceil(u128::from(self.denominator))
@@ -80,6 +98,8 @@ pub enum Target {
     DeviceEvent(usize),
     DeviceDeadline(usize),
     ProcessorDeadline(usize),
+    /// One proxy target for the next event in a device domain's own queue.
+    DomainEvent,
 }
 impl Target {
     fn fields(self) -> (&'static str, usize) {
@@ -87,6 +107,7 @@ impl Target {
             Self::DeviceEvent(id) => ("device-event", id),
             Self::DeviceDeadline(id) => ("device-deadline", id),
             Self::ProcessorDeadline(id) => ("processor-deadline", id),
+            Self::DomainEvent => ("domain-event", 0),
         }
     }
 }
@@ -105,7 +126,7 @@ pub struct Timeline {
     phase: u64,
     ratio: Ratio,
     sequence: u64,
-    queue: BinaryHeap<Reverse<Event>>,
+    queue: BTreeSet<Event>,
     /// Entries each processor is behind the frontier.
     lags: Vec<u64>,
 }
@@ -123,7 +144,7 @@ impl Timeline {
             phase: 0,
             ratio,
             sequence: 0,
-            queue: BinaryHeap::new(),
+            queue: BTreeSet::new(),
             lags: vec![0; processors],
         })
     }
@@ -136,6 +157,18 @@ impl Timeline {
     }
     pub fn ratio(&self) -> Ratio {
         self.ratio
+    }
+    /// Move a domain queue to the board's current position. Due events are
+    /// serviced by the caller before it reads the new position.
+    pub fn move_to(&mut self, now: u64, phase: u64) -> Result<(), String> {
+        if now < self.now {
+            return Err("domain timeline moved backward".into());
+        }
+        self.ratio.advance_phase(phase, 0)?;
+        self.now = now;
+        self.phase = phase;
+        self.lags.fill(0);
+        Ok(())
     }
     /// Entries each processor is behind the frontier.
     pub fn lags(&self) -> &[u64] {
@@ -159,6 +192,22 @@ impl Timeline {
     /// One processor's own position, for its architectural counters.
     pub fn processor_clock(&self, core: usize) -> Result<crate::Clock, String> {
         let (numerator, denominator) = self.ratio.parts();
+        // The common position fits 64 bits; the wide form is the same value.
+        if let Some(frontier) = self
+            .now
+            .checked_mul(numerator)
+            .and_then(|ticks| ticks.checked_add(self.phase))
+            && let Some(behind) = self.lag(core)?.checked_mul(denominator)
+        {
+            let position = frontier
+                .checked_sub(behind)
+                .ok_or("processor position precedes guest time zero")?;
+            return Ok(crate::Clock {
+                now: position / numerator,
+                phase: position % numerator,
+                ratio: self.ratio,
+            });
+        }
         let position = (u128::from(self.now) * u128::from(numerator) + u128::from(self.phase))
             .checked_sub(u128::from(self.lag(core)?) * u128::from(denominator))
             .ok_or("processor position precedes guest time zero")?;
@@ -179,9 +228,10 @@ impl Timeline {
             return Err("timeline snapshot processor count differs".into());
         }
         for event in &self.queue {
-            let valid = match event.0.target {
+            let valid = match event.target {
                 Target::DeviceEvent(id) | Target::DeviceDeadline(id) => id < devices,
                 Target::ProcessorDeadline(id) => id < processors,
+                Target::DomainEvent => true,
             };
             if !valid {
                 return Err("timeline snapshot targets an absent device/processor".into());
@@ -190,12 +240,32 @@ impl Timeline {
         Ok(())
     }
     pub fn next_event(&self) -> Option<Event> {
-        self.queue.peek().map(|e| e.0)
+        self.queue.first().copied()
+    }
+    pub fn has_target(&self, target: Target) -> bool {
+        self.queue.iter().any(|event| event.target == target)
+    }
+    /// Explicit model events available to a worker for an access within this window.
+    pub fn device_events_through(&self, end: u64) -> Vec<Event> {
+        self.queue
+            .iter()
+            .take_while(|event| event.at <= end)
+            .filter(|event| matches!(event.target, Target::DeviceEvent(_)))
+            .copied()
+            .collect()
+    }
+
+    pub fn cancel_event(&mut self, sequence: u64) {
+        self.queue.retain(|event| event.sequence != sequence);
+    }
+    /// Cancel an event that a worker already serviced within its window.
+    pub fn cancel_known_event(&mut self, event: Event) {
+        self.queue.remove(&event);
     }
     /// Replaceable native deadlines use a distinct queue target from explicit
     /// model tokens, so replacing one never cancels a model's other events.
     pub fn cancel_target(&mut self, target: Target) {
-        self.queue.retain(|e| e.0.target != target);
+        self.queue.retain(|e| e.target != target);
     }
     pub fn schedule(&mut self, target: Target, at: u64, token: u64) -> Result<(), String> {
         if at < self.now {
@@ -205,12 +275,12 @@ impl Timeline {
             .sequence
             .checked_add(1)
             .ok_or("event sequence exhausted")?;
-        self.queue.push(Reverse(Event {
+        self.queue.insert(Event {
             at,
             sequence: self.sequence,
             target,
             token,
-        }));
+        });
         self.sequence = next;
         Ok(())
     }
@@ -252,6 +322,9 @@ impl Timeline {
         let beyond = entries.saturating_sub(lag);
         self.advance_instructions(beyond)?;
         self.lags[core] = lag.saturating_sub(entries);
+        if beyond == 0 {
+            return Ok(());
+        }
         for (other, lag) in self.lags.iter_mut().enumerate() {
             if other != core && runnable(other) {
                 *lag = lag.checked_add(beyond).ok_or("processor lag overflow")?;
@@ -301,7 +374,9 @@ impl Timeline {
     /// Advance an unpowered machine without executing its old device events.
     /// The old powered epoch cannot be resumed after this operation.
     pub fn advance_unpowered(&mut self, at: u64) -> Result<(), String> {
-        if at < self.now { return Err("unpowered time moved backward".into()); }
+        if at < self.now {
+            return Err("unpowered time moved backward".into());
+        }
         self.queue.clear();
         self.lags.fill(0);
         self.now = at;
@@ -309,18 +384,16 @@ impl Timeline {
         Ok(())
     }
     pub fn pop_due(&mut self) -> Option<Event> {
-        if self.queue.peek().is_some_and(|e| e.0.at <= self.now) {
-            self.queue.pop().map(|e| e.0)
+        if self.queue.first().is_some_and(|e| e.at <= self.now) {
+            self.queue.pop_first()
         } else {
             None
         }
     }
     /// Full queue, including stable insertion order; inspection has no effects.
     pub fn save(&self) -> Value {
-        let mut events: Vec<_> = self.queue.iter().map(|e| e.0).collect();
-        events.sort();
         json!({"version":2,"now":self.now,"phase":self.phase,"ratio":self.ratio.parts(),"sequence":self.sequence,"lags":self.lags,
-            "events":events.into_iter().map(|e|{let (kind,id)=e.target.fields();json!([e.at,e.sequence,kind,id,e.token])}).collect::<Vec<_>>()})
+            "events":self.queue.iter().map(|e|{let (kind,id)=e.target.fields();json!([e.at,e.sequence,kind,id,e.token])}).collect::<Vec<_>>()})
     }
     pub fn restore(state: &Value) -> Result<Self, String> {
         let integer = |key| {
@@ -350,8 +423,8 @@ impl Timeline {
             .collect::<Result<Vec<_>, _>>()?;
         Self::new(ratio, lags.len())?;
         ratio.advance_phase(phase, 0)?;
-        let mut queue = BinaryHeap::new();
-        let mut seen = std::collections::BTreeSet::new();
+        let mut queue = BTreeSet::new();
+        let mut seen = BTreeSet::new();
         for row in state["events"]
             .as_array()
             .ok_or("invalid timeline events")?
@@ -368,18 +441,19 @@ impl Timeline {
                 Some("device-event") => Target::DeviceEvent(id),
                 Some("device-deadline") => Target::DeviceDeadline(id),
                 Some("processor-deadline") => Target::ProcessorDeadline(id),
+                Some("domain-event") => Target::DomainEvent,
                 _ => return Err("invalid event target kind".into()),
             };
             let token = row[4].as_u64().ok_or("invalid event token")?;
             if at < now || sequence_value >= sequence || !seen.insert(sequence_value) {
                 return Err("invalid timeline event ordering".into());
             }
-            queue.push(Reverse(Event {
+            queue.insert(Event {
                 at,
                 sequence: sequence_value,
                 target,
                 token,
-            }));
+            });
         }
         Ok(Self {
             now,
@@ -419,6 +493,25 @@ mod tests {
         assert_eq!(t.pop_due().unwrap().target, Target::DeviceEvent(0));
         assert_eq!(t.pop_due().unwrap().target, Target::ProcessorDeadline(0));
         assert!(t.pop_due().is_none());
+    }
+    #[test]
+    fn a_worker_can_consume_one_of_several_equal_tick_events() {
+        let mut timeline = Timeline::new(Ratio::new(1, 1).unwrap(), 1).unwrap();
+        timeline.schedule(Target::DeviceEvent(0), 12, 4).unwrap();
+        timeline.schedule(Target::DeviceEvent(0), 5, 1).unwrap();
+        timeline.schedule(Target::DeviceEvent(0), 5, 2).unwrap();
+        timeline.schedule(Target::DeviceEvent(0), 5, 3).unwrap();
+        let events = timeline.device_events_through(5);
+        assert_eq!(events.len(), 3);
+        timeline.cancel_known_event(events[1]);
+        timeline.cancel_known_event(events[1]);
+
+        let mut restored = Timeline::restore(&timeline.save()).unwrap();
+        assert!(restored.advance_waiting(true, None).unwrap());
+        assert_eq!(restored.pop_due(), Some(events[0]));
+        assert_eq!(restored.pop_due(), Some(events[2]));
+        assert_eq!(restored.pop_due(), None);
+        assert_eq!(restored.next_event().unwrap().at, 12);
     }
     #[test]
     fn fractional_clock_is_invariant_under_batching_and_checkpoint_splits() {
@@ -561,5 +654,76 @@ mod tests {
         let before = overflow.save();
         assert!(overflow.advance_instructions(100).is_err());
         assert_eq!(overflow.save(), before);
+    }
+    #[test]
+    fn narrow_clock_arithmetic_equals_the_wide_form() {
+        let values = [
+            0u64,
+            1,
+            2,
+            7,
+            99,
+            1 << 20,
+            (1 << 32) - 1,
+            1 << 32,
+            62_000_000_000,
+            (1 << 62) + 5,
+            u64::MAX - 1,
+            u64::MAX,
+        ];
+        for (numerator, denominator) in [
+            (1u64, 1u64),
+            (7, 2),
+            (5, 5),
+            (1 << 32, 3),
+            (1 << 32, 1 << 32),
+        ] {
+            let ratio = Ratio::new(numerator, denominator).unwrap();
+            for phase in [0, numerator / 2, numerator - 1] {
+                for &entries in &values {
+                    let fraction =
+                        u128::from(phase) + u128::from(entries) * u128::from(denominator);
+                    assert_eq!(
+                        ratio.advance_phase(phase, entries).unwrap(),
+                        (
+                            fraction / u128::from(numerator),
+                            (fraction % u128::from(numerator)) as u64
+                        )
+                    );
+                }
+                for &now in &values {
+                    for &deadline in &values {
+                        let wide = if now >= deadline {
+                            0
+                        } else {
+                            (u128::from(deadline - now) * u128::from(numerator) - u128::from(phase))
+                                .div_ceil(u128::from(denominator))
+                                .min(u128::from(u64::MAX)) as u64
+                        };
+                        assert_eq!(ratio.budget(now, phase, deadline).unwrap(), wide);
+                    }
+                }
+                for &now in &values {
+                    for &lag in &values {
+                        let mut timeline = Timeline::new_at(ratio, 1, now).unwrap();
+                        timeline.phase = phase;
+                        timeline.lags[0] = lag;
+                        let wide = (u128::from(now) * u128::from(numerator) + u128::from(phase))
+                            .checked_sub(u128::from(lag) * u128::from(denominator));
+                        match (timeline.processor_clock(0), wide) {
+                            (Ok(clock), Some(position)) => assert_eq!(
+                                (clock.now, clock.phase),
+                                (
+                                    (position / u128::from(numerator)) as u64,
+                                    (position % u128::from(numerator)) as u64
+                                )
+                            ),
+                            (Err(_), None) => (),
+                            (clock, wide) => panic!("{:?} against {wide:?}", clock.map(|c| c.now)),
+                        }
+                    }
+                }
+            }
+        }
     }
 }

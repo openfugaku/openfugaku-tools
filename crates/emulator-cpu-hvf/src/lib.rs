@@ -1,26 +1,29 @@
 //! Hypervisor.framework execution for AArch64 exact and native interactive runs.
 //!
-//! A Vm is one physical address space. Its Core values remain thread-affine;
-//! callbacks execute on their owner, never on a native vCPU worker. Exact mode
-//! uses host time only to cancel execution. Interactive progress is host
-//! nanoseconds, and guest CNTVCT/CNTV use the host's native virtual counter and
-//! timer.
+//! A Vm is one physical address space. Its Core values remain thread-affine.
+//! Shared MMIO ports can serve device accesses on the native vCPU worker.
+//! Exact mode uses host time to cancel execution. Interactive progress uses
+//! the vCPU execution clock, or the worker's CPU clock when the worker serves
+//! device accesses. The board can scale this progress into guest nanoseconds
+//! for a fixed window. `FUJIMOD_HVF_TIME_SCALE` overrides the scale. The
+//! native virtual counter is anchored at each interactive segment entry.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 mod ffi;
 mod machine;
 mod worker;
 
-use fujimod_emulator_cpu::*;
+use fujimod_emulator_cpu::{code::CodeTracker, *};
 use machine::Machine;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
+use std::num::NonZeroU64;
 use std::rc::Rc;
 use std::sync::{Arc, atomic::Ordering, mpsc};
 use std::thread::JoinHandle;
 use std::{any::Any, ptr::NonNull};
-use worker::{Command, Event, Op, Value};
+use worker::{Event, MmioAccess, MmioUpdates, Op, Value};
 
 /// One process-wide HVF VM; create every processor through this value.
 /// Map/host-memory mutations require all its CPUs to be stopped. Backing
@@ -28,34 +31,73 @@ use worker::{Command, Event, Op, Value};
 #[derive(Clone)]
 pub struct Vm {
     machine: Arc<Machine>,
-    _owner: PhantomData<Rc<()>>,
+    code_tracker: CodeTracker,
 }
 impl Vm {
     pub fn new() -> Result<Self, String> {
+        Self::new_with_code_tracker(CodeTracker::default())
+    }
+    /// The creating thread owns the VM's cores and serves their callbacks,
+    /// so it takes the vCPUs' user-interactive priority too.
+    pub fn new_with_code_tracker(code_tracker: CodeTracker) -> Result<Self, String> {
+        Self::with_shared_state(code_tracker, Default::default())
+    }
+    /// Place the VM and board workers in the same code and exclusive domains.
+    pub fn with_shared_state(
+        code_tracker: CodeTracker,
+        monitors: exclusive::Shared,
+    ) -> Result<Self, String> {
+        let qos = unsafe { ffi::pthread_set_qos_class_self_np(ffi::QOS_CLASS_USER_INTERACTIVE, 0) };
+        if qos != 0 {
+            return Err(format!("set HVF owner QoS: {qos}"));
+        }
         Ok(Self {
-            machine: Machine::create()?,
-            _owner: PhantomData,
+            machine: Machine::create(monitors)?,
+            code_tracker,
         })
     }
     pub fn cpu(&self, model: Model) -> Result<Core, String> {
         if model != Model::ArmV8A {
             return Err("HVF executes AArch64 ArmV8A processors only".into());
         }
-        Core::create(self.machine.clone())
+        Core::create(self.machine.clone(), self.code_tracker.clone())
     }
 }
-#[derive(Clone, Copy)]
+/// A native exit from an isolated diagnostic, before framework emulation.
+#[derive(Clone, Copy, Debug)]
+pub enum NativeExit {
+    Canceled,
+    Exception(Trap),
+    VirtualTimer,
+}
+#[derive(Clone)]
 struct Window {
     end: u64,
     offset: u64,
     callbacks: Mmio,
     permissions: u32,
+    /// Device-published reads, served by the vCPU worker in interactive runs.
+    fast_reads: Arc<[FastMmioRead]>,
+    shared: Option<Arc<dyn SharedMmio>>,
+}
+/// How the owner answers one parked callback.
+enum MmioOutcome {
+    /// Continue with the access retired (`true`), or return the trap to the
+    /// framework with its PC unchanged (`false`). A pause during a
+    /// synchronous run's device callback continues without committing the
+    /// access, so the instruction stays at its PC.
+    Resume(bool),
+    /// Registers to write on the worker: loads, writeback and the next PC.
+    Complete(MmioUpdates),
 }
 pub struct Core {
     worker: Option<JoinHandle<()>>,
     budget_timer: Option<worker::BudgetTimer>,
-    commands: mpsc::Sender<Command>,
+    commands: mpsc::SyncSender<Op>,
+    events: mpsc::Receiver<Event>,
+    replies: mpsc::Receiver<Result<Value, String>>,
     machine: Arc<Machine>,
+    code_tracker: CodeTracker,
     shared: Arc<worker::Shared>,
     identity: Identity,
     native_cpu: u64,
@@ -65,8 +107,12 @@ pub struct Core {
     active_run: RefCell<Option<ActiveRun>>,
     mmio: RefCell<BTreeMap<u64, Window>>,
     running: Cell<bool>,
+    /// The worker waits for this owner, so its published PC and PSTATE are
+    /// current. Cleared whenever the owner lets the vCPU execute.
+    parked: Cell<bool>,
     instruction_hook: Cell<bool>,
     execution_policy: Cell<ExecutionPolicy>,
+    aarch64_model: Cell<Option<arm64::cortex_a53::Config>>,
     _owner: PhantomData<Rc<()>>,
 }
 struct State {
@@ -75,8 +121,6 @@ struct State {
 }
 struct ActiveRun {
     token: RunToken,
-    events: mpsc::Receiver<Event>,
-    reply: mpsc::Receiver<Result<Value, String>>,
     pending_callback: Option<Event>,
     callback_error: Option<ExecutionError>,
     result: Option<Result<Exit, ExecutionError>>,
@@ -94,15 +138,19 @@ impl Snapshot for State {
     }
 }
 impl Core {
-    fn create(machine: Arc<Machine>) -> Result<Self, String> {
-        let (commands, rx) = mpsc::channel();
+    fn create(machine: Arc<Machine>, code_tracker: CodeTracker) -> Result<Self, String> {
+        // The owner issues one command at a time. A run consumes its start
+        // command before asking the owner to service a callback.
+        let (commands, rx) = mpsc::sync_channel(1);
+        let (reply, replies) = mpsc::sync_channel(1);
+        let (event_tx, events) = mpsc::sync_channel(1);
         let (ready_tx, ready) = mpsc::channel();
         let shared = Arc::new(worker::Shared::default());
         let vm = machine.clone();
         let state = shared.clone();
         let worker = std::thread::Builder::new()
             .name("camera-hvf-vcpu".into())
-            .spawn(move || worker::serve(vm, state, rx, ready_tx))
+            .spawn(move || worker::serve(vm, state, rx, reply, event_tx, ready_tx))
             .map_err(|e| e.to_string())?;
         match ready
             .recv()
@@ -121,7 +169,10 @@ impl Core {
                     worker: Some(worker),
                     budget_timer: Some(budget_timer),
                     commands,
+                    events,
+                    replies,
                     machine,
+                    code_tracker,
                     shared,
                     identity: Identity::allocate(),
                     native_cpu,
@@ -131,8 +182,10 @@ impl Core {
                     active_run: RefCell::new(None),
                     mmio: RefCell::new(BTreeMap::new()),
                     running: Cell::new(false),
+                    parked: Cell::new(false),
                     instruction_hook: Cell::new(false),
                     execution_policy: Cell::new(ExecutionPolicy::Exact),
+                    aarch64_model: Cell::new(None),
                     _owner: PhantomData,
                 })
             }
@@ -142,12 +195,71 @@ impl Core {
             }
         }
     }
+    /// Give an isolated native diagnostic another physical view of VM-owned RAM.
+    pub fn map_owned_alias(
+        &self,
+        address: u64,
+        source: u64,
+        bytes: usize,
+        permissions: u32,
+    ) -> Result<(), String> {
+        if self.running.get() || self.execution_policy.get() != ExecutionPolicy::Interactive {
+            return Err("native RAM aliases require a stopped interactive CPU".into());
+        }
+        self.machine
+            .alias_owned(address, source, bytes, permissions)
+    }
+
+    /// Run one native diagnostic interval from the current PC. Report the raw
+    /// architectural exit to the caller that owns the diagnostic semantics.
+    pub fn run_to_native_exit(&self, watchdog_us: u64) -> Result<NativeExit, String> {
+        if watchdog_us == 0
+            || self.execution_policy.get() != ExecutionPolicy::Interactive
+            || self.has_instruction_hooks()
+            || self.running.get()
+            || self.active_run.borrow().is_some()
+        {
+            return Err(
+                "native diagnostics need an idle interactive CPU, no hooks, and a watchdog".into(),
+            );
+        }
+        self.machine.sync_code_watches(&self.code_tracker)?;
+        self.shared.stop.store(false, Ordering::Release);
+        let _watchdog = Watchdog::new(self.native_cpu, watchdog_us, self.shared.clone());
+        match self.rpc(Op::RunToNativeExit)? {
+            Value::NativeExit(exit) => Ok(exit),
+            _ => unreachable!(),
+        }
+    }
     fn rpc(&self, op: Op) -> Result<Value, String> {
-        let (reply, rx) = mpsc::channel();
+        // Every other reply follows the worker publishing its parked state.
+        let resumes = matches!(op, Op::Resume(_) | Op::CompleteMmio(_));
+        self.parked.set(false);
         self.commands
-            .send(Command { op, reply })
+            .send(op)
             .map_err(|_| "HVF worker disconnected")?;
-        rx.recv().map_err(|_| "HVF worker reply disconnected")?
+        let result = handoff_recv(&self.replies).map_err(|_| "HVF worker reply disconnected")?;
+        self.parked.set(!resumes);
+        result
+    }
+    /// Send a response for the ordered synchronous run. The next event is
+    /// already the synchronization point, so this path needs no separate ack.
+    fn send_run_response(&self, op: Op) -> Result<(), String> {
+        self.parked.set(false);
+        self.commands
+            .send(op)
+            .map_err(|_| "HVF worker disconnected".to_string())
+    }
+    /// PC or PSTATE published by the parked worker, without a round trip.
+    fn parked_register(&self, register: Register) -> Option<u64> {
+        if !self.parked.get() || !self.shared.parked_valid.load(Ordering::Acquire) {
+            return None;
+        }
+        match register {
+            Register::Pc => Some(self.shared.parked_pc.load(Ordering::Relaxed)),
+            Register::Pstate => Some(self.shared.parked_pstate.load(Ordering::Relaxed)),
+            _ => None,
+        }
     }
     fn validate_active_run(
         &self,
@@ -175,9 +287,6 @@ impl Core {
         let mut bytes = [0; 8];
         self.read_register(r, &mut bytes)?;
         Ok(u64::from_le_bytes(bytes))
-    }
-    fn set_scalar(&self, r: Register, value: u64) -> Result<(), String> {
-        self.write_register(r, &value.to_le_bytes())
     }
     fn selected(range: HookRange, address: u64) -> bool {
         match range {
@@ -226,11 +335,12 @@ impl Core {
             .checked_add(size as u64)
             .ok_or("MMIO range overflow")?;
         let windows = self.mmio.borrow();
-        let (&base, &w) = windows
+        let (&base, w) = windows
             .range(..=address)
             .next_back()
             .filter(|(_, w)| end <= w.end)
             .ok_or_else(|| format!("unmapped {access:?} at {address:#x}+{size:#x}"))?;
+        let w = w.clone();
         let required = match access {
             Access::Read => 1,
             Access::Write => 2,
@@ -241,52 +351,55 @@ impl Core {
         }
         Ok((base, w))
     }
-    /// Only mapped MMIO data aborts are completed here. Unknown architectural
-    /// traps return to the framework with the faulting PC unchanged.
-    fn mmio_trap(&self, trap: Trap, complete_after_pause: bool) -> Result<bool, ExecutionError> {
-        if !matches!(trap.syndrome >> 26, 0x24 | 0x25) {
-            return Ok(false);
-        }
-        let pc = self.scalar(Register::Pc).map_err(ExecutionError::Backend)?;
-        let mut word = [0; 4];
-        self.read_virtual(pc, Access::Fetch, &mut word)
-            .map_err(ExecutionError::Backend)?;
-        let decoded = arm64::decode_load_store(u32::from_le_bytes(word), pc, |r| {
-            self.scalar(if r == 31 {
-                Register::Sp
-            } else {
-                Register::X(r)
-            })
-        })
-        .map_err(ExecutionError::InvalidInstruction)?;
+    /// Complete a mapped MMIO data abort the worker already decoded. RAM
+    /// transfers return to the framework with the faulting PC unchanged.
+    fn mmio_trap(
+        &self,
+        trap: Trap,
+        access: &MmioAccess,
+        complete_after_pause: bool,
+    ) -> Result<MmioOutcome, ExecutionError> {
         // SIMD/pair transfers spanning RAM are handled by the runtime's
         // protected-memory path. Device callbacks carry scalar widths only.
-        let access = if decoded.load {
+        if access.cache_clean {
+            // Devices receive every access as it executes and nothing between the core and a
+            // device caches it, so a clean by address has nothing to write back. It still
+            // needs a mapped window, as a load from the address would.
+            if let Some(failure) = &access.failure {
+                return Err(failure.clone());
+            }
+            self.window(trap.physical_address, 1, Access::Read)
+                .map_err(|message| ExecutionError::Memory {
+                    fault: if message.starts_with("protected MMIO") {
+                        Fault::ReadProtected
+                    } else {
+                        Fault::ReadUnmapped
+                    },
+                    message,
+                })?;
+            let mut updates = MmioUpdates::new();
+            updates.push((Register::Pc, access.pc.wrapping_add(4)));
+            return Ok(MmioOutcome::Complete(updates));
+        }
+        let kind = if access.load {
             Access::Read
         } else {
             Access::Write
         };
-        let mut transfers = Vec::new();
-        for t in &decoded.transfers {
-            let pa = self
-                .translate(t.address, access)
-                .map_err(ExecutionError::Backend)?;
-            if self
-                .machine
-                .overlaps(pa, pa.saturating_add(t.size as u64))
-                .map_err(ExecutionError::Backend)?
-            {
-                return Ok(false);
+        let mut transfers = arrayvec::ArrayVec::<_, 2>::new();
+        for t in &access.transfers {
+            if t.ram {
+                return Ok(MmioOutcome::Resume(false));
             }
-            if decoded.simd || t.size > 8 {
+            if access.simd || t.size > 8 {
                 return Err(ExecutionError::InvalidInstruction(
                     "SIMD MMIO is unsupported".into(),
                 ));
             }
             let mapping = self
-                .window(pa, t.size as usize, access)
+                .window(t.physical, t.size as usize, kind)
                 .map_err(|message| ExecutionError::Memory {
-                    fault: match (decoded.load, message.starts_with("protected MMIO")) {
+                    fault: match (access.load, message.starts_with("protected MMIO")) {
                         (true, true) => Fault::ReadProtected,
                         (false, true) => Fault::WriteProtected,
                         (true, false) => Fault::ReadUnmapped,
@@ -294,85 +407,118 @@ impl Core {
                     },
                     message,
                 })?;
-            transfers.push((t, pa, mapping));
+            transfers.push((t, mapping));
+        }
+        if let Some(failure) = &access.failure {
+            return Err(failure.clone());
         }
         // Validate the whole operation before invoking any device callback.
         if transfers
             .first()
-            .is_none_or(|(_, pa, _)| *pa != trap.physical_address)
+            .is_none_or(|(t, _)| t.physical != trap.physical_address)
         {
             return Err(ExecutionError::Backend(
                 "HVF data-abort address disagrees with decoded instruction".into(),
             ));
         }
-        let mut updates = Vec::new();
+        let mut updates = MmioUpdates::new();
         // An async pause can arrive while a device callback is already in
         // flight. Finish that guest access so the next run cannot repeat its
         // side effect or lose a loaded value.
-        for (t, pa, (base, w)) in transfers {
-            let offset = w.offset + pa - base;
-            if decoded.load {
+        for (t, (base, w)) in transfers {
+            let offset = w.offset + t.physical - base;
+            if access.load {
                 let raw =
                     unsafe { (w.callbacks.read)(offset, u32::from(t.size), w.callbacks.data) };
                 if !complete_after_pause && self.shared.stop.load(Ordering::Acquire) {
-                    return Ok(true);
-                }
-                let mask = u64::MAX >> (64 - u32::from(t.size) * 8);
-                let mut value = raw & mask;
-                if t.signed {
-                    let shift = 64 - t.size as u32 * 8;
-                    value = ((value << shift) as i64 >> shift) as u64;
-                }
-                if !t.wide {
-                    value &= u32::MAX as u64;
+                    return Ok(MmioOutcome::Resume(true));
                 }
                 if t.register != 31 {
-                    updates.push((Register::X(t.register), value));
+                    updates.push((Register::X(t.register), t.loaded(raw)));
                 }
             } else {
-                let value = if t.register == 31 {
-                    0
-                } else {
-                    self.scalar(Register::X(t.register))
-                        .map_err(ExecutionError::Backend)?
-                };
                 let mask = u64::MAX >> (64 - u32::from(t.size) * 8);
                 unsafe {
-                    (w.callbacks.write)(offset, u32::from(t.size), value & mask, w.callbacks.data);
+                    (w.callbacks.write)(
+                        offset,
+                        u32::from(t.size),
+                        t.store & mask,
+                        w.callbacks.data,
+                    );
                 }
                 if !complete_after_pause && self.shared.stop.load(Ordering::Acquire) {
-                    return Ok(true);
+                    return Ok(MmioOutcome::Resume(true));
                 }
             }
         }
-        for (register, value) in updates {
-            self.set_scalar(register, value)
-                .map_err(ExecutionError::Backend)?;
+        if let Some((r, v)) = access.writeback {
+            updates.push((worker::base_register(r), v));
         }
-        if let Some((r, v)) = decoded.writeback {
-            self.set_scalar(
-                if r == 31 {
-                    Register::Sp
-                } else {
-                    Register::X(r)
-                },
-                v,
-            )
-            .map_err(ExecutionError::Backend)?;
-        }
-        self.set_scalar(Register::Pc, pc.wrapping_add(4))
-            .map_err(ExecutionError::Backend)?;
-        Ok(true)
+        updates.push((Register::Pc, access.pc.wrapping_add(4)));
+        Ok(MmioOutcome::Complete(updates))
     }
-    fn publish_device_ranges(&self) {
+    fn callback_outcome(
+        &self,
+        event: Event,
+        complete_after_pause: bool,
+    ) -> Result<MmioOutcome, ExecutionError> {
+        match event {
+            Event::Before(pc) => {
+                self.before(pc);
+                Ok(MmioOutcome::Resume(true))
+            }
+            Event::Trap => Ok(MmioOutcome::Resume(false)),
+            Event::Mmio(trap, access) => self.mmio_trap(trap, &access, complete_after_pause),
+            Event::CodeWrite(trap) => {
+                self.machine
+                    .complete_code_write(&self.code_tracker, trap, || {
+                        match self.rpc(Op::StepCodeWrite)? {
+                            Value::CodeWriteStep(next) => Ok(next),
+                            _ => unreachable!(),
+                        }
+                    })?;
+                Ok(MmioOutcome::Resume(true))
+            }
+            Event::CodeWritten { address, size } => {
+                self.machine
+                    .note_code_write(&self.code_tracker, address, size)?;
+                Ok(MmioOutcome::Resume(true))
+            }
+            Event::Done(_) => unreachable!("completion events cannot become callbacks"),
+        }
+    }
+    /// Answer a parked callback: resume, or retire the MMIO access in the
+    /// same worker round trip.
+    fn resume(&self, outcome: MmioOutcome) -> Result<(), ExecutionError> {
+        match outcome {
+            MmioOutcome::Resume(handled) => self.rpc(Op::Resume(handled)),
+            MmioOutcome::Complete(updates) => self.rpc(Op::CompleteMmio(updates)),
+        }
+        .map(|_| ())
+        .map_err(ExecutionError::Backend)
+    }
+    fn publish_device_ranges(&self) -> Result<(), String> {
+        let windows = self.mmio.borrow();
         self.machine.devices(
             self.identity,
-            self.mmio
-                .borrow()
-                .iter()
-                .map(|(&base, w)| (base, w.end))
-                .collect(),
+            windows.iter().map(|(&base, w)| (base, w.end)).collect(),
         );
+        let fast = windows
+            .iter()
+            .filter(|(_, w)| {
+                w.shared.is_some() || (!w.fast_reads.is_empty() && w.permissions & 1 != 0)
+            })
+            .map(|(&base, w)| worker::FastWindow {
+                base,
+                end: w.end,
+                offset: w.offset,
+                reads: w.fast_reads.clone(),
+                permissions: w.permissions,
+                shared: w.shared.clone(),
+            })
+            .collect();
+        drop(windows);
+        self.rpc(Op::FastWindows(fast)).map(|_| ())
     }
     fn device_range(address: u64, bytes: usize) -> Result<u64, String> {
         if bytes == 0 {
@@ -415,14 +561,20 @@ impl Core {
         for base in keys {
             let w = windows.remove(&base).unwrap();
             if base < address {
-                windows.insert(base, Window { end: address, ..w });
+                windows.insert(
+                    base,
+                    Window {
+                        end: address,
+                        ..w.clone()
+                    },
+                );
             }
             if w.end > end {
                 windows.insert(
                     end,
                     Window {
                         offset: w.offset + end - base,
-                        ..w
+                        ..w.clone()
                     },
                 );
             }
@@ -440,11 +592,34 @@ impl Core {
             }
         }
         drop(windows);
-        self.publish_device_ranges();
+        self.publish_device_ranges()?;
         Ok(true)
     }
 }
 impl Cpu for Core {
+    fn set_poll_loops(&self, enabled: bool) -> Result<(), String> {
+        if self.running.get() {
+            return Err("poll-loop configuration requires a stopped processor".into());
+        }
+        self.rpc(Op::PollLoops(enabled))?;
+        Ok(())
+    }
+    fn configure_aarch64_model(&self, config: arm64::cortex_a53::Config) -> Result<(), String> {
+        if self.running.get() || self.execution_policy.get() != ExecutionPolicy::Exact {
+            return Err("AArch64 model configuration requires a stopped Exact processor".into());
+        }
+        self.rpc(Op::ConfigureAarch64Model(config))?;
+        self.aarch64_model.set(Some(config));
+        Ok(())
+    }
+    fn aarch64_model_state(&self) -> Result<Option<arm64::cortex_a53::State>, String> {
+        // The model state lives with the vCPU worker; this engine receives
+        // portable cores but does not hand them to another engine.
+        if self.aarch64_model.get().is_some() {
+            return Err("HVF does not export its AArch64 model state to another engine".into());
+        }
+        Ok(None)
+    }
     fn set_execution_policy(&self, policy: ExecutionPolicy) -> Result<(), String> {
         if self.running.get() {
             return Err("execution policy requires a stopped processor".into());
@@ -452,7 +627,46 @@ impl Cpu for Core {
         if policy == ExecutionPolicy::Interactive && self.has_instruction_hooks() {
             return Err("interactive execution cannot observe instructions".into());
         }
+        if policy == ExecutionPolicy::Interactive && self.aarch64_model.get().is_some() {
+            return Err("configured AArch64 model requires Exact execution on HVF".into());
+        }
         self.execution_policy.set(policy);
+        // Published reads bypass the owner only in interactive runs; exact
+        // execution keeps every access on the device's read callback.
+        for window in self.mmio.borrow().values() {
+            for read in window.fast_reads.iter() {
+                read.set_enabled(policy == ExecutionPolicy::Interactive);
+            }
+        }
+        Ok(())
+    }
+    fn set_guest_clock(&self, clock: Clock) -> Result<(), String> {
+        self.set_window_guest_clock(clock, NonZeroU64::MIN)
+    }
+    fn set_window_guest_clock(
+        &self,
+        clock: Clock,
+        native_time_scale: NonZeroU64,
+    ) -> Result<(), String> {
+        if self.running.get() {
+            return Err("guest clock anchor requires a stopped processor".into());
+        }
+        *self
+            .shared
+            .guest_clock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((clock, native_time_scale));
+        Ok(())
+    }
+    fn set_fast_counters(&self, counters: Option<FastCounters>) -> Result<(), String> {
+        if self.running.get() {
+            return Err("fast counters require a stopped processor".into());
+        }
+        *self
+            .shared
+            .fast_counters
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = counters;
         Ok(())
     }
     fn exclusive_domain(&self) -> Option<fujimod_emulator_cpu::exclusive::Shared> {
@@ -464,9 +678,14 @@ impl Cpu for Core {
     fn model(&self) -> Model {
         Model::ArmV8A
     }
+    fn aarch64_scr_ns(&self) -> Result<bool, String> {
+        // Hypervisor.framework runs the virtual CPU in Non-secure EL0/EL1.
+        Ok(true)
+    }
     fn features(&self) -> Features {
         Features {
             asynchronous_runs: true,
+            guest_clock: true,
             instruction_limit: true,
             shared_physical_maps: true,
             instruction_progress: true,
@@ -477,6 +696,14 @@ impl Cpu for Core {
         }
     }
     fn read_register(&self, register: Register, out: &mut [u8]) -> Result<usize, String> {
+        if let Some(value) = self.parked_register(register) {
+            let bytes = value.to_le_bytes();
+            let out = out
+                .get_mut(..bytes.len())
+                .ok_or_else(|| format!("register buffer needs {} bytes", bytes.len()))?;
+            out.copy_from_slice(&bytes);
+            return Ok(bytes.len());
+        }
         match self.rpc(Op::Read(register))? {
             Value::Bytes(bytes) if out.len() >= bytes.len() => {
                 out[..bytes.len()].copy_from_slice(&bytes);
@@ -530,7 +757,9 @@ impl Cpu for Core {
         Ok(())
     }
     fn write_memory(&self, address: u64, bytes: &[u8]) -> Result<(), String> {
-        self.machine.write(address, bytes)
+        self.machine.write(address, bytes)?;
+        self.machine
+            .note_code_write(&self.code_tracker, address, bytes.len())
     }
     fn memory_written(&self, address: u64, bytes: usize) -> Result<(), String> {
         self.machine.written(Some((address, bytes)))
@@ -590,6 +819,15 @@ impl Cpu for Core {
         self.machine.zeroed(address, bytes, permissions)
     }
     unsafe fn map_mmio(&self, address: u64, bytes: usize, callbacks: Mmio) -> Result<(), String> {
+        unsafe { self.map_mmio_fast(address, bytes, callbacks, Vec::new()) }
+    }
+    unsafe fn map_mmio_fast(
+        &self,
+        address: u64,
+        bytes: usize,
+        callbacks: Mmio,
+        mut fast_reads: Vec<FastMmioRead>,
+    ) -> Result<(), String> {
         let end = Self::device_range(address, bytes)?;
         if self.machine.overlaps(address, end)?
             || self
@@ -600,6 +838,7 @@ impl Cpu for Core {
         {
             return Err("MMIO mapping overlaps an existing range".into());
         }
+        fast_reads.sort_by_key(|read| read.register_offset);
         self.mmio.borrow_mut().insert(
             address,
             Window {
@@ -607,10 +846,29 @@ impl Cpu for Core {
                 offset: 0,
                 callbacks,
                 permissions: 3,
+                shared: None,
+                fast_reads: {
+                    let interactive = self.execution_policy.get() == ExecutionPolicy::Interactive;
+                    for read in &fast_reads {
+                        read.set_enabled(interactive);
+                    }
+                    fast_reads.into()
+                },
             },
         );
-        self.publish_device_ranges();
-        Ok(())
+        self.publish_device_ranges()
+    }
+    unsafe fn map_mmio_shared(
+        &self,
+        address: u64,
+        bytes: usize,
+        callbacks: Mmio,
+        fast_reads: Vec<FastMmioRead>,
+        shared: Arc<dyn SharedMmio>,
+    ) -> Result<(), String> {
+        unsafe { self.map_mmio_fast(address, bytes, callbacks, fast_reads)? };
+        self.mmio.borrow_mut().get_mut(&address).unwrap().shared = Some(shared);
+        self.publish_device_ranges()
     }
     fn unmap(&self, address: u64, bytes: usize) -> Result<(), String> {
         if self.mmio_change(address, bytes, None)? {
@@ -648,53 +906,48 @@ impl Cpu for Core {
                 "interactive execution cannot observe instructions".into(),
             ));
         }
+        self.machine.sync_code_watches(&self.code_tracker)?;
         self.shared.stop.store(false, Ordering::Release);
         self.shared.deadline.store(false, Ordering::Release);
         let _watchdog = Watchdog::new(self.native_cpu, request.watchdog_us, self.shared.clone());
-        let (events, event_rx) = mpsc::channel();
-        let (reply, rx) = mpsc::channel();
         let observe = self.has_instruction_hooks();
+        self.parked.set(false);
         self.commands
-            .send(Command {
-                op: Op::Run(request, policy, observe, events),
-                reply,
-            })
+            .send(Op::Run(request, policy, observe, None))
             .map_err(|_| ExecutionError::Backend("HVF worker disconnected".into()))?;
         let mut error = None;
-        while let Ok(event) = event_rx.recv() {
-            match event {
-                Event::Before(pc) => {
-                    self.before(pc);
-                    self.rpc(Op::Resume(true))
-                        .map_err(ExecutionError::Backend)?;
-                }
-                Event::Trap(trap) => {
-                    let handled = match self.mmio_trap(trap, false) {
-                        Ok(handled) => handled,
-                        Err(e) => {
-                            error = Some(e);
-                            false
-                        }
-                    };
-                    self.rpc(Op::Resume(handled))
-                        .map_err(ExecutionError::Backend)?;
-                }
-                Event::Done => break,
+        loop {
+            let event = handoff_recv(&self.events).map_err(|_| {
+                ExecutionError::Backend("HVF worker disconnected during run".into())
+            })?;
+            self.parked.set(true);
+            if let Event::Done(result) = event {
+                return error.map_or(result, Err);
             }
-        }
-        if let Some(e) = error {
-            return Err(e);
-        }
-        match rx
-            .recv()
-            .map_err(|_| ExecutionError::Backend("HVF run reply disconnected".into()))?
-            .map_err(ExecutionError::Backend)?
-        {
-            Value::Exit(exit) => exit,
-            _ => unreachable!(),
+            let outcome = self.callback_outcome(event, false).unwrap_or_else(|err| {
+                error.get_or_insert(err);
+                MmioOutcome::Resume(false)
+            });
+            let response = match outcome {
+                MmioOutcome::Resume(handled) => Op::RunResume(handled),
+                MmioOutcome::Complete(updates) => Op::RunCompleteMmio(updates),
+            };
+            self.send_run_response(response)
+                .map_err(ExecutionError::Backend)?;
         }
     }
     fn start_run(&self, request: Run) -> Result<RunToken, ExecutionError> {
+        self.try_start_run(request)?
+            .ok_or_else(|| "HVF code watches require parked vCPUs".into())
+    }
+    fn try_start_run(&self, request: Run) -> Result<Option<RunToken>, ExecutionError> {
+        self.try_start_window_run(request, None)
+    }
+    fn try_start_window_run(
+        &self,
+        request: Run,
+        start: Option<Arc<RunStart>>,
+    ) -> Result<Option<RunToken>, ExecutionError> {
         if self.execution_policy.get() != ExecutionPolicy::Interactive {
             return Err(ExecutionError::Backend(
                 "asynchronous HVF runs require interactive execution policy".into(),
@@ -711,6 +964,14 @@ impl Cpu for Core {
                 "interactive execution cannot observe instructions".into(),
             ));
         }
+        match self.machine.try_sync_code_watches(&self.code_tracker) {
+            Ok(true) => (),
+            result => {
+                self.running.set(false);
+                result?;
+                return Ok(None);
+            }
+        }
 
         let sequence = self.next_run.get();
         self.next_run.set(sequence.wrapping_add(1).max(1));
@@ -720,14 +981,11 @@ impl Cpu for Core {
         self.shared.progress.store(0, Ordering::Relaxed);
         self.shared.measured.store(false, Ordering::Relaxed);
         let watchdog = Watchdog::new(self.native_cpu, request.watchdog_us, self.shared.clone());
-        let (events, event_rx) = mpsc::channel();
-        let (reply, reply_rx) = mpsc::channel();
+        let start = start.map(|start| self.machine.join_native_cohort(start, self.native_cpu));
+        self.parked.set(false);
         if self
             .commands
-            .send(Command {
-                op: Op::Run(request, ExecutionPolicy::Interactive, false, events),
-                reply,
-            })
+            .send(Op::Run(request, ExecutionPolicy::Interactive, false, start))
             .is_err()
         {
             self.running.set(false);
@@ -736,14 +994,12 @@ impl Cpu for Core {
         }
         *self.active_run.borrow_mut() = Some(ActiveRun {
             token,
-            events: event_rx,
-            reply: reply_rx,
             pending_callback: None,
             callback_error: None,
             result: None,
             watchdog: Some(watchdog),
         });
-        Ok(token)
+        Ok(Some(token))
     }
 
     fn poll_run(&self, run: RunToken) -> Result<RunStatus, ExecutionError> {
@@ -755,30 +1011,19 @@ impl Cpu for Core {
         if let Some(result) = &state.result {
             return Ok(RunStatus::Complete(result.clone()));
         }
-        match state.events.try_recv() {
-            Ok(event @ (Event::Before(_) | Event::Trap(_))) => {
-                state.pending_callback = Some(event);
-                Ok(RunStatus::CallbackPending)
-            }
-            Ok(Event::Done) => {
-                let result = match state.reply.try_recv() {
-                    Ok(Ok(Value::Exit(result))) => result,
-                    Ok(Ok(_)) => Err(ExecutionError::Backend(
-                        "HVF run returned an invalid completion value".into(),
-                    )),
-                    Ok(Err(error)) => Err(ExecutionError::Backend(error)),
-                    Err(mpsc::TryRecvError::Empty) => Err(ExecutionError::Backend(
-                        "HVF completion arrived before its run result".into(),
-                    )),
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        Err(ExecutionError::Backend("HVF run reply disconnected".into()))
-                    }
-                };
+        match self.events.try_recv() {
+            Ok(Event::Done(result)) => {
+                self.parked.set(true);
                 let result = state.callback_error.take().map_or(result, Err);
                 state.result = Some(result.clone());
                 state.watchdog.take();
                 self.running.set(false);
                 Ok(RunStatus::Complete(result))
+            }
+            Ok(event) => {
+                state.pending_callback = Some(event);
+                self.parked.set(true);
+                Ok(RunStatus::CallbackPending)
             }
             Err(mpsc::TryRecvError::Empty) => Ok(RunStatus::Running),
             Err(mpsc::TryRecvError::Disconnected) => {
@@ -809,26 +1054,31 @@ impl Cpu for Core {
             .ok_or_else(|| {
                 ExecutionError::Backend("HVF run has no parked callback to service".into())
             })?;
-        let handled = match event {
-            Event::Before(pc) => {
-                self.before(pc);
-                true
+        let outcome = match self.callback_outcome(event, true) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                self.validate_active_run(run)?
+                    .as_mut()
+                    .unwrap()
+                    .callback_error = Some(error);
+                MmioOutcome::Resume(false)
             }
-            Event::Trap(trap) => match self.mmio_trap(trap, true) {
-                Ok(handled) => handled,
-                Err(error) => {
-                    self.validate_active_run(run)?
-                        .as_mut()
-                        .unwrap()
-                        .callback_error = Some(error);
-                    false
-                }
-            },
-            Event::Done => unreachable!("completion events cannot become callbacks"),
         };
-        self.rpc(Op::Resume(handled))
-            .map_err(ExecutionError::Backend)?;
-        Ok(())
+        self.resume(outcome)
+    }
+
+    fn pending_callback_runs_beside_peers(&self, run: RunToken) -> bool {
+        // A code write reprotects pages, which needs every vCPU parked.
+        self.validate_active_run(run).is_ok_and(|active| {
+            !matches!(
+                active.as_ref().and_then(|a| a.pending_callback.as_ref()),
+                None | Some(Event::CodeWrite(_))
+            )
+        }) && self.machine.code_watches_current(&self.code_tracker)
+    }
+
+    fn runs_beside_peers(&self) -> bool {
+        self.machine.code_watches_current(&self.code_tracker)
     }
 
     fn cancel_pending_callback(&self, run: RunToken) -> Result<(), ExecutionError> {
@@ -895,14 +1145,30 @@ impl Cpu for Core {
         self.stop()
     }
     fn set_interrupt(&self, line: Interrupt, asserted: bool) -> Result<(), String> {
+        if self.shared.interrupt_registers.get().is_some() {
+            self.shared.interrupt_pins.set(line, asserted);
+            return Ok(());
+        }
         self.rpc(Op::Interrupt(line, asserted))?;
         Ok(())
+    }
+    fn interrupt_pins(&self) -> Option<Arc<InterruptPins>> {
+        Some(self.shared.interrupt_pins.clone())
+    }
+    fn set_interrupt_register_port(
+        &self,
+        port: Arc<dyn InterruptRegisterPort>,
+    ) -> Result<(), String> {
+        self.shared
+            .interrupt_registers
+            .set(port)
+            .map_err(|_| "HVF interrupt port already installed".into())
     }
     fn snapshot(&self, _previous: Option<&dyn Snapshot>) -> Result<Box<dyn Snapshot>, String> {
         match self.rpc(Op::Snapshot)? {
             Value::Registers(registers) => Ok(Box::new(State {
                 owner: self.identity,
-                registers,
+                registers: *registers,
             })),
             _ => unreachable!(),
         }
@@ -913,13 +1179,25 @@ impl Cpu for Core {
             .downcast_ref::<State>()
             .filter(|s| s.owner == self.identity)
             .ok_or("snapshot belongs to a different CPU")?;
-        self.rpc(Op::Restore(state.registers.clone()))?;
+        self.rpc(Op::Restore(Box::new(state.registers.clone())))?;
         Ok(())
     }
     fn import_snapshot(&self, bytes: &[u8]) -> Result<Box<dyn Snapshot>, String> {
+        let registers = worker::Registers::import(bytes)?;
+        registers.validate_model(self.aarch64_model.get())?;
+        let affinity = self
+            .aarch64_model
+            .get()
+            .map(|_| {
+                self.scalar(Register::Arm64System(arm::SystemRegister::from_encoding(
+                    arm64::cortex_a53::MPIDR_EL1,
+                )))
+            })
+            .transpose()?;
+        registers.validate_affinity(affinity)?;
         Ok(Box::new(State {
             owner: self.identity,
-            registers: worker::Registers::import(bytes)?,
+            registers,
         }))
     }
     unsafe fn install_hook(&self, hook: Hook) -> Result<HookId, String> {
@@ -994,7 +1272,29 @@ impl Cpu for Core {
         Err("HVF store observation is unsupported".into())
     }
     fn exit_counters(&self) -> Result<BTreeMap<&'static str, u64>, String> {
-        Ok(BTreeMap::new())
+        let Some(counters) = self.shared.execution_counters.as_ref() else {
+            return Ok(BTreeMap::new());
+        };
+        let mut result = BTreeMap::new();
+        for (index, name) in [
+            "hv_vcpu_run_exit_canceled",
+            "hv_vcpu_run_exit_exception",
+            "hv_vcpu_run_exit_vtimer_activated",
+            "hv_vcpu_run_exit_unknown",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            result.insert(name, counters.exit_reason(index));
+        }
+        for (ec, name) in worker::EXCEPTION_CLASS_COUNTER_NAMES.iter().enumerate() {
+            let count = counters.exception_class(ec);
+            if count != 0 {
+                result.insert(*name, count);
+            }
+        }
+        result.insert("hv_vcpu_run_elapsed_ns", counters.elapsed_ns());
+        Ok(result)
     }
 }
 /// The SDK permits cancellation from another thread. Join the watchdog before
@@ -1048,15 +1348,10 @@ impl Drop for Core {
                 if active.pending_callback.take().is_some() {
                     let _ = self.rpc(Op::Resume(false));
                 }
-                loop {
-                    match active.events.recv() {
-                        Ok(Event::Before(_) | Event::Trap(_)) => {
-                            let _ = self.rpc(Op::Resume(false));
-                        }
-                        Ok(Event::Done) | Err(_) => break,
-                    }
+                while let Ok(Event::Before(_) | Event::Trap | Event::Mmio(..)) = self.events.recv()
+                {
+                    let _ = self.rpc(Op::Resume(false));
                 }
-                let _ = active.reply.recv();
             }
             active.watchdog.take();
         }

@@ -2,12 +2,12 @@
 //! its declared white luminance supplies absolute cd/m². Sensor signal is
 //! irradiance * integration time * analog gain, clipped at the ADC full well.
 use fujimod_emulator_devices::parts::optics::ApertureHandle;
-use fujimod_emulator_imaging::exposure::{Calibration, Exposure, ExposureHandle};
+use fujimod_emulator_imaging::exposure::{Calibration, Exposure, ExposureHandle, NormalizedRgb};
 use fujimod_emulator_imaging::scene::noise::SensorNoise;
 use fujimod_emulator_imaging::scene::{
     Frame, FramePixels, SensorFramesHandle, frames::SensorExposure,
 };
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 pub(super) type NoiseResponse = Option<(SensorNoise, f64)>;
 #[inline(always)]
@@ -18,14 +18,20 @@ pub(super) fn adc(signal: f64, noise: NoiseResponse, x: usize, y: usize, color: 
     }
 }
 
-#[inline]
-fn srgb_linear(byte: u8) -> f64 {
-    let s = f64::from(byte) / 255.;
-    if s <= 0.04045 {
-        s / 12.92
-    } else {
-        libm::pow((s + 0.055) / 1.055, 2.4)
-    }
+static SRGB_LINEAR: LazyLock<[f64; 256]> = LazyLock::new(|| {
+    std::array::from_fn(|byte| {
+        let s = byte as f64 / 255.;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            libm::pow((s + 0.055) / 1.055, 2.4)
+        }
+    })
+});
+
+fn signal_table(response_scale: [f64; 3]) -> [[f64; 256]; 3] {
+    let linear = &*SRGB_LINEAR;
+    response_scale.map(|scale| std::array::from_fn(|byte| linear[byte] * scale))
 }
 
 /// Derived optical pixels retain their full-scene law even when a readout
@@ -120,6 +126,9 @@ pub struct ExposedFrame {
     pub focus_shift_mm: Option<f64>,
     pub view: Option<fujimod_emulator_imaging::scene::view::View>,
     pub(super) filtered: Option<Filtered>,
+    /// The sensor integrated behind a closed shutter for `exposure.seconds`:
+    /// no light reaches it, so samples read black plus charge noise.
+    closed: bool,
 }
 impl ExposedFrame {
     pub(super) fn noise_response(&self) -> NoiseResponse {
@@ -137,6 +146,7 @@ impl ExposedFrame {
             && (self.frame.noise.is_none() || self.response_scale == other.response_scale)
             && self.focus_shift_mm == other.focus_shift_mm
             && self.aperture_squared == other.aperture_squared
+            && self.closed == other.closed
             && match (&self.filtered, &other.filtered) {
                 (None, None) => true,
                 (Some(a), Some(b)) => a.same_pixels(b),
@@ -207,35 +217,90 @@ impl ExposedFrame {
                 scale * calibration.full_scale as f64 * 256. / calibration.reference_white[c] as f64
             }),
         };
+        Self::with_response(
+            frame,
+            exposure,
+            aperture_squared,
+            calibration.color_sample_weights,
+            response_scale,
+        )
+    }
+
+    /// Form RGB ADC samples directly from the declared response. The unit
+    /// exposure is internal to the readout and is never published as metering.
+    pub(crate) fn from_normalized_rgb(
+        frame: Arc<Frame>,
+        calibration: NormalizedRgb,
+    ) -> Result<Self, String> {
+        if !matches!(frame.pixels, FramePixels::Rgb24(_)) || frame.noise.is_some() {
+            return Err("normalized preview requires noiseless sRGB input".into());
+        }
+        let response = calibration
+            .reference_white
+            .map(|white| f64::from(calibration.full_scale) * 256. / f64::from(white));
+        Self::with_response(
+            frame,
+            Exposure {
+                seconds: 1.,
+                analog_gain: 1.,
+            },
+            1.,
+            calibration.color_sample_weights,
+            response,
+        )
+    }
+
+    fn with_response(
+        frame: Arc<Frame>,
+        exposure: Exposure,
+        aperture_squared: f64,
+        color_sample_weights: [u8; 3],
+        response_scale: [f64; 3],
+    ) -> Result<Self, String> {
         if response_scale.iter().any(|v| !v.is_finite() || *v < 0.) {
             return Err("physical radiance exceeds finite sensor response".into());
         }
-        let response = std::array::from_fn(|c| {
-            std::array::from_fn(|v| {
-                libm::rint(srgb_linear(v as u8) * response_scale[c])
-                    .clamp(0., 16383.) as u16
-            })
-        });
-        let signal = std::array::from_fn(|c| {
-            std::array::from_fn(|v| srgb_linear(v as u8) * response_scale[c])
-        });
+        let signal = signal_table(response_scale);
+        let response =
+            signal.map(|channel| channel.map(|value| libm::rint(value).clamp(0., 16383.) as u16));
         Ok(Self {
             frame,
             exposure,
             aperture_squared,
-            color_sample_weights: calibration.color_sample_weights,
+            color_sample_weights,
             response,
             signal,
             response_scale,
             focus_shift_mm: None,
             view: None,
             filtered: None,
+            closed: false,
         })
+    }
+    /// The same integration with the shutter closed, as in a long-exposure
+    /// dark frame. Recorded RAW input has no radiance to withhold.
+    pub fn close_shutter(mut self) -> Result<Self, String> {
+        if matches!(self.frame.pixels, FramePixels::Raw16(_)) {
+            return Err("a closed-shutter exposure needs radiance input".into());
+        }
+        self.response_scale = [0.; 3];
+        self.signal = [[0.; 256]; 3];
+        self.response = [[0; 256]; 3];
+        self.filtered = None;
+        self.closed = true;
+        Ok(self)
+    }
+    pub fn shutter_closed(&self) -> bool {
+        self.closed
     }
     /// Counts per unit of mosaic radiance: sensor counts = radiance × seconds /
     /// f_number² × analog_gain, with aperture_squared = f_number².
     fn mosaic_gain(&self) -> f64 {
-        mosaic_gain(self.exposure, self.aperture_squared)
+        if self.closed {
+            0.
+        } else {
+            mosaic_gain(self.exposure, self.aperture_squared)
+        }
     }
     pub fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
         let response: Vec<u16> = self.response.iter().flatten().copied().collect();
@@ -255,6 +320,7 @@ impl ExposedFrame {
                     }
                     _ => [self.frame.width, self.frame.height],
                 }),
+                self.closed,
             ),
         )?
         .with_children(vec![self.frame.checkpoint()?])
@@ -272,6 +338,7 @@ impl ExposedFrame {
             focus_shift_mm,
             view,
             filtered,
+            closed,
         ): (
             Exposure,
             f64,
@@ -281,6 +348,7 @@ impl ExposedFrame {
             Option<f64>,
             Option<fujimod_emulator_imaging::scene::view::View>,
             Option<[usize; 2]>,
+            bool,
         ) = saved.decode("exposed-frame")?;
         if !exposure.seconds.is_finite()
             || exposure.seconds <= 0.
@@ -295,6 +363,7 @@ impl ExposedFrame {
             || focus_shift_mm.is_some_and(|v| !v.is_finite())
             || saved.children().len() != 1
             || saved.blobs().len() != usize::from(filtered.is_some())
+            || closed && (response.iter().any(|v| *v != 0) || response_scale != [0.; 3])
         {
             return Err("invalid exposed-frame checkpoint response or geometry".into());
         }
@@ -322,13 +391,12 @@ impl ExposedFrame {
             aperture_squared,
             color_sample_weights,
             response: std::array::from_fn(|c| std::array::from_fn(|i| response[c * 256 + i])),
-            signal: std::array::from_fn(|c| {
-                std::array::from_fn(|i| srgb_linear(i as u8) * response_scale[c])
-            }),
+            signal: signal_table(response_scale),
             response_scale,
             focus_shift_mm,
             view,
             filtered,
+            closed,
         })
     }
     #[inline]
@@ -405,6 +473,36 @@ impl ExposedFrame {
             }),
         }
     }
+    /// Column (axis 0) or row (axis 1) of the source raster under `value` of a
+    /// raster `grid` samples wide or high, for `sample_source` of an exposure
+    /// without prepared pixels: those can have a raster of their own.
+    pub fn source_position(&self, axis: usize, value: usize, grid: usize) -> usize {
+        let source = [self.frame.width, self.frame.height][axis];
+        self.coordinate(axis, value, grid, source)
+    }
+    /// One color per sample of a mosaic row: `out[i]` is color `colors[i % 6]`
+    /// of `sample_source(columns[i], sy)`.
+    pub fn sample_colors(&self, sy: usize, columns: &[usize], colors: [usize; 6], out: &mut [u16]) {
+        let samples = columns.chunks(6).zip(out.chunks_mut(6));
+        if let (FramePixels::Rgb24(pixels), None, None) =
+            (&self.frame.pixels, &self.filtered, self.frame.noise)
+        {
+            let pitch = self.frame.width * 3;
+            let row = &pixels[sy * pitch..][..pitch];
+            let response = colors.map(|c| &self.response[c]);
+            for (columns, out) in samples {
+                for (i, (sx, out)) in columns.iter().zip(out).enumerate() {
+                    *out = response[i][usize::from(row[sx * 3 + colors[i]])];
+                }
+            }
+            return;
+        }
+        for (columns, out) in samples {
+            for (i, (sx, out)) in columns.iter().zip(out).enumerate() {
+                *out = self.sample_source(*sx, sy)[colors[i]];
+            }
+        }
+    }
     pub fn sample_dimensions(&self) -> [usize; 2] {
         match &self.filtered {
             Some(Filtered::Grid(dimensions, _) | Filtered::BinnedReadout(dimensions, _)) => {
@@ -469,7 +567,8 @@ impl ExposedFrame {
     }
     pub fn physical_state(&self) -> serde_json::Value {
         let mut state = serde_json::json!({"exposure":self.exposure,"aperture_squared":self.aperture_squared,
-            "white_luminance":self.frame.white_luminance,"focus_shift_mm":self.focus_shift_mm});
+            "white_luminance":self.frame.white_luminance,"focus_shift_mm":self.focus_shift_mm,
+            "shutter_closed":self.closed});
         if let Some(noise) = self.frame.noise {
             state["noise"] = serde_json::json!(noise);
         }
@@ -480,7 +579,7 @@ impl ExposedFrame {
         serde_json::json!({"frame":self.frame.fingerprint(),"exposure":self.exposure,
             "aperture_squared":self.aperture_squared,"color_sample_weights":self.color_sample_weights,
             "focus_shift_mm":self.focus_shift_mm,"view":self.view,"response_scale":self.response_scale,
-            "filtered":self.filtered.as_ref().map(|pixels|fujimod_emulator_devices::state::bytes(&pixels.materialize())),
+            "shutter_closed":self.closed,"filtered":self.filtered.as_ref().map(|pixels|fujimod_emulator_devices::state::bytes(&pixels.materialize())),
             "sample_dimensions":self.sample_dimensions(),
             "response":fujimod_emulator_devices::state::words16(&response)})
     }
@@ -585,6 +684,16 @@ mod tests {
         dark.white_luminance /= 2.;
         frames.lock().unwrap().set_frame(dark);
         assert_eq!(shot().sample(0, 0, [1, 1])[0], base);
+        // The same integration behind a closed shutter reads black and keeps
+        // its time through a checkpoint.
+        let closed = shot().close_shutter().unwrap();
+        assert_eq!(closed.sample(0, 0, [1, 1]), [0; 3]);
+        assert_eq!(closed.exposure.seconds, 0.002);
+        let restored = ExposedFrame::from_checkpoint(&closed.checkpoint().unwrap()).unwrap();
+        assert!(restored.shutter_closed());
+        assert_eq!(restored.exposure, closed.exposure);
+        assert_eq!(restored.sample(0, 0, [1, 1]), [0; 3]);
+        assert!(!closed.same_samples(&shot()));
     }
 }
 

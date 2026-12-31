@@ -78,11 +78,26 @@ impl CardMedium {
         max_bytes: usize,
     ) -> PyResult<Bound<'py, PyBytes>> {
         if !(1..=fat::MAX_BYTES).contains(&max_bytes) {
-            return Err(error("Card read bound must be 1..64 MiB".into()));
+            return Err(error("Card read bound must be 1..96 MiB".into()));
         }
         let bytes = fat::Reader::new(&self.0)
             .map_err(error)?
             .read(path, max_bytes)
+            .map_err(error)?;
+        Ok(PyBytes::new(py, &bytes))
+    }
+    /// `length` bytes of a file from byte `offset`; the file may be larger
+    /// than `read` allows.
+    fn read_range<'py>(
+        &self,
+        py: Python<'py>,
+        path: &str,
+        offset: u64,
+        length: usize,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let bytes = fat::Reader::new(&self.0)
+            .map_err(error)?
+            .read_range(path, offset, length)
             .map_err(error)?;
         Ok(PyBytes::new(py, &bytes))
     }
@@ -111,10 +126,12 @@ impl NandMedium {
     ) -> PyResult<Self> {
         let overlays = overlays
             .into_iter()
-            .map(|(offset, bytes)| fujimod_emulator_devices::parts::nand::Overlay {
-                offset,
-                bytes: bytes.into(),
-            })
+            .map(
+                |(offset, bytes)| fujimod_emulator_devices::parts::nand::Overlay {
+                    offset,
+                    bytes: bytes.into(),
+                },
+            )
             .collect();
         let mut tags = BTreeMap::new();
         for (row, bytes) in spare {

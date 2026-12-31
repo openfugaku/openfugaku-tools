@@ -1,5 +1,24 @@
 {
   "$defs": {
+    "AdcBandTerm": {
+      "additionalProperties": false,
+      "description": "One ADC connection and the interval required on its sample.",
+      "properties": {
+        "connection_id": {
+          "description": "Body connection carrying this sample.",
+          "type": "string"
+        },
+        "interval": {
+          "$ref": "#/$defs/AdcInterval",
+          "description": "Unconditional interval tested on this sample."
+        }
+      },
+      "required": [
+        "connection_id",
+        "interval"
+      ],
+      "type": "object"
+    },
     "AdcCondition": {
       "description": "Scanner state a callback requires before an analog interval counts.",
       "oneOf": [
@@ -197,23 +216,17 @@
       ]
     },
     "AdcTerm": {
-      "additionalProperties": false,
-      "description": "One ADC connection and the band required by a compound callback.",
-      "properties": {
-        "connection_id": {
-          "description": "Body connection carrying this sample.",
-          "type": "string"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AdcBandTerm",
+          "description": "One ADC connection and its required sample band."
         },
-        "interval": {
-          "$ref": "#/$defs/AdcInterval",
-          "description": "Unconditional interval tested on this sample."
+        {
+          "$ref": "#/$defs/GpioContactTerm",
+          "description": "One GPIO contact and its required logic level."
         }
-      },
-      "required": [
-        "connection_id",
-        "interval"
       ],
-      "type": "object"
+      "description": "One connection term required by a compound callback."
     },
     "AddressIdentity": {
       "additionalProperties": false,
@@ -502,7 +515,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "A callback whose Boolean result is the conjunction of several ADC bands.",
+          "description": "A callback whose Boolean result is the conjunction of ADC bands and optional GPIO contacts.",
           "properties": {
             "callback": {
               "description": "Located callback evaluating all terms.",
@@ -541,7 +554,6 @@
           "description": "Analog input interpreted using located sample bands or calibration offsets.",
           "properties": {
             "callback": {
-              "default": null,
               "description": "Firmware callback evaluating the input, when present.",
               "format": "uint64",
               "minimum": 0,
@@ -555,7 +567,6 @@
               "type": "string"
             },
             "expected_result": {
-              "default": null,
               "description": "Callback result interpreted as active, when present.",
               "format": "uint32",
               "minimum": 0,
@@ -959,6 +970,25 @@
       ],
       "type": "object"
     },
+    "GpioContactTerm": {
+      "additionalProperties": false,
+      "description": "One GPIO connection and the logic level required on its contact.",
+      "properties": {
+        "connection_id": {
+          "description": "Body connection carrying this digital contact.",
+          "type": "string"
+        },
+        "expected_level": {
+          "description": "Logic level required on the contact.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connection_id",
+        "expected_level"
+      ],
+      "type": "object"
+    },
     "GpioScanner": {
       "description": "Firmware scanner predicates used for digital keys.",
       "oneOf": [
@@ -1020,7 +1050,6 @@
       "description": "Input routines located in one firmware; a routine the locators did not find is absent.",
       "properties": {
         "calibration": {
-          "default": null,
           "description": "Routine reading 16-bit control calibration values.",
           "format": "uint64",
           "minimum": 0,
@@ -1038,7 +1067,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Routine reading stable key scanner state."
         }
       },
@@ -1106,7 +1134,6 @@
       "description": "One located input's identity, ownership, and checked electrical predicates.",
       "properties": {
         "debug_key": {
-          "default": null,
           "description": "Exact debug command token for this input, absent for native-only inputs.",
           "type": [
             "string",
@@ -1122,7 +1149,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Located electrical interpretation, absent when the hardware is not modeled."
         },
         "event": {
@@ -1144,7 +1170,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Scanner row and its source witness, absent for inputs outside that table."
         },
         "target": {
@@ -1458,7 +1483,6 @@
           "type": "null"
         }
       ],
-      "default": null,
       "description": "Physical-key to UI-event table of a processor whose scanner rows hold\nphysical keys; absent when the rows hold UI events directly."
     },
     "firmware_id": {
@@ -1496,7 +1520,6 @@
           "type": "null"
         }
       ],
-      "default": null,
       "description": "Native names and their source table identity, when the table was located."
     },
     "scanner": {

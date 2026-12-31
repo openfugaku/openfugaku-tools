@@ -1,3 +1,4 @@
+import { proxy } from './proxy.ts';
 import { contributions } from './contributions.ts';
 export { Contributions } from './contributions.ts';
 import type { Env, BudgetRecord, IceServer, Attachment } from './env.ts';
@@ -32,6 +33,7 @@ function attachment(socket: WebSocket): Attachment {
 export default {
   async fetch(request: Request, env: Env) {
     const url = new URL(request.url);
+    if (url.pathname === '/proxy') return proxy(request, env);
     if (url.pathname.startsWith('/contribution/')) return publishedUpload(request, env);
     if (/^\/(file|media|download)\//.test(url.pathname) || url.pathname === '/file-viewer.css')
       return sharedFiles(request, env);
@@ -247,9 +249,10 @@ export class ShareRoom extends DurableObject<Env> {
       }
       if (storedHash || suppliedKey !== undefined)
         integer(this.env.SHARE_IDLE_SECONDS, 604800, 1, 31536000);
-      if (
-        this.sockets().some((peer) => ['host', 'preparing'].includes(attachment(peer)?.role ?? ''))
-      )
+      const incumbent = this.sockets().find((peer) =>
+        ['host', 'preparing'].includes(attachment(peer)?.role ?? ''),
+      );
+      if (incumbent && (!storedHash || attachment(incumbent)?.role !== 'host'))
         throw Error('Room already has an owner');
       ttl = integer(this.env.TURN_TTL_SECONDS, 86400, 60, 86400);
       if (socket.readyState !== WebSocket.OPEN) return;
@@ -266,6 +269,16 @@ export class ShareRoom extends DurableObject<Env> {
         if (storedHash || suppliedKey !== undefined) await this.ownerOffline();
         else await this.revokeRoom();
         return;
+      }
+      if (incumbent) {
+        // The authenticated owner restarted while its old socket still looks
+        // live. Retire its clients too so pending offers are sent again.
+        for (const peer of this.sockets()) {
+          const previous = attachment(peer);
+          if (!previous || (peer !== incumbent && previous.role !== 'client')) continue;
+          peer.serializeAttachment({ ...previous, role: 'closed' });
+          peer.close(1012, 'Sharing owner reconnected');
+        }
       }
       state.role = 'preparing';
       state.peer = 'host';

@@ -127,6 +127,29 @@ fn read_dma_commits_bytes_before_status_irq_and_never_on_early_ticks_or_host_sav
     assert_eq!(h.irqs.len(), 1);
 }
 #[test]
+fn large_page_pio_reads_return_the_sector_their_column_names() {
+    for command in [0x8020f3, 0x8020c3] {
+        let mut m = model(false);
+        let mut h = TestHost::new();
+        let page: Vec<u8> = (0..4).flat_map(|sector| [0x50 + sector; 512]).collect();
+        m.medium.program(1, &page, &[]).unwrap();
+        for sector in 0..4u32 {
+            for (o, v) in [
+                (0, 1),
+                (0x1c, 0x300001),
+                (0x20, sector * 0x210),
+                (0x24, 1),
+                (8, command),
+            ] {
+                write(&mut m, &mut h, o, v);
+            }
+            let due = m.next_deadline(0).unwrap();
+            tick(&mut m, &mut h, due);
+            assert_eq!(m.aperture, [0x50 + sector as u8; 512]);
+        }
+    }
+}
+#[test]
 fn program_erase_and_retention_preserve_committed_data_across_fresh_controllers() {
     let mut m = model(false);
     let mut h = TestHost::new();
@@ -422,9 +445,17 @@ fn rom_dma_reads_two_sectors_without_touching_the_rest_of_the_page() {
     let mut h = TestHost::new();
     h.ram.ram_write(0x1000, &[0x55; 2048]).unwrap();
     for (offset, value) in [
-        (0, 1), (0xe8, 0x10003), (0x1c, 0x300002), (0x18, 0x8003),
-        (0x20, 0), (0x24, 0), (0x58, 512), (0x884, 0x10001),
-        (0x8a0, 0x401000), (0x8a4, 0x1000), (0x8a8, 1024),
+        (0, 1),
+        (0xe8, 0x10003),
+        (0x1c, 0x300002),
+        (0x18, 0x8003),
+        (0x20, 0),
+        (0x24, 0),
+        (0x58, 512),
+        (0x884, 0x10001),
+        (0x8a0, 0x401000),
+        (0x8a4, 0x1000),
+        (0x8a8, 1024),
         (0x08, 0x8013b3),
     ] {
         write(&mut m, &mut h, offset, value);
@@ -434,4 +465,110 @@ fn rom_dma_reads_two_sectors_without_touching_the_rest_of_the_page() {
     h.ram.ram_read(0x1000, &mut output).unwrap();
     assert_eq!(&output[..1024], &[255; 1024]);
     assert_eq!(&output[1024..], &[0x55; 1024]);
+}
+#[test]
+fn clock_gate_refuses_access_while_the_nand_clock_is_stopped() {
+    let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut m = model(false).with_clock_gate(gate.clone());
+    let mut h = TestHost::new();
+    for access in [true, false] {
+        let mut cx = h.cx();
+        if access {
+            m.read(&mut cx, BASE + 0x54, 4);
+        } else {
+            m.write(&mut cx, BASE + 0x24, 4, 0);
+        }
+        assert!(cx.refusal().is_some());
+    }
+    gate.store(true, std::sync::atomic::Ordering::Relaxed);
+    write(&mut m, &mut h, 0x24, 0x40);
+    assert_eq!(read(&mut m, &mut h, 0x24), 0x40);
+}
+/// One large-page DMA program of `fill` at `row`; returns the status word.
+fn program_page(m: &mut NandController, h: &mut TestHost, row: u32, fill: u8) -> u32 {
+    h.ram.bytes[..2048].fill(fill);
+    for (o, v) in [
+        (0, 1),
+        (0x18, 0x8093),
+        (0x1c, 0x80107004),
+        (0x20, 0),
+        (0x24, row),
+        (0x5c, 0x1010),
+        (0x804, 0x10001),
+        (0x820, 0x80301000),
+        (0x824, 0),
+        (0x828, 0x100000),
+        (8, 0x802362),
+    ] {
+        write(m, h, o, v);
+    }
+    let done = h.ram.now + 4;
+    tick(m, h, done);
+    read(m, h, 0x28)
+}
+fn page(m: &NandController, row: u32) -> [u8; 2048] {
+    let mut bytes = [0; 2048];
+    m.medium.read(row as u64 * 2048, &mut bytes).unwrap();
+    bytes
+}
+#[test]
+fn declared_program_failures_fail_that_many_programs_of_the_range_then_stop() {
+    let mut m = model(false);
+    let mut h = TestHost::new();
+    // Undeclared: a program takes.
+    assert_eq!(program_page(&mut m, &mut h, 3, 0x5a), 0);
+    assert_eq!(page(&m, 3), [0x5a; 2048]);
+
+    // Two failures for the second block (rows 64..128).
+    m.fail_programs(64, 64, 2).unwrap();
+    // A program outside the range takes and is not counted.
+    assert_eq!(program_page(&mut m, &mut h, 4, 0x33), 0);
+    assert_eq!(page(&m, 4), [0x33; 2048]);
+    // The first two programs in the range end with the status failure and
+    // leave the page as it was; the completion interrupt state is as usual.
+    for row in [64, 127] {
+        assert_eq!(program_page(&mut m, &mut h, row, 0x85), 1 << 24);
+        assert_eq!(page(&m, row), [255; 2048]);
+        assert!(!m.busy());
+    }
+    // The count survives a checkpoint: one failure was left after the first.
+    let mut again = model(false);
+    again.fail_programs(64, 64, 2).unwrap();
+    let mut other = TestHost::new();
+    assert_eq!(program_page(&mut again, &mut other, 64, 0x85), 1 << 24);
+    let saved = again.checkpoint().unwrap();
+    let mut restored = model(false);
+    restored.restore_checkpoint(&saved).unwrap();
+    assert_eq!(
+        restored.fingerprint().unwrap(),
+        again.fingerprint().unwrap()
+    );
+    let mut resumed = TestHost::new();
+    resumed.ram.now = 4;
+    assert_eq!(program_page(&mut restored, &mut resumed, 65, 0x85), 1 << 24);
+    assert_eq!(program_page(&mut restored, &mut resumed, 65, 0x85), 0);
+    // The third program takes, and so does every later one.
+    assert_eq!(program_page(&mut m, &mut h, 64, 0x85), 0);
+    assert_eq!(page(&m, 64), [0x85; 2048]);
+    assert_eq!(program_page(&mut m, &mut h, 127, 0x21), 0);
+    assert_eq!(page(&m, 127), [0x21; 2048]);
+    // Rows the failed programs did not name are untouched.
+    assert_eq!(page(&m, 65), [255; 2048]);
+    assert_eq!(page(&m, 3), [0x5a; 2048]);
+}
+#[test]
+fn declared_program_failures_can_be_cleared_and_refuse_rows_outside_the_medium() {
+    let mut m = model(false);
+    let mut h = TestHost::new();
+    // 0x40000 bytes of 2048-byte pages: rows 0..128.
+    assert!(m.fail_programs(0, 0, 1).is_err());
+    assert!(m.fail_programs(128, 1, 1).is_err());
+    assert!(m.fail_programs(127, 2, 1).is_err());
+    assert!(m.fail_programs(u32::MAX, u32::MAX, 1).is_err());
+    assert_eq!(program_page(&mut m, &mut h, 0, 0x11), 0);
+
+    m.fail_programs(0, 128, 5).unwrap();
+    m.fail_programs(0, 0, 0).unwrap();
+    assert_eq!(program_page(&mut m, &mut h, 1, 0x22), 0);
+    assert_eq!(page(&m, 1), [0x22; 2048]);
 }

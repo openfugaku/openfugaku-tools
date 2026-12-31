@@ -1,0 +1,287 @@
+{
+  "$schema": "https://fujimod.com/schemas/restart.generated.schema.json",
+  "schema": 3,
+  "id": "x100v-301-restart",
+  "firmware_id": "x100v-301",
+  "product": "X100V",
+  "internal_version": "1.66",
+  "code_alias": 0,
+  "code_checks": [
+    {
+      "name": "sender",
+      "address": 31741116,
+      "size": 236,
+      "sha256": "3cf010913913320e1f94ff29301972a400564a27538a5f6862fa1affed13c4e9"
+    },
+    {
+      "name": "queue_sender",
+      "address": 31740456,
+      "size": 64,
+      "sha256": "dc5617c423d15dc6a998b29a89111cc66c9c9bd393f6440a1d21e41aeaf09f93"
+    },
+    {
+      "name": "clock_reader",
+      "address": 17563704,
+      "size": 84,
+      "sha256": "b55a44904497e471fdc7eed2cda9a143ef5436b2e6b302105c51e7c8fc658223"
+    },
+    {
+      "name": "clock_writer",
+      "address": 17563788,
+      "size": 80,
+      "sha256": "25c276bb99679ac38eac411e9fcfccc251f3c3202324dc28b32495f04ceb48fd"
+    },
+    {
+      "name": "register_reader",
+      "address": 17561756,
+      "size": 80,
+      "sha256": "662ae4e91dc1133a8e9abbe83ef6757849a49bbdfab5c9390971fc89c2cd1a3e"
+    },
+    {
+      "name": "register_writer",
+      "address": 17561836,
+      "size": 72,
+      "sha256": "56bf02846e69d07122821ebb31df7bc5da508eeaa4758be4617c2632b80fc3ee"
+    },
+    {
+      "name": "bulk_poll",
+      "address": 31448960,
+      "size": 252,
+      "sha256": "57a94f9ad229037b4c368561dea357b543ed123faf6087cf700cc6d63238ef4d"
+    },
+    {
+      "name": "bulk_e1",
+      "address": 31451876,
+      "size": 196,
+      "sha256": "6d02dc003b0b5bf7a6c07cd15f8b318e6a66f31405ea4b121640771d0f55c528"
+    },
+    {
+      "name": "bulk_query",
+      "address": 31455212,
+      "size": 144,
+      "sha256": "a6fdea9c6683f00f97cfba34e63919c1f8fd4e62ad3c8e083f843abc44803d08"
+    },
+    {
+      "name": "bulk_forward",
+      "address": 31464924,
+      "size": 40,
+      "sha256": "5048929db1c8fecbb588daf2f5c3c042c1cf3cc72c8a3a1ee05a7ddfa47729b0"
+    },
+    {
+      "name": "bulk_source",
+      "address": 31787180,
+      "size": 40,
+      "sha256": "daae8f4a90feb37d6aff1c629034c479d3fd3d2850d78d6f89cf99ffdbe80441"
+    },
+    {
+      "name": "bulk_be32",
+      "address": 31449940,
+      "size": 52,
+      "sha256": "82d680da35e199be8abad7f4180a111dd128fc64e91c6153a3b040da5bff664d"
+    },
+    {
+      "name": "bulk_selector_0",
+      "address": 31828700,
+      "size": 668,
+      "sha256": "9e1f0ff86d1754bbd06a3b8decb8658bbcf6d8b751e91933bc9e47fe5e67f416"
+    },
+    {
+      "name": "bulk_opcode_compare",
+      "address": 31456512,
+      "size": 16,
+      "sha256": "f52d8aa121164b6c5ba2e55a666c3570de9f476c6c30cada02d4e09e9294aa99"
+    },
+    {
+      "name": "bulk_opcode_case",
+      "address": 31456688,
+      "size": 20,
+      "sha256": "74d6d142954ebe9dd62b091cbeaab525295b8266c309cd7630e0ab0b876722ad"
+    },
+    {
+      "name": "restart_query_tag_u32",
+      "address": 31449992,
+      "size": 52,
+      "sha256": "fd8d195a69e3ab7f1ea4fb72ba93c30a87131e866fa973f2fd509d0b05c87a1c"
+    },
+    {
+      "name": "restart_query_full_forward",
+      "address": 31464924,
+      "size": 144,
+      "sha256": "7cd90734da2cdda98d119e830abf1f243714698abeaa47e58aba310217455613"
+    },
+    {
+      "name": "deferred_timer_start",
+      "address": 17965296,
+      "size": 608,
+      "sha256": "991bcbf3166642af9096d2f0f840c493ed4220bbb005aa477c8554d0c69b0dc4"
+    },
+    {
+      "name": "deferred_timer_cancel",
+      "address": 17965920,
+      "size": 188,
+      "sha256": "e846fe3f59ea7e74904bf71ff3936180946335827134d756e10adcd19ac4a9e2"
+    },
+    {
+      "name": "power_off",
+      "address": 33086380,
+      "size": 324,
+      "sha256": "4845968a5554275112328454c5559fed7ddd49385d60aac8543b3d9850e6c1d2"
+    },
+    {
+      "name": "pre_cut",
+      "address": 33100076,
+      "size": 144,
+      "sha256": "765b77d1a78cda1867ad54a03c7fb7254d31672850826423b78a23fe2508cc75"
+    },
+    {
+      "name": "power_cut",
+      "address": 17362172,
+      "size": 216,
+      "sha256": "0bad94eb24219d7dd54e7fb17248633a1140b0c9bc36a957eed63f8abb04c393"
+    },
+    {
+      "name": "parameter_writer",
+      "address": 18012352,
+      "size": 172,
+      "sha256": "13f069d8cc9fc1b09264b158be0f98a0656fd5b08c217263af1eb73e62ffdf99"
+    },
+    {
+      "name": "alarm_boot",
+      "address": 18154072,
+      "size": 808,
+      "sha256": "d8c71ad08c882bcb9343b3ab6da472a1de70c85db3b36af87d00c4930664e2c0"
+    },
+    {
+      "name": "alarm_wake",
+      "address": 18157204,
+      "size": 304,
+      "sha256": "b97faf60703429010deb08fcb934fa7d8f1bb1e384c199ac8d240cc38cc298f0"
+    }
+  ],
+  "mechanism": {
+    "kind": "xp4-wake-deadline",
+    "transport": {
+      "kind": "borrowed_query",
+      "callback_table": 47537388,
+      "callback_offset": 12,
+      "stock_callback": 31828700,
+      "output_fields": 49257432,
+      "output_bytes": 8,
+      "tag_decoder": 31449992,
+      "forward": 31464924,
+      "command": 58
+    },
+    "sender": 31741116,
+    "request": 134,
+    "request_offset": 0,
+    "deadline_offset": 4,
+    "parameter_bytes": 12,
+    "deadline": {
+      "payload_offset": 8,
+      "unit": "epoch-seconds"
+    },
+    "queue": {
+      "id": 2,
+      "sender": 31740456,
+      "enqueue": 18077820,
+      "payload_bytes": 16,
+      "parameters": {
+        "0": 0,
+        "8": 4,
+        "12": 8
+      },
+      "uninitialized_payload_offsets": [
+        4
+      ]
+    },
+    "request_conversion": {
+      "source": 281,
+      "target": 134
+    },
+    "configuration_override": {
+      "enable_key": 949,
+      "delay_keys": [
+        946,
+        947,
+        948
+      ]
+    },
+    "clock": {
+      "reader": 17563704,
+      "writer": 17563788,
+      "register_reader": 17561756,
+      "register_writer": 17561836,
+      "transaction": 17558224,
+      "bank_pointer": 22535152,
+      "registers": {
+        "control": 32,
+        "low": 34,
+        "high": 35
+      },
+      "read_order": [
+        34,
+        35,
+        34
+      ],
+      "start_value": 32768,
+      "stop_value": 0
+    },
+    "ui": {
+      "mode_address": 26267384,
+      "mode_size": 1,
+      "rec_mode": 3,
+      "pending_mode_address": 26267387,
+      "menu_active_address": 25332120
+    },
+    "power_off": {
+      "entry": 33086380,
+      "halt": 33086524,
+      "power_cut": 17362172,
+      "request_deadline_offset": 8,
+      "alarm": {
+        "seconds": [
+          37
+        ],
+        "enable": 38,
+        "enable_value": 32768
+      },
+      "deadline_parameter": null,
+      "rollover_parameter": null,
+      "fixed_interval": null,
+      "wake_configuration": {
+        "pointer": 22670772,
+        "keys": [
+          949,
+          950
+        ],
+        "value": 1,
+        "alarm_wake": 18157204,
+        "boot_cause": 2
+      }
+    },
+    "parameter_storage": {
+      "address": 49257432,
+      "bytes": 12
+    },
+    "runtime_qualified": true,
+    "request_token": {
+      "offset": 8,
+      "value": 16908289
+    },
+    "deferred_timer": {
+      "kind": "software-timer-callback-v1",
+      "period_unit": "milliseconds",
+      "one_shot_periodic": 0,
+      "periodic_nonzero": true,
+      "callback_arguments": 0,
+      "start": {
+        "address": 17965296,
+        "size": 608
+      },
+      "cancel": {
+        "address": 17965920,
+        "size": 188
+      }
+    }
+  }
+}

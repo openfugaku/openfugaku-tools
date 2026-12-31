@@ -1,6 +1,8 @@
 //! Whole-flash backup through processor-specific stock readers and owned RAM.
 pub mod exr2;
 mod mapped;
+mod xp4;
+mod xp4_stock;
 mod xp5;
 mod xpp;
 pub use crate::callback::{CodeCheck, Range, Transport, WordCheck};
@@ -26,15 +28,28 @@ pub struct NandReadStats {
 /// Data delivery and logical flash-byte progress. Progress starts at zero and
 /// advances after each successfully delivered chunk, excluding the control read.
 pub struct Callbacks<'a> {
-    pub chunk: &'a mut dyn FnMut(u64, Vec<u8>) -> Result<(), String>,
-    pub progress: &'a mut dyn FnMut(u64, u64) -> Result<(), String>,
+    pub chunk: &'a mut ChunkSink<'a>,
+    pub progress: &'a mut ProgressSink<'a>,
 }
+
+// Native hosts run the backup on a thread-safe future, so their callbacks are
+// `Send`; browser callbacks hold JavaScript values and are not.
+#[cfg(not(target_arch = "wasm32"))]
+pub type ChunkSink<'a> = dyn FnMut(u64, Vec<u8>) -> Result<(), String> + Send + 'a;
+#[cfg(target_arch = "wasm32")]
+pub type ChunkSink<'a> = dyn FnMut(u64, Vec<u8>) -> Result<(), String> + 'a;
+#[cfg(not(target_arch = "wasm32"))]
+pub type ProgressSink<'a> = dyn FnMut(u64, u64) -> Result<(), String> + Send + 'a;
+#[cfg(target_arch = "wasm32")]
+pub type ProgressSink<'a> = dyn FnMut(u64, u64) -> Result<(), String> + 'a;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Payload {
     MappedE1(MappedPayload),
     XppCommand(xpp::Payload),
+    Xp4Command(xp4::Payload),
+    Xp4StockQuery(xp4_stock::Payload),
     Xp5Command(xp5::Payload),
     Exr2Query(exr2::Payload),
 }
@@ -50,6 +65,8 @@ impl Payload {
         match self {
             Self::MappedE1(p) => &p.firmware_id,
             Self::XppCommand(p) => &p.firmware_id,
+            Self::Xp4Command(p) => &p.firmware_id,
+            Self::Xp4StockQuery(p) => &p.firmware_id,
             Self::Xp5Command(p) => &p.firmware_id,
             Self::Exr2Query(p) => &p.firmware_id,
         }
@@ -58,6 +75,8 @@ impl Payload {
         match self {
             Self::MappedE1(_) => 0,
             Self::XppCommand(p) => p.buffer_capacity,
+            Self::Xp4Command(p) => p.buffer_capacity,
+            Self::Xp4StockQuery(_) => xp4_stock::CHUNK_CAPACITY as u32,
             Self::Xp5Command(p) => p.buffer_capacity,
             Self::Exr2Query(_) => CAPTURE_CHUNK_BYTES,
         }
@@ -66,6 +85,8 @@ impl Payload {
         match self {
             Self::MappedE1(p) => &p.firmware_sha256,
             Self::XppCommand(p) => &p.firmware_sha256,
+            Self::Xp4Command(p) => &p.firmware_sha256,
+            Self::Xp4StockQuery(p) => &p.firmware_sha256,
             Self::Xp5Command(p) => &p.firmware_sha256,
             Self::Exr2Query(p) => &p.firmware_sha256,
         }
@@ -79,6 +100,8 @@ impl Payload {
         match self {
             Self::MappedE1(p) => p.validate(flash, bulk, image),
             Self::XppCommand(p) => p.validate(flash, bulk, image),
+            Self::Xp4Command(p) => p.validate(flash, bulk, image),
+            Self::Xp4StockQuery(p) => p.validate(flash, bulk, image),
             Self::Xp5Command(p) => p.validate(flash, bulk, image),
             Self::Exr2Query(p) => p.validate(flash, bulk, image),
         }
@@ -117,7 +140,8 @@ pub(super) enum Selection<'a> {
     Whole,
     Range(BulkRange),
     DiagnosticNand(BulkRange, NandReadMode),
-    Spare(&'a SpareReader, &'a [u64]),
+    /// One page per offset: first 16 spare bytes with a reader, else main bytes.
+    Pages(Option<&'a SpareReader>, &'a [u64]),
 }
 impl Selection<'_> {
     fn range(self, flash: &FirmwareFlash) -> BulkRange {
@@ -127,9 +151,9 @@ impl Selection<'_> {
                 size: flash.window.size,
             },
             Self::Range(range) | Self::DiagnosticNand(range, _) => range,
-            Self::Spare(_, offsets) => BulkRange {
+            Self::Pages(spare, offsets) => BulkRange {
                 address: 0,
-                size: offsets.len() as u64 * 16,
+                size: offsets.len() as u64 * spare.map_or_else(|| page_bytes(flash), |_| 16),
             },
         }
     }
@@ -220,15 +244,7 @@ pub async fn read_spare(
             "Selected reader has no spare mode".into(),
         ));
     };
-    let page = flash
-        .reader
-        .as_ref()
-        .map_or(0, |reader| u64::from(reader.alignment));
-    if offsets.is_empty()
-        || offsets.len() > 256
-        || offsets
-            .iter()
-            .any(|&at| page == 0 || at % page != 0 || at >= flash.window.size)
+    if !page_offsets_valid(flash, offsets)
         || !spare.checks.iter().any(|c| c.address == spare.entry)
         || spare.entry > u64::from(u32::MAX)
         || !spare.checks.iter().all(|c| valid_hash(&c.sha256))
@@ -256,7 +272,7 @@ pub async fn read_spare(
         p,
         image,
         limits,
-        Selection::Spare(spare, offsets),
+        Selection::Pages(Some(spare), offsets),
         &mut Callbacks {
             chunk: &mut chunk,
             progress: &mut progress,
@@ -267,6 +283,92 @@ pub async fn read_spare(
         .into_iter()
         .collect::<Option<_>>()
         .ok_or_else(|| bulk::BulkError::Check("Incomplete spare read".into()))
+}
+
+fn page_bytes(flash: &FirmwareFlash) -> u64 {
+    flash
+        .reader
+        .as_ref()
+        .and_then(|reader| reader.nand.as_ref())
+        .map_or(0, |nand| u64::from(nand.page_bytes))
+}
+
+fn page_offsets_valid(flash: &FirmwareFlash, offsets: &[u64]) -> bool {
+    let page = page_bytes(flash);
+    !offsets.is_empty()
+        && offsets.len() <= 256
+        && offsets
+            .iter()
+            .all(|&at| page != 0 && at % page == 0 && at < flash.window.size)
+}
+
+/// Corrected main bytes of each requested NAND page, one stock call per page,
+/// with the pages whose call reported an ECC failure. A single-page call
+/// cannot flag neighbors the way a burst does. Never programs or erases.
+pub async fn read_pages(
+    session: &mut Session,
+    bulk: &FirmwareBulk,
+    flash: &FirmwareFlash,
+    payload: &Payload,
+    image: &[u8],
+    limits: Limits,
+    offsets: &[u64],
+) -> bulk::Result<(Vec<Vec<u8>>, Vec<u64>)> {
+    let Payload::Exr2Query(p) = payload else {
+        return Err(bulk::BulkError::Check(
+            "Selected reader has no page mode".into(),
+        ));
+    };
+    if !page_offsets_valid(flash, offsets) {
+        return Err(bulk::BulkError::Check("Page request is invalid".into()));
+    }
+    let mut pages = vec![None; offsets.len()];
+    let mut chunk = |at: u64, bytes: Vec<u8>| {
+        let index = offsets
+            .iter()
+            .position(|&o| o == at)
+            .ok_or("Unrequested page")?;
+        pages[index]
+            .replace(bytes)
+            .map_or(Ok(()), |_| Err("Repeated page".into()))
+    };
+    let mut progress = |_, _| Ok(());
+    let backup = exr2::read(
+        session,
+        bulk,
+        flash,
+        p,
+        image,
+        limits,
+        Selection::Pages(None, offsets),
+        &mut Callbacks {
+            chunk: &mut chunk,
+            progress: &mut progress,
+        },
+    )
+    .await?;
+    let pages = pages
+        .into_iter()
+        .collect::<Option<_>>()
+        .ok_or_else(|| bulk::BulkError::Check("Incomplete page read".into()))?;
+    Ok((pages, backup.uncorrectable_page_offsets))
+}
+
+/// Whether a whole-flash backup under this flash contract needs its caller to
+/// prepare a service session first (`service_mode::prepare_service_session`:
+/// reset guard armed, debug access enabled in configuration RAM).
+///
+/// Two readers need none. The XP5 command-callback reader refuses unless the
+/// reset guard is already armed, and it borrows debug access and restores the
+/// original value itself. The XP4 stock-query reader checks its own state
+/// checks, opens the RAM debug gate only for the capture and restores the
+/// original value afterwards. Every other reader relies on its caller for the
+/// guard, for debug access, or for both.
+pub fn requires_service_session(flash: &FirmwareFlash) -> bool {
+    !matches!(
+        flash.transport.as_deref(),
+        Some(xp5::TRANSPORT) | Some(xp4_stock::TRANSPORT)
+    )
 }
 
 pub async fn backup(
@@ -280,7 +382,15 @@ pub async fn backup(
 ) -> bulk::Result<Backup> {
     match payload {
         Payload::MappedE1(_) => {
-            payload.validate(flash, bulk, image)?;
+            payload.validate(flash, bulk, image).map_err(|source| {
+                mapped::receipt(
+                    bulk::MappedPhase::Window,
+                    bulk::MappedAddressSpace::FlashOffset,
+                    0,
+                    flash.window.size,
+                    source,
+                )
+            })?;
             mapped::read(
                 session,
                 bulk,
@@ -296,6 +406,32 @@ pub async fn backup(
         }
         Payload::XppCommand(p) => {
             xpp::read(
+                session,
+                bulk,
+                flash,
+                p,
+                image,
+                limits,
+                Selection::Whole,
+                callbacks,
+            )
+            .await
+        }
+        Payload::Xp4Command(p) => {
+            xp4::read(
+                session,
+                bulk,
+                flash,
+                p,
+                image,
+                limits,
+                Selection::Whole,
+                callbacks,
+            )
+            .await
+        }
+        Payload::Xp4StockQuery(p) => {
+            xp4_stock::read(
                 session,
                 bulk,
                 flash,
@@ -359,10 +495,34 @@ pub async fn read_range(
     size: u32,
 ) -> bulk::Result<Vec<u8>> {
     let target = match payload {
+        Payload::MappedE1(_) => enclosing(flash, offset, size).map_err(|source| {
+            mapped::receipt(
+                bulk::MappedPhase::Bounds,
+                bulk::MappedAddressSpace::FlashOffset,
+                offset,
+                u64::from(size),
+                source,
+            )
+        })?,
         Payload::XppCommand(_) => enclosing_alignment(flash, offset, size, xpp::READ_ALIGNMENT)?,
+        Payload::Xp4Command(_) => enclosing_alignment(flash, offset, size, xp4::READ_ALIGNMENT)?,
+        Payload::Xp4StockQuery(_) => {
+            enclosing_alignment(flash, offset, size, xp4_stock::READ_ALIGNMENT)?
+        }
         _ => enclosing(flash, offset, size)?,
     };
-    payload.validate(flash, bulk, image)?;
+    match payload {
+        Payload::MappedE1(_) => payload.validate(flash, bulk, image).map_err(|source| {
+            mapped::receipt(
+                bulk::MappedPhase::Window,
+                bulk::MappedAddressSpace::FlashOffset,
+                offset,
+                u64::from(size),
+                source,
+            )
+        })?,
+        _ => payload.validate(flash, bulk, image)?,
+    }
     let mut data = vec![0; size as usize];
     let mut spans = std::collections::BTreeMap::<u64, u64>::new();
     let mut delivered = 0u64;
@@ -399,6 +559,32 @@ pub async fn read_range(
         }
         Payload::XppCommand(p) => {
             xpp::read(
+                session,
+                bulk,
+                flash,
+                p,
+                image,
+                limits,
+                Selection::Range(target),
+                &mut callbacks,
+            )
+            .await?
+        }
+        Payload::Xp4Command(p) => {
+            xp4::read(
+                session,
+                bulk,
+                flash,
+                p,
+                image,
+                limits,
+                Selection::Range(target),
+                &mut callbacks,
+            )
+            .await?
+        }
+        Payload::Xp4StockQuery(p) => {
+            xp4_stock::read(
                 session,
                 bulk,
                 flash,

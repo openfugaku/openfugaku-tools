@@ -6,6 +6,7 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "main": "worker.ts",
+  "observability": { "enabled": true },
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",
@@ -14,7 +15,9 @@
       "/api/devices/*",
       "/api/downloads",
       "/releases/*",
-      "/ota/*"
+      "/community",
+      "/community/*",
+      "/ota/*",
     ],
     "not_found_handling": "404-page",
   },

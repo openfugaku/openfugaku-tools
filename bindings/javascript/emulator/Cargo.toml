@@ -16,6 +16,7 @@ crate-type = ["staticlib", "rlib"]
 perf = ["fujimod-emulator/perf"]
 
 [dependencies]
+fujimod-catalog-configuration.workspace = true
 fujimod-framebuffer.workspace = true
 fujimod-emulator-session.workspace = true
 fujimod-emulator-exr2-resources.workspace = true
@@ -25,12 +26,12 @@ fujimod-emulator-xp5-display.workspace = true
 fujimod-emulator-parts-controls.workspace = true
 fujimod-emulator-storage.workspace = true
 fujimod-emulator-preparation.workspace = true
-fujimod-emulator-parts-io.workspace = true
+fujimod-emulator-parts-usb.workspace = true
 fujimod-emulator-ip-arm.workspace = true
 fujimod-emulator-graphics.workspace = true
 ciborium.workspace = true
 fujimod-emulator = { workspace = true }
-fujimod-emulator-boot.workspace = true
+fujimod-emulator-boot = { workspace = true, features = ["xp5-loader"] }
 fujimod-emulator-cpu.workspace = true
 fujimod-emulator-cpu-unicorn.workspace = true
 fujimod-emulator-devices.workspace = true

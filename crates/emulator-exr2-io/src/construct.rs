@@ -1,11 +1,14 @@
 //! EXR II board constructors for this crate's models.
 use crate::{adc, hdmi, usb};
-use fujimod_emulator_exr2_plan::{Model, construction::{Builder, Built, Constructors, decode, line}};
+use fujimod_emulator_exr2_plan::{
+    Model,
+    construction::{Builder, Built, Constructors, decode, line},
+};
 use fujimod_emulator_exr2_resources::wire;
 use fujimod_emulator_parts_controls::{
     encoder::Encoder, gpio_contact_response::GpioContactResponse,
 };
-use fujimod_emulator_parts_io::usb_endpoint;
+use fujimod_emulator_parts_usb::usb_endpoint;
 
 /// Add this crate's EXR II constructors.
 pub fn register(constructors: &mut Constructors) {
@@ -16,6 +19,7 @@ pub fn register(constructors: &mut Constructors) {
     constructors.add("encoder", encoder);
     constructors.add("gpio-contact-response", gpio_contact_response);
     constructors.add("contact-actuator", contact_actuator);
+    constructors.add("contact-cam", contact_cam);
 }
 
 fn usb(builder: Builder<'_>, model: Model) -> Result<Built, String> {
@@ -35,7 +39,8 @@ fn usb(builder: Builder<'_>, model: Model) -> Result<Built, String> {
     };
     Ok(Built::Device({
         let options: crate::usb::Options = decode(options)?;
-        let endpoints: Option<fujimod_emulator_parts_io::usb_endpoint::Wiring> = decode(endpoints)?;
+        let endpoints: Option<fujimod_emulator_parts_usb::usb_endpoint::Wiring> =
+            decode(endpoints)?;
         if windows.len() != 2
             || windows[0].base != 0xfff54000
             || windows[0].size != 0x1000
@@ -62,14 +67,18 @@ fn usb(builder: Builder<'_>, model: Model) -> Result<Built, String> {
 }
 
 fn adc(builder: Builder<'_>, model: Model) -> Result<Built, String> {
-    let Builder { name, resources, .. } = builder;
+    let Builder {
+        name, resources, ..
+    } = builder;
     let Model::Adc { options } = model else {
         return Err("constructor called for another model kind".into());
     };
     Ok(Built::Device({
         let options: crate::adc::controller::Options = decode(options)?;
         let adc = adc::controller::Converter::new(options)?;
-        resources.analog.insert(name.to_owned(), adc.external_inputs());
+        resources
+            .analog
+            .insert(name.to_owned(), adc.external_inputs());
         Box::new(adc)
     }))
 }
@@ -107,7 +116,7 @@ fn usb_endpoints(_builder: Builder<'_>, model: Model) -> Result<Built, String> {
         return Err("constructor called for another model kind".into());
     };
     Ok(Built::Device({
-        let options: fujimod_emulator_parts_io::usb_endpoint::EndpointOptions = decode(options)?;
+        let options: fujimod_emulator_parts_usb::usb_endpoint::EndpointOptions = decode(options)?;
         Box::new(usb_endpoint::Endpoint::new(
             options,
             usb_endpoint::Wiring {
@@ -140,17 +149,24 @@ fn encoder(builder: Builder<'_>, model: Model) -> Result<Built, String> {
                 if adc.is_some() {
                     return Err("GPIO encoder must not declare an ADC connection".into());
                 }
-                OutputWiring::Gpio(Box::new(resources.pads(
-                    gpio.as_deref().ok_or("GPIO encoder requires a GPIO connection")?,
-                )?))
+                OutputWiring::Gpio(Box::new(
+                    resources.pads(
+                        gpio.as_deref()
+                            .ok_or("GPIO encoder requires a GPIO connection")?,
+                    )?,
+                ))
             }
-            Outputs::Adc { .. } => {
+            Outputs::Adc { .. } | Outputs::Wheel { .. } => {
                 if gpio.is_some() {
                     return Err("ADC encoder must not declare a GPIO connection".into());
                 }
-                let node = adc.as_deref().ok_or("ADC encoder requires an ADC connection")?;
+                let node = adc
+                    .as_deref()
+                    .ok_or("ADC encoder requires an ADC connection")?;
                 OutputWiring::Adc(
-                    resources.analog.get(node)
+                    resources
+                        .analog
+                        .get(node)
                         .ok_or_else(|| format!("ADC input {node} is not connected"))?
                         .clone(),
                 )
@@ -182,6 +198,40 @@ fn gpio_contact_response(builder: Builder<'_>, model: Model) -> Result<Built, St
                 pins: Box::new(resources.pads(&gpio)?),
             },
         )?)
+    }))
+}
+
+fn contact_cam(builder: Builder<'_>, model: Model) -> Result<Built, String> {
+    let Builder {
+        id,
+        windows,
+        resources,
+        ..
+    } = builder;
+    let Model::ContactCam {
+        options,
+        gpio,
+        release,
+    } = model
+    else {
+        return Err("constructor called for another model kind".into());
+    };
+    Ok(Built::Device({
+        let options: fujimod_emulator_parts_controls::contact_cam::Options = decode(options)?;
+        if !windows.is_empty() || options.contacts.iter().any(|pin| pin.port >= 16) {
+            return Err("contact cam requires GPIO input pads and no register aperture".into());
+        }
+        Box::new(
+            fujimod_emulator_parts_controls::contact_cam::ContactCam::new(
+                options,
+                fujimod_emulator_parts_controls::contact_cam::Wiring {
+                    pins: Box::new(resources.pads(&gpio)?),
+                    release: release
+                        .map(|name| Ok::<_, String>(wire!(resources, id, name, LogicLevel)))
+                        .transpose()?,
+                },
+            )?,
+        )
     }))
 }
 

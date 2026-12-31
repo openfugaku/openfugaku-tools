@@ -1,0 +1,25 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "preview",
+  "base": 4288102400,
+  "size": 4096,
+  "kind": "imaging-controller",
+  "device": {
+    "model": "imaging_preview",
+    "focus_statistics": true,
+    "basis": "preview channel The +0x400 output fills statistics planes 0..3, which only the X-T5 4.31 AF service reads (0x2fea380, 0x2fe36e0), as 13 x 9 cells of its four contrast filters over the window of words +0x7c and +0x80."
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "x100vi-131",
+        "xe5-112",
+        "xh2s-730",
+        "xm5-130",
+        "xt5-431"
+      ]
+    }
+  ]
+}

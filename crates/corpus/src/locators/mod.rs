@@ -5,10 +5,10 @@ mod exr2_execution;
 pub use exr2_execution::exr2_execution;
 mod flash;
 mod update;
-pub use update::flash_update;
+pub use update::{flash_update, flash_update_mapped_e1};
 mod reset;
 pub use exr2::{exr2_control, exr2_flash};
-pub use flash::{flash, image_offsets};
+pub use flash::{FlashTechnology, InstalledFlash, flash, image_offsets};
 pub use reset::{ResetAudit, ResetCall, ResetVector, boot_rom_audit};
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +18,8 @@ pub struct StateRegion {
     pub name: String,
     pub address: u64,
     pub size: u64,
-    /// Read twice and require equal bytes.
+    /// Read twice and require equal bytes. A region that changes between reads
+    /// of one boot, such as the XP5 boot ROM window, must not be constant.
     pub constant: bool,
 }
 
@@ -36,6 +37,15 @@ pub fn boot_rom(processor: &str) -> Result<StateRegion, String> {
             name: "boot-rom".into(),
             address: 0xFFC0_0000,
             size: 0x4_0000,
+            constant: false,
+        }),
+        // XPP sequential reads stop at 0xFFF08000: the sparse window past
+        // 0xA000 changes between reads of one boot. The first 0x8000 bytes
+        // repeat identically, so the extent is constant (issue #355).
+        "xpp" => Ok(StateRegion {
+            name: "boot-rom".into(),
+            address: 0xFFF0_0000,
+            size: 0x8000,
             constant: true,
         }),
         _ => Err(format!(
@@ -57,9 +67,14 @@ mod tests {
         let rom = boot_rom("xp5").unwrap();
         assert_eq!(
             (rom.address, rom.size, rom.constant),
-            (0xFFC00000, 262144, true)
+            (0xFFC00000, 262144, false)
         );
-        for generation in ["exr", "exrpro", "xpp", "xp4", "unknown"] {
+        let rom = boot_rom("xpp").unwrap();
+        assert_eq!(
+            (rom.address, rom.size, rom.constant),
+            (0xFFF00000, 32768, true)
+        );
+        for generation in ["exr", "exrpro", "xp4", "unknown"] {
             assert!(boot_rom(generation).is_err());
         }
     }

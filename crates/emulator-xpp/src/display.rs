@@ -48,9 +48,10 @@
 //! Format 0x333 is packed 4:2:2 `Y0 Y1 Cb Cr` with rows of two bytes per
 //! pixel, as in the camera's live-view buffers. The conversion to RGB
 //! (BT.601, limited range) is the shared raster law, not a measured one.
-//! Frames keep the byte order of the OSD buffers (blue, green, red, alpha:
-//! the camera's red battery icon reads blue as RGBA), so video pixels are
-//! stored in that order too.
+//! OSD buffers hold alpha, blue, green, red bytes with straight alpha, as an
+//! X-T20 2.11 stores them in REC (camera read, 2026-12-03); frames are red,
+//! green, blue, alpha like every other scanout, so the composer reorders the
+//! OSD pixels.
 //!
 //! A declared handshake clock makes +0 a bit-16 status: a falling request
 //! sets status after that delay; a set request clears it. Other words retain
@@ -60,6 +61,7 @@ use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub struct FrameClock {
     irqs: Vec<u32>,
@@ -157,9 +159,12 @@ impl Device for FrameClock {
     }
 }
 
-use fujimod_framebuffer_xpp::{CONTROL, VIDEO_ENABLE, LAYER_ENABLE, LAYER_BUFFER, VIDEO_SIZE, VIDEO_BUFFER, LAYER_SIZE};
+use fujimod_framebuffer_xpp::ROW_SKIP;
 #[cfg(test)]
-use fujimod_framebuffer_xpp::{LAYER_ORIGIN, OSD_ENABLE, OUTPUT_SIZE, PACKED_422, VIDEO_FORMAT};
+use fujimod_framebuffer_xpp::{
+    CONTROL, GROUP_MODE, LAYER_BUFFER, LAYER_ORIGIN, LAYER_SIZE, OSD_ENABLE, OUTPUT_SIZE,
+    PACKED_422, VIDEO_BUFFER, VIDEO_ENABLE, VIDEO_FORMAT, VIDEO_SIZE, WINDOW_ENABLE,
+};
 
 /// Host output index and capture period of a scanned-out display output.
 #[derive(Clone, Copy, Debug)]
@@ -171,8 +176,6 @@ pub struct Scanout {
 #[serde(deny_unknown_fields)]
 struct Capture {
     next: u64,
-    sequence: u64,
-    hash: Option<u64>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -181,6 +184,73 @@ struct Handshake {
     status: bool,
     due: Option<u64>,
 }
+// Store the FNV-1a state after each chunk so an unchanged prefix needs
+// a byte comparison but no hashing. Only the final hash enters checkpoints.
+const DIGEST_CHUNK: usize = 256;
+const FNV_PRIME: u64 = 0x100_0000_01b3;
+const DIGEST_CHUNK_FACTOR: u64 = FNV_PRIME.wrapping_pow(DIGEST_CHUNK as u32);
+
+struct RenderedFrame {
+    inputs: fujimod_framebuffer_xpp::Capture,
+    rgba: Arc<[u8]>,
+    digest: Vec<u64>,
+}
+
+impl RenderedFrame {
+    fn digest(extent: (u32, u32), rgba: &[u8], previous: Option<Self>) -> Vec<u64> {
+        let same_extent = previous.filter(|frame| frame.inputs.extent() == extent);
+        let (mut digest, skip) = match same_extent {
+            Some(frame) => {
+                let chunks = rgba
+                    .chunks(DIGEST_CHUNK)
+                    .zip(frame.rgba.chunks(DIGEST_CHUNK))
+                    .take_while(|(new, old)| new == old)
+                    .count();
+                (frame.digest, chunks)
+            }
+            None => {
+                let (width, height) = extent;
+                let header = Self::hash(
+                    Self::hash(0xcbf2_9ce4_8422_2325, &width.to_le_bytes()),
+                    &height.to_le_bytes(),
+                );
+                (vec![header], 0)
+            }
+        };
+        digest.truncate(skip + 1);
+        Self::extend_digest(rgba, &mut digest);
+        digest
+    }
+
+    fn extend_digest(rgba: &[u8], digest: &mut Vec<u64>) {
+        for (index, bytes) in rgba.chunks(DIGEST_CHUNK).enumerate().skip(digest.len() - 1) {
+            let hash = digest[index];
+            let next = if let Some(previous) = index.checked_sub(2)
+                && bytes.len() == DIGEST_CHUNK
+                && digest[previous] as u8 == hash as u8
+                && rgba[previous * DIGEST_CHUNK..][..DIGEST_CHUNK] == *bytes
+            {
+                // For identical bytes and equal low hash bytes, each XOR
+                // preserves the difference between the two states. The FNV
+                // multiply scales that difference once per byte.
+                digest[previous + 1].wrapping_add(
+                    hash.wrapping_sub(digest[previous])
+                        .wrapping_mul(DIGEST_CHUNK_FACTOR),
+                )
+            } else {
+                Self::hash(hash, bytes)
+            };
+            digest.push(next);
+        }
+    }
+
+    fn hash(initial: u64, bytes: &[u8]) -> u64 {
+        bytes.iter().fold(initial, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
+        })
+    }
+}
+
 pub struct Output {
     base: u64,
     size: u64,
@@ -189,8 +259,10 @@ pub struct Output {
     words: BTreeMap<u64, u32>,
     scanout: Option<Scanout>,
     capture: Capture,
-    /// The last composed frame and its hash, keyed by the inputs `compose` read.
-    last: Option<(Vec<u8>, (u32, u32, Vec<u8>, u64), u64)>,
+    /// Host only: picture sequence and last hash, which no checkpoint holds.
+    sequence: u64,
+    hash: Option<u64>,
+    last: Option<RenderedFrame>,
     handshake_ticks: Option<u64>,
     handshake: Handshake,
 }
@@ -223,7 +295,7 @@ impl Output {
         {
             return Err("Invalid display output window".into());
         }
-        if scanout.is_some_and(|s| s.period == 0 || size <= LAYER_BUFFER + 12) {
+        if scanout.is_some_and(|s| s.period == 0 || size <= ROW_SKIP + 12) {
             return Err("Invalid display output scanout".into());
         }
         Ok(Self {
@@ -236,9 +308,10 @@ impl Output {
             handshake_ticks: None,
             handshake: Handshake::default(),
             last: None,
+            sequence: 0,
+            hash: None,
             capture: Capture {
                 next: scanout.map_or(0, |s| s.period),
-                ..Capture::default()
             },
         })
     }
@@ -253,74 +326,73 @@ impl Output {
     fn word(&self, offset: u64) -> u32 {
         self.words.get(&offset).copied().unwrap_or(0)
     }
-    fn compose(&self,cx:&mut Cx<'_>)->Result<Option<(u32,u32,Vec<u8>,u64)>,()> {
-        fujimod_framebuffer_xpp::Decoder{words:&self.words}.compose(|a,n|cx.ram_bytes(a,n))
-    }
-    /// The registers and source bytes `compose` reads; equal inputs compose
-    /// the same frame. `None` when a layer cannot be read.
-    fn inputs(&self, cx: &mut Cx<'_>) -> Option<Vec<u8>> {
-        let mut key: Vec<u8> = self
-            .words
-            .iter()
-            .flat_map(|(offset, value)| offset.to_le_bytes().into_iter().chain(value.to_le_bytes()))
-            .collect();
-        if self.word(CONTROL) & VIDEO_ENABLE != 0 {
-            let (w, h) = fujimod_framebuffer_xpp::Decoder::extent(self.word(VIDEO_SIZE))?;
-            let buffer = u64::from(self.word(VIDEO_BUFFER));
-            key.extend(cx.ram_bytes(buffer, w as usize * h as usize * 2).ok()?);
-        }
-        for layer in (0..4u64).filter(|n| self.word(LAYER_ENABLE) & 1 << n != 0) {
-            let (w, h) = fujimod_framebuffer_xpp::Decoder::extent(self.word(LAYER_SIZE + 4 * layer))?;
-            let buffer = u64::from(self.word(LAYER_BUFFER + 4 * layer));
-            key.extend(cx.ram_bytes(buffer, w as usize * h as usize * 4).ok()?);
-        }
-        Some(key)
-    }
     fn scan(&mut self, cx: &mut Cx<'_>, scanout: Scanout) {
-        let inputs = self.inputs(cx);
-        let cached = match (&inputs, &self.last) {
-            (Some(inputs), Some((key, frame, hash))) if inputs == key => {
-                Some((frame.clone(), *hash))
-            }
-            _ => None,
-        };
-        let ((width, height, rgba, source), hash) = if let Some(cached) = cached {
-            cached
-        } else {
-            self.last = None;
-            let frame = match self.compose(cx) {
-                Ok(Some(frame)) => frame,
-                Ok(None) => {
-                    let _ = cx.output_status(
-                        scanout.output,
-                        json!({ "active": false, "tick": cx.now() }),
-                    );
-                    return;
-                }
+        let decoder = fujimod_framebuffer_xpp::Decoder { words: &self.words };
+        if !cx.scanout_requested(scanout.output) {
+            let status = match decoder.outline() {
+                Ok(Some(outline)) => json!({
+                    "active": true, "format": "rgba8888-premultiplied",
+                    "layers": outline.layers, "source": format!("0x{:x}", outline.source),
+                    "sequence": self.sequence, "width": outline.width,
+                    "height": outline.height, "tick": cx.now(), "capture": if decoder.video_shown() {
+                        "osd-layers-over-video"
+                    } else {
+                        "osd-layers-over-black"
+                    },
+                }),
+                Ok(None) => json!({ "active": false, "tick": cx.now() }),
                 Err(()) => {
                     cx.unmodeled();
                     return;
                 }
             };
-            // FNV-1a: a stable digest for the image-change sequence.
-            let hash = [frame.0, frame.1]
-                .iter()
-                .flat_map(|v| v.to_le_bytes())
-                .chain(frame.2.iter().copied())
-                .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-                    (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
-                });
-            if let Some(inputs) = inputs {
-                self.last = Some((inputs, frame.clone(), hash));
+            if let Err(error) = cx.output_status(scanout.output, status) {
+                cx.fail(error);
             }
-            (frame, hash)
-        };
-        if self.capture.hash != Some(hash) {
-            self.capture.sequence += 1;
-            self.capture.hash = Some(hash);
+            return;
         }
-        let sequence = self.capture.sequence;
-        let decoder = fujimod_framebuffer_xpp::Decoder { words: &self.words };
+        let previous = self.last.as_ref().map(|frame| &frame.inputs);
+        let (inputs, source) = match decoder.capture(previous, |address, len, previous| {
+            if let Some(previous) = previous {
+                cx.ram_bytes_if_changed(address, previous)
+            } else {
+                cx.ram_bytes(address, len).map(Some)
+            }
+        }) {
+            Ok(Some(frame)) => frame,
+            Ok(None) => {
+                let _ =
+                    cx.output_status(scanout.output, json!({ "active": false, "tick": cx.now() }));
+                return;
+            }
+            Err(()) => {
+                cx.unmodeled();
+                return;
+            }
+        };
+        let (width, height) = inputs.extent();
+        if !self.last.as_ref().is_some_and(|last| last.inputs == inputs) {
+            let rgba = match inputs.render() {
+                Ok(rgba) => rgba,
+                Err(()) => {
+                    cx.unmodeled();
+                    return;
+                }
+            };
+            let digest = RenderedFrame::digest((width, height), &rgba, self.last.take());
+            self.last = Some(RenderedFrame {
+                inputs,
+                rgba: rgba.into(),
+                digest,
+            });
+        }
+        let RenderedFrame { rgba, digest, .. } = self.last.as_ref().unwrap();
+        let hash = *digest.last().unwrap();
+        if self.hash != Some(hash) {
+            self.sequence += 1;
+            self.hash = Some(hash);
+        }
+        let sequence = self.sequence;
         let video = decoder.video_shown();
         let layers = decoder.layers_shown();
         let status = json!({
@@ -338,11 +410,13 @@ impl Output {
                 sequence,
                 width,
                 height,
-                rgba,
+                rgba: rgba.clone(),
             })
         });
         if let Err(error) = delivered {
             cx.fail(error);
+        } else {
+            cx.clear_scanout_request(scanout.output);
         }
     }
     fn offset(&self, cx: &mut Cx<'_>, address: u64, size: u8) -> Option<u64> {
@@ -524,10 +598,7 @@ impl Output {
                 }
             }
             None => {
-                if state.capture.next != 0
-                    || state.capture.sequence != 0
-                    || state.capture.hash.is_some()
-                {
+                if state.capture.next != 0 {
                     return Err("Invalid display output checkpoint".into());
                 }
             }
@@ -541,6 +612,9 @@ impl Output {
         Ok(())
     }
     fn apply(&mut self, state: OutputState) {
+        self.last = None;
+        self.sequence = 0;
+        self.hash = None;
         self.words = state.words;
         self.capture = state.capture;
         self.handshake = state.handshake;
@@ -551,6 +625,23 @@ impl Output {
 mod tests {
     use super::*;
     use fujimod_emulator_devices::{Host, Record};
+
+    #[test]
+    fn digest_replays_repeated_chunks_and_resumes_after_an_unchanged_prefix() {
+        let mut rgba = vec![0; DIGEST_CHUNK * 8 + 11];
+        rgba[DIGEST_CHUNK + 47] = 0xf3;
+        for low in 0..=255 {
+            let start = 0xabcd_ef12_3456_0000 | low;
+            let mut digest = vec![start];
+            RenderedFrame::extend_digest(&rgba, &mut digest);
+            assert_eq!(digest.last(), Some(&RenderedFrame::hash(start, &rgba)));
+
+            rgba[DIGEST_CHUNK * 3 + 5] ^= 0xa5;
+            digest.truncate(4);
+            RenderedFrame::extend_digest(&rgba, &mut digest);
+            assert_eq!(digest.last(), Some(&RenderedFrame::hash(start, &rgba)));
+        }
+    }
 
     #[derive(Default)]
     struct Clock {
@@ -606,12 +697,27 @@ mod tests {
         assert!(clock.restore(&json!({ "next": 41 })).is_err());
     }
 
-    #[derive(Default)]
     struct Screen {
         now: u64,
         ram: Vec<u8>,
         frames: Vec<Frame>,
         active: Vec<bool>,
+        source: Option<String>,
+        requests: bool,
+        reads: std::cell::Cell<usize>,
+    }
+    impl Default for Screen {
+        fn default() -> Self {
+            Self {
+                now: 0,
+                ram: Vec::new(),
+                frames: Vec::new(),
+                active: Vec::new(),
+                source: None,
+                requests: true,
+                reads: std::cell::Cell::new(0),
+            }
+        }
     }
     impl Host for Screen {
         fn now(&self) -> u64 {
@@ -625,6 +731,7 @@ mod tests {
             unreachable!()
         }
         fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
+            self.reads.set(self.reads.get() + 1);
             let start = address as usize;
             out.copy_from_slice(
                 self.ram
@@ -636,15 +743,68 @@ mod tests {
         fn ram_write(&mut self, _: u64, _: &[u8]) -> Result<(), String> {
             unreachable!()
         }
+        fn scanout_requested(&self, _: usize) -> bool {
+            self.requests
+        }
         fn scanout(&mut self, frame: Frame) -> Result<(), String> {
             self.frames.push(frame);
             Ok(())
         }
         fn output_status(&mut self, _: usize, state: Value) -> Result<(), String> {
             self.active.push(state["active"] == true);
+            self.source = state["source"].as_str().map(str::to_owned);
             Ok(())
         }
         fn record(&mut self, _: Record) {}
+    }
+
+    #[test]
+    fn no_consumer_reports_status_without_reading_ram() {
+        const BASE: u64 = 0xfff64000;
+        let scanout = Some(Scanout {
+            output: 0,
+            period: 10,
+        });
+        let mut out = Output::new(BASE, 0x3000, &[], &[], scanout).unwrap();
+        let mut host = Screen {
+            ram: vec![0; 0x100],
+            requests: false,
+            ..Screen::default()
+        };
+        host.ram[0x40..0x44].copy_from_slice(&[255, 0, 0, 255]);
+        let write = |out: &mut Output, host: &mut Screen, offset: u64, value: u32| {
+            out.write(
+                &mut Cx::new(host, 0, 0, 0),
+                BASE + offset,
+                4,
+                u64::from(value),
+            );
+        };
+        for (offset, value) in [
+            (CONTROL, OSD_ENABLE),
+            (OUTPUT_SIZE, 0x1_0000),
+            (GROUP_MODE, 1),
+            (WINDOW_ENABLE, 1),
+            (LAYER_SIZE, 0x1_0000),
+            (LAYER_BUFFER, 0x40),
+        ] {
+            write(&mut out, &mut host, offset, value);
+        }
+        host.now = 10;
+        out.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        assert!(host.frames.is_empty());
+        assert_eq!(host.active, [true]);
+        assert_eq!(host.source.as_deref(), Some("0x40"));
+        assert_eq!(host.reads.get(), 0);
+        host.requests = true;
+        host.now = 20;
+        out.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        assert_eq!(host.frames.len(), 1);
+        assert_eq!(
+            host.frames[0].rgba.as_ref(),
+            &[255, 0, 0, 255, 0, 0, 0, 255]
+        );
+        assert!(host.reads.get() > 0);
     }
 
     #[test]
@@ -673,9 +833,11 @@ mod tests {
             ram: vec![0; 0x100],
             ..Screen::default()
         };
-        // Two 2 x 1 layers: opaque red then half-covering premultiplied white.
-        host.ram[0x40..0x48].copy_from_slice(&[255, 0, 0, 255, 0, 0, 0, 0]);
-        host.ram[0x80..0x88].copy_from_slice(&[128, 128, 128, 128, 0, 0, 0, 0]);
+        // Window 0, 1 x 1 opaque red, over window 1, 2 x 1 half-covering
+        // white (stored alpha, blue, green, red). The map is zero, so window
+        // 0 is on top and hides window 1 under its pixel.
+        host.ram[0x40..0x44].copy_from_slice(&[255, 0, 0, 255]);
+        host.ram[0x80..0x88].copy_from_slice(&[128, 255, 255, 255, 128, 255, 255, 255]);
         let write = |out: &mut Output, host: &mut Screen, offset: u64, value: u32| {
             out.write(
                 &mut Cx::new(host, 0, 0, 0),
@@ -692,9 +854,10 @@ mod tests {
         );
         write(&mut out, &mut host, CONTROL, OSD_ENABLE);
         write(&mut out, &mut host, OUTPUT_SIZE, 0x1_0000);
-        write(&mut out, &mut host, LAYER_ENABLE, 3);
-        for (layer, buffer) in [(0, 0x40), (4, 0x80)] {
-            write(&mut out, &mut host, LAYER_SIZE + layer, 0x1_0000);
+        write(&mut out, &mut host, GROUP_MODE, 1);
+        write(&mut out, &mut host, WINDOW_ENABLE, 0x11);
+        for (layer, size, buffer) in [(0, 0, 0x40), (4, 0x1_0000, 0x80)] {
+            write(&mut out, &mut host, LAYER_SIZE + layer, size);
             write(&mut out, &mut host, LAYER_BUFFER + layer, buffer);
         }
         host.now = 25;
@@ -702,12 +865,24 @@ mod tests {
         assert_eq!(out.next_deadline(25), Some(30));
         let frame = host.frames.last().unwrap();
         assert_eq!((frame.width, frame.height, frame.sequence), (2, 1, 1));
-        assert_eq!(frame.rgba, [255, 128, 128, 255, 0, 0, 0, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 128, 128, 128, 255]);
         let saved = out.save();
         host.now = 30;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
-        assert_eq!(host.frames.last().unwrap().sequence, 1);
+        assert_eq!(host.frames.len(), 2);
+        assert_eq!(host.frames[1], host.frames[0]);
+        assert!(Arc::ptr_eq(&host.frames[1].rgba, &host.frames[0].rgba));
+
+        // The bottom window turns opaque blue.
+        host.ram[0x84..0x88].copy_from_slice(&[255, 255, 0, 0]);
+        host.now = 40;
+        out.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        let frame = host.frames.last().unwrap();
+        assert_eq!((host.frames.len(), frame.sequence), (3, 2));
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 0, 0, 255, 255]);
+
         out.restore(&saved).unwrap();
+        host.now = 30;
         assert_eq!(out.next_deadline(30), Some(30));
         // A layer origin away from the corner is not modeled.
         write(&mut out, &mut host, LAYER_ORIGIN, 1);
@@ -728,11 +903,10 @@ mod tests {
             ram: vec![0; 0x100],
             ..Screen::default()
         };
-        // A red 2 x 1 video pixel pair, stored blue first like the OSD, under
-        // one 2 x 1 OSD layer that is clear over pixel 0 and half white over
-        // pixel 1.
+        // A red 2 x 1 video pixel pair under one 2 x 1 OSD layer that is
+        // clear over pixel 0 and half white over pixel 1.
         host.ram[0x20..0x24].copy_from_slice(&[81, 81, 90, 240]);
-        host.ram[0x80..0x88].copy_from_slice(&[0, 0, 0, 0, 128, 128, 128, 128]);
+        host.ram[0x80..0x88].copy_from_slice(&[0, 0, 0, 0, 128, 255, 255, 255]);
         let write = |out: &mut Output, host: &mut Screen, offset: u64, value: u32| {
             out.write(
                 &mut Cx::new(host, 0, 0, 0),
@@ -753,29 +927,40 @@ mod tests {
         host.now = 10;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         assert_eq!(
-            host.frames.last().unwrap().rgba,
-            [0, 0, 255, 255, 0, 0, 255, 255]
+            host.frames.last().unwrap().rgba.as_ref(),
+            &[255, 0, 0, 255, 255, 0, 0, 255]
         );
-        write(&mut out, &mut host, LAYER_ENABLE, 1);
+        write(&mut out, &mut host, GROUP_MODE, 1);
+        write(&mut out, &mut host, WINDOW_ENABLE, 1);
         write(&mut out, &mut host, LAYER_SIZE, 0x1_0000);
         write(&mut out, &mut host, LAYER_BUFFER, 0x80);
         host.now = 20;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         let frame = host.frames.last().unwrap();
-        assert_eq!(frame.rgba, [0, 0, 255, 255, 128, 128, 255, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 255, 128, 128, 255]);
         assert_eq!(frame.sequence, 2);
+        let cached_pixels = out.last.as_ref().unwrap().rgba.as_ptr();
+        host.ram.copy_within(0x80..0x88, 0x90);
+        write(&mut out, &mut host, LAYER_BUFFER, 0x90);
+        host.now = 30;
+        out.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        let frame = host.frames.last().unwrap();
+        assert_eq!(frame.sequence, 2);
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 255, 128, 128, 255]);
+        assert_eq!(host.source.as_deref(), Some("0x90"));
+        assert_eq!(out.last.as_ref().unwrap().rgba.as_ptr(), cached_pixels);
         // With the OSD group disabled (+0x000 bit 2 clear) the video layer
         // stays: the playback information-off page (PLAYSTART_OSDOFF) writes
         // 0x1010101 there with the photo still programmed as the video layer.
         write(&mut out, &mut host, CONTROL, VIDEO_ENABLE);
-        host.now = 30;
+        host.now = 40;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         let frame = host.frames.last().unwrap();
-        assert_eq!(frame.rgba, [0, 0, 255, 255, 0, 0, 255, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 255, 0, 0, 255]);
         // Only the packed 4:2:2 format is modeled.
         write(&mut out, &mut host, CONTROL, VIDEO_ENABLE | OSD_ENABLE);
         write(&mut out, &mut host, VIDEO_FORMAT, 0x222);
-        host.now = 40;
+        host.now = 50;
         let mut cx = Cx::new(&mut host, 0, 0, 0);
         out.advance(&mut cx);
         assert!(cx.is_unmodeled());
@@ -793,7 +978,7 @@ mod tests {
             ram: vec![0; 0x100],
             ..Screen::default()
         };
-        // One 2 x 1 opaque red OSD layer.
+        // One 2 x 1 OSD layer, its first pixel opaque red (alpha, blue, green, red).
         host.ram[0x40..0x48].copy_from_slice(&[255, 0, 0, 255, 0, 0, 0, 0]);
         let write = |out: &mut Output, host: &mut Screen, offset: u64, value: u32| {
             out.write(
@@ -810,7 +995,8 @@ mod tests {
             (VIDEO_FORMAT, PACKED_422),
             (VIDEO_SIZE, 0),
             (VIDEO_BUFFER, 0),
-            (LAYER_ENABLE, 1),
+            (GROUP_MODE, 1),
+            (WINDOW_ENABLE, 1),
             (LAYER_SIZE, 0x1_0000),
             (LAYER_BUFFER, 0x40),
         ] {
@@ -821,8 +1007,8 @@ mod tests {
         out.advance(&mut cx);
         assert!(!cx.is_unmodeled());
         assert_eq!(
-            host.frames.last().unwrap().rgba,
-            [255, 0, 0, 255, 0, 0, 0, 255]
+            host.frames.last().unwrap().rgba.as_ref(),
+            &[255, 0, 0, 255, 0, 0, 0, 255]
         );
     }
 
@@ -841,10 +1027,10 @@ mod tests {
             ram: vec![0; 0x100],
             ..Screen::default()
         };
-        // A 3 x 2 OSD layer: opaque red, transparent, then pixels outside 2 x 1.
-        host.ram[0x40..0x4c].copy_from_slice(&[255, 0, 0, 255, 0, 0, 0, 0, 9, 9, 9, 255]);
+        // A 3 x 2 OSD layer: opaque green, transparent, then pixels outside 2 x 1.
+        host.ram[0x40..0x4c].copy_from_slice(&[255, 0, 255, 0, 0, 0, 0, 0, 255, 9, 9, 9]);
         host.ram[0x4c..0x58].fill(9);
-        // A 4 x 2 packed 4:2:2 video plane, every pair the same blue.
+        // A 4 x 2 packed 4:2:2 video plane, every pair the same red.
         for row in host.ram[0x80..0x90].as_chunks_mut::<4>().0 {
             row.copy_from_slice(&[81, 81, 90, 240]);
         }
@@ -862,7 +1048,8 @@ mod tests {
             (VIDEO_FORMAT, PACKED_422),
             (VIDEO_SIZE, 0x3_0001),
             (VIDEO_BUFFER, 0x80),
-            (LAYER_ENABLE, 1),
+            (GROUP_MODE, 1),
+            (WINDOW_ENABLE, 1),
             (LAYER_SIZE, 0x2_0001),
             (LAYER_BUFFER, 0x40),
         ] {
@@ -874,7 +1061,7 @@ mod tests {
         assert!(!cx.is_unmodeled());
         let frame = host.frames.last().unwrap();
         assert_eq!((frame.width, frame.height), (2, 1));
-        assert_eq!(frame.rgba, [255, 0, 0, 255, 0, 0, 255, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[0, 255, 0, 255, 255, 0, 0, 255]);
     }
 
     #[test]
@@ -893,8 +1080,10 @@ mod tests {
             ram: vec![0; 0x100],
             ..Screen::default()
         };
+        // A red video pair, and an OSD layer still holding two opaque blue
+        // pixels (alpha, blue, green, red).
         host.ram[0x20..0x24].copy_from_slice(&[81, 81, 90, 240]);
-        host.ram[0x80..0x88].copy_from_slice(&[255, 0, 0, 255, 255, 0, 0, 255]);
+        host.ram[0x80..0x88].copy_from_slice(&[255, 255, 0, 0, 255, 255, 0, 0]);
         let write = |out: &mut Output, host: &mut Screen, offset: u64, value: u32| {
             out.write(
                 &mut Cx::new(host, 0, 0, 0),
@@ -909,7 +1098,8 @@ mod tests {
             (VIDEO_FORMAT, PACKED_422),
             (VIDEO_SIZE, 0x1_0000),
             (VIDEO_BUFFER, 0x20),
-            (LAYER_ENABLE, 1),
+            (GROUP_MODE, 1),
+            (WINDOW_ENABLE, 1),
             (LAYER_SIZE, 0x1_0000),
             (LAYER_BUFFER, 0x80),
         ] {
@@ -918,14 +1108,14 @@ mod tests {
         host.now = 10;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         let frame = host.frames.last().unwrap();
-        assert_eq!(frame.rgba, [0, 0, 255, 255, 0, 0, 255, 255]);
+        assert_eq!(frame.rgba.as_ref(), &[255, 0, 0, 255, 255, 0, 0, 255]);
         // The same words with the OSD group on composite the stale layer.
         write(&mut out, &mut host, CONTROL, 0x1010105 & 0xf);
         host.now = 20;
         out.advance(&mut Cx::new(&mut host, 0, 0, 0));
         assert_eq!(
-            host.frames.last().unwrap().rgba,
-            [255, 0, 0, 255, 255, 0, 0, 255]
+            host.frames.last().unwrap().rgba.as_ref(),
+            &[0, 0, 255, 255, 0, 0, 255, 255]
         );
         // The firmware update page: OSD group on, video plane off and not
         // programmed; the layer composes over black.
@@ -937,8 +1127,8 @@ mod tests {
         out.advance(&mut cx);
         assert!(!cx.is_unmodeled());
         assert_eq!(
-            host.frames.last().unwrap().rgba,
-            [255, 0, 0, 255, 255, 0, 0, 255]
+            host.frames.last().unwrap().rgba.as_ref(),
+            &[0, 0, 255, 255, 0, 0, 255, 255]
         );
     }
 

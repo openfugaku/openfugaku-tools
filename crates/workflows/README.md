@@ -1,7 +1,7 @@
 # Camera workflows
 
 `fujimod-workflows` holds camera procedures composed from `fujimod-usb`
-operations (design: [`../WORKFLOWS.md`](../WORKFLOWS.md)). Its Rust
+operations (see [Camera workflows](../WORKFLOWS.md)). Its Rust
 implementation is shared by native Python and JavaScript/WebUSB, including
 Pyodide, over local USB or USB sharing.
 
@@ -50,6 +50,13 @@ It returns `Accepted` when the query answered, or `SessionEnded` when the
 camera cut power before answering. Nothing is written when a check fails; a
 refused send leaves the slot and fields restored. The caller watches the camera
 leave USB and return.
+
+The schema also carries X-Processor 4 message requests (schema 3). Those
+publish no power-off and state `runtime_qualified: false`, so `restart::request`
+refuses them before any write. The X-E4 2.01 power-off is located but withheld,
+because its only alarm boot resumes interval timer shooting and can press the
+shutter.
+
 Python exposes it as `AsyncSession.request_restart(profile_json, recover)` with
 profiles from `fujimod.catalog.restart_profiles()`; JavaScript as
 `Session.requestRestart(firmwareId, recover)` with the bundled catalog and
@@ -101,6 +108,15 @@ Bindings expose `usb.InstallQueries`, `usb.OwnedUpload`,
 `session.upload_owned` / `uploadOwned`, `verify_owned` / `verifyOwned`.
 Firmware and allocation policy stays with the caller in each language.
 
+## `transport`: file buffers of the card operations
+
+`transport::Transport` implements `fujimod_usb::operations::card::BufferIo` for the
+mount and for the Python card calls. With `upload` facts it fills a buffer the caller
+owns through `OwnedUpload`, when that takes fewer commands than memory writes: it checks
+the stock upload code once per connection, borrows the destination pointer, and puts it
+back also after a refused transfer. With bulk read facts it reads camera RAM through a
+borrowed mapping; `restore` gives that back.
+
 Run `cargo test -p fujimod-workflows` for range, padding, packet/batch bounds,
 pointer guards, bulk completion, cancellation and full readback checks through
 the ff80 core. These checks do not measure physical camera throughput.
@@ -147,6 +163,13 @@ leaves debug access enabled in configuration RAM until restart. It reports both
 original flags and never stores a setting. `arm_reset_guard` retains its existing
 behavior of leaving debug access disabled after success.
 
+`flash::requires_service_session` tells a caller whether a flash contract's
+backup needs that preparation. `xp5-cmd-callback` and `xp4-stock-query` do
+not: their readers refuse unless the reset guard is already 1 or the state
+checks hold, and borrow and restore debug access themselves. JavaScript
+exposes the answer for a catalog firmware as
+`catalog.flashBackupRequiresServiceSession`.
+
 `state::dump` reads the selected catalog state regions through the qualified
 bulk reader. Constant regions must agree across two reads; all-zero and all-FF
 constants are omitted as masked. Each delivered region carries a SHA-256.
@@ -189,6 +212,10 @@ bytes of each requested page. The caller supplies the stock register reader
 `(page, output, event_mode, timeout)` and code checks that pin it; they are
 verified with the payload's checks before any callback is published. The
 `flash_backup` example reads them with `--execute --spare=REQUEST`.
+`flash::read_pages` reads the corrected main bytes of each requested page with
+one stock page-reader call per page and returns the pages whose call reported
+an ECC failure, so an erased neighbor in a burst cannot flag them. The example
+reads them with `--execute --pages=REQUEST`.
 
 JavaScript exposes `Session.prepareServiceSession`, `backupFlash` and
 `dumpState`; each holds the session lease for the complete workflow, including

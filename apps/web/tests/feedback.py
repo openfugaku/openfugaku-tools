@@ -22,7 +22,7 @@ async def check(args: argparse.Namespace) -> None:
             browser = await getattr(p, name).launch()
             context = await browser.new_context(viewport={"width": 390, "height": 844})
             await context.route(
-                "https://github.com/justjake/fujimod/issues/new?*",
+                "https://github.com/openfugaku/fujimod/issues/new?*",
                 lambda route: route.fulfill(body="GitHub issue destination"),
             )
             await context.add_init_script("""
@@ -74,7 +74,9 @@ async def check(args: argparse.Namespace) -> None:
             )
             # A full reload must recover the saved bytes without regenerating them.
             await page.goto(args.url.split("?")[0])
-            await page.locator('#viewer-tools[data-ready="true"]').wait_for(state="attached")
+            await page.locator('#viewer-tools[data-ready="true"]').wait_for(
+                state="attached"
+            )
             await page.locator("#feedback-recover").wait_for(
                 state="visible", timeout=30000
             )

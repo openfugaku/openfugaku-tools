@@ -1,6 +1,11 @@
 # Contributions
 
-The browser explicitly uploads contributions to `https://share.fujimod.com`.
+The browser explicitly uploads contributions to its configured sharing origin:
+`https://share.fujimod.com` in production, or the development preview's own
+origin, which proxies the local Worker. The `shareUrl` in a receipt uses
+`SHARING_ORIGIN` from the Worker configuration, and is site-relative when that
+setting is empty.
+
 No GitHub request is made. The existing private `ISSUE_REPORTS` R2 bucket holds
 individual gzip files and contribution metadata. Writes use the shared bucket
 helpers to index each completed object in `REPORTS_INDEX` (D1) as a
@@ -41,7 +46,9 @@ application/json`; responses are JSON with `Cache-Control: no-store`.
    JSON bodies are bounded to 1 MiB and messages to 12000 characters. The first
    finish payload is retained before writing both metadata objects, so retries
    finish that same payload. Success returns `{ id, shareUrl }`; finished retries return the same link.
-   A completed creation retry also includes `shareUrl`.
+   A completed creation retry also includes `shareUrl`. The
+   `reportArchive: true` intake used by general reports returns an ID without a
+   share URL.
 
 Model, serial and name are at most 200 characters each; characters outside
 `[A-Za-z0-9._-]` become underscores. Empty components and `.`/`..` are rejected.

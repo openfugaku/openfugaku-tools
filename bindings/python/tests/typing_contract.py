@@ -27,7 +27,7 @@ if TYPE_CHECKING:
         assert_type(await session.read_memory(0, 4), bytes)
         assert_type(await session.device_info(usb.InfoSelector.Product), str)
         await session.device_info(usb.CameraMode.Record)  # ty: ignore[invalid-argument-type]  # Enum groups remain distinct across the bridge.
-        session.missing_operation()  # ty: ignore[unresolved-attribute]  # The bridge must not silently become dynamic.
+        session.missing_operation()  # ty: ignore[missing-attribute]  # The bridge must not silently become dynamic.
 
     def emulator_inputs() -> None:
         board = Board.from_inputs(
@@ -44,6 +44,8 @@ if TYPE_CHECKING:
         assert_type(board.execution_policy, ExecutionPolicy)
         board.set_execution_policy("exact")
         board.set_execution_policy("interactive")
+        assert_type(board.handoff_spin_us, int)
+        board.set_handoff_spin_us(20)
         session = board.session
         assert_type(session, Session)
         assert_type(session.adc_samples("adc0"), tuple[int, ...])

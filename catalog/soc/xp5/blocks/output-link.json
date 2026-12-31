@@ -1,0 +1,23 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "output-link",
+  "base": 4288286720,
+  "size": 28,
+  "kind": "display-controller",
+  "device": {
+    "model": "display_output_link",
+    "basis": "display output link request word"
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "x100vi-131",
+        "xe5-112",
+        "xh2s-730",
+        "xt5-431"
+      ]
+    }
+  ]
+}

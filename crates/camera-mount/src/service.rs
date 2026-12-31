@@ -21,6 +21,19 @@ const SHARED: u32 = 0x2000;
 const BUFFER: u32 = 0x3000;
 const CAPACITY: u32 = 8 << 20;
 const ALIAS: u32 = 0x40000000;
+/// A failure followed by a failed cleanup step: report both, the first one
+/// first, so the cleanup error never hides why the operation failed.
+pub(crate) fn then_failed(failure: Error, cleanup: &str, error: Error) -> Error {
+    let text = |error: Error| match error {
+        Error::Card(message) => message,
+        error => error.to_string(),
+    };
+    Error::Card(format!(
+        "{}; {cleanup} then failed: {}",
+        text(failure),
+        text(error)
+    ))
+}
 fn require(ok: bool, message: &str) -> Result<()> {
     if ok {
         Ok(())
@@ -50,17 +63,61 @@ async fn read(
     )
     .await
 }
+/// Write without a readback, for bytes a later read of their uncached alias
+/// verifies after the cache synchronization that publishes them.
+async fn put(
+    session: &mut Session,
+    limits: DebugMemoryLimits,
+    address: u32,
+    raw: &[u8],
+) -> Result<()> {
+    memory::write_range(session, Address(address), raw, limits).await
+}
 async fn write(
     session: &mut Session,
     limits: DebugMemoryLimits,
     address: u32,
     raw: &[u8],
 ) -> Result<()> {
-    memory::write_range(session, Address(address), raw, limits).await?;
+    put(session, limits, address, raw).await?;
     require(
         read(session, limits, address, raw.len() as u32).await? == raw,
         "Owned service write readback differs",
     )
+}
+/// The stock routine that holds the call stub: its checked bytes, read
+/// through both aliases, and the stub's address. The stub needs no data that
+/// stock reads or saves; the routine runs only through the callback slot that
+/// every stub call borrows.
+async fn bootstrap(
+    session: &mut Session,
+    limits: DebugMemoryLimits,
+    bulk: Option<&FirmwareBulk>,
+    facts: &QueryService,
+) -> Result<(u32, Vec<u8>)> {
+    let check = &facts.bootstrap;
+    let address = u32::try_from(check.address).map_err(|_| Error::AddressOverflow)?;
+    let size = u32::try_from(check.size).map_err(|_| Error::InvalidLength)?;
+    require(
+        address & ALIAS == 0 && size >= 32,
+        "Invalid bootstrap routine",
+    )?;
+    if let Some(bulk) = bulk {
+        require(
+            bulk.window.address <= u64::from(address | ALIAS)
+                && u64::from(address | ALIAS) + u64::from(size)
+                    <= bulk.window.address + bulk.window.size,
+            "Bootstrap routine outside DRAM",
+        )?;
+    }
+    let routine = read(session, limits, address | ALIAS, size).await?;
+    require(
+        format!("{:x}", sha2::Sha256::digest(&routine)) == check.sha256,
+        "Bootstrap routine differs from the stock code",
+    )?;
+    let original = read(session, limits, address, 32).await?;
+    require(original == routine[..32], "Bootstrap aliases disagree")?;
+    Ok((address, original))
 }
 #[derive(Clone)]
 struct Query {
@@ -69,6 +126,41 @@ struct Query {
     outputs: u32,
 }
 impl Query {
+    /// Run `calls` as one borrowed sequence: one guard and restoration, one
+    /// host wait. Each call is (entry, argument, output, void).
+    async fn calls(
+        &self,
+        session: &mut Session,
+        limits: DebugMemoryLimits,
+        calls: &[(u32, u32, [u32; 2], bool)],
+    ) -> Result<Vec<Vec<u8>>> {
+        let saved = read(session, limits, self.outputs, 8).await?;
+        let mut batch = BorrowedQueries::new(
+            Address(self.slot),
+            Address(self.stock),
+            Address(self.outputs),
+            saved,
+        )?;
+        for &(entry, argument, output, void) in calls {
+            let statuses = if void {
+                vec![(0, 0), (1, 0xffff)]
+            } else {
+                vec![(0, 0)]
+            };
+            batch.call(
+                Address(entry),
+                DiagnosticTag::Research(argument),
+                statuses,
+                words(&output),
+            )?;
+        }
+        Ok(batch
+            .invoke(session, limits)
+            .await?
+            .into_iter()
+            .map(|(_, output)| output)
+            .collect())
+    }
     async fn call(
         &self,
         session: &mut Session,
@@ -78,63 +170,32 @@ impl Query {
         output: [u32; 2],
         void: bool,
     ) -> Result<Vec<u8>> {
-        let saved = read(session, limits, self.outputs, 8).await?;
-        let mut call = BorrowedQueries::new(
-            Address(self.slot),
-            Address(self.stock),
-            Address(self.outputs),
-            saved,
-        )?;
-        let statuses = if void {
-            vec![(0, 0), (1, 0xffff)]
-        } else {
-            vec![(0, 0)]
-        };
-        call.call(
-            Address(entry),
-            DiagnosticTag::Research(argument),
-            statuses,
-            words(&output),
-        )?;
-        Ok(call.invoke(session, limits).await?.remove(0).1)
+        Ok(self
+            .calls(session, limits, &[(entry, argument, output, void)])
+            .await?
+            .remove(0))
     }
+    /// Clean, barrier, invalidate, barrier, instruction barrier: each is safe
+    /// to run whatever the previous one returned, so they share one sequence.
     async fn sync(
         &self,
         session: &mut Session,
         limits: DebugMemoryLimits,
         facts: &QueryService,
     ) -> Result<()> {
-        self.call(session, limits, facts.cache_clean, 0, [0, 0], true)
-            .await?;
-        self.call(
+        let barrier = (facts.barrier, self.outputs, [self.outputs + 4, 0], true);
+        self.calls(
             session,
             limits,
-            facts.barrier,
-            self.outputs,
-            [self.outputs + 4, 0],
-            true,
+            &[
+                (facts.cache_clean, 0, [0, 0], true),
+                barrier,
+                (facts.instruction_invalidate, 0, [0, 0], false),
+                barrier,
+                (facts.instruction_barrier, 0, [0, 0], false),
+            ],
         )
         .await?;
-        self.call(
-            session,
-            limits,
-            facts.instruction_invalidate,
-            0,
-            [0, 0],
-            false,
-        )
-        .await?;
-        self.call(
-            session,
-            limits,
-            facts.barrier,
-            self.outputs,
-            [self.outputs + 4, 0],
-            true,
-        )
-        .await?;
-        self.call(session, limits, facts.instruction_barrier, 0, [0, 0], false)
-            .await?;
         Ok(())
     }
 }
@@ -252,8 +313,6 @@ impl Service {
             word(&read(session, limits, query.slot, 4).await?) == query.stock,
             "Query callback is occupied",
         )?;
-        let configuration =
-            word(&read(session, limits, facts.configuration_pointer, 4).await?) & !ALIAS;
         let slots = read(session, limits, facts.worker_slots, 100).await?;
         require(
             slots.as_chunks::<20>().0.iter().any(|row| {
@@ -261,27 +320,22 @@ impl Service {
             }),
             "CPU1 synchronization worker is unavailable or busy",
         )?;
-        require(
-            bulk.window.address <= u64::from(configuration | ALIAS)
-                && u64::from(configuration | ALIAS) + 256 <= bulk.window.address + bulk.window.size,
-            "Configuration scratch outside DRAM",
-        )?;
-        let bootstrap = configuration + 0x80;
-        let original = read(session, limits, bootstrap, 32).await?;
-        require(
-            read(session, limits, bootstrap | ALIAS, 32).await? == original,
-            "Bootstrap aliases disagree",
-        )?;
+        let (bootstrap, original) = bootstrap(session, limits, Some(bulk), facts).await?;
         let mut stub = CALL.to_vec();
         stub.resize(32, 0);
         let mut raw = None;
-        let result = async {
-            write(session, limits, bootstrap, &stub).await?;
+        // The setup step in progress, for a failure's report.
+        let mut step = "bootstrap_stub";
+        let started = std::time::Instant::now();
+        let result: Result<Self> = async {
+            put(session, limits, bootstrap, &stub).await?;
+            step = "bootstrap_sync";
             query.sync(session, limits, facts).await?;
             require(
                 read(session, limits, bootstrap | ALIAS, 32).await? == stub,
                 "Bootstrap synchronization differs",
             )?;
+            step = "allocate";
             let mut capacity = CAPACITY;
             let allocated = loop {
                 let allocated = word(
@@ -314,10 +368,9 @@ impl Service {
             )?;
             raw = Some(allocated);
             for (at, size) in [
-                (configuration, 256),
+                (bootstrap, facts.bootstrap.size as u32),
                 (query.slot, 4),
                 (query.outputs, 8),
-                (facts.configuration_pointer, 4),
             ]
             .into_iter()
             .chain(
@@ -333,7 +386,8 @@ impl Service {
                 )?;
             }
             let base = (allocated + 31) & !31;
-            write(session, limits, base, IMAGE).await?;
+            step = "upload";
+            put(session, limits, base, IMAGE).await?;
             let shared = (base + SHARED) | ALIAS;
             let mut data = vec![0u8; 512];
             let api = [
@@ -360,7 +414,8 @@ impl Service {
             data[164..244].copy_from_slice(&words(&facts.functions));
             // Initialize through the cacheable view, then publish the complete
             // allocation before any callback uses its uncached shared view.
-            write(session, limits, base + SHARED, &data).await?;
+            put(session, limits, base + SHARED, &data).await?;
+            step = "shared_sync";
             query.sync(session, limits, facts).await?;
             require(
                 read(session, limits, shared, data.len() as u32).await? == data,
@@ -373,10 +428,11 @@ impl Service {
                 query: query.clone(),
                 facts: facts.clone(),
             };
-            if std::env::var_os("FUJIMOD_MOUNT_TRACE").is_some() {
-                eprintln!("{}", serde_json::json!({"service_capacity_bytes":capacity}));
-            }
+            crate::trace::emit(|| serde_json::json!({"service_capacity_bytes":capacity}));
+            step = "image_check";
             service.check_image(session, limits).await?;
+            // The helper's instruction synchronization runs on the second core.
+            step = "helper_instruction_sync";
             write(session, limits, shared + 68, &13u32.to_le_bytes()).await?;
             query
                 .call(session, limits, base, shared, [0, 0], false)
@@ -413,9 +469,22 @@ impl Service {
             )
         }
         .await;
+        crate::trace::emit(|| {
+            let mut report = serde_json::json!({"service_install":step,"success":result.is_ok(),
+                "cleanup":cleanup.is_ok(),"seconds":started.elapsed().as_secs_f64()});
+            if let Err(error) = &result {
+                report["error"] = error.to_string().into();
+            }
+            report
+        });
         if let Err(error) = cleanup {
             session.invalidate_completion();
-            return Err(error);
+            return Err(match result {
+                Err(failure) => {
+                    then_failed(failure, &format!("helper setup ({step}) cleanup"), error)
+                }
+                Ok(_) => error,
+            });
         }
         result
     }
@@ -430,14 +499,7 @@ impl Service {
             session.invalidate_completion();
             return Err(Error::CompletionUnknown);
         }
-        let configuration =
-            word(&read(session, limits, self.facts.configuration_pointer, 4).await?) & !ALIAS;
-        let bootstrap = configuration + 0x80;
-        let original = read(session, limits, bootstrap, 32).await?;
-        require(
-            read(session, limits, bootstrap | ALIAS, 32).await? == original,
-            "Bootstrap aliases disagree",
-        )?;
+        let (bootstrap, original) = bootstrap(session, limits, None, &self.facts).await?;
         let mut stub = CALL.to_vec();
         stub.resize(32, 0);
         let result = async {
@@ -471,7 +533,10 @@ impl Service {
         .await;
         if let Err(error) = cleanup {
             session.invalidate_completion();
-            return Err(error);
+            return Err(match result {
+                Err(failure) => then_failed(failure, "helper release cleanup", error),
+                Ok(()) => error,
+            });
         }
         result
     }

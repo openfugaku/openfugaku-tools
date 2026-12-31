@@ -24,17 +24,101 @@ struct Header<S, D, E> {
     controllers: Vec<Option<usize>>,
     observations: Vec<(usize, Vec<u64>)>,
 }
+impl Board {
+    /// Whether any processor holds an exclusive reservation. An engine switch
+    /// refuses while one does.
+    pub fn exclusive_reservation_live(&self) -> Result<bool, String> {
+        Ok(self
+            .state
+            .try_borrow()
+            .map_err(|_| "exclusive monitors require a stopped board")?
+            .exclusive
+            .lock()
+            .map_err(|_| "exclusive monitors poisoned")?
+            .active())
+    }
+}
+
 impl Keyframe {
     /// Read execution counters from a portable archive without attaching it to a board.
     pub fn portable_metadata(encoded: &Encoded) -> Result<(u64, Vec<u64>), String> {
+        let header = Self::portable_header(encoded)?;
+        Ok((header.runtime.timeline.now(), header.runtime.instructions))
+    }
+
+    /// Rebind a portable archive to a board of another execution engine:
+    /// replace processor states, in board order, with forms that engine reads,
+    /// and take the receiving board's hook wiring and exclusive monitors, which
+    /// follow its engine. Everything else is carried as saved and validated on
+    /// import. Adapted from justjake/fujimod#1147 (635e404bc5).
+    pub fn for_engine(
+        encoded: &Encoded,
+        states: &[Option<std::sync::Arc<[u8]>>],
+        receiver: &Board,
+    ) -> Result<Encoded, String> {
+        let mut header = Self::portable_header(encoded)?;
+        if states.len() != header.processors {
+            return Err("replacement processor state count differs".into());
+        }
+        header.hooks = receiver
+            .hook_wiring()
+            .iter()
+            .map(|(core, _)| *core)
+            .collect();
+        let mut blobs = encoded.blobs().to_vec();
+        for (blob, state) in blobs.iter_mut().zip(states) {
+            if let Some(state) = state {
+                *blob = state.clone();
+            }
+        }
+        // Engines register different exclusive-monitor owners, so a reservation
+        // cannot move to the receiver. Refuse rather than drop one: dropping it
+        // would fail a store-exclusive the source engine lets succeed. With
+        // none live, the receiver's empty monitors are equivalent.
+        let source_exclusive = encoded
+            .blobs()
+            .get(header.processors)
+            .ok_or("portable keyframe has no exclusive monitors")?;
+        if fujimod_emulator_cpu::exclusive::Monitors::checkpoint_holds_reservation(
+            source_exclusive,
+        )? {
+            return Err("engine switch refused: an exclusive reservation is live; \
+                 transfer at a boundary without one"
+                .into());
+        }
+        let receiver_state = receiver
+            .state
+            .try_borrow()
+            .map_err(|_| "engine switch requires a stopped board")?;
+        let receiver_monitors = receiver_state
+            .exclusive
+            .lock()
+            .map_err(|_| "exclusive monitors poisoned")?;
+        if receiver_monitors.active() {
+            return Err("engine switch refused: receiver has a live exclusive reservation".into());
+        }
+        let exclusive = receiver_monitors.export_checkpoint();
+        blobs[header.processors] = exclusive.into();
+        Ok(Encoded::encode(KIND, &header)?
+            .with_blobs(blobs)
+            .with_children(encoded.children().to_vec()))
+    }
+
+    pub fn portable_policy(encoded: &Encoded) -> Result<ExecutionPolicy, String> {
+        Ok(Self::portable_header(encoded)?.runtime.execution_policy)
+    }
+
+    fn portable_header(
+        encoded: &Encoded,
+    ) -> Result<Header<Saved, decoder::Checkpoint, observe::Entries>, String> {
         let header: Header<Saved, decoder::Checkpoint, observe::Entries> = encoded.decode(KIND)?;
         if encoded.blobs().len() != header.processors + 1
-            || encoded.children().len() != 2
+            || !(2..=3).contains(&encoded.children().len())
             || header.processors != header.runtime.instructions.len()
         {
             return Err("snapshot processor or child count differs".into());
         }
-        Ok((header.runtime.timeline.now(), header.runtime.instructions))
+        Ok(header)
     }
 }
 impl Keyframe {
@@ -63,9 +147,13 @@ impl Keyframe {
             .map(|cpu| cpu.export().map(Into::into))
             .collect::<Result<Vec<_>, _>>()?;
         blobs.push(self.exclusive.export_checkpoint().into());
+        let mut children = vec![self.memory.export()?, self.devices.export()?];
+        if let Some(domain) = &self.domain {
+            children.push(domain.export()?);
+        }
         Ok(Encoded::encode(KIND, &header)?
             .with_blobs(blobs)
-            .with_children(vec![self.memory.export()?, self.devices.export()?]))
+            .with_children(children))
     }
 }
 impl Board {
@@ -79,11 +167,24 @@ impl Board {
             .map_err(|_| "snapshot import requires a stopped board")?;
         state.checkpoint_boundary()?;
         let header: Header<Saved, decoder::Checkpoint, observe::Entries> = encoded.decode(KIND)?;
+        if header.runtime.records.is_some() != state.records.is_some() {
+            return Err("snapshot keep_device_records differs from the receiving board".into());
+        }
         let n = self.cpus.len();
         if header.processors != n
             || encoded.blobs().len() != n + 1
-            || encoded.children().len() != 2
-            || header.hooks != self.hooks.iter().map(|(core, _)| *core).collect::<Vec<_>>()
+            || encoded.children().len() != 2 + usize::from(state.domain.is_some())
+            // A board with parallel windows wires its processors' hooks
+            // differently (window workers); the import takes this board's own
+            // wiring, so a keyframe from an ordered board of the same
+            // definition carries over into Interactive windows.
+            || (self.parallel_window_ticks.is_none()
+                && header.hooks
+                    != self
+                        .hook_wiring()
+                        .iter()
+                        .map(|(core, _)| *core)
+                        .collect::<Vec<_>>())
             || header.mmio != self.mmio
             || header.controllers
                 != state
@@ -97,7 +198,33 @@ impl Board {
             || header.next_core >= n
             || header.quantum == Some(0)
         {
-            return Err("snapshot processor/execution wiring differs".into());
+            let hooks = self
+                .hook_wiring()
+                .iter()
+                .map(|(core, _)| *core)
+                .collect::<Vec<_>>();
+            let part = if header.processors != n || encoded.blobs().len() != n + 1 {
+                "processors"
+            } else if encoded.children().len() != 2 + usize::from(state.domain.is_some()) {
+                "device domain"
+            } else if self.parallel_window_ticks.is_none() && header.hooks != hooks {
+                "hooks"
+            } else if header.mmio != self.mmio {
+                "MMIO views"
+            } else if header.observations != self.observation_topology() {
+                "observations"
+            } else if n == 0
+                || header.next_core >= n
+                || header.isolated_core.is_some()
+                || header.quantum == Some(0)
+            {
+                "scheduler"
+            } else {
+                "interrupt controllers"
+            };
+            return Err(format!(
+                "snapshot processor/execution wiring differs ({part})"
+            ));
         }
         let saved = &header.runtime;
         if [
@@ -113,8 +240,13 @@ impl Board {
             || saved.pins.len() != n
             || saved.instructions.len() != n
             || saved.epoch_instructions.len() != n
-            || saved.epoch_instructions.iter().zip(&saved.instructions).any(|(start, now)| start > now)
+            || saved
+                .epoch_instructions
+                .iter()
+                .zip(&saved.instructions)
+                .any(|(start, now)| start > now)
             || saved.accounted.len() != n
+            || saved.spin_debt.len() != n
             || saved.mprofile.len() != n
             || saved.aprofile.len() != n
             || saved.processor_deadlines.len() != n
@@ -129,7 +261,7 @@ impl Board {
         saved.timeline.validate_targets(state.bus.len(), n)?;
         for (profile, saved) in state.mprofile.iter().zip(&saved.mprofile) {
             match (profile, saved) {
-                (Some(profile), Some(saved)) => profile.validate_checkpoint(saved)?,
+                (Some(profile), Some(saved)) => profile.lock().validate_checkpoint(saved)?,
                 (None, None) => (),
                 _ => return Err("snapshot M-profile wiring differs".into()),
             }
@@ -151,6 +283,11 @@ impl Board {
         state.decoders.validate_checkpoint(&header.decoders)?;
         let memory = state.memory.import_checkpoint(&encoded.children()[0])?;
         let devices = state.bus.import_checkpoint(&encoded.children()[1])?;
+        let domain = state
+            .domain
+            .as_ref()
+            .map(|service| service.import_checkpoint(&encoded.children()[2]))
+            .transpose()?;
         let exclusive = state
             .exclusive
             .lock()
@@ -166,6 +303,7 @@ impl Board {
             owner: Rc::downgrade(&self.state),
             processors,
             devices,
+            domain,
             memory,
             decoders: header.decoders,
             exclusive,
@@ -176,7 +314,7 @@ impl Board {
             quantum: header.quantum,
             host_pause: header.host_pause,
             isolated_core: header.isolated_core,
-            hooks: self.hooks.clone(),
+            hooks: self.hook_wiring(),
             mmio: header.mmio,
             controllers: header.controllers,
             observations: header.observations,
@@ -270,7 +408,7 @@ pub(super) mod frames {
                         sequence: frame.sequence,
                         width: frame.width,
                         height: frame.height,
-                        rgba: frame.rgba.0,
+                        rgba: frame.rgba.0.into(),
                     },
                 ))
             })
@@ -379,9 +517,13 @@ pub(super) mod records {
     }
 
     pub fn serialize<S: serde::Serializer>(
-        records: &[Record],
+        records: &Option<Vec<Record>>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
+        // Keep the original array encoding for every recording board.
+        let Some(records) = records else {
+            return serializer.serialize_none();
+        };
         records
             .iter()
             .map(|record| RecordRef {
@@ -398,8 +540,11 @@ pub(super) mod records {
 
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<Vec<Record>, D::Error> {
-        Ok(Vec::<SavedRecord>::deserialize(deserializer)?
+    ) -> Result<Option<Vec<Record>>, D::Error> {
+        let Some(records) = Option::<Vec<SavedRecord>>::deserialize(deserializer)? else {
+            return Ok(None);
+        };
+        let records = records
             .into_iter()
             .map(|record| Record {
                 name: Cow::Owned(record.name),
@@ -409,6 +554,7 @@ pub(super) mod records {
                     .map(|(key, value)| (Cow::Owned(key), value.into()))
                     .collect(),
             })
-            .collect())
+            .collect();
+        Ok(Some(records))
     }
 }

@@ -1,8 +1,8 @@
 use super::*;
 use fujimod_catalog_settings::{
-    ConfigurationWindow, NamedSetting, ProfileField, ProfileFieldSource, ProfileRecord,
-    SETTINGS_SCHEMA_URI, SectionLength, SettingsBank, SettingsField, SettingsProfile,
-    SettingsSection, SettingsSource,
+    ConfigurationWindow, NamedSetting, NamedSettingWrite, ProfileField, ProfileFieldSource,
+    ProfileRecord, SETTINGS_SCHEMA_URI, SavedConfiguration, SavedRead, SectionLength, SettingsBank,
+    SettingsField, SettingsProfile, SettingsSection, SettingsSource,
 };
 
 /// An update holding one literal-only method-4 stream, stored inverted.
@@ -103,10 +103,70 @@ fn fixture() -> (Vec<u8>, FirmwareSettings) {
                 store: "bank".into(),
                 offset: 0xf7,
                 values: BTreeMap::from([("off".into(), vec![0]), ("on".into(), vec![1])]),
+                mask: None,
+                additional_writes: BTreeMap::new(),
             },
         )]),
     };
     (update(&section, 4, 0x10), layout)
+}
+
+#[test]
+fn masked_settings_share_a_byte_and_replace_only_their_bits() {
+    let (source, mut layout) = fixture();
+    let flash = flash_image(&source, 4).unwrap();
+    let masked = |values: [(&str, u8); 2], mask| NamedSetting {
+        store: "bank".into(),
+        offset: 0x300,
+        values: values
+            .into_iter()
+            .map(|(n, v)| (n.into(), vec![v]))
+            .collect(),
+        mask: Some(mask),
+        additional_writes: BTreeMap::new(),
+    };
+    layout
+        .settings
+        .insert("low".into(), masked([("a", 0x01), ("b", 0x02)], 0x03));
+    layout
+        .settings
+        .insert("high".into(), masked([("x", 0x10), ("y", 0x20)], 0x30));
+    layout.validate().unwrap();
+    let stock = build(&layout, &flash, &BTreeMap::new(), None)
+        .unwrap()
+        .bank
+        .unwrap()
+        .bytes[0x300];
+    let requested = BTreeMap::from([("low".into(), "b".into()), ("high".into(), "y".into())]);
+    let bank = build(&layout, &flash, &requested, None)
+        .unwrap()
+        .bank
+        .unwrap();
+    assert_eq!(bank.bytes[0x300], stock & !0x33 | 0x22);
+    assert_eq!(value(&layout, &bank.bytes, "low").as_deref(), Some("b"));
+    assert_eq!(value(&layout, &bank.bytes, "high").as_deref(), Some("y"));
+
+    let mut overlapping = layout.clone();
+    overlapping
+        .settings
+        .insert("wide".into(), masked([("p", 0x04), ("q", 0x08)], 0x0f));
+    assert!(overlapping.validate().is_err());
+    let mut outside = layout.clone();
+    outside
+        .settings
+        .insert("loose".into(), masked([("p", 0x40), ("q", 0x80)], 0x40));
+    assert!(outside.validate().is_err());
+    for name in ["early", "whole"] {
+        let mut whole = layout.clone();
+        whole.settings.insert(
+            name.into(),
+            NamedSetting {
+                mask: None,
+                ..masked([("p", 0x40), ("q", 0x80)], 0xc0)
+            },
+        );
+        assert!(whole.validate().is_err());
+    }
 }
 
 #[test]
@@ -151,13 +211,18 @@ fn unknown_settings_and_malformed_updates_refuse() {
 /// The fixture with a profile: a header and a record of eight default bytes
 /// after the bank defaults, with `language` in the record and `setup` in the header.
 fn profile_fixture() -> (Vec<u8>, FirmwareSettings) {
+    profile_fixture_marked(0xaa)
+}
+
+/// The profile fixture whose header carries `marker` and whose layout names it.
+fn profile_fixture_marked(marker: u8) -> (Vec<u8>, FirmwareSettings) {
     let (_, mut layout) = fixture();
     let descriptor: Vec<u8> = [2u32, 40, 931]
         .into_iter()
         .flat_map(u32::to_le_bytes)
         .collect();
     let table = [0x10, 0, 9, 0, 0xf0, 0, 7, 0, 0xff, 0xff, 0, 0];
-    let header = [0, 0, 0, 0, 0xd0, 7, 0, 0xff, 0, 0x80, 0, 4, 0, 0, 0xaa, 0];
+    let header = [0, 0, 0, 0, 0xd0, 7, 0, 0xff, 0, 0x80, 0, 4, 0, 0, marker, 0];
     let record = [1, 2, 3, 4, 5, 6, 7, 8];
     let mut section = descriptor;
     section.extend([0; 4]);
@@ -168,6 +233,7 @@ fn profile_fixture() -> (Vec<u8>, FirmwareSettings) {
     layout.profile = Some(SettingsProfile {
         derived_fields: vec![],
         header: range(0x101c, &header),
+        marker,
         loader_offset: None,
         power_register: None,
         records: BTreeMap::from([(
@@ -185,6 +251,7 @@ fn profile_fixture() -> (Vec<u8>, FirmwareSettings) {
                     basis: "Record marker.".into(),
                 }],
                 copies: None,
+                nor_extent_bytes: None,
             },
         )]),
     });
@@ -201,6 +268,8 @@ fn profile_fixture() -> (Vec<u8>, FirmwareSettings) {
                     .into_iter()
                     .map(|(n, v)| (n.into(), vec![v]))
                     .collect(),
+                mask: None,
+                additional_writes: BTreeMap::new(),
             },
         );
     }
@@ -218,6 +287,7 @@ fn configuration_windows_feed_derived_fields_and_place_no_bank() {
         bytes: 0x20,
         sha256: "unused window cache key".into(),
         basis: "Sample configuration copy.".into(),
+        saved: None,
     });
     layout.defaults = None;
     layout.fields.clear();
@@ -241,6 +311,7 @@ fn configuration_windows_feed_derived_fields_and_place_no_bank() {
     let requested = BTreeMap::from([("setup".into(), "done".into())]);
     let settings = build(&layout, &flash, &requested, None).unwrap();
     assert_eq!(settings.bank, None);
+    assert!(settings.saved_configuration.is_empty());
     let profile = settings.profile.unwrap();
     assert_eq!(profile.header[11], 7);
     let record = &profile.records[0];
@@ -272,6 +343,8 @@ fn configuration_windows_feed_derived_fields_and_place_no_bank() {
             store: "bank".into(),
             offset: 0,
             values: BTreeMap::from([("on".into(), vec![1])]),
+            mask: None,
+            additional_writes: BTreeMap::new(),
         },
     );
     assert!(banked.validate().is_err());
@@ -477,6 +550,89 @@ fn main_record(layout: &mut FirmwareSettings) -> &mut ProfileRecord {
 }
 
 #[test]
+fn the_layout_names_the_header_marker() {
+    let requested = BTreeMap::from([("language".into(), "en".into())]);
+    let (source, mut layout) = profile_fixture_marked(0x36);
+    let flash = flash_image(&source, 4).unwrap();
+    let header = build(&layout, &flash, &requested, None)
+        .unwrap()
+        .profile
+        .unwrap()
+        .header;
+    assert_eq!(header[14], 0x36);
+    assert_eq!(
+        header.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte)),
+        0
+    );
+    // A layout that names another marker refuses the stock header.
+    layout.profile.as_mut().unwrap().marker = 0xaa;
+    assert!(
+        build(&layout, &flash, &requested, None)
+            .unwrap_err()
+            .contains("no marker")
+    );
+}
+
+#[test]
+fn virtual_nor_journal_preserves_its_sealed_record_and_erases_the_spare_space() {
+    let (source, mut layout) = profile_fixture();
+    let flash = flash_image(&source, 4).unwrap();
+    let requested = BTreeMap::new();
+    let record = main_record(&mut layout);
+    record.managed_index = None;
+    let read = |layout: &FirmwareSettings| {
+        build(layout, &flash, &requested, None)
+            .unwrap()
+            .profile
+            .unwrap()
+            .records
+            .remove(0)
+            .bytes
+    };
+    let sealed = read(&layout);
+    main_record(&mut layout).nor_extent_bytes = Some(0x40000);
+    let media = read(&layout);
+    assert_eq!(media.len(), 0x40000);
+    assert_eq!(&media[..sealed.len()], &sealed);
+    assert!(media[sealed.len()..].iter().all(|&value| value == 0xff));
+    main_record(&mut layout).nor_extent_bytes = Some(0x800);
+    assert!(
+        layout
+            .validate()
+            .unwrap_err()
+            .contains("NOR journal extent")
+    );
+}
+
+#[test]
+fn an_erased_tail_cannot_overlap_the_next_nor_record() {
+    let (_, mut layout) = profile_fixture();
+    let main = main_record(&mut layout);
+    main.managed_index = None;
+    main.nor_extent_bytes = Some(0x20000);
+    let mut next = main.clone();
+    next.nor_extent_bytes = None;
+    next.block += 1;
+    let records = &mut layout.profile.as_mut().unwrap().records;
+    records.insert("next".into(), next);
+    assert!(
+        layout
+            .validate()
+            .unwrap_err()
+            .contains("overlaps another record")
+    );
+    layout
+        .profile
+        .as_mut()
+        .unwrap()
+        .records
+        .get_mut("next")
+        .unwrap()
+        .block += 1;
+    assert!(layout.validate().is_ok());
+}
+
+#[test]
 fn sixteen_byte_headers_take_eight_power_registers() {
     let (_, mut layout) = profile_fixture();
     for (register, fits) in [(48, true), (248, true), (249, false)] {
@@ -524,4 +680,210 @@ fn copied_records_number_and_seal_each_copy() {
         main_record(&mut layout).copies = Some(copies);
         assert!(layout.validate().is_err(), "{copies} copies");
     }
+}
+
+#[test]
+fn compound_named_settings_write_only_for_the_selected_value() {
+    let (source, mut layout) = profile_fixture();
+    let flash = flash_image(&source, 4).unwrap();
+    layout
+        .settings
+        .get_mut("setup")
+        .unwrap()
+        .additional_writes
+        .insert(
+            "done".into(),
+            vec![NamedSettingWrite {
+                store: "main".into(),
+                offset: 0x20,
+                bytes: vec![1],
+            }],
+        );
+    let make = |requested| {
+        build(&layout, &flash, &requested, None)
+            .unwrap()
+            .profile
+            .unwrap()
+    };
+    let untouched = make(BTreeMap::new());
+    let pending = make(BTreeMap::from([("setup".into(), "pending".into())]));
+    let done = make(BTreeMap::from([("setup".into(), "done".into())]));
+    assert_eq!(untouched.records[0].bytes[0x20], 0);
+    assert_eq!(pending.records[0].bytes[0x20], 0);
+    assert_eq!(done.records[0].bytes[0x20], 1);
+    assert_eq!(done.header[11], 7);
+    assert_eq!(done.header.iter().fold(0u8, |a, b| a.wrapping_add(*b)), 0);
+    let mut resealed = done.records[0].bytes.clone();
+    seal_journal(&mut resealed, 0xe0).unwrap();
+    assert_eq!(resealed, done.records[0].bytes);
+    assert!(
+        build(
+            &layout,
+            &flash,
+            &BTreeMap::from([("setup".into(), "unknown".into())]),
+            None
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn compound_named_settings_validate_values_stores_bounds_and_overlaps() {
+    let (_, mut layout) = profile_fixture();
+    let set = |layout: &mut FirmwareSettings, value: &str, writes: Vec<NamedSettingWrite>| {
+        layout
+            .settings
+            .get_mut("setup")
+            .unwrap()
+            .additional_writes
+            .insert(value.into(), writes);
+    };
+    let write = |store: &str, offset, bytes: Vec<u8>| NamedSettingWrite {
+        store: store.into(),
+        offset,
+        bytes,
+    };
+    set(&mut layout, "done", vec![write("main", 0x20, vec![1, 2])]);
+    assert!(layout.validate().is_ok());
+    let mut alt = layout.clone();
+    set(&mut alt, "pending", vec![write("main", 0x20, vec![3])]);
+    assert!(
+        alt.validate().is_ok(),
+        "exclusive values may share a target"
+    );
+    for (value, writes) in [
+        ("missing", vec![write("main", 0x20, vec![1])]),
+        ("done", vec![]),
+        ("done", vec![write("missing", 0, vec![1])]),
+        ("done", vec![write("main", 0x20, vec![])]),
+        ("done", vec![write("main", 0x20, vec![1; 129])]),
+        ("done", vec![write("main", 0xdf, vec![1, 2])]),
+        ("done", vec![write("main", u64::MAX, vec![1])]),
+        ("done", vec![write("header", 14, vec![1])]),
+        ("done", vec![write("bank", 0x20, vec![1])]),
+        ("done", vec![write("main", 1, vec![1, 2])]),
+        ("done", vec![write("main", 0x11, vec![1, 2])]),
+        (
+            "done",
+            vec![
+                write("main", 0x20, vec![1, 2]),
+                write("main", 0x21, vec![3]),
+            ],
+        ),
+    ] {
+        let mut invalid = layout.clone();
+        invalid
+            .settings
+            .get_mut("setup")
+            .unwrap()
+            .additional_writes
+            .clear();
+        set(&mut invalid, value, writes);
+        assert!(
+            invalid.validate().is_err(),
+            "invalid additional write accepted"
+        );
+    }
+    let mut copied = layout.clone();
+    copied
+        .profile
+        .as_mut()
+        .unwrap()
+        .records
+        .get_mut("main")
+        .unwrap()
+        .copies = Some(2);
+    // The fixture's existing record field overlaps the copy number, so clear it.
+    copied
+        .profile
+        .as_mut()
+        .unwrap()
+        .records
+        .get_mut("main")
+        .unwrap()
+        .fields
+        .clear();
+    set(&mut copied, "done", vec![write("main", 3, vec![1])]);
+    assert!(copied.validate().is_err());
+}
+
+/// A configuration setting is carried by the saved copy: the window,
+/// zero-filled to the copy's reads, with the requested byte, at the flash
+/// offsets the reads name. Without such a request no copy is placed.
+#[test]
+fn configuration_settings_place_the_saved_copy_of_the_store() {
+    let (source, mut layout) = profile_fixture();
+    let flash = flash_image(&source, 4).unwrap();
+    layout.bank = None;
+    layout.defaults = None;
+    layout.fields.clear();
+    layout.sections.clear();
+    layout.configuration = Some(ConfigurationWindow {
+        flash_offset: 0x10,
+        bytes: 0x20,
+        sha256: "unused window cache key".into(),
+        basis: "Sample configuration copy.".into(),
+        saved: Some(SavedConfiguration {
+            flash_offset: 0x1000,
+            reads: vec![
+                SavedRead {
+                    offset: 0,
+                    bytes: 0x30,
+                },
+                SavedRead {
+                    offset: 0x40,
+                    bytes: 0x8,
+                },
+            ],
+            basis: "Sample saved copy.".into(),
+        }),
+    });
+    layout.settings.insert(
+        "debug".into(),
+        NamedSetting {
+            store: "configuration".into(),
+            offset: 0x1d,
+            values: BTreeMap::from([("off".into(), vec![0]), ("on".into(), vec![1])]),
+            mask: None,
+            additional_writes: BTreeMap::new(),
+        },
+    );
+    layout.validate().unwrap();
+    let setup = BTreeMap::from([("setup".into(), "done".into())]);
+    let plain = build(&layout, &flash, &setup, None).unwrap();
+    assert!(plain.saved_configuration.is_empty());
+    let mut requested = setup.clone();
+    requested.insert("debug".into(), "on".into());
+    let settings = build(&layout, &flash, &requested, None).unwrap();
+    assert_eq!(settings.profile, plain.profile);
+    let [(first, head), (second, tail)] = settings.saved_configuration.as_slice() else {
+        panic!("one range per saved read");
+    };
+    assert_eq!(
+        (*first, head.len(), *second, tail.len()),
+        (0x1000, 0x30, 0x1040, 8)
+    );
+    let mut expected = flash[0x10..0x30].to_vec();
+    expected[0x1d] = 1;
+    expected.resize(0x30, 0);
+    assert_eq!(head, &expected);
+    assert_eq!(tail, &vec![0; 8]);
+
+    let mut outside = layout.clone();
+    outside.settings.get_mut("debug").unwrap().offset = 0x38;
+    assert!(outside.validate().is_err());
+    let mut unsaved = layout.clone();
+    unsaved.configuration.as_mut().unwrap().saved = None;
+    assert!(unsaved.validate().is_err());
+    let mut overlapping = layout.clone();
+    overlapping
+        .configuration
+        .as_mut()
+        .unwrap()
+        .saved
+        .as_mut()
+        .unwrap()
+        .reads[1]
+        .offset = 0x2f;
+    assert!(overlapping.validate().is_err());
 }

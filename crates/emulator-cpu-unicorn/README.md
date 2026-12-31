@@ -3,8 +3,11 @@
 Its `sys/` crate, `fujimod-unicorn-sys`, builds the pinned Unicorn source as a
 static ARM/AArch64 archive during Cargo builds and links the archive into each
 executable or extension. It has no features, so the archive is compiled once
-per profile. There is no runtime Unicorn library selection. Initialize the
-source submodule once in a fresh checkout:
+per profile. There is no runtime Unicorn library selection. One archive carries
+both: `dual_architecture_tests` opens a Cortex-A7 and an ArmV8-A engine in one
+process and steps them alternately, so a link that lost either architecture
+fails the crate's tests. Initialize the source submodule once in a fresh
+checkout:
 
 ```sh
 git submodule update --init -- crates/emulator-cpu-unicorn/vendor/unicorn
@@ -14,6 +17,12 @@ The sys crate's build script configures CMake and builds the archive automatical
 The build requires CMake 3.24 or newer and a native C compiler. Configuration
 starts with a fresh CMake cache so compiler changes cannot discard the ARM and
 AArch64 selection. The build refuses a cache that selects other architectures.
+
+On macOS the build substitutes a cache-info source copy that uses the existing
+fallback alignment if `hw.cachelinesize` is unavailable. It never attempts the
+Linux-oriented `CTR_EL0` fallback, which raises SIGILL on a sandboxed Apple
+Silicon host. Darwin's JIT cache maintenance uses `sys_icache_invalidate` and
+does not depend on that alignment estimate. The pinned source remains untouched.
 
 `Model::ArmV8A` opens the Cortex-A53 target with native EL3/EL2/EL1 execution,
 system-register access, native page-table translation, instruction hooks,
@@ -26,8 +35,8 @@ installs a translation filter owns accounting explicitly.
 The exact accounting ring packs a 32-bit guest address and instruction count.
 Blocks outside that address range return to the owner's block hook rather than
 truncating their addresses; coarse accounting supports full 64-bit addresses.
-Opaque in-process snapshots work; durable AArch64 snapshot export and
-architectural interrupt delivery are still unsupported by this raw backend.
+The raw backend supports in-process and portable AArch64 snapshots. The
+A-profile board adapter handles architectural interrupt delivery.
 
 `cargo run --release -p fujimod-emulator-cpu-unicorn --example span -- INPUT.json`
 measures a caller-supplied AArch64 span from verified images and explicit startup

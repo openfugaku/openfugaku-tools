@@ -17,15 +17,23 @@ export interface CameraSupport {
   emu: boolean;
 }
 declare const __FUJIMOD_INITIAL_CATALOG__: Catalog;
+export function hasModRelease(release: Release | undefined, sha256: string): boolean {
+  return (
+    Boolean(release?.patches[sha256]) ||
+    !!release?.firmwares.some(
+      (entry) => entry.sha256 === sha256 && entry.image_mode === 'xpp-sd-boot-v2',
+    )
+  );
+}
 export function supportedCameras(catalog: Catalog, release?: Release): CameraSupport[] {
   const entries = [...catalog.firmwares];
   for (const entry of release?.firmwares ?? [])
     if (!entries.some((known) => known.sha256 === entry.sha256)) entries.push(entry);
   return entries
-    .filter((entry) => entry.emulate || release?.patches[entry.sha256])
+    .filter((entry) => entry.emulate || hasModRelease(release, entry.sha256))
     .map((firmware) => ({
       firmware,
-      mod: !!release?.patches[firmware.sha256],
+      mod: hasModRelease(release, firmware.sha256),
       emu: !!firmware.emulate,
     }));
 }
@@ -35,6 +43,7 @@ export function createHomeState() {
     catalog,
     release: undefined as Release | undefined,
     cameras: supportedCameras(catalog),
+    catalogReady: false,
     savedCameras: [] as CameraRecord[],
     savedCamerasRead: false,
     activeCamera: undefined as CameraRecord | undefined,

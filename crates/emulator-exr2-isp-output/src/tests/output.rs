@@ -1,13 +1,28 @@
-use fujimod_emulator_devices::exr2::irq_routes::IrqRoutes;
 use crate::*;
-use fujimod_emulator_exr2_isp_testing::*;
-use fujimod_emulator_exr2_isp_statistics::{Block18000, producer};
-use fujimod_emulator_imaging::scene::{StatisticsFrames, StatisticsSpan};
 use fujimod_emulator_devices::Cx;
 use fujimod_emulator_devices::Device;
+use fujimod_emulator_devices::exr2::irq_routes::IrqRoutes;
+use fujimod_emulator_exr2_isp_statistics::{Block18000, producer};
+use fujimod_emulator_exr2_isp_testing::*;
 use fujimod_emulator_imaging::analysis::ImageLayout;
 use fujimod_emulator_imaging::scene::{FrameEdge, ImageFrames};
+use fujimod_emulator_imaging::scene::{StatisticsFrames, StatisticsSpan};
 fn output(base: u64, irq: u32) -> (OutputChannel, ImageFrames, IrqRoutes) {
+    output_with_still_clock(base, irq, None)
+}
+fn output_with_still_clock(
+    base: u64,
+    irq: u32,
+    still_clock: Option<fujimod_emulator_imaging::exr2_isp::dma::Clock>,
+) -> (OutputChannel, ImageFrames, IrqRoutes) {
+    output_with_memory_outputs(base, irq, still_clock, None)
+}
+fn output_with_memory_outputs(
+    base: u64,
+    irq: u32,
+    still_clock: Option<fujimod_emulator_imaging::exr2_isp::dma::Clock>,
+    memory_outputs: Option<fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputHandle>,
+) -> (OutputChannel, ImageFrames, IrqRoutes) {
     let frames = ImageFrames::new(ImageLayout {
         width: 8,
         height: 2,
@@ -19,6 +34,7 @@ fn output(base: u64, irq: u32) -> (OutputChannel, ImageFrames, IrqRoutes) {
         fujimod_emulator_imaging::exr2_isp::options::output::Options {
             stop_ticks: 2,
             clock: fujimod_emulator_imaging::exr2_isp::dma::Clock::Fixed { ticks: 5 },
+            still_clock,
             geometry: fujimod_emulator_imaging::exr2_isp::options::output::GeometryPolicy::RefuseIncomplete,
             diagnostic_reads: true,
         },
@@ -28,7 +44,7 @@ fn output(base: u64, irq: u32) -> (OutputChannel, ImageFrames, IrqRoutes) {
             channel: usize::from(irq == 0x2d),
             channels: fujimod_emulator_imaging::exr2_isp::output_channels::OutputChannels::default(),
             frames: frames.clone(),
-            memory_outputs: None,
+            memory_outputs,
             routes: routes.clone(),
         },
     )
@@ -49,7 +65,7 @@ fn arm_output(d: &mut OutputChannel, m: &mut Memory, base: u64) {
     }
 }
 #[test]
-fn output_latches_pixels_and_address_before_irq_and_waits_for_ack() {
+fn output_latches_the_next_edge_beside_an_unacknowledged_completion() {
     for (base, irq) in [(0xfff12000, 0x2c), (0xfff13000, 0x2d)] {
         let (mut d, frames, _) = output(base, irq);
         let mut m = Memory::default();
@@ -80,11 +96,27 @@ fn output_latches_pixels_and_address_before_irq_and_waits_for_ack() {
         assert_eq!(&m.bytes[0x4000..0x4020], &[7; 32]);
         assert_eq!(m.effects, [Effect::Dma(0x4000, 32), Effect::Irq(0, irq)]);
         assert_eq!(d.next_deadline(15), None);
+        assert_eq!(d.save()["unacknowledged"], true);
         frames
             .publish(FrameEdge { index: 3, tick: 20 }, &[11; 32])
             .unwrap();
         advance(&mut d, &mut m, 20);
-        assert_eq!(d.next_deadline(20), None);
+        // The completed, unacknowledged transfer does not block edge 3.
+        assert_eq!(d.next_deadline(20), Some(25));
+        assert_eq!(d.save()["source_frame"], 3);
+        // The acknowledgment arrives after the next edge: it clears the
+        // completion status and leaves the new transfer in flight.
+        write(&mut d, &mut m, base + 0xd4, 1);
+        let state = d.save();
+        assert_eq!(state["unacknowledged"], false);
+        assert_eq!(state["completed"], false);
+        assert_eq!(state["span"], serde_json::json!([0x8000, 0x8020]));
+        advance(&mut d, &mut m, 25);
+        assert_eq!(&m.bytes[0x8000..0x8020], &[11; 32]);
+        assert_eq!(
+            m.effects[2..],
+            [Effect::Dma(0x8000, 32), Effect::Irq(0, irq)]
+        );
         write(&mut d, &mut m, base + 0xd4, 1);
         frames
             .publish(FrameEdge { index: 4, tick: 30 }, &[13; 32])
@@ -103,7 +135,14 @@ fn start_without_continuous_arm_outputs_one_frame_and_completes() {
     for (base, irq) in [(0xfff12000, 0x2c), (0xfff13000, 0x2d)] {
         let (mut d, frames, _) = output(base, irq);
         let mut m = Memory::default();
-        for (o, v) in [(4, 0x10007), (0xb0, 0x10007), (0xb4, 7), (0xc0, 0x4000), (0xc4, 8), (0xd8, 1)] {
+        for (o, v) in [
+            (4, 0x10007),
+            (0xb0, 0x10007),
+            (0xb4, 7),
+            (0xc0, 0x4000),
+            (0xc4, 8),
+            (0xd8, 1),
+        ] {
             write(&mut d, &mut m, base + o, v);
         }
         assert_eq!(d.save()["single_frame"], true);
@@ -125,6 +164,100 @@ fn start_without_continuous_arm_outputs_one_frame_and_completes() {
         advance(&mut d, &mut m, 25);
         assert!(m.effects.is_empty());
         assert_eq!(&m.bytes[0x4000..0x4020], &[7; 32]);
+    }
+}
+#[test]
+fn single_frame_readout_uses_the_still_clock() {
+    // A run may declare a fast clock for continuous live-view frames while the
+    // body keeps its slower one-shot readout. Stock arms a still with +0xd8
+    // and waits for that bank's completion before it programs the still
+    // pipeline, so the still frame must keep the body's latency.
+    let base = 0xfff12000;
+    let (mut d, frames, _) = output_with_still_clock(
+        base,
+        0x2c,
+        Some(fujimod_emulator_imaging::exr2_isp::dma::Clock::Fixed { ticks: 12 }),
+    );
+    let mut m = Memory::default();
+    for (o, v) in [
+        (4, 0x10007),
+        (0xb0, 0x10007),
+        (0xb4, 7),
+        (0xc0, 0x4000),
+        (0xc4, 8),
+        (0xd8, 1),
+        (0, 0x10001),
+    ] {
+        write(&mut d, &mut m, base + o, v);
+    }
+    frames
+        .publish(FrameEdge { index: 1, tick: 10 }, &[7; 32])
+        .unwrap();
+    advance(&mut d, &mut m, 10);
+    assert_eq!(d.next_deadline(10), Some(22));
+    advance(&mut d, &mut m, 21);
+    assert!(m.effects.is_empty());
+    advance(&mut d, &mut m, 22);
+    assert_eq!(m.effects, [Effect::Dma(0x4000, 32), Effect::Irq(0, 0x2c)]);
+    // The bank stays armed for continuous output; its next frame takes the
+    // declared live-view clock instead.
+    write(&mut d, &mut m, base + 0xd4, 1);
+    m.effects.clear();
+    frames
+        .publish(FrameEdge { index: 2, tick: 30 }, &[9; 32])
+        .unwrap();
+    advance(&mut d, &mut m, 30);
+    assert_eq!(d.next_deadline(30), Some(35));
+    advance(&mut d, &mut m, 34);
+    assert!(m.effects.is_empty());
+    advance(&mut d, &mut m, 35);
+    assert_eq!(m.effects, [Effect::Dma(0x4000, 32), Effect::Irq(0, 0x2c)]);
+}
+#[test]
+fn single_frame_readout_waits_for_the_sensor_to_read_its_window() {
+    // X-E2S cards 62 and 63: a single still's 151.5 ms frame outlasts the
+    // bank's own latency. A bank that completed first let stock take the burst
+    // path at the RAW interrupt and wait forever for the still.
+    use fujimod_emulator_imaging::exr2_isp::memory_outputs::MemoryOutputs;
+    for (window_end, completes) in [(Some(40), 40), (Some(12), 22), (None, 22)] {
+        let base = 0xfff12000;
+        let sensor = std::sync::Arc::new(std::sync::Mutex::new(MemoryOutputs {
+            sensor_window_end: window_end,
+            ..Default::default()
+        }));
+        let (mut d, frames, _) = output_with_memory_outputs(
+            base,
+            0x2c,
+            Some(fujimod_emulator_imaging::exr2_isp::dma::Clock::Fixed { ticks: 12 }),
+            Some(sensor.clone()),
+        );
+        let mut m = Memory::default();
+        for (o, v) in [
+            (4, 0x10007),
+            (0xb0, 0x10007),
+            (0xb4, 7),
+            (0xc0, 0x4000),
+            (0xc4, 8),
+            (0xd8, 1),
+            (0, 0x10001),
+        ] {
+            write(&mut d, &mut m, base + o, v);
+        }
+        frames
+            .publish(FrameEdge { index: 1, tick: 10 }, &[7; 32])
+            .unwrap();
+        advance(&mut d, &mut m, 10);
+        assert_eq!(d.next_deadline(10), Some(completes));
+        advance(&mut d, &mut m, completes);
+        assert_eq!(m.effects, [Effect::Dma(0x4000, 32), Effect::Irq(0, 0x2c)]);
+        // Continuous live-view frames keep their own clock.
+        write(&mut d, &mut m, base + 0xd4, 1);
+        frames
+            .publish(FrameEdge { index: 2, tick: 50 }, &[9; 32])
+            .unwrap();
+        sensor.lock().unwrap().sensor_window_end = Some(90);
+        advance(&mut d, &mut m, 50);
+        assert_eq!(d.next_deadline(50), Some(55));
     }
 }
 #[test]
@@ -168,6 +301,7 @@ fn output_banks_refuse_physical_alias_overlap() {
             fujimod_emulator_imaging::exr2_isp::options::output::Options {
                 stop_ticks: 2,
                 clock: fujimod_emulator_imaging::exr2_isp::dma::Clock::Fixed { ticks: 5 },
+                still_clock: None,
                 geometry: fujimod_emulator_imaging::exr2_isp::options::output::GeometryPolicy::RefuseIncomplete,
                 diagnostic_reads: false,
             },
@@ -198,7 +332,7 @@ fn output_banks_refuse_physical_alias_overlap() {
     assert!(m.effects.is_empty());
 }
 #[test]
-fn paired_output_writes_both_payloads_before_either_irq_and_waits_for_both_acks() {
+fn paired_output_publishes_together_and_latches_beside_an_unacknowledged_peer() {
     let frames = ImageFrames::new(ImageLayout {
         width: 8,
         height: 2,
@@ -213,6 +347,7 @@ fn paired_output_writes_both_payloads_before_either_irq_and_waits_for_both_acks(
             fujimod_emulator_imaging::exr2_isp::options::output::Options {
                 stop_ticks: 2,
                 clock: fujimod_emulator_imaging::exr2_isp::dma::Clock::Fixed { ticks: 5 },
+                still_clock: None,
                 geometry: fujimod_emulator_imaging::exr2_isp::options::output::GeometryPolicy::RefuseIncomplete,
                 diagnostic_reads: false,
             },
@@ -256,8 +391,23 @@ fn paired_output_writes_both_payloads_before_either_irq_and_waits_for_both_acks(
         .unwrap();
     advance(&mut a, &mut m, 10);
     advance(&mut b, &mut m, 10);
-    assert_eq!(a.next_deadline(10), None);
-    assert_eq!(b.next_deadline(10), None);
+    // Bank 1's completion is still unacknowledged; neither bank waits for it.
+    assert_eq!(a.next_deadline(10), Some(15));
+    assert_eq!(b.next_deadline(10), Some(15));
+    write(&mut b, &mut m, 0xfff130d4, 1);
+    advance(&mut a, &mut m, 15);
+    advance(&mut b, &mut m, 15);
+    assert_eq!(
+        m.effects[4..],
+        [
+            Effect::Dma(0x4000, 32),
+            Effect::Dma(0x8000, 32),
+            Effect::Irq(0, 0x2c),
+            Effect::Irq(0, 0x2d)
+        ]
+    );
+    assert_eq!(&m.bytes[0x8000..0x8020], &[5; 32]);
+    write(&mut a, &mut m, 0xfff120d4, 1);
     write(&mut b, &mut m, 0xfff130d4, 1);
     frames
         .publish(FrameEdge { index: 3, tick: 20 }, &[6; 32])
@@ -265,9 +415,59 @@ fn paired_output_writes_both_payloads_before_either_irq_and_waits_for_both_acks(
     advance(&mut a, &mut m, 20);
     advance(&mut b, &mut m, 20);
     advance(&mut b, &mut m, 25);
-    assert_eq!(m.effects.len(), 8);
+    assert_eq!(m.effects.len(), 12);
     assert_eq!(&m.bytes[0x4000..0x4020], &[6; 32]);
     assert_eq!(&m.bytes[0x8000..0x8020], &[6; 32]);
+}
+#[test]
+fn an_edge_on_the_completion_tick_starts_the_next_frame() {
+    // The bank clock equals the frame period: each completion shares its tick
+    // with the next edge, and the guest acknowledges after that edge.
+    let base = 0xfff12000;
+    let (mut d, frames, _) = output(base, 0x2c);
+    let mut m = Memory::default();
+    arm_output(&mut d, &mut m, base);
+    for index in 1..=16u64 {
+        let tick = 5 * index;
+        frames
+            .publish(FrameEdge { index, tick }, &[index as u8; 32])
+            .unwrap();
+        advance(&mut d, &mut m, tick);
+        assert_eq!(d.save()["source_frame"], index);
+        assert_eq!(d.next_deadline(tick), Some(tick + 5));
+        if index > 1 {
+            assert_eq!(&m.bytes[0x4000..0x4020], &[index as u8 - 1; 32]);
+            assert_eq!(m.effects.last(), Some(&Effect::Irq(0, 0x2c)));
+            write(&mut d, &mut m, base + 0xd4, 1);
+        }
+    }
+    assert_eq!(m.effects.len(), 2 * 15);
+}
+#[test]
+fn a_second_completion_before_the_acknowledgment_stops_as_an_overrun() {
+    let base = 0xfff12000;
+    let (mut d, frames, _) = output(base, 0x2c);
+    let mut m = Memory::default();
+    arm_output(&mut d, &mut m, base);
+    frames
+        .publish(FrameEdge { index: 1, tick: 5 }, &[1; 32])
+        .unwrap();
+    advance(&mut d, &mut m, 5);
+    frames
+        .publish(FrameEdge { index: 2, tick: 10 }, &[2; 32])
+        .unwrap();
+    advance(&mut d, &mut m, 10);
+    let effects = m.effects.len();
+    m.now = 15;
+    let mut cx = Cx::new(&mut m, 0, 0, 0);
+    d.advance(&mut cx);
+    assert!(
+        cx.refusal()
+            .unwrap()
+            .contains("unsupported image-output completion overrun")
+    );
+    assert_eq!(m.effects.len(), effects);
+    assert_eq!(&m.bytes[0x4000..0x4020], &[1; 32]);
 }
 #[test]
 fn unequal_output_rasters_wait_for_later_dma_before_publishing_both_irqs() {
@@ -287,6 +487,7 @@ fn unequal_output_rasters_wait_for_later_dma_before_publishing_both_irqs() {
                 clock: fujimod_emulator_imaging::exr2_isp::dma::Clock::Throughput {
                     bytes_per_tick: 16,
                 },
+                still_clock: None,
                 geometry: fujimod_emulator_imaging::exr2_isp::options::output::GeometryPolicy::RefuseIncomplete,
                 diagnostic_reads: false,
             },
@@ -336,10 +537,10 @@ fn unequal_output_rasters_wait_for_later_dma_before_publishing_both_irqs() {
 #[test]
 fn worker_output_keeps_latched_pixels_cancellation_and_paired_publication() {
     fujimod_emulator_devices::work::configure(2).unwrap();
-    output_latches_pixels_and_address_before_irq_and_waits_for_ack();
+    output_latches_the_next_edge_beside_an_unacknowledged_completion();
     output_stop_masked_irq_completion_and_refusals();
     output_banks_refuse_physical_alias_overlap();
-    paired_output_writes_both_payloads_before_either_irq_and_waits_for_both_acks();
+    paired_output_publishes_together_and_latches_beside_an_unacknowledged_peer();
     unequal_output_rasters_wait_for_later_dma_before_publishing_both_irqs();
     fujimod_emulator_devices::work::configure(0).unwrap();
 }
@@ -381,11 +582,11 @@ fn repeating_output_and_statistics_do_not_allocate_per_frame() {
 }
 #[test]
 fn native_preview_cadence_uses_physical_input_and_keeps_image_edges_and_stats_phase() {
-    use fujimod_emulator_imaging::analysis::ImageLayout;
-    use fujimod_emulator_devices::parts::pins::{InputPins, Pin, Selection};
     use fujimod_emulator_devices::capability::StatisticsCadence;
-    use fujimod_emulator_imaging::scene::{ImageFrames, StatisticsFrames, StatisticsSpan, clocked};
+    use fujimod_emulator_devices::parts::pins::{InputPins, Pin, Selection};
     use fujimod_emulator_image_processing::scene::clocked::{ClockedFrames, Wiring};
+    use fujimod_emulator_imaging::analysis::ImageLayout;
+    use fujimod_emulator_imaging::scene::{ImageFrames, StatisticsFrames, StatisticsSpan, clocked};
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -483,9 +684,9 @@ fn native_preview_cadence_uses_physical_input_and_keeps_image_edges_and_stats_ph
 }
 #[test]
 fn external_frames_latch_host_pixels_only_at_due_edges_and_animate_in_guest_time() {
+    use fujimod_emulator_image_processing::scene::clocked::{ClockedFrames, Wiring};
     use fujimod_emulator_imaging::analysis::ImageLayout;
     use fujimod_emulator_imaging::scene::{ImageFrames, StatisticsFrames, StatisticsSpan, clocked};
-    use fujimod_emulator_image_processing::scene::clocked::{ClockedFrames, Wiring};
     let images = ImageFrames::new(ImageLayout {
         width: 4,
         height: 2,
@@ -577,8 +778,8 @@ fn external_frames_latch_host_pixels_only_at_due_edges_and_animate_in_guest_time
 
 #[test]
 fn wired_frame_clock_publishes_pixels_and_statistics_on_the_same_physical_edge() {
-    use fujimod_emulator_imaging::scene::{FrameEdge, ImageFrames, StatisticsFrames, clocked};
     use fujimod_emulator_image_processing::scene::clocked::{ClockedFrames, Wiring};
+    use fujimod_emulator_imaging::scene::{FrameEdge, ImageFrames, StatisticsFrames, clocked};
     let images = ImageFrames::new(fujimod_emulator_imaging::analysis::ImageLayout {
         width: 2,
         height: 1,
@@ -693,8 +894,10 @@ fn wired_frame_clock_publishes_pixels_and_statistics_on_the_same_physical_edge()
 
 #[test]
 fn wired_exposures_latch_physical_focus_until_the_next_input_edge() {
-    use fujimod_emulator_imaging::scene::{FrameEdge, ImageFrames, StatisticsFrames, clocked, optics};
     use fujimod_emulator_image_processing::scene::clocked::{ClockedFrames, Wiring};
+    use fujimod_emulator_imaging::scene::{
+        FrameEdge, ImageFrames, StatisticsFrames, clocked, optics,
+    };
     let images = ImageFrames::new(fujimod_emulator_imaging::analysis::ImageLayout {
         width: 8,
         height: 1,
@@ -770,7 +973,10 @@ fn wired_exposures_latch_physical_focus_until_the_next_input_edge() {
     fujimod_emulator_exr2_isp_testing::advance(&mut source, &mut memory, 25);
     source.restore_checkpoint(&source_snapshot).unwrap();
     images
-        .restore_checkpoint(&image_snapshot, Some(&fujimod_emulator_image_processing::sensor_decoders()))
+        .restore_checkpoint(
+            &image_snapshot,
+            Some(&fujimod_emulator_image_processing::sensor_decoders()),
+        )
         .unwrap();
     statistics.restore_checkpoint(&statistics_snapshot).unwrap();
     position.publish(0);
@@ -787,9 +993,9 @@ fn wired_exposures_latch_physical_focus_until_the_next_input_edge() {
 
 #[test]
 fn sensor_frame_clock_changes_are_causal_and_external_pixels_keep_their_clock() {
+    use fujimod_emulator_image_processing::scene::clocked::{ClockedFrames, Wiring};
     use fujimod_emulator_imaging::analysis::ImageLayout;
     use fujimod_emulator_imaging::scene::{ImageFrames, StatisticsFrames, clocked};
-    use fujimod_emulator_image_processing::scene::clocked::{ClockedFrames, Wiring};
     let images = ImageFrames::new(ImageLayout {
         width: 2,
         height: 1,
@@ -846,9 +1052,11 @@ fn sensor_frame_clock_changes_are_causal_and_external_pixels_keep_their_clock() 
 #[test]
 fn radiometric_statistics_wait_for_the_physical_sensor_edge() {
     use fujimod_emulator_image_formation::radiometric::Renderer;
-    use fujimod_emulator_imaging::exposure::Calibration;
-    use fujimod_emulator_imaging::scene::{Frame, FramePixels, SensorFrames, StatisticsFrames, clocked};
     use fujimod_emulator_image_processing::scene::clocked::{ClockedFrames, Wiring};
+    use fujimod_emulator_imaging::exposure::Calibration;
+    use fujimod_emulator_imaging::scene::{
+        Frame, FramePixels, SensorFrames, StatisticsFrames, clocked,
+    };
     use std::sync::{Arc, Mutex};
     let frames = Arc::new(Mutex::new(SensorFrames::new(
         Frame::new(1, 1, FramePixels::Rgb24(vec![128; 3].into())).unwrap(),
@@ -943,8 +1151,8 @@ fn radiometric_statistics_wait_for_the_physical_sensor_edge() {
 #[test]
 fn delayed_external_observation_preserves_absolute_statistics_phase() {
     use fujimod_emulator_devices::capability::StatisticsCadence;
-    use fujimod_emulator_imaging::scene::{StatisticsFrames, StatisticsSpan, clocked};
     use fujimod_emulator_image_processing::scene::clocked::{ClockedFrames, Wiring};
+    use fujimod_emulator_imaging::scene::{StatisticsFrames, StatisticsSpan, clocked};
     let images = ImageFrames::new(ImageLayout {
         width: 2,
         height: 1,
@@ -996,9 +1204,11 @@ fn delayed_external_observation_preserves_absolute_statistics_phase() {
 #[test]
 fn switching_frame_sources_waits_for_a_new_edge_and_keeps_external_clock_phase() {
     use fujimod_emulator_image_formation::radiometric::Renderer;
-    use fujimod_emulator_imaging::exposure::Calibration;
-    use fujimod_emulator_imaging::scene::{Frame, FramePixels, SensorFrames, StatisticsFrames, clocked};
     use fujimod_emulator_image_processing::scene::clocked::{ClockedFrames, Wiring};
+    use fujimod_emulator_imaging::exposure::Calibration;
+    use fujimod_emulator_imaging::scene::{
+        Frame, FramePixels, SensorFrames, StatisticsFrames, clocked,
+    };
     use std::sync::{Arc, Mutex};
     let frames = Arc::new(Mutex::new(SensorFrames::new(
         Frame::new(1, 1, FramePixels::Rgb24(vec![128; 3].into())).unwrap(),

@@ -12,6 +12,11 @@ or working tree is included. ``--ignored`` also takes named files that
 refused unless ``--allow-bulk`` is given. ``--untrack PATH`` removes tracked
 files from Git and leaves them on disk; add an ignore rule so they stay out.
 
+Commits go on a topic branch: the tool refuses to commit on ``main`` (land
+work there through a pull request) and in a checkout whose branch is
+detached. ``--allow-main`` is for an unattended service the owner has allowed
+to commit straight to ``main``.
+
 The commit is built in a private index on the checked-out branch's HEAD, after
 ``sync.py`` brings that branch to its ``origin`` counterpart, merging origin's
 changes into anyone's edits. Paths recorded as sync conflicts are refused. One
@@ -28,24 +33,39 @@ import sys
 import tempfile
 from pathlib import Path
 
+import rebase_progress
 from repository import Failure
 from repository import Repository as GitRepository
 from sync import load_conflicts, locked, update
 
 ATTEMPTS = 5
+# Branches that receive work only through pull requests.
+PROTECTED = ("main",)
 # Commits that add this many files, or logs and movies, are usually build or test output.
 BULK_FILES = 500
 UNWANTED_SUFFIXES = (".log", ".mov", ".mp4", ".m4v", ".mkv", ".avi")
 
 
 class Arguments(argparse.Namespace):
-    message: str
+    message: str | None
     patch: Path | None
     repo: Path
     ignored: bool
     allow_bulk: bool
     untrack: list[str]
+    allow_main: bool
+    no_push: bool
+    message_file: Path | None
     paths: list[str]
+
+
+def refuse_protected(repository: GitRepository) -> None:
+    name = repository.branch().removeprefix("refs/heads/")
+    if name in PROTECTED:
+        raise Failure(
+            f"{name} receives work only through pull requests; commit on a topic "
+            "branch (git switch -c <github-username>/TOPIC)"
+        )
 
 
 def within(name: str, path: str) -> bool:
@@ -127,6 +147,11 @@ class Repository(GitRepository):
     def touched(self, paths: list[str], patch: Path | None) -> set[str]:
         return set(paths) | self.patched(patch)
 
+    def rebased_here(self) -> bool:
+        """Whether a rebase moved this branch and has not been pushed."""
+        progress = rebase_progress.current(self)
+        return bool(progress and progress.moved_from)
+
     def commit(
         self,
         paths: list[str],
@@ -136,14 +161,12 @@ class Repository(GitRepository):
         ignored: bool = False,
         allow_bulk: bool = False,
         untrack: list[str] | None = None,
+        push: bool = True,
     ) -> str:
         ref = self.branch()
         name = ref.removeprefix("refs/heads/")
         overlapping = sorted(
-            file
-            for file in self.patched(patch)
-            for path in paths
-            if within(file, path)
+            file for file in self.patched(patch) for path in paths if within(file, path)
         )
         if overlapping:
             raise Failure(
@@ -162,7 +185,8 @@ class Repository(GitRepository):
             )
         with locked(self):
             for _ in range(ATTEMPTS):
-                update(self)
+                if push or not self.rebased_here():
+                    update(self)
                 parent = self.output("rev-parse", "HEAD")
                 result = self.build(
                     parent,
@@ -177,6 +201,9 @@ class Repository(GitRepository):
                     raise Failure(
                         f"{name} moved outside the commit tool during a commit"
                     )
+                if not push:
+                    self.reset_index()
+                    return result
                 pushed = self.git(
                     "push", "-q", "origin", f"{result}:{ref}", check=False
                 )
@@ -196,7 +223,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("-m", "--message", required=True)
+    text = parser.add_mutually_exclusive_group(required=True)
+    text.add_argument("-m", "--message")
+    text.add_argument(
+        "-F",
+        "--file",
+        dest="message_file",
+        type=Path,
+        help="read the commit message from this file",
+    )
+    parser.add_argument(
+        "--no-push",
+        action="store_true",
+        help="keep the commit local; the next commit without this pushes both",
+    )
     parser.add_argument(
         "--patch", type=Path, help="diff relative to HEAD holding chosen hunks"
     )
@@ -220,14 +260,30 @@ def main() -> None:
         metavar="PATH",
         help="remove PATH from Git but keep it on disk (repeatable)",
     )
+    parser.add_argument(
+        "--allow-main",
+        action="store_true",
+        help="commit on main (only for services the owner allowed to)",
+    )
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args(namespace=Arguments())
     if not args.paths and not args.patch and not args.untrack:
         parser.error("name the paths to commit, give --patch or --untrack")
-    message = args.message if args.message.endswith("\n") else args.message + "\n"
+    if args.message_file is None:
+        message = args.message or ""
+    else:
+        try:
+            message = args.message_file.read_text()
+        except (OSError, UnicodeDecodeError) as error:
+            parser.error(f"cannot read the message file: {error}")
+    if not message.strip():
+        parser.error("the commit message is empty")
+    message = message if message.endswith("\n") else message + "\n"
     patch = args.patch.resolve() if args.patch else None
     try:
         repository = Repository(GitRepository.toplevel(args.repo))
+        if not args.allow_main:
+            refuse_protected(repository)
         result = repository.commit(
             args.paths,
             patch,
@@ -235,6 +291,7 @@ def main() -> None:
             ignored=args.ignored,
             allow_bulk=args.allow_bulk,
             untrack=args.untrack,
+            push=not args.no_push,
         )
     except (Failure, subprocess.CalledProcessError) as error:
         print(f"commit: {error}", file=sys.stderr)

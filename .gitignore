@@ -2,9 +2,12 @@
 /build/
 /target/
 /crates/*/target/
-/bindings/javascript/pkg/
-/bindings/javascript/dist/
+/bindings/javascript/pkg
+/bindings/javascript/dist
 /bindings/javascript/node_modules/
+/apps/emulator-gui/dist/
+/apps/emulator-gui/node_modules/
+/apps/emulator-gui/src-tauri/gen/
 
 __pycache__/
 .pytest_cache/
@@ -15,6 +18,10 @@ __pycache__/
 /bindings/python/python/fujimod/_native*.so.*
 /bindings/python/python/fujimod/._native*
 /bindings/python/python/fujimod/_native*.pyd
+/bindings/python/python/fujimod.libs
+/bindings/python/python/fujimod/.dylibs
+/bindings/python/python/fujimod/*.dylib
+/bindings/python/python/fujimod/*.dll
 
 # Local build directories and scratch, at any depth.
 .tools/

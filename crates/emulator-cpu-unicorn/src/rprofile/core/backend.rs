@@ -56,12 +56,20 @@ impl Cpu for Core {
         if e.active.get() {
             return Err("guest profiling requires a stopped processor".into());
         }
-        let profile = e.guest_profile
+        let profile = e
+            .guest_profile
             .borrow_mut()
             .take()
             .map(|profile| profile.blocks.into_values().collect());
         e.cpu.invalidate_code(None)?;
         Ok(profile)
+    }
+    fn data_cache_profile(&self) -> Result<Option<fujimod_emulator_cpu::DataCacheProfile>, String> {
+        Ok(self.execution.data_cache_profile())
+    }
+    fn reset_data_cache_profile(&self) -> Result<(), String> {
+        self.execution.reset_data_cache_profile();
+        Ok(())
     }
     fn set_execution_policy(&self, policy: ExecutionPolicy) -> Result<(), String> {
         let e = &self.execution;
@@ -109,12 +117,16 @@ impl Cpu for Core {
             tighten_instruction_limit: true,
             backing_observation: self.execution.cpu.features().backing_observation,
             watched_stores: true,
+            completed_store_hooks: true,
             store_pc_control: true,
             ..Features::default()
         }
     }
     fn read_register(&self, r: Register, bytes: &mut [u8]) -> Result<usize, String> {
         self.execution.cpu.read_register(r, bytes)
+    }
+    fn read_scalars(&self, registers: &[Register], values: &mut [u64]) -> Result<(), String> {
+        self.execution.cpu.read_scalars(registers, values)
     }
     fn write_register(&self, r: Register, bytes: &[u8]) -> Result<(), String> {
         self.execution.cpu.write_register(r, bytes)
@@ -231,6 +243,9 @@ impl Cpu for Core {
         self.execution
             .mark_backing_write(backing.as_ptr() as usize, bytes)?;
         let memory = &self.execution.memory;
+        // A committed write from outside this processor, such as DMA: the
+        // data caches of this memory space must not write older lines over it.
+        memory.bus_written(physical, bytes);
         if memory.backing_written(physical, backing.as_ptr() as usize, bytes)? {
             memory.prepare_external_write()?;
         }
@@ -409,7 +424,7 @@ impl Cpu for Core {
     }
     fn run(&self, request: Run) -> Result<Exit, ExecutionError> {
         let e = &self.execution;
-        let _guest_tick_scope = crate::rprofile::GuestTickScope::new();
+        let _guest_tick_scope = crate::GuestClockTickScope::new(e.policy.get());
         if e.active.get() {
             return Err("nested R-profile execution is refused".into());
         }
@@ -467,6 +482,7 @@ impl Cpu for Core {
         }
         let result = self.execute(request, begin);
         e.finish_guest_profile_run();
+        e.end_data_cache_run(e.count.get());
         e.clock_overshoot
             .set(if e.policy.get() == ExecutionPolicy::Interactive {
                 e.count.get().saturating_sub(e.cap.get())
@@ -703,6 +719,14 @@ impl Cpu for Core {
         counters.insert(
             "loop_proofs_failed_cpsr_e_or_j",
             l.proofs_failed_cpsr_e_or_j.get(),
+        );
+        counters.insert(
+            "loop_proofs_failed_it_block",
+            l.proofs_failed_it_block.get(),
+        );
+        counters.insert(
+            "loop_proofs_failed_inputs_changed",
+            l.proofs_failed_inputs_changed.get(),
         );
         counters.insert(
             "loop_proofs_failed_loop_condition_not_taken",

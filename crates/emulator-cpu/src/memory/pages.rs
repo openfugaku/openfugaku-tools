@@ -10,6 +10,28 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+impl BackingObserver {
+    /// Conservatively include the whole backing in the next stopped capture.
+    ///
+    /// # Safety
+    /// The observer's bitmap and optional summary must cover the backing.
+    pub unsafe fn mark_all(&self) -> Result<(), String> {
+        let page = 1usize
+            .checked_shl(self.page_shift)
+            .ok_or("backing observer page shift exceeds target")?;
+        let words = self.bytes.div_ceil(page).div_ceil(64);
+        for index in 0..words {
+            unsafe { &*self.bitmap.as_ptr().add(index) }.fetch_or(u64::MAX, Ordering::Relaxed);
+        }
+        if let Some(summary) = self.summary {
+            for index in 0..words.div_ceil(64) {
+                unsafe { &*summary.as_ptr().add(index) }.fetch_or(u64::MAX, Ordering::Relaxed);
+            }
+        }
+        Ok(())
+    }
+}
+
 pub const PAGE_BYTES: usize = 4096;
 type Page = [u8; PAGE_BYTES];
 #[derive(Clone, Debug)]
@@ -43,8 +65,18 @@ fn uniform(byte: u8) -> &'static Arc<Page> {
 }
 /// The byte every cell of `bytes` holds, if they are all equal.
 fn uniform_byte(bytes: &[u8]) -> Option<u8> {
-    let (&first, rest) = bytes.split_first()?;
-    rest.iter().all(|&byte| byte == first).then_some(first)
+    let &first = bytes.first()?;
+    // All cells are equal exactly when the slice equals itself shifted by
+    // one: a single vectorised memcmp instead of a byte loop.
+    (bytes[1..] == bytes[..bytes.len() - 1]).then_some(first)
+}
+/// Like [uniform_byte], but answers a shared uniform page by identity.
+fn page_uniform_byte(page: &Arc<Page>, bytes: &[u8]) -> Option<u8> {
+    let &first = bytes.first()?;
+    if bytes.len() == PAGE_BYTES && Arc::ptr_eq(page, uniform(first)) {
+        return Some(first);
+    }
+    uniform_byte(bytes)
 }
 /// A retained copy of one page: the previous version when unchanged, a
 /// shared uniform page, or a new copy.
@@ -103,6 +135,7 @@ impl Tracker {
             bytes: self.len,
             bitmap: NonNull::new(self.dirty.as_ptr() as *mut AtomicU64).unwrap(),
             page_shift: 12,
+            summary: None,
         })
     }
     pub fn mark(&self, offset: usize, bytes: usize) -> Result<(), String> {
@@ -119,10 +152,26 @@ impl Tracker {
     fn dirty(&self, page: usize) -> bool {
         self.dirty[page / 64].load(Ordering::Relaxed) & (1 << (page % 64)) != 0
     }
-    fn set_base(&self, image: &Image) {
+    /// Take a backing that holds `byte` in every cell as the first keyframe,
+    /// so the next capture reads only flagged pages. Untouched pages stay
+    /// unread: on Apple systems even reading a fresh page makes it resident.
+    /// Every write since the backing was filled must have been flagged.
+    pub fn assume_uniform(&self, byte: u8) {
+        let page = uniform(byte);
+        self.set_base(&Image {
+            len: self.len,
+            pages: (0..self.len.div_ceil(PAGE_BYTES))
+                .map(|_| page.clone())
+                .collect(),
+        });
+    }
+    fn clear_dirty(&self) {
         for flag in self.dirty.iter() {
             flag.store(0, Ordering::Relaxed);
         }
+    }
+    fn set_base(&self, image: &Image) {
+        self.clear_dirty();
         *self.base.borrow_mut() = Some(image.clone());
     }
     /// # Safety
@@ -131,56 +180,127 @@ impl Tracker {
     /// processor resumes, re-arm its backing observers to flush cached TLBs.
     /// Every host/DMA write must call `mark` in the same physical domain.
     pub unsafe fn capture(&self, pointer: *const u8) -> Image {
-        let previous = self.base.borrow();
-        let mut pages = Vec::with_capacity(self.len.div_ceil(PAGE_BYTES));
-        for offset in (0..self.len).step_by(PAGE_BYTES) {
-            let index = offset / PAGE_BYTES;
-            let size = PAGE_BYTES.min(self.len - offset);
-            let old = previous.as_ref().and_then(|p| p.pages.get(index));
-            if let Some(old) = old.filter(|_| !self.dirty(index)) {
-                pages.push(old.clone());
-                continue;
-            }
-            let bytes = unsafe { std::slice::from_raw_parts(pointer.add(offset), size) };
-            pages.push(retain(old, bytes));
+        unsafe { self.capture_with(true, |offset| Ok(pointer.add(offset))) }
+    }
+
+    /// # Safety
+    /// Every page is readable at `pointer`; all CPUs are stopped.
+    pub unsafe fn capture_all(&self, pointer: *const u8) -> Image {
+        unsafe { self.capture_with(false, |offset| Ok(pointer.add(offset))) }
+    }
+
+    /// Paged blocks may appear between keyframes without an observer. Scan
+    /// resident blocks at every stopped boundary and share untouched pages.
+    /// # Safety
+    /// Same stopped CPU and DMA contract as `capture`.
+    pub unsafe fn capture_backing(&self, backing: &super::Backing, full: bool) -> Image {
+        assert_eq!(self.len, backing.len());
+        unsafe {
+            self.capture_with(!full && !backing.is_paged(), |offset| {
+                backing.resident(offset).map(|p| p.cast_const())
+            })
         }
-        let image = Image {
-            len: self.len,
-            pages: pages.into(),
-        };
-        drop(previous);
+    }
+
+    /// Read every page without advancing the dirty-tracking baseline. An
+    /// inspection does not re-arm CPU observers, so cached writable entries
+    /// must keep their dirty bits until the next real checkpoint.
+    /// # Safety
+    /// All processors and DMA writers must be stopped.
+    pub unsafe fn inspect_backing(&self, backing: &super::Backing) -> Image {
+        assert_eq!(self.len, backing.len());
+        unsafe { self.read_all(|offset| backing.resident(offset).map(|p| p.cast_const())) }
+    }
+
+    unsafe fn capture_with(
+        &self,
+        tracked: bool,
+        page_at: impl Fn(usize) -> Result<*const u8, u8>,
+    ) -> Image {
+        if tracked && let Some(image) = self.base.borrow_mut().as_mut() {
+            // The initial fill directory is ours alone. Reuse it until a
+            // retained keyframe needs the previous version of a changed page.
+            for (word, flag) in self.dirty.iter().enumerate() {
+                let mut bits = flag.load(Ordering::Relaxed);
+                while bits != 0 {
+                    let index = word * 64 + bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let Some(old) = image.pages.get(index) else {
+                        break; // mark_all also sets the unused tail bits.
+                    };
+                    let page = unsafe { self.read_page(index, Some(old), &page_at) };
+                    if !Arc::ptr_eq(old, &page) {
+                        Arc::make_mut(&mut image.pages)[index] = page;
+                    }
+                }
+            }
+            self.clear_dirty();
+            return image.clone();
+        }
+        let image = unsafe { self.read_all(page_at) };
         self.set_base(&image);
         image
     }
 
-    /// Read every page, reusing an equal previous page or a shared uniform
-    /// page. Host writes that bypass dirty tracking are still observed.
-    /// # Safety
-    /// Every page is readable at `pointer`; all CPUs are stopped.
-    pub unsafe fn capture_all(&self, pointer: *const u8) -> Image {
-        let previous = self.base.borrow();
-        let mut pages = Vec::with_capacity(self.len.div_ceil(PAGE_BYTES));
-        for offset in (0..self.len).step_by(PAGE_BYTES) {
-            let index = offset / PAGE_BYTES;
-            let size = PAGE_BYTES.min(self.len - offset);
-            let old = previous.as_ref().and_then(|p| p.pages.get(index));
-            let bytes = unsafe { std::slice::from_raw_parts(pointer.add(offset), size) };
-            pages.push(retain(old, bytes));
+    unsafe fn read_page(
+        &self,
+        index: usize,
+        old: Option<&Arc<Page>>,
+        page_at: &impl Fn(usize) -> Result<*const u8, u8>,
+    ) -> Arc<Page> {
+        let offset = index * PAGE_BYTES;
+        let size = PAGE_BYTES.min(self.len - offset);
+        match page_at(offset) {
+            Ok(pointer) => retain(old, unsafe { std::slice::from_raw_parts(pointer, size) }),
+            Err(fill) => uniform(fill).clone(),
         }
-        let image = Image {
-            len: self.len,
-            pages: pages.into(),
-        };
-        drop(previous);
-        self.set_base(&image);
-        image
     }
+
+    unsafe fn read_all(&self, page_at: impl Fn(usize) -> Result<*const u8, u8>) -> Image {
+        let previous = self.base.borrow();
+        let pages = (0..self.len.div_ceil(PAGE_BYTES))
+            .map(|index| {
+                let old = previous.as_ref().and_then(|p| p.pages.get(index));
+                unsafe { self.read_page(index, old, &page_at) }
+            })
+            .collect();
+        Image {
+            len: self.len,
+            pages,
+        }
+    }
+
     /// # Safety
     /// Exclusive paused access to writable backing. Notify code caches and
     /// monitors of the returned ranges, then re-arm all engine observers.
     pub unsafe fn restore(
         &self,
         image: &Image,
+        pointer: *mut u8,
+    ) -> Result<Vec<(usize, usize)>, String> {
+        unsafe { self.restore_with(image, None, pointer) }
+    }
+
+    /// # Safety
+    /// As for `restore`, all processors and devices must be stopped.
+    pub unsafe fn restore_backing(
+        &self,
+        image: &Image,
+        backing: &super::Backing,
+    ) -> Result<Vec<(usize, usize)>, String> {
+        if self.len != backing.len() {
+            return Err("keyframe backing extent differs".into());
+        }
+        if backing.is_paged() {
+            unsafe { self.restore_with(image, Some(backing), std::ptr::null_mut()) }
+        } else {
+            unsafe { self.restore(image, backing.as_ptr()) }
+        }
+    }
+    unsafe fn restore_with(
+        &self,
+        image: &Image,
+        paged: Option<&super::Backing>,
         pointer: *mut u8,
     ) -> Result<Vec<(usize, usize)>, String> {
         if self.len != image.len {
@@ -190,22 +310,40 @@ impl Tracker {
         let mut changed: Vec<(usize, usize)> = Vec::new();
         for (index, page) in image.pages.iter().enumerate() {
             let old = previous.as_ref().and_then(|p| p.pages.get(index));
-            if !self.dirty(index) && old.is_some_and(|old| Arc::ptr_eq(old, page)) {
+            if paged.is_none()
+                && !self.dirty(index)
+                && old.is_some_and(|old| Arc::ptr_eq(old, page))
+            {
                 continue;
             }
             let offset = index * PAGE_BYTES;
             let size = PAGE_BYTES.min(self.len - offset);
-            let current = unsafe { std::slice::from_raw_parts(pointer.add(offset), size) };
+            let destination = if let Some(backing) = paged {
+                match backing.resident(offset) {
+                    Ok(pointer) => pointer,
+                    Err(fill)
+                        if Arc::ptr_eq(page, uniform(fill))
+                            || page[..size].iter().all(|&b| b == fill) =>
+                    {
+                        continue;
+                    }
+                    Err(_) => backing.chunk(offset)?.0.as_ptr(),
+                }
+            } else {
+                unsafe { pointer.add(offset) }
+            };
+            let current = unsafe { std::slice::from_raw_parts(destination, size) };
             if current == &page[..size] {
                 continue;
             }
-            unsafe { std::ptr::copy_nonoverlapping(page.as_ptr(), pointer.add(offset), size) };
+            unsafe { std::ptr::copy_nonoverlapping(page.as_ptr(), destination, size) };
             fujimod_perf::add_bytes(
                 fujimod_perf::ByteCounter::CheckpointPagesCopied,
                 size as u64,
             );
             if let Some((start, bytes)) = changed.last_mut()
                 && *start + *bytes == offset
+                && paged.is_none_or(|b| b.chunk_start(offset) != offset)
             {
                 *bytes += size;
             } else {
@@ -220,6 +358,47 @@ impl Tracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inspection_preserves_dirty_pages_and_capture_reuses_the_fill_directory() {
+        let ram = crate::memory::Backing::zeros(PAGE_BYTES * 65 + 7);
+        let tracker = Tracker::new(ram.len());
+        tracker.assume_uniform(0);
+        let directory = tracker.base.borrow().as_ref().unwrap().pages.as_ptr();
+        let offset = ram.len() - 1;
+        tracker.mark(offset, 1).unwrap();
+        unsafe { ram.as_ptr().add(offset).write(1) };
+        let observed = unsafe { tracker.inspect_backing(&ram) };
+        // A cached CPU store on the same page need not mark it again.
+        unsafe { ram.as_ptr().add(offset).write(2) };
+        let first = unsafe { tracker.capture_backing(&ram, false) };
+        assert_eq!(first.pages.as_ptr(), directory);
+        assert_eq!(observed.page(65).unwrap()[6], 1);
+        assert_eq!(first.page(65).unwrap()[6], 2);
+        let all = tracker
+            .observer(NonNull::new(ram.as_ptr()).unwrap())
+            .unwrap();
+        unsafe { all.mark_all().unwrap() };
+        unsafe { ram.as_ptr().add(offset).write(3) };
+        let next = unsafe { tracker.capture_backing(&ram, false) };
+        assert_eq!(first.page(65).unwrap()[6], 2);
+        assert_eq!(next.page(65).unwrap()[6], 3);
+        assert_eq!(first.shared_pages(&next), 65);
+    }
+    #[test]
+    fn a_uniform_backing_reads_only_flagged_pages_at_its_first_capture() {
+        let mut ram = vec![0xff; PAGE_BYTES * 2 + 7];
+        let tracker = Tracker::new(ram.len());
+        tracker.assume_uniform(0xff);
+        ram[1] = 1;
+        ram[PAGE_BYTES * 2 + 6] = 2;
+        tracker.mark(PAGE_BYTES * 2 + 6, 1).unwrap();
+        let image = unsafe { tracker.capture(ram.as_ptr()) };
+        // The unflagged first page was never read.
+        assert!(Arc::ptr_eq(&image.pages[0], uniform(0xff)));
+        assert!(Arc::ptr_eq(&image.pages[1], uniform(0xff)));
+        assert_eq!(image.page(2).unwrap()[6], 2);
+        assert_eq!(image.page(2).unwrap().len(), 7);
+    }
     #[test]
     fn dirty_versions_share_pages_restore_branches_and_track_partial_pages() {
         let mut ram = vec![0; PAGE_BYTES * 3 + 7];

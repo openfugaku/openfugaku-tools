@@ -223,6 +223,13 @@
     "width": 1.156,
     "height": 0.746
   },
+  "bracket": {
+    "sprite": "feature",
+    "box": [2.75, 4.75, 30.5, 25.5],
+    "view": [0, 0, 36, 36],
+    "width": 1.078,
+    "height": 0.901
+  },
   "drive-single": {
     "sprite": "feature",
     "box": [3.75, 7.75, 28.5, 20.5],
@@ -349,12 +356,26 @@
     "width": 0.859,
     "height": 1.14
   },
+  "interval": {
+    "sprite": "feature",
+    "box": [4.75, 1.75, 26.5, 31.5],
+    "view": [0, 0, 36, 36],
+    "width": 0.917,
+    "height": 1.09
+  },
   "mod-borders-item": {
     "sprite": "mod",
     "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
     "width": 1.152,
     "height": 0.785
+  },
+  "mod-clarity": {
+    "sprite": "mod",
+    "box": [0, 0, 43.875, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.113,
+    "height": 0.761
   },
   "mod-clarity-item": {
     "sprite": "mod",
@@ -363,26 +384,33 @@
     "width": 1.113,
     "height": 0.761
   },
+  "mod-color-chrome-blue": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.134,
+    "height": 0.773
+  },
   "mod-color-chrome-blue-item": {
     "sprite": "mod",
-    "box": [0, 0, 39, 30],
-    "view": [0, 0, 40, 30],
-    "width": 1.094,
-    "height": 0.841
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.134,
+    "height": 0.773
+  },
+  "mod-color-chrome-effect": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.133,
+    "height": 0.772
   },
   "mod-color-chrome-effect-item": {
     "sprite": "mod",
     "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
-    "width": 1.148,
-    "height": 0.783
-  },
-  "mod-color-chrome-item": {
-    "sprite": "mod",
-    "box": [0, 0, 44, 30],
-    "view": [0, 0, 45, 30],
-    "width": 1.148,
-    "height": 0.783
+    "width": 1.133,
+    "height": 0.772
   },
   "mod-custom-settings-bkt-drive-item": {
     "sprite": "mod",
@@ -397,6 +425,13 @@
     "view": [0, 0, 45, 30],
     "width": 1.307,
     "height": 0.683
+  },
+  "mod-d-range-priority": {
+    "sprite": "mod",
+    "box": [0, 0, 43.875, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.139,
+    "height": 0.779
   },
   "mod-d-range-priority-item": {
     "sprite": "mod",
@@ -416,8 +451,8 @@
     "sprite": "mod",
     "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
-    "width": 1.12,
-    "height": 0.764
+    "width": 1.128,
+    "height": 0.769
   },
   "mod-disposable-item": {
     "sprite": "mod",
@@ -426,19 +461,19 @@
     "width": 1.149,
     "height": 0.783
   },
+  "mod-film-editor": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.168,
+    "height": 0.796
+  },
   "mod-film-editor-item": {
     "sprite": "mod",
     "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
-    "width": 1.136,
-    "height": 0.774
-  },
-  "mod-film-effects-item": {
-    "sprite": "mod",
-    "box": [0, 0, 44, 30],
-    "view": [0, 0, 45, 30],
-    "width": 1.152,
-    "height": 0.785
+    "width": 1.168,
+    "height": 0.796
   },
   "mod-film-grain-effect-item": {
     "sprite": "mod",
@@ -447,40 +482,54 @@
     "width": 1.137,
     "height": 0.775
   },
-  "mod-fujimod-page-item": {
-    "sprite": "mod",
-    "box": [0, 0, 43.875, 30],
-    "view": [0, 0, 45, 30],
-    "width": 1.128,
-    "height": 0.771
-  },
-  "mod-fujimod-setup-item": {
+  "mod-fm-features-shooting-row": {
     "sprite": "mod",
     "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
-    "width": 1.145,
-    "height": 0.78
+    "width": 1.161,
+    "height": 0.792
   },
   "mod-halation-item": {
     "sprite": "mod",
     "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
-    "width": 1.124,
+    "width": 1.123,
     "height": 0.766
+  },
+  "mod-hdmi-rec-behavior": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.125,
+    "height": 0.767
+  },
+  "mod-hdmi-rec-behavior-item": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.125,
+    "height": 0.767
   },
   "mod-hide-films-item": {
     "sprite": "mod",
-    "box": [0, 0, 43.875, 30],
+    "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
-    "width": 1.124,
-    "height": 0.769
+    "width": 1.167,
+    "height": 0.795
+  },
+  "mod-hud-layout": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.154,
+    "height": 0.787
   },
   "mod-hud-layout-item": {
     "sprite": "mod",
-    "box": [0, 0, 43.875, 30],
+    "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
-    "width": 1.13,
-    "height": 0.772
+    "width": 1.154,
+    "height": 0.787
   },
   "mod-light-leaks-item": {
     "sprite": "mod",
@@ -489,12 +538,26 @@
     "width": 1.13,
     "height": 0.773
   },
-  "mod-menu-style-item": {
+  "mod-matte-item": {
     "sprite": "mod",
     "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
-    "width": 1.134,
-    "height": 0.773
+    "width": 1.157,
+    "height": 0.789
+  },
+  "mod-monochromatic-color-item": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.143,
+    "height": 0.779
+  },
+  "mod-negative": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.147,
+    "height": 0.782
   },
   "mod-negative-item": {
     "sprite": "mod",
@@ -503,26 +566,82 @@
     "width": 1.147,
     "height": 0.782
   },
-  "mod-pixel-map-item": {
-    "sprite": "mod",
-    "box": [0, 0, 43.875, 30],
-    "view": [0, 0, 45, 30],
-    "width": 1.161,
-    "height": 0.794
-  },
-  "mod-raw-view-action": {
+  "mod-pixel-map": {
     "sprite": "mod",
     "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
-    "width": 1.146,
-    "height": 0.781
+    "width": 1.126,
+    "height": 0.768
+  },
+  "mod-pixel-map-item": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.126,
+    "height": 0.768
+  },
+  "mod-recipe-exif": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.152,
+    "height": 0.785
   },
   "mod-recipe-exif-item": {
     "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.152,
+    "height": 0.785
+  },
+  "mod-recipe-qr-scan-item": {
+    "sprite": "mod",
+    "box": [3, 1, 38, 28],
+    "view": [0, 0, 45, 30],
+    "width": 1.087,
+    "height": 0.801
+  },
+  "mod-recipes-root-by-author": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.164,
+    "height": 0.794
+  },
+  "mod-recipes-root-hidden": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.125,
+    "height": 0.767
+  },
+  "mod-recipes-root-mine": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.126,
+    "height": 0.768
+  },
+  "mod-recipes-root-owner": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.126,
+    "height": 0.768
+  },
+  "mod-recipes-root-uses-custom": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.156,
+    "height": 0.788
+  },
+  "mod-shape-aspect": {
+    "sprite": "mod",
     "box": [0, 0, 43.875, 30],
     "view": [0, 0, 45, 30],
-    "width": 1.135,
-    "height": 0.776
+    "width": 1.131,
+    "height": 0.774
   },
   "mod-shape-aspect-item": {
     "sprite": "mod",
@@ -531,12 +650,47 @@
     "width": 1.131,
     "height": 0.774
   },
+  "mod-shape-aspect-ratios-editor": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.12,
+    "height": 0.764
+  },
+  "mod-shape-desqueeze": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.129,
+    "height": 0.77
+  },
   "mod-shape-desqueeze-item": {
     "sprite": "mod",
     "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
     "width": 1.129,
     "height": 0.77
+  },
+  "mod-shape-guideline": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.142,
+    "height": 0.779
+  },
+  "mod-shape-guideline-item": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.142,
+    "height": 0.779
+  },
+  "mod-shape-jpeg": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.128,
+    "height": 0.769
   },
   "mod-shape-jpeg-item": {
     "sprite": "mod",
@@ -545,6 +699,13 @@
     "width": 1.128,
     "height": 0.769
   },
+  "mod-shape-surround": {
+    "sprite": "mod",
+    "box": [0, 0, 43.875, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.152,
+    "height": 0.788
+  },
   "mod-shape-surround-item": {
     "sprite": "mod",
     "box": [0, 0, 43.875, 30],
@@ -552,12 +713,26 @@
     "width": 1.152,
     "height": 0.788
   },
+  "mod-smooth-skin": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.135,
+    "height": 0.774
+  },
+  "mod-smooth-skin-item": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.135,
+    "height": 0.774
+  },
   "mod-snap-menu-item": {
     "sprite": "mod",
     "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
-    "width": 1.126,
-    "height": 0.768
+    "width": 1.132,
+    "height": 0.772
   },
   "mod-software-nd-item": {
     "sprite": "mod",
@@ -568,9 +743,9 @@
   },
   "mod-zone-focus-item": {
     "sprite": "mod",
-    "box": [0, 0, 43.875, 30],
+    "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
-    "width": 1.113,
-    "height": 0.761
+    "width": 1.134,
+    "height": 0.773
   }
 }

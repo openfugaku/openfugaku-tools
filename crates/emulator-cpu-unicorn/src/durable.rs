@@ -3,14 +3,16 @@
 use super::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-mod aarch64;
 mod a7;
+mod aarch64;
+mod m4;
 mod r5;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub(super) enum Architecture {
     CortexR5f(r5::State),
+    CortexM4(m4::State),
     CortexA7(a7::State),
     #[serde(rename = "armv8a")]
     ArmV8A(aarch64::State),
@@ -40,21 +42,39 @@ impl Imported {
     pub(super) fn restore(&self, cpu: &Core) -> Result<(), String> {
         match &self.state {
             Architecture::CortexR5f(state) => state.install(cpu),
+            Architecture::CortexM4(state) => state.install(cpu),
             Architecture::CortexA7(state) => state.install(cpu),
             Architecture::ArmV8A(state) => state.install(cpu),
         }
+    }
+}
+
+/// Inspect captured architectural state without installing a native context.
+pub(super) fn aarch64_state(snapshot: &dyn Snapshot) -> Result<&aarch64::State, String> {
+    let state = if let Some(context) = snapshot.as_any().downcast_ref::<Context>() {
+        context.durable.as_ref().map_err(Clone::clone)?
+    } else if let Some(imported) = snapshot.as_any().downcast_ref::<Imported>() {
+        &imported.state
+    } else {
+        return Err("CPU snapshot belongs to a different backend".into());
+    };
+    match state {
+        Architecture::ArmV8A(state) => Ok(state),
+        _ => Err("CPU snapshot is not AArch64".into()),
     }
 }
 pub(super) fn capture(cpu: &Core, context: &Context) -> Result<Architecture, String> {
     match cpu.model {
         Model::CortexR5F => Ok(Architecture::CortexR5f(r5::State::capture(cpu, context)?)),
         Model::CortexA7 => Ok(Architecture::CortexA7(a7::State::capture(cpu, context)?)),
-        Model::ArmV8A => Ok(Architecture::ArmV8A(aarch64::State::capture(cpu, context)?)),
-        model => Err(format!(
-            "durable Unicorn architecture is not implemented for {model:?}"
-        )),
+        Model::ArmV8A => Ok(Architecture::ArmV8A(aarch64::State::capture(cpu)?)),
+        Model::CortexM4 => Ok(Architecture::CortexM4(m4::State::capture(context)?)),
     }
 }
+pub(super) fn export_translation_owner(cpu: &Core) -> Result<Vec<u8>, String> {
+    export(&Architecture::CortexA7(a7::State::capture_owned(cpu)?))
+}
+
 pub(super) fn export(state: &Architecture) -> Result<Vec<u8>, String> {
     encode(&Document {
         schema: 1,
@@ -68,6 +88,7 @@ pub(super) fn import(cpu: &Core, bytes: &[u8]) -> Result<Box<dyn Snapshot>, Stri
     }
     match &document.architecture {
         Architecture::CortexR5f(state) => state.validate(cpu)?,
+        Architecture::CortexM4(state) => state.validate(cpu)?,
         Architecture::CortexA7(state) => state.validate(cpu)?,
         Architecture::ArmV8A(state) => state.validate(cpu)?,
     }

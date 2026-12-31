@@ -11,6 +11,8 @@ export interface RecoveryPlan {
   greenLedFiles: string[];
   /** The system card turns the green LED on while the camera boots from it. */
   systemStartupLamp: boolean;
+  /** DISP/BACK is held after the LED lights, not together with the SD boot buttons. */
+  updateHoldAfterLamp: boolean;
   /** How to hold the camera to boot from the SD card, when the catalog documents it. */
   sdBootCombination?: PhysicalControls;
 }
@@ -80,6 +82,7 @@ export function recoveryPlan(firmwareId: string): RecoveryPlan {
       files: [...status.outputFilenames],
       greenLedFiles: [...status.greenLedFilenames],
       systemStartupLamp: status.systemStartupLamp,
+      updateHoldAfterLamp: status.systemStartupLamp && status.generation !== 'xp5',
       sdBootCombination: sd && controls ? controls : undefined,
     };
   } finally {

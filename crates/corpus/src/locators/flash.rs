@@ -132,25 +132,69 @@ impl<L: Lookup> Locator<'_, L> {
         limit: u64,
         verify: impl Fn(&Routine) -> bool,
         name: &str,
+        reader: &Routine,
     ) -> Result<Routine> {
-        one(self.small_routines(limit, verify), name)
+        one(
+            self.beside(reader, self.small_routines(limit, verify))?,
+            name,
+        )
+    }
+    /// Of several routines found by shape, the one in the located reader's mapped region.
+    ///
+    /// An update can hold the same driver in more than one program. GFX100RF 1.12 and 1.14
+    /// carry it in the stream mapped at 0x881000, which also holds the string
+    /// `recovery_update`, and again in the stream mapped at 0x11c1000: in 1.14 the device
+    /// selector's shape matches at 0x90a99c and at 0x14752cc. Each stream is one mapped region
+    /// of the unit and regions do not overlap, so the candidate in the region that holds the
+    /// verified reader belongs to the reader's driver.
+    ///
+    /// Only that case selects. No candidate or more than one in the reader's region, or a
+    /// reader that no region holds, returns the candidates unchanged, and the caller refuses
+    /// them as ambiguous. Position in memory decides nothing.
+    fn beside(&self, reader: &Routine, routines: Vec<Routine>) -> Result<Vec<Routine>> {
+        if routines.len() < 2 {
+            return Ok(routines);
+        }
+        let regions: Vec<(u64, u64)> = self
+            .index
+            .units(self.firmware, Some(&self.unit))
+            .map_err(|e| e.to_string())?
+            .iter()
+            .flat_map(|unit| unit.regions.iter())
+            .map(|region| (region.address, region.address + region.bytes.len() as u64))
+            .collect();
+        let region_of = |routine: &Routine| {
+            regions
+                .iter()
+                .position(|region| (region.0..region.1).contains(&routine.header.key.address))
+        };
+        let Some(region) = region_of(reader) else {
+            return Ok(routines);
+        };
+        let beside = |routine: &Routine| region_of(routine) == Some(region);
+        if routines.iter().filter(|routine| beside(routine)).count() != 1 {
+            return Ok(routines);
+        }
+        Ok(routines.into_iter().filter(beside).collect())
     }
     /// The routine nominated by `name`, or, when no function in this unit
     /// carries that name, the unique small routine accepted by `verify`. A
     /// nominated routine that fails `verify` is an error, not a reason to
-    /// search by shape.
+    /// search by shape. Several routines of that shape are told apart only by
+    /// the mapped region of `reader`, the flash reader already located.
     fn named_or_small(
         &self,
         name: &str,
         limit: u64,
         verify: impl Fn(&Routine) -> bool,
+        reader: &Routine,
     ) -> Result<Routine> {
         let nominated = self
             .index
             .find(Some(name), None, Some(self.firmware), Some(&self.unit))
             .map_err(|e| e.to_string())?;
         if nominated.is_empty() {
-            self.small_routine(limit, verify, name)
+            self.small_routine(limit, verify, name, reader)
         } else {
             self.named(name, verify)
         }
@@ -224,18 +268,74 @@ fn loads(routine: &Routine) -> Vec<(usize, u64)> {
     found
 }
 
-/// Locate a stock flash reader for one processor family. `jedec_id` is the
-/// installed hardware identity, verified against the driver's supported-device
-/// table. It is not selected arbitrarily from the list of supported NOR chips.
+/// The installed serial flash as its catalog part record declares it: the
+/// JEDEC identity and the technology (`serial-nor-flash` or
+/// `serial-nand-flash`, the part's interface kind).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct InstalledFlash {
+    pub jedec_id: u32,
+    pub technology: FlashTechnology,
+}
+
+/// Serial flash technology, named as the part records' interface kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FlashTechnology {
+    SerialNorFlash,
+    SerialNandFlash,
+}
+
+/// Locate a stock flash reader for one processor family. `installed` is the
+/// installed hardware from its part record; its identity is verified against
+/// the driver's supported-device table. It is not selected arbitrarily from the
+/// list of supported NOR chips.
 /// `image_origin` and `control_offset` come from the decoded update packaging.
 pub fn flash<L: Lookup>(
     index: &L,
     firmware: &str,
     processor: &str,
-    jedec_id: Option<u32>,
+    installed: Option<InstalledFlash>,
     image_origin: u64,
     control_offset: u64,
 ) -> Result<Value> {
+    flash_with_route(
+        index,
+        firmware,
+        processor,
+        installed,
+        image_origin,
+        control_offset,
+        false,
+    )
+}
+
+pub(super) fn mapped_xp5_flash<L: Lookup>(
+    index: &L,
+    firmware: &str,
+    image_origin: u64,
+    control_offset: u64,
+) -> Result<Value> {
+    flash_with_route(
+        index,
+        firmware,
+        "xp5",
+        None,
+        image_origin,
+        control_offset,
+        true,
+    )
+}
+
+fn flash_with_route<L: Lookup>(
+    index: &L,
+    firmware: &str,
+    processor: &str,
+    installed: Option<InstalledFlash>,
+    image_origin: u64,
+    control_offset: u64,
+    mapped_only: bool,
+) -> Result<Value> {
+    let jedec_id = installed.map(|flash| flash.jedec_id);
     if processor == "xp4" {
         return xp4_flash(index, firmware, image_origin);
     }
@@ -269,17 +369,7 @@ pub fn flash<L: Lookup>(
         unnamed_reader(&locator, is_reader)?
     };
     let request = one(locator.calls(&reader)?, "read request")?;
-    let is_window = |r: &Routine| {
-        r.code.len() == 3
-            && r.has("mov", "x1, #0xf0000000")
-            && r.has("add", "x0, x0, x1")
-            && r.has("ret", "")
-    };
-    if firmware_names_flash_read(index, firmware)? {
-        locator.named("flash_window_address", is_window)?;
-    } else {
-        locator.small_routine(0xc, is_window, "flash_window_address")?;
-    }
+    flash_window_address(&locator, &reader)?;
     if !request.has("mov", "x0, #0xf8000000")
         || !request.has("mov", "w0, #0x7ffffff")
         || !request.has("movk", "w0, #0x7766, lsl #16")
@@ -324,15 +414,35 @@ pub fn flash<L: Lookup>(
             .collect(),
         "destination cache maintenance",
     )?;
-    let nand = dispatcher.has("tst", "x0, #0x3f");
+    let mixed = dispatcher.has("tst", "x0, #0x3f");
+    // The mapped E1 window is memory-mapped serial NOR; it names no installed part.
+    let nand = !mapped_only && selected_nand(mixed, installed)?;
     let mut ranges = vec![
         reader.span("flash_read"),
         request.span("flash read request"),
         dispatcher.span("flash read dispatcher"),
-        dma.span(dma_shape.range_name()),
+        dma.span(if mixed {
+            "mixed NOR/NAND DMA reader"
+        } else {
+            dma_shape.range_name()
+        }),
     ];
+    if mapped_only {
+        ranges.push(cache.span("destination cache maintenance"));
+        return Ok(json!({
+            "device":{"kind":"serial-nor"},
+            "window":{"address":0xf0000000u64,"size":0x8000000},
+            "e1_window":{"address":0xf0000000u64,"size":0x8000000},
+            "update_image":{"dat_offset":image_origin,"xor":255},
+            "reader":null,
+            "transport":null,
+            "code_ranges":ranges,
+            "state_checks":[],
+            "control":{"offset":control_offset,"size":32768}
+        }));
+    }
     let mut checks = vec![];
-    let device = if nand {
+    if mixed {
         let mode = one(
             loads(&dispatcher)
                 .into_iter()
@@ -346,6 +456,7 @@ pub fn flash<L: Lookup>(
                 .collect(),
             "NAND mode",
         )?;
+        checks.push(json!({"name":"serial flash driver mode","address":mode,"size":4,"value":u32::from(nand)}));
         let poll = one(
             locator
                 .calls(&dma)?
@@ -360,6 +471,8 @@ pub fn flash<L: Lookup>(
             "DMA completion poll",
         )?;
         ranges.push(poll.span("flash DMA completion poll"));
+    }
+    let device = if nand {
         ranges.push(cache.span("destination cache maintenance"));
         // The NAND initializer requires all three ID bytes before publishing
         // this exact ID to its descriptor. Verify the complete constructor.
@@ -408,15 +521,18 @@ pub fn flash<L: Lookup>(
         if jedec_id.is_some_and(|id| id != 0xefdc21) {
             return Err("installed NAND differs from driver".into());
         }
-        checks.push(json!({"name":"serial NAND driver mode","address":mode,"size":4,"value":1}));
         json!({"kind":"serial-nand","jedec_id":"efdc21","part":"Winbond W35N01JW"})
     } else {
         let id = jedec_id.ok_or("NOR installed JEDEC identity is not established")?;
         let is_selector = |r: &Routine| r.has("add", "x3, x3, #0x20") && r.has("cmp", "w2, #5");
         // A firmware can carry a borrowed `flash_read` name without one for
         // the selector, so the selector's own name decides the search.
-        let selector =
-            locator.named_or_small("flash_select_supported_jedec_id", 0x60, is_selector)?;
+        let selector = locator.named_or_small(
+            "flash_select_supported_jedec_id",
+            0x60,
+            is_selector,
+            &reader,
+        )?;
         let hits = index
             .select(
                 Some(firmware),
@@ -463,7 +579,44 @@ pub fn flash<L: Lookup>(
             }
         }
         ranges.push(cache.span("destination cache maintenance"));
-        let calls = locator.calls(&request)?;
+        if mixed {
+            let identity = locator.named("flash_read_jedec_signature", |r| {
+                r.code.len() == 7
+                    && r.code[0].mnemonic == "adrp"
+                    && r.code[1].mnemonic == "add"
+                    && r.code[2].mnemonic == "ldrh"
+                    && r.has("strb", "w3, [x0]")
+                    && r.has("strb", "w0, [x1]")
+                    && r.code[4].mnemonic == "ldr"
+                    && r.code[4].operands.starts_with("w0,")
+                    && r.code[6].mnemonic == "ret"
+            })?;
+            let address = one(
+                loads(&identity).into_iter().map(|(_, a)| a).collect(),
+                "installed flash identity",
+            )?;
+            checks.push(json!({"name":"installed NOR JEDEC identity","address":address,"size":4,"value":id}));
+            ranges.push(identity.span("installed flash identity reader"));
+            let aligned = one(
+                locator
+                    .calls(&dispatcher)?
+                    .into_iter()
+                    .filter(|r| {
+                        r.code
+                            .iter()
+                            .any(|i| i.mnemonic == "ands" && i.operands.ends_with(", #0x3f"))
+                            && locator.calls(r).is_ok_and(|calls| {
+                                calls
+                                    .iter()
+                                    .any(|c| c.header.key.address == dma.header.key.address)
+                            })
+                    })
+                    .collect(),
+                "aligned NOR dispatcher",
+            )?;
+            ranges.push(aligned.span("aligned NOR dispatcher"));
+        }
+        let calls = locator.calls(if mixed { &dispatcher } else { &request })?;
         let bank = one(
             calls
                 .iter()
@@ -490,8 +643,10 @@ pub fn flash<L: Lookup>(
     checks.push(
         json!({"name":"flash driver initialized","address":marker,"size":4,"value":0x77666555u32}),
     );
+    // No `e1_window`: a direct E1 read of the window hung the X-S20, as it did
+    // the X-T3, although the loader maps it. The stock reader is the proven path.
     Ok(
-        json!({"device":device,"window":{"address":0xf0000000u64,"size":0x8000000},"e1_window":{"address":0xf0000000u64,"size":0x8000000},"update_image":{"dat_offset":image_origin,"xor":255},"reader":{"symbol":"flash_read","alignment":64},"transport":"xp5-cmd-callback","code_ranges":ranges,"state_checks":checks,"control":{"offset":control_offset,"size":32768}}),
+        json!({"device":device,"window":{"address":0xf0000000u64,"size":0x8000000},"update_image":{"dat_offset":image_origin,"xor":255},"reader":{"symbol":"flash_read","alignment":64},"transport":"xp5-cmd-callback","code_ranges":ranges,"state_checks":checks,"control":{"offset":control_offset,"size":32768}}),
     )
 }
 
@@ -537,6 +692,20 @@ impl DmaShape {
             Self::DirectPoll => "flash DMA read",
             Self::QueuedCommand => "flash queued DMA read (not live-verified)",
         }
+    }
+}
+
+/// A driver may contain both technologies; reachable NAND instructions do not
+/// identify the installed chip. The installed part record's technology selects
+/// the path, and a NAND part needs a driver with a NAND path.
+fn selected_nand(has_nand_path: bool, installed: Option<InstalledFlash>) -> Result<bool> {
+    match installed.map(|flash| flash.technology) {
+        Some(FlashTechnology::SerialNandFlash) if has_nand_path => Ok(true),
+        Some(FlashTechnology::SerialNandFlash) => {
+            Err("installed serial NAND but the driver has no NAND path".into())
+        }
+        Some(FlashTechnology::SerialNorFlash) => Ok(false),
+        None => Err("installed flash identity is not established".into()),
     }
 }
 
@@ -837,7 +1006,10 @@ fn xpp_register_table_read_mode(routine: &Routine) -> bool {
         routine.code.windows(2).any(|instructions| {
             let immediate = |instruction: &Instruction| {
                 let (register, value) = instruction.operands.split_once(", ")?;
-                Some((register.to_string(), number(value.trim_start_matches('#')).ok()?))
+                Some((
+                    register.to_string(),
+                    number(value.trim_start_matches('#')).ok()?,
+                ))
             };
             let Some((low_register, low_value)) = immediate(&instructions[0]) else {
                 return false;
@@ -961,7 +1133,13 @@ fn xpp_initialized_marker(reader: &Routine) -> Result<u64> {
 /// capture. The first checked firmware establishes the instruction grammar;
 /// each address and state input is recovered from its indexed routines.
 fn xp4_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Result<Value> {
-    if matches!(firmware, "xt3-511" | "xt30-201" | "xe4-201") {
+    if firmware == "gfx100s-213" {
+        return gfx100s_flash(index, firmware, image_origin);
+    }
+    if matches!(
+        firmware,
+        "xt3-511" | "xt30-201" | "x100v-301" | "xe4-201" | "xt4-212"
+    ) {
         return xp4_packet_flash(index, firmware, image_origin);
     }
     if firmware != "xs10-311" {
@@ -1193,7 +1371,324 @@ fn xp4_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Result<
     }))
 }
 
-/// Locate X-T3 5.11's mapped XP4 flash reader and its initialized-state guard.
+const GFX100S_ENABLED: u64 = 0x0181_b200;
+const GFX100S_STATE: u64 = 0x0187_0cd0;
+const GFX100S_INDEXED: u64 = 0x0129_de30;
+const GFX100S_TRANSLATOR: u64 = 0x011d_eb58;
+const GFX100S_READER: u64 = 0x011d_e708;
+const GFX100S_TRANSFER: u64 = 0x011d_e194;
+const GFX100S_CACHE_DISPATCH: u64 = 0x011d_f544;
+const GFX100S_COPY: u64 = 0x011d_d828;
+const GFX100S_DESTINATION_CACHE: u64 = 0x011d_f864;
+const GFX100S_INITIALIZER: u64 = 0x011d_eba4;
+const GFX100S_BYTE_READER: u64 = 0x0129_db90;
+const GFX100S_BYTE_READ: u64 = 0x011d_ea0c;
+/// The packet reader's prologue and the first five fields it loads from the
+/// caller's request. A fingerprint, not the routine.
+const GFX100S_READER_PREFIX: [u32; 8] = [
+    0xe92d_4ff0,
+    0xe28d_b020,
+    0xe24d_d01c,
+    0xe590_5000,
+    0xe590_4004,
+    0xe590_6008,
+    0xe5d0_700c,
+    0xe5d0_a00d,
+];
+/// The indexed block reader's prologue, the only fingerprint of its bytes.
+const GFX100S_INDEXED_PREFIX: [u32; 4] = [0xe92d_4ff0, 0xe28d_b020, 0xe24d_d01c, 0xe1a0_7003];
+
+fn mapped_words<L: Lookup>(
+    locator: &Locator<'_, L>,
+    address: u64,
+    count: usize,
+) -> Result<Vec<u32>> {
+    Ok(locator
+        .index
+        .read(locator.firmware, &locator.unit, address, count * 4)
+        .map_err(|error| error.to_string())?
+        .ok_or("unmapped GFX100S flash routine")?
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| u32::from_le_bytes(*bytes))
+        .collect())
+}
+
+/// The GFX100S indexed block reader admits block indices through `0x17e`,
+/// bounds each request at `0x20000` bytes, translates the flash offset through
+/// `GFX100S_TRANSLATOR` and calls the packet reader. Only its prologue is a
+/// fingerprint; the enabled flag, both bounds and both call targets are decoded
+/// from the words at their sites.
+fn verify_gfx100s_indexed_reader(words: &[u32], address: u64) -> Result<()> {
+    if words.len() != 55
+        || words[..4] != GFX100S_INDEXED_PREFIX
+        || arm_mov_pair_for(words[4], words[5], 3)? != GFX100S_ENABLED
+        || words[6] != 0xe5d3_3000
+        || words[7] != 0xe353_0001
+        || words[11] != 0xe300_317e
+        || words[12] != 0xe150_0003
+        || words[18] != 0xe358_0802
+        || words[20] != 0xe3a0_4802
+        || arm_branch_target(address + 15 * 4, words[15])? != GFX100S_TRANSLATOR
+        || arm_branch_target(address + 30 * 4, words[30])? != GFX100S_READER
+        || words[43..46] != [0xe51b_0038, 0xe24b_d020, 0xe8bd_8ff0]
+    {
+        return Err("GFX100S indexed flash reader changed".into());
+    }
+    Ok(())
+}
+
+/// The GFX100S packet reader keeps the donor's request, state and transfer
+/// roles but bounds its aperture at `0xf8000000` and uses its own driver
+/// state, scratch copy, cache-dispatch and destination-cache routines.
+fn verify_gfx100s_packet_reader(words: &[u32], reader_address: u64) -> Result<()> {
+    if words.len() != 193
+        || words[..8] != GFX100S_READER_PREFIX
+        || words[56] != 0xe352_033e
+        || arm_mov_pair_for(words[26], words[27], 3)? != GFX100S_STATE
+        || arm_mov_pair_for(words[28], words[29], 2)? != 0x7766_6555
+        || arm_branch_target(reader_address + 0x170, words[92])? != GFX100S_TRANSFER
+        || arm_branch_target(reader_address + 61 * 4, words[61])? != GFX100S_CACHE_DISPATCH
+        || arm_branch_target(reader_address + 67 * 4, words[67])? != GFX100S_COPY
+        || arm_branch_target(reader_address + 68 * 4, words[68])? != GFX100S_DESTINATION_CACHE
+    {
+        return Err("GFX100S flash packet reader shape changed".into());
+    }
+    Ok(())
+}
+
+/// The store sites that select the active NOR part descriptor at driver state
+/// `+0x58`, each with the mapped descriptor it stores. The store is decoded
+/// where it is read: `movw/movt r3` to `GFX100S_STATE + 0x58`, `movw/movt r2`
+/// to the descriptor, then `str r2, [r3]`.
+const GFX100S_PART_STORES: [(u64, u64); 7] = [
+    (0x011d_fdbc, 0x0181_1fe4),
+    (0x011d_fe3c, 0x0181_1e40),
+    (0x011d_ff94, 0x0181_2188),
+    (0x011e_001c, 0x0181_1fe4),
+    (0x011e_03c4, 0x0181_1e40),
+    (0x011e_03f0, 0x0181_2188),
+    (0x011e_041c, 0x0181_1fe4),
+];
+/// The mode setter at `0x011e0504`.
+const GFX100S_MODE_SETTER: u64 = 0x011e_0504;
+
+/// Decode a part identification store: `pair_is` builds driver state `+0x58`
+/// into `r3`, `str r2, [r3]` stores the descriptor that `r2` was built with.
+fn gfx100s_part_store(words: &[u32]) -> Result<u64> {
+    if words.len() != 5 || !pair_is(&words[..2], 3, GFX100S_STATE + 0x58) || words[4] != 0xe583_2000
+    {
+        return Err("GFX100S flash part identification store changed".into());
+    }
+    arm_mov_pair_for(words[2], words[3], 2)
+}
+
+/// Decode the read-mode setter: `movw/movt r3` to `+0x5c`, then `strb r0, [r3]`.
+fn gfx100s_mode_store(words: &[u32]) -> Result<()> {
+    if words.len() != 5
+        || !pair_is(&words[2..4], 3, GFX100S_STATE + 0x5c)
+        || words[4] != 0xe5c3_0000
+    {
+        return Err("GFX100S flash read-mode setter changed".into());
+    }
+    Ok(())
+}
+
+/// Locate GFX100S 2.13's mapped XP4 flash readers. The top level is the
+/// indexed block reader, and the packet reader raises the aperture bound to
+/// `0xf8000000`; the donor packet branch's high-level routine and stock-query
+/// part descriptor are not this firmware's. Every address and span is pinned,
+/// and every role is decoded from the mapped update bytes.
+fn gfx100s_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Result<Value> {
+    const INDEXED_BYTES: u64 = 0xdc;
+    const TRANSLATOR_BYTES: u64 = 24;
+    const READER_BYTES: u64 = 0x304;
+    const TRANSFER_BYTES: u64 = 0x144;
+    const COPY_BYTES: u64 = 0x90;
+    const INITIALIZER_BYTES: u64 = 0x138;
+    const CACHE_DISPATCH_BYTES: u64 = 0x58;
+    const DESTINATION_CACHE_BYTES: u64 = 0x28;
+    const BYTE_READER_BYTES: u64 = 0x44;
+    const BYTE_READ_BYTES: u64 = 0x34;
+
+    if image_origin != 0x274 {
+        return Err("GFX100S 2.13 update origin differs from its registered DAT bias".into());
+    }
+    let locator = Locator {
+        index,
+        firmware,
+        unit: "main".into(),
+    };
+    let indexed = locator.routine(GFX100S_INDEXED)?;
+    let translator = locator.routine(GFX100S_TRANSLATOR)?;
+    let reader = locator.routine(GFX100S_READER)?;
+    let transfer = locator.routine(GFX100S_TRANSFER)?;
+    let copy = locator.routine(GFX100S_COPY)?;
+    let initializer = locator.routine(GFX100S_INITIALIZER)?;
+    let cache_dispatch = locator.routine(GFX100S_CACHE_DISPATCH)?;
+    let destination_cache = locator.routine(GFX100S_DESTINATION_CACHE)?;
+    let byte_reader = locator.routine(GFX100S_BYTE_READER)?;
+    let byte_read = locator.routine(GFX100S_BYTE_READ)?;
+    let exact_span =
+        |routine: &Routine, start: u64, size: u64| routine.header.ranges == [(start, start + size)];
+    if !exact_span(&indexed, GFX100S_INDEXED, INDEXED_BYTES)
+        || !exact_span(&translator, GFX100S_TRANSLATOR, TRANSLATOR_BYTES)
+        || !exact_span(&reader, GFX100S_READER, READER_BYTES)
+        || !exact_span(&transfer, GFX100S_TRANSFER, TRANSFER_BYTES)
+        || !exact_span(&copy, GFX100S_COPY, COPY_BYTES)
+        || !exact_span(&initializer, GFX100S_INITIALIZER, INITIALIZER_BYTES)
+        || !exact_span(
+            &cache_dispatch,
+            GFX100S_CACHE_DISPATCH,
+            CACHE_DISPATCH_BYTES,
+        )
+        || !exact_span(
+            &destination_cache,
+            GFX100S_DESTINATION_CACHE,
+            DESTINATION_CACHE_BYTES,
+        )
+        || !exact_span(&byte_reader, GFX100S_BYTE_READER, BYTE_READER_BYTES)
+        || !exact_span(&byte_read, GFX100S_BYTE_READ, BYTE_READ_BYTES)
+        || !reader.has("cmp", "r2, #0xf8000000")
+    {
+        return Err("GFX100S flash routine boundaries changed".into());
+    }
+    verify_gfx100s_indexed_reader(
+        &mapped_words(&locator, GFX100S_INDEXED, 55)?,
+        GFX100S_INDEXED,
+    )?;
+    // The aperture translation only raises the offset into the flash window and
+    // returns: it builds the address and nothing else.
+    if translator.code.len() != 6 || !translator.has("add", "r0, r0, #0xf0000000") {
+        return Err("GFX100S flash aperture translation changed".into());
+    }
+    verify_gfx100s_packet_reader(
+        &mapped_words(&locator, GFX100S_READER, 193)?,
+        GFX100S_READER,
+    )?;
+    let byte_reader_words = mapped_words(&locator, GFX100S_BYTE_READER, 17)?;
+    if byte_reader_words[..4] != [0xe30f_3fff, 0xe340_32fd, 0xe150_0003, 0x8a00_000a]
+        || arm_branch_target(GFX100S_BYTE_READER + 0x20, byte_reader_words[8])?
+            != GFX100S_TRANSLATOR
+        || arm_branch_target(GFX100S_BYTE_READER + 0x34, byte_reader_words[13])?
+            != GFX100S_BYTE_READ
+    {
+        return Err("GFX100S byte-offset flash reader changed".into());
+    }
+    let byte_read_words = mapped_words(&locator, GFX100S_BYTE_READ, 13)?;
+    if arm_branch_target(GFX100S_BYTE_READ + 0x28, byte_read_words[10])? != GFX100S_READER {
+        return Err("GFX100S byte-offset flash read changed".into());
+    }
+
+    let copy_words = mapped_words(&locator, GFX100S_COPY, 18)?;
+    if !pair_is(&copy_words[5..7], 3, GFX100S_STATE)
+        || copy_words[7] != 0xe593_9014
+        || copy_words[8] != 0xe1a0_7003
+        || copy_words[17] != 0xe597_0038
+    {
+        return Err("GFX100S flash scratch copy changed".into());
+    }
+    let initializer_words = mapped_words(&locator, GFX100S_INITIALIZER, 78)?;
+    if !pair_is(&initializer_words[26..28], 4, GFX100S_STATE)
+        || initializer_words[39] != 0xe584_0014
+        || initializer_words[44] != 0xe584_3038
+        || !pair_is(&initializer_words[53..55], 3, GFX100S_STATE)
+        || initializer_words[55] != 0xe306_2555
+        || initializer_words[56] != 0xe347_2766
+        || initializer_words[57] != 0xe583_2000
+    {
+        return Err("GFX100S flash initializer changed".into());
+    }
+    let mut reader_checks_state = false;
+    let mut initializer_sets_state = false;
+    for (function_id, reference) in index
+        .referrers(firmware, Some("main"), GFX100S_STATE)
+        .map_err(|error| error.to_string())?
+    {
+        let function = index
+            .entry(function_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("missing GFX100S flash state reference")?;
+        match (function.function.key.address, reference.kind.as_str()) {
+            (GFX100S_READER, "READ") => reader_checks_state = true,
+            (GFX100S_INITIALIZER, "WRITE") => initializer_sets_state = true,
+            _ => {}
+        }
+    }
+    if !reader_checks_state || !initializer_sets_state {
+        return Err(
+            "GFX100S flash initialized marker is not tied to its reader and initializer".into(),
+        );
+    }
+
+    // The `xp4-stock-query` transport needs the driver's staging scratch, the
+    // active part descriptor and the read-mode byte. The reader already copies
+    // through state `+0x38`/`+0x14`; identification routines store one of three
+    // mapped descriptor records at `+0x58`, and one setter stores the mode at
+    // `+0x5c`. Each pinned site is decoded: its state address, descriptor and
+    // store shape must still be the roles the transport publishes.
+    let facts = xp4_stock_query_facts(
+        &locator,
+        &mapped_words(&locator, GFX100S_READER, 193)?,
+        GFX100S_READER,
+        GFX100S_INITIALIZER,
+        GFX100S_STATE,
+        LATER_XP4_STATE,
+    )?;
+    for &(site, descriptor) in &GFX100S_PART_STORES {
+        if gfx100s_part_store(&mapped_words(&locator, site, 5)?)? != descriptor {
+            return Err("GFX100S flash part identification changed".into());
+        }
+    }
+    gfx100s_mode_store(&mapped_words(&locator, GFX100S_MODE_SETTER, 5)?)?;
+    if facts.part
+        != json!({
+            "address":GFX100S_STATE+0x58,
+            "descriptors":[0x0181_1e40u64,0x0181_1fe4u64,0x0181_2188u64]
+        })
+        || facts.mode_check
+            != json!({"name":"flash read mode","address":GFX100S_STATE+0x5c,"size":1,"value":0})
+    {
+        return Err("GFX100S flash part identification disagrees with its pinned stores".into());
+    }
+
+    let code_ranges = vec![
+        indexed.span("indexed firmware reader"),
+        reader.span("stock flash reader"),
+        translator.span("flash aperture translation"),
+        cache_dispatch.span("flash cache maintenance dispatch"),
+        transfer.span("flash DMA transfer"),
+        copy.span("flash scratch copy"),
+        initializer.span("flash controller initialization"),
+        destination_cache.span("flash destination cache maintenance"),
+        byte_reader.span("byte-offset firmware reader"),
+        byte_read.span("byte-offset flash read"),
+    ];
+    let state_checks = vec![
+        json!({"name":"flash firmware reader enabled","address":GFX100S_ENABLED,"size":1,"value":1}),
+        json!({"name":"flash driver initialized","address":GFX100S_STATE,"size":4,"value":0x77666555u32}),
+        facts.mode_check,
+    ];
+    Ok(json!({
+        "device":{"kind":"serial-nor"},
+        "window":{"address":0xf0000000u64,"size":0x8000000u64},
+        "e1_window":{"address":0xf0000000u64,"size":0x8000000u64},
+        "update_image":{"dat_offset":image_origin,"xor":255},
+        "reader":{
+            "symbol":"stock flash reader",
+            "alignment":128,
+            "scratch":facts.scratch,
+            "part":facts.part
+        },
+        "transport":"xp4-stock-query",
+        "code_ranges":code_ranges,
+        "state_checks":state_checks,
+        "control":{"offset":0,"size":32768}
+    }))
+}
+
+/// Locate an XP4 packet-ABI flash reader and its initialized-state guard.
 fn xp4_packet_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> Result<Value> {
     let (
         command,
@@ -1204,15 +1699,55 @@ fn xp4_packet_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> 
         prepare_word,
         state_address,
         initializer_bytes,
+        state_layout,
     ) = match firmware {
         "xt3-511" => (
             0x01074fb8, 0x0107536c, 0x01074df8, 0x01075808, 0x010763cc, 68, 0x0155a69c, 0x128,
+            XT3_STATE,
         ),
         "xt30-201" => (
-            0x0106f1ec, 0x0106f5a0, 0x0106f02c, 0x0106fa3c, 0x010706fc, 68, 0x01503894, 0x138,
+            0x0106f1ec,
+            0x0106f5a0,
+            0x0106f02c,
+            0x0106fa3c,
+            0x010706fc,
+            68,
+            0x01503894,
+            0x138,
+            LATER_XP4_STATE,
+        ),
+        "x100v-301" => (
+            0x01092f90,
+            0x01093344,
+            0x01092dd0,
+            0x010937e0,
+            0x01094180,
+            61,
+            0x01575b84,
+            0x138,
+            LATER_XP4_STATE,
         ),
         "xe4-201" => (
-            0x011c79d0, 0x011c7d84, 0x011c7810, 0x011c8220, 0x011c8bc0, 61, 0x01711a1c, 0x138,
+            0x011c79d0,
+            0x011c7d84,
+            0x011c7810,
+            0x011c8220,
+            0x011c8bc0,
+            61,
+            0x01711a1c,
+            0x138,
+            LATER_XP4_STATE,
+        ),
+        "xt4-212" => (
+            0x011a65c4,
+            0x011a6978,
+            0x011a6404,
+            0x011a6e14,
+            0x011a77b4,
+            61,
+            0x01788d50,
+            0x138,
+            LATER_XP4_STATE,
         ),
         _ => return Err("unsupported XP4 packet flash layout".into()),
     };
@@ -1284,24 +1819,243 @@ fn xp4_packet_flash<L: Lookup>(index: &L, firmware: &str, image_origin: u64) -> 
     if image_origin != 0x274 {
         return Err("XP4 packet flash update origin differs from its registered DAT bias".into());
     }
+    let mut code_ranges = vec![
+        high_level.span("flash command routine"),
+        reader.span("stock flash reader"),
+        transfer.span("flash DMA transfer"),
+        initializer.span("flash controller initialization"),
+        preparation.span("flash read preparation"),
+    ];
+    let mut state_checks = vec![
+        json!({"name":"flash driver initialized","address":state_address,"size":4,"value":0x77666555u32}),
+    ];
+    // The stock reader serves the diagnostic query callback once its scratch,
+    // part descriptor and read mode are located. It takes 128-byte aligned
+    // requests.
+    let facts = xp4_stock_query_facts(
+        &locator,
+        &words,
+        reader_address,
+        initializer_address,
+        state_address,
+        state_layout,
+    )?;
+    code_ranges.push(facts.copy.span("flash scratch copy"));
+    state_checks.push(facts.mode_check);
+    let mut reader = json!({
+        "symbol":"stock flash reader",
+        "alignment":128,
+        "scratch":facts.scratch
+    });
+    reader["part"] = facts.part;
     Ok(json!({
         "device":{"kind":"serial-nor"},
         "window":{"address":0xf0000000u64,"size":0x4000000u64},
         "e1_window":{"address":0xf0000000u64,"size":0x4000000u64},
         "update_image":{"dat_offset":image_origin,"xor":255},
-        "transport":null,
-        "code_ranges":[
-            high_level.span("flash command routine"),
-            reader.span("stock flash reader"),
-            transfer.span("flash DMA transfer"),
-            initializer.span("flash controller initialization"),
-            preparation.span("flash read preparation")
-        ],
-        "state_checks":[
-            {"name":"flash driver initialized","address":state_address,"size":4,"value":0x77666555u32}
-        ],
+        "reader":reader,
+        "transport":"xp4-stock-query",
+        "code_ranges":code_ranges,
+        "state_checks":state_checks,
         "control":{"offset":0,"size":32768}
     }))
+}
+
+#[derive(Clone, Copy)]
+struct Xp4StateLayout {
+    part: u64,
+    mode: u64,
+    bytes: u64,
+}
+
+/// The X-T3 5.11 driver state: its initializer populates three command-table
+/// slots before the active word, so the state block is 0x54 bytes and the
+/// active word sits at +0x4c. Camera-verified 2026-12-16/17 on two
+/// independent X-T3 5.11 bodies (fujimod PR #859 thread): the words the
+/// later-XP4 driver stores a NOR part descriptor at (+0x58/+0x5c) are absent;
+/// +0x4c holds the address of the active command table (`0x014fbc70`,
+/// `0x014fbda4`) and +0x50 the read mode byte. The field keeps the catalog
+/// `part` name because the later-XP4 bodies really do store a part descriptor
+/// there; on X-T3 the published values are command tables, not a
+/// manufacturer identification.
+const XT3_STATE: Xp4StateLayout = Xp4StateLayout {
+    part: 0x4c,
+    mode: 0x50,
+    bytes: 0x54,
+};
+
+/// The driver state layout of the later XP4 bodies (X-T30 2.01, X-E4 2.01,
+/// X-T4 2.12, GFX100S 2.13).
+const LATER_XP4_STATE: Xp4StateLayout = Xp4StateLayout {
+    part: 0x58,
+    mode: 0x5c,
+    bytes: 0x60,
+};
+
+struct Xp4StockQueryFacts {
+    copy: Routine,
+    scratch: Value,
+    part: Value,
+    mode_check: Value,
+}
+
+/// The driver RAM and state the XP4 stock reader path relies on, located from
+/// the reader and the driver state.
+///
+/// The reader calls a staging copy that takes its buffer from driver state
+/// `+0x38` and its piece size from `+0x14`, and the initializer stores both.
+/// The initialization stores the driver's active identification word at
+/// `layout.part` (`+0x4c` on X-T3 5.11, `+0x58` on later XP4 bodies), one per
+/// manufacturer or command set it recognizes, and the mode setter stores the
+/// read mode byte at `layout.mode` (`+0x50` on X-T3 5.11, `+0x5c` on later
+/// XP4 bodies). On the later XP4 bodies that word is a NOR part descriptor; on
+/// X-T3 5.11 it is the address of the active command table (`0x014fbc70`,
+/// `0x014fbda4`), so the published values are the command tables the stock
+/// reader dispatches through, not a manufacturer identification. Every routine
+/// that writes either word is verified, so the published values are all the
+/// driver can select. Mode 0 is the polled path the reader was analyzed for.
+fn xp4_stock_query_facts<L: Lookup>(
+    locator: &Locator<'_, L>,
+    reader_words: &[u32],
+    reader_address: u64,
+    initializer_address: u64,
+    state_address: u64,
+    layout: Xp4StateLayout,
+) -> Result<Xp4StockQueryFacts> {
+    const POINTER: u64 = 0x38;
+    const SIZE: u64 = 0x14;
+    let words_at = |address: u64, count: usize| -> Result<Vec<u32>> {
+        Ok(locator
+            .index
+            .read(locator.firmware, &locator.unit, address, count * 4)
+            .map_err(|error| error.to_string())?
+            .ok_or("unmapped XP4 stock reader code")?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| u32::from_le_bytes(*bytes))
+            .collect())
+    };
+
+    // ldr sb, [r3, #0x14], then ldr r0, [r7, #0x38] after mov r7, r3, with
+    // r3 the driver state.
+    let copies_through_state = |words: &[u32]| {
+        pair_is(&words[5..7], 3, state_address)
+            && words[7] == 0xe5939014
+            && words[8] == 0xe1a07003
+            && words[17] == 0xe5970038
+    };
+    let mut targets = BTreeSet::new();
+    for (index, &word) in reader_words.iter().enumerate() {
+        if word >> 28 == 0xe && word & 0x0f00_0000 == 0x0b00_0000 {
+            targets.insert(arm_branch_target(
+                reader_address + (index * 4) as u64,
+                word,
+            )?);
+        }
+    }
+    let mut copies = vec![];
+    for target in targets {
+        if words_at(target, 18).is_ok_and(|words| copies_through_state(&words)) {
+            copies.push(locator.routine(target)?);
+        }
+    }
+    let copy = one(copies, "XP4 stock reader scratch copy")?;
+    // movw/movt r4 to the driver state, then str r0, [r4, #0x14] and
+    // str r3, [r4, #0x38].
+    let initializer = words_at(initializer_address, 0x40)?;
+    let sets_scratch = initializer.windows(2).enumerate().any(|(at, pair)| {
+        pair_is(pair, 4, state_address)
+            && initializer[at..].contains(&0xe5840014)
+            && initializer[at..].contains(&0xe5843038)
+    });
+    if copy.header.ranges.len() != 1 || !sets_scratch {
+        return Err("XP4 stock reader scratch is not set by the flash initializer".into());
+    }
+
+    // Store sites of every routine that writes `target`, by routine.
+    let writers = |target: u64| -> Result<BTreeMap<u64, BTreeSet<u64>>> {
+        let mut writers = BTreeMap::<u64, BTreeSet<u64>>::new();
+        for (function_id, reference) in locator
+            .index
+            .referrers(locator.firmware, Some(&locator.unit), target)
+            .map_err(|error| error.to_string())?
+        {
+            if reference.kind == "WRITE" {
+                let function = locator
+                    .index
+                    .entry(function_id)
+                    .map_err(|error| error.to_string())?
+                    .ok_or("missing XP4 flash driver state reference")?;
+                writers
+                    .entry(function.function.key.address)
+                    .or_default()
+                    .insert(reference.site);
+            }
+        }
+        Ok(writers)
+    };
+
+    // Each store of the active word is movw/movt r3 to the word and movw/movt
+    // r2 to a mapped descriptor (a part descriptor on later XP4 bodies, the
+    // active command table on X-T3 5.11), then str r2, [r3].
+    let identified = || -> Result<(Value, Value)> {
+        let mut descriptors = BTreeSet::new();
+        for site in writers(state_address + layout.part)?
+            .into_values()
+            .flatten()
+        {
+            let words = words_at(site.saturating_sub(16), 5)?;
+            let descriptor = arm_mov_pair_for(words[2], words[3], 2).unwrap_or(0);
+            let mapped = locator
+                .index
+                .read(locator.firmware, &locator.unit, descriptor, 4)
+                .map_err(|error| error.to_string())?
+                .is_some();
+            if !pair_is(&words[..2], 3, state_address + layout.part)
+                || words[4] != 0xe5832000
+                || descriptor == 0
+                || !mapped
+            {
+                return Err("XP4 flash part identification stores an unrecognized value".into());
+            }
+            descriptors.insert(descriptor);
+        }
+        if descriptors.is_empty() {
+            return Err("XP4 flash part identification is not found".into());
+        }
+
+        // The mode setter is movw/movt r3 to the byte, then strb r0, [r3].
+        let modes = writers(state_address + layout.mode)?;
+        let [(mode_setter, sites)] = &modes.into_iter().collect::<Vec<_>>()[..] else {
+            return Err("XP4 flash read mode is not set by one routine".into());
+        };
+        let mode = words_at(*mode_setter, 5)?;
+        if !pair_is(&mode[2..4], 3, state_address + layout.mode)
+            || mode[4] != 0xe5c30000
+            || *sites != BTreeSet::from([mode_setter + 16])
+        {
+            return Err("XP4 flash read mode setter changed".into());
+        }
+        Ok((
+            json!({"address":state_address + layout.part,"descriptors":descriptors}),
+            json!({"name":"flash read mode","address":state_address + layout.mode,"size":1,"value":0}),
+        ))
+    };
+    let scratch = |bytes: u64| {
+        json!({
+            "state":{"address":state_address,"size":bytes},
+            "pointer":state_address + POINTER,
+            "size":state_address + SIZE
+        })
+    };
+    let (part, mode_check) = identified()?;
+    Ok(Xp4StockQueryFacts {
+        copy,
+        scratch: scratch(layout.bytes),
+        part,
+        mode_check,
+    })
 }
 
 fn verify_xp4_packet_reader(
@@ -1322,12 +2076,20 @@ fn verify_xp4_packet_reader(
         || arm_mov_pair_for(words[26], words[27], 3)? != state_address
         || arm_mov_pair_for(words[28], words[29], 2)? != 0x7766_6555
         || arm_branch_target(reader_address + 0x170, words[92])? != transfer_address
-        || arm_branch_target(reader_address + (prepare_word * 4) as u64, words[prepare_word])? != prepare_address
+        || arm_branch_target(
+            reader_address + (prepare_word * 4) as u64,
+            words[prepare_word],
+        )? != prepare_address
     {
         return Err("XP4 flash packet, state or transfer path changed".into());
     }
 
     Ok(())
+}
+
+/// Whether `words` is a MOVW/MOVT pair that builds `value` in `register`.
+fn pair_is(words: &[u32], register: u32, value: u64) -> bool {
+    arm_mov_pair_for(words[0], words[1], register).is_ok_and(|built| built == value)
 }
 
 fn arm_mov_pair(low: u32, high: u32) -> Result<u64> {
@@ -1455,6 +2217,24 @@ fn firmware_names_flash_read<L: Lookup>(index: &L, firmware: &str) -> Result<boo
         .is_empty())
 }
 
+/// The helper that maps a flash offset into the 128 MiB read window. A symbol
+/// ledger that names `flash_read` need not also name this helper, so an
+/// absent name falls back to the unique routine with this shape, or to the one
+/// of several that shares the mapped region of `reader`.
+fn flash_window_address<L: Lookup>(locator: &Locator<'_, L>, reader: &Routine) -> Result<Routine> {
+    locator.named_or_small(
+        "flash_window_address",
+        0xc,
+        |r| {
+            r.code.len() == 3
+                && r.has("mov", "x1, #0xf0000000")
+                && r.has("add", "x0, x0, x1")
+                && r.has("ret", "")
+        },
+        reader,
+    )
+}
+
 /// Find the reader in a firmware whose symbols are not recovered: a small
 /// routine that stores the four request arguments and returns, whose callee
 /// is the read request (bounded flash window and the initialized marker
@@ -1465,9 +2245,13 @@ fn unnamed_reader<L: Lookup>(
 ) -> Result<Routine> {
     let readers = locator.small_routines(0x40, |routine| {
         is_reader(routine)
-            && locator.calls(routine).unwrap_or_default().iter().any(|request| {
-                request.has("mov", "w0, #0x6555") && request.has("movk", "w0, #0x7766, lsl #16")
-            })
+            && locator
+                .calls(routine)
+                .unwrap_or_default()
+                .iter()
+                .any(|request| {
+                    request.has("mov", "w0, #0x6555") && request.has("movk", "w0, #0x7766, lsl #16")
+                })
     });
     one(readers, "flash_read")
 }
@@ -1522,7 +2306,30 @@ pub fn image_offsets<L: Lookup>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Boundary, Index, Region, UnitInput, UnitLayout};
+    use crate::{Boundary, Index, Reference, Region, UnitInput, UnitLayout};
+
+    #[test]
+    fn mixed_driver_technology_follows_checked_identity() {
+        let nor = |jedec_id| {
+            Some(InstalledFlash {
+                jedec_id,
+                technology: FlashTechnology::SerialNorFlash,
+            })
+        };
+        let nand = |jedec_id| {
+            Some(InstalledFlash {
+                jedec_id,
+                technology: FlashTechnology::SerialNandFlash,
+            })
+        };
+        assert!(!selected_nand(true, nor(0x2c5b1b)).unwrap());
+        assert!(selected_nand(true, nand(0xefdc21)).unwrap());
+        assert!(!selected_nand(false, nor(0x20bb20)).unwrap());
+        // The part record, not the identity value, decides the technology.
+        assert!(selected_nand(true, nand(0x123456)).unwrap());
+        assert!(selected_nand(false, nand(0xefdc21)).is_err());
+        assert!(selected_nand(true, None).is_err());
+    }
 
     #[test]
     fn packet_reader_rejects_changed_roles_state_and_calls() {
@@ -1563,6 +2370,166 @@ mod tests {
         }
         assert!(verify(&words[..192]).is_err());
         assert!(verify_xp4_packet_reader(&words, 0x1004, 0x20000, 0x4000, 0x3000, 68).is_err());
+    }
+
+    #[test]
+    fn gfx100s_indexed_reader_rejects_changed_bounds_and_calls() {
+        // Self-authored instruction fields at a synthetic address; only the
+        // checked words are populated. This tests the decoder, not discovery.
+        let branch = |site: u64, target: u64| {
+            0xeb000000 | (((target as i64 - site as i64 - 8) / 4) as u32 & 0xffffff)
+        };
+        let mut words = vec![0; 55];
+        words[..4].copy_from_slice(&GFX100S_INDEXED_PREFIX);
+        words[4] = 0xe30b_3200; // movw r3, #0xb200
+        words[5] = 0xe340_3181; // movt r3, #0x181
+        words[6] = 0xe5d3_3000; // ldrb r3, [r3]
+        words[7] = 0xe353_0001; // cmp r3, #1
+        words[11] = 0xe300_317e; // movw r3, #0x17e
+        words[12] = 0xe150_0003; // cmp r0, r3
+        words[18] = 0xe358_0802; // cmp r8, #0x20000
+        words[20] = 0xe3a0_4802; // mov r4, #0x20000
+        words[15] = branch(0x1000 + 15 * 4, GFX100S_TRANSLATOR);
+        words[30] = branch(0x1000 + 30 * 4, GFX100S_READER);
+        words[43..46].copy_from_slice(&[0xe51b_0038, 0xe24b_d020, 0xe8bd_8ff0]);
+        let verify = |words: &[u32], address: u64| verify_gfx100s_indexed_reader(words, address);
+        assert!(verify(&words, 0x1000).is_ok());
+        for (offset, value) in [
+            (0, 0xe92d_4ff1),
+            (4, 0xe30b_3201),
+            (5, 0xe340_3182),
+            (6, 0xe5d3_3001),
+            (7, 0xe353_0002),
+            (11, 0xe300_317f),
+            (12, 0xe150_0004),
+            (18, 0xe358_0804),
+            (20, 0xe3a0_4804),
+            (15, branch(0x1000 + 15 * 4, GFX100S_COPY)),
+            (30, branch(0x1000 + 30 * 4, GFX100S_TRANSFER)),
+            (43, 0xe51b_0039),
+            (45, 0xe8bd_8ff1),
+        ] {
+            let mut changed = words.clone();
+            changed[offset] = value;
+            assert!(
+                verify(&changed, 0x1000).is_err(),
+                "accepted changed indexed word {offset}"
+            );
+        }
+        assert!(verify(&words[..54], 0x1000).is_err());
+        assert!(verify(&words, 0x1004).is_err());
+    }
+
+    #[test]
+    fn gfx100s_packet_reader_rejects_changed_roles_state_and_calls() {
+        // Self-authored instruction fields at a synthetic address. Unchecked
+        // words are zero; this tests the verifier, not routine discovery.
+        let mut words = vec![0; 193];
+        words[..8].copy_from_slice(&GFX100S_READER_PREFIX);
+        words[26] = 0xe3003cd0; // MOVW r3, #0xcd0
+        words[27] = 0xe3403187; // MOVT r3, #0x187
+        words[28] = 0xe3062555;
+        words[29] = 0xe3472766;
+        words[56] = 0xe352033e;
+        let branch = |site: u64, target: u64| {
+            0xeb000000 | (((target as i64 - site as i64 - 8) / 4) as u32 & 0xffffff)
+        };
+        words[61] = branch(0x1000 + 61 * 4, GFX100S_CACHE_DISPATCH);
+        words[67] = branch(0x1000 + 67 * 4, GFX100S_COPY);
+        words[68] = branch(0x1000 + 68 * 4, GFX100S_DESTINATION_CACHE);
+        words[92] = branch(0x1000 + 92 * 4, GFX100S_TRANSFER);
+        let verify = |words: &[u32], reader: u64| verify_gfx100s_packet_reader(words, reader);
+        assert!(verify(&words, 0x1000).is_ok());
+        for (offset, value) in [
+            (3, 0xe5905004),
+            (4, 0xe5904000),
+            (7, 0xe5d0a00c),
+            (26, 0xe3002000),
+            (27, 0xe3403003),
+            (28, 0xe3062554),
+            (29, 0xe3472765),
+            (56, 0xe352033d),
+            (61, 0xea000000),
+            (67, branch(0x1000 + 67 * 4, GFX100S_DESTINATION_CACHE)),
+            (68, branch(0x1000 + 68 * 4, GFX100S_COPY)),
+            (92, branch(0x1000 + 92 * 4, GFX100S_COPY)),
+        ] {
+            let mut changed = words.clone();
+            changed[offset] = value;
+            assert!(
+                verify(&changed, 0x1000).is_err(),
+                "accepted changed word {offset}"
+            );
+        }
+        assert!(verify(&words[..192], 0x1000).is_err());
+        assert!(verify(&words, 0x1004).is_err());
+    }
+
+    #[test]
+    fn gfx100s_part_and_mode_stores_are_decoded() {
+        // Self-authored movw/movt words. This tests the decoders, not discovery.
+        let pair = |register: u32, value: u64| {
+            [
+                0xe300_0000
+                    | (((value as u32 >> 12) & 0xf) << 16)
+                    | (register << 12)
+                    | (value as u32 & 0xfff),
+                0xe340_0000
+                    | (((value as u32 >> 28) & 0xf) << 16)
+                    | (register << 12)
+                    | ((value as u32 >> 16) & 0xfff),
+            ]
+        };
+        let mut store = [0u32; 5];
+        store[..2].copy_from_slice(&pair(3, GFX100S_STATE + 0x58));
+        store[2..4].copy_from_slice(&pair(2, 0x0181_1e40));
+        store[4] = 0xe583_2000; // str r2, [r3]
+        assert_eq!(gfx100s_part_store(&store).unwrap(), 0x0181_1e40);
+        let mut other_word = store;
+        other_word[..2].copy_from_slice(&pair(3, GFX100S_STATE + 0x5c));
+        assert!(gfx100s_part_store(&other_word).is_err());
+        let mut other_register = store;
+        other_register[2..4].copy_from_slice(&pair(4, 0x0181_1e40));
+        assert!(gfx100s_part_store(&other_register).is_err());
+        let mut byte_store = store;
+        byte_store[4] = 0xe5c3_2000; // strb r2, [r3]
+        assert!(gfx100s_part_store(&byte_store).is_err());
+        assert!(gfx100s_part_store(&store[..4]).is_err());
+
+        let mut mode = [0u32; 5];
+        mode[..2].copy_from_slice(&[0xe52d_b004, 0xe28d_b000]);
+        mode[2..4].copy_from_slice(&pair(3, GFX100S_STATE + 0x5c));
+        mode[4] = 0xe5c3_0000; // strb r0, [r3]
+        assert!(gfx100s_mode_store(&mode).is_ok());
+        let mut part_word = mode;
+        part_word[2..4].copy_from_slice(&pair(3, GFX100S_STATE + 0x58));
+        assert!(gfx100s_mode_store(&part_word).is_err());
+        let mut word_store = mode;
+        word_store[4] = 0xe583_0000; // str r0, [r3]
+        assert!(gfx100s_mode_store(&word_store).is_err());
+        assert!(gfx100s_mode_store(&mode[..4]).is_err());
+
+        // The pinned sites can publish exactly the three mapped descriptor
+        // records, and every site is word-aligned.
+        let descriptors: BTreeSet<u64> = GFX100S_PART_STORES
+            .iter()
+            .map(|&(_, descriptor)| descriptor)
+            .collect();
+        assert_eq!(
+            descriptors,
+            BTreeSet::from([0x0181_1e40, 0x0181_1fe4, 0x0181_2188])
+        );
+        assert!(GFX100S_PART_STORES.iter().all(|&(site, _)| site % 4 == 0));
+        assert_eq!(GFX100S_MODE_SETTER % 4, 0);
+    }
+
+    #[test]
+    fn gfx100s_route_uses_its_own_origin_before_reading() {
+        let index = Index::new();
+        let error = xp4_flash(&index, "gfx100s-213", 0x275).unwrap_err();
+        assert!(error.contains("GFX100S 2.13"), "{error}");
+        let error = xp4_flash(&index, "gfx100s-213", 0x274).unwrap_err();
+        assert!(error.contains("expected one indexed routine"), "{error}");
     }
 
     fn candidates(second: u32) -> Index {
@@ -1634,10 +2601,7 @@ mod tests {
             ("str", "w0, [sp, #0x70]"),
             ("mov", "w0, #0x400"),
         ];
-        assert_eq!(
-            DmaShape::of(&code(&queued)),
-            Some(DmaShape::QueuedCommand)
-        );
+        assert_eq!(DmaShape::of(&code(&queued)), Some(DmaShape::QueuedCommand));
         assert_eq!(DmaShape::DirectPoll.range_name(), "flash DMA read");
         assert!(
             DmaShape::QueuedCommand
@@ -1651,10 +2615,7 @@ mod tests {
             let expected = matches!(skip, 4).then_some(DmaShape::QueuedCommand);
             assert_eq!(DmaShape::of(&code(&partial)), expected, "without {skip}");
         }
-        assert_eq!(
-            DmaShape::of(&code(&[("str", "x19, [sp, #0x78]")])),
-            None
-        );
+        assert_eq!(DmaShape::of(&code(&[("str", "x19, [sp, #0x78]")])), None);
     }
 
     #[test]
@@ -1671,7 +2632,12 @@ mod tests {
         assert!(!nor_geometry_matches(&record, 0x20000, 0x1000, 0x100));
         assert!(!nor_geometry_matches(&record, 0x10000, 0x2000, 0x100));
         assert!(!nor_geometry_matches(&record, 0x10000, 0x1000, 0x200));
-        assert!(!nor_geometry_matches(&record[..0x28], 0x10000, 0x1000, 0x100));
+        assert!(!nor_geometry_matches(
+            &record[..0x28],
+            0x10000,
+            0x1000,
+            0x100
+        ));
     }
 
     #[test]
@@ -1683,8 +2649,9 @@ mod tests {
             firmware: "test",
             unit: "main".into(),
         };
+        let reader = locator.routine(0x1000).unwrap();
         let routine = locator
-            .named_or_small("selector", 8, |r| r.has("mov", "x0, #2"))
+            .named_or_small("selector", 8, |r| r.has("mov", "x0, #2"), &reader)
             .unwrap();
         assert_eq!(routine.header.key.address, 0x1008);
         // Two accepted shapes stay ambiguous.
@@ -1694,9 +2661,10 @@ mod tests {
             firmware: "test",
             unit: "main".into(),
         };
+        let reader = locator.routine(0x1000).unwrap();
         assert!(
             locator
-                .named_or_small("selector", 8, |r| r.has("mov", "x0, #1"))
+                .named_or_small("selector", 8, |r| r.has("mov", "x0, #1"), &reader)
                 .is_err()
         );
         // A nomination that fails verification is not replaced by a shape search.
@@ -1706,11 +2674,210 @@ mod tests {
             firmware: "test",
             unit: "main".into(),
         };
+        let reader = locator.routine(0x1000).unwrap();
         assert!(
             locator
-                .named_or_small("selector", 8, |r| r.has("mov", "x0, #3"))
+                .named_or_small("selector", 8, |r| r.has("mov", "x0, #3"), &reader)
                 .is_err()
         );
+    }
+
+    /// One unit with a mapped region per entry of `programs`, 0x2000 apart from 0x1000, each
+    /// holding the given self-authored words. `functions` are (offset, size) in every region and
+    /// `ranges` the unit's pointer windows.
+    fn programs(programs: &[&[u32]], functions: &[(u64, u64)], ranges: Vec<(u64, u64)>) -> Index {
+        let mut index = Index::new();
+        let bases = (0..programs.len() as u64).map(|n| 0x1000 + n * 0x2000);
+        index
+            .add_unit(
+                UnitInput {
+                    layout: UnitLayout {
+                        firmware: "test".into(),
+                        unit: "main".into(),
+                        architecture: Architecture::Aarch64,
+                        address_ranges: ranges,
+                        address_aliases: vec![],
+                    },
+                    functions: bases
+                        .clone()
+                        .flat_map(|base| functions.iter().map(move |(at, size)| (base + at, *size)))
+                        .map(|(address, size)| Boundary {
+                            address,
+                            ranges: vec![(address, address + size)],
+                            names: vec![],
+                            annotations: vec![],
+                            references: vec![],
+                        })
+                        .collect(),
+                },
+                bases
+                    .zip(programs)
+                    .map(|(address, words)| Region {
+                        address,
+                        bytes: words.iter().flat_map(|word| word.to_le_bytes()).collect(),
+                    })
+                    .collect(),
+            )
+            .unwrap();
+        index
+    }
+    /// MOVZ x0, #first; RET and MOVZ x0, #second; RET: two routines of 8 bytes.
+    fn pair(first: u32, second: u32) -> [u32; 4] {
+        [
+            0xd2800000 | (first << 5),
+            0xd65f03c0,
+            0xd2800000 | (second << 5),
+            0xd65f03c0,
+        ]
+    }
+    const PAIR: &[(u64, u64)] = &[(0, 8), (8, 8)];
+    fn locator(index: &Index) -> Locator<'_, Index> {
+        Locator {
+            index,
+            firmware: "test",
+            unit: "main".into(),
+        }
+    }
+
+    #[test]
+    fn of_two_copies_of_a_driver_the_one_in_the_readers_region_is_used() {
+        // The same two routines in two mapped regions, as an update that holds one driver in
+        // two programs. The reader is the first routine of a region, the wanted routine the
+        // second. Pointer windows do not enter into it: the mapped regions decide.
+        for ranges in [
+            vec![(0x1000, 0x4000)],
+            vec![(0x1000, 0x2000), (0x3000, 0x4000)],
+            vec![],
+        ] {
+            let index = programs(&[&pair(1, 2), &pair(1, 2)], PAIR, ranges);
+            let locator = locator(&index);
+            // The reader's region decides, whichever of the two lies higher.
+            for (reader, selected) in [(0x3000, 0x3008), (0x1000, 0x1008)] {
+                let reader = locator.routine(reader).unwrap();
+                let routine = locator
+                    .named_or_small("selector", 8, |r| r.has("mov", "x0, #2"), &reader)
+                    .unwrap();
+                assert_eq!(routine.header.key.address, selected);
+            }
+        }
+        // The window helper search takes the same reader: MOVZ x1, #0xf000, lsl #16;
+        // ADD x0, x0, x1; RET after a RET that stands for the reader.
+        let helper = [0xd65f03c0u32, 0xd2be0001, 0x8b010000, 0xd65f03c0];
+        let index = programs(&[&helper, &helper], &[(0, 4), (4, 12)], vec![]);
+        let locator = locator(&index);
+        for reader in [0x1000, 0x3000] {
+            let window = flash_window_address(&locator, &locator.routine(reader).unwrap()).unwrap();
+            assert_eq!(window.header.key.address, reader + 4);
+        }
+    }
+
+    #[test]
+    fn several_shapes_refuse_unless_exactly_one_shares_the_readers_region() {
+        let wanted = |r: &Routine| r.has("mov", "x0, #2");
+        let refused = |result: Result<Routine>, count: usize| {
+            assert_eq!(
+                result.err().unwrap(),
+                format!("selector: {count} verified candidates")
+            );
+        };
+        // Two candidates in the reader's own region, whatever the other region holds.
+        let index = programs(&[&pair(2, 2), &pair(1, 2)], PAIR, vec![]);
+        let reader = locator(&index).routine(0x1000).unwrap();
+        refused(
+            locator(&index).named_or_small("selector", 8, wanted, &reader),
+            3,
+        );
+        // No candidate in the reader's region: two regions hold one each and the reader lies
+        // in a third, the lowest. The highest candidate is not taken.
+        let index = programs(&[&pair(1, 3), &pair(1, 2), &pair(1, 2)], PAIR, vec![]);
+        let reader = locator(&index).routine(0x1000).unwrap();
+        refused(
+            locator(&index).named_or_small("selector", 8, wanted, &reader),
+            2,
+        );
+        // A reader that no mapped region holds selects nothing.
+        let index = programs(&[&pair(1, 2), &pair(1, 2)], PAIR, vec![(0x1000, 0xa000)]);
+        let mut reader = locator(&index).routine(0x3000).unwrap();
+        reader.header.key.address = 0x9000;
+        refused(
+            locator(&index).named_or_small("selector", 8, wanted, &reader),
+            2,
+        );
+    }
+
+    #[test]
+    fn a_reader_found_by_shape_in_two_programs_refuses() {
+        // BL to the next routine; RET, then a read request that only loads the initialized
+        // marker: MOVZ w0, #0x6555; MOVK w0, #0x7766, lsl #16; RET.
+        let driver = [
+            0x94000002u32,
+            0xd65f03c0,
+            0x528caaa0,
+            0x72aeecc0,
+            0xd65f03c0,
+        ];
+        let functions = [(0, 8), (8, 12)];
+        let is_reader = |r: &Routine| r.code.len() == 2 && r.has("ret", "");
+        let index = programs(&[&driver], &functions, vec![]);
+        let reader = unnamed_reader(&locator(&index), is_reader).unwrap();
+        assert_eq!(reader.header.key.address, 0x1000);
+        // Nothing located yet tells two copies apart, so neither is taken.
+        let index = programs(&[&driver, &driver], &functions, vec![]);
+        assert_eq!(
+            unnamed_reader(&locator(&index), is_reader).err().unwrap(),
+            "flash_read: 2 verified candidates"
+        );
+    }
+
+    #[test]
+    fn a_named_reader_does_not_require_a_named_window_helper() {
+        // Self-authored words: a RET named flash_read at 0x1000 and an
+        // unnamed MOVZ x1, #0xf000, lsl #16; ADD x0, x0, x1; RET at 0x1010.
+        let words = [0xd65f03c0u32, 0, 0, 0, 0xd2be0001, 0x8b010000, 0xd65f03c0];
+        let function = |address: u64, size: u64, names: &[&str]| Boundary {
+            address,
+            ranges: vec![(address, address + size)],
+            names: names.iter().map(|name| (*name).into()).collect(),
+            annotations: vec![],
+            references: vec![],
+        };
+        let index = |window_names: &[&str]| {
+            let mut index = Index::new();
+            index
+                .add_unit(
+                    UnitInput {
+                        layout: UnitLayout {
+                            firmware: "test".into(),
+                            unit: "main".into(),
+                            architecture: Architecture::Aarch64,
+                            address_ranges: vec![(0x1000, 0x2000)],
+                            address_aliases: vec![],
+                        },
+                        functions: vec![
+                            function(0x1000, 4, &["flash_read"]),
+                            function(0x1010, 12, window_names),
+                        ],
+                    },
+                    vec![Region {
+                        address: 0x1000,
+                        bytes: words.iter().flat_map(|word| word.to_le_bytes()).collect(),
+                    }],
+                )
+                .unwrap();
+            index
+        };
+        for window_names in [&[][..], &["flash_window_address"][..]] {
+            let index = index(window_names);
+            assert!(firmware_names_flash_read(&index, "test").unwrap());
+            let locator = Locator {
+                index: &index,
+                firmware: "test",
+                unit: "main".into(),
+            };
+            let reader = locator.routine(0x1000).unwrap();
+            let window = flash_window_address(&locator, &reader).unwrap();
+            assert_eq!(window.header.key.address, 0x1010, "names {window_names:?}");
+        }
     }
 
     #[test]
@@ -1740,6 +2907,165 @@ mod tests {
             locator
                 .named("candidate", |r| r.has("mov", "x0, #1"))
                 .is_err()
+        );
+    }
+
+    /// A self-authored A32 driver: a staging copy and a decoy called by the
+    /// reader, the scratch stores of the initializer, a part identification
+    /// with two descriptor stores and a mode setter. `part_stores` and
+    /// `mode_writers` replace those routines' words and write references.
+    fn stock_driver(
+        part_stores: &[(u32, u32)],
+        mode_writers: &[u64],
+        layout: Xp4StateLayout,
+    ) -> Index {
+        const STATE: u32 = 0x2000;
+        let movw = |rd: u32, value: u32| {
+            0xe300_0000 | ((value & 0xf000) << 4) | (rd << 12) | (value & 0xfff)
+        };
+        let movt = |rd: u32, value: u32| movw(rd, value >> 16) | 0x0040_0000;
+        let mut words = vec![0xe1a0_0000u32; 0x500];
+        let at = |address: u64| ((address - 0x1000) / 4) as usize;
+        let copy = at(0x1400);
+        words[copy + 5] = movw(3, STATE);
+        words[copy + 6] = movt(3, STATE);
+        words[copy + 7] = 0xe593_9014;
+        words[copy + 8] = 0xe1a0_7003;
+        words[copy + 17] = 0xe597_0038;
+        let init = at(0x1800);
+        words[init + 26] = movw(4, STATE);
+        words[init + 27] = movt(4, STATE);
+        words[init + 39] = 0xe584_0014;
+        words[init + 44] = 0xe584_3038;
+        let part_addr = STATE + layout.part as u32;
+        let mode_addr = STATE + layout.mode as u32;
+        let mut part_sites = vec![];
+        for (n, &(descriptor, store)) in part_stores.iter().enumerate() {
+            let site = at(0x1a00) + n * 5;
+            words[site..site + 5].copy_from_slice(&[
+                movw(3, part_addr),
+                movt(3, part_addr),
+                movw(2, descriptor),
+                movt(2, descriptor),
+                store,
+            ]);
+            part_sites.push(0x1a10 + n as u64 * 20);
+        }
+        for &setter in mode_writers {
+            let site = at(setter);
+            words[site + 2] = movw(3, mode_addr);
+            words[site + 3] = movt(3, mode_addr);
+            words[site + 4] = 0xe5c3_0000;
+        }
+        let write = |site: u64, target: u32| Reference {
+            site,
+            target: u64::from(target),
+            kind: "WRITE".into(),
+            text: None,
+        };
+        let function = |address: u64, size: u64, references: Vec<Reference>| Boundary {
+            address,
+            ranges: vec![(address, address + size)],
+            names: vec![],
+            annotations: vec![],
+            references,
+        };
+        let mut functions = vec![
+            function(0x1400, 0x48, vec![]),
+            function(0x1600, 0x48, vec![]),
+            function(
+                0x1a00,
+                0x80,
+                part_sites
+                    .iter()
+                    .map(|&site| write(site, part_addr))
+                    .collect(),
+            ),
+        ];
+        functions.extend(
+            mode_writers
+                .iter()
+                .map(|&setter| function(setter, 0x20, vec![write(setter + 16, mode_addr)])),
+        );
+        let mut index = Index::new();
+        index
+            .add_unit(
+                UnitInput {
+                    layout: UnitLayout {
+                        firmware: "test".into(),
+                        unit: "main".into(),
+                        architecture: Architecture::Arm32,
+                        address_ranges: vec![(0x1000, 0x2400)],
+                        address_aliases: vec![],
+                    },
+                    functions,
+                },
+                vec![Region {
+                    address: 0x1000,
+                    bytes: words.iter().flat_map(|word| word.to_le_bytes()).collect(),
+                }],
+            )
+            .unwrap();
+        index
+    }
+
+    #[test]
+    fn stock_query_facts_come_from_the_driver_code() {
+        let branch = |site: u64, target: u64| {
+            0xeb00_0000 | (((target as i64 - site as i64 - 8) / 4) as u32 & 0xff_ffff)
+        };
+        let reader = [0, 0, 0, branch(0x100c, 0x1400), 0, branch(0x1014, 0x1600)];
+        let facts = |index: &Index, layout: Xp4StateLayout| {
+            let locator = Locator {
+                index,
+                firmware: "test",
+                unit: "main".into(),
+            };
+            xp4_stock_query_facts(&locator, &reader, 0x1000, 0x1800, 0x2000, layout)
+        };
+        const STORE: u32 = 0xe583_2000;
+        // Both published driver layouts locate and publish their driver code.
+        for layout in [XT3_STATE, LATER_XP4_STATE] {
+            let found = facts(
+                &stock_driver(
+                    &[(0x2200, STORE), (0x2100, STORE), (0x2200, STORE)],
+                    &[0x1c00],
+                    layout,
+                ),
+                layout,
+            )
+            .unwrap();
+            assert_eq!(found.copy.header.key.address, 0x1400);
+            assert_eq!(
+                found.part,
+                json!({"address":0x2000 + layout.part,"descriptors":[0x2100,0x2200]})
+            );
+            assert_eq!(found.scratch["state"]["size"], layout.bytes);
+            assert_eq!(found.scratch["pointer"], 0x2038);
+            assert_eq!(found.mode_check["address"], 0x2000 + layout.mode);
+
+            // A store of another register, an unmapped descriptor, no
+            // identification, or a second mode setter refuses.
+            for (stores, setters) in [
+                (&[(0x2100, STORE), (0x2200, 0xe583_1000)][..], &[0x1c00][..]),
+                (&[(0x2100, STORE), (0x9000, STORE)], &[0x1c00]),
+                (&[(0x2100, STORE)], &[0x1c00, 0x1d00]),
+                (&[(0x2100, STORE)], &[]),
+            ] {
+                assert!(facts(&stock_driver(stores, setters, layout), layout).is_err());
+            }
+        }
+        // No identification refuses, naming the gap.
+        let error = match facts(
+            &stock_driver(&[], &[0x1c00], LATER_XP4_STATE),
+            LATER_XP4_STATE,
+        ) {
+            Ok(_) => panic!("a driver without identification is refused"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains("part identification is not found"),
+            "{error}"
         );
     }
 }

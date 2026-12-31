@@ -44,7 +44,6 @@
       349
     ]
   },
-  "analog_levels": null,
   "boot": {
     "sd": {
       "usb": false,
@@ -66,246 +65,512 @@
     }
   },
   "controls": {
-    "movie_recording_button": {
-      "name": "Movie recording button",
-      "location": "top",
-      "manual_page": 56,
-      "face": null,
-      "icon": "record",
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "Start and stop movie recording while in still photography mode; its role can be assigned through FUNCTION (Fn) SETTING, and a separate playback role can be configured.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
-    },
-    "rear_command_dial": {
-      "name": "Rear command dial",
+    "ael_afl_button": {
+      "name": "AEL (exposure lock)/AFL (focus lock) button",
       "location": "rear",
-      "manual_page": 9,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": false,
-      "default_function": "Adjust exposure settings by shooting mode, highlight menu items, adjust quick-menu settings, and zoom during playback; its function can be configured for each shooting mode.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "steps",
-          "decrease": null,
-          "increase": null
-        },
-        "press": null,
-        "endless": null
-      },
-      "positions": [],
-      "short_name": "REAR DIAL"
-    },
-    "shutter_button": {
-      "name": "Shutter button",
-      "location": "top",
-      "manual_page": 49,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": true,
-      "default_function": "Press halfway to focus and lock focus and exposure; press fully to take a photograph. In F (movie) and Vlog modes, press to start or stop movie recording.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "shutter",
-        "stages": {
-          "half_press": null,
-          "full_press": null
-        }
-      },
-      "positions": [],
-      "short_name": "SHUTTER"
-    },
-    "quick_menu_button": {
-      "name": "Q (quick menu) button",
-      "location": "top",
-      "manual_page": 349,
-      "face": "Q",
-      "icon": null,
-      "connection_ids": [],
+      "manual_page": 113,
+      "face": "AEL/AFL",
       "assignable": true,
       "pushable": true,
-      "default_function": "Display the quick menu by default; its role can be assigned through FUNCTION (Fn) SETTING.",
-      "role": null,
+      "default_function": "Lock focus and exposure by default; its role can be assigned through FUNCTION (Fn) SETTING.",
       "mechanical": false,
       "behavior": {
         "kind": "button",
-        "press": null
-      },
-      "positions": []
+        "press": {
+          "kind": "debug_key",
+          "name": "AEAF_LOCK"
+        }
+      }
     },
-    "mode_dial": {
-      "name": "Mode dial",
-      "location": "top",
-      "manual_page": 5,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
+    "aperture_ring": {
+      "name": "Aperture ring",
+      "location": "lens",
+      "short_name": "APERTURE",
+      "connection_ids": [
+        "lens-aperture-ring"
+      ],
       "assignable": false,
       "pushable": false,
-      "default_function": "Select a shooting mode.",
-      "role": null,
+      "positions": [
+        {
+          "id": "A",
+          "label": "A"
+        },
+        {
+          "id": "1",
+          "label": "1"
+        },
+        {
+          "id": "1.1",
+          "label": "1.1"
+        },
+        {
+          "id": "1.2",
+          "label": "1.2"
+        },
+        {
+          "id": "1.4",
+          "label": "1.4"
+        },
+        {
+          "id": "1.6",
+          "label": "1.6"
+        },
+        {
+          "id": "1.8",
+          "label": "1.8"
+        },
+        {
+          "id": "2",
+          "label": "2"
+        },
+        {
+          "id": "2.2",
+          "label": "2.2"
+        },
+        {
+          "id": "2.5",
+          "label": "2.5"
+        },
+        {
+          "id": "2.8",
+          "label": "2.8"
+        },
+        {
+          "id": "3.2",
+          "label": "3.2"
+        },
+        {
+          "id": "3.6",
+          "label": "3.6"
+        },
+        {
+          "id": "4",
+          "label": "4"
+        },
+        {
+          "id": "4.5",
+          "label": "4.5"
+        },
+        {
+          "id": "5",
+          "label": "5"
+        },
+        {
+          "id": "5.6",
+          "label": "5.6"
+        },
+        {
+          "id": "6.4",
+          "label": "6.4"
+        },
+        {
+          "id": "7.1",
+          "label": "7.1"
+        },
+        {
+          "id": "8",
+          "label": "8"
+        },
+        {
+          "id": "9",
+          "label": "9"
+        },
+        {
+          "id": "10",
+          "label": "10"
+        },
+        {
+          "id": "11",
+          "label": "11"
+        },
+        {
+          "id": "13",
+          "label": "13"
+        },
+        {
+          "id": "14",
+          "label": "14"
+        },
+        {
+          "id": "16",
+          "label": "16"
+        },
+        {
+          "id": "18",
+          "label": "18"
+        },
+        {
+          "id": "20",
+          "label": "20"
+        },
+        {
+          "id": "22",
+          "label": "22"
+        }
+      ],
+      "default_function": "Sets aperture; A lets the camera select aperture.",
       "mechanical": false,
       "behavior": {
-        "kind": "dial",
+        "kind": "ring",
         "motion": {
           "kind": "positions",
           "positions": [
             {
-              "id": "AUTO",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "P",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "S",
-              "key": null,
-              "asserted": null
-            },
-            {
               "id": "A",
-              "key": null,
-              "asserted": null
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 0
+              },
+              "asserted": true
             },
             {
-              "id": "M",
-              "key": null,
-              "asserted": null
+              "id": "1",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 10
+              },
+              "asserted": true
             },
             {
-              "id": "C1",
-              "key": null,
-              "asserted": null
+              "id": "1.1",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 11
+              },
+              "asserted": true
             },
             {
-              "id": "C2",
-              "key": null,
-              "asserted": null
+              "id": "1.2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 12
+              },
+              "asserted": true
             },
             {
-              "id": "C3",
-              "key": null,
-              "asserted": null
+              "id": "1.4",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 14
+              },
+              "asserted": true
             },
             {
-              "id": "C4",
-              "key": null,
-              "asserted": null
+              "id": "1.6",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 16
+              },
+              "asserted": true
             },
             {
-              "id": "FILTER",
-              "key": null,
-              "asserted": null
+              "id": "1.8",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 18
+              },
+              "asserted": true
             },
             {
-              "id": "F",
-              "key": null,
-              "asserted": null
+              "id": "2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 20
+              },
+              "asserted": true
             },
             {
-              "id": "Vlog",
-              "key": null,
-              "asserted": null
+              "id": "2.2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 22
+              },
+              "asserted": true
+            },
+            {
+              "id": "2.5",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 25
+              },
+              "asserted": true
+            },
+            {
+              "id": "2.8",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 28
+              },
+              "asserted": true
+            },
+            {
+              "id": "3.2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 32
+              },
+              "asserted": true
+            },
+            {
+              "id": "3.6",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 36
+              },
+              "asserted": true
+            },
+            {
+              "id": "4",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 40
+              },
+              "asserted": true
+            },
+            {
+              "id": "4.5",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 45
+              },
+              "asserted": true
+            },
+            {
+              "id": "5",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 50
+              },
+              "asserted": true
+            },
+            {
+              "id": "5.6",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 56
+              },
+              "asserted": true
+            },
+            {
+              "id": "6.4",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 64
+              },
+              "asserted": true
+            },
+            {
+              "id": "7.1",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 71
+              },
+              "asserted": true
+            },
+            {
+              "id": "8",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 80
+              },
+              "asserted": true
+            },
+            {
+              "id": "9",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 90
+              },
+              "asserted": true
+            },
+            {
+              "id": "10",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 100
+              },
+              "asserted": true
+            },
+            {
+              "id": "11",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 110
+              },
+              "asserted": true
+            },
+            {
+              "id": "13",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 130
+              },
+              "asserted": true
+            },
+            {
+              "id": "14",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 140
+              },
+              "asserted": true
+            },
+            {
+              "id": "16",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 160
+              },
+              "asserted": true
+            },
+            {
+              "id": "18",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 180
+              },
+              "asserted": true
+            },
+            {
+              "id": "20",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 200
+              },
+              "asserted": true
+            },
+            {
+              "id": "22",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 220
+              },
+              "asserted": true
             }
           ]
         },
-        "press": null,
-        "endless": null
-      },
-      "positions": [
-        {
-          "id": "AUTO",
-          "label": "AUTO",
-          "description": null
-        },
-        {
-          "id": "P",
-          "label": "P",
-          "description": null
-        },
-        {
-          "id": "S",
-          "label": "S",
-          "description": null
-        },
-        {
-          "id": "A",
-          "label": "A",
-          "description": null
-        },
-        {
-          "id": "M",
-          "label": "M",
-          "description": null
-        },
-        {
-          "id": "C1",
-          "label": "C1",
-          "description": null
-        },
-        {
-          "id": "C2",
-          "label": "C2",
-          "description": null
-        },
-        {
-          "id": "C3",
-          "label": "C3",
-          "description": null
-        },
-        {
-          "id": "C4",
-          "label": "C4",
-          "description": null
-        },
-        {
-          "id": "FILTER",
-          "label": "FILTER",
-          "description": null
-        },
-        {
-          "id": "F",
-          "label": "F",
-          "description": null
-        },
-        {
-          "id": "Vlog",
-          "label": "Vlog",
-          "description": null
+        "endless": false
+      }
+    },
+    "battery_chamber_cover_latch": {
+      "name": "Battery-chamber cover latch",
+      "location": "bottom",
+      "manual_page": 35,
+      "short_name": "COVER",
+      "assignable": false,
+      "pushable": false,
+      "default_function": "Slide to open or close the battery-chamber cover.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "lever"
+      }
+    },
+    "battery_latch": {
+      "name": "Battery latch",
+      "location": "bottom",
+      "manual_page": 36,
+      "short_name": "BATTERY",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Press to the side to release the battery for removal.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "lever"
+      }
+    },
+    "disp_back_bluetooth_button": {
+      "name": "DISP (display)/BACK button; Bluetooth button",
+      "location": "rear",
+      "manual_page": 265,
+      "face": "DISP/BACK",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Control display information or go back; press for Bluetooth settings in shooting mode, or hold DISP/BACK during playback to open Bluetooth settings.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DISP_B"
         }
-      ],
-      "short_name": "MODE"
+      }
+    },
+    "drive_delete_button": {
+      "name": "DRIVE button; Delete button",
+      "location": "rear",
+      "manual_page": 6,
+      "face": "DRIVE",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Display the drive-mode menu during shooting; delete pictures during playback.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DRIVE"
+        }
+      }
     },
     "film_simulation_dial": {
       "name": "Film simulation dial",
       "location": "top",
       "manual_page": 7,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
+      "short_name": "FILM",
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "PROVIA/STANDARD",
+          "label": "PROVIA/STANDARD"
+        },
+        {
+          "id": "Velvia/VIVID",
+          "label": "Velvia/VIVID"
+        },
+        {
+          "id": "ASTIA/SOFT",
+          "label": "ASTIA/SOFT"
+        },
+        {
+          "id": "CLASSIC CHROME",
+          "label": "CLASSIC CHROME"
+        },
+        {
+          "id": "REALA ACE",
+          "label": "REALA ACE"
+        },
+        {
+          "id": "CLASSIC Neg.",
+          "label": "CLASSIC Neg."
+        },
+        {
+          "id": "NOSTALGIC Neg.",
+          "label": "NOSTALGIC Neg."
+        },
+        {
+          "id": "ACROS",
+          "label": "ACROS"
+        },
+        {
+          "id": "FS1",
+          "label": "FS1"
+        },
+        {
+          "id": "FS2",
+          "label": "FS2"
+        },
+        {
+          "id": "FS3",
+          "label": "FS3"
+        },
+        {
+          "id": "C",
+          "label": "C"
+        }
+      ],
       "default_function": "Select the film simulation; C uses the film-simulation setting configured in the menus or quick menu.",
-      "role": null,
       "mechanical": false,
       "behavior": {
         "kind": "dial",
@@ -314,409 +579,570 @@
           "positions": [
             {
               "id": "PROVIA/STANDARD",
-              "key": null,
-              "asserted": null
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-20"
+              },
+              "asserted": true
             },
             {
               "id": "Velvia/VIVID",
-              "key": null,
-              "asserted": null
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-31"
+              },
+              "asserted": true
             },
             {
               "id": "ASTIA/SOFT",
-              "key": null,
-              "asserted": null
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-30"
+              },
+              "asserted": true
             },
             {
               "id": "CLASSIC CHROME",
-              "key": null,
-              "asserted": null
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-29"
+              },
+              "asserted": true
             },
             {
               "id": "REALA ACE",
-              "key": null,
-              "asserted": null
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-28"
+              },
+              "asserted": true
             },
             {
               "id": "CLASSIC Neg.",
-              "key": null,
-              "asserted": null
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-27"
+              },
+              "asserted": true
             },
             {
               "id": "NOSTALGIC Neg.",
-              "key": null,
-              "asserted": null
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-26"
+              },
+              "asserted": true
             },
             {
               "id": "ACROS",
-              "key": null,
-              "asserted": null
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-25"
+              },
+              "asserted": true
             },
             {
               "id": "FS1",
-              "key": null,
-              "asserted": null
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-24"
+              },
+              "asserted": true
             },
             {
               "id": "FS2",
-              "key": null,
-              "asserted": null
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-23"
+              },
+              "asserted": true
             },
             {
               "id": "FS3",
-              "key": null,
-              "asserted": null
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-22"
+              },
+              "asserted": true
             },
             {
               "id": "C",
-              "key": null,
-              "asserted": null
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-21"
+              },
+              "asserted": true
             }
           ]
-        },
-        "press": null,
-        "endless": null
-      },
-      "positions": [
-        {
-          "id": "PROVIA/STANDARD",
-          "label": "PROVIA/STANDARD",
-          "description": null
-        },
-        {
-          "id": "Velvia/VIVID",
-          "label": "Velvia/VIVID",
-          "description": null
-        },
-        {
-          "id": "ASTIA/SOFT",
-          "label": "ASTIA/SOFT",
-          "description": null
-        },
-        {
-          "id": "CLASSIC CHROME",
-          "label": "CLASSIC CHROME",
-          "description": null
-        },
-        {
-          "id": "REALA ACE",
-          "label": "REALA ACE",
-          "description": null
-        },
-        {
-          "id": "CLASSIC Neg.",
-          "label": "CLASSIC Neg.",
-          "description": null
-        },
-        {
-          "id": "NOSTALGIC Neg.",
-          "label": "NOSTALGIC Neg.",
-          "description": null
-        },
-        {
-          "id": "ACROS",
-          "label": "ACROS",
-          "description": null
-        },
-        {
-          "id": "FS1",
-          "label": "FS1",
-          "description": null
-        },
-        {
-          "id": "FS2",
-          "label": "FS2",
-          "description": null
-        },
-        {
-          "id": "FS3",
-          "label": "FS3",
-          "description": null
-        },
-        {
-          "id": "C",
-          "label": "C",
-          "description": null
         }
-      ],
-      "short_name": "FILM"
-    },
-    "front_command_dial": {
-      "name": "Front command dial",
-      "location": "front",
-      "manual_page": 10,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "Adjust exposure settings by shooting mode, select menu tabs or pages, select quick-menu items, and view pictures during playback. Press the center during shooting to choose an assigned function.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "steps",
-          "decrease": null,
-          "increase": null
-        },
-        "press": null,
-        "endless": null
-      },
-      "positions": [],
-      "short_name": "FRONT DIAL"
-    },
-    "power_switch": {
-      "name": "ON/OFF switch",
-      "location": "top",
-      "manual_page": 41,
-      "face": "ON/OFF",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": false,
-      "default_function": "Turn the camera on or off.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "switch",
-        "positions": [
-          {
-            "id": "ON",
-            "key": null,
-            "asserted": null
-          },
-          {
-            "id": "OFF",
-            "key": null,
-            "asserted": null
-          }
-        ]
-      },
-      "positions": [
-        {
-          "id": "ON",
-          "label": "ON",
-          "description": null
-        },
-        {
-          "id": "OFF",
-          "label": "OFF",
-          "description": null
-        }
-      ]
-    },
-    "drive_delete_button": {
-      "name": "DRIVE button; Delete button",
-      "location": "rear",
-      "manual_page": 6,
-      "face": "DRIVE",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": true,
-      "default_function": "Display the drive-mode menu during shooting; delete pictures during playback.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
-    },
-    "playback_button": {
-      "name": "Playback button",
-      "location": "rear",
-      "manual_page": 50,
-      "face": null,
-      "icon": "playback",
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": true,
-      "default_function": "Start playback to view pictures.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
-    },
-    "ael_afl_button": {
-      "name": "AEL (exposure lock)/AFL (focus lock) button",
-      "location": "rear",
-      "manual_page": 113,
-      "face": "AEL/AFL",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "Lock focus and exposure by default; its role can be assigned through FUNCTION (Fn) SETTING.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
+      }
     },
     "focus_stick": {
       "name": "Focus stick (focus lever)",
       "location": "rear",
       "manual_page": 6,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
+      "short_name": "FOCUS",
       "assignable": true,
       "pushable": true,
+      "positions": [
+        {
+          "id": "up",
+          "label": "up"
+        },
+        {
+          "id": "down",
+          "label": "down"
+        },
+        {
+          "id": "left",
+          "label": "left"
+        },
+        {
+          "id": "right",
+          "label": "right"
+        }
+      ],
       "default_function": "Tilt to select the focus area or navigate menus; press the center to select or adjust the focus area. Tilt and center-press functions can be configured.",
-      "role": null,
       "mechanical": false,
       "behavior": {
         "kind": "pad",
         "directions": {
-          "up": null,
-          "down": null,
-          "left": null,
-          "right": null
+          "up": {
+            "kind": "debug_key",
+            "name": "8DIR_U"
+          },
+          "down": {
+            "kind": "debug_key",
+            "name": "8DIR_D"
+          },
+          "left": {
+            "kind": "debug_key",
+            "name": "8DIR_L"
+          },
+          "right": {
+            "kind": "debug_key",
+            "name": "8DIR_R"
+          }
         },
-        "press": null
-      },
-      "positions": [
-        {
-          "id": "up",
-          "label": "up",
-          "description": null
-        },
-        {
-          "id": "down",
-          "label": "down",
-          "description": null
-        },
-        {
-          "id": "left",
-          "label": "left",
-          "description": null
-        },
-        {
-          "id": "right",
-          "label": "right",
-          "description": null
+        "press": {
+          "kind": "debug_key",
+          "name": "8DIR_PUSH"
         }
-      ],
-      "short_name": "FOCUS"
+      }
+    },
+    "front_command_dial": {
+      "name": "Front command dial",
+      "location": "front",
+      "manual_page": 10,
+      "short_name": "FRONT DIAL",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Adjust exposure settings by shooting mode, select menu tabs or pages, select quick-menu items, and view pictures during playback. Press the center during shooting to choose an assigned function.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "steps"
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "CMD2_PUSH"
+        }
+      }
+    },
+    "lens_release_button": {
+      "name": "Lens release button",
+      "location": "front",
+      "manual_page": 33,
+      "short_name": "LENS",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Press while rotating the lens to remove it.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
     },
     "menu_ok_button": {
       "name": "MENU/OK button",
       "location": "rear",
       "manual_page": 21,
       "face": "MENU/OK",
-      "icon": null,
-      "connection_ids": [],
       "assignable": false,
       "pushable": true,
       "default_function": "Display menus and select or confirm the highlighted item.",
-      "role": null,
       "mechanical": false,
       "behavior": {
         "kind": "button",
-        "press": null
-      },
-      "positions": []
+        "press": {
+          "kind": "debug_key",
+          "name": "EXE_M"
+        }
+      }
     },
-    "disp_back_bluetooth_button": {
-      "name": "DISP (display)/BACK button; Bluetooth button",
+    "mode_dial": {
+      "name": "Mode dial",
+      "location": "top",
+      "manual_page": 5,
+      "short_name": "MODE",
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "AUTO",
+          "label": "AUTO"
+        },
+        {
+          "id": "P",
+          "label": "P"
+        },
+        {
+          "id": "S",
+          "label": "S"
+        },
+        {
+          "id": "A",
+          "label": "A"
+        },
+        {
+          "id": "M",
+          "label": "M"
+        },
+        {
+          "id": "C1",
+          "label": "C1"
+        },
+        {
+          "id": "C2",
+          "label": "C2"
+        },
+        {
+          "id": "C3",
+          "label": "C3"
+        },
+        {
+          "id": "C4",
+          "label": "C4"
+        },
+        {
+          "id": "FILTER",
+          "label": "FILTER"
+        },
+        {
+          "id": "F",
+          "label": "F"
+        },
+        {
+          "id": "Vlog",
+          "label": "Vlog"
+        }
+      ],
+      "default_function": "Select a shooting mode.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            {
+              "id": "AUTO"
+            },
+            {
+              "id": "P"
+            },
+            {
+              "id": "S"
+            },
+            {
+              "id": "A"
+            },
+            {
+              "id": "M"
+            },
+            {
+              "id": "C1"
+            },
+            {
+              "id": "C2"
+            },
+            {
+              "id": "C3"
+            },
+            {
+              "id": "C4"
+            },
+            {
+              "id": "FILTER"
+            },
+            {
+              "id": "F"
+            },
+            {
+              "id": "Vlog"
+            }
+          ]
+        }
+      }
+    },
+    "movie_recording_button": {
+      "name": "Movie recording button",
+      "location": "top",
+      "manual_page": 56,
+      "icon": "record",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Start and stop movie recording while in still photography mode; its role can be assigned through FUNCTION (Fn) SETTING, and a separate playback role can be configured.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "scanner_row",
+          "row": "row-44"
+        }
+      }
+    },
+    "playback_button": {
+      "name": "Playback button",
       "location": "rear",
-      "manual_page": 265,
-      "face": "DISP/BACK",
-      "icon": null,
-      "connection_ids": [],
+      "manual_page": 50,
+      "icon": "playback",
       "assignable": false,
       "pushable": true,
-      "default_function": "Control display information or go back; press for Bluetooth settings in shooting mode, or hold DISP/BACK during playback to open Bluetooth settings.",
-      "role": null,
+      "default_function": "Start playback to view pictures.",
       "mechanical": false,
       "behavior": {
         "kind": "button",
-        "press": null
-      },
-      "positions": []
+        "press": {
+          "kind": "debug_key",
+          "name": "K_PLAY"
+        }
+      }
+    },
+    "power_switch": {
+      "name": "ON/OFF switch",
+      "location": "top",
+      "manual_page": 41,
+      "face": "ON/OFF",
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "ON",
+          "label": "ON"
+        },
+        {
+          "id": "OFF",
+          "label": "OFF"
+        }
+      ],
+      "default_function": "Turn the camera on or off.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "switch",
+        "positions": [
+          {
+            "id": "ON"
+          },
+          {
+            "id": "OFF"
+          }
+        ]
+      }
+    },
+    "quick_menu_button": {
+      "name": "Q (quick menu) button",
+      "location": "top",
+      "manual_page": 349,
+      "face": "Q",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Display the quick menu by default; its role can be assigned through FUNCTION (Fn) SETTING.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_Q"
+        }
+      }
+    },
+    "rear_command_dial": {
+      "name": "Rear command dial",
+      "location": "rear",
+      "manual_page": 9,
+      "short_name": "REAR DIAL",
+      "assignable": true,
+      "pushable": false,
+      "default_function": "Adjust exposure settings by shooting mode, highlight menu items, adjust quick-menu settings, and zoom during playback; its function can be configured for each shooting mode.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "steps"
+        }
+      }
+    },
+    "shutter_button": {
+      "name": "Shutter button",
+      "location": "top",
+      "manual_page": 49,
+      "short_name": "SHUTTER",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Press halfway to focus and lock focus and exposure; press fully to take a photograph. In F (movie) and Vlog modes, press to start or stop movie recording.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "shutter",
+        "stages": {
+          "full_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            },
+            {
+              "kind": "debug_key",
+              "name": "S2"
+            }
+          ],
+          "half_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            }
+          ]
+        }
+      }
     },
     "touchscreen": {
       "name": "Touch screen",
       "location": "rear",
       "manual_page": 24,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
       "assignable": true,
       "pushable": false,
       "default_function": "In shooting, touch to shoot, autofocus, select a focus or zoom point, or turn touch mode off; during playback, swipe to view other pictures. Touch-function flick gestures are disabled by default and can be assigned.",
-      "role": null,
       "mechanical": false,
       "behavior": {
         "kind": "touch"
-      },
-      "positions": []
-    },
-    "lens_release_button": {
-      "name": "Lens release button",
-      "location": "front",
-      "manual_page": 33,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": true,
-      "default_function": "Press while rotating the lens to remove it.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": [],
-      "short_name": "LENS"
-    },
-    "battery_chamber_cover_latch": {
-      "name": "Battery-chamber cover latch",
-      "location": "bottom",
-      "manual_page": 35,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": false,
-      "default_function": "Slide to open or close the battery-chamber cover.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever",
-        "positions": [],
-        "momentary": null
-      },
-      "positions": [],
-      "short_name": "COVER"
-    },
-    "battery_latch": {
-      "name": "Battery latch",
-      "location": "bottom",
-      "manual_page": 36,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": true,
-      "default_function": "Press to the side to release the battery for removal.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever",
-        "positions": [],
-        "momentary": null
-      },
-      "positions": [],
-      "short_name": "BATTERY"
+      }
     }
-  }
+  },
+  "ladders": [
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 1
+      },
+      "levels": 4096,
+      "basis": "The firmware caches ADC channel 1 at 0x227b440 + 2 * channel (the refresh loop at 0x1517940 stores one 12-bit sample per channel, and an emulator run shows channel 0 holding the run's battery sample) and reads it as a 12-bit value. No released level is established here: it is the run's ADC sample for this channel.",
+      "rungs": [
+        {
+          "control_id": "drive_delete_button",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "Band 2618..3066, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x3853 low, 0x3851 high); callback 0x1516b5c accepts this band for the DRIVE key alone; the other bands it accepts are shared with a neighboring key, so they are combined presses. The sample is the band midpoint."
+        },
+        {
+          "control_id": "playback_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "Band 3067..3750, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x3857 low, 0x3855 high); callback 0x1516b5c accepts this band for the K_PLAY key alone; the other bands it accepts are shared with a neighboring key, so they are combined presses. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 2
+      },
+      "levels": 4096,
+      "basis": "The firmware caches ADC channel 2 at 0x227b440 + 2 * channel (the refresh loop at 0x1517940 stores one 12-bit sample per channel, and an emulator run shows channel 0 holding the run's battery sample) and reads it as a 12-bit value. No released level is established here: it is the run's ADC sample for this channel.",
+      "rungs": [
+        {
+          "control_id": "focus_stick",
+          "band_low": 0,
+          "band_high": 788,
+          "sample": 394,
+          "basis": "Band 0..788, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x38b7 low, 0x38b5 high; read in the emulator after a strict boot, page pointer 0x7508000); callback 0x1516a48 accepts this band for physical key 93 (8DIR_PUSH, scanner row 50) alone. The sample is the band midpoint."
+        },
+        {
+          "control_id": "menu_ok_button",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "Band 2618..3066, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x38bf low, 0x38bd high); callback 0x1516a48 accepts this band for the EXE_M key alone; the other bands it accepts are shared with a neighboring key, so they are combined presses. The sample is the band midpoint."
+        },
+        {
+          "control_id": "disp_back_bluetooth_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "Band 3067..3750, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x38c3 low, 0x38c1 high); callback 0x1516a48 accepts this band for the DISP_B key alone; the other bands it accepts are shared with a neighboring key, so they are combined presses. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 3
+      },
+      "levels": 4096,
+      "basis": "The firmware caches ADC channel 3 at 0x227b440 + 2 * channel (the refresh loop at 0x1517940 stores one 12-bit sample per channel, and an emulator run shows channel 0 holding the run's battery sample) and reads it as a 12-bit value. No released level is established here: it is the run's ADC sample for this channel.",
+      "rungs": [
+        {
+          "control_id": "movie_recording_button",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "X-M5 1.30 scanner row 44 (physical 0xb1, event 98) callback 0x1516c3c compares the cached ADC 3 sample (0x227b446) with factory tags 0x389f (2618) and 0x389d (3066); the shared band 0x3897..0x3895 (2326..2617) holds it together with AE-L (physical 0x5a, tags 0x389b..0x3899, 3067..3750). The sample is the band's middle."
+        },
+        {
+          "control_id": "ael_afl_button",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "Band 3067..3750, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x389b low, 0x3899 high); callback 0x1516c3c accepts this band for the AEAF_LOCK key alone; the other bands it accepts are shared with a neighboring key, so they are combined presses. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 14
+      },
+      "levels": 4096,
+      "basis": "The firmware caches ADC channel 14 at 0x227b440 + 2 * channel (the refresh loop at 0x1517940 stores one 12-bit sample per channel, and an emulator run shows channel 0 holding the run's battery sample) and reads it as a 12-bit value. No released level is established here: it is the run's ADC sample for this channel.",
+      "rungs": [
+        {
+          "control_id": "focus_stick.down",
+          "band_low": 1443,
+          "band_high": 1766,
+          "sample": 1604,
+          "basis": "Band 1443..1766, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x387f low, 0x387d high); scanner rows of table 0x1e25040 (kind 1, source 14) for 8DIR_D. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.left",
+          "band_low": 2102,
+          "band_high": 2325,
+          "sample": 2213,
+          "basis": "Band 2102..2325, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x387b low, 0x3879 high); scanner rows of table 0x1e25040 (kind 1, source 14) for 8DIR_L. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.right",
+          "band_low": 2618,
+          "band_high": 3066,
+          "sample": 2842,
+          "basis": "Band 2618..3066, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x3873 low, 0x3871 high); scanner rows of table 0x1e25040 (kind 1, source 14) for 8DIR_R. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.up",
+          "band_low": 3067,
+          "band_high": 3750,
+          "sample": 3408,
+          "basis": "Band 3067..3750, halfwords of the factory configuration page read through the stock tag reader 0x15a6404 (tags 0x386b low, 0x3869 high); scanner rows of table 0x1e25040 (kind 1, source 14) for 8DIR_U. The sample is the band midpoint."
+        }
+      ]
+    }
+  ]
 }

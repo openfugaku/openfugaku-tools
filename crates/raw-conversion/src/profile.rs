@@ -5,15 +5,18 @@
 //! The camera fills the profile from the uploaded RAF. A job patches only the
 //! fields it names and leaves every other word, including the header, as the
 //! camera reported it.
+use crate::output::Format;
 use serde::{Deserialize, Serialize};
 
-/// Byte offset of the first property word.
+// The complete table starts at 0x1fd. Field uses the libfuji numbering,
+// which skips cell zero. The byte positions do not depend on the header count.
 const PROPERTIES: usize = 0x201;
 
 /// Property index in the D185 word list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Field {
+    ShootingCondition = 0,
     FileType = 1,
     ImageSize = 2,
     ImageQuality = 3,
@@ -38,6 +41,8 @@ pub enum Field {
     /// MONOCHROMATIC COLOR warm/cool on monochrome films; a white-balance
     /// word on color films.
     MonochromeWarmCool = 22,
+    /// SMOOTH SKIN EFFECT, 1 OFF, 2 WEAK, 3 STRONG like word 24.
+    SmoothSkin = 23,
     ColorChromeBlue = 24,
     /// MONOCHROMATIC COLOR magenta/green on monochrome films; a white-balance
     /// word on color films.
@@ -74,7 +79,7 @@ impl Film {
         self as u32 + 1
     }
     /// Films whose words 22 and 25 hold MONOCHROMATIC COLOR.
-    fn monochromatic(self) -> bool {
+    pub(crate) fn monochromatic(self) -> bool {
         use Film::*;
         matches!(
             self,
@@ -108,6 +113,15 @@ pub enum GrainSize {
 pub enum WhiteBalance {
     AsShot,
     Auto,
+    AutoWhitePriority,
+    AutoAmbiencePriority,
+    /// Selects the camera's stored measurement; does not transfer calibration.
+    #[serde(rename = "CUSTOM_1")]
+    Custom1,
+    #[serde(rename = "CUSTOM_2")]
+    Custom2,
+    #[serde(rename = "CUSTOM_3")]
+    Custom3,
     Daylight,
     Shade,
     #[serde(rename = "FLUORESCENT_1")]
@@ -132,9 +146,16 @@ pub enum OnOff {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    /// Explicit D185 Shooting Condition switch (1 ON, 2 OFF). Absent preserves
+    /// the uploaded RAF profile. Independent of the white-balance source switch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shooting_condition: Option<OnOff>,
+    /// Requested final image type. Absent selects JPEG after applying job defaults.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_format: Option<Format>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub film: Option<Film>,
-    /// `L_3_2` is the only size the jobs need.
+    /// Output size and aspect ratio.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_size: Option<ImageSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -155,6 +176,8 @@ pub struct Settings {
     pub color_chrome: Option<Strength>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color_chrome_blue: Option<Strength>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smooth_skin: Option<Strength>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub white_balance: Option<WhiteBalance>,
     /// Kelvin, 2500 to 10000, with `white_balance: KELVIN`.
@@ -194,6 +217,22 @@ pub struct Settings {
 pub enum ImageSize {
     #[serde(rename = "L_3_2")]
     L3x2,
+    #[serde(rename = "L_16_9")]
+    L16x9,
+    #[serde(rename = "L_1_1")]
+    L1x1,
+    #[serde(rename = "M_3_2")]
+    M3x2,
+    #[serde(rename = "M_16_9")]
+    M16x9,
+    #[serde(rename = "M_1_1")]
+    M1x1,
+    #[serde(rename = "S_3_2")]
+    S3x2,
+    #[serde(rename = "S_16_9")]
+    S16x9,
+    #[serde(rename = "S_1_1")]
+    S1x1,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -216,6 +255,8 @@ impl Settings {
     /// `other`'s fields replace this one's.
     pub fn overlay(&self, other: &Settings) -> Settings {
         Settings {
+            shooting_condition: other.shooting_condition.or(self.shooting_condition),
+            output_format: other.output_format.or(self.output_format),
             film: other.film.or(self.film),
             image_size: other.image_size.or(self.image_size),
             image_quality: other.image_quality.or(self.image_quality),
@@ -226,6 +267,7 @@ impl Settings {
             grain_size: other.grain_size.or(self.grain_size),
             color_chrome: other.color_chrome.or(self.color_chrome),
             color_chrome_blue: other.color_chrome_blue.or(self.color_chrome_blue),
+            smooth_skin: other.smooth_skin.or(self.smooth_skin),
             white_balance: other.white_balance.or(self.white_balance),
             color_temperature: other.color_temperature.or(self.color_temperature),
             white_balance_shift_red: other
@@ -249,13 +291,30 @@ impl Settings {
         }
     }
 
-    /// The words this setting list writes, in field order. JPEG output is
-    /// always selected.
+    /// Resolve the requested type after overlaying job settings.
+    pub fn format(&self) -> Format {
+        self.output_format.unwrap_or(Format::Jpeg)
+    }
+
+    /// The profile words this setting list writes, in field order.
     pub fn words(&self) -> Result<Vec<(Field, u32)>, String> {
-        let mut out = vec![(Field::FileType, 7)];
+        let mut out = Vec::new();
+        if let Some(value) = self.shooting_condition {
+            out.push((Field::ShootingCondition, on_off(value)));
+        }
+        out.push((Field::FileType, self.format().code()));
         let tenths = |v: i32, lo: i32, hi: i32, name: &str| {
             if (lo..=hi).contains(&v) {
                 Ok((v * 10) as u32)
+            } else {
+                Err(format!("{name} {v} is outside {lo}..={hi}"))
+            }
+        };
+        // White-balance shifts are plain menu steps: the camera's own as-shot profiles carry a RAF's R+1 B-4 as 1
+        // and -4, and it ignored shifts sent as tenths (40, 90).
+        let steps = |v: i32, lo: i32, hi: i32, name: &str| {
+            if (lo..=hi).contains(&v) {
+                Ok(v as u32)
             } else {
                 Err(format!("{name} {v} is outside {lo}..={hi}"))
             }
@@ -265,6 +324,14 @@ impl Settings {
                 Field::ImageSize,
                 match v {
                     ImageSize::L3x2 => 7,
+                    ImageSize::L16x9 => 8,
+                    ImageSize::L1x1 => 9,
+                    ImageSize::M3x2 => 4,
+                    ImageSize::M16x9 => 5,
+                    ImageSize::M1x1 => 6,
+                    ImageSize::S3x2 => 1,
+                    ImageSize::S16x9 => 2,
+                    ImageSize::S1x1 => 3,
                 },
             ));
         }
@@ -280,7 +347,7 @@ impl Settings {
         if let Some(v) = self.exposure_bias_mev {
             // Thirds of an EV up to ±3, as libfuji fp.h FujiExposureBias spells them.
             let thirds = [0, 333, 667, 1000, 1333, 1667, 2000, 2333, 2667, 3000];
-            if !thirds.contains(&v.abs()) {
+            if !thirds.contains(&v.unsigned_abs()) {
                 return Err(format!(
                     "exposure bias {v} is not a third of an EV in -3000..=3000"
                 ));
@@ -319,6 +386,11 @@ impl Settings {
             let mode = match v {
                 WhiteBalance::AsShot => None,
                 WhiteBalance::Auto => Some(0x2),
+                WhiteBalance::AutoWhitePriority => Some(0x8020),
+                WhiteBalance::AutoAmbiencePriority => Some(0x8021),
+                WhiteBalance::Custom1 => Some(0x8008),
+                WhiteBalance::Custom2 => Some(0x8009),
+                WhiteBalance::Custom3 => Some(0x800a),
                 WhiteBalance::Daylight => Some(0x4),
                 WhiteBalance::Shade => Some(0x8006),
                 WhiteBalance::Fluorescent1 => Some(0x8001),
@@ -351,13 +423,13 @@ impl Settings {
         if let Some(v) = self.white_balance_shift_red {
             out.push((
                 Field::WhiteBalanceShiftRed,
-                tenths(v, -9, 9, "white balance shift red")?,
+                steps(v, -9, 9, "white balance shift red")?,
             ));
         }
         if let Some(v) = self.white_balance_shift_blue {
             out.push((
                 Field::WhiteBalanceShiftBlue,
-                tenths(v, -9, 9, "white balance shift blue")?,
+                steps(v, -9, 9, "white balance shift blue")?,
             ));
         }
         if let Some(v) = self.highlight {
@@ -418,6 +490,9 @@ impl Settings {
                 tenths(mg, -18, 18, "monochrome magenta/green")?,
             ));
         }
+        if let Some(v) = self.smooth_skin {
+            out.push((Field::SmoothSkin, strength(v)));
+        }
         if let Some(v) = self.color_chrome_blue {
             out.push((Field::ColorChromeBlue, strength(v)));
         }
@@ -442,7 +517,7 @@ fn tenths_f(v: f64, lo: f64, hi: f64, name: &str) -> Result<u32, String> {
         return Err(format!("{name} {v} is outside {lo}..={hi}"));
     }
     let tenths = (v * 10.0).round();
-    if (v * 10.0 - tenths).abs() > 1e-6 {
+    if (v * 2.0 - (v * 2.0).round()).abs() > 1e-6 {
         return Err(format!("{name} {v} is not a half step"));
     }
     Ok((tenths as i32) as u32)
@@ -455,11 +530,94 @@ fn on_off(v: OnOff) -> u32 {
     }
 }
 
+/// Position in the sequence of accepted profile writes for a single uploaded RAF.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProfilePass {
+    #[default]
+    Initial,
+    Edit,
+}
+
 /// A D185 value as the camera reported it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile(pub Vec<u8>);
 
 impl Profile {
+    /// The eight-character conversion dialect in the captured D185 headers.
+    /// Both lengths occur on reads because some cameras count the terminator.
+    pub fn iop_code(&self) -> Option<String> {
+        if !matches!(self.0.get(2), Some(8 | 9)) || self.0.get(19..21)? != [0, 0] {
+            return None;
+        }
+        self.0
+            .get(3..19)?
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| {
+                (pair[1] == 0 && pair[0].is_ascii_alphanumeric()).then_some(char::from(pair[0]))
+            })
+            .collect()
+    }
+
+    pub(crate) fn validate_layout(&self) -> Result<(), String> {
+        if self.get(Field::FileType).is_none() {
+            return Err("truncated or empty D185 profile".into());
+        }
+        let full = PROPERTIES + self.count() * 4;
+        // A first read can count cell zero. A host write counts from cell one.
+        if self.0.len() >= full
+            || (matches!(self.0.len(), 601 | 605 | 621 | 625)
+                && self.0.len() + 4 == full
+                && self.iop_code().is_some())
+        {
+            Ok(())
+        } else {
+            Err("inconsistent D185 profile length and count".into())
+        }
+    }
+
+    /// Serialize an already patched camera profile for a D185 write.
+    /// Missing settings must be checked on the original, before expansion.
+    /// Preserve uncharacterized dialects and longer profiles byte for byte.
+    pub fn for_write(&self, pass: ProfilePass) -> Result<Self, String> {
+        self.validate_layout()?;
+        // Published X RAW Studio pairs and editor captures, listed in README.md.
+        let tail: &[u32] = match (self.iop_code().as_deref(), self.0.len(), self.count(), pass) {
+            (Some("FF129506"), 601, 23, _) => &[0, 0, 1, 0, 0, 2, 1],
+            (Some("FF129504"), 601, 23, _) => &[0; 7],
+            (Some("FF159503"), 621, 28, _) => &[0; 2],
+            (Some("FF159502"), 605, 24, ProfilePass::Initial) => &[0, 1, 0, 0, 2, 1],
+            (Some("FF159502"), 605, 24, ProfilePass::Edit) => &[0; 6],
+            (Some("FF189504"), 625, 29, ProfilePass::Initial) => &[1],
+            (Some("FF189504"), 625, 29, ProfilePass::Edit) => &[0],
+            _ => return Ok(self.clone()),
+        };
+        let mut out = self.clone();
+        out.0[..2].copy_from_slice(&29u16.to_le_bytes());
+        out.0[2] = 9;
+        out.0
+            .extend(tail.iter().flat_map(|word| word.to_le_bytes()));
+        Ok(out)
+    }
+
+    /// Compare the post-write layout to the upload and the actual host write.
+    /// Some cameras echo the host count in a shorter camera-sized readback.
+    pub fn validate_readback(&self, sent: &Self, readback: &Self) -> Result<(), String> {
+        self.validate_layout()?;
+        sent.validate_layout()?;
+        let length = readback.0.len();
+        let same_layout = length == self.0.len() && readback.count() == self.count();
+        let host_count =
+            readback.count() == sent.count() && (length == self.0.len() || length == sent.0.len());
+        if !(same_layout || host_count)
+            || self.iop_code() != readback.iop_code()
+            || self.iop_code() != sent.iop_code()
+        {
+            return Err("conversion profile layout or IOP code changed".into());
+        }
+        Ok(())
+    }
     /// How many property words the camera's header declares.
     pub fn count(&self) -> usize {
         self.0
@@ -506,7 +664,7 @@ mod tests {
         let s: Settings = serde_json::from_str(
             r#"{"film":"ACROS_R","grain":"STRONG","grain_size":"LARGE","noise_reduction":-4,
                 "monochrome_warm_cool":9,"monochrome_magenta_green":-9,"clarity":-5,
-                "color_chrome_blue":"WEAK","white_balance":"AS_SHOT","color_space":"SRGB",
+                "color_chrome_blue":"WEAK","smooth_skin":"STRONG","white_balance":"AS_SHOT","color_space":"SRGB",
                 "highlight":-1.5}"#,
         )
         .unwrap();
@@ -519,6 +677,7 @@ mod tests {
         assert_eq!(get(Field::MonochromeMagentaGreen), (-90i32) as u32);
         assert_eq!(get(Field::Clarity), (-50i32) as u32);
         assert_eq!(get(Field::ColorChromeBlue), 2);
+        assert_eq!(get(Field::SmoothSkin), 3);
         assert_eq!(get(Field::WhiteBalanceAsShot), 1);
         assert_eq!(get(Field::Highlight), (-15i32) as u32);
         assert!(!w.iter().any(|(f, _)| *f == Field::WhiteBalanceMode));
@@ -557,9 +716,25 @@ mod tests {
         assert_eq!(get(Field::Shadow), 5);
         assert_eq!(get(Field::ColorSpace), 3);
 
+        let tenth = Settings {
+            highlight: Some(0.1),
+            ..Default::default()
+        };
+        assert!(tenth.words().is_err());
         let quarter: Settings =
             serde_json::from_str(r#"{"film":"PROVIA","highlight":0.25}"#).unwrap();
         assert!(quarter.words().is_err());
+    }
+
+    #[test]
+    fn white_balance_shifts_are_plain_steps() {
+        let s: Settings = serde_json::from_str(
+            r#"{"white_balance":"DAYLIGHT","white_balance_shift_red":4,"white_balance_shift_blue":-4}"#,
+        )
+        .unwrap();
+        let words = s.words().unwrap();
+        assert!(words.contains(&(Field::WhiteBalanceShiftRed, 4)));
+        assert!(words.contains(&(Field::WhiteBalanceShiftBlue, -4i32 as u32)));
     }
 
     #[test]

@@ -1,10 +1,23 @@
 //! NAND controller (EXR II at FFF52000 by default; the register base is an option). Register-selected PIO/DMA and completion IRQ80 only.
 //! Data/OOB placement, clean ECC and virtual latency are declared inputs;
 //! opaque update bytes never select commands or authorize completion.
+//!
+//! Program failures are an external input, off unless a caller declares them
+//! (`fail_programs`): the next programs of a row range end with the status
+//! failure the controller reports for a page that did not take its data.
+//! Assumed, not measured: a page that fails this way keeps the contents it
+//! had before the command, and pages of the same command outside the range
+//! are programmed.
 use fujimod_emulator_devices::parts::nand::Nand;
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
+/// Column stride of one 512-byte sector and its 16 spare bytes.
+const SECTOR_COLUMN: u32 = 0x210;
 const OFFSETS: &[usize] = &[
     0, 4, 8, 0x10, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x30, 0x40, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58,
     0x5c, 0x60, 0x70, 0x74, 0x78, 0x7c, 0x98, 0xc8, 0xe8, 0x804, 0x80c, 0x810, 0x820, 0x824, 0x828,
@@ -47,6 +60,13 @@ struct Pending {
     core: usize,
     operation: Operation,
 }
+/// Declared program failures still due: see `NandController::fail_programs`.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct ProgramFailures {
+    first_row: u32,
+    rows: u32,
+    left: u32,
+}
 #[derive(Serialize, Deserialize)]
 struct Cache {
     row: u32,
@@ -65,8 +85,47 @@ pub struct NandController {
     jobs_started: u64,
     staged: Option<u64>,
     cache: Option<Cache>,
+    program_failures: Option<ProgramFailures>,
+    clock_gate: Option<Arc<AtomicBool>>,
 }
 impl NandController {
+    /// Declare that the next `count` program commands touching rows
+    /// `first_row..first_row + rows` fail: each ends with the program status
+    /// failure, its pages in the range keep their contents, and its pages
+    /// outside the range are programmed. Commands that touch no row of the
+    /// range are not counted. A count of zero clears the declaration.
+    pub fn fail_programs(&mut self, first_row: u32, rows: u32, count: u32) -> Result<(), String> {
+        if count == 0 {
+            self.program_failures = None;
+            return Ok(());
+        }
+        let pages = self.medium.options().bytes / self.medium.options().page_bytes as u64;
+        if rows == 0 || u64::from(first_row) + u64::from(rows) > pages {
+            return Err("NAND program failure rows exceed medium".into());
+        }
+        self.program_failures = Some(ProgramFailures {
+            first_row,
+            rows,
+            left: count,
+        });
+        Ok(())
+    }
+    /// Refuse register access while this clock enable is off. On the camera
+    /// the boot ROM's NAND waits never finish with the NAND clock stopped.
+    pub fn with_clock_gate(mut self, gate: Arc<AtomicBool>) -> Self {
+        self.clock_gate = Some(gate);
+        self
+    }
+    fn clock_stopped(&self, cx: &mut Cx<'_>) -> bool {
+        let stopped = self
+            .clock_gate
+            .as_ref()
+            .is_some_and(|gate| !gate.load(Ordering::Relaxed));
+        if stopped {
+            cx.fail("NAND controller accessed with its clock stopped (FFF88030 bit 0x800 clear)");
+        }
+        stopped
+    }
     pub fn new(options: Options, medium: Nand) -> Result<Self, String> {
         if options.erase_ticks == 0 {
             return Err("NAND erase delay must be positive".into());
@@ -88,6 +147,8 @@ impl NandController {
             jobs_started: 0,
             staged: None,
             cache: None,
+            program_failures: None,
+            clock_gate: None,
         })
     }
     pub fn medium(&self) -> &Nand {
@@ -376,10 +437,15 @@ impl NandController {
             0x800001 | 0x802001 | 0x802041 if setup == 0x300000 && column == 0x200 => {
                 self.read_job(cx, offset, 512, true, None, false)
             }
-            0x800033 | 0x802033 | 0x8020f3
-                if matches!(setup, 0x300000 | 0x300001) && column == 0 =>
+            // 0xc3 is the verify read of 0xf3; without the DMA bits 0x300 both are PIO.
+            0x800033 | 0x802033 | 0x8020f3 | 0x8020c3
+                if matches!(setup, 0x300000 | 0x300001)
+                    && column.is_multiple_of(SECTOR_COLUMN)
+                    && column < 4 * SECTOR_COLUMN =>
             {
-                self.read_job(cx, offset, 512, false, None, false)
+                // A sector's column counts 512 data and 16 spare bytes.
+                let sector = (column / SECTOR_COLUMN) as u64 * 512;
+                self.read_job(cx, offset + sector, 512, false, None, false)
             }
             0x8013b3 | 0x8033b3 | 0x8023c3 | 0x8023f3
                 if setup & !0x1ff == 0x300000 && column == 0 =>
@@ -399,7 +465,9 @@ impl NandController {
                 )?;
                 self.read_job(cx, offset, count, false, Some(destination), false)
             }
-            _ => Err(format!("unsupported NAND command {command:#x} or setup")),
+            _ => Err(format!(
+                "unsupported NAND command {command:#x} or setup {setup:#x} column {column:#x} row {row:#x}"
+            )),
         }
     }
     fn small_read(&mut self, cx: &mut Cx<'_>, command: u32) -> Result<(), String> {
@@ -516,8 +584,20 @@ impl NandController {
                 let mut before = [0; 2048];
                 let mut oob = [0; 512];
                 let mut failed = false;
+                // A declared failure covers this command when it touches the range.
+                let refused = self.program_failures.filter(|f| {
+                    row < f.first_row + f.rows && row + (count / page) as u32 > f.first_row
+                });
+                if let Some(mut failures) = refused {
+                    failures.left -= 1;
+                    self.program_failures = (failures.left != 0).then_some(failures);
+                    failed = true;
+                }
                 for n in 0..count / page {
                     let row = row + n as u32;
+                    if refused.is_some_and(|f| (f.first_row..f.first_row + f.rows).contains(&row)) {
+                        continue;
+                    }
                     self.medium
                         .read(row as u64 * page as u64, &mut before[..page])?;
                     let requested = &self.scratch[n * page..(n + 1) * page];
@@ -580,6 +660,7 @@ impl Device for NandController {
                 self.jobs_started,
                 self.staged,
                 &self.cache,
+                self.program_failures,
             ),
         )?
         .with_children(vec![self.medium.checkpoint()?]))
@@ -596,6 +677,7 @@ impl Device for NandController {
             u64,
             Option<u64>,
             Option<Cache>,
+            Option<ProgramFailures>,
         ) = saved.decode(self.name())?;
         if state.1.len() != 512 || state.0.len() != self.regs.len() {
             return Err("NAND snapshot register/aperture extent differs".into());
@@ -614,7 +696,7 @@ impl Device for NandController {
         saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
     ) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
-        let (regs, aperture, scratch, pending, jobs_started, staged, cache): (
+        let (regs, aperture, scratch, pending, jobs_started, staged, cache, program_failures): (
             Box<[u32]>,
             Vec<u8>,
             Box<[u8]>,
@@ -622,6 +704,7 @@ impl Device for NandController {
             u64,
             Option<u64>,
             Option<Cache>,
+            Option<ProgramFailures>,
         ) = saved.decode(self.name())?;
         self.medium = Nand::from_checkpoint(&saved.children()[0])?;
         self.regs = regs;
@@ -631,6 +714,7 @@ impl Device for NandController {
         self.jobs_started = jobs_started;
         self.staged = staged;
         self.cache = cache;
+        self.program_failures = program_failures;
         Ok(())
     }
 
@@ -638,7 +722,7 @@ impl Device for NandController {
         Ok(
             serde_json::json!({"medium":self.medium.state(),"registers":&*self.regs,
             "aperture":fujimod_emulator_devices::state::bytes(&self.aperture),"scratch":fujimod_emulator_devices::state::bytes(&self.scratch),
-            "pending":self.pending,"jobs_started":self.jobs_started,"staged":self.staged,"cache":self.cache.as_ref().map(|c|
+            "pending":self.pending,"jobs_started":self.jobs_started,"staged":self.staged,"program_failures":self.program_failures,"cache":self.cache.as_ref().map(|c|
                 serde_json::json!({"row":c.row,"sector":c.sector,"metadata":c.metadata,"data":fujimod_emulator_devices::state::bytes(&c.data)}))}),
         )
     }
@@ -653,6 +737,9 @@ impl Device for NandController {
             cx.unmodeled();
             return 0;
         };
+        if self.clock_stopped(cx) {
+            return 0;
+        }
         if o >= 0x400 && o + size as usize <= 0x600 && matches!(size, 1 | 2 | 4) {
             let mut bytes = [0; 8];
             bytes[..size as usize]
@@ -674,6 +761,9 @@ impl Device for NandController {
             cx.unmodeled();
             return;
         };
+        if self.clock_stopped(cx) {
+            return;
+        }
         if o >= 0x400 && o + size as usize <= 0x600 && matches!(size, 1 | 2 | 4) {
             self.aperture[o - 0x400..o - 0x400 + size as usize]
                 .copy_from_slice(&value.to_le_bytes()[..size as usize]);
@@ -761,5 +851,13 @@ impl fujimod_emulator_devices::capability::NandStore for NandController {
         medium: fujimod_emulator_devices::parts::nand::Nand,
     ) -> std::result::Result<(), String> {
         NandController::retain(self, medium)
+    }
+    fn fail_programs(
+        &mut self,
+        first_row: u32,
+        rows: u32,
+        count: u32,
+    ) -> std::result::Result<(), String> {
+        NandController::fail_programs(self, first_row, rows, count)
     }
 }

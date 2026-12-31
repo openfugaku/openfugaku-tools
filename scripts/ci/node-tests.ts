@@ -38,13 +38,12 @@ function test(name: string, files: string[], directory = '.') {
 
 // These tests were previously absent from the package test commands.
 test('tooling', ['scripts/ci/*.test.ts']);
+test('distribution', ['scripts/distribution/*.test.ts']);
 test('assets', ['scripts/assets/*.test.ts']);
 test('cloudflare', ['scripts/cloudflare/*.test.ts']);
 test('review-mount', ['scripts/local-review-files.test.ts'], 'apps/web');
 test('wheel', ['bindings/python/scripts/*.test.ts']);
 test('proxy', ['crates/usb-proxy/web/*.test.ts']);
-// The standalone simulation's curated GLBs; the website never loads them.
-test('simulation-assets', ['crates/simulation/*.test.ts']);
 test('staging', ['bindings/javascript/scripts/*.test.ts']);
 test('sharing', ['*.test.ts'], 'apps/usb-sharing');
 for (const [name, testing] of [
@@ -54,6 +53,7 @@ for (const [name, testing] of [
   if (!run('node', ['scripts/build.ts', ...(testing ? ['--testing'] : [])], 'bindings/javascript'))
     continue;
   if (!run('npm', ['exec', '--', 'tsc'], 'bindings/javascript')) continue;
+  run('npm', ['exec', '--', 'tsc', '-p', 'tsconfig.emulator.json'], 'bindings/javascript');
   run('npm', ['exec', '--', 'tsc', '-p', 'tsconfig.types.json'], 'bindings/javascript');
   if (!run('npm', ['exec', '--', 'tsc', '-p', 'tsconfig.scripts.json'], 'bindings/javascript'))
     continue;

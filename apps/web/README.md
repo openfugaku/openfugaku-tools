@@ -19,8 +19,8 @@ remain separate from the Solid components that display their state. The
 [emulator UI package](../../packages/emulator-ui/README.md) owns the reusable
 session and workspace; `src/home/controller.ts` owns homepage policy.
 
-`pnpm run build` renders `/`, `/dev-tools/` and `/bug/` through start mode's
-production request handler. Deploy **`dist/client/`**, which contains the full
+`pnpm run build` prerenders the routes listed in `scripts/prerender.ts` through
+start mode's production request handler. Deploy **`dist/client/`**, which contains the full
 page HTML, CSS and browser assets; static hosting needs no running SSR server.
 `dist/server/` is a build-time renderer. `pnpm run build:local-preview` uses
 `dist-local-preview/{client,server}`. Both build commands fail if a page cannot
@@ -52,6 +52,16 @@ release notes and camera selection, and verifies a browser-built SD card
 download against every declared asset hash. Screenshots go to
 `build/homepage/`; set `FUJIMOD_REVIEW_OUTPUT` to choose another directory.
 
+## Sharing Worker
+
+Production sends the firmware download proxy, error logs, issue reports and
+contribution uploads to `https://share.fujimod.com`. The development preview
+starts [`apps/usb-sharing`](../usb-sharing/README.md) with `wrangler dev` and
+serves those paths under the preview's own origin, so `pnpm run dev` and
+`pnpm run preview` need no sharing hostname. It applies the Worker's local D1
+migrations before starting it. Set `FUJIMOD_SHARING_ORIGIN` to build against
+another sharing server.
+
 ## Camera sign-in
 
 A camera has no browser, so it signs in by device code. It asks for a code,
@@ -80,13 +90,12 @@ package and nusb's WebUSB backend. Connect opens the browser's FF80 device
 picker. A single bulk interface is selected automatically; multiple interfaces
 require a choice. WebUSB needs a supporting browser and HTTPS.
 
-The connection target selects Camera · USB or Simulator. Simulator runs the actual
-firmware in a dedicated worker. Its WebUSB device forwards descriptor, control
-and bulk transactions to the emulator's USB controller; nusb and the Rust FF80
+**Simulated camera** offers saved emulator cameras with a suitable
+`emulate.usb` runtime. Its WebUSB adapter forwards control and bulk transactions
+to the emulated USB controller in a dedicated worker. nusb and the Rust FF80
 core process the same bytes as a hardware connection. The page's physical
-`navigator.usb` stays intact. Firmware is selected by its full DAT hash and must
-have a registered `emulate.usb` runtime and checked scenario. Locally configured
-DATs can be used directly; otherwise Connect simulator opens a DAT chooser.
+`navigator.usb` stays intact. Firmware is selected by its full DAT hash. See
+[Simulated USB](src/dev-tools/SIMULATED_USB.md).
 
 Commands are printable ASCII with a selectable line ending. Responses and
 connection events share one log pane. Pending responses are polled for up to
@@ -110,11 +119,11 @@ FUJIMOD_WEB_URL=https://your-host.ts.net/ pnpm run test:dev-tools:browser
 This checks production Wasm against a simulated WebUSB device in desktop/mobile
 Chromium, plus the unsupported-browser state in WebKit. It never opens hardware.
 
-The firmware integration check uses that same simulator connection, with physical
-USB forbidden in the page. It cold-boots firmware and checks the stock console:
+The firmware integration check cold-boots saved cameras through simulated USB
+and checks each camera's identity and decoded log:
 
 ```sh
-FUJIMOD_WEB_URL=https://your-host.ts.net/ node src/dev-tools/browser-emulator.ts
+FUJIMOD_WEB_URL=https://your-host.example/ node src/dev-tools/simulated-camera.browser.ts
 ```
 
 ## Camera viewer
@@ -124,18 +133,18 @@ The web app does not build, load or ship the standalone Bevy simulation, its
 Wasm modules, camera model or environment assets.
 Vite Plus provides the development server, builds, Oxlint, Oxfmt and Vitest.
 Solid components own the homepage, camera controls, SD browser, viewer overlays, dialogs and status displays. Drop a
-DAT anywhere on the viewer, or choose it there. The whole-file SHA-256 selects
+DAT onto the homepage. The whole-file SHA-256 selects
 `public/catalog.json`: firmware ID, body, model, optional engine artifact and
 optional device controls. Unrecognized files stay on the neutral camera silhouette;
 recognized bodies without installed capabilities show unsupported. Patching
 and emulation are independent capabilities. Release-only patch entries also
 work without a web app source change.
 
-The homepage opens **Your cameras** without loading emulator code, creating its
-worker or downloading its runtime. The engine is imported only after launching
-supplied firmware or opening a saved camera. Loading shows each runtime asset's
-status and consumed bytes, with percentage, transfer rate and estimated remaining
-time when a decoded total is available. Completed assets stay visible during
+The homepage shows **Launch Fujimod** without creating an emulator worker or
+downloading its runtime. The engine is imported only after launching
+supplied firmware or opening a saved camera. Launch loads or downloads the X70 1.10 DAT and resumes
+its latest Fujimod camera or creates one. Loading shows each step's progress,
+with received and expected sizes for transfers of known size. Completed assets stay visible during
 initialization. Waiting for headers, module imports and guest setup use
 indeterminate progress. The overlay clears when the camera is ready or loading
 fails. `src/home/lazy-loading.browser.ts` holds the real engine import and Wasm
@@ -143,8 +152,8 @@ binary download to check deferred loading in Chromium and WebKit.
 `src/home/downloads.browser.ts` checks measured transfer progress during a
 bandwidth-limited cold boot and the deterministic preview route.
 
-Firmwares declaring catalog `emulate.sceneInput` expose the webcam button beside
-Viewer settings. It requests video only and sends bounded RGB frames through
+Firmwares declaring catalog `emulate.sceneInput` expose the webcam button in
+the viewer toolbar. It requests video only and sends bounded RGB frames through
 `Engine.setScene`, waiting for each submission before capturing another. Disabling
 it restores the default scene. Reset, restart, faults, page hide and unload stop
 capture and release all tracks. `src/home/webcam.browser.ts` checks the virtual
@@ -159,11 +168,12 @@ are shown in the library and preserve any previous successful transaction.
 
 `@fujimod/emulator-ui/engine/api` is the web app's emulator boundary. The standalone Rust Wasm
 worker owns execution, pacing, request ordering and native history. Rendering
-and panel code contain no register addresses or firmware bindings. Inputs,
-labels, support and positions come from native `state.inputs`. Layout, printed
-faces and gestures belong to `devices/x70/panel.json`; icons and badge styling
-belong to `packages/emulator-ui/src/feedback/presentation.json`. The X70 panel uses semantic body
-control IDs throughout. A firmware catalog supplies the checked Wasm artifact
+and panel code contain no register addresses or firmware bindings. Native
+`state.inputs` supplies supported inputs and positions. Layout presets live
+under `packages/emulator-ui/src/panels/`. Printed controls and their semantic
+IDs come from the catalog. The X70 panel uses semantic body control IDs
+throughout. Input badges use
+[`catalog/input-presentation.json`](../../catalog/input-presentation.json). A firmware catalog supplies the checked Wasm artifact
 bundle; there is one engine implementation.
 
 `@fujimod/emulator-ui/viewer/lcd` composes actual guest LCD frames and fault feedback. Native
@@ -269,16 +279,18 @@ The staged runtime directory contains `catalog.json` and firmware-ID folders
 with `camera.wasm`, `camera.mjs`, `wasm.json` and
 `runtime-NOTICES.txt`. A release preparation stages this tree into
 `public/runtime/`, which Vite also serves directly without a mount. These mounts exist only in
-the dev and preview servers. Setting `FUJIMOD_DAT` enables automatic local boot; without it,
-the viewer remains a DAT drop target. Public builds omit the automatic DAT fetch. The local DAT is served from its
-opt-in mount and is never copied into any build artifact.
+the dev and preview servers. `FUJIMOD_DAT` mounts a local DAT. An explicit
+`?scenario=…` URL on the development server can boot it on page load. The DAT
+is served from its opt-in mount and is never copied into any build artifact.
 
 ```sh
 pnpm run check
 pnpm test
 pnpm run build
 FUJIMOD_WEB_URL=https://your-host.ts.net:port node tests/wasm.browser.ts
-FUJIMOD_WEB_URL=https://your-host.ts.net:port node tests/wasm-camera.browser.ts
+FUJIMOD_WEB_URL=https://your-host.example/ \
+FUJIMOD_WASM_EXPECT_EXECUTION=/path/to/receipt.json \
+FUJIMOD_WASM_DAT_SHA256="$expected_sha256" node tests/wasm-camera.browser.ts
 node tests/speed.browser.ts --url 'https://your-host.ts.net:port/?scenario=x70-lcd#workspace' \
   --engine chromium --output build/fresh-speed-chromium
 ```
@@ -303,7 +315,7 @@ Tests stay next to the code they cover. `pnpm test` runs the emulator UI package
 tests and then the web app tests. `.test.tsx` tests use jsdom, and `.test.ts`
 tests use Node. Import test APIs from `vite-plus/test`; call Solid 2 `flush()`
 before asserting batched UI changes. Use `pnpm run format -- path/to/file.tsx`
-for selected files. The runtime and DOM package are pinned to Solid 2.0.0-rc.15.
+for selected files. The Solid runtime and DOM package are pinned in `package.json`.
 See [the engine contract](src/engine/WASM.md) for transport and history behavior.
 
 ### Local production preview
@@ -313,8 +325,7 @@ pnpm run build:local-preview
 pnpm run preview -- --mode local-preview --port 5190 --strictPort
 ```
 
-This serves `dist-local-preview/` and enables the configured local DAT. Public
-builds omit automatic DAT loading. The server binds to `127.0.0.1` and accepts
+This serves `dist-local-preview/client/` with the local preview mounts. The server binds to `127.0.0.1` and accepts
 `*.ts.net` Host headers for Tailscale Serve. Restart after environment changes.
 Native same-owner Undo and durable media restoration use the camera binding. Durable
 saves contain committed SD/NAND media and physical controls; volatile execution
@@ -325,7 +336,7 @@ state starts fresh at each cold boot.
 The Web checks workflow runs lint, type checks, tests and the public build when
 started by hand. It does not deploy.
 
-`pnpm run deploy -- --runtime DIRECTORY --media DIRECTORY`
+`pnpm run deploy -- --runtime DIRECTORY --media DIRECTORY --sdk-docs DIRECTORY`
 validates locally generated assets, runs checks and tests, builds the website,
 and uploads it directly to Cloudflare. `--carry-from ORIGIN` reuses a deployed
 site's verified assets instead; the nightly Web deploy workflow uses it. Runtime bundles and feature media remain
@@ -346,7 +357,16 @@ const { ffboot, ffsys, metadata } = await patch(baseStockDatFile, compiledPatch)
 
 Inputs are a File, Blob, ArrayBuffer or Uint8Array. Outputs are Uint8Arrays.
 This API does no network or filesystem I/O. It verifies the stock input,
-command stream and both final files with SHA-256. The page additionally checks
+command stream and every final file with SHA-256. `rescuePatch` builds the
+X-Processor 4 rescue SD card's two firmware-derived files instead:
+
+```js
+import { rescuePatch, rescueCardPaths } from './src/patch/patcher.ts';
+const { ffinit, block0, metadata } = await rescuePatch(baseStockDatFile, compiledPatch);
+// rescueCardPaths: { ffinit: 'ffinit.bin', block0: 'FUJIMOD/BLOCK0.BIN' }
+```
+
+Each function refuses a patch of the other output set. The page additionally checks
 the downloaded patch against the index. Work runs in a module worker; the
 page provides a ZIP download and separate download links for both binaries.
 
@@ -355,15 +375,27 @@ page provides a ZIP download and separate download links for both binaries.
 All integers are unsigned little-endian. Eight ASCII magic bytes `FJMODP01`,
 then a u32 JSON metadata length, then UTF-8 JSON, then a binary command stream.
 Metadata declares schema 1, source byte count and SHA-256, output sizes and
-SHA-256 (`outputs.ffboot`, `outputs.ffsys`), command count and stream SHA-256.
-It also identifies the firmware, release and included mods.
+SHA-256, command count and stream SHA-256. It also identifies the firmware,
+release and included mods. `outputs` names exactly one output set; any other
+combination of names is refused:
+
+| Set    | Outputs, in command-target order              | Required          |
+| ------ | --------------------------------------------- | ----------------- |
+| boot   | `ffboot`, `ffsys`, `fpupdate`                 | `ffboot`, `ffsys` |
+| rescue | `ffinit` (the setup FFINIT), `block0` (stock) | both              |
+
+A rescue patch rebuilds the X-Processor 4 rescue SD card's `ffinit.bin` and
+`FUJIMOD/BLOCK0.BIN` from the owner's update: `block0` is one inverted COPY of
+block 0's extent in the update, `ffinit` copies the runs it shares with block 0
+from that extent and carries the rest as WRITE literals. The release tooling
+refuses a rescue patch whose literals still hold firmware bytes.
 
 Each command has a 20-byte header:
 
 | Byte | Field                                                  |
 | ---- | ------------------------------------------------------ |
 | 0    | Opcode: 1 COPY, 2 FUJI_LZ, 3 WRITE                     |
-| 1    | Output: 0 ffboot, 1 ffsys                              |
+| 1    | Output: index in the set's order (0 ffboot or ffinit)  |
 | 2    | Flags: bit 0 XOR source with 0xff; all other bits zero |
 | 3    | Reserved, zero                                         |
 | 4    | Destination offset, u32                                |
@@ -425,3 +457,20 @@ and logs. The ZIP’s `report.json` is saved alongside it for direct inspection.
 Dev Tools includes binary USB traces. Unavailable snapshots are recorded
 explicitly. Inspection snapshots preserve the captured boundary and are not resume
 points. Release builds keep the browser download and GitHub issue workflow.
+
+### Software bill of materials
+
+The web build writes `client/sbom.json` under its output directory. This
+CycloneDX 1.6 document includes the locked production dependency graph, packages
+that contribute files to the web bundle, the WebUSB Wasm dependencies, and the
+provenance supplied with any staged runtime assets. The `fujimod:product`
+property identifies each product that ships a component. The license expression
+is in `licenses`; full notices for multi-license expressions are in
+`evidence.licenses`.
+
+Keep vendored source metadata in `upstream.json` beside the build target that
+uses it. Each record identifies the source revision and its local license
+files. A source with a verified Git submodule can inherit the pin and URL from
+the gitlink and `.gitmodules`. Runtime staging includes `sbom-components.json`
+in the hashed site asset manifest so carry-forward deployments preserve the
+licenses for the exact runtime being reused.

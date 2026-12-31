@@ -1,6 +1,7 @@
 //! Input-buffer write-select enables, frame causes and statistics DMA.
 //! Processor wiring supplies the CSR layout, supported outputs and frame clock.
-use super::statistics::{Planes, Statistics};
+use super::statistics::{FocusWindow, Planes, Statistics};
+use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,6 +20,9 @@ pub struct Output {
     pub columns: usize,
     pub rows: usize,
     pub planes: Planes,
+    /// Registers holding the x and y words of a focus statistics window
+    /// ([`crate::statistics::FocusWindow`]); `None` measures the full-frame grid.
+    pub window: Option<(u64, u64)>,
 }
 #[derive(Clone)]
 pub struct Wiring {
@@ -36,6 +40,36 @@ pub struct Wiring {
     /// None receives frame edges from an explicitly connected upstream model.
     pub period_ticks: Option<u64>,
 }
+/// Optical-black statistics blocks the buffer writes at every frame (opt-in,
+/// [`InputBuffer::with_optical_black`]): for each block whose destination is set, four
+/// little-endian u64 sums (one per colour site) of `level` over the block's window.
+///
+/// X-T4 2.12 measures the sensor's black from three such blocks (statistics ids 0x10..0x12,
+/// read by 0x2282968 for 0x22855b8): block i's window is width - 1 and height - 1 in the low
+/// halves of 0x1ac + 8i and 0x1b0 + 8i, its destination 0x274 + 8i (bits 1..0 of
+/// 0x278 + 8i above it). The still read-out's black level (0x20c8078 through 0x20c5f84)
+/// follows the blocks' mean, at about a quarter of the level per sample less one: 512 gives
+/// the 127 live view uses. With no blocks written the still black comes out as 0xffff, which
+/// clears every colour statistic of the capture (live view falls back to 127).
+#[derive(Clone, Copy, Debug)]
+pub struct OpticalBlack {
+    /// Register of the first block's window width less one (low half).
+    pub width: u64,
+    /// Register of the first block's window height less one (low half).
+    pub height: u64,
+    /// Register of the first block's destination (low word).
+    pub low: u64,
+    /// Register of the first block's destination high bits.
+    pub high: u64,
+    /// Mask of the high register's destination bits.
+    pub high_mask: u32,
+    /// Offset from one block's registers to the next's.
+    pub stride: u64,
+    /// Number of blocks.
+    pub blocks: u64,
+    /// The level each sample sums.
+    pub level: u64,
+}
 #[derive(Default, Serialize, Deserialize)]
 struct State {
     regs: BTreeMap<u64, u32>,
@@ -44,6 +78,11 @@ struct State {
     frames: u64,
     deadline: Option<u64>,
     reset_deadline: Option<u64>,
+    /// The enable words (+4, +8) taken at the start of the frame in progress
+    /// ([`InputBuffer::frame_start`]); a frame completes for these even when the firmware
+    /// clears its enables before the frame ends.
+    #[serde(default)]
+    latched: [u32; 2],
 }
 impl State {
     fn r(&self, o: u64) -> u32 {
@@ -55,10 +94,47 @@ pub struct InputBuffer {
     state: Arc<Mutex<State>>,
     wiring: Wiring,
     statistics: Option<Statistics>,
+    /// Bring-up option: aligned words outside the wired register map read back their last
+    /// write (kept in `State::regs`, so they are part of the checkpoint).
+    retain_window: bool,
+    /// The sensor whose frames a free-running clock (`Wiring::period_ticks`) follows.
+    frame_clock: Option<crate::sensor::Sensor>,
+    /// Optical-black statistics blocks ([`InputBuffer::with_optical_black`]).
+    optical_black: Option<Box<OpticalBlack>>,
 }
 impl InputBuffer {
+    /// Let every aligned word of the 4 KiB window beyond the wired register map read back its
+    /// last write (0 before any write) instead of stopping as unmodeled.
+    pub fn with_retained_window(mut self) -> Self {
+        self.retain_window = true;
+        self
+    }
+    /// Let the free-running frame clock follow the sensor's frames: while the receiver delivers
+    /// them ([`crate::sensor::Sensor::first_delivered_frame_end`]), the statistics of a frame
+    /// complete at its end, from the first frame that starts after the buffer is enabled.
+    /// Otherwise they keep the configured period.
+    ///
+    /// X-T5 4.32: the contrast AF pairs the statistics it finds at a frame's end with that
+    /// frame's place in the lens scan (0x2fb30cc). Statistics that complete just after the end
+    /// are paired with the next frame.
+    pub fn with_frame_clock(mut self, sensor: crate::sensor::Sensor) -> Self {
+        self.frame_clock = Some(sensor);
+        self
+    }
+    /// Write optical-black statistics blocks at every frame (see [`OpticalBlack`]).
+    pub fn with_optical_black(mut self, blocks: OpticalBlack) -> Self {
+        self.optical_black = Some(Box::new(blocks));
+        self
+    }
+    fn retains(&self, o: u64, n: u8) -> bool {
+        self.retain_window && n == 4 && o & 3 == 0 && o < 0x1000 && o > self.wiring.write_limit
+    }
     pub fn set_statistics(&mut self, statistics: Statistics) {
         self.statistics = Some(statistics);
+    }
+    /// The statistics source this buffer completes frames into.
+    pub fn statistics(&self) -> Option<&Statistics> {
+        self.statistics.as_ref()
     }
     pub fn new(wiring: Wiring, statistics: Option<Statistics>) -> Result<Self, String> {
         if wiring.base & 0xfff != 0
@@ -78,6 +154,9 @@ impl InputBuffer {
             state: Arc::default(),
             wiring,
             statistics,
+            retain_window: false,
+            frame_clock: None,
+            optical_black: None,
         })
     }
     fn irq(&self, s: &State, cx: &mut Cx<'_>) {
@@ -86,26 +165,87 @@ impl InputBuffer {
             s.r(self.wiring.status) != 0 && s.r(self.wiring.irq_control) & 0x100 != 0,
         );
     }
+    /// The start (VD) of an upstream frame: the buffer takes its enables for that frame.
+    ///
+    /// X-S10 3.11, opening the menu: with the link stopped and the sensor in standby, the
+    /// firmware resets and enables the buffer after one frame's end (+4 = 0x3ff03ff,
+    /// +8 = 0x3df03df), and its batch for the next frame, about 14k ticks after that frame's
+    /// start, clears the enables again (+4 = 0x3ff0000). It then waits for that frame's
+    /// statistics (the barrier at 0x023095ac, done callback 0x02309cb4): the frame in
+    /// progress completes with the enables it started with.
+    pub fn frame_start(&self) {
+        let mut s = self.state.lock().unwrap();
+        s.latched = if s.armed && s.reset_deadline.is_none() {
+            [
+                s.r(4) & self.wiring.enables[0],
+                s.r(8) & self.wiring.enables[1],
+            ]
+        } else {
+            [0; 2]
+        };
+    }
     /// A physical upstream frame edge. No firmware task or program state is read.
     pub fn frame(&self, cx: &mut Cx<'_>) -> Result<(), String> {
         let mut s = self.state.lock().unwrap();
-        if !s.armed || s.reset_deadline.is_some() {
+        let latched = std::mem::take(&mut s.latched);
+        if !s.armed && latched == [0; 2] || s.reset_deadline.is_some() {
             return Ok(());
         }
+        let enabled = [s.r(4) | latched[0], s.r(8) | latched[1]];
         let mut pending =
-            (s.r(4) & self.wiring.causes[0]) | ((s.r(8) & self.wiring.causes[1]) << 16);
+            (enabled[0] & self.wiring.causes[0]) | ((enabled[1] & self.wiring.causes[1]) << 16);
         for output in &self.wiring.outputs {
-            if s.r(4 + output.enable_word as u64 * 4) & output.bit != 0 {
+            if enabled[output.enable_word] & output.bit != 0 {
                 let address = u64::from(s.r(output.low))
                     | (u64::from(s.r(output.high) & output.high_mask) << 32);
                 if address == 0 {
                     pending &= !(output.bit << (output.enable_word * 16));
+                } else if let crate::statistics::Planes::FocusAreas(areas) = output.planes {
+                    let windows: Vec<_> = (0..areas.count as u64)
+                        .map(|i| {
+                            crate::statistics::FocusWindow::from_words_in(
+                                s.r(areas.first.0 + i * areas.stride),
+                                s.r(areas.first.1 + i * areas.stride),
+                                areas.units,
+                            )
+                        })
+                        .collect();
+                    self.statistics
+                        .as_ref()
+                        .ok_or("input-buffer output has no statistics source")?
+                        .complete_areas(cx, address, &windows)?;
                 } else {
                     self.statistics
                         .as_ref()
                         .ok_or("input-buffer output has no statistics source")?
-                        .complete(cx, address, output.columns, output.rows, output.planes)?;
+                        .complete(
+                            cx,
+                            address,
+                            output.columns,
+                            output.rows,
+                            output.planes,
+                            output
+                                .window
+                                .and_then(|(x, y)| self.focus_window(s.r(x), s.r(y), cx.now())),
+                        )?;
                 }
+            }
+        }
+        if let Some(ob) = self.optical_black.as_deref() {
+            let statistics = self
+                .statistics
+                .as_ref()
+                .ok_or("input-buffer optical black has no statistics source")?;
+            for i in 0..ob.blocks {
+                let at = |register: u64| s.r(register + ob.stride * i);
+                let address = u64::from(at(ob.low)) | (u64::from(at(ob.high) & ob.high_mask) << 32);
+                if address == 0 {
+                    continue;
+                }
+                let samples = (u64::from(at(ob.width) & 0xffff) + 1)
+                    * (u64::from(at(ob.height) & 0xffff) + 1);
+                let sum = (ob.level * samples).to_le_bytes();
+                statistics.write_raw(cx, address, &sum.repeat(4))?;
             }
         }
         let pending = s.r(self.wiring.status) | pending;
@@ -114,9 +254,23 @@ impl InputBuffer {
         self.irq(&s, cx);
         Ok(())
     }
+    /// The focus window of an x and a y word at a frame completed at `now`. It shows the lens
+    /// where it was while the sensor exposed the window's middle line
+    /// ([`crate::sensor::Sensor::line_exposed_at`]). The firmware keeps one such time for each
+    /// row of areas; here all rows of a window share one.
+    fn focus_window(&self, x: u32, y: u32, now: u64) -> Option<FocusWindow> {
+        let mut window = FocusWindow::from_words(x, y)?;
+        let rows = (y & 0xfff) * ((y >> 12 & 0xf) + 1);
+        let middle = f64::from(y >> 16) + f64::from(rows) / 2.;
+        let sensor = self.frame_clock.as_ref();
+        window.lens_at = sensor.map(|sensor| sensor.line_exposed_at(now, middle));
+        Some(window)
+    }
     fn schedule(&self, s: &mut State, cx: &mut Cx<'_>, anchor: u64) {
         if let Some(period) = self.wiring.period_ticks {
-            let Some(at) = anchor.checked_add(period) else {
+            let sensor = self.frame_clock.as_ref();
+            let delivered = sensor.and_then(|sensor| sensor.first_delivered_frame_end(anchor));
+            let Some(at) = delivered.or_else(|| anchor.checked_add(period)) else {
                 cx.fail("input-buffer deadline overflow");
                 return;
             };
@@ -126,12 +280,18 @@ impl InputBuffer {
     }
 }
 impl Device for InputBuffer {
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         "imaging-input-buffer"
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, n: u8) -> u64 {
         self.advance(cx);
         let o = address.wrapping_sub(self.wiring.base);
+        if self.retains(o, n) && o > self.wiring.max_offset {
+            return u64::from(self.state.lock().unwrap().r(o));
+        }
         if n != 4 || o & 3 != 0 || o > self.wiring.max_offset {
             cx.unmodeled();
             return 0;
@@ -153,6 +313,10 @@ impl Device for InputBuffer {
     fn write(&mut self, cx: &mut Cx<'_>, address: u64, n: u8, value: u64) {
         self.advance(cx);
         let o = address.wrapping_sub(self.wiring.base);
+        if self.retains(o, n) && o != self.wiring.ready {
+            self.state.lock().unwrap().regs.insert(o, value as u32);
+            return;
+        }
         if n != 4 || o & 3 != 0 || o > self.wiring.max_offset {
             cx.unmodeled();
             return;
@@ -169,6 +333,7 @@ impl Device for InputBuffer {
             s.deadline = None;
             s.regs.insert(0, value & !1);
             s.regs.insert(self.wiring.status, 0);
+            s.latched = [0; 2];
             s.reset_deadline = None;
             if self.wiring.reset_ticks != 0 {
                 let Some(at) = cx.now().checked_add(self.wiring.reset_ticks) else {
@@ -241,6 +406,21 @@ impl Device for InputBuffer {
         let s = self.state.lock().unwrap();
         s.deadline.into_iter().chain(s.reset_deadline).min()
     }
+    fn checkpoint(&self) -> Result<Checkpoint, String> {
+        Checkpoint::encode(self.name(), &*self.state.lock().unwrap())
+    }
+    fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
+        let state: State = saved.decode(self.name())?;
+        if state.deadline.is_some() && (!state.armed || self.wiring.period_ticks.is_none()) {
+            return Err("input-buffer clock/deadline disagree".into());
+        }
+        Ok(())
+    }
+    fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
+        self.validate_checkpoint(saved)?;
+        *self.state.lock().unwrap() = saved.decode(self.name())?;
+        Ok(())
+    }
     fn save(&self) -> Value {
         serde_json::json!({"state":*self.state.lock().unwrap()})
     }
@@ -259,6 +439,135 @@ impl Device for InputBuffer {
 mod tests {
     use super::*;
     use fujimod_emulator_devices::test_host::recording::RecordingHost;
+    /// While the receiver delivers frames, the statistics complete at the end of each one that
+    /// starts after the enable, once per frame also when the frame length changes. Once it
+    /// stops, they keep the configured period.
+    #[test]
+    fn statistics_complete_with_the_sensor_frame() {
+        use crate::sensor::{Gates, GeneratorTiming, Sensor};
+        let sensor = Sensor::new(None, Gates::default()).with_generator_timing(GeneratorTiming {
+            readouts: vec![1],
+            shutter: 0x18,
+            clock_hz: 1,
+            ticks_per_second: 1,
+            display_synced_lines: None,
+            front: Some(0x1d),
+        });
+        let mut input = InputBuffer::new(
+            Wiring {
+                base: 0x200000,
+                irq: 106,
+                status: 12,
+                irq_control: 0x2e4,
+                ready: 0x2e8,
+                max_offset: 0x2e8,
+                write_limit: 0x2e4,
+                enables: [0x100, 0],
+                causes: [0x100, 0],
+                outputs: vec![],
+                reset_ticks: 0,
+                period_ticks: Some(100),
+            },
+            None,
+        )
+        .unwrap()
+        .with_frame_clock(sensor.clone());
+        let mut host = RecordingHost::default();
+        // Frames start at 1000, 1040, ... and end 10 ticks later.
+        sensor.note_frame_start(1_000, 40, 10);
+        host.now = 1_005;
+        input.write(&mut Cx::new(&mut host, 0, 0, 0), 0x200004, 4, 0x100_0100);
+        assert_eq!(input.next_deadline(0), Some(1_050));
+        let mut end = |at| {
+            host.now = at;
+            input.advance(&mut Cx::new(&mut host, 0, 0, 0));
+            input.next_deadline(0)
+        };
+        assert_eq!(end(1_050), Some(1_090));
+        // The frame that starts at 1080 is longer than the one before it.
+        sensor.note_frame_start(1_080, 60, 30);
+        assert_eq!(end(1_090), Some(1_170));
+        sensor.forget_frames();
+        assert_eq!(end(1_170), Some(1_270));
+        // The X-T5 at 1/125 s, one tick a line: rows 1136 + 383 / 2 of the picture, 467 lines
+        // into the frame, less half the 3204 lines of the exposure.
+        sensor.generator_write(0x194, 3_332);
+        sensor.generator_write(0x198, 1);
+        let registers = [(0x01, 1), (0x18, 64), (0x1d, 218)];
+        sensor.0.lock().unwrap().registers.extend(registers);
+        sensor.note_frame_start(10_000, 3_332, 1_666);
+        let window = input.focus_window(0x6d8_0179, 0x470_017f, 11_666).unwrap();
+        assert_eq!(window.lens_at, Some(10_193));
+    }
+    /// Each optical-black block with a destination gets four sums of the level over its
+    /// window at every frame; a block without one is skipped.
+    #[test]
+    fn frames_write_optical_black_blocks() {
+        let statistics = Statistics::new(0x100000, 0x7000).unwrap();
+        let mut input = InputBuffer::new(
+            Wiring {
+                base: 0x200000,
+                irq: 106,
+                status: 12,
+                irq_control: 0x2e4,
+                ready: 0x2e8,
+                max_offset: 0x2e8,
+                write_limit: 0x2e4,
+                enables: [0x100, 0],
+                causes: [0x100, 0],
+                outputs: vec![],
+                reset_ticks: 8,
+                period_ticks: None,
+            },
+            Some(statistics.clone()),
+        )
+        .unwrap()
+        .with_optical_black(OpticalBlack {
+            width: 0x1ac,
+            height: 0x1b0,
+            low: 0x274,
+            high: 0x278,
+            high_mask: 3,
+            stride: 8,
+            blocks: 3,
+            level: 512,
+        });
+        let mut host = RecordingHost {
+            now: 10,
+            ..Default::default()
+        };
+        input.write(&mut Cx::new(&mut host, 0, 0, 0), 0x200000, 4, 0);
+        host.now = 18;
+        input.event(&mut Cx::new(&mut host, 0, 0, 0), 1);
+        for (offset, value) in [
+            (4, 0x1000100),
+            (0x1ac, 3),
+            (0x1b0, 1),
+            (0x274, 0x101000),
+            (0x1bc, 0x10007),
+            (0x1c0, 0),
+            (0x284, 0x102000),
+        ] {
+            input.write(
+                &mut Cx::new(&mut host, 0, 0, 0),
+                0x200000 + offset,
+                4,
+                value,
+            );
+        }
+        input.frame(&mut Cx::new(&mut host, 0, 0, 0)).unwrap();
+        let read = |host: &mut RecordingHost, address| {
+            statistics
+                .clone()
+                .read(&mut Cx::new(host, 0, 0, 0), address, 4)
+        };
+        for site in 0..4 {
+            assert_eq!(read(&mut host, 0x101000 + 8 * site), 512 * 8);
+            assert_eq!(read(&mut host, 0x101004 + 8 * site), 0);
+            assert_eq!(read(&mut host, 0x102000 + 8 * site), 512 * 8);
+        }
+        assert_eq!(read(&mut host, 0x101020), 0);
+    }
     #[test]
     fn upstream_edges_dma_and_w1c_are_independent_of_program_and_early_service() {
         fn experiment(cpu: usize, pc: u64) -> Value {
@@ -284,6 +593,7 @@ mod tests {
                         columns: 16,
                         rows: 16,
                         planes: Planes::Rgb,
+                        window: None,
                     }],
                     reset_ticks: 8,
                     period_ticks: None,

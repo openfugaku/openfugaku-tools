@@ -9,8 +9,8 @@ pub mod ladders;
 pub use crate::ladders::{ControlLadder, LadderRung, LadderWire};
 
 use crate::facts::{
-    ControlInterface, DecodedTouch, GpioScanner, ManualReference, NativeKeyNames, ScannerReader,
-    ScannerInputKind, ScannerRecordWitness, ScannerTable,
+    ControlInterface, DecodedTouch, GpioScanner, ManualReference, NativeKeyNames, ScannerInputKind,
+    ScannerReader, ScannerRecordWitness, ScannerTable,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const PHYSICAL_CONTROLS_SCHEMA_URI: &str =
     "https://fujimod.com/schemas/physical-controls.schema.json";
 pub const CONTROL_IDS_SCHEMA_URI: &str = "https://fujimod.com/schemas/control-ids.schema.json";
+pub const CONTROL_LINKS_SCHEMA_URI: &str = "https://fujimod.com/schemas/control-links.schema.json";
 
 /// One explicitly located command in the firmware's debug transport vocabulary.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -57,6 +58,11 @@ pub struct PhysicalControls {
     /// Published manual identifying the controls.
     pub manual: ManualReference,
     /// Analog sample resolution used by this body's contacts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "number | null")
+    )]
     pub analog_levels: Option<u16>,
     /// Confirmed inputs held while powering on.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -144,35 +150,65 @@ pub struct PhysicalControl {
     /// Surface on which the control is located.
     pub location: ControlSurface,
     /// Manual page identifying the control, when available.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "number | null")
+    )]
     pub manual_page: Option<u32>,
     /// Text printed on the control, when present.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "string | null")
+    )]
     pub face: Option<String>,
     /// Meaning of a printed icon, when present.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "ControlIcon | null")
+    )]
     pub icon: Option<ControlIcon>,
     /// Short uppercase caption for an unmarked control (at most 10 characters).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "string | null")
+    )]
     pub short_name: Option<String>,
     /// Body connections carrying the control's electrical signals.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connection_ids: Vec<String>,
     /// Whether the control's function can be assigned in the camera.
     pub assignable: bool,
     /// Whether the manual documents a press action, independently of its binding.
     pub pushable: bool,
     /// Documented positions or stages, including controls with no located inputs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub positions: Vec<ControlPosition>,
     /// Documented initial function, when available.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "string | null")
+    )]
     pub default_function: Option<String>,
     /// Physical role required by a declared cross-body operation.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "ControlRole | null")
+    )]
     pub role: Option<ControlRole>,
     /// Whether this control has no electronic action.
     pub mechanical: bool,
     /// Actions defined by this control's mechanism; absent for mechanical controls.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "ControlBehavior | null")
+    )]
     pub behavior: Option<ControlBehavior>,
 }
 
@@ -204,6 +240,13 @@ pub enum ControlIcon {
 pub enum ControlRole {
     /// Relative command dial used to change the selected value.
     CommandControl,
+    /// Button that starts and stops movie recording in the stock firmware's
+    /// default assignment, whatever its face says.
+    MovieRecord,
+    /// Button that magnifies the displayed picture in stock playback.
+    PlaybackZoomIn,
+    /// Button that reduces playback magnification in stock playback.
+    PlaybackZoomOut,
 }
 
 /// Body surfaces used to locate a physical control in a manual.
@@ -257,6 +300,12 @@ pub enum InputBinding {
         /// Generated scanner row identity, such as `row-69`.
         row: String,
     },
+    /// Direct position of a mounted lens's physical aperture ring.
+    LensApertureRing {
+        /// F-number in tenths: 0 is A, then 14 for F1.4, 160 for F16, and so
+        /// on. The mounted lens turns it into its own stop.
+        value: u16,
+    },
 }
 
 /// The actions offered by a physical control's mechanism.
@@ -272,16 +321,23 @@ pub enum ControlBehavior {
     /// A momentary button.
     Button {
         /// Input asserted by a press and deasserted by release.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "InputBinding | null")
+        )]
         press: Option<InputBinding>,
     },
     /// A shutter release with named stages.
     Shutter {
         /// Inputs asserted at each named shutter stage.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         stages: BTreeMap<String, Option<Vec<InputBinding>>>,
     },
     /// A directional pad with individually addressable direction identities.
     Pad {
         /// Inputs asserted by the four directions.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         #[cfg_attr(
             all(target_arch = "wasm32", not(target_os = "emscripten")),
             tsify(type = "Partial<Record<PadDirection, InputBinding | null>>")
@@ -289,13 +345,33 @@ pub enum ControlBehavior {
         directions: BTreeMap<PadDirection, Option<InputBinding>>,
         /// Center press input, when present.
         #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "InputBinding | null")
+        )]
         press: Option<InputBinding>,
     },
     /// A spring-centered control with separate left and right contacts.
     Rocker {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "InputBinding | null")
+        )]
         decrease: Option<InputBinding>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "InputBinding | null")
+        )]
         increase: Option<InputBinding>,
         #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "InputBinding | null")
+        )]
         press: Option<InputBinding>,
     },
     /// A dial with positions or relative steps.
@@ -304,8 +380,18 @@ pub enum ControlBehavior {
         motion: ControlMotion,
         /// Press input, when the dial is pushable.
         #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "InputBinding | null")
+        )]
         press: Option<InputBinding>,
         /// Whether the mechanism rotates without an end stop.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "boolean | null")
+        )]
         endless: Option<bool>,
     },
     /// A ring with positions or relative steps.
@@ -314,20 +400,37 @@ pub enum ControlBehavior {
         motion: ControlMotion,
         /// Press input, when the ring is pushable.
         #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "InputBinding | null")
+        )]
         press: Option<InputBinding>,
         /// Whether the mechanism rotates without an end stop.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "boolean | null")
+        )]
         endless: Option<bool>,
     },
     /// A switch with named positions.
     Switch {
         /// Inputs selecting each documented position.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         positions: Vec<BoundPosition>,
     },
     /// A lever with named positions.
     Lever {
         /// Inputs selecting each documented position.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         positions: Vec<BoundPosition>,
         /// Whether releasing the lever returns it to an unasserted rest position.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "boolean | null")
+        )]
         momentary: Option<bool>,
     },
     /// A touch surface whose protocol is located in the firmware input document.
@@ -347,13 +450,24 @@ pub enum ControlMotion {
     /// Finite, named mechanical detents.
     Positions {
         /// Input and asserted level for each detent.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         positions: Vec<BoundPosition>,
     },
     /// Relative movement in either direction.
     Steps {
         /// Input generated by one decreasing step.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "InputBinding | null")
+        )]
         decrease: Option<InputBinding>,
         /// Input generated by one increasing step.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "InputBinding | null")
+        )]
         increase: Option<InputBinding>,
     },
 }
@@ -371,8 +485,18 @@ pub struct BoundPosition {
     /// Exact position identity accepted by the physical panel.
     pub id: String,
     /// Explicit firmware input binding.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "InputBinding | null")
+    )]
     pub key: Option<InputBinding>,
     /// Whether this position asserts that input.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "boolean | null")
+    )]
     pub asserted: Option<bool>,
 }
 
@@ -389,8 +513,18 @@ pub struct ControlPosition {
     /// Unique manual position identity.
     pub id: String,
     /// Printed label, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "string | null")
+    )]
     pub label: Option<String>,
     /// Meaning of an unlabeled position or icon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "string | null")
+    )]
     pub description: Option<String>,
 }
 
@@ -450,11 +584,19 @@ pub struct FirmwareControlIds {
     /// Calibration and stable-state readers located in that firmware.
     pub input_readers: InputReaders,
     /// Native names and their source table identity, when the table was located.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "NativeKeyNames | null")
+    )]
     pub native_key_names: Option<NativeKeyNames>,
     /// Physical-key to UI-event table of a processor whose scanner rows hold
     /// physical keys; absent when the rows hold UI events directly.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "EventTranslation | null")
+    )]
     pub event_translation: Option<EventTranslation>,
     /// Exact debug command vocabulary, independent of the native names.
     pub debug_keys: Vec<DebugKey>,
@@ -465,6 +607,47 @@ pub struct FirmwareControlIds {
     pub undelivered_rows: Vec<LocatedScannerRecord>,
     /// Protocols outside the key scanner, keyed by physical body connection ID.
     pub interfaces: BTreeMap<String, ControlInterface>,
+}
+
+/// Hand-authored links from one firmware's located inputs to the body's
+/// controls and connections, for links its control-ID generator has not
+/// produced. The catalog loader joins each link to the generated input with
+/// the same ID: a link sets an electrical interpretation only where the
+/// generated input has none, and a claim only where it differs from the
+/// generated one, so a regeneration that produces the same fact makes the
+/// link fail to load until it is removed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct FirmwareControlLinks {
+    /// Schema identifying the document's closed Rust type.
+    #[serde(rename = "$schema")]
+    pub schema_uri: String,
+    /// Document format version.
+    pub schema: u32,
+    /// Stable document identity.
+    pub id: String,
+    /// Firmware whose located inputs these links complete.
+    pub firmware_id: String,
+    /// One entry per linked input, in the generated file's input order.
+    pub inputs: Vec<InputLink>,
+}
+
+/// The facts linked by hand to one generated located input.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct InputLink {
+    /// Identity of the generated located input.
+    pub id: String,
+    /// The physical control or connection that owns the input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<InputTarget>,
+    /// The body connection and predicate the input reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub electrical: Option<ElectricalInput>,
+    /// How the link was established.
+    pub basis: String,
 }
 
 /// A located table translating scanner physical keys to UI events.
@@ -514,10 +697,18 @@ pub struct TranslatedKey {
 )]
 pub struct InputReaders {
     /// Routine reading 16-bit control calibration values.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "number | null")
+    )]
     pub calibration: Option<u64>,
     /// Routine reading stable key scanner state.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "ScannerReader | null")
+    )]
     pub scanner: Option<ScannerReader>,
 }
 
@@ -536,15 +727,27 @@ pub struct LocatedInput {
     /// UI/native event identity established by the locator.
     pub event: u32,
     /// Exact debug command token for this input, absent for native-only inputs.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "string | null")
+    )]
     pub debug_key: Option<String>,
     /// Physical control, connection detector, or unclaimed firmware input.
     pub target: InputTarget,
     /// Scanner row and its source witness, absent for inputs outside that table.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "LocatedScannerRecord | null")
+    )]
     pub scanner: Option<LocatedScannerRecord>,
     /// Located electrical interpretation, absent when the hardware is not modeled.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(optional, type = "ElectricalInput | null")
+    )]
     pub electrical: Option<ElectricalInput>,
 }
 
@@ -596,7 +799,7 @@ pub struct AdcEncoderCalibration {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub enum ElectricalInput {
-    /// A callback whose Boolean result is the conjunction of several ADC bands.
+    /// A callback whose Boolean result is the conjunction of ADC bands and optional GPIO contacts.
     AdcConjunction {
         /// Every term must hold for the callback to return one.
         terms: Vec<AdcTerm>,
@@ -613,9 +816,19 @@ pub enum ElectricalInput {
         intervals: Vec<AdcInterval>,
         /// Firmware callback evaluating the input, when present.
         #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "number | null")
+        )]
         callback: Option<u64>,
         /// Callback result interpreted as active, when present.
         #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "number | null")
+        )]
         expected_result: Option<u32>,
     },
     /// Digital contact interpreted by a located scanner predicate.
@@ -703,7 +916,7 @@ pub enum ElectricalInput {
     },
 }
 
-/// One ADC connection and the band required by a compound callback.
+/// One ADC connection and the interval required on its sample.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -712,11 +925,53 @@ pub enum ElectricalInput {
     derive(tsify::Tsify),
     tsify(hashmap_as_object, missing_as_null)
 )]
-pub struct AdcTerm {
+pub struct AdcBandTerm {
     /// Body connection carrying this sample.
     pub connection_id: String,
     /// Unconditional interval tested on this sample.
     pub interval: AdcInterval,
+}
+
+/// One GPIO connection and the logic level required on its contact.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct GpioContactTerm {
+    /// Body connection carrying this digital contact.
+    pub connection_id: String,
+    /// Logic level required on the contact.
+    pub expected_level: bool,
+}
+
+/// One connection term required by a compound callback.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum AdcTerm {
+    /// One ADC connection and its required sample band.
+    Adc(AdcBandTerm),
+    /// One GPIO contact and its required logic level.
+    Gpio(GpioContactTerm),
+}
+
+impl AdcTerm {
+    /// Body connection carried by this conjunction term.
+    pub fn connection_id(&self) -> &str {
+        match self {
+            Self::Adc(term) => &term.connection_id,
+            Self::Gpio(term) => &term.connection_id,
+        }
+    }
 }
 
 impl ElectricalInput {
@@ -728,16 +983,29 @@ impl ElectricalInput {
         } = self
         {
             let mut seen = BTreeSet::new();
+            let has_adc = terms.iter().any(|term| matches!(term, AdcTerm::Adc(_)));
             if !(2..=12).contains(&terms.len())
+                || !has_adc
                 || *callback == 0
                 || callback % 4 != 0
                 || *expected_result > 1
                 || terms.iter().any(|term| {
-                    term.connection_id.is_empty()
-                        || !seen.insert(&term.connection_id)
-                        || !term.interval.bounds_valid()
-                        || term.interval.condition().is_some()
-                        || !term.interval.exclusions().is_empty()
+                    let id = term.connection_id();
+                    if id.is_empty() || !seen.insert(id) {
+                        return true;
+                    }
+                    match term {
+                        AdcTerm::Adc(term) => {
+                            !term.interval.bounds_valid()
+                                || term.interval.condition().is_some()
+                                || term.interval.exclusions().iter().any(|excluded| {
+                                    !excluded.bounds_valid()
+                                        || excluded.condition().is_some()
+                                        || !excluded.exclusions().is_empty()
+                                })
+                        }
+                        AdcTerm::Gpio(_) => false,
+                    }
                 })
             {
                 return Err("invalid ADC conjunction".into());
@@ -765,6 +1033,10 @@ pub enum AdcInterval {
         upper: u16,
         /// Scanner state the firmware requires before the interval counts, when present.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "AdcCondition | null")
+        )]
         when: Option<AdcCondition>,
         /// Unconditional intervals whose samples the firmware excludes from this one.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -778,6 +1050,10 @@ pub enum AdcInterval {
         upper: u32,
         /// Scanner state the firmware requires before the interval counts, when present.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            all(target_arch = "wasm32", not(target_os = "emscripten")),
+            tsify(optional, type = "AdcCondition | null")
+        )]
         when: Option<AdcCondition>,
         /// Unconditional intervals whose samples the firmware excludes from this one.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1212,6 +1488,16 @@ impl PhysicalControls {
             {
                 return Err(format!("physical control {id} repeats a body connection"));
             }
+            if control
+                .behavior
+                .as_ref()
+                .is_some_and(ControlBehavior::has_lens_aperture_ring)
+                && control.connection_ids.is_empty()
+            {
+                return Err(format!(
+                    "physical control {id} has no connection for its lens aperture ring"
+                ));
+            }
             if let Some(behavior) = &control.behavior {
                 behavior.validate()?;
             }
@@ -1275,7 +1561,66 @@ impl PhysicalControls {
 }
 
 impl ControlBehavior {
+    /// Whether any position names a mounted lens's aperture ring.
+    fn has_lens_aperture_ring(&self) -> bool {
+        match self {
+            Self::Switch { positions }
+            | Self::Lever { positions, .. }
+            | Self::Dial {
+                motion: ControlMotion::Positions { positions },
+                ..
+            }
+            | Self::Ring {
+                motion: ControlMotion::Positions { positions },
+                ..
+            } => positions.iter().any(|position| {
+                matches!(position.key, Some(InputBinding::LensApertureRing { .. }))
+            }),
+            _ => false,
+        }
+    }
+
     fn validate(&self) -> Result<(), String> {
+        let mut positions = Vec::new();
+        match self {
+            Self::Switch { positions: bound }
+            | Self::Lever {
+                positions: bound, ..
+            } => positions.extend(bound),
+            Self::Dial {
+                motion: ControlMotion::Positions { positions: bound },
+                ..
+            }
+            | Self::Ring {
+                motion: ControlMotion::Positions { positions: bound },
+                ..
+            } => positions.extend(bound),
+            _ => {}
+        }
+        let lens: Vec<u16> = positions
+            .iter()
+            .filter_map(|position| match &position.key {
+                Some(InputBinding::LensApertureRing { value }) => Some(*value),
+                _ => None,
+            })
+            .collect();
+        if !lens.is_empty() {
+            let Self::Ring {
+                motion: ControlMotion::Positions { positions: bound },
+                ..
+            } = self
+            else {
+                return Err("a mounted lens aperture ring requires ring positions".into());
+            };
+            if lens.len() != bound.len()
+                || bound.iter().any(|position| position.asserted != Some(true))
+                || lens.iter().copied().collect::<BTreeSet<_>>().len() != lens.len()
+            {
+                return Err(
+                    "lens aperture-ring positions must be asserted, direct and distinct".into(),
+                );
+            }
+        }
         match self {
             Self::Shutter { stages } => {
                 if stages.is_empty()
@@ -1532,22 +1877,24 @@ impl FirmwareControlIds {
                 ));
             }
             if let Some(electrical) = &input.electrical {
-                let connection_ids: Vec<&String> = match electrical {
+                let connection_ids: Vec<&str> = match electrical {
                     ElectricalInput::Adc { connection_id, .. }
                     | ElectricalInput::Gpio { connection_id, .. }
                     | ElectricalInput::GpioContacts { connection_id, .. }
                     | ElectricalInput::GpioTransition { connection_id, .. }
                     | ElectricalInput::AdcTransition { connection_id, .. }
-                    | ElectricalInput::GpioQuadrature { connection_id, .. } => vec![connection_id],
-                    ElectricalInput::GpioFixedCycle { connection_id, .. }
-                    | ElectricalInput::SerialStatus { connection_id, .. } => vec![connection_id],
+                    | ElectricalInput::GpioQuadrature { connection_id, .. }
+                    | ElectricalInput::GpioFixedCycle { connection_id, .. }
+                    | ElectricalInput::SerialStatus { connection_id, .. } => {
+                        vec![connection_id.as_str()]
+                    }
                     ElectricalInput::AdcConjunction { terms, .. } => {
-                        terms.iter().map(|term| &term.connection_id).collect()
+                        terms.iter().map(AdcTerm::connection_id).collect()
                     }
                 };
                 electrical.validate_conjunction()?;
                 for connection_id in connection_ids {
-                    if !connections.contains(connection_id.as_str()) {
+                    if !connections.contains(connection_id) {
                         return Err(format!(
                             "input {} has unknown electrical connection {connection_id}",
                             input.id
@@ -1558,7 +1905,8 @@ impl FirmwareControlIds {
                             .control(control_id)?
                             .control
                             .connection_ids
-                            .contains(connection_id)
+                            .iter()
+                            .any(|id| id == connection_id)
                     {
                         return Err(format!(
                             "input {} uses a connection not assigned to {control_id}",
@@ -1575,8 +1923,14 @@ impl FirmwareControlIds {
                     ));
                 }
                 if let ElectricalInput::GpioTransition {
-                    phase_map, transitions, decoder_event, guard, threshold, ..
-                } = electrical {
+                    phase_map,
+                    transitions,
+                    decoder_event,
+                    guard,
+                    threshold,
+                    ..
+                } = electrical
+                {
                     let mut phases = *phase_map;
                     phases.sort_unstable();
                     if phases != [0, 1, 2, 3]
@@ -1587,7 +1941,10 @@ impl FirmwareControlIds {
                         || *threshold != 1
                         || input.scanner.is_some()
                     {
-                        return Err(format!("input {} has an invalid transition encoder", input.id));
+                        return Err(format!(
+                            "input {} has an invalid transition encoder",
+                            input.id
+                        ));
                     }
                 }
                 if let ElectricalInput::AdcTransition {
@@ -1606,15 +1963,23 @@ impl FirmwareControlIds {
                 {
                     return Err(format!("input {} has an invalid analog encoder", input.id));
                 }
-                if let ElectricalInput::GpioContacts { expected_levels, callback, .. } = electrical
+                if let ElectricalInput::GpioContacts {
+                    expected_levels,
+                    callback,
+                    ..
+                } = electrical
                     && (!(2..=8).contains(&expected_levels.len())
                         || *callback == 0
-                        || input.scanner.as_ref().is_none_or(|scanner|
+                        || input.scanner.as_ref().is_none_or(|scanner| {
                             scanner.witness.input_kind != ScannerInputKind::Kind5
                                 || u64::from(scanner.witness.source) != *callback
-                                || scanner.witness.upper != 1))
+                                || scanner.witness.upper != 1
+                        }))
                 {
-                    return Err(format!("input {} has an invalid GPIO conjunction", input.id));
+                    return Err(format!(
+                        "input {} has an invalid GPIO conjunction",
+                        input.id
+                    ));
                 }
                 if let ElectricalInput::Adc {
                     intervals,
@@ -1674,7 +2039,10 @@ impl FirmwareControlIds {
                     active_value,
                     ..
                 } = electrical
-                    && (*register > 0x7f || *mask == 0 || *mask > 0xff || active_value & !mask != 0)
+                    && (*register > 0x7f
+                        || *mask == 0
+                        || *mask > u32::from(u16::MAX)
+                        || active_value & !mask != 0)
                 {
                     return Err(format!(
                         "input {} has an invalid serial status register or mask",
@@ -1712,6 +2080,10 @@ impl FirmwareControlIds {
             return Err("generated input document does not retain every scanner row".into());
         }
         for (control_id, binding) in physical.bindings() {
+            // An aperture-ring position reads the mounted lens, not a firmware input.
+            if matches!(binding, InputBinding::LensApertureRing { .. }) {
+                continue;
+            }
             self.input(&control_id, binding)?;
         }
         for (connection_id, interface) in &self.interfaces {
@@ -1804,6 +2176,9 @@ impl FirmwareControlIds {
                 }
                 input.event
             }
+            InputBinding::LensApertureRing { .. } => {
+                return Err("a lens aperture-ring position is not a firmware input".into());
+            }
         };
         let mut matches = self.inputs.iter().filter(|input| input.event == event
             && matches!(&input.target, InputTarget::Control { control_id: owner } if owner == control_id));
@@ -1831,7 +2206,9 @@ impl FirmwareControlIds {
         if let InputBinding::ScannerRow { row } = binding
             && (input.id != *row || input.scanner.is_none())
         {
-            return Err(format!("firmware input {row} is not the declared scanner row"));
+            return Err(format!(
+                "firmware input {row} is not the declared scanner row"
+            ));
         }
         Ok(input)
     }
@@ -1982,6 +2359,32 @@ mod tests {
         )
         .unwrap();
         assert!(!overflow.bounds_valid());
+
+        // Mixed ADC + GPIO contact conjunction (e.g. analog stick with active-low detect contact).
+        let mixed = json!({"kind":"adc_conjunction","callback":4096,"expected_result":1,
+        "terms":[
+            {"connection_id":"axis","interval":{"kind":"literal","lower":0,"upper":4095,
+                "unless":[{"kind":"configuration_u16","lower":13990,"upper":13988}]}},
+            {"connection_id":"detect","expected_level":false}
+        ]});
+        let parsed: ElectricalInput = serde_json::from_value(mixed.clone()).unwrap();
+        parsed.validate_conjunction().unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), mixed);
+
+        // Pure-GPIO conjunction is rejected (use gpio_contacts instead), as are nested exclusions.
+        for bad in [
+            json!({"kind":"adc_conjunction","callback":4096,"expected_result":1,
+                "terms":[{"connection_id":"a","expected_level":false},{"connection_id":"b","expected_level":true}]}),
+            json!({"kind":"adc_conjunction","callback":4096,"expected_result":1,
+            "terms":[
+                {"connection_id":"axis","interval":{"kind":"literal","lower":0,"upper":4095,
+                    "unless":[{"kind":"literal","lower":10,"upper":20,"unless":[{"kind":"literal","lower":12,"upper":14}]}]}},
+                {"connection_id":"detect","expected_level":false}
+            ]}),
+        ] {
+            let input: ElectricalInput = serde_json::from_value(bad).unwrap();
+            assert!(input.validate_conjunction().is_err());
+        }
     }
 
     #[test]

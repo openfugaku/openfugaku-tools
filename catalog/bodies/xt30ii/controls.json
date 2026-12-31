@@ -47,7 +47,7 @@
       258
     ]
   },
-  "analog_levels": null,
+  "analog_levels": 4096,
   "boot": {
     "sd": {
       "usb": false,
@@ -69,444 +69,170 @@
     }
   },
   "controls": {
-    "exposure_compensation_dial": {
-      "name": "Exposure compensation dial",
-      "location": "top",
-      "manual_page": 5,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": false,
-      "default_function": "Adjust exposure compensation; at C, use the front command dial.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "positions",
-          "positions": [
-            {
-              "id": "-3",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "-2",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "-1",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "0",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "+1",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "+2",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "+3",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "C",
-              "key": null,
-              "asserted": null
-            }
-          ]
-        },
-        "press": null,
-        "endless": null
-      },
-      "positions": [
-        {
-          "id": "-3",
-          "label": "-3",
-          "description": null
-        },
-        {
-          "id": "-2",
-          "label": "-2",
-          "description": null
-        },
-        {
-          "id": "-1",
-          "label": "-1",
-          "description": null
-        },
-        {
-          "id": "0",
-          "label": "0",
-          "description": null
-        },
-        {
-          "id": "+1",
-          "label": "+1",
-          "description": null
-        },
-        {
-          "id": "+2",
-          "label": "+2",
-          "description": null
-        },
-        {
-          "id": "+3",
-          "label": "+3",
-          "description": null
-        },
-        {
-          "id": "C",
-          "label": "C",
-          "description": null
-        }
+    "ae_l_button": {
+      "name": "AE-L (exposure lock) button",
+      "location": "rear",
+      "manual_page": 83,
+      "face": "AE-L",
+      "connection_ids": [
+        "controls-adc-11"
       ],
-      "short_name": "EV"
-    },
-    "shutter_button": {
-      "name": "Shutter button",
-      "location": "top",
-      "manual_page": 43,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
+      "assignable": true,
       "pushable": true,
-      "default_function": "Half-press to lock focus and exposure when SHUTTER AF and SHUTTER AE are on; press fully to take a picture or start/stop movie recording.",
-      "role": null,
+      "default_function": "Lock exposure.",
       "mechanical": false,
       "behavior": {
-        "kind": "shutter",
-        "stages": {
-          "half_press": null,
-          "full_press": null
+        "kind": "button",
+        "press": {
+          "kind": "scanner_row",
+          "row": "row-69"
         }
-      },
-      "positions": [],
-      "short_name": "SHUTTER"
+      }
+    },
+    "af_l_button": {
+      "name": "AF-L (focus lock) button",
+      "location": "rear",
+      "manual_page": 83,
+      "face": "AF-L",
+      "connection_ids": [
+        "controls-adc-11"
+      ],
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Lock focus.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "scanner_row",
+          "row": "row-68"
+        }
+      }
     },
     "auto_mode_selector_lever": {
       "name": "Auto mode selector lever",
       "location": "top",
       "manual_page": 6,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
+      "short_name": "AUTO",
+      "connection_ids": [
+        "controls-adc-11"
+      ],
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "M",
+          "label": "M"
+        },
+        {
+          "id": "AUTO",
+          "label": "AUTO"
+        }
+      ],
       "default_function": "Switch between P, S, A, and M modes and AUTO mode.",
-      "role": null,
       "mechanical": false,
       "behavior": {
         "kind": "lever",
         "positions": [
           {
             "id": "M",
-            "key": null,
-            "asserted": null
+            "key": {
+              "kind": "scanner_row",
+              "row": "row-74"
+            },
+            "asserted": true
           },
           {
             "id": "AUTO",
-            "key": null,
-            "asserted": null
+            "key": {
+              "kind": "scanner_row",
+              "row": "row-75"
+            },
+            "asserted": true
           }
-        ],
-        "momentary": null
-      },
-      "positions": [
-        {
-          "id": "M",
-          "label": "M",
-          "description": null
-        },
-        {
-          "id": "AUTO",
-          "label": "AUTO",
-          "description": null
-        }
-      ],
-      "short_name": "AUTO"
+        ]
+      }
     },
-    "shutter_speed_dial": {
-      "name": "Shutter speed dial",
-      "location": "top",
-      "manual_page": 4,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
+    "battery_chamber_cover_latch": {
+      "name": "Battery-chamber cover latch",
+      "location": "bottom",
+      "manual_page": 30,
+      "short_name": "COVER",
       "assignable": false,
       "pushable": false,
-      "default_function": "Choose the shutter speed; A selects automatic shutter speed, T selects time exposure, and B selects bulb exposure.",
-      "role": null,
+      "default_function": "Slide to open the battery-chamber cover.",
+      "mechanical": true
+    },
+    "battery_latch": {
+      "name": "Battery latch",
+      "location": "bottom",
+      "manual_page": 31,
+      "short_name": "BATTERY",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Press to the side to release the battery for removal.",
+      "mechanical": true
+    },
+    "delete_button": {
+      "name": "Delete button",
+      "location": "rear",
+      "manual_page": 45,
+      "icon": "delete",
+      "connection_ids": [
+        "controls-gpio-0-14"
+      ],
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Delete pictures during playback.",
       "mechanical": false,
       "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "positions",
-          "positions": [
-            {
-              "id": "B",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "T",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "1",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "2",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "4",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "8",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "15",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "30",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "60",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "125",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "180X",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "250",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "500",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "1000",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "2000",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "4000",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "A",
-              "key": null,
-              "asserted": null
-            }
-          ]
-        },
-        "press": null,
-        "endless": null
-      },
-      "positions": [
-        {
-          "id": "B",
-          "label": "B",
-          "description": null
-        },
-        {
-          "id": "T",
-          "label": "T",
-          "description": null
-        },
-        {
-          "id": "1",
-          "label": "1",
-          "description": null
-        },
-        {
-          "id": "2",
-          "label": "2",
-          "description": null
-        },
-        {
-          "id": "4",
-          "label": "4",
-          "description": null
-        },
-        {
-          "id": "8",
-          "label": "8",
-          "description": null
-        },
-        {
-          "id": "15",
-          "label": "15",
-          "description": null
-        },
-        {
-          "id": "30",
-          "label": "30",
-          "description": null
-        },
-        {
-          "id": "60",
-          "label": "60",
-          "description": null
-        },
-        {
-          "id": "125",
-          "label": "125",
-          "description": null
-        },
-        {
-          "id": "180X",
-          "label": "180X",
-          "description": null
-        },
-        {
-          "id": "250",
-          "label": "250",
-          "description": null
-        },
-        {
-          "id": "500",
-          "label": "500",
-          "description": null
-        },
-        {
-          "id": "1000",
-          "label": "1000",
-          "description": null
-        },
-        {
-          "id": "2000",
-          "label": "2000",
-          "description": null
-        },
-        {
-          "id": "4000",
-          "label": "4000",
-          "description": null
-        },
-        {
-          "id": "A",
-          "label": "A",
-          "description": null
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DELETE"
         }
+      }
+    },
+    "diopter_adjustment_control": {
+      "name": "Diopter adjustment control",
+      "location": "rear",
+      "manual_page": 9,
+      "short_name": "DIOPTER",
+      "assignable": false,
+      "pushable": false,
+      "default_function": "Adjust viewfinder focus.",
+      "mechanical": true
+    },
+    "disp_back_button": {
+      "name": "DISP (display)/BACK button",
+      "location": "rear",
+      "manual_page": 20,
+      "face": "DISP/BACK",
+      "connection_ids": [
+        "controls-adc-5"
       ],
-      "short_name": "SPEED"
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Control indicators in the viewfinder and LCD monitor; go back in menus.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DISP_B"
+        }
+      }
     },
     "drive_dial": {
       "name": "Drive dial",
       "location": "top",
       "manual_page": 5,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
+      "short_name": "DRIVE",
+      "connection_ids": [
+        "controls-adc-1"
+      ],
       "assignable": false,
       "pushable": false,
-      "default_function": "Choose a drive mode: movie, bracketing, burst, advanced filter, multiple exposure, panorama, or single frame.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "positions",
-          "positions": [
-            {
-              "id": "movie",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "BKT1",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "BKT2",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "CH",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "CL",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "S",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "Adv.1",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "Adv.2",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "multiple_exposure",
-              "key": null,
-              "asserted": null
-            },
-            {
-              "id": "panorama",
-              "key": null,
-              "asserted": null
-            }
-          ]
-        },
-        "press": null,
-        "endless": null
-      },
       "positions": [
         {
           "id": "movie",
@@ -515,38 +241,31 @@
         },
         {
           "id": "BKT1",
-          "label": "BKT1",
-          "description": null
+          "label": "BKT1"
         },
         {
           "id": "BKT2",
-          "label": "BKT2",
-          "description": null
+          "label": "BKT2"
         },
         {
           "id": "CH",
-          "label": "CH",
-          "description": null
+          "label": "CH"
         },
         {
           "id": "CL",
-          "label": "CL",
-          "description": null
+          "label": "CL"
         },
         {
           "id": "S",
-          "label": "S",
-          "description": null
+          "label": "S"
         },
         {
           "id": "Adv.1",
-          "label": "Adv.1",
-          "description": null
+          "label": "Adv.1"
         },
         {
           "id": "Adv.2",
-          "label": "Adv.2",
-          "description": null
+          "label": "Adv.2"
         },
         {
           "id": "multiple_exposure",
@@ -559,455 +278,835 @@
           "description": "Follow an on-screen guide to create a panorama."
         }
       ],
-      "short_name": "DRIVE"
+      "default_function": "Choose a drive mode: movie, bracketing, burst, advanced filter, multiple exposure, panorama, or single frame.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            {
+              "id": "movie",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-MOV"
+              },
+              "asserted": true
+            },
+            {
+              "id": "BKT1",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-BKT"
+              },
+              "asserted": true
+            },
+            {
+              "id": "BKT2",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-53"
+              },
+              "asserted": true
+            },
+            {
+              "id": "CH",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-C_H"
+              },
+              "asserted": true
+            },
+            {
+              "id": "CL",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-C_L"
+              },
+              "asserted": true
+            },
+            {
+              "id": "S",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-ONE"
+              },
+              "asserted": true
+            },
+            {
+              "id": "Adv.1",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-ADV"
+              },
+              "asserted": true
+            },
+            {
+              "id": "Adv.2",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-47"
+              },
+              "asserted": true
+            },
+            {
+              "id": "multiple_exposure",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-MULTI"
+              },
+              "asserted": true
+            },
+            {
+              "id": "panorama",
+              "key": {
+                "kind": "debug_key",
+                "name": "DRV-PANO"
+              },
+              "asserted": true
+            }
+          ]
+        }
+      }
+    },
+    "exposure_compensation_dial": {
+      "name": "Exposure compensation dial",
+      "location": "top",
+      "manual_page": 5,
+      "short_name": "EV",
+      "connection_ids": [
+        "controls-adc-7"
+      ],
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "-3",
+          "label": "-3"
+        },
+        {
+          "id": "-2",
+          "label": "-2"
+        },
+        {
+          "id": "-1",
+          "label": "-1"
+        },
+        {
+          "id": "0",
+          "label": "0"
+        },
+        {
+          "id": "+1",
+          "label": "+1"
+        },
+        {
+          "id": "+2",
+          "label": "+2"
+        },
+        {
+          "id": "+3",
+          "label": "+3"
+        },
+        {
+          "id": "C",
+          "label": "C"
+        }
+      ],
+      "default_function": "Adjust exposure compensation; at C, use the front command dial.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            {
+              "id": "-3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-3.0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-2",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-2.0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-1",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-1.0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "0",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D=0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+1",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+1.0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+2",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+2.0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+3.0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "C",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D=C"
+              },
+              "asserted": true
+            }
+          ]
+        }
+      }
     },
     "flash_pop_up_lever": {
       "name": "Flash pop-up lever",
       "location": "top",
       "manual_page": 98,
-      "face": null,
       "icon": "flash",
-      "connection_ids": [],
+      "connection_ids": [
+        "controls-gpio-8-4"
+      ],
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "raised",
+          "label": "Raised"
+        },
+        {
+          "id": "lowered",
+          "label": "Lowered"
+        }
+      ],
       "default_function": "Raise the built-in flash.",
-      "role": null,
       "mechanical": false,
       "behavior": {
         "kind": "lever",
-        "positions": [],
-        "momentary": null
-      },
-      "positions": []
-    },
-    "focus_mode_selector": {
-      "name": "Focus mode selector",
-      "location": "front",
-      "manual_page": 65,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": false,
-      "default_function": "Choose single AF, continuous AF, or manual focus.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "switch",
         "positions": [
           {
-            "id": "S",
-            "key": null,
-            "asserted": null
+            "id": "raised",
+            "key": {
+              "kind": "debug_key",
+              "name": "POP"
+            },
+            "asserted": true
           },
           {
-            "id": "C",
-            "key": null,
-            "asserted": null
-          },
-          {
-            "id": "M",
-            "key": null,
-            "asserted": null
+            "id": "lowered",
+            "key": {
+              "kind": "debug_key",
+              "name": "POP"
+            },
+            "asserted": false
           }
         ]
-      },
-      "positions": [
-        {
-          "id": "S",
-          "label": "S",
-          "description": null
-        },
-        {
-          "id": "C",
-          "label": "C",
-          "description": null
-        },
-        {
-          "id": "M",
-          "label": "M",
-          "description": null
-        }
-      ],
-      "short_name": "FOCUS"
-    },
-    "lens_release_button": {
-      "name": "Lens release button",
-      "location": "front",
-      "manual_page": 29,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": true,
-      "default_function": "Release the lens for removal.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": [],
-      "short_name": "LENS"
-    },
-    "front_command_dial": {
-      "name": "Front command dial",
-      "location": "top",
-      "manual_page": 7,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "Rotate to select menu tabs, adjust aperture or exposure compensation, choose an auto-mode scene, adjust sensitivity, or view pictures; press to cycle front-dial roles or hold to choose a command-dial setting.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "steps",
-          "decrease": null,
-          "increase": null
-        },
-        "press": null,
-        "endless": null
-      },
-      "positions": [],
-      "short_name": "FRONT DIAL"
-    },
-    "on_off_switch": {
-      "name": "ON/OFF switch",
-      "location": "top",
-      "manual_page": 35,
-      "face": "ON/OFF",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": false,
-      "default_function": "Turn the camera on or off.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "switch",
-        "positions": [
-          {
-            "id": "ON",
-            "key": null,
-            "asserted": null
-          },
-          {
-            "id": "OFF",
-            "key": null,
-            "asserted": null
-          }
-        ]
-      },
-      "positions": [
-        {
-          "id": "ON",
-          "label": "ON",
-          "description": null
-        },
-        {
-          "id": "OFF",
-          "label": "OFF",
-          "description": null
-        }
-      ]
+      }
     },
     "fn1_button": {
       "name": "Fn1 button",
       "location": "top",
       "manual_page": 255,
       "face": "Fn1",
-      "icon": null,
-      "connection_ids": [],
+      "connection_ids": [
+        "controls-adc-11"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "PERFORMANCE.",
-      "role": null,
       "mechanical": false,
       "behavior": {
         "kind": "button",
-        "press": null
-      },
-      "positions": []
+        "press": {
+          "kind": "debug_key",
+          "name": "FUNCTION"
+        }
+      }
     },
-    "delete_button": {
-      "name": "Delete button",
-      "location": "rear",
-      "manual_page": 45,
-      "face": null,
-      "icon": "delete",
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": true,
-      "default_function": "Delete pictures during playback.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
-    },
-    "playback_button": {
-      "name": "Playback button",
-      "location": "rear",
-      "manual_page": 44,
-      "face": null,
-      "icon": "playback",
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": true,
-      "default_function": "View pictures full frame.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
-    },
-    "diopter_adjustment_control": {
-      "name": "Diopter adjustment control",
-      "location": "rear",
-      "manual_page": 9,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
+    "focus_mode_selector": {
+      "name": "Focus mode selector",
+      "location": "front",
+      "manual_page": 65,
+      "short_name": "FOCUS",
+      "connection_ids": [
+        "controls-contacts-15-2-15-3"
+      ],
       "assignable": false,
       "pushable": false,
-      "default_function": "Adjust viewfinder focus.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "steps",
-          "decrease": null,
-          "increase": null
+      "positions": [
+        {
+          "id": "S",
+          "label": "S"
         },
-        "press": null,
-        "endless": null
-      },
-      "positions": [],
-      "short_name": "DIOPTER"
-    },
-    "view_mode_button": {
-      "name": "VIEW MODE button",
-      "location": "rear",
-      "manual_page": 14,
-      "face": "VIEW/MODE",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "Cycle through shooting or playback display modes.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
-    },
-    "ae_l_button": {
-      "name": "AE-L (exposure lock) button",
-      "location": "rear",
-      "manual_page": 83,
-      "face": "AE-L",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "Lock exposure.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
-    },
-    "rear_command_dial": {
-      "name": "Rear command dial",
-      "location": "rear",
-      "manual_page": 7,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "Rotate to highlight menu items, choose shutter speed or quick-menu values, adjust focus-frame size, or zoom in playback; the center is assigned FOCUS CHECK by default.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "steps",
-          "decrease": null,
-          "increase": null
+        {
+          "id": "C",
+          "label": "C"
         },
-        "press": null,
-        "endless": null
-      },
-      "positions": [],
-      "short_name": "REAR DIAL"
-    },
-    "af_l_button": {
-      "name": "AF-L (focus lock) button",
-      "location": "rear",
-      "manual_page": 83,
-      "face": "AF-L",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "Lock focus.",
-      "role": null,
+        {
+          "id": "M",
+          "label": "M"
+        }
+      ],
+      "default_function": "Choose single AF, continuous AF, or manual focus.",
       "mechanical": false,
       "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
-    },
-    "q_button": {
-      "name": "Q (quick menu) button",
-      "location": "rear",
-      "manual_page": 249,
-      "face": "Q",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "Display the quick menu.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
+        "kind": "switch",
+        "positions": [
+          {
+            "id": "S",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_A"
+            },
+            "asserted": true
+          },
+          {
+            "id": "C",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_C"
+            },
+            "asserted": true
+          },
+          {
+            "id": "M",
+            "key": {
+              "kind": "debug_key",
+              "name": "MF_AF_M"
+            },
+            "asserted": true
+          }
+        ]
+      }
     },
     "focus_stick": {
       "name": "Focus stick (focus lever)",
       "location": "rear",
       "manual_page": 4,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
+      "short_name": "FOCUS",
+      "connection_ids": [
+        "controls-adc-9",
+        "controls-adc-5"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Tilt or press to select the focus area; it can also navigate menus.",
-      "role": null,
       "mechanical": false,
       "behavior": {
         "kind": "pad",
         "directions": {
-          "up": null,
-          "down": null,
-          "left": null,
-          "right": null
+          "up": {
+            "kind": "debug_key",
+            "name": "8DIR_U"
+          },
+          "down": {
+            "kind": "debug_key",
+            "name": "8DIR_D"
+          },
+          "left": {
+            "kind": "debug_key",
+            "name": "8DIR_L"
+          },
+          "right": {
+            "kind": "debug_key",
+            "name": "8DIR_R"
+          }
         },
-        "press": null
-      },
-      "positions": [],
-      "short_name": "FOCUS"
+        "press": {
+          "kind": "debug_key",
+          "name": "8DIR_PUSH"
+        }
+      }
+    },
+    "front_command_dial": {
+      "name": "Front command dial",
+      "location": "top",
+      "manual_page": 7,
+      "short_name": "FRONT DIAL",
+      "connection_ids": [
+        "xt30ii-front-dial-count",
+        "controls-adc-11"
+      ],
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Rotate to select menu tabs, adjust aperture or exposure compensation, choose an auto-mode scene, adjust sensitivity, or view pictures; press to cycle front-dial roles or hold to choose a command-dial setting.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "CMD2_L"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "CMD2_R"
+          }
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "CMD2_PUSH"
+        },
+        "endless": true
+      }
+    },
+    "lcd_touchscreen": {
+      "name": "Touch screen",
+      "location": "rear",
+      "manual_page": 9,
+      "assignable": true,
+      "pushable": false,
+      "default_function": "Use touch for shooting, focus-area selection, function selection, movie-optimized control, and playback.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "touch"
+      }
+    },
+    "lens_release_button": {
+      "name": "Lens release button",
+      "location": "front",
+      "manual_page": 29,
+      "short_name": "LENS",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Release the lens for removal.",
+      "mechanical": true
     },
     "menu_ok_button": {
       "name": "MENU/OK button",
       "location": "rear",
       "manual_page": 19,
       "face": "MENU/OK",
-      "icon": null,
-      "connection_ids": [],
+      "connection_ids": [
+        "controls-adc-5"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Display menus; select menu items.",
-      "role": null,
       "mechanical": false,
       "behavior": {
         "kind": "button",
-        "press": null
-      },
-      "positions": []
+        "press": {
+          "kind": "debug_key",
+          "name": "EXE_M"
+        }
+      }
     },
-    "disp_back_button": {
-      "name": "DISP (display)/BACK button",
+    "on_off_switch": {
+      "name": "ON/OFF switch",
+      "location": "top",
+      "manual_page": 35,
+      "face": "ON/OFF",
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "ON",
+          "label": "ON"
+        },
+        {
+          "id": "OFF",
+          "label": "OFF"
+        }
+      ],
+      "default_function": "Turn the camera on or off.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "switch",
+        "positions": [
+          {
+            "id": "ON"
+          },
+          {
+            "id": "OFF"
+          }
+        ]
+      }
+    },
+    "playback_button": {
+      "name": "Playback button",
       "location": "rear",
-      "manual_page": 20,
-      "face": "DISP/BACK",
-      "icon": null,
-      "connection_ids": [],
+      "manual_page": 44,
+      "icon": "playback",
+      "connection_ids": [
+        "controls-gpio-8-6"
+      ],
       "assignable": false,
       "pushable": true,
-      "default_function": "Control indicators in the viewfinder and LCD monitor; go back in menus.",
-      "role": null,
+      "default_function": "View pictures full frame.",
       "mechanical": false,
       "behavior": {
         "kind": "button",
-        "press": null
-      },
-      "positions": []
+        "press": {
+          "kind": "debug_key",
+          "name": "K_PLAY"
+        }
+      }
     },
-    "lcd_touchscreen": {
-      "name": "Touch screen",
+    "q_button": {
+      "name": "Q (quick menu) button",
       "location": "rear",
-      "manual_page": 9,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
+      "manual_page": 249,
+      "face": "Q",
+      "connection_ids": [
+        "controls-adc-5"
+      ],
       "assignable": true,
-      "pushable": false,
-      "default_function": "Use touch for shooting, focus-area selection, function selection, movie-optimized control, and playback.",
-      "role": null,
+      "pushable": true,
+      "default_function": "Display the quick menu.",
       "mechanical": false,
       "behavior": {
-        "kind": "touch"
-      },
-      "positions": []
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_Q"
+        }
+      }
     },
-    "battery_chamber_cover_latch": {
-      "name": "Battery-chamber cover latch",
-      "location": "bottom",
-      "manual_page": 30,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": false,
-      "default_function": "Slide to open the battery-chamber cover.",
-      "role": null,
+    "rear_command_dial": {
+      "name": "Rear command dial",
+      "location": "rear",
+      "manual_page": 7,
+      "short_name": "REAR DIAL",
+      "connection_ids": [
+        "xt30ii-rear-dial-count",
+        "xt30ii-rear-dial-press"
+      ],
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Rotate to highlight menu items, choose shutter speed or quick-menu values, adjust focus-frame size, or zoom in playback; the center is assigned FOCUS CHECK by default.",
       "mechanical": false,
       "behavior": {
-        "kind": "lever",
-        "positions": [],
-        "momentary": null
-      },
-      "positions": [],
-      "short_name": "COVER"
+        "kind": "dial",
+        "motion": {
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "CMD_LEFT"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "CMD_RIGHT"
+          }
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "CMD_PUSH"
+        },
+        "endless": true
+      }
     },
-    "battery_latch": {
-      "name": "Battery latch",
-      "location": "bottom",
-      "manual_page": 31,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
+    "shutter_button": {
+      "name": "Shutter button",
+      "location": "top",
+      "manual_page": 43,
+      "short_name": "SHUTTER",
+      "connection_ids": [
+        "controls-gpio-0-0",
+        "controls-gpio-0-1"
+      ],
       "assignable": false,
       "pushable": true,
-      "default_function": "Press to the side to release the battery for removal.",
-      "role": null,
+      "default_function": "Half-press to lock focus and exposure when SHUTTER AF and SHUTTER AE are on; press fully to take a picture or start/stop movie recording.",
       "mechanical": false,
       "behavior": {
-        "kind": "lever",
-        "positions": [],
-        "momentary": null
-      },
-      "positions": [],
-      "short_name": "BATTERY"
+        "kind": "shutter",
+        "stages": {
+          "full_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            },
+            {
+              "kind": "debug_key",
+              "name": "S2"
+            }
+          ],
+          "half_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            }
+          ]
+        }
+      }
+    },
+    "shutter_speed_dial": {
+      "name": "Shutter speed dial",
+      "location": "top",
+      "manual_page": 4,
+      "short_name": "SPEED",
+      "connection_ids": [
+        "controls-adc-6"
+      ],
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "B",
+          "label": "B"
+        },
+        {
+          "id": "T",
+          "label": "T"
+        },
+        {
+          "id": "1",
+          "label": "1"
+        },
+        {
+          "id": "2",
+          "label": "2"
+        },
+        {
+          "id": "4",
+          "label": "4"
+        },
+        {
+          "id": "8",
+          "label": "8"
+        },
+        {
+          "id": "15",
+          "label": "15"
+        },
+        {
+          "id": "30",
+          "label": "30"
+        },
+        {
+          "id": "60",
+          "label": "60"
+        },
+        {
+          "id": "125",
+          "label": "125"
+        },
+        {
+          "id": "180X",
+          "label": "180X"
+        },
+        {
+          "id": "250",
+          "label": "250"
+        },
+        {
+          "id": "500",
+          "label": "500"
+        },
+        {
+          "id": "1000",
+          "label": "1000"
+        },
+        {
+          "id": "2000",
+          "label": "2000"
+        },
+        {
+          "id": "4000",
+          "label": "4000"
+        },
+        {
+          "id": "A",
+          "label": "A"
+        }
+      ],
+      "default_function": "Choose the shutter speed; A selects automatic shutter speed, T selects time exposure, and B selects bulb exposure.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            {
+              "id": "B",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-B"
+              },
+              "asserted": true
+            },
+            {
+              "id": "T",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-T"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/1"
+              },
+              "asserted": true
+            },
+            {
+              "id": "2",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/2"
+              },
+              "asserted": true
+            },
+            {
+              "id": "4",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/4"
+              },
+              "asserted": true
+            },
+            {
+              "id": "8",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/8"
+              },
+              "asserted": true
+            },
+            {
+              "id": "15",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/15"
+              },
+              "asserted": true
+            },
+            {
+              "id": "30",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/30"
+              },
+              "asserted": true
+            },
+            {
+              "id": "60",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/60"
+              },
+              "asserted": true
+            },
+            {
+              "id": "125",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/125"
+              },
+              "asserted": true
+            },
+            {
+              "id": "180X",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-38"
+              },
+              "asserted": true
+            },
+            {
+              "id": "250",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/250"
+              },
+              "asserted": true
+            },
+            {
+              "id": "500",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/500"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/1000"
+              },
+              "asserted": true
+            },
+            {
+              "id": "2000",
+              "key": {
+                "kind": "scanner_row",
+                "row": "row-42"
+              },
+              "asserted": true
+            },
+            {
+              "id": "4000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/4000"
+              },
+              "asserted": true
+            },
+            {
+              "id": "A",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-A"
+              },
+              "asserted": true
+            }
+          ]
+        }
+      }
+    },
+    "view_mode_button": {
+      "name": "VIEW MODE button",
+      "location": "rear",
+      "manual_page": 14,
+      "face": "VIEW/MODE",
+      "connection_ids": [
+        "controls-gpio-8-5"
+      ],
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Cycle through shooting or playback display modes.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "scanner_row",
+          "row": "row-78"
+        }
+      }
     }
   }
 }

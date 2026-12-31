@@ -24,7 +24,7 @@ pub struct ControlLadder {
     /// Number of distinct values the firmware reads on this wire.
     pub levels: u16,
     /// Value read while no control of this ladder is held, when established.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub released: Option<u16>,
     /// Evidence for the wire, its resolution and any released value.
     pub basis: String,
@@ -186,23 +186,22 @@ mod tests {
     fn document(ladders: Value) -> Value {
         let control = |behavior: Value, pushable: bool| {
             json!({"name":"Documented control","location":"rear","face":"KEY",
-                "connection_ids":[],"assignable":false,"pushable":pushable,"positions":[
-                    {"id":"S","label":"S","description":null}],
+                "assignable":false,"pushable":pushable,"positions":[
+                    {"id":"S","label":"S"}],
                 "mechanical":false,"behavior":behavior})
         };
         json!({
             "$schema":PHYSICAL_CONTROLS_SCHEMA_URI,"schema":1,"id":"body-controls","body_id":"body",
             "manual":{"url":"https://example.com/manual","title":"Camera manual","pages":[3]},
-            "analog_levels":null,
             "controls":{
-                "ok":control(json!({"kind":"button","press":null}), true),
-                "back":control(json!({"kind":"button","press":null}), true),
+                "ok":control(json!({"kind":"button"}), true),
+                "back":control(json!({"kind":"button"}), true),
                 "stick":control(json!({"kind":"pad","directions":{
-                    "up":null,"down":null,"left":null,"right":null},"press":null}), true),
-                "dial":control(json!({"kind":"dial","motion":{"kind":"steps",
-                    "decrease":null,"increase":null},"press":null,"endless":true}), false),
+                    "up":null,"down":null,"left":null,"right":null}}), true),
+                "dial":control(json!({"kind":"dial","motion":{"kind":"steps"},
+                    "endless":true}), false),
                 "mode":control(json!({"kind":"switch","positions":[
-                    {"id":"S","key":null,"asserted":null}]}), false)
+                    {"id":"S"}]}), false)
             },
             "ladders":ladders
         })
@@ -214,8 +213,12 @@ mod tests {
     }
 
     fn register(register: u8, released: Value, rungs: Value) -> Value {
-        json!({"wire":{"kind":"power_controller_register","register":register},
-            "levels":1024,"released":released,"basis":"reader masks 10 bits","rungs":rungs})
+        let mut value = json!({"wire":{"kind":"power_controller_register","register":register},
+            "levels":1024,"basis":"reader masks 10 bits","rungs":rungs});
+        if !released.is_null() {
+            value["released"] = released;
+        }
+        value
     }
 
     fn check(ladders: Value) -> Result<PhysicalControls, String> {
@@ -346,6 +349,7 @@ mod tests {
                 LadderWire::Adc { channel: 14 },
                 LadderWire::PowerControllerRegister { register: 0x34 },
                 LadderWire::PowerControllerRegister { register: 0x35 },
+                LadderWire::Adc { channel: 11 },
             ]
         );
         assert!(
@@ -354,8 +358,12 @@ mod tests {
                 .iter()
                 .all(|ladder| ladder.released.is_none())
         );
-        // Playback shares ADC11 with the focus-mode switch and has no band of its own.
-        for unestablished in ["playback_button", "focus_mode_selector", "shutter_button"] {
+        // Playback shares ADC11 with the focus-mode switch: only its band with
+        // the switch at C (the run's ADC11 input) is declared.
+        let (ladder, play) = controls.ladder_rung("playback_button").unwrap();
+        assert_eq!(ladder.wire, LadderWire::Adc { channel: 11 });
+        assert_eq!((play.band_low, play.band_high), (2102, 2325));
+        for unestablished in ["focus_mode_selector", "shutter_button"] {
             assert!(
                 controls.ladder_rung(unestablished).is_none(),
                 "{unestablished}"
@@ -393,5 +401,44 @@ mod tests {
         let unknown_wire = json!([{"wire":{"kind":"gpio","port":1},"levels":2,"released":null,
             "basis":"x","rungs":[rung("ok", 0, 0, 0)]}]);
         assert!(check(unknown_wire).is_err());
+    }
+
+    #[test]
+    fn xt3_ladders_hold_the_measured_button_identities() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../catalog/bodies/xt3/controls.json"
+        );
+        let document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let controls = PhysicalControls::decode_document(&document, path).unwrap();
+        controls.validate().unwrap();
+        let wires: Vec<_> = controls.ladders.iter().map(|ladder| ladder.wire).collect();
+        assert_eq!(
+            wires,
+            [
+                LadderWire::Adc { channel: 3 },
+                LadderWire::Adc { channel: 9 },
+                LadderWire::Adc { channel: 11 },
+            ]
+        );
+        let released: Vec<_> = controls
+            .ladders
+            .iter()
+            .map(|ladder| ladder.released)
+            .collect();
+        assert_eq!(released, [Some(4088), Some(4093), Some(4093)]);
+        // The focus lever tilts on ADC 9 and presses on ADC 3.
+        let (lever, rung) = controls.ladder_rung("focus_stick.up").unwrap();
+        assert_eq!(lever.wire, LadderWire::Adc { channel: 9 });
+        assert_eq!(rung.sample, 1566);
+        let (press, rung) = controls.ladder_rung("focus_stick").unwrap();
+        assert_eq!(press.wire, LadderWire::Adc { channel: 3 });
+        assert_eq!(rung.sample, 2893);
+        // MENU/OK is the one rung whose accepted band was located.
+        let (_, menu) = controls.ladder_rung("menu_ok_button").unwrap();
+        assert_eq!(
+            (menu.band_low, menu.band_high, menu.sample),
+            (1071, 1540, 1236)
+        );
     }
 }

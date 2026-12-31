@@ -1,25 +1,57 @@
 import { prepareDefaultScene } from '../../scripts/assets/default-scene.ts';
+import { prepareScenePreviews } from '../../scripts/assets/scene-previews.ts';
 
 import { uiLint } from '../../packages/emulator-ui/lint';
 import { runtimeHeaders } from './src/security';
+import compression from 'compression';
 import { defineConfig } from 'vite-plus';
 import { loadEnv, normalizePath, type Plugin, type Connect } from 'vite';
 import solid from '@solidjs/vite-plugin';
 import tailwindcss from '@tailwindcss/vite';
+import { previewLicenseFiles, sbomInputs } from './scripts/sbom/vite';
 import { wasmProofRoute } from './scripts/wasm-proof-route';
+import { loadReleaseData } from './scripts/release-data.ts';
 import { localReleases } from './scripts/local-releases.ts';
-import { localMedia, previewMedia } from './scripts/local-media.ts';
+import { localCommunity } from './scripts/local-community.ts';
+import { localMedia, siteFeatureMedia } from './scripts/local-media.ts';
 import { localReviewFiles } from './scripts/local-review-files.ts';
 import { simulatorReports } from './scripts/local-reports.ts';
 import { directoryRoute } from './src/directory-route.ts';
 import { browserDiagnostics } from './scripts/browser-diagnostics.ts';
+import { siteSdkDocs } from './scripts/sdk-docs.ts';
+import { siteFilmEditorDemo } from './scripts/film-editor-demo.ts';
+import { SHARING_WORKER_ORIGIN, SHARING_WORKER_PATHS } from './scripts/sharing-worker.ts';
 import { execFileSync } from 'node:child_process';
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createGzip } from 'node:zlib';
 import { stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 
 await prepareDefaultScene();
+await prepareScenePreviews();
+
+// The development preview starts the sharing Worker from apps/usb-sharing with
+// wrangler dev and serves its public paths under the preview's own origin.
+const sharingWorker = {
+  target: SHARING_WORKER_ORIGIN,
+  changeOrigin: true,
+  // Every public Worker route checks Origin, including the firmware proxy.
+  headers: { Origin: SHARING_WORKER_ORIGIN },
+};
+const sharingProxies = Object.fromEntries(
+  SHARING_WORKER_PATHS.map((route) => [route, sharingWorker]),
+);
+
+/** The sharing Worker's origin: the public server, or the preview's own origin
+ * (empty, so the client sends site-relative URLs through the preview server). */
+function sharingOrigin(mode: string, command: string): string {
+  const configured = loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_SHARING_ORIGIN;
+  if (configured) return new URL(configured).origin;
+  // Tests check the production contract; preview builds and servers use theirs.
+  return mode === 'test' || (command === 'build' && mode !== 'local-preview')
+    ? 'https://share.fujimod.com'
+    : '';
+}
 
 // Set these before custom routes can finish a response, including proof pages
 // and runtime mounts that bypass Vite's static-response headers.
@@ -165,15 +197,6 @@ function localArtifacts(env: Record<string, string>): Plugin {
     configurePreviewServer: (server) => configure(server.middlewares),
   };
 }
-// Feature media by card: an opt-in local directory, else the staged site assets.
-function featureMedia(env: Record<string, string>, development: boolean) {
-  const media = development
-    ? previewMedia(env.FUJIMOD_MEDIA_ROOT, env.FUJIMOD_MEDIA)
-    : env.FUJIMOD_MEDIA;
-  const path = media ? resolve(media, 'media.json') : 'public/artifacts/docs/media.json';
-  return existsSync(path) ? readFileSync(path, 'utf8') : 'null';
-}
-
 function catalogPath(env: Record<string, string>) {
   return env.FUJIMOD_RUNTIME
     ? resolve(env.FUJIMOD_RUNTIME, 'catalog.json')
@@ -211,16 +234,31 @@ function simulatedUsbAvailable(env: Record<string, string>): boolean {
     }),
   );
 }
+function siteReleaseData(): Plugin {
+  return {
+    name: 'site-release-data',
+    async config(_config, { mode, command }) {
+      const env = loadEnv(mode, process.cwd(), 'FUJIMOD_');
+      const data = await loadReleaseData({
+        preview: command === 'serve' || mode === 'local-preview',
+        notesDirectory: env.FUJIMOD_RELEASE_NOTES,
+        artifacts: env.FUJIMOD_PATCHES,
+        token: process.env.GH_TOKEN || process.env.GITHUB_TOKEN,
+      });
+      return { define: { __FUJIMOD_RELEASE_DATA__: JSON.stringify(data) } };
+    },
+  };
+}
 export default defineConfig(({ mode, command }) => ({
   base: '/',
   resolve: { dedupe: ['solid-js', '@solidjs/web', '@solidjs/signals'] },
   // Solid's server build consumes the manifest produced by its client build.
   builder: { sharedPlugins: true },
   define: {
+    __USB_WASM_BYTES__: statSync(resolve('../../bindings/javascript/pkg/fujimod_bg.wasm')).size,
     __FUJIMOD_BUILD_SHA__: JSON.stringify(
       execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim().slice(0, 8),
     ),
-    __FUJIMOD_BUILD_DATE__: JSON.stringify(new Date().toISOString().slice(0, 10)),
     __FUJIMOD_SIMULATED_USB__: simulatedUsbAvailable(loadEnv(mode, process.cwd(), 'FUJIMOD_')),
     __FUJIMOD_INITIAL_CATALOG__: readFileSync(
       catalogPath(loadEnv(mode, process.cwd(), 'FUJIMOD_')),
@@ -232,13 +270,13 @@ export default defineConfig(({ mode, command }) => ({
     __FUJIMOD_SIGNAL_URL__: JSON.stringify(
       loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_SIGNAL_URL || '',
     ),
-    __FUJIMOD_FEATURE_MEDIA__: featureMedia(
-      loadEnv(mode, process.cwd(), 'FUJIMOD_'),
-      command === 'serve',
-    ),
+    __FUJIMOD_SHARING_ORIGIN__: JSON.stringify(sharingOrigin(mode, command)),
     __FUJIMOD_LOCAL_DAT__:
       (command === 'serve' || mode === 'local-preview') &&
       Boolean(loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_DAT),
+    __FUJIMOD_LOCAL_REVIEW__:
+      (command === 'serve' || mode === 'local-preview') &&
+      Boolean(loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_REVIEW_DIR),
     __FUJIMOD_CATALOG__: JSON.stringify(
       catalogPath(loadEnv(mode, process.cwd(), 'FUJIMOD_')).endsWith('runtime/catalog.json') ||
         loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_RUNTIME
@@ -247,7 +285,27 @@ export default defineConfig(({ mode, command }) => ({
     ),
   },
   plugins: [
+    {
+      name: 'compress-development-responses',
+      enforce: 'pre',
+      configureServer(server) {
+        // Vite serves transformed modules and /@fs/ WASM outside the media routes.
+        server.middlewares.use(compression({ level: 4 }) as Connect.NextHandleFunction);
+      },
+    },
+    siteReleaseData(),
+    siteFeatureMedia(
+      loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_MEDIA_ROOT,
+      loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_MEDIA,
+    ),
+    sbomInputs(),
+    previewLicenseFiles(),
     isolationHeaders(),
+    siteSdkDocs(loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_SDK_DOCS),
+    siteFilmEditorDemo(
+      loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_FILM_EDITOR_DEMO,
+      mode === 'local-preview',
+    ),
     localMedia(
       loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_MEDIA_ROOT,
       loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_MEDIA,
@@ -258,6 +316,7 @@ export default defineConfig(({ mode, command }) => ({
       notes: loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_RELEASE_NOTES,
       card: loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_CARD_FILES,
     }),
+    localCommunity(loadEnv(mode, process.cwd(), 'FUJIMOD_').FUJIMOD_COMMUNITY_DIR),
     watchWorkspacePackages(),
     tailwindcss(),
     solid({
@@ -302,10 +361,14 @@ export default defineConfig(({ mode, command }) => ({
       'dist-local-preview/**',
       'public/runtime/**',
       'public/artifacts/**',
+      '**/*.generated.*',
     ],
   },
   test: {
     pool: 'forks',
+    // Component tests initialize the Wasm module and drive async UI flows; a
+    // loaded machine pushes individual tests past vitest's 5 s default.
+    testTimeout: 30_000,
     projects: [
       {
         extends: true,
@@ -336,12 +399,18 @@ export default defineConfig(({ mode, command }) => ({
         '**/browser-bug-reports/**',
       ],
     },
-    proxy: { '/usb-proxy': { target: 'http://127.0.0.1:5202', ws: true } },
+    proxy: {
+      '/usb-proxy': { target: 'http://127.0.0.1:5202', ws: true },
+      ...sharingProxies,
+    },
     host: '127.0.0.1',
     fs: { strict: true, allow: [resolve('../..')] },
   },
   preview: {
-    proxy: { '/usb-proxy': { target: 'http://127.0.0.1:5202', ws: true } },
+    proxy: {
+      '/usb-proxy': { target: 'http://127.0.0.1:5202', ws: true },
+      ...sharingProxies,
+    },
     host: '127.0.0.1',
     allowedHosts: ['.ts.net'],
   },

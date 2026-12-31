@@ -1,5 +1,97 @@
 {
   "$defs": {
+    "BusyRange": {
+      "additionalProperties": false,
+      "description": "Stock RAM that is busy while any byte reads nonzero.",
+      "properties": {
+        "address": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "address",
+        "size"
+      ],
+      "type": "object"
+    },
+    "CmdCallback": {
+      "additionalProperties": false,
+      "description": "The stock command callback a host borrows to enter installed code: the\ncallback slot, the stock value it holds, the stub area the host writes into,\nand the cache maintenance that makes the call coherent. A debug-console\nrestart and an installed X-Processor 5 runtime both reach stock code this\nway, so both carry the same facts.",
+      "properties": {
+        "data_cache_clean": {
+          "description": "Stock routine that cleans the data cache on every core.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "instruction_cache_sync": {
+          "description": "Stock routine that invalidates the instruction cache.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ready_words": {
+          "description": "Words showing the stock cache maintenance is ready on every core.",
+          "items": {
+            "$ref": "#/$defs/WordValue"
+          },
+          "type": "array"
+        },
+        "slot": {
+          "description": "Command callback slot (a pointer the console calls for `CMD`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stock_callback": {
+          "description": "Stock callback value the slot must hold and gets back.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stub_area": {
+          "description": "Unused executable area for the stub; it must read as zero.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stub_bytes": {
+          "description": "Bytes of the stub area.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "translation": {
+          "description": "Translation entries that keep the stub area executable.",
+          "items": {
+            "$ref": "#/$defs/WordValue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "slot",
+        "stock_callback",
+        "stub_area",
+        "stub_bytes",
+        "translation",
+        "ready_words",
+        "data_cache_clean",
+        "instruction_cache_sync"
+      ],
+      "type": "object"
+    },
     "CodeCheck": {
       "additionalProperties": false,
       "description": "Stock code bytes identified by their SHA-256.",
@@ -176,6 +268,17 @@
               "minimum": 0,
               "type": "integer"
             },
+            "heap": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/StockHeap"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The stock C heap, when it was located: large transfers borrow a buffer there."
+            },
             "kind": {
               "const": "stock_sdk",
               "type": "string"
@@ -286,6 +389,12 @@
               "minimum": 0,
               "type": "integer"
             },
+            "ui_mode_bytes": {
+              "description": "Width in bytes of the mode value at `ui_address` (1, 2 or 4); the word\nread there is masked to it, since a narrow mode shares its word with\nother state. Absent means 4.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
             "unlink": {
               "format": "uint32",
               "minimum": 0,
@@ -347,6 +456,49 @@
             "end_of_directory_status"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An installed AArch64 provider (a runtime-install image) drives the stock\nfile layer through the guarded stock CMD callback. The arena is the\nreserved RAM the provider owns; the callback, its data-cache clean and\nthe checked stock code around it come from the body's runtime facts.",
+          "properties": {
+            "arena_address": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "arena_bytes": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "build": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "callback": {
+              "$ref": "#/$defs/CmdCallback"
+            },
+            "code_checks": {
+              "items": {
+                "$ref": "#/$defs/CodeCheck"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "xp5_runtime",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "arena_address",
+            "arena_bytes",
+            "build",
+            "callback",
+            "code_checks"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -363,6 +515,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "bootstrap": {
+          "$ref": "#/$defs/CodeCheck",
+          "description": "Stock code that holds the 32-byte allocation call stub during setup:\na routine only the diagnostic query selector calls, so it never runs\nwhile setup borrows the selector's callback slot. Its bytes are\nchecked before the stub replaces them and restored afterwards."
+        },
         "cache_clean": {
           "format": "uint32",
           "minimum": 0,
@@ -373,11 +529,6 @@
             "$ref": "#/$defs/CodeCheck"
           },
           "type": "array"
-        },
-        "configuration_pointer": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
         },
         "functions": {
           "description": "Stock file, dispatch, and cursor entrypoints in the helper ABI's order.",
@@ -412,7 +563,7 @@
       "required": [
         "allocate",
         "release",
-        "configuration_pointer",
+        "bootstrap",
         "cache_clean",
         "instruction_invalidate",
         "barrier",
@@ -420,6 +571,84 @@
         "worker_slots",
         "functions",
         "checks"
+      ],
+      "type": "object"
+    },
+    "StockHeap": {
+      "additionalProperties": false,
+      "description": "The stock C heap: its `malloc(bytes)` and `free(pointer)`, and where the allocator\n(dlmalloc, as in newlib) keeps its top chunk. A chunk's size word lies 4 bytes in,\nwith bit 0 set while the chunk before it is in use; its bytes start 8 bytes in.",
+      "properties": {
+        "begin": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "code_checks": {
+          "description": "The allocator's routines and what they call. A camera where these differ keeps\nthe pool buffer.",
+          "items": {
+            "$ref": "#/$defs/CodeCheck"
+          },
+          "type": "array"
+        },
+        "end": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "free": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "malloc": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "top_cell": {
+          "description": "Address of the word that points at the top chunk.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "malloc",
+        "free",
+        "top_cell",
+        "begin",
+        "end",
+        "code_checks"
+      ],
+      "type": "object"
+    },
+    "WordValue": {
+      "additionalProperties": false,
+      "description": "An exact memory word.",
+      "properties": {
+        "address": {
+          "description": "Address of the word.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "description": "Bytes in the word: 4 or 8.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "description": "Value, little-endian.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "address",
+        "size",
+        "value"
       ],
       "type": "object"
     }
@@ -432,6 +661,13 @@
       "const": "https://fujimod.com/schemas/card-files.generated.schema.json",
       "description": "Stable schema identifier for this document.",
       "type": "string"
+    },
+    "capture_busy": {
+      "description": "Stock RAM that is nonzero from the shutter press until the photo files\nare written, or while a UI mode change is pending. Clients wait for\nevery byte to read zero before starting card work; an empty list means\nthe body declares no such state.",
+      "items": {
+        "$ref": "#/$defs/BusyRange"
+      },
+      "type": "array"
     },
     "code_checks": {
       "items": {

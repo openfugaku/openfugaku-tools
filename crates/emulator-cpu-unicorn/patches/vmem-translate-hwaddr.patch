@@ -1,0 +1,34 @@
+diff --git a/qemu/accel/tcg/cputlb.c b/qemu/accel/tcg/cputlb.c
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -1721,7 +1721,7 @@
+ }
+ 
+ bool tlb_vaddr_to_paddr(CPUArchState *env, abi_ptr addr,
+-                        MMUAccessType access_type, int mmu_idx, target_ulong *paddr)
++                        MMUAccessType access_type, int mmu_idx, hwaddr *paddr)
+ {
+     struct uc_struct *uc = env->uc;
+     CPUTLBEntry *entry = tlb_entry(env, mmu_idx, addr);
+diff --git a/qemu/include/exec/cpu_ldst.h b/qemu/include/exec/cpu_ldst.h
+--- a/qemu/include/exec/cpu_ldst.h
++++ b/qemu/include/exec/cpu_ldst.h
+@@ -185,5 +185,5 @@
+  * Returns true when posible to translate, otherwhise false
+  */
+ bool tlb_vaddr_to_paddr(CPUArchState *env, abi_ptr addr,
+-		        MMUAccessType access_type, int mmu_idx, target_ulong *paddr);
++		        MMUAccessType access_type, int mmu_idx, hwaddr *paddr);
+ #endif /* CPU_LDST_H */
+diff --git a/qemu/unicorn_common.h b/qemu/unicorn_common.h
+--- a/qemu/unicorn_common.h
++++ b/qemu/unicorn_common.h
+@@ -65,7 +65,7 @@
+ 
+ static bool cpu_virtual_to_physical(struct uc_struct *uc, vaddr addr, uint32_t prot, uint64_t *paddr)
+ {
+-    target_ulong res;
++    hwaddr res;
+     MMUAccessType access_type;
+     int mmu_idx = cpu_mmu_index(uc->cpu->env_ptr, false);
+ 

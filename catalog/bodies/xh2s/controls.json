@@ -47,19 +47,7 @@
       303
     ]
   },
-  "analog_levels": null,
   "boot": {
-    "service": {
-      "hold": [
-        {
-          "id": "selector_up_button"
-        },
-        {
-          "id": "shutter_button",
-          "stage": "full"
-        }
-      ]
-    },
     "sd": {
       "hold": [
         {
@@ -76,56 +64,551 @@
           "id": "disp_back_button"
         }
       ]
+    },
+    "service": {
+      "hold": [
+        {
+          "id": "selector_up_button"
+        },
+        {
+          "id": "shutter_button",
+          "stage": "full"
+        }
+      ]
     }
   },
   "controls": {
-    "iso_button": {
-      "name": "ISO button",
-      "location": "top",
-      "manual_page": 296,
-      "face": "ISO",
-      "icon": null,
-      "connection_ids": [],
+    "ael_button": {
+      "name": "AEL (exposure lock) button",
+      "location": "rear",
+      "manual_page": 295,
+      "face": "AEL",
       "assignable": true,
       "pushable": true,
-      "default_function": "Opens ISO settings.",
-      "role": null,
+      "default_function": "AE LOCK ONLY.",
       "mechanical": false,
       "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
+        "kind": "button"
+      }
     },
-    "wb_button": {
-      "name": "WB button",
-      "location": "top",
-      "manual_page": 296,
-      "face": "WB",
-      "icon": null,
-      "connection_ids": [],
+    "af_on_button": {
+      "name": "AFON button",
+      "location": "rear",
+      "manual_page": 295,
+      "face": "AFON",
       "assignable": true,
       "pushable": true,
-      "default_function": "Opens white balance settings.",
-      "role": null,
+      "default_function": "AF-ON.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "aperture_ring": {
+      "name": "Aperture ring",
+      "location": "lens",
+      "short_name": "APERTURE",
+      "connection_ids": [
+        "lens-aperture-ring"
+      ],
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "A",
+          "label": "A"
+        },
+        {
+          "id": "1",
+          "label": "1"
+        },
+        {
+          "id": "1.1",
+          "label": "1.1"
+        },
+        {
+          "id": "1.2",
+          "label": "1.2"
+        },
+        {
+          "id": "1.4",
+          "label": "1.4"
+        },
+        {
+          "id": "1.6",
+          "label": "1.6"
+        },
+        {
+          "id": "1.8",
+          "label": "1.8"
+        },
+        {
+          "id": "2",
+          "label": "2"
+        },
+        {
+          "id": "2.2",
+          "label": "2.2"
+        },
+        {
+          "id": "2.5",
+          "label": "2.5"
+        },
+        {
+          "id": "2.8",
+          "label": "2.8"
+        },
+        {
+          "id": "3.2",
+          "label": "3.2"
+        },
+        {
+          "id": "3.6",
+          "label": "3.6"
+        },
+        {
+          "id": "4",
+          "label": "4"
+        },
+        {
+          "id": "4.5",
+          "label": "4.5"
+        },
+        {
+          "id": "5",
+          "label": "5"
+        },
+        {
+          "id": "5.6",
+          "label": "5.6"
+        },
+        {
+          "id": "6.4",
+          "label": "6.4"
+        },
+        {
+          "id": "7.1",
+          "label": "7.1"
+        },
+        {
+          "id": "8",
+          "label": "8"
+        },
+        {
+          "id": "9",
+          "label": "9"
+        },
+        {
+          "id": "10",
+          "label": "10"
+        },
+        {
+          "id": "11",
+          "label": "11"
+        },
+        {
+          "id": "13",
+          "label": "13"
+        },
+        {
+          "id": "14",
+          "label": "14"
+        },
+        {
+          "id": "16",
+          "label": "16"
+        },
+        {
+          "id": "18",
+          "label": "18"
+        },
+        {
+          "id": "20",
+          "label": "20"
+        },
+        {
+          "id": "22",
+          "label": "22"
+        }
+      ],
+      "default_function": "Sets aperture; A lets the camera select aperture.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "ring",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            {
+              "id": "A",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 0
+              },
+              "asserted": true
+            },
+            {
+              "id": "1",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 10
+              },
+              "asserted": true
+            },
+            {
+              "id": "1.1",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 11
+              },
+              "asserted": true
+            },
+            {
+              "id": "1.2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 12
+              },
+              "asserted": true
+            },
+            {
+              "id": "1.4",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 14
+              },
+              "asserted": true
+            },
+            {
+              "id": "1.6",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 16
+              },
+              "asserted": true
+            },
+            {
+              "id": "1.8",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 18
+              },
+              "asserted": true
+            },
+            {
+              "id": "2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 20
+              },
+              "asserted": true
+            },
+            {
+              "id": "2.2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 22
+              },
+              "asserted": true
+            },
+            {
+              "id": "2.5",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 25
+              },
+              "asserted": true
+            },
+            {
+              "id": "2.8",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 28
+              },
+              "asserted": true
+            },
+            {
+              "id": "3.2",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 32
+              },
+              "asserted": true
+            },
+            {
+              "id": "3.6",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 36
+              },
+              "asserted": true
+            },
+            {
+              "id": "4",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 40
+              },
+              "asserted": true
+            },
+            {
+              "id": "4.5",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 45
+              },
+              "asserted": true
+            },
+            {
+              "id": "5",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 50
+              },
+              "asserted": true
+            },
+            {
+              "id": "5.6",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 56
+              },
+              "asserted": true
+            },
+            {
+              "id": "6.4",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 64
+              },
+              "asserted": true
+            },
+            {
+              "id": "7.1",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 71
+              },
+              "asserted": true
+            },
+            {
+              "id": "8",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 80
+              },
+              "asserted": true
+            },
+            {
+              "id": "9",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 90
+              },
+              "asserted": true
+            },
+            {
+              "id": "10",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 100
+              },
+              "asserted": true
+            },
+            {
+              "id": "11",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 110
+              },
+              "asserted": true
+            },
+            {
+              "id": "13",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 130
+              },
+              "asserted": true
+            },
+            {
+              "id": "14",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 140
+              },
+              "asserted": true
+            },
+            {
+              "id": "16",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 160
+              },
+              "asserted": true
+            },
+            {
+              "id": "18",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 180
+              },
+              "asserted": true
+            },
+            {
+              "id": "20",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 200
+              },
+              "asserted": true
+            },
+            {
+              "id": "22",
+              "key": {
+                "kind": "lens_aperture_ring",
+                "value": 220
+              },
+              "asserted": true
+            }
+          ]
+        },
+        "endless": false
+      }
+    },
+    "battery_chamber_cover_latch": {
+      "name": "Battery-chamber cover latch",
+      "location": "bottom",
+      "manual_page": 40,
+      "short_name": "COVER",
+      "assignable": false,
+      "pushable": false,
+      "default_function": "Slide the battery-chamber cover latch as shown and open the battery-chamber cover.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "lever"
+      }
+    },
+    "battery_latch": {
+      "name": "Battery latch",
+      "location": "bottom",
+      "manual_page": 41,
+      "short_name": "BATTERY",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "To remove the battery, press the battery latch to the side and slide the battery out of the camera.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "lever"
+      }
+    },
+    "bluetooth_button": {
+      "name": "Bluetooth button",
+      "location": "rear",
+      "manual_page": 3,
+      "short_name": "BLUETOOTH",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "The manual labels this button as Bluetooth-related but does not describe its operation.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "dial_lock_release": {
+      "name": "Dial lock release",
+      "location": "top",
+      "manual_page": 8,
+      "short_name": "LOCK",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Releases the mode dial lock so the mode dial can be rotated.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "diopter_adjustment_control": {
+      "name": "Diopter adjustment control",
+      "location": "rear",
+      "manual_page": 13,
+      "short_name": "DIOPTER",
+      "assignable": false,
+      "pushable": false,
+      "default_function": "Rotates to adjust viewfinder focus; lift before use and return to its original position to lock it.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "steps"
+        }
+      }
+    },
+    "disp_back_button": {
+      "name": "DISP (display)/BACK button",
+      "location": "rear",
+      "manual_page": 21,
+      "face": "DISP/BACK",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Changes the display or returns to the previous screen.",
       "mechanical": false,
       "behavior": {
         "kind": "button",
-        "press": null
-      },
-      "positions": []
+        "press": {
+          "kind": "debug_key",
+          "name": "DISP_B"
+        }
+      }
+    },
+    "drive_delete_button": {
+      "name": "DRIVE button / Delete button",
+      "location": "top",
+      "manual_page": 9,
+      "face": "DRIVE",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Displays the drive-mode menu while shooting; deletes selected pictures in playback.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DRIVE"
+        }
+      }
+    },
+    "eye_sensor": {
+      "name": "Eye sensor",
+      "location": "rear",
+      "short_name": "EYE SENSOR",
+      "connection_ids": [
+        "proximity-sensor-bus"
+      ],
+      "assignable": false,
+      "pushable": false,
+      "positions": [
+        {
+          "id": "away",
+          "label": "away"
+        },
+        {
+          "id": "near",
+          "label": "near"
+        }
+      ],
+      "mechanical": false,
+      "behavior": {
+        "kind": "switch"
+      }
     },
     "fn1_button": {
       "name": "Fn1 button",
       "location": "top",
       "manual_page": 296,
       "face": "Fn1",
-      "icon": null,
-      "connection_ids": [],
       "assignable": true,
       "pushable": true,
       "default_function": "FACE DETECTION ON/OFF.",
-      "role": null,
       "mechanical": false,
       "behavior": {
         "kind": "button",
@@ -133,39 +616,231 @@
           "kind": "debug_key",
           "name": "FUNCTION"
         }
-      },
-      "positions": []
+      }
     },
-    "dial_lock_release": {
-      "name": "Dial lock release",
-      "location": "top",
-      "manual_page": 8,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
+    "fn2_button": {
+      "name": "Fn2 button",
+      "location": "front",
+      "manual_page": 296,
+      "face": "Fn2",
+      "assignable": true,
       "pushable": true,
-      "default_function": "Releases the mode dial lock so the mode dial can be rotated.",
-      "role": null,
+      "default_function": "ELECTRONIC LEVEL SWITCH.",
       "mechanical": false,
       "behavior": {
         "kind": "button",
-        "press": null
-      },
-      "positions": [],
-      "short_name": "LOCK"
+        "press": {
+          "kind": "debug_key",
+          "name": "FUNCTION2"
+        }
+      }
+    },
+    "fn3_button": {
+      "name": "Fn3 button",
+      "location": "front",
+      "manual_page": 296,
+      "face": "Fn3",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "FOCUS MODE.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "focus_stick": {
+      "name": "Focus stick (focus lever)",
+      "location": "rear",
+      "manual_page": 7,
+      "short_name": "FOCUS",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Tilts to select the focus area and navigate menus; pressing selects the focus area. Its role can be changed in FOCUS LEVER SETTING.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "pad",
+        "directions": {
+          "up": {
+            "kind": "debug_key",
+            "name": "8DIR_U"
+          },
+          "down": {
+            "kind": "debug_key",
+            "name": "8DIR_D"
+          },
+          "left": {
+            "kind": "debug_key",
+            "name": "8DIR_L"
+          },
+          "right": {
+            "kind": "debug_key",
+            "name": "8DIR_R"
+          }
+        },
+        "press": {
+          "kind": "debug_key",
+          "name": "8DIR_PUSH"
+        }
+      }
+    },
+    "front_command_dial": {
+      "name": "Front command dial",
+      "location": "top",
+      "manual_page": 10,
+      "short_name": "FRONT DIAL",
+      "assignable": true,
+      "pushable": false,
+      "default_function": "Rotates to control exposure settings, menu tabs or pages, quick-menu items, and picture browsing as described for the front command dial.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "CMD2_L"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "CMD2_R"
+          }
+        },
+        "endless": true
+      }
+    },
+    "iso_button": {
+      "name": "ISO button",
+      "location": "top",
+      "manual_page": 296,
+      "face": "ISO",
+      "connection_ids": [
+        "controls-gpio-0-14"
+      ],
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Opens ISO settings.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "lcd_touchscreen": {
+      "name": "LCD monitor / Touch screen",
+      "location": "rear",
+      "manual_page": 12,
+      "assignable": true,
+      "pushable": false,
+      "default_function": "When touch controls are enabled, supports touch photography, focus-area selection, function selection, movie optimized control, and playback.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "touch"
+      }
+    },
+    "lens_release_button": {
+      "name": "Lens release button",
+      "location": "front",
+      "manual_page": 39,
+      "short_name": "LENS",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Releases the lens for removal from the camera.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "memory_card_slot_cover_latch": {
+      "name": "Memory card slot cover latch",
+      "location": "right",
+      "manual_page": 42,
+      "short_name": "CARD",
+      "assignable": false,
+      "pushable": false,
+      "default_function": "Unlatch and open the memory card slot cover.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "lever"
+      }
+    },
+    "menu_ok_button": {
+      "name": "MENU/OK button",
+      "location": "rear",
+      "manual_page": 28,
+      "face": "MENU/OK",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Opens menus and confirms selections.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "EXE_M"
+        }
+      }
     },
     "mode_dial": {
       "name": "Mode dial",
       "location": "top",
       "manual_page": 8,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
+      "short_name": "MODE",
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "P",
+          "label": "P"
+        },
+        {
+          "id": "S",
+          "label": "S"
+        },
+        {
+          "id": "A",
+          "label": "A"
+        },
+        {
+          "id": "M",
+          "label": "M"
+        },
+        {
+          "id": "C1",
+          "label": "C1"
+        },
+        {
+          "id": "C2",
+          "label": "C2"
+        },
+        {
+          "id": "C3",
+          "label": "C3"
+        },
+        {
+          "id": "C4",
+          "label": "C4"
+        },
+        {
+          "id": "C5",
+          "label": "C5"
+        },
+        {
+          "id": "C6",
+          "label": "C6"
+        },
+        {
+          "id": "C7",
+          "label": "C7"
+        },
+        {
+          "id": "FILTER",
+          "label": "FILTER"
+        },
+        {
+          "id": "F",
+          "label": "F"
+        }
+      ],
       "default_function": "Selects a shooting mode.",
-      "role": null,
       "mechanical": false,
       "behavior": {
         "kind": "dial",
@@ -229,24 +904,16 @@
               "asserted": true
             },
             {
-              "id": "C4",
-              "key": null,
-              "asserted": null
+              "id": "C4"
             },
             {
-              "id": "C5",
-              "key": null,
-              "asserted": null
+              "id": "C5"
             },
             {
-              "id": "C6",
-              "key": null,
-              "asserted": null
+              "id": "C6"
             },
             {
-              "id": "C7",
-              "key": null,
-              "asserted": null
+              "id": "C7"
             },
             {
               "id": "FILTER",
@@ -265,111 +932,30 @@
               "asserted": true
             }
           ]
-        },
-        "press": null,
-        "endless": null
-      },
-      "positions": [
-        {
-          "id": "P",
-          "label": "P",
-          "description": null
-        },
-        {
-          "id": "S",
-          "label": "S",
-          "description": null
-        },
-        {
-          "id": "A",
-          "label": "A",
-          "description": null
-        },
-        {
-          "id": "M",
-          "label": "M",
-          "description": null
-        },
-        {
-          "id": "C1",
-          "label": "C1",
-          "description": null
-        },
-        {
-          "id": "C2",
-          "label": "C2",
-          "description": null
-        },
-        {
-          "id": "C3",
-          "label": "C3",
-          "description": null
-        },
-        {
-          "id": "C4",
-          "label": "C4",
-          "description": null
-        },
-        {
-          "id": "C5",
-          "label": "C5",
-          "description": null
-        },
-        {
-          "id": "C6",
-          "label": "C6",
-          "description": null
-        },
-        {
-          "id": "C7",
-          "label": "C7",
-          "description": null
-        },
-        {
-          "id": "FILTER",
-          "label": "FILTER",
-          "description": null
-        },
-        {
-          "id": "F",
-          "label": "F",
-          "description": null
         }
-      ],
-      "short_name": "MODE"
+      }
     },
-    "drive_delete_button": {
-      "name": "DRIVE button / Delete button",
+    "movie_recording_button": {
+      "name": "Movie recording button",
       "location": "top",
-      "manual_page": 9,
-      "face": "DRIVE",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
+      "manual_page": 296,
+      "icon": "record",
+      "assignable": true,
       "pushable": true,
-      "default_function": "Displays the drive-mode menu while shooting; deletes selected pictures in playback.",
-      "role": null,
+      "default_function": "MOVIE RECORDING RELEASE.",
       "mechanical": false,
       "behavior": {
-        "kind": "button",
-        "press": {
-          "kind": "debug_key",
-          "name": "DRIVE"
-        }
-      },
-      "positions": []
+        "kind": "button"
+      }
     },
     "playback_button": {
       "name": "Playback button",
       "location": "rear",
       "manual_page": 59,
-      "face": null,
       "icon": "playback",
-      "connection_ids": [],
       "assignable": false,
       "pushable": true,
       "default_function": "Starts playback while shooting.",
-      "role": null,
       "mechanical": false,
       "behavior": {
         "kind": "button",
@@ -377,180 +963,26 @@
           "kind": "debug_key",
           "name": "K_PLAY"
         }
-      },
-      "positions": []
-    },
-    "view_mode_button": {
-      "name": "VIEW MODE button",
-      "location": "rear",
-      "manual_page": 296,
-      "face": "VIEW/MODE",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "VIEW MODE SETTING.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": {
-          "kind": "debug_key",
-          "name": "VIEW"
-        }
-      },
-      "positions": []
-    },
-    "secondary_monitor_backlight_button": {
-      "name": "Secondary monitor backlight button",
-      "location": "top",
-      "manual_page": 3,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": true,
-      "default_function": "Turns the secondary monitor backlight on or off.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": [],
-      "short_name": "LIGHT"
-    },
-    "focus_stick": {
-      "name": "Focus stick (focus lever)",
-      "location": "rear",
-      "manual_page": 7,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "Tilts to select the focus area and navigate menus; pressing selects the focus area. Its role can be changed in FOCUS LEVER SETTING.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "pad",
-        "directions": {
-          "up": {
-            "kind": "debug_key",
-            "name": "8DIR_U"
-          },
-          "down": {
-            "kind": "debug_key",
-            "name": "8DIR_D"
-          },
-          "left": {
-            "kind": "debug_key",
-            "name": "8DIR_L"
-          },
-          "right": {
-            "kind": "debug_key",
-            "name": "8DIR_R"
-          }
-        },
-        "press": {
-          "kind": "debug_key",
-          "name": "8DIR_PUSH"
-        }
-      },
-      "positions": [],
-      "short_name": "FOCUS"
-    },
-    "af_on_button": {
-      "name": "AFON button",
-      "location": "rear",
-      "manual_page": 295,
-      "face": "AFON",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "AF-ON.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
-    },
-    "front_command_dial": {
-      "name": "Front command dial",
-      "location": "top",
-      "manual_page": 10,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": false,
-      "default_function": "Rotates to control exposure settings, menu tabs or pages, quick-menu items, and picture browsing as described for the front command dial.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "steps",
-          "decrease": {
-            "kind": "debug_key",
-            "name": "CMD2_L"
-          },
-          "increase": {
-            "kind": "debug_key",
-            "name": "CMD2_R"
-          }
-        },
-        "press": null,
-        "endless": true
-      },
-      "positions": [],
-      "short_name": "FRONT DIAL"
-    },
-    "rear_command_dial": {
-      "name": "Rear command dial",
-      "location": "rear",
-      "manual_page": 10,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": false,
-      "default_function": "Rotates to control exposure settings, menu items, quick-menu settings, and playback zoom as described for the rear command dial.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "steps",
-          "decrease": {
-            "kind": "debug_key",
-            "name": "CMD_LEFT"
-          },
-          "increase": {
-            "kind": "debug_key",
-            "name": "CMD_RIGHT"
-          }
-        },
-        "press": null,
-        "endless": true
-      },
-      "positions": [],
-      "short_name": "REAR DIAL"
+      }
     },
     "power_switch": {
       "name": "ON/OFF switch",
       "location": "top",
       "manual_page": 50,
       "face": "ON/OFF",
-      "icon": null,
-      "connection_ids": [],
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "ON",
+          "label": "ON"
+        },
+        {
+          "id": "OFF",
+          "label": "OFF"
+        }
+      ],
       "default_function": "Turns the camera on or off.",
-      "role": null,
       "mechanical": false,
       "behavior": {
         "kind": "switch",
@@ -572,41 +1004,147 @@
             "asserted": false
           }
         ]
-      },
-      "positions": [
-        {
-          "id": "ON",
-          "label": "ON",
-          "description": null
-        },
-        {
-          "id": "OFF",
-          "label": "OFF",
-          "description": null
+      }
+    },
+    "quick_menu_button": {
+      "name": "Q (quick menu) button",
+      "location": "rear",
+      "manual_page": 295,
+      "face": "Q",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "QUICK MENU.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "K_Q"
         }
-      ]
+      }
+    },
+    "rear_command_dial": {
+      "name": "Rear command dial",
+      "location": "rear",
+      "manual_page": 10,
+      "short_name": "REAR DIAL",
+      "assignable": true,
+      "pushable": false,
+      "default_function": "Rotates to control exposure settings, menu items, quick-menu settings, and playback zoom as described for the rear command dial.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "CMD_LEFT"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "CMD_RIGHT"
+          }
+        },
+        "endless": true
+      }
+    },
+    "secondary_monitor_backlight_button": {
+      "name": "Secondary monitor backlight button",
+      "location": "top",
+      "manual_page": 3,
+      "short_name": "LIGHT",
+      "assignable": false,
+      "pushable": true,
+      "default_function": "Turns the secondary monitor backlight on or off.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button"
+      }
+    },
+    "selector_down_button": {
+      "name": "Selector down button",
+      "location": "rear",
+      "manual_page": 297,
+      "short_name": "DOWN",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Highlights items below; Fn7 defaults to PERFORMANCE.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "DOWN"
+        }
+      }
+    },
+    "selector_left_button": {
+      "name": "Selector left button",
+      "location": "rear",
+      "manual_page": 297,
+      "short_name": "LEFT",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Highlights items to the left; Fn5 defaults to FILM SIMULATION.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "LEFT"
+        }
+      }
+    },
+    "selector_right_button": {
+      "name": "Selector right button",
+      "location": "rear",
+      "manual_page": 297,
+      "short_name": "RIGHT",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Highlights items to the right; Fn6 defaults to SHUTTER TYPE.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "RIGHT"
+        }
+      }
+    },
+    "selector_up_button": {
+      "name": "Selector up button",
+      "location": "rear",
+      "manual_page": 297,
+      "short_name": "UP",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "Highlights items above; Fn4 defaults to PHOTOMETRY.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "UP"
+        }
+      }
     },
     "shutter_button": {
       "name": "Shutter button",
       "location": "top",
       "manual_page": 58,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
+      "short_name": "SHUTTER",
+      "connection_ids": [
+        "controls-gpio-0-0",
+        "controls-gpio-0-1"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Half-presses for focus and, when enabled, exposure lock; full press releases the shutter.",
-      "role": null,
       "mechanical": false,
       "behavior": {
         "kind": "shutter",
         "stages": {
-          "half_press": [
-            {
-              "kind": "debug_key",
-              "name": "S1"
-            }
-          ],
           "full_press": [
             {
               "kind": "debug_key",
@@ -616,377 +1154,261 @@
               "kind": "debug_key",
               "name": "S2"
             }
+          ],
+          "half_press": [
+            {
+              "kind": "debug_key",
+              "name": "S1"
+            }
           ]
         }
-      },
-      "positions": [],
-      "short_name": "SHUTTER"
+      }
     },
-    "movie_recording_button": {
-      "name": "Movie recording button",
+    "view_mode_button": {
+      "name": "VIEW MODE button",
+      "location": "rear",
+      "manual_page": 296,
+      "face": "VIEW/MODE",
+      "assignable": true,
+      "pushable": true,
+      "default_function": "VIEW MODE SETTING.",
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "VIEW"
+        }
+      }
+    },
+    "wb_button": {
+      "name": "WB button",
       "location": "top",
       "manual_page": 296,
-      "face": null,
-      "icon": "record",
-      "connection_ids": [],
+      "face": "WB",
       "assignable": true,
       "pushable": true,
-      "default_function": "MOVIE RECORDING RELEASE.",
-      "role": null,
+      "default_function": "Opens white balance settings.",
       "mechanical": false,
       "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
-    },
-    "fn3_button": {
-      "name": "Fn3 button",
-      "location": "front",
-      "manual_page": 296,
-      "face": "Fn3",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "FOCUS MODE.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
-    },
-    "lens_release_button": {
-      "name": "Lens release button",
-      "location": "front",
-      "manual_page": 39,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": true,
-      "default_function": "Releases the lens for removal from the camera.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": [],
-      "short_name": "LENS"
-    },
-    "fn2_button": {
-      "name": "Fn2 button",
-      "location": "front",
-      "manual_page": 296,
-      "face": "Fn2",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "ELECTRONIC LEVEL SWITCH.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": {
-          "kind": "debug_key",
-          "name": "FUNCTION2"
-        }
-      },
-      "positions": []
-    },
-    "bluetooth_button": {
-      "name": "Bluetooth button",
-      "location": "rear",
-      "manual_page": 3,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": true,
-      "default_function": "The manual labels this button as Bluetooth-related but does not describe its operation.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": [],
-      "short_name": "BLUETOOTH"
-    },
-    "selector_up_button": {
-      "name": "Selector up button",
-      "location": "rear",
-      "manual_page": 297,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "Highlights items above; Fn4 defaults to PHOTOMETRY.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": {
-          "kind": "debug_key",
-          "name": "UP"
-        }
-      },
-      "positions": [],
-      "short_name": "UP"
-    },
-    "selector_right_button": {
-      "name": "Selector right button",
-      "location": "rear",
-      "manual_page": 297,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "Highlights items to the right; Fn6 defaults to SHUTTER TYPE.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": {
-          "kind": "debug_key",
-          "name": "RIGHT"
-        }
-      },
-      "positions": [],
-      "short_name": "RIGHT"
-    },
-    "selector_down_button": {
-      "name": "Selector down button",
-      "location": "rear",
-      "manual_page": 297,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "Highlights items below; Fn7 defaults to PERFORMANCE.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": {
-          "kind": "debug_key",
-          "name": "DOWN"
-        }
-      },
-      "positions": [],
-      "short_name": "DOWN"
-    },
-    "selector_left_button": {
-      "name": "Selector left button",
-      "location": "rear",
-      "manual_page": 297,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "Highlights items to the left; Fn5 defaults to FILM SIMULATION.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": {
-          "kind": "debug_key",
-          "name": "LEFT"
-        }
-      },
-      "positions": [],
-      "short_name": "LEFT"
-    },
-    "menu_ok_button": {
-      "name": "MENU/OK button",
-      "location": "rear",
-      "manual_page": 28,
-      "face": "MENU/OK",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": true,
-      "default_function": "Opens menus and confirms selections.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": {
-          "kind": "debug_key",
-          "name": "EXE_M"
-        }
-      },
-      "positions": []
-    },
-    "disp_back_button": {
-      "name": "DISP (display)/BACK button",
-      "location": "rear",
-      "manual_page": 21,
-      "face": "DISP/BACK",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": true,
-      "default_function": "Changes the display or returns to the previous screen.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": {
-          "kind": "debug_key",
-          "name": "DISP_B"
-        }
-      },
-      "positions": []
-    },
-    "quick_menu_button": {
-      "name": "Q (quick menu) button",
-      "location": "rear",
-      "manual_page": 295,
-      "face": "Q",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "QUICK MENU.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": {
-          "kind": "debug_key",
-          "name": "K_Q"
-        }
-      },
-      "positions": []
-    },
-    "ael_button": {
-      "name": "AEL (exposure lock) button",
-      "location": "rear",
-      "manual_page": 295,
-      "face": "AEL",
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": true,
-      "default_function": "AE LOCK ONLY.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "button",
-        "press": null
-      },
-      "positions": []
-    },
-    "lcd_touchscreen": {
-      "name": "LCD monitor / Touch screen",
-      "location": "rear",
-      "manual_page": 12,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": true,
-      "pushable": false,
-      "default_function": "When touch controls are enabled, supports touch photography, focus-area selection, function selection, movie optimized control, and playback.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "touch"
-      },
-      "positions": []
-    },
-    "diopter_adjustment_control": {
-      "name": "Diopter adjustment control",
-      "location": "rear",
-      "manual_page": 13,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": false,
-      "default_function": "Rotates to adjust viewfinder focus; lift before use and return to its original position to lock it.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "dial",
-        "motion": {
-          "kind": "steps",
-          "decrease": null,
-          "increase": null
-        },
-        "press": null,
-        "endless": null
-      },
-      "positions": [],
-      "short_name": "DIOPTER"
-    },
-    "memory_card_slot_cover_latch": {
-      "name": "Memory card slot cover latch",
-      "location": "right",
-      "manual_page": 42,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": false,
-      "default_function": "Unlatch and open the memory card slot cover.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever",
-        "positions": [],
-        "momentary": null
-      },
-      "positions": [],
-      "short_name": "CARD"
-    },
-    "battery_chamber_cover_latch": {
-      "name": "Battery-chamber cover latch",
-      "location": "bottom",
-      "manual_page": 40,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": false,
-      "default_function": "Slide the battery-chamber cover latch as shown and open the battery-chamber cover.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever",
-        "positions": [],
-        "momentary": null
-      },
-      "positions": [],
-      "short_name": "COVER"
-    },
-    "battery_latch": {
-      "name": "Battery latch",
-      "location": "bottom",
-      "manual_page": 41,
-      "face": null,
-      "icon": null,
-      "connection_ids": [],
-      "assignable": false,
-      "pushable": true,
-      "default_function": "To remove the battery, press the battery latch to the side and slide the battery out of the camera.",
-      "role": null,
-      "mechanical": false,
-      "behavior": {
-        "kind": "lever",
-        "positions": [],
-        "momentary": null
-      },
-      "positions": [],
-      "short_name": "BATTERY"
+        "kind": "button"
+      }
     }
-  }
+  },
+  "ladders": [
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 5
+      },
+      "levels": 4096,
+      "basis": "The firmware reads this ADC channel through 0x016c8898 (ADC block register 0xff906010+4*channel, masked 0xfff, cached by 0x017298ec at 0x02394b90+2*channel). Bands come from the factory configuration page (flash 0xc0000, XOR-DAT 0xc0274 decoded with 0xff); a body with its own valid configuration store reads its own bands. No released level is established: it is this channel's idle sample, a property of the body.",
+      "rungs": [
+        {
+          "control_id": "secondary_monitor_backlight_button",
+          "band_low": 0,
+          "band_high": 782,
+          "sample": 391,
+          "basis": "Factory held-control band on this ADC channel; sample is the band midpoint."
+        },
+        {
+          "control_id": "view_mode_button",
+          "band_low": 2117,
+          "band_high": 2344,
+          "sample": 2230,
+          "basis": "Band 2117..2344, configuration tags 0x36da/0x36d8 (halfwords at page offsets) tested by the firmware key callback (VIEW phys 0x1c cb 0x1728bc8); no other control on this wire accepts it alone. The sample is the band midpoint."
+        },
+        {
+          "control_id": "drive_delete_button",
+          "band_low": 2637,
+          "band_high": 3102,
+          "sample": 2869,
+          "basis": "Band 2637..3102, configuration tags 0x36e2/0x36e0 (halfwords at page offsets) tested by the firmware key callback (DRIVE phys 0x10 cb 0x1728d04); no other control on this wire accepts it alone. The sample is the band midpoint."
+        },
+        {
+          "control_id": "playback_button",
+          "band_low": 3103,
+          "band_high": 3776,
+          "sample": 3439,
+          "basis": "Band 3103..3776, configuration tags 0x36e6/0x36e4 tested by the PLAY (physical 14) scanner callback. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 6
+      },
+      "levels": 4096,
+      "basis": "The firmware reads this ADC channel through 0x016c8898 (ADC block register 0xff906010+4*channel, masked 0xfff, cached by 0x017298ec at 0x02394b90+2*channel). Bands come from the factory configuration page (flash 0xc0000, XOR-DAT 0xc0274 decoded with 0xff); a body with its own valid configuration store reads its own bands. No released level is established: it is this channel's idle sample, a property of the body.",
+      "rungs": [
+        {
+          "control_id": "menu_ok_button",
+          "band_low": 0,
+          "band_high": 782,
+          "sample": 391,
+          "basis": "Band 0..782, configuration tags 0x38ab/0x38a9 (halfwords at page offsets) tested by the firmware key callback (EXE_M phys 0xd cb 0x17283cc); no other control on this wire accepts it alone. The sample is the band midpoint."
+        },
+        {
+          "control_id": "disp_back_button",
+          "band_low": 2637,
+          "band_high": 3102,
+          "sample": 2869,
+          "basis": "Band 2637..3102, configuration tags 0x38c3/0x38c1 (halfwords at page offsets) tested by the firmware key callback (DISP_B phys 0xf cb 0x17285f0); no other control on this wire accepts it alone. The sample is the band midpoint."
+        },
+        {
+          "control_id": "quick_menu_button",
+          "band_low": 3103,
+          "band_high": 3776,
+          "sample": 3439,
+          "basis": "Band 3103..3776, configuration tags 0x38c7/0x38c5 (halfwords at page offsets) tested by the firmware key callback (K_Q phys 0x11 cb 0x172872c); no other control on this wire accepts it alone. The sample is the band midpoint."
+        },
+        {
+          "control_id": "ael_button",
+          "band_low": 2117,
+          "band_high": 2344,
+          "sample": 2230,
+          "basis": "Band 2117..2344, configuration tags 0x38bb/0x38b9 tested by the AE-L (physical 19) scanner callback. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 11
+      },
+      "levels": 4096,
+      "basis": "The input scanner reads the cached ADC11 sample at 0x02394ba6 and compares the configured resistor-ladder bands. The released sample comes from the run.",
+      "rungs": [
+        {
+          "control_id": "fn3_button",
+          "band_low": 2117,
+          "band_high": 2344,
+          "sample": 2230,
+          "basis": "Band 2117..2344, configuration tags 0x3893/0x3891 tested by the Fn3 (physical 26) scanner callback. The sample is the band midpoint."
+        },
+        {
+          "control_id": "af_on_button",
+          "band_low": 2637,
+          "band_high": 3102,
+          "sample": 2869,
+          "basis": "Band 2637..3102, configuration tags 0x389b/0x3899 tested by the AF-ON (physical 18) scanner callback. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick",
+          "band_low": 3103,
+          "band_high": 3776,
+          "sample": 3439,
+          "basis": "Band 3103..3776, configuration tags 0x389f/0x389d tested by the stick common-contact callback at 0x172a0b8. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 12
+      },
+      "levels": 4096,
+      "basis": "The firmware reads this ADC channel through 0x016c8898 (ADC block register 0xff906010+4*channel, masked 0xfff, cached by 0x017298ec at 0x02394b90+2*channel). Bands come from the factory configuration page (flash 0xc0000, XOR-DAT 0xc0274 decoded with 0xff); a body with its own valid configuration store reads its own bands. No released level is established: it is this channel's idle sample, a property of the body.",
+      "rungs": [
+        {
+          "control_id": "fn2_button",
+          "band_low": 2117,
+          "band_high": 2344,
+          "sample": 2230,
+          "basis": "Band 2117..2344, configuration tags 0x3756/0x3754 (halfwords at page offsets) tested by the firmware key callback (FUNCTION2 phys 0x1b cb 0x1728f7c); no other control on this wire accepts it alone. The sample is the band midpoint."
+        },
+        {
+          "control_id": "fn1_button",
+          "band_low": 2637,
+          "band_high": 3102,
+          "sample": 2869,
+          "basis": "Band 2637..3102, configuration tags 0x375e/0x375c (halfwords at page offsets) tested by the firmware key callback (FUNCTION phys 0x19 cb 0x17290b8); no other control on this wire accepts it alone. The sample is the band midpoint."
+        },
+        {
+          "control_id": "wb_button",
+          "band_low": 3103,
+          "band_high": 3776,
+          "sample": 3439,
+          "basis": "Factory held-control band on this ADC channel; sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 13
+      },
+      "levels": 4096,
+      "basis": "The firmware reads this ADC channel through 0x016c8898 (ADC block register 0xff906010+4*channel, masked 0xfff, cached by 0x017298ec at 0x02394b90+2*channel). Bands come from the factory configuration page (flash 0xc0000, XOR-DAT 0xc0274 decoded with 0xff); a body with its own valid configuration store reads its own bands. No released level is established: it is this channel's idle sample, a property of the body.",
+      "rungs": [
+        {
+          "control_id": "selector_up_button",
+          "band_low": 1448,
+          "band_high": 1688,
+          "sample": 1568,
+          "basis": "Band 1448..1688, configuration tags 0x3847/0x3845 (halfwords at page offsets) tested by the firmware key callback (UP phys 0x15 cb 0x1728290); no other control on this wire accepts it alone. The sample is the band midpoint."
+        },
+        {
+          "control_id": "selector_right_button",
+          "band_low": 1930,
+          "band_high": 2219,
+          "sample": 2074,
+          "basis": "Band 1930..2219, configuration tags 0x384f/0x384d (halfwords at page offsets) tested by the firmware key callback (RIGHT phys 0x18 cb 0x1727edc); no other control on this wire accepts it alone. The sample is the band midpoint."
+        },
+        {
+          "control_id": "selector_left_button",
+          "band_low": 2606,
+          "band_high": 3041,
+          "sample": 2823,
+          "basis": "Band 2606..3041, configuration tags 0x3857/0x3855 (halfwords at page offsets) tested by the firmware key callback (LEFT phys 0x17 cb 0x1728018); no other control on this wire accepts it alone. The sample is the band midpoint."
+        },
+        {
+          "control_id": "selector_down_button",
+          "band_low": 3042,
+          "band_high": 3719,
+          "sample": 3380,
+          "basis": "Band 3042..3719, configuration tags 0x385b/0x3859 (halfwords at page offsets) tested by the firmware key callback (DOWN phys 0x16 cb 0x1728154); no other control on this wire accepts it alone. The sample is the band midpoint."
+        }
+      ]
+    },
+    {
+      "wire": {
+        "kind": "adc",
+        "channel": 14
+      },
+      "levels": 4096,
+      "basis": "The firmware reads this ADC channel through 0x016c8898 (ADC block register 0xff906010+4*channel, masked 0xfff, cached by 0x017298ec at 0x02394b90+2*channel). Bands come from the factory configuration page (flash 0xc0000, XOR-DAT 0xc0274 decoded with 0xff); a body with its own valid configuration store reads its own bands. No released level is established: it is this channel's idle sample, a property of the body.",
+      "rungs": [
+        {
+          "control_id": "focus_stick.up",
+          "band_low": 1448,
+          "band_high": 1688,
+          "sample": 1568,
+          "basis": "Band 1448..1688, configuration tags 0x3869/0x386b (halfwords at page offsets) tested by the firmware key callback (8DIR_U phys 0x29); no other control on this wire accepts it alone. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.right",
+          "band_low": 1930,
+          "band_high": 2219,
+          "sample": 2074,
+          "basis": "Band 1930..2219, configuration tags 0x3871/0x3873 (halfwords at page offsets) tested by the firmware key callback (8DIR_R phys 0x2b); no other control on this wire accepts it alone. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.left",
+          "band_low": 2606,
+          "band_high": 3041,
+          "sample": 2823,
+          "basis": "Band 2606..3041, configuration tags 0x3879/0x387b (halfwords at page offsets) tested by the firmware key callback (8DIR_L phys 0x2c); no other control on this wire accepts it alone. The sample is the band midpoint."
+        },
+        {
+          "control_id": "focus_stick.down",
+          "band_low": 3042,
+          "band_high": 3719,
+          "sample": 3380,
+          "basis": "Band 3042..3719, configuration tags 0x387d/0x387f (halfwords at page offsets) tested by the firmware key callback (8DIR_D phys 0x2a); no other control on this wire accepts it alone. The sample is the band midpoint."
+        }
+      ]
+    }
+  ]
 }

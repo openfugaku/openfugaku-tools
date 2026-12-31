@@ -1,7 +1,19 @@
 {
+  "gfx100ii-251": {
+    "name": "gfx100-ii",
+    "description": "Fujifilm GFX100 II (X-Processor 5)"
+  },
   "gfx100rf-113": {
     "name": "gfx100rf",
     "description": "Fujifilm GFX100RF"
+  },
+  "gfx100rf-114": {
+    "name": "gfx100rf",
+    "description": "Fujifilm GFX100RF (X-Processor 5)"
+  },
+  "gfx100s-213": {
+    "name": "gfx100s",
+    "description": "Fujifilm GFX100S (X-Processor 4)"
   },
   "gfx50r-311": {
     "name": "gfx-50r",
@@ -17,11 +29,11 @@
   },
   "x100-211": {
     "name": "x100",
-    "description": "Fujifilm X100"
+    "description": "Fujifilm X100 (EXR Processor)"
   },
   "x100f-212": {
     "name": "x100f",
-    "description": "Fujifilm X100F"
+    "description": "Fujifilm X100F (X-Processor Pro)"
   },
   "x100s-121": {
     "name": "x100s",
@@ -69,7 +81,7 @@
   },
   "xa3-222": {
     "name": "x-a3",
-    "description": "Fujifilm X-A3"
+    "description": "Fujifilm X-A3 (Milbeaut EV9XES)"
   },
   "xa5-203": {
     "name": "x-a5",
@@ -81,7 +93,7 @@
   },
   "xe1-271": {
     "name": "x-e1",
-    "description": "Fujifilm X-E1"
+    "description": "Fujifilm X-E1 (EXR Processor Pro)"
   },
   "xe2-411": {
     "name": "x-e2",
@@ -93,7 +105,7 @@
   },
   "xe3-132": {
     "name": "x-e3",
-    "description": "Fujifilm X-E3"
+    "description": "Fujifilm X-E3 (X-Processor Pro)"
   },
   "xe4-201": {
     "name": "x-e4",
@@ -113,15 +125,19 @@
   },
   "xh1-215": {
     "name": "x-h1",
-    "description": "Fujifilm X-H1"
+    "description": "Fujifilm X-H1 (X-Processor Pro)"
   },
   "xh2-530": {
     "name": "x-h2",
-    "description": "Fujifilm X-H2"
+    "description": "Fujifilm X-H2 (X-Processor 5)"
+  },
+  "xh2-533": {
+    "name": "x-h2",
+    "description": "Fujifilm X-H2 (X-Processor 5)"
   },
   "xh2s-730": {
     "name": "x-h2s",
-    "description": "Fujifilm X-H2S"
+    "description": "Fujifilm X-H2S (X-Processor 5)"
   },
   "xhalf-200": {
     "name": "x-half",
@@ -145,11 +161,11 @@
   },
   "xpro1-382": {
     "name": "x-pro1",
-    "description": "Fujifilm X-Pro1"
+    "description": "Fujifilm X-Pro1 (EXR Processor Pro)"
   },
   "xpro2-511": {
     "name": "x-pro2",
-    "description": "Fujifilm X-Pro2"
+    "description": "Fujifilm X-Pro2 (X-Processor Pro)"
   },
   "xpro3-200": {
     "name": "x-pro3",
@@ -209,7 +225,7 @@
   },
   "xt30ii-204": {
     "name": "x-t30-ii",
-    "description": "Fujifilm X-T30 II"
+    "description": "Fujifilm X-T30 II (X-Processor 4)"
   },
   "xt30iii-110": {
     "name": "x-t30-iii",
@@ -223,8 +239,12 @@
     "name": "x-t5",
     "description": "Fujifilm X-T5 (X-Processor 5)"
   },
+  "xt5-432": {
+    "name": "x-t5",
+    "description": "Fujifilm X-T5 (X-Processor 5)"
+  },
   "xt50-132": {
     "name": "x-t50",
-    "description": "Fujifilm X-T50"
+    "description": "Fujifilm X-T50 (X-Processor 5)"
   }
 }

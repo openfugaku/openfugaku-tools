@@ -1,8 +1,6 @@
 use super::*;
-use crate::rprofile::{
-    core::tests::{get, processor_with_options, resume, run, set, words},
-    tcm,
-};
+use crate::rprofile::core::tests::{get, processor_with_options, resume, run, set, words};
+use fujimod_emulator_cpu::armv7r::tcm;
 
 fn options() -> Options {
     Options {
@@ -192,10 +190,7 @@ fn portable_mapping_identity_is_independent_of_host_allocation_adjacency() {
     let target = mapped(true);
     let imported = target.cpu.import_snapshot(&bytes).unwrap();
     target.cpu.restore(imported.as_ref()).unwrap();
-    assert_eq!(
-        source.cpu.state().unwrap(),
-        target.cpu.state().unwrap()
-    );
+    assert_eq!(source.cpu.state().unwrap(), target.cpu.state().unwrap());
 }
 
 #[test]

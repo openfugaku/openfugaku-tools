@@ -2,6 +2,7 @@
 use super::{Artifact, CodeCheck, MappedPayload, Payload, Range, Transport, WordCheck};
 use fujimod_catalog::{ReferenceCatalog, ResolvedSelection, capture::FirmwareFlash};
 use fujimod_catalog_bulk::FirmwareBulk;
+use fujimod_catalog_restart::RequestTransport;
 use fujimod_firmware::{extent, invert, sha256};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -183,6 +184,33 @@ fn symbol(manifest: &Value, name: &str, size: Option<u64>, base: u64, count: u64
     Ok(address)
 }
 
+/// Request and result objects of an X-Processor 5 reader build. A reader with
+/// ABI 2 has the longer pair and still serves ABI 1; staging RAM needs it.
+fn xp5_reader_objects(manifest: &Value, staged: bool, base: u64, count: u64) -> Result<(u64, u64)> {
+    let request = one(list(manifest, "symbols")?, "name", "flash_reader_request")?;
+    let (request_size, result_size) = if staged || num(request, "size")? == 40 {
+        (40, 56)
+    } else {
+        (24, 40)
+    };
+    Ok((
+        symbol(
+            manifest,
+            "flash_reader_request",
+            Some(request_size),
+            base,
+            count,
+        )?,
+        symbol(
+            manifest,
+            "flash_reader_result",
+            Some(result_size),
+            base,
+            count,
+        )?,
+    ))
+}
+
 /// The callback profile's staging RAM for reader ABI 2. Its translation walk
 /// starts at the root table and must end in an identity-mapped, writable
 /// block or page with the profile's memory attribute index; every walked
@@ -256,6 +284,12 @@ pub fn prepare(input: &Selection, selected: &ResolvedSelection) -> Result<(Artif
     let bulk = selected.bulk.as_ref().ok_or("no catalog bulk fact")?;
     if flash.transport.as_deref() == Some("xpp-cmd-callback") {
         return prepare_xpp(input, selected, flash, bulk);
+    }
+    if flash.transport.as_deref() == Some("xp4-camera-code") {
+        return prepare_xp4(input, selected, flash, bulk);
+    }
+    if flash.transport.as_deref() == Some(super::xp4_stock::TRANSPORT) {
+        return prepare_xp4_stock(input, selected);
     }
     check(
         flash.transport.as_deref() == Some("xp5-cmd-callback"),
@@ -456,6 +490,8 @@ pub fn prepare(input: &Selection, selected: &ResolvedSelection) -> Result<(Artif
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    let (request, result) =
+        xp5_reader_objects(&manifest, staging.is_some(), base, image.len() as u64)?;
     let payload = super::xp5::Payload {
         schema: 1,
         firmware_id: selected.firmware.id.clone(),
@@ -464,20 +500,8 @@ pub fn prepare(input: &Selection, selected: &ResolvedSelection) -> Result<(Artif
         capacity,
         sha256: sha256(&image),
         entry,
-        request: symbol(
-            &manifest,
-            "flash_reader_request",
-            Some(40),
-            base,
-            image.len() as u64,
-        )?,
-        result: symbol(
-            &manifest,
-            "flash_reader_result",
-            Some(56),
-            base,
-            image.len() as u64,
-        )?,
+        request,
+        result,
         buffer: symbol(
             &manifest,
             "flash_reader_buffer",
@@ -774,6 +798,378 @@ fn prepare_xpp(
     ))
 }
 
+/// Package metadata for XP4 stock-reader reads. No code is compiled: the
+/// stock reader and the `0x450006` query callback it borrows come from the
+/// flash and restart facts, and the update supplies their code hashes and the
+/// control bytes.
+fn prepare_xp4_stock(
+    input: &Selection,
+    selected: &ResolvedSelection,
+) -> Result<(Artifact, Vec<u8>)> {
+    let flash = selected.flash.as_ref().ok_or("no flash fact")?;
+    let bulk = selected.bulk.as_ref().ok_or("no bulk fact")?;
+    let restart = selected
+        .restart
+        .as_ref()
+        .ok_or("XP4 stock reads take the query callback from the restart facts")?;
+    let Some(RequestTransport::BorrowedQuery {
+        callback_table,
+        callback_offset,
+        stock_callback,
+        forward: Some(forward),
+        ..
+    }) = &restart.mechanism.transport
+    else {
+        return Err("the restart facts publish no borrowed diagnostic query forwarder".into());
+    };
+    check(
+        restart.code_alias == 0,
+        "XP4 stock reads need uncached restart callback facts",
+    )?;
+    let update_identity = selected
+        .firmware
+        .update
+        .as_ref()
+        .ok_or("no update identity")?;
+    let update = fs::read(&input.update)?;
+    check(
+        update.len() as u64 == update_identity.size && sha256(&update) == update_identity.sha256,
+        "update identity differs",
+    )?;
+    check(flash.update_image.xor == 255, "unsupported XP4 update XOR")?;
+    let inverted = invert(&update);
+    let map = document(&input.load_map)?;
+    check(
+        map["format_version"] == 2
+            && map["firmware_id"] == selected.firmware.id
+            && map["firmware_sha256"] == update_identity.sha256,
+        "load-map identity differs",
+    )?;
+    let units = sources(&map, &inverted)?;
+    let checks = flash
+        .code_ranges
+        .iter()
+        .map(|range| {
+            Ok(CodeCheck {
+                address: range.address,
+                size: range.size,
+                sha256: sha256(source(&units, range.address, range.size)?),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    // Every restart code check, so the query handler and forwarder that hand
+    // the buffer to the slot are checked with the stock callback.
+    let callback_checks = restart
+        .code_checks
+        .iter()
+        .map(|check| {
+            Ok(CodeCheck {
+                address: check.address,
+                size: check.size,
+                sha256: sha256(source(&units, check.address, check.size)?),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    check(
+        [*stock_callback, *forward].iter().all(|address| {
+            callback_checks
+                .iter()
+                .any(|check| check.address == *address)
+        }),
+        "the stock query callback or forwarder code is not checked",
+    )?;
+    let reader = flash
+        .reader
+        .as_ref()
+        .ok_or("XP4 flash reader contract is missing")?;
+    let stock_reader = flash
+        .code_ranges
+        .iter()
+        .find(|range| range.name == reader.symbol)
+        .ok_or("XP4 stock reader is not a checked code range")?
+        .address;
+    let update_size = (inverted.len() as u64)
+        .checked_sub(flash.update_image.dat_offset)
+        .ok_or("invalid XP4 update origin")?
+        .min(flash.window.size);
+    let update_bytes = extent(&inverted, flash.update_image.dat_offset, update_size)?;
+    let control = extent(update_bytes, flash.control.offset, flash.control.size)?;
+    let control_sha256 = sha256(control);
+    check(
+        control_sha256 == flash.control.sha256,
+        "XP4 flash control differs from the update",
+    )?;
+    let payload = Payload::Xp4StockQuery(super::xp4_stock::Payload {
+        schema: 1,
+        firmware_id: selected.firmware.id.clone(),
+        firmware_sha256: update_identity.sha256.clone(),
+        stock_reader,
+        stock_reader_symbol: reader.symbol.clone(),
+        callback: super::xp4_stock::Callback {
+            table: *callback_table,
+            offset: u32::try_from(*callback_offset)?,
+            original: u32::try_from(*stock_callback)?,
+            checks: callback_checks,
+        },
+        checks,
+        control_sha256,
+        update_size,
+    });
+    payload.validate(flash, bulk, &[])?;
+    Ok((
+        Artifact {
+            payload,
+            image: None,
+        },
+        Vec::new(),
+    ))
+}
+
+/// Package a verified ARM32 XP4 reader, its `0x450006` callback profile and
+/// linked-symbol map into a staged command artifact.
+fn prepare_xp4(
+    input: &Selection,
+    selected: &ResolvedSelection,
+    flash: &FirmwareFlash,
+    bulk: &FirmwareBulk,
+) -> Result<(Artifact, Vec<u8>)> {
+    check(
+        flash.transport.as_deref() == Some("xp4-camera-code"),
+        "XP4 flash reading requires the xp4-camera-code transport",
+    )?;
+    let update_identity = selected
+        .firmware
+        .update
+        .as_ref()
+        .ok_or("no update identity")?;
+    let update = fs::read(&input.update)?;
+    check(
+        update.len() as u64 == update_identity.size && sha256(&update) == update_identity.sha256,
+        "update identity differs",
+    )?;
+    let inverted = invert(&update);
+    let profile = document(&input.callback)?;
+    check(
+        profile["schema"] == "xp4-cmd-callback-v1"
+            && profile["firmware_id"] == selected.firmware.id
+            && profile["firmware_sha256"] == update_identity.sha256,
+        "XP4 callback profile/source mismatch",
+    )?;
+    let callback = &profile["callback"];
+    let callback_address = num(callback, "address")?;
+    let callback_original = u32::try_from(num(callback, "original")?)?;
+    check(
+        callback_address.is_multiple_of(4) && callback_original.is_multiple_of(4),
+        "XP4 callback slot or original pointer is invalid",
+    )?;
+    let tag = u32::try_from(num(&profile, "tag")?)?;
+    check(tag != 0, "XP4 callback selector is zero")?;
+    let buffer_address = num(&profile["buffer"], "address")?;
+    let buffer_capacity = u32::try_from(num(&profile["buffer"], "size")?)?;
+
+    let map = document(&input.load_map)?;
+    check(
+        map["format_version"] == 2
+            && map["firmware_id"] == selected.firmware.id
+            && map["firmware_sha256"] == update_identity.sha256,
+        "load-map identity differs",
+    )?;
+    let units = sources(&map, &inverted)?;
+    check(
+        units.iter().any(|unit| {
+            callback_address >= unit.bss
+                && callback_address
+                    .checked_add(4)
+                    .is_some_and(|end| end <= unit.bss + unit.bss_size)
+        }),
+        "XP4 callback slot is not in resident BSS",
+    )?;
+    let callback_body = get(callback, "body")?;
+    let callback_check = CodeCheck {
+        address: num(callback_body, "address")?,
+        size: num(callback_body, "size")?,
+        sha256: String::new(),
+    };
+    let callback_check = CodeCheck {
+        sha256: sha256(source(&units, callback_check.address, callback_check.size)?),
+        ..callback_check
+    };
+
+    let manifest = document(&input.manifest)?;
+    check(
+        manifest["target"] == selected.firmware.id
+            && manifest["firmware_sha256"] == update_identity.sha256
+            && manifest["mode"] == "runtime"
+            && list(&manifest, "words")?.is_empty()
+            && list(&manifest, "overrides")?.is_empty()
+            && list(&manifest, "inits")?.is_empty(),
+        "unsupported XP4 payload build or identity",
+    )?;
+    let regions = list(&manifest, "regions")?;
+    check(regions.len() == 1, "XP4 build requires one region")?;
+    let region = &regions[0];
+    let file = text(region, "file")?;
+    check(
+        Path::new(file).components().count() == 1
+            && !matches!(file, "." | "..")
+            && !Path::new(file).is_absolute(),
+        "XP4 payload image must be beside its manifest",
+    )?;
+    let image = fs::read(
+        input
+            .manifest
+            .parent()
+            .ok_or("XP4 manifest directory")?
+            .join(file),
+    )?;
+    check(
+        image.len() as u64 == num(region, "size")? && sha256(&image) == text(region, "sha256")?,
+        "compiled XP4 image identity differs",
+    )?;
+    let base = num(region, "address")?;
+    let capacity = num(&manifest["region"], "size")?;
+    check(
+        num(&manifest["region"], "address")? == base
+            && !image.is_empty()
+            && image.len() as u64 <= capacity
+            && capacity <= super::xp4::CHUNK_CAPACITY,
+        "compiled XP4 region differs from its selected target",
+    )?;
+    let entry = symbol(&manifest, "flash_reader", None, base, image.len() as u64)?;
+    check(
+        num(
+            one(list(&manifest, "entrypoints")?, "name", "flash_reader")?,
+            "address",
+        )? == entry,
+        "entrypoint differs",
+    )?;
+    check(
+        entry.is_multiple_of(4),
+        "XP4 flash reader entrypoint is not word aligned",
+    )?;
+    let request = symbol(
+        &manifest,
+        "flash_reader_request",
+        Some(16),
+        base,
+        image.len() as u64,
+    )?;
+    let result = symbol(
+        &manifest,
+        "flash_reader_result",
+        Some(24),
+        base,
+        image.len() as u64,
+    )?;
+    let mutable = list(&manifest, "symbols")?
+        .iter()
+        .filter(|symbol| symbol["type"] == "STT_OBJECT")
+        .map(|symbol| {
+            Ok(Range {
+                address: num(symbol, "address")?,
+                size: num(symbol, "size")?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let overlaps = |a: u64, size_a: u64, b: u64, size_b: u64| {
+        a < b.saturating_add(size_b) && b < a.saturating_add(size_a)
+    };
+    let buffer_size = u64::from(buffer_capacity);
+    check(
+        !overlaps(base, capacity, buffer_address, buffer_size)
+            && !overlaps(buffer_address, buffer_size, callback_address, 4)
+            && !overlaps(buffer_address, buffer_size, request, 16)
+            && !overlaps(buffer_address, buffer_size, result, 24)
+            && !overlaps(base, capacity, callback_address, 4),
+        "XP4 owned buffer, callback, or executable ranges overlap",
+    )?;
+    check(
+        buffer_size <= super::xp4::CHUNK_CAPACITY
+            && buffer_size >= flash.control.size
+            && buffer_size.is_multiple_of(super::xp4::READ_ALIGNMENT)
+            && buffer_address.is_multiple_of(super::xp4::READ_ALIGNMENT),
+        "XP4 owned buffer exceeds its 32 KiB alignment bound",
+    )?;
+    let reader = flash
+        .reader
+        .as_ref()
+        .ok_or("XP4 flash reader contract is missing")?;
+    check(
+        reader.alignment != 0
+            && super::xp4::READ_ALIGNMENT.is_multiple_of(u64::from(reader.alignment))
+            && flash
+                .window
+                .address
+                .is_multiple_of(super::xp4::READ_ALIGNMENT),
+        "XP4 stock reader alignment differs",
+    )?;
+    let stock = one(list(&manifest, "stock_symbols")?, "name", &reader.symbol)?;
+    let stock_reader = num(stock, "address")?;
+    check(
+        flash
+            .code_ranges
+            .iter()
+            .any(|range| range.name == reader.symbol && range.address == stock_reader),
+        "XP4 stock reader import differs from the catalog",
+    )?;
+    let checks = flash
+        .code_ranges
+        .iter()
+        .map(|range| {
+            Ok(CodeCheck {
+                address: range.address,
+                size: range.size,
+                sha256: sha256(source(&units, range.address, range.size)?),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    check(flash.update_image.xor == 255, "unsupported XP4 update XOR")?;
+    let update_size = (inverted.len() as u64)
+        .checked_sub(flash.update_image.dat_offset)
+        .ok_or("invalid XP4 update origin")?
+        .min(flash.window.size);
+    let update_bytes = extent(&inverted, flash.update_image.dat_offset, update_size)?;
+    let control = extent(update_bytes, flash.control.offset, flash.control.size)?;
+    let control_sha256 = sha256(control);
+    check(
+        control_sha256 == flash.control.sha256,
+        "XP4 flash control differs from the update",
+    )?;
+    let payload = super::xp4::Payload {
+        schema: 1,
+        firmware_id: selected.firmware.id.clone(),
+        firmware_sha256: update_identity.sha256.clone(),
+        address: base,
+        capacity,
+        sha256: sha256(&image),
+        entry,
+        request,
+        result,
+        buffer: buffer_address,
+        buffer_capacity,
+        stock_reader,
+        stock_reader_symbol: reader.symbol.clone(),
+        tag,
+        mutable,
+        transport: super::xp4::Callback {
+            address: callback_address,
+            original: callback_original,
+            checks: vec![callback_check],
+        },
+        checks,
+        control_sha256,
+        update_size,
+    };
+    payload.validate(flash, bulk, &image)?;
+    Ok((
+        Artifact {
+            payload: Payload::Xp4Command(payload),
+            image: Some("flash-reader.bin".into()),
+        },
+        image,
+    ))
+}
+
 /// Build every declared selection and stage metadata and binary images. The
 /// runtime catalog is replaced only after all payloads validate successfully.
 fn prepare_exr2(input: &Selection, selected: &ResolvedSelection) -> Result<(Artifact, Vec<u8>)> {
@@ -931,7 +1327,17 @@ pub fn stage(recipe: &Stage) -> Result<()> {
         .ok_or("runtime firmware list")?;
     for input in &recipe.selections {
         let selected = catalog.resolve_firmware(&input.firmware_id)?;
-        let (artifact, image) = if input.command.is_empty() {
+        let stock_query = selected
+            .flash
+            .as_ref()
+            .is_some_and(|flash| flash.transport.as_deref() == Some(super::xp4_stock::TRANSPORT));
+        let (artifact, image) = if stock_query {
+            check(
+                input.command.is_empty(),
+                "XP4 stock reads compile no reader",
+            )?;
+            prepare_xp4_stock(input, &selected)?
+        } else if input.command.is_empty() {
             let flash = selected
                 .flash
                 .as_ref()
@@ -940,6 +1346,10 @@ pub fn stage(recipe: &Stage) -> Result<()> {
                 .bulk
                 .as_ref()
                 .ok_or("mapped firmware has no bulk contract")?;
+            check(
+                flash.transport.as_deref() != Some("xp4-camera-code"),
+                "XP4 staging requires a compiled reader command",
+            )?;
             let update = selected
                 .firmware
                 .update
@@ -1007,6 +1417,8 @@ pub fn stage(recipe: &Stage) -> Result<()> {
                 input.firmware_id,
                 image.len()
             );
+        } else if matches!(artifact.payload, Payload::Xp4StockQuery(_)) {
+            println!("{}: staged XP4 stock-reader metadata", input.firmware_id);
         } else {
             println!("{}: staged mapped-E1 flash metadata", input.firmware_id);
         }
@@ -1020,54 +1432,5 @@ pub fn stage(recipe: &Stage) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn staging(path: Value) -> Value {
-        json!({"address":"0x44000000","size":0x1000000,"attribute_index":1,"path":path})
-    }
-    fn block(address: &str, value: &str) -> Value {
-        json!([{"address":address,"value":value,"kind":"block"}])
-    }
-
-    #[test]
-    fn staging_walk_from_the_root_becomes_live_word_checks() {
-        let mut words = Vec::new();
-        let range = staging_range(
-            &staging(block("0xbe008", "0x0060000040000605")),
-            0xbe000,
-            &mut words,
-        )
-        .unwrap();
-        assert_eq!((range.address, range.size), (0x4400_0000, 0x100_0000));
-        assert_eq!(words.len(), 1);
-        assert_eq!(
-            (words[0].address, words[0].value),
-            (0xbe008, 0x0060_0000_4000_0605)
-        );
-    }
-
-    #[test]
-    fn staging_walk_refuses_other_entries_mappings_and_attributes() {
-        for (path, why) in [
-            (block("0xbe000", "0x0060000040000605"), "another root entry"),
-            (block("0xbe008", "0x0060000080000605"), "not identity"),
-            (block("0xbe008", "0x0060000040000609"), "attribute index 2"),
-            (block("0xbe008", "0x0060000040000685"), "read-only"),
-            (block("0xbe008", "0x0060000040000205"), "access flag clear"),
-            (block("0xbe008", "0x0060000040000607"), "table, not block"),
-            (json!([]), "empty walk"),
-        ] {
-            assert!(
-                staging_range(&staging(path), 0xbe000, &mut Vec::new()).is_err(),
-                "{why} must be refused"
-            );
-        }
-        let mut wide = staging(block("0xbe008", "0x0060000040000605"));
-        wide["address"] = json!("0x7f800000");
-        assert!(
-            staging_range(&wide, 0xbe000, &mut Vec::new()).is_err(),
-            "a range crossing the mapped block must be refused"
-        );
-    }
-}
+#[path = "build_tests.rs"]
+mod tests;

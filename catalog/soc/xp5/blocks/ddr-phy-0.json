@@ -1,0 +1,45 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "ddr-phy-0",
+  "base": 4212785152,
+  "size": 4096,
+  "kind": "memory-controller",
+  "device": {
+    "model": "ddr_phy",
+    "basis": "DDR PHY 0 mailbox"
+  },
+  "registers": [
+    {
+      "name": "training-status",
+      "offset": 8,
+      "width_bytes": 2,
+      "access": "read-write",
+      "reads": {
+        "kind": "alternates",
+        "value": 1
+      }
+    },
+    {
+      "name": "training-message",
+      "offset": 100,
+      "width_bytes": 4,
+      "access": "read-write",
+      "reads": {
+        "kind": "fixed",
+        "value": 7
+      }
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "x100vi-131",
+        "xe5-112",
+        "xm5-130",
+        "xt5-431"
+      ]
+    }
+  ]
+}

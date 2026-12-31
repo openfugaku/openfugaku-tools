@@ -2,8 +2,8 @@
   "name": "fujimod",
   "version": "0.1.0",
   "private": true,
-  "license": "GPL-2.0-only",
   "description": "FujiMod asynchronous camera tools for JavaScript and WebUSB",
+  "license": "GPL-2.0-only",
   "files": [
     "dist",
     "pkg",
@@ -34,7 +34,12 @@
     "./emulator/node": {
       "types": "./dist/emulator/node.d.mts",
       "import": "./dist/emulator/node.mjs"
-    }
+    },
+    "./wasm": "./pkg/fujimod_bg.wasm",
+    "./emulator/runtime": "./dist/emulator/camera.mjs",
+    "./emulator/wasm": "./dist/emulator/camera.wasm",
+    "./simulation/webgl2/wasm": "./pkg/simulation/webgl2/fujimod_simulation_bg.wasm",
+    "./simulation/webgpu/wasm": "./pkg/simulation/webgpu/fujimod_simulation_bg.wasm"
   },
   "scripts": {
     "build": "node scripts/build.ts && tsc && tsc -p tsconfig.emulator.json",
@@ -43,7 +48,7 @@
     "test:jit": "node jit/test_host.mts",
     "test:emulator:guest": "node tests/emulator/test_guest.mts",
     "test:emulator:devices": "node tests/emulator/test_loader.mts",
-    "test": "node scripts/build.ts --testing && tsc && tsc -p tsconfig.emulator.json && tsc -p tsconfig.types.json && tsc -p tsconfig.testing.json && tsc -p tsconfig.scripts.json && node --test tests/usb.test.ts tests/emulator/*.test.ts && node jit/test_host.mts && node scripts/build.ts && tsc && tsc -p tsconfig.emulator.json && tsc -p tsconfig.types.json && tsc -p tsconfig.scripts.json && node --test tests/production.ts tests/ownership.test.ts tests/recovery.test.ts",
+    "test": "node scripts/build.ts --testing && tsc && tsc -p tsconfig.emulator.json && tsc -p tsconfig.types.json && tsc -p tsconfig.testing.json && tsc -p tsconfig.scripts.json && node --test tests/usb.test.ts tests/emulator/*.test.ts && node jit/test_host.mts && node scripts/build.ts && tsc && tsc -p tsconfig.emulator.json && tsc -p tsconfig.types.json && tsc -p tsconfig.scripts.json && node --test tests/production.ts tests/ownership.test.ts tests/serial-less-identity.test.ts tests/recovery.test.ts",
     "check": "tsc --noEmit && tsc -p tsconfig.emulator.json --noEmit && tsc -p tsconfig.types.json && tsc -p tsconfig.scripts.json && tsc -p jit/tsconfig.json",
     "test:browser": "pnpm run build && node tests/browser.ts",
     "test:pyodide": "node ../python/tests/pyodide.ts",

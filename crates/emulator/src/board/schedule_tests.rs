@@ -1,4 +1,5 @@
 use super::*;
+use fujimod_catalog_configuration::RunEngine;
 use fujimod_emulator_cpu::Model;
 use fujimod_emulator_cpu::memory::Backing;
 use fujimod_emulator_cpu_unicorn::{Library, rprofile};
@@ -155,8 +156,28 @@ fn a_guest_reset_release_tightens_the_active_run_to_the_next_quantum_boundary() 
 }
 
 #[test]
+fn a_host_reset_release_starts_a_held_core_without_guest_code() {
+    for counted in [false, true] {
+        let (mut board, writes) = board(counted);
+        board.run_until(100, 50).unwrap();
+        assert_eq!(board.instruction_counts()[1], 0);
+        board.reset_core(1, false).unwrap();
+        board.run_until(130, 50).unwrap();
+        // The guest's own release store comes at tick 136, after this run.
+        assert!(writes.lock().unwrap().is_empty());
+        assert!(board.instruction_counts()[1] > 0);
+        assert!(
+            board
+                .read_register(1, fujimod_emulator_cpu::arm::CORE[4])
+                .unwrap()
+                > 0
+        );
+    }
+}
+
+#[test]
 fn native_software_interrupt_wiring_releases_the_declared_entry_at_the_existing_slice_boundary() {
-    use factory::{Engine, Graph, MemoryMap, Options, Peripheral, Processor, Ram};
+    use factory::{Graph, MemoryMap, Options, Peripheral, Processor, Ram};
     use fujimod_emulator_exr2_plan::{Plan, RefuseAdapters};
     use fujimod_emulator_exr2_resources::Resources;
     for pause in [None, Some(100), Some(137)] {
@@ -178,10 +199,12 @@ fn native_software_interrupt_wiring_releases_the_declared_entry_at_the_existing_
         let graph = Graph {
             processors: (0..2)
                 .map(|core| Processor {
+                    cpu_backend: Default::default(),
                     model: Model::CortexR5F,
                     mprofile: None,
                     rprofile: Some(Default::default()),
                     released: core == 0,
+                    parked_until_sgi: false,
                     registers: vec![
                         (Register::Pc, 0x10000 + core as u64 * 0x1000),
                         (Register::Pstate, 0xd3),
@@ -217,8 +240,10 @@ fn native_software_interrupt_wiring_releases_the_declared_entry_at_the_existing_
         };
         let mut b = graph
             .build(
-                Options::new(Engine::Unicorn).with_translation_cache_size_bytes(1024 * 1024),
-                Bus::from_graph(bus::Mode::Strict, built.graph).unwrap(),
+                Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1024 * 1024),
+                Bus::from_graph(bus::Mode::Strict, built.graph)
+                    .unwrap()
+                    .shared,
                 None,
             )
             .unwrap();
@@ -360,9 +385,11 @@ fn passive_pc_witnesses_do_not_change_cpu_phase_devices_or_time() {
     let (mut plain, _) = board(true);
     plain.run_for_instructions(331, 50).unwrap();
     let (mut watched, _) = board(true);
-    watched.watch_pcs(&[0x1000, 0x100c, 0x2000]).unwrap();
-    assert!(watched.watch_pcs(&[0x1000]).is_err());
-    watched.watch_pcs(&[0x3000]).unwrap();
+    watched
+        .watch_pcs(&[0x1000, 0x100c, 0x2000], WatchEntries::First)
+        .unwrap();
+    assert!(watched.watch_pcs(&[0x1000], WatchEntries::First).is_err());
+    watched.watch_pcs(&[0x3000], WatchEntries::First).unwrap();
     watched.run_for_instructions(331, 50).unwrap();
     assert_eq!(plain.state(), watched.state());
     let witnesses = watched.pc_entries();
@@ -396,6 +423,192 @@ fn passive_pc_witnesses_do_not_change_cpu_phase_devices_or_time() {
             assert_eq!(bytes.len(), 32);
         }
     }
+}
+
+#[test]
+fn a_pc_watch_records_first_entries_or_every_entry_and_stays_passive() {
+    // Core 0 enters 0x1004 once per count of `mov r0,#0x43; subs r0,r0,#1; bne`.
+    let installed = |board: &Board| {
+        board
+            .watch_hooks
+            .iter()
+            .filter(|hook| hook.watched().is_some())
+            .count()
+    };
+    for counted in [true, false] {
+        let (mut plain, _) = board(counted);
+        plain.run_for_instructions(331, 50).unwrap();
+
+        let (mut first, _) = board(counted);
+        first.watch_pcs(&[0x1004], WatchEntries::First).unwrap();
+        let hooks = installed(&first);
+        first.run_for_instructions(331, 50).unwrap();
+        assert_eq!(plain.state(), first.state());
+        assert_eq!(first.pc_entries().len(), 1);
+        // Core 0 recorded its only address, so its hook is gone.
+        assert_eq!(installed(&first), hooks - 1);
+
+        let (mut every, _) = board(counted);
+        every.watch_pcs(&[0x1004], WatchEntries::Every).unwrap();
+        every.run_for_instructions(331, 50).unwrap();
+        assert_eq!(plain.state(), every.state());
+        let entries = every.pc_entries();
+        assert_eq!(entries.len(), 0x43);
+        assert!(
+            entries
+                .iter()
+                .all(|entry| entry["core"] == 0 && entry["pc"] == 0x1004)
+        );
+        // In the order entered, one turn of the two-instruction loop apart.
+        let count = |entry: &Value| entry["instructions"][0].as_u64().unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| count(entry) - count(&entries[0]))
+                .collect::<Vec<_>>(),
+            (0..0x43).map(|turn| 2 * turn).collect::<Vec<u64>>()
+        );
+        assert_eq!(first.pc_entries(), entries[..1]);
+        assert_eq!(installed(&every), hooks);
+    }
+}
+
+/// Core 0 runs `mov r0,#0x3000; mov r1,#0x5a; strb r1,[r0,#5]; str r1,[r0,#0x10];
+/// strh r1,[r0,#4]; b .` under a write watch on 0x3004..0x3006.
+fn store_board() -> Board {
+    let (board, _) = board(false);
+    let code: Vec<u8> = [
+        0xe3a00a03u32,
+        0xe3a0105a,
+        0xe5c01005,
+        0xe5801010,
+        0xe1c010b4,
+        0xeafffffe,
+    ]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect();
+    board.write_memory(0, 0x1000, &code).unwrap();
+    board
+}
+
+#[test]
+fn write_watch_reports_overlapping_stores_and_host_writes_without_changing_execution() {
+    use super::write_watch::{WriteNote, WriteSource};
+    let mut plain = store_board();
+    plain.run_for_instructions(6, 50).unwrap();
+    let mut watched = store_board();
+    assert!(watched.watch_writes(&[(0x3004, 0)]).is_err());
+    watched.watch_writes(&[(0x3004, 2)]).unwrap();
+    watched.run_for_instructions(6, 50).unwrap();
+    assert_eq!(plain.state(), watched.state());
+    let (notes, dropped) = watched.take_write_notes();
+    assert_eq!(dropped, 0);
+    let core = |pc, address, size, value: &[u8], old: &[u8]| {
+        (
+            WriteSource::Core(0),
+            Some(pc),
+            address,
+            size,
+            value.to_vec(),
+            old.to_vec(),
+        )
+    };
+    assert_eq!(
+        notes
+            .iter()
+            .map(|n| (
+                n.source,
+                n.pc,
+                n.address,
+                n.size,
+                n.value.clone(),
+                n.old.clone()
+            ))
+            .collect::<Vec<_>>(),
+        // The word store at 0x3010 is outside the range.
+        [
+            core(0x1008, 0x3005, 1, &[0x5a], &[0]),
+            core(0x1010, 0x3004, 2, &[0x5a, 0], &[0, 0x5a])
+        ]
+    );
+    assert!(notes[0].lr.is_some());
+    assert_eq!(
+        notes[0].line(1).split(" lr ").next().unwrap(),
+        "core 0 pc 0x1008"
+    );
+    assert!(
+        notes[1]
+            .line(1)
+            .contains("addr 0x3004 size 2 value 0x005a old 0x5a00 at"),
+        "{}",
+        notes[1].line(1)
+    );
+    assert!(notes[0].tick <= notes[1].tick);
+    assert!(watched.take_write_notes().0.is_empty());
+    watched.write_physical(0x3000, &[7; 8]).unwrap();
+    let (notes, _) = watched.take_write_notes();
+    assert_eq!(
+        notes,
+        [WriteNote {
+            source: WriteSource::Host,
+            pc: None,
+            lr: None,
+            address: 0x3004,
+            size: 2,
+            span: Some((0x3000, 8)),
+            value: vec![7, 7],
+            old: vec![0x5a, 0],
+            tick: watched.now(),
+        }]
+    );
+    assert!(
+        notes[0].line(1).starts_with(
+            "host addr 0x3004 size 2 (of write 0x3000 size 8) value 0x0707 old 0x005a"
+        )
+    );
+}
+
+#[test]
+fn write_watch_ranges_merge_and_clip_overlaps() {
+    let watch = super::write_watch::Watch::new(&[(0x20, 4), (0x10, 4), (0x14, 2)]).unwrap();
+    assert_eq!(watch.overlap(0x0, 0x10), None);
+    assert_eq!(watch.overlap(0x13, 4), Some((0x13, 0x16)));
+    assert_eq!(watch.overlap(0x16, 0xa), None);
+    assert_eq!(watch.overlap(0x0, 0x100), Some((0x10, 0x24)));
+    assert_eq!(watch.overlap(0x23, 1), Some((0x23, 0x24)));
+    assert!(super::write_watch::Watch::new(&[(u64::MAX, 2)]).is_err());
+    // A DMA write into a bus view at 0x8000 of backing 0x0 is matched on the physical address.
+    let backing = Backing::aligned_zeros(0x1000, 4096).unwrap();
+    let memory = memory::Memory::new(
+        vec![(0, backing)],
+        vec![memory::BusMapping {
+            address: 0x8000,
+            physical: 0,
+            size: 0x1000,
+            permissions: 3,
+        }],
+    )
+    .unwrap();
+    memory.watch_transfer(super::write_watch::WriteSource::Dma, 0x8010, &[1; 8], 5);
+    *memory.write_watch.borrow_mut() = Some(watch);
+    memory.watch_transfer(super::write_watch::WriteSource::Dma, 0x8010, &[1; 8], 5);
+    let notes = memory
+        .write_watch
+        .borrow_mut()
+        .as_mut()
+        .unwrap()
+        .notes
+        .clone();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        (notes[0].address, notes[0].size, notes[0].span),
+        (0x10, 6, Some((0x10, 8)))
+    );
+    assert_eq!(
+        notes[0].line(5),
+        "DMA addr 0x10 size 6 (of write 0x10 size 8) value [01 01 01 01 01 01] old [00 00 00 00 00 00] at 1.000000 s (tick 5)"
+    );
 }
 
 #[test]
@@ -538,5 +751,100 @@ fn two_busy_cores_advance_guest_time_in_parallel_and_one_times_as_before() {
         let mut one = busy_board(counted, vec![true, false]);
         one.run_until(N / 24, 1000).unwrap();
         assert_eq!(one.instruction_counts(), [N, 0]);
+    }
+}
+
+/// Core 0 runs `mov r0,#0x3000; ldrb r1,[r0,#5]; ldr r2,[r0,#0x10]; ldrh r3,[r0,#4]; b .`.
+fn load_board() -> Board {
+    let (board, _) = board(false);
+    let code: Vec<u8> = [
+        0xe3a00a03u32,
+        0xe5d01005,
+        0xe5902010,
+        0xe1d030b4,
+        0xeafffffe,
+    ]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect();
+    board.write_memory(0, 0x1000, &code).unwrap();
+    board
+}
+
+#[test]
+fn read_watch_reports_loads_in_range_without_changing_execution() {
+    let mut plain = load_board();
+    plain.run_for_instructions(5, 50).unwrap();
+    let mut watched = load_board();
+    assert!(watched.watch_reads(&[(0x3004, 0)]).is_err());
+    watched.watch_reads(&[(0x3004, 2)]).unwrap();
+    assert!(watched.watch_reads(&[(0x3010, 4)]).is_err());
+    watched.run_for_instructions(5, 50).unwrap();
+    assert_eq!(plain.state(), watched.state());
+    let (notes, dropped) = watched.take_read_notes();
+    assert_eq!(dropped, 0);
+    // The word load at 0x3010 is outside the range; instruction fetches are not loads.
+    assert_eq!(
+        notes
+            .iter()
+            .map(|n| (n.core, n.pc, n.address, n.physical, n.size))
+            .collect::<Vec<_>>(),
+        [
+            (0, Some(0x1004), 0x3005, Some(0x3005), 1),
+            (0, Some(0x100c), 0x3004, Some(0x3004), 2)
+        ]
+    );
+    assert!(notes.iter().all(|n| n.lr.is_some() && n.tick.is_some()));
+    assert!(watched.take_read_notes().0.is_empty());
+}
+
+#[test]
+fn pc_witnesses_accept_the_total_bound_and_refuse_one_more() {
+    let (mut board, _) = board(true);
+    let addresses: Vec<u64> = (0..super::observe::MAX_WATCHED_PCS as u64)
+        .map(|i| 0x10_0000 + i * 4)
+        .collect();
+    board.watch_pcs(&addresses, WatchEntries::First).unwrap();
+    assert!(board.watch_pcs(&[0x8_0000], WatchEntries::First).is_err());
+}
+
+#[test]
+fn run_limits_match_the_timeline_at_fractional_and_saturating_caps() {
+    use fujimod_perf::EngineEndReason::{DeviceDeadline, OtherExit, QuantumOrInstructionBudget};
+
+    for (num, den) in [(1, 1), (5, 3), (1 << 32, 1)] {
+        let ratio = Ratio::new(num, den).unwrap();
+        for start in [0, u64::MAX - 10] {
+            for at in [None, Some(start + 6), Some(u64::MAX)] {
+                let mut t = Timeline::new_at(ratio, 2, start).unwrap();
+                t.advance_processor(0, 4, |_| true).unwrap();
+                if let Some(at) = at {
+                    t.schedule(Target::DeviceDeadline(0), at, 0).unwrap();
+                }
+                for core in 0..2 {
+                    let lag = t.lags()[core];
+                    for until in [None, Some(start + 5), at, Some(u64::MAX)] {
+                        for limit in [1, 2, 6, 64, u64::MAX] {
+                            let (reason, room) = engine_run_limits(&t, limit, until, lag).unwrap();
+                            assert_eq!(room, t.processor_budget(core, limit, until).unwrap());
+                            if num == 1 && start == 0 && at == Some(6) && limit == 2 + lag {
+                                // Events win ties with both other caps.
+                                assert_eq!(
+                                    reason,
+                                    if until == Some(5) {
+                                        OtherExit
+                                    } else {
+                                        DeviceDeadline
+                                    }
+                                );
+                            }
+                            if at.is_none() && until.is_none() && limit < u64::MAX {
+                                assert_eq!(reason, QuantumOrInstructionBudget);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

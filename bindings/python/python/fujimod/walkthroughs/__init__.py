@@ -9,7 +9,7 @@ import math
 import os
 import sys
 import types
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -139,6 +139,7 @@ class Report(TypedDict):
     passed: bool
     media: str
     recording_metrics: NotRequired[dict[str, object]]
+    performance: NotRequired[dict[str, object]]
     role: str | None
     feature: str | None
     video_clean: NotRequired[str]
@@ -409,9 +410,15 @@ class Guide[C: RecordingCamera]:
         self._hero = hero
         self._card_overlay: CardOverlay | None = None
 
+    def _saved_report(self) -> Mapping[str, object]:
+        """The report to serialize. The run keeps using its live observations."""
+        return self.report
+
     def save(self) -> None:
         temporary = self.output / ".guide.json.tmp"
-        temporary.write_text(json.dumps(self.report, indent=2) + "\n")
+        temporary.write_text(
+            json.dumps(dict(self._saved_report()), separators=(",", ":")) + "\n"
+        )
         os.replace(temporary, self.output / "guide.json")
 
     def _overlay_event(self, event: dict[str, object]) -> None:
@@ -610,7 +617,9 @@ class Guide[C: RecordingCamera]:
             self.recording.still(frame, seconds)
 
     @contextmanager
-    def action(self, *, navigation: bool = False, capture: bool = True) -> Generator[None]:
+    def action(
+        self, *, navigation: bool = False, capture: bool = True
+    ) -> Generator[None]:
         """Adapter boundary: present a completed input without advancing time.
 
         Execution readiness belongs to the adapter. These are recording-only
@@ -650,7 +659,9 @@ class Guide[C: RecordingCamera]:
                 print("Replaying prerequisite: " + name, flush=True)
                 entry: Prerequisite = dict(walkthrough=name, passed=False)
                 self.report["prerequisites"].append(entry)
-                with perf.span("prerequisite", board=getattr(self.camera, "board", None)):
+                with perf.span(
+                    "prerequisite", board=getattr(self.camera, "board", None)
+                ):
                     prepare(self.camera, self)
                     if self._failures:
                         raise self._failures[0]
@@ -716,7 +727,15 @@ class Guide[C: RecordingCamera]:
                 if self.input_badges is not None
                 else None,
             )
-            self.report["performance"] = perf.end_guide(getattr(self.camera, "board", None))
+            try:
+                self.report["performance"] = perf.end_guide(
+                    getattr(self.camera, "board", None)
+                )
+            except BaseException as caught:
+                if error is None:
+                    error = caught
+                    self.report["error"] = f"{type(caught).__name__}: {caught}"
+                    self.report["passed"] = False
             self.save()
         if error is not None:
             raise error

@@ -5,7 +5,7 @@ one device model rebuilds that model's crate and the final crates that link it:
 under a second for the model's unit tests and two to three seconds for the
 release Python extension, with emulation no slower than before.
 
-## Target graph
+## Crate graph
 
 From the bottom of the graph to the top:
 
@@ -49,6 +49,7 @@ From the bottom of the graph to the top:
    bindings that inspect image inputs name it, so an image interface edit
    does not rebuild the resources, the plan, the session, preparation, the
    boot crate or the models that name no image type.
+
 3. Plan crates: each family's checked board description and construction
    interface, such as `fujimod-emulator-exr2-plan`. A plan carries each model's
    options as JSON for the model crate to decode, so an option change in a
@@ -71,8 +72,8 @@ From the bottom of the graph to the top:
    edit rebuilds neither the storage interface nor the emulator. They
    construct nodes through the constructor registry and depend on the interface
    and plan crates only.
-6. `fujimod-emulator`: execution and scheduling. It depends on the CPU and
-   device interface crates only. `fujimod-emulator-session` sits above it: a
+6. `fujimod-emulator`: execution and scheduling. Its dependencies include
+   the CPU and device interfaces, run configuration and Arm processor support. `fujimod-emulator-session` sits above it: a
    session holds a board with its EXR II resources, inputs, media, history and
    checkpoints, and reaches devices through capability traits and image inputs
    through `ImageResources`, never through concrete model or image types.
@@ -129,9 +130,7 @@ behavior that changes often.
   crates, a model crate has at most 4,000 lines outside its tests, the
   interface implements no device, and a library sets `test = false` exactly
   when it has no unit tests, so `cargo test --workspace` links no empty test
-  harness and skips no test. The violations that remain until the steps
-  below are done are listed there; an entry that is no longer true fails, so
-  the list only shrinks.
+  harness and skips no test. The tests also reject exception entries that have become unnecessary.
 - An interface edit rebuilds every crate above it, about 100 units: rebuilding
   all workspace tests then takes 18 to 20 seconds on a 10-core machine. A model
   edit rebuilds 6 or 7 crates (about 7 seconds), and either edit republishes
@@ -147,9 +146,8 @@ The interface's `capability` module declares what sessions do with devices:
 pair per capability (`card_slot()`, `card_slot_mut()`, ...) returning `None`;
 a model that offers the capability returns itself. The board's
 `inspect_capability`, `edit_capability` and `capability_input` find a node's
-capability, and `device_save` reads any device's diagnostic state. Sessions no
-longer downcast to models; generic `inspect_device::<T>` remains for tests and
-final crates. `FrameSource` configures the clocked frame source's period and
+capability, and `device_save` reads any device's diagnostic state. Sessions use capabilities. Tests and final crates can use
+`inspect_device::<T>`. `FrameSource` configures the clocked frame source's period and
 statistics cadence (`StatisticsCadence`, beside it in `capability`). A session
 reads RAF input through the sensor decoders the constructor registry holds.
 
@@ -178,16 +176,31 @@ reads RAF input through the sensor decoders the constructor registry holds.
   `board::aprofile`, the ARMv7-M NVIC in `architecture::mprofile`. The
   emulator depends on no model crate.
 
-## Steps
+## Planned steps
 
 Each step keeps every build and test working, lands as its own commit, and
 records the rebuild costs below before and after.
 
-1. Done: final crates. The Python module and the binaries have their own crates.
-2. Done: EXR II plans. `fujimod-emulator-exr2-plan` holds plans and resources.
+- Plan options, handles and the constructor registry. Remaining: XP5 and XP4
+  device assembly. Their device assembly still names models. The XP5 resources
+  hold model types (mailbox pins and channel, flash storage, display configuration and
+  its pixel order) and some kinds are assembled in groups (imaging, general
+  DMA, clock banks); the XP4 session drives its ADC, GPIO and USB models by
+  type. Each needs those handles in the interface, registered group
+  assemblers and capabilities before its assembly can move to a registry.
+- X70 boot policy (`emulator-boot/src/x70.rs`) stays only if it names plan and interface
+  types alone; otherwise it moves to the EXR II board crate.
+
+## Refactor results
+
+The entries below record the changes and measurements at each step.
+
+1. The Python module and the binaries have their own crates.
+2. `fujimod-emulator-exr2-plan` received the EXR II plans and initially held
+   their resources.
    `fujimod-emulator-exr2-board` constructs devices and is reached through
    `register_board_builder()`.
-3. Model crates: done. XP4 and XP5 by subsystem (`-xp4-{storage,display,io}`,
+3. Models split into crates. XP4 and XP5 by subsystem (`-xp4-{storage,display,io}`,
    `-xp5-{imaging,storage,display,io}`), IP (`-ip-arm`, `-ip-dmp`, `-ip`),
    graphics, storage, parts by function (`-parts-{lens,sensor,controls,io}`),
    the EXR II subsystems
@@ -196,30 +209,30 @@ records the rebuild costs below before and after.
    codecs (`-image-codecs`) and the sensor input models the XP4 and XP5 boards
    share (`-sensor-input`). Imaging and scene left the devices crate as the
    image layer; X70 REC live view was bit-identical before and after.
-4. Plan options, handles and the constructor registry: done for EXR II. Plans
+4. Plan options, handles and the constructor registry for EXR II. Plans
    carry model options as JSON, the handles their resources share are
    interface types, and every EXR II model is built by the constructor its
-   crate registers, so neither the plan nor the board depends on a model
-   crate. Remaining: XP5 and XP4 device assembly (see above).
-5. Capabilities and interrupt delivery: done. The EXR II sessions reach devices
+   crate registers. The plan does not depend on the model crates. The board
+   crate registers their constructors.
+5. Capabilities and interrupt delivery. The EXR II sessions reach devices
    through capabilities, XP4 boards and XP5 boot left the emulator, and the GIC
    is reached through its interface trait, so neither the emulator nor
    the Python binding libraries depend on a model crate.
-6. Bindings: done. The Python binding libraries depend on no model crate;
+6. Bindings. The Python binding libraries depend on no model crate;
    XP4 sessions are bound in `fujimod-python-xp4`. The former single
    `fujimod-python` crate is split by area into crates that compile in
    parallel, so a catalog edit no longer waits for every binding to rebuild
    after the emulator.
-7. Final link: measured, no change. Relinking the extension module takes
+7. Final link. Relinking the extension module took
    2.7–3.3 s end to end with the default Apple linker, 3.4–4.2 s with
    `-no_deduplicate` and 3.4–10 s with `lld` (load average 14), so the default
    stays. Release builds carry no debug info.
-8. Image interface and implementation: done. The image layer split into the
+8. Image interface and implementation. The image layer split into the
    interface and its two implementation crates, so the emulator, the plan and
    the Python binding libraries no longer rebuild after an optics, rendering,
    RAW or RAF edit. X70 REC live view stayed bit-identical, with identical
    guest instruction counts, through two seconds after REC.
-9. Catalog and its bindings: done. The catalog split by domain into
+9. Catalog and its bindings. The catalog split by domain into
    `fujimod-catalog-{content,service,construction,controls,remote,settings,bulk}` (content and service split again in step 12)
    below `fujimod-catalog`, the reference catalog of SoCs, parts, bodies and
    firmware and their hardware profiles. `fujimod-catalog-configuration`
@@ -236,7 +249,7 @@ records the rebuild costs below before and after.
    guest instructions after both moves, with the same host instructions
    retired. The remote bindings borrow a board's session through
    `fujimod-python-base`, so they no longer wait for the emulator bindings.
-10. Feature splits, run inputs and the final link: done. The `typescript` and
+10. Feature splits, run inputs and the final link. The `typescript` and
     `testing` features are gone, so `cargo test -p`, the workspace, the
     Python extension and the JavaScript builds share one copy of each crate
     under them; the catalog crates keep their TypeScript declarations off
@@ -248,7 +261,7 @@ records the rebuild costs below before and after.
     emulator bindings no longer wait for the boot crate. Release builds no
     longer strip the extension, which took 0.6 s of every rebuild; the dist
     profile still strips published artifacts.
-11. Simulation workspace, EXR II resources and build scripts: done. The Bevy
+11. Simulation workspace, EXR II resources and build scripts. The Bevy
     simulation is its own Cargo workspace with its own lockfile and target
     directory, so its features no longer widen the shared third-party crates
     and `cargo test -p` reuses the workspace build's crates. The plan's
@@ -259,7 +272,7 @@ records the rebuild costs below before and after.
     parses the App80 and service sources on every USB or service edit. The X70
     boot to REC ran the same 48,023,300 guest instructions with the same host
     instructions retired.
-12. App80, catalog identity and progress: done. App80 is `fujimod-usb-app80`,
+12. App80, catalog identity and progress. App80 is `fujimod-usb-app80`,
     firmware identities and service workflow contracts are `fujimod-catalog-workflows`,
     and the Python App80 bindings are `fujimod-python-app80`, so a service
     definition edit no longer reaches `fujimod-usb` or the USB bindings. The
@@ -270,7 +283,7 @@ records the rebuild costs below before and after.
     catalog. Bring-up progress documents moved to `catalog/progress`, outside
     the tree the catalog's build script watches, so regenerating them no
     longer rebuilds the catalog chain.
-13. Sessions, run configuration resolution and TypeScript derives: done. The
+13. Sessions, run configuration resolution and TypeScript derives. The
     emulator's sessions are `fujimod-emulator-session`, above the execution
     core, so an image interface edit no longer rebuilds the emulator. Run
     configurations no longer depend on the reference catalog:
@@ -285,7 +298,7 @@ records the rebuild costs below before and after.
     guest instructions with the same host instructions retired, and the
     JavaScript declarations, `camera.generated.ts`, the JSON Schemas and the
     Python types are unchanged.
-14. App80 session hooks and the module's catalog boot: done. The session
+14. App80 session hooks and the module's catalog boot. The session
     lease crate became `fujimod-python-usb-base`, which holds the
     `fujimod.usb` exception types, USB error conversion and the session hooks
     the USB bindings install when they register. The App80 bindings lease and
@@ -293,7 +306,7 @@ records the rebuild costs below before and after.
     The extension module installs the catalog boot itself, so
     `fujimod-python-boot` is gone and the module links right after the boot
     crate.
-15. Image handles behind the resources' image part: done. The image wires
+15. Image handles behind the resources' image part. The image wires
     (frame period, image grid, exposure, ISP parameters, memory outputs,
     streams, output channels, phase edges) and the image, statistics and
     sensor inputs are `fujimod-emulator-exr2-images`, which implements the
@@ -313,7 +326,7 @@ records the rebuild costs below before and after.
     The image part also installs the preparation that builds a run's image,
     statistics and sensor inputs from their JSON documents, so preparation,
     the boot crate and the emulator bindings name no image type either.
-16. Firmware identities: done. `FirmwareIdentity`, `Digest` and
+16. Firmware identities. `FirmwareIdentity`, `Digest` and
     `IdentityError` are `fujimod-catalog-firmware-identity`, below the camera
     and service definitions, so a camera definition edit no longer reaches
     the service definitions, App80 or the App80 bindings, and their generated
@@ -335,7 +348,7 @@ records the rebuild costs below before and after.
     either decoder crate, so edits there skip the catalog and resolution. Boot
     names the controls and remote fact types it decodes directly.
 
-## Rebuild costs
+## Recorded rebuild costs
 
 Wall seconds after one edit: the release Python extension
 (`scripts/python_extension.py`), and the edited crate's unit tests
@@ -363,45 +376,45 @@ figures below are the one-minute load average immediately before each build;
 times are the two samples in seconds. The catalog and plan source boundaries
 were not changed in step 17.
 
-| Edit | Before step 17 (s; load) | After step 17 (s; load) |
-|---|---|---|
-| USB core (`crates/usb/src/lib.rs`) | 3.16, 2.97; 3.37, 3.26 | 2.03, 2.06; 2.89, 3.06 |
-| Catalog controls (`crates/catalog-controls/src/lib.rs`) | 3.12, 2.85; 3.26, 3.24 | 3.44, 2.92; 2.75, 3.49 |
-| Catalog identity (`crates/catalog-identity/src/lib.rs`) | 3.16, 3.16; 3.24, 4.26 | 3.15, 3.16; 3.49, 4.09 |
-| EXR II plan (`crates/emulator-exr2-plan/src/lib.rs`) | 2.83, 2.66; 4.08, 4.08 | 2.82, 2.82; 3.92, 3.92 |
+| Edit                                                    | Before step 17 (s; load) | After step 17 (s; load) |
+| ------------------------------------------------------- | ------------------------ | ----------------------- |
+| USB core (`crates/usb/src/lib.rs`)                      | 3.16, 2.97; 3.37, 3.26   | 2.03, 2.06; 2.89, 3.06  |
+| Catalog controls (`crates/catalog-controls/src/lib.rs`) | 3.12, 2.85; 3.26, 3.24   | 3.44, 2.92; 2.75, 3.49  |
+| Catalog identity (`crates/catalog-identity/src/lib.rs`) | 3.16, 3.16; 3.24, 4.26   | 3.15, 3.16; 3.49, 4.09  |
+| EXR II plan (`crates/emulator-exr2-plan/src/lib.rs`)    | 2.83, 2.66; 4.08, 4.08   | 2.82, 2.82; 3.92, 3.92  |
 
-| Edit | Extension before step 2 | Before steps 6 and 8 | Before step 9 | Before step 12 | Before step 13 | Before step 14 | Before step 16 | Extension now | Unit tests now | Target |
-|---|---|---|---|---|---|---|---|---|---|---|
-| EXR II I2C controller | 23–26 | 1.4 | 1.4 | 1.0–1.1 | 1.0 | 0.9–1.0 | 1.0–1.1 | 1.0–1.1 | 0.9 | 2–3; under 1 |
-| EXR II ISP image input | 15–19 | 1.6 | 1.4 | 1.0–1.3 | 0.9–1.0 | 0.9–1.0 | 1.0–1.1 | 1.1 | 1.1 | 2–3; under 1 |
-| Lens part | 23–26 | 2.0 | 1.8 | 1.4–1.6 | 1.4 | 1.3–1.5 | 1.7–1.8 | 1.4–1.7 | 0.9 | 2–3; under 1 |
-| XP4 I/O | | 2.0–2.1 | 1.6 | 1.3–1.4 | 1.3 | 1.2–1.3 | 1.2–1.4 | 1.3–1.5 | 0.9 | 2–3; under 1 |
-| XP5 I/O | | not linked | not linked | not linked | not linked | not linked | not linked | not linked | 0.8 | under 1 |
-| Arm interrupt controller | | 3.3–3.5 | 1.5 | 1.2 | 1.1–1.2 | 1.1 | 1.2–1.4 | 1.2–1.4 | 0.8 | 2–3; under 1 |
-| Image formation | | 6.5–7.8 | 2.3–4.6 | 1.5–1.7 | 1.5 | 1.4–1.5 | 1.5–1.6 | 1.5–1.6 | 0.8 | 2–3; under 1 |
-| Image processing | | 6.5–7.8 | 2.1–2.2 | 1.4 | 1.3 | 1.2–1.3 | 1.3–1.4 | 1.3 | 0.8 | 2–3; under 1 |
-| Image interface | 23–26 | 6.5–7.8 | 4.7–5.2 | 3.4–3.9 | 3.2–3.7 | 3.1–3.5 | 3.2–3.7 | 2.0–2.3 | 1.0 | 2–3 |
-| EXR II plan | | 12.7–17 | 6.0–7.7 | 2.4–2.5 | 2.2–2.3 | 2.2–2.3 | 2.5 | 2.5–2.7 | 2.8 | 0.9 | 2–3 |
-| Boot assembly | | | | 1.3 | 1.3 | 1.2 | 1.3–1.4 | 1.2–1.3 | 1.5 | 2–3 |
-| Run input preparation | | | | 1.9–2.4 | 1.4–1.7 | 1.4–1.5 | 1.5–2.0 | 1.4–1.6 | 0.8 | 2–3 |
-| Emulator sessions | | | | | | 1.7–1.9 | 1.8–2.2 | 1.8–1.9 | 1.0 | 2–3 |
-| EXR II image part | | | | | | | | 1.7–1.9 | 1.2 | 2–3 |
-| USB core (`fujimod-usb`) | | | | | 3.4–5.5 | 3.2–3.3 | 2.8–2.9 | 2.8–2.9 | 2.0–2.1 | 1.1 | 2–3 |
-| Run configuration (`lib.rs`) | | | 8.1–9.6 | 1.7–1.8 | 1.7 | 1.7 | 1.8 | 1.6–1.8 | 1.0 | 2–3 |
-| Run configuration resolution | | | | | | 1.4 | 1.4–1.5 | 1.4 | 0.7 | 2–3 |
-| Run inputs (`options.rs`) | | | 8.1–9.6 | 2.8–3.2 | 2.5–2.9 | 2.1–2.2 | 2.2–2.3 | 2.1–2.3 | 1.0 | 2–3 |
-| Reference catalog (`reference.rs`) | | 9.7–10.6 | 8.1–9.6 | 3.5–4.4 | 3.2–3.3 | 2.5–2.8 | 2.7–2.9 | 3.0–4.1 | 1.9 | 2–3 |
-| Hardware profiles (`profiles.rs`) | | | 8.1–9.6 | 3.2 | 3.1–3.2 | 2.5 | 2.6–2.7 | 2.5–2.8 | 1.5 | 2–3 |
-| Catalog identity (was in content) | | | 8.1–9.6 | 4.5–5.6 | 3.9–5.0 | 3.3–3.5 | 3.1–3.4 | 3.1–3.4 | 3.1–3.2 | 0.6 | 2–3 |
-| Catalog assets (was in content) | | | 8.1–9.6 | 4.5–5.6 | 1.4 | 1.4 | 1.5 | 1.5–1.8 | 0.7 | 2–3 |
-| Catalog camera (was in service) | | | 8.1–9.6 | 3.5–3.8 | 3.0 | 3.0 | 2.7–3.2 | 1.6–1.8 | 0.7 | 2–3 |
-| Catalog firmware identity | | | | | | | | 3.2–3.4 | 0.6 | 2–3 |
-| Catalog service | | | 8.1–9.6 | 3.5–3.8 | 2.5–2.6 | 2.5 | 2.6–2.7 | 2.6–2.8 | 0.7 | 2–3 |
-| Catalog construction | | | 8.1–9.6 | 3.9–4.2 | 3.3–3.4 | 2.8–3.0 | 2.9 | 2.8–2.9 | 0.7 | 2–3 |
-| Catalog controls (`lib.rs`) | | | 8.1–9.6 | 3.7 | 3.6 | 2.8 | 2.9 | 2.9 | 2.9–3.4 | 0.9 | 2–3 |
-| Catalog remote | | | 8.1–9.6 | 3.3–3.4 | 3.3 | 2.6 | 2.7–2.9 | 2.6–2.7 | 0.7 | 2–3 |
-| Catalog settings | | | 8.1–9.6 | 3.2–3.3 | 3.2–3.3 | 2.6 | 2.7 | 2.6 | 0.7 | 2–3 |
-| Catalog bulk | | | 8.1–9.6 | 3.3–3.5 | 3.3–3.4 | 3.1 | 2.7 | 2.5–2.6 | 0.6 | 2–3 |
+| Edit                               | Extension before step 2 | Before steps 6 and 8 | Before step 9 | Before step 12 | Before step 13 | Before step 14 | Before step 16 | Extension now | Unit tests now | Target       |
+| ---------------------------------- | ----------------------- | -------------------- | ------------- | -------------- | -------------- | -------------- | -------------- | ------------- | -------------- | ------------ |
+| EXR II I2C controller              | 23–26                   | 1.4                  | 1.4           | 1.0–1.1        | 1.0            | 0.9–1.0        | 1.0–1.1        | 1.0–1.1       | 0.9            | 2–3; under 1 |
+| EXR II ISP image input             | 15–19                   | 1.6                  | 1.4           | 1.0–1.3        | 0.9–1.0        | 0.9–1.0        | 1.0–1.1        | 1.1           | 1.1            | 2–3; under 1 |
+| Lens part                          | 23–26                   | 2.0                  | 1.8           | 1.4–1.6        | 1.4            | 1.3–1.5        | 1.7–1.8        | 1.4–1.7       | 0.9            | 2–3; under 1 |
+| XP4 I/O                            |                         | 2.0–2.1              | 1.6           | 1.3–1.4        | 1.3            | 1.2–1.3        | 1.2–1.4        | 1.3–1.5       | 0.9            | 2–3; under 1 |
+| XP5 I/O                            |                         | not linked           | not linked    | not linked     | not linked     | not linked     | not linked     | not linked    | 0.8            | under 1      |
+| Arm interrupt controller           |                         | 3.3–3.5              | 1.5           | 1.2            | 1.1–1.2        | 1.1            | 1.2–1.4        | 1.2–1.4       | 0.8            | 2–3; under 1 |
+| Image formation                    |                         | 6.5–7.8              | 2.3–4.6       | 1.5–1.7        | 1.5            | 1.4–1.5        | 1.5–1.6        | 1.5–1.6       | 0.8            | 2–3; under 1 |
+| Image processing                   |                         | 6.5–7.8              | 2.1–2.2       | 1.4            | 1.3            | 1.2–1.3        | 1.3–1.4        | 1.3           | 0.8            | 2–3; under 1 |
+| Image interface                    | 23–26                   | 6.5–7.8              | 4.7–5.2       | 3.4–3.9        | 3.2–3.7        | 3.1–3.5        | 3.2–3.7        | 2.0–2.3       | 1.0            | 2–3          |
+| EXR II plan                        |                         | 12.7–17              | 6.0–7.7       | 2.4–2.5        | 2.2–2.3        | 2.2–2.3        | 2.5            | 2.5–2.7       | 2.8            | 0.9          | 2–3 |
+| Boot assembly                      |                         |                      |               | 1.3            | 1.3            | 1.2            | 1.3–1.4        | 1.2–1.3       | 1.5            | 2–3          |
+| Run input preparation              |                         |                      |               | 1.9–2.4        | 1.4–1.7        | 1.4–1.5        | 1.5–2.0        | 1.4–1.6       | 0.8            | 2–3          |
+| Emulator sessions                  |                         |                      |               |                |                | 1.7–1.9        | 1.8–2.2        | 1.8–1.9       | 1.0            | 2–3          |
+| EXR II image part                  |                         |                      |               |                |                |                |                | 1.7–1.9       | 1.2            | 2–3          |
+| USB core (`fujimod-usb`)           |                         |                      |               |                | 3.4–5.5        | 3.2–3.3        | 2.8–2.9        | 2.8–2.9       | 2.0–2.1        | 1.1          | 2–3 |
+| Run configuration (`lib.rs`)       |                         |                      | 8.1–9.6       | 1.7–1.8        | 1.7            | 1.7            | 1.8            | 1.6–1.8       | 1.0            | 2–3          |
+| Run configuration resolution       |                         |                      |               |                |                | 1.4            | 1.4–1.5        | 1.4           | 0.7            | 2–3          |
+| Run inputs (`options.rs`)          |                         |                      | 8.1–9.6       | 2.8–3.2        | 2.5–2.9        | 2.1–2.2        | 2.2–2.3        | 2.1–2.3       | 1.0            | 2–3          |
+| Reference catalog (`reference.rs`) |                         | 9.7–10.6             | 8.1–9.6       | 3.5–4.4        | 3.2–3.3        | 2.5–2.8        | 2.7–2.9        | 3.0–4.1       | 1.9            | 2–3          |
+| Hardware profiles (`profiles.rs`)  |                         |                      | 8.1–9.6       | 3.2            | 3.1–3.2        | 2.5            | 2.6–2.7        | 2.5–2.8       | 1.5            | 2–3          |
+| Catalog identity (was in content)  |                         |                      | 8.1–9.6       | 4.5–5.6        | 3.9–5.0        | 3.3–3.5        | 3.1–3.4        | 3.1–3.4       | 3.1–3.2        | 0.6          | 2–3 |
+| Catalog assets (was in content)    |                         |                      | 8.1–9.6       | 4.5–5.6        | 1.4            | 1.4            | 1.5            | 1.5–1.8       | 0.7            | 2–3          |
+| Catalog camera (was in service)    |                         |                      | 8.1–9.6       | 3.5–3.8        | 3.0            | 3.0            | 2.7–3.2        | 1.6–1.8       | 0.7            | 2–3          |
+| Catalog firmware identity          |                         |                      |               |                |                |                |                | 3.2–3.4       | 0.6            | 2–3          |
+| Catalog service                    |                         |                      | 8.1–9.6       | 3.5–3.8        | 2.5–2.6        | 2.5            | 2.6–2.7        | 2.6–2.8       | 0.7            | 2–3          |
+| Catalog construction               |                         |                      | 8.1–9.6       | 3.9–4.2        | 3.3–3.4        | 2.8–3.0        | 2.9            | 2.8–2.9       | 0.7            | 2–3          |
+| Catalog controls (`lib.rs`)        |                         |                      | 8.1–9.6       | 3.7            | 3.6            | 2.8            | 2.9            | 2.9           | 2.9–3.4        | 0.9          | 2–3 |
+| Catalog remote                     |                         |                      | 8.1–9.6       | 3.3–3.4        | 3.3            | 2.6            | 2.7–2.9        | 2.6–2.7       | 0.7            | 2–3          |
+| Catalog settings                   |                         |                      | 8.1–9.6       | 3.2–3.3        | 3.2–3.3        | 2.6            | 2.7            | 2.6           | 0.7            | 2–3          |
+| Catalog bulk                       |                         |                      | 8.1–9.6       | 3.3–3.5        | 3.3–3.4        | 3.1            | 2.7            | 2.5–2.6       | 0.6            | 2–3          |
 
 An EXR II model edit recompiles the model crate (0.2–0.3 s),
 `fujimod-emulator-models` (0.1 s) and the extension module (0.5 s since step

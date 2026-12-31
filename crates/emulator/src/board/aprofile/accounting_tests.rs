@@ -9,7 +9,7 @@ use crate::board::{
 };
 use fujimod_emulator_cpu::{Cpu, Model, Register, memory::Backing, timeline::Ratio};
 use fujimod_emulator_cpu_unicorn::{Library, aprofile, memory::Memory};
-use fujimod_emulator_devices::{Cx, Device};
+use fujimod_emulator_devices::{Cx, Device, gic::SecurityStates};
 use fujimod_emulator_ip_arm::gicv3::Gic;
 use serde_json::{Value, json};
 use std::{
@@ -60,15 +60,20 @@ impl Device for Probe {
 fn board(counted: bool, cores: usize, ratio: Ratio) -> Board {
     let library = Library::linked().unwrap();
     let shared = Memory::default();
-    let backing = Backing::aligned_zeros(0x4000, 4096).unwrap();
-    let mut cpus = vec![];
-    for core in 0..cores {
+    board_with(cores, ratio, || {
         let raw = library.open(Model::ArmV8A, 1 << 20).unwrap();
-        let cpu: Box<dyn Cpu> = if counted {
+        if counted {
             Box::new(aprofile::Core::new(raw, shared.clone()).unwrap())
         } else {
             Box::new(raw)
-        };
+        }
+    })
+}
+fn board_with(cores: usize, ratio: Ratio, mut open: impl FnMut() -> Box<dyn Cpu>) -> Board {
+    let backing = Backing::aligned_zeros(0x4000, 0x4000).unwrap();
+    let mut cpus = vec![];
+    for core in 0..cores {
+        let cpu = open();
         unsafe {
             cpu.map_physical(0, 0, 0x4000, 7, NonNull::new(backing.as_ptr()).unwrap())
                 .unwrap()
@@ -89,7 +94,7 @@ fn board(counted: bool, cores: usize, ratio: Ratio) -> Board {
     )
     .unwrap();
     let gic = InterruptMap {
-        gic: Box::new(Gic::new((0..cores as u32).collect(), 64).unwrap()),
+        gic: Box::new(Gic::new((0..cores as u32).collect(), 64, SecurityStates::One).unwrap()),
         registers: InterruptRegisters::GicV3 {
             distributor: 0xfa000000,
             redistributor: 0xfa080000,
@@ -140,10 +145,7 @@ fn words(board: &Board, address: u64, words: &[u32]) {
 }
 fn assert_same(a: &Board, b: &Board) {
     assert_eq!(a.state(), b.state());
-    assert_eq!(
-        a.memory_state().unwrap(),
-        b.memory_state().unwrap()
-    );
+    assert_eq!(a.memory_state().unwrap(), b.memory_state().unwrap());
     for core in 0..a.instruction_counts().len() {
         for r in (0..31)
             .map(Register::X)
@@ -222,4 +224,77 @@ fn instruction_points_pause_and_resume_without_entering_the_point() {
     a.run_for_instructions(7, 1000).unwrap();
     b.run_for_instructions(7, 1000).unwrap();
     assert_same(&a, &b);
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn hypervisor_board(cores: usize) -> Board {
+    let vm = fujimod_emulator_cpu_hvf::Vm::new().unwrap();
+    board_with(cores, Ratio::new(1, 1).unwrap(), || {
+        Box::new(vm.cpu(Model::ArmV8A).unwrap())
+    })
+}
+
+// Build with `cargo test --locked -p fujimod-emulator --lib --no-run`, then
+// codesign the reported test executable with crates/emulator-cli/entitlements.plist.
+// Run that executable with `hypervisor_framework --ignored --test-threads=1`.
+// One process-wide HVF VM means these entitled checks must run serially.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "requires an executable signed with the Hypervisor entitlement"]
+fn hypervisor_framework_counter_reads_match_unicorn_before_entry_ticks() {
+    for quantum in [1, 64] {
+        for batch in [1, 5] {
+            let mut unicorn = board(true, 1, Ratio::new(1, 1).unwrap());
+            let mut hypervisor = hypervisor_board(1);
+            for board in [&unicorn, &hypervisor] {
+                words(
+                    board,
+                    0x1000,
+                    &[0x91000442, 0xd53be043, 0x91000442, 0xd53be044, 0xd503207f],
+                );
+            }
+            for _ in 0..5 / batch {
+                unicorn.run_for_instructions(batch, quantum).unwrap();
+                hypervisor.run_for_instructions(batch, quantum).unwrap();
+                assert_same(&unicorn, &hypervisor);
+            }
+            assert_eq!(hypervisor.read_register(0, Register::X(3)).unwrap(), 1);
+            assert_eq!(hypervisor.read_register(0, Register::X(4)).unwrap(), 3);
+            assert_eq!(hypervisor.instruction_counts(), [5]);
+            assert_eq!(hypervisor.state()["waiting"], json!([true]));
+        }
+    }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "requires an executable signed with the Hypervisor entitlement"]
+fn hypervisor_framework_sev_wakes_wfe_peer_before_charging_its_entry() {
+    for quantum in [1, 64] {
+        for batch in [1, 7] {
+            let mut unicorn = board(true, 2, Ratio::new(1, 1).unwrap());
+            let mut hypervisor = hypervisor_board(2);
+            for board in [&unicorn, &hypervisor] {
+                words(
+                    board,
+                    0x1000,
+                    &[0xd503205f, 0xd53be043, 0x91000484, 0xd503207f], // WFE; MRS; ADD; WFI.
+                );
+                words(board, 0x1100, &[0xd503201f, 0xd503209f, 0xd503207f]); // NOP; SEV; WFI.
+            }
+            for total in (batch..=7).step_by(batch as usize) {
+                unicorn.run_for_instructions(batch, quantum).unwrap();
+                hypervisor.run_for_instructions(batch, quantum).unwrap();
+                assert_same(&unicorn, &hypervisor);
+                if total == 3 {
+                    assert_eq!(hypervisor.instruction_counts(), [1, 2]);
+                    assert_eq!(hypervisor.state()["waiting"], json!([false, false]));
+                    assert_eq!(hypervisor.state()["timeline"]["lags"], json!([1, 0]));
+                }
+            }
+            assert_eq!(hypervisor.instruction_counts(), [4, 3]);
+            assert_eq!(hypervisor.read_register(0, Register::X(4)).unwrap(), 1);
+            assert_eq!(hypervisor.state()["waiting"], json!([true, true]));
+        }
+    }
 }

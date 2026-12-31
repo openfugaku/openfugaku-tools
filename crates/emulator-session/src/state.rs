@@ -37,14 +37,21 @@ impl SessionState {
         ) {
             return Some(message);
         }
-        if let Some(message) = self.board.diff(&other.board) {
+        if let Some(message) = self.board.diff_available(&other.board) {
             return Some(format!("board/{message}"));
         }
-        self.resources.diff(&other.resources)
+        self.resources.diff(&other.resources).or_else(|| {
+            self.board
+                .records_notice(&other.board)
+                .map(|message| format!("board/{message}"))
+        })
     }
 
     /// Canonical typed encoding for clients that compare states as bytes.
-    pub fn to_checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+    /// Refuses missing device records, as does [Self::to_bytes].
+    pub fn to_checkpoint(
+        &self,
+    ) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
         use fujimod_emulator_devices::checkpoint::Checkpoint;
         let mut children = vec![
             Checkpoint::encode("definition", &self.definition)?,
@@ -61,6 +68,7 @@ impl SessionState {
     }
 
     /// Canonical bytes for a client-side direct equality check.
+    /// Refuses missing device records because equal bytes would imply equal histories.
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
         let mut bytes = Vec::new();
         ciborium::into_writer(&self.to_checkpoint()?, &mut bytes)
@@ -86,9 +94,9 @@ impl Session {
     pub fn complete_state(&self) -> Result<SessionState, String> {
         Ok(SessionState {
             definition: self.definition.clone(),
-            controls: self.controls.as_ref().map(|panel| {
-                serde_json::json!({"spec":panel.spec(),"positions":panel.positions()})
-            }),
+            controls: self.controls.as_ref().map(
+                |panel| serde_json::json!({"spec":panel.spec(),"positions":panel.positions()}),
+            ),
             contact_driver: self
                 .contact_driver
                 .as_ref()
@@ -128,7 +136,11 @@ fn diff_value(left: &Value, right: &Value, path: &str) -> Option<String> {
         }
         (Value::Array(a), Value::Array(b)) => {
             if a.len() != b.len() {
-                return Some(format!("{path}: length {} differs from {}", a.len(), b.len()));
+                return Some(format!(
+                    "{path}: length {} differs from {}",
+                    a.len(),
+                    b.len()
+                ));
             }
             for (index, (x, y)) in a.iter().zip(b).enumerate() {
                 if let Some(message) = diff_value(x, y, &format!("{path}[{index}]")) {

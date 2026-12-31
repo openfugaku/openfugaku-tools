@@ -1,12 +1,55 @@
 import { validateIndex, type PatchIndex } from './catalog.ts';
-import { validateReleaseInfo, type ReleaseInfo } from './releases.ts';
+import { sdBootV2Firmware } from '../ota/release.ts';
+import { releasePath, releaseTag, validateReleaseInfo, type ReleaseInfo } from './releases.ts';
 
-export interface LoadedRelease extends PatchIndex, ReleaseInfo {
+export interface ReleaseFiles extends PatchIndex {
   /** Absolute same-origin /releases/<tag>/ URL, also passed to the patch worker. */
   assetBase: string;
   /** Release Markdown, read directly from editable source during development. */
   notesText?: string;
 }
+export type LoadedRelease = ReleaseFiles &
+  ReleaseInfo & {
+    /** The release each firmware's own files come from, keyed by firmware id. */
+    firmwareTags: Record<string, string>;
+    /** The release each processor's SD boot files come from, keyed by processor name. */
+    processorTags: Record<string, string>;
+    releaseBases: Record<string, string>;
+  };
+
+export function releaseAssetUrl(
+  release: { assetBase: string; releaseBases?: Record<string, string> },
+  name: string,
+  releaseTag?: string,
+): URL {
+  const base = releaseTag === undefined ? undefined : release.releaseBases?.[releaseTag];
+  return new URL(encodeURIComponent(name), base ?? release.assetBase);
+}
+
+interface ReleaseBodies {
+  bodies: Record<string, { tag: string; published_at: string }>;
+}
+
+/** The processors a release has SD boot files for. */
+function bootProcessors(files: ReleaseFiles): string[] {
+  return [...new Set((files.sd_card_files ?? []).flatMap(({ processor }) => processor ?? []))];
+}
+
+/** Fetch just the files for the requested version. Never fall back to a newer build. */
+export async function loadReleaseFiles(
+  base: string | URL,
+  tag: string,
+  fetcher: typeof fetch = fetch,
+): Promise<ReleaseFiles> {
+  if (!releaseTag.test(tag)) throw Error('Invalid release tag.');
+  const assetBase = new URL(releasePath(tag), base).href;
+  const response = await fetcher(new URL('patches.json', assetBase));
+  if (!response.ok) throw Error('Release asset unavailable: patches.json');
+  const index = validateIndex(await response.json());
+  if (index.release !== tag) throw Error('The release index does not match its tag.');
+  return { ...index, assetBase };
+}
+
 /** Fetch release metadata and Markdown; a missing release is normal. */
 export async function loadRelease(
   base: string | URL,
@@ -17,14 +60,96 @@ export async function loadRelease(
   if (response.status === 404) return;
   if (!response.ok) throw Error('Current release unavailable.');
   const info = validateReleaseInfo(await response.json());
-  const assetBase = new URL(`${encodeURIComponent(info.tag)}/`, root).href;
-  async function asset(name: string) {
-    const response = await fetcher(new URL(name, assetBase));
-    if (!response.ok) throw Error(`Release asset unavailable: ${name}`);
-    return response;
+  const files = await loadReleaseFiles(base, info.tag, fetcher);
+  let notesText: string | undefined;
+  if (files.notes) {
+    const notes = await fetcher(releaseAssetUrl(files, files.notes.name));
+    if (!notes.ok) throw Error('Release asset unavailable: ' + files.notes.name);
+    notesText = await notes.text();
   }
-  const index = validateIndex(await (await asset('patches.json')).json());
-  if (index.release !== info.tag) throw Error('The release index does not match its tag.');
-  const notesText = index.notes ? await (await asset(index.notes.name)).text() : undefined;
-  return { ...index, ...info, assetBase, ...(notesText === undefined ? {} : { notesText }) };
+  const bodiesResponse = await fetcher(new URL('/releases/bodies', base));
+  if (bodiesResponse.status === 404) {
+    return {
+      ...files,
+      ...info,
+      ...(notesText !== undefined && { notesText }),
+      firmwareTags: Object.fromEntries(files.firmwares.map((firmware) => [firmware.id, info.tag])),
+      processorTags: Object.fromEntries(
+        bootProcessors(files).map((processor) => [processor, info.tag]),
+      ),
+      releaseBases: { [info.tag]: files.assetBase },
+    };
+  }
+  if (!bodiesResponse.ok) throw Error('Release bodies unavailable.');
+  const { bodies } = (await bodiesResponse.json()) as ReleaseBodies;
+  const tagFor = (id: string) => bodies[sdBootV2Firmware(id)]?.tag ?? info.tag;
+  const newestFirst = Object.values(bodies).sort(
+    (a, b) => Date.parse(b.published_at) - Date.parse(a.published_at),
+  );
+  const tags = new Set<string>();
+  for (const body of newestFirst) if (body.tag !== info.tag) tags.add(body.tag);
+  const tagFiles = new Map<string, ReleaseFiles>();
+  for (const tag of tags) tagFiles.set(tag, await loadReleaseFiles(base, tag, fetcher));
+  const releaseBases: Record<string, string> = {
+    [info.tag]: files.assetBase,
+    ...Object.fromEntries([...tagFiles].map(([tag, filesForTag]) => [tag, filesForTag.assetBase])),
+  };
+  const retained = files.firmwares.filter((firmware) => tagFor(firmware.id) === info.tag);
+  const added: PatchIndex['firmwares'] = [];
+  for (const [tag, filesForTag] of tagFiles) {
+    for (const firmware of filesForTag.firmwares) {
+      if (bodies[sdBootV2Firmware(firmware.id)]?.tag === tag) added.push(firmware);
+    }
+  }
+  const firmwares = [...retained, ...added];
+  const firmwareTags = Object.fromEntries(
+    firmwares.map((firmware) => [firmware.id, tagFor(firmware.id)]),
+  );
+  const patches = { ...files.patches };
+  for (const [tag, filesForTag] of tagFiles) {
+    for (const firmware of filesForTag.firmwares) {
+      if (bodies[sdBootV2Firmware(firmware.id)]?.tag !== tag) continue;
+      const name = filesForTag.patches[firmware.sha256];
+      if (name === undefined) delete patches[firmware.sha256];
+      else patches[firmware.sha256] = name;
+    }
+  }
+  const commonCards = (files.sd_card_files ?? []).filter(
+    (file) => file.processor !== undefined || file.firmware === undefined,
+  );
+  // A processor's boot files belong together, so the whole set comes from one release: the current
+  // one, or else the newest that has them.
+  const processorTags = Object.fromEntries(
+    bootProcessors(files).map((processor) => [processor, info.tag]),
+  );
+  for (const [tag, filesForTag] of tagFiles) {
+    const added = bootProcessors(filesForTag).filter((processor) => !(processor in processorTags));
+    for (const processor of added) processorTags[processor] = tag;
+    for (const file of filesForTag.sd_card_files ?? [])
+      if (file.processor !== undefined && added.includes(file.processor)) commonCards.push(file);
+  }
+  const firmwareCards: NonNullable<PatchIndex['sd_card_files']> = [];
+  for (const firmware of firmwares) {
+    const tag = firmwareTags[firmware.id];
+    const filesForTag = tag === info.tag ? files : tagFiles.get(tag);
+    if (!filesForTag?.sd_card_files) continue;
+    for (const file of filesForTag.sd_card_files) {
+      if (file.processor !== undefined || file.firmware === undefined) continue;
+      if (sdBootV2Firmware(file.firmware) !== sdBootV2Firmware(firmware.id)) continue;
+      firmwareCards.push(file);
+    }
+  }
+  return {
+    ...files,
+    ...info,
+    ...(notesText !== undefined && { notesText }),
+    firmwares,
+    patches,
+    ...(files.sd_card_files || commonCards.length || firmwareCards.length
+      ? { sd_card_files: [...commonCards, ...firmwareCards] }
+      : {}),
+    firmwareTags,
+    processorTags,
+    releaseBases,
+  };
 }

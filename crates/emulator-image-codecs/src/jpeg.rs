@@ -3,7 +3,7 @@
 //! Quantizer rounding is measured for q=1..3; other uploaded nonzero byte
 //! quantizers use the same declared arithmetic. No system image library;
 //! decoding uses the pure Rust zune-jpeg.
-mod tables;
+pub mod tables;
 use fujimod_perf::{DeviceWorkCounter, add_work};
 use tables::*;
 
@@ -200,6 +200,12 @@ impl Default for Codec {
         }
     }
 }
+/// Maximum encoded picture pixels (accommodates 102 MP 11,648 x 8,736 and larger
+/// medium-format frames up to 16,384 x 16,384 while bounding allocations).
+pub const MAX_PIXELS: usize = 16_384 * 16_384;
+/// Maximum encoded stream capacity in bytes (128 MiB).
+pub const MAX_CAPACITY: usize = 128 * 1024 * 1024;
+
 impl Codec {
     pub fn tables(&mut self, fifo: &[u8]) -> Result<(), String> {
         if fifo.len() != 128 || fifo.contains(&0) {
@@ -310,11 +316,11 @@ impl Codec {
             || !height.is_multiple_of(8)
             || width > 65535
             || height > 65535
-            || width * height > 32_000_000
+            || width.checked_mul(height).is_none_or(|n| n > MAX_PIXELS)
             || source_bytes != width * height * 2
             || self.uploaded.contains(&0)
             || capacity == 0
-            || capacity > 64 * 1024 * 1024
+            || capacity > MAX_CAPACITY
         {
             return Err("JPEG input escapes bounded packed422 class".into());
         }
@@ -457,5 +463,39 @@ mod tests {
                 .all(|p| p.iter().all(|&v| (127..=129).contains(&v)))
         );
         assert!(decode(&encoded, 64, 8).is_err());
+    }
+
+    #[test]
+    fn medium_format_102mp_dimensions_validate_and_wide_strips_round_trip() {
+        let mut c = Codec::default();
+        c.tables(&[4; 128]).unwrap();
+
+        // 11,648 x 8,736 (101.8 MP) validates cleanly without allocating the frame.
+        c.validate(11_648 * 8_736 * 2, 11_648, 8_736, 0, MAX_CAPACITY)
+            .unwrap();
+        // Exceeding MAX_PIXELS or MAX_CAPACITY is still refused.
+        assert!(
+            c.validate(16_400 * 16_400 * 2, 16_400, 16_400, 0, MAX_CAPACITY)
+                .is_err()
+        );
+        assert!(
+            c.validate(11_648 * 8_736 * 2, 11_648, 8_736, 0, MAX_CAPACITY + 1)
+                .is_err()
+        );
+
+        // Encode and decode both >8192 width (11,648 x 16) and >8192 height (16 x 8,736).
+        for (width, height) in [(11_648, 16), (16, 8_736)] {
+            let source = vec![140u8; width * height * 2];
+            let mut body = Vec::new();
+            c.encode(&source, width, height, 0, &mut body, 4 * 1024 * 1024)
+                .unwrap();
+            let mut stream = vec![0xff, 0xd8];
+            stream.extend_from_slice(&body);
+            let (ycc, decoded_w, decoded_h) = decode(&stream, 16_384, 16_384).unwrap();
+            assert_eq!((decoded_w, decoded_h), (width, height));
+            assert_eq!(ycc.len(), width * height * 3);
+            // Still refused when caller caps sides at 8192.
+            assert!(decode(&stream, 8192, 8192).is_err());
+        }
     }
 }

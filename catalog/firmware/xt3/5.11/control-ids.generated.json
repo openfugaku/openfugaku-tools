@@ -11,7 +11,7 @@
     "sha256": "f95aa65368945a1dd099b1d3b0a38513dc696a85bf45a6592987cf337b72b3b2"
   },
   "input_readers": {
-    "calibration": null,
+    "calibration": 17952004,
     "scanner": {
       "stable_offset": 25,
       "stable_width": 1,
@@ -1808,7 +1808,8 @@
       "event": 49,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "connection",
+        "connection_id": "xt3-lens-detect"
       },
       "scanner": {
         "index": 0,
@@ -1820,7 +1821,14 @@
           "upper": 0
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt3-lens-detect",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-1",
@@ -1884,7 +1892,8 @@
       "event": 7,
       "debug_key": "S1",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_button"
       },
       "scanner": {
         "index": 4,
@@ -1903,7 +1912,8 @@
       "event": 8,
       "debug_key": "S2",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_button"
       },
       "scanner": {
         "index": 5,
@@ -1922,7 +1932,8 @@
       "event": 56,
       "debug_key": "8DIR_D",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.down"
       },
       "scanner": {
         "index": 6,
@@ -1934,14 +1945,27 @@
           "upper": 14355
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14357,
+            "upper": 14355
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-7",
       "event": 58,
       "debug_key": "8DIR_L",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.left"
       },
       "scanner": {
         "index": 7,
@@ -1953,7 +1977,19 @@
           "upper": 14359
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14361,
+            "upper": 14359
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-8",
@@ -1972,14 +2008,27 @@
           "upper": 14363
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14365,
+            "upper": 14363
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-9",
       "event": 54,
       "debug_key": "8DIR_R",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.right"
       },
       "scanner": {
         "index": 9,
@@ -1991,7 +2040,19 @@
           "upper": 14367
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14369,
+            "upper": 14367
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-10",
@@ -2010,14 +2071,27 @@
           "upper": 14371
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14373,
+            "upper": 14371
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-11",
       "event": 52,
       "debug_key": "8DIR_U",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.up"
       },
       "scanner": {
         "index": 11,
@@ -2029,7 +2103,19 @@
           "upper": 14375
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14377,
+            "upper": 14375
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-12",
@@ -2048,7 +2134,19 @@
           "upper": 14379
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14381,
+            "upper": 14379
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-13",
@@ -2067,7 +2165,19 @@
           "upper": 14383
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14385,
+            "upper": 14383
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-14",
@@ -2114,7 +2224,8 @@
       "event": 35,
       "debug_key": "CMD_PUSH",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "rear_command_dial"
       },
       "scanner": {
         "index": 16,
@@ -2146,7 +2257,19 @@
           "upper": 14296
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14298,
+            "upper": 14296
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-18",
@@ -2166,7 +2289,19 @@
           "upper": 14300
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14302,
+            "upper": 14300
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-19",
@@ -2186,7 +2321,19 @@
           "upper": 14304
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14306,
+            "upper": 14304
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-20",
@@ -2206,7 +2353,19 @@
           "upper": 14308
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14310,
+            "upper": 14308
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-21",
@@ -2226,7 +2385,19 @@
           "upper": 14312
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14314,
+            "upper": 14312
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-22",
@@ -2252,7 +2423,8 @@
       "event": 42,
       "debug_key": "K_Q",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "quick_menu_button"
       },
       "scanner": {
         "index": 23,
@@ -2264,7 +2436,19 @@
           "upper": 14320
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14322,
+            "upper": 14320
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-24",
@@ -2284,7 +2468,19 @@
           "upper": 14324
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-3",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14326,
+            "upper": 14324
+          }
+        ],
+        "callback": null,
+        "expected_result": null
+      }
     },
     {
       "id": "row-25",
@@ -2551,7 +2747,8 @@
       "event": 32,
       "debug_key": "FUNCTION",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "fn1_button"
       },
       "scanner": {
         "index": 38,
@@ -2563,14 +2760,22 @@
           "upper": 0
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt3-fn1-button",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-39",
       "event": 8227,
       "debug_key": "AF-LOCK",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "af_lock_button"
       },
       "scanner": {
         "index": 39,
@@ -2589,7 +2794,8 @@
       "event": 8226,
       "debug_key": "AE-LOCK",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "ae_lock_button"
       },
       "scanner": {
         "index": 40,
@@ -2967,7 +3173,8 @@
       "event": 20503,
       "debug_key": "ISO_A",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 59,
@@ -2986,7 +3193,8 @@
       "event": 20525,
       "debug_key": "ISO_H1",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 60,
@@ -3005,7 +3213,8 @@
       "event": 20524,
       "debug_key": "I12800",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 61,
@@ -3024,7 +3233,8 @@
       "event": 20523,
       "debug_key": "I6400_2_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 62,
@@ -3043,7 +3253,8 @@
       "event": 20522,
       "debug_key": "I6400_1_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 63,
@@ -3062,7 +3273,8 @@
       "event": 20521,
       "debug_key": "I6400",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 64,
@@ -3081,7 +3293,8 @@
       "event": 20520,
       "debug_key": "I3200_2_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 65,
@@ -3100,7 +3313,8 @@
       "event": 20519,
       "debug_key": "I3200_1_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 66,
@@ -3119,7 +3333,8 @@
       "event": 20518,
       "debug_key": "I3200",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 67,
@@ -3138,7 +3353,8 @@
       "event": 20517,
       "debug_key": "I1600_2_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 68,
@@ -3157,7 +3373,8 @@
       "event": 20516,
       "debug_key": "I1600_1_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 69,
@@ -3176,7 +3393,8 @@
       "event": 20515,
       "debug_key": "I1600",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 70,
@@ -3195,7 +3413,8 @@
       "event": 20514,
       "debug_key": "I800_2_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 71,
@@ -3214,7 +3433,8 @@
       "event": 20513,
       "debug_key": "I800_1_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 72,
@@ -3233,7 +3453,8 @@
       "event": 20512,
       "debug_key": "I800",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 73,
@@ -3252,7 +3473,8 @@
       "event": 20511,
       "debug_key": "I400_2_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 74,
@@ -3271,7 +3493,8 @@
       "event": 20510,
       "debug_key": "I400_1_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 75,
@@ -3290,7 +3513,8 @@
       "event": 20509,
       "debug_key": "I400",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 76,
@@ -3309,7 +3533,8 @@
       "event": 20508,
       "debug_key": "I200_2_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 77,
@@ -3328,7 +3553,8 @@
       "event": 20507,
       "debug_key": "I200_1_3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 78,
@@ -3347,7 +3573,8 @@
       "event": 20506,
       "debug_key": "I200",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 79,
@@ -3366,7 +3593,8 @@
       "event": 20505,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 80,
@@ -3385,7 +3613,8 @@
       "event": 20504,
       "debug_key": "ISO_L",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "sensitivity_dial"
       },
       "scanner": {
         "index": 81,
@@ -3424,7 +3653,8 @@
       "event": 12350,
       "debug_key": "E-D-2.7",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 83,
@@ -3443,7 +3673,8 @@
       "event": 12349,
       "debug_key": "E-D-2.3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 84,
@@ -3482,7 +3713,8 @@
       "event": 12347,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 86,
@@ -3501,7 +3733,8 @@
       "event": 12346,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 87,
@@ -3540,7 +3773,8 @@
       "event": 12344,
       "debug_key": "E-D-0.7",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 89,
@@ -3559,7 +3793,8 @@
       "event": 12343,
       "debug_key": "E-D-0.3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 90,
@@ -3598,7 +3833,8 @@
       "event": 12341,
       "debug_key": "E-D+0.3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 92,
@@ -3617,7 +3853,8 @@
       "event": 12340,
       "debug_key": "E-D+0.7",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 93,
@@ -3656,7 +3893,8 @@
       "event": 12338,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 95,
@@ -3675,7 +3913,8 @@
       "event": 12337,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 96,
@@ -3714,7 +3953,8 @@
       "event": 12335,
       "debug_key": "E-D+2.3",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 98,
@@ -3733,7 +3973,8 @@
       "event": 12334,
       "debug_key": "E-D+2.7",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
       },
       "scanner": {
         "index": 99,
@@ -3792,7 +4033,8 @@
       "event": 8222,
       "debug_key": "CMD2_PUSH",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "front_command_dial"
       },
       "scanner": {
         "index": 102,
@@ -3811,7 +4053,8 @@
       "event": 8244,
       "debug_key": "FUNCTION2",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "fn2_button"
       },
       "scanner": {
         "index": 103,
@@ -3823,7 +4066,14 @@
           "upper": 0
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt3-fn2-button",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-104",
@@ -4437,56 +4687,12 @@
       "electrical": null
     },
     {
-      "id": "debug-7",
-      "event": 7,
-      "debug_key": "S1",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_button"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
-      "id": "debug-8",
-      "event": 8,
-      "debug_key": "S2",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_button"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
       "id": "debug-30",
       "event": 30,
       "debug_key": "EVF_LCD",
       "target": {
         "kind": "control",
         "control_id": "view_mode_button"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
-      "id": "debug-32",
-      "event": 32,
-      "debug_key": "FUNCTION",
-      "target": {
-        "kind": "control",
-        "control_id": "fn1_button"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
-      "id": "debug-35",
-      "event": 35,
-      "debug_key": "CMD_PUSH",
-      "target": {
-        "kind": "control",
-        "control_id": "rear_command_dial"
       },
       "scanner": null,
       "electrical": null
@@ -4509,61 +4715,6 @@
       "target": {
         "kind": "control",
         "control_id": "rear_command_dial"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
-      "id": "debug-42",
-      "event": 42,
-      "debug_key": "K_Q",
-      "target": {
-        "kind": "control",
-        "control_id": "quick_menu_button"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
-      "id": "debug-52",
-      "event": 52,
-      "debug_key": "8DIR_U",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_stick.up"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
-      "id": "debug-54",
-      "event": 54,
-      "debug_key": "8DIR_R",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_stick.right"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
-      "id": "debug-56",
-      "event": 56,
-      "debug_key": "8DIR_D",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_stick.down"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
-      "id": "debug-58",
-      "event": 58,
-      "debug_key": "8DIR_L",
-      "target": {
-        "kind": "control",
-        "control_id": "focus_stick.left"
       },
       "scanner": null,
       "electrical": null
@@ -4597,39 +4748,6 @@
       "target": {
         "kind": "control",
         "control_id": "front_command_dial"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
-      "id": "debug-8222",
-      "event": 8222,
-      "debug_key": "CMD2_PUSH",
-      "target": {
-        "kind": "control",
-        "control_id": "front_command_dial"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
-      "id": "debug-8226",
-      "event": 8226,
-      "debug_key": "AE-LOCK",
-      "target": {
-        "kind": "control",
-        "control_id": "ae_lock_button"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
-      "id": "debug-8227",
-      "event": 8227,
-      "debug_key": "AF-LOCK",
-      "target": {
-        "kind": "control",
-        "control_id": "af_lock_button"
       },
       "scanner": null,
       "electrical": null

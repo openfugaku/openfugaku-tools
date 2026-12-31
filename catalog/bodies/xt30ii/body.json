@@ -1,0 +1,952 @@
+{
+  "$schema": "https://fujimod.com/schemas/body.schema.json",
+  "schema": 1,
+  "id": "xt30ii",
+  "soc_id": "xp4",
+  "hardware": {
+    "board": {
+      "dram_basis": "The installed DRAM capacity of the X-T30 II is not known; this record states none."
+    },
+    "reset_inputs": {
+      "adc_input": {
+        "basis": "Declared, not measured on an X-T30 II. The 2.04 scan table reads the drive dial on channel 1 (2400 is in its single-frame band), DISP/BACK, Q and MENU/OK on 5 and the focus stick on 9 (4095 is above their bands: released), the shutter speed dial on 6 (0 is A) and the exposure compensation dial on 7 (0 is C). Channel 11 carries the auto mode selector lever (0 to 1593 is AUTO, 1594 to 4095 is the other position) and, inside each half, AF-L, AE-L, Fn1 and the front dial press; 4095 is the other position with all of them released, and is also the value of the public X-T30 record. The thermal table at 0x167097c names channels 2, 4 and 10; 2048 is a stand-in, also that of the X-T30 record. Channels 0, 3 and 8 are not identified and read 0.",
+        "samples": [
+          0,
+          2400,
+          2048,
+          0,
+          2048,
+          4095,
+          0,
+          0,
+          0,
+          4095,
+          2048,
+          4095
+        ]
+      },
+      "gpio_input": {
+        "basis": "Declared, not measured on an X-T30 II. Pads 0.0, 0.1, 0.11, 0.13, 0.14, 8.5 and 8.6 are high because 2.04 reads them active low (scan table; 0.13 in the callback 0x12172e8 of the rear dial press): low would be a held button, or a lens on 0.11. Pads 15.2 high and 15.3 low put the focus mode selector at S: its three positions are high/low, high/high and low/high (callbacks 0x1216a08, 0x121697c and 0x12169c4), and both pads low is none of them. The start position S is chosen, not measured. Pad 10.2 is a shutter position sensor (see shutter). Pad 10.4 is the card detect, active low (read at 0x11db1b8; also the CARD row of the scan table), and is low for the declared card. The other pads are low: for 8.4 that is the lowered flash, for the rest the resting level is not known.",
+        "levels": [
+          26627,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          96,
+          0,
+          4,
+          0,
+          0,
+          0,
+          0,
+          4
+        ]
+      },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Declared, not measured on an X-T30 II: the empty virtual 8 GiB card of the public X-T30 record.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294721536
+        }
+      ],
+      "processed_frame_input": {
+        "basis": "Stand-in, not measured on an X-T30 II. The MOVDC outputs keep the sensor's declared frame period, as in the X-S10, X-T30 and X-T4 records. The luma is that of the public X-E4 record, where it is declared.",
+        "frame_period_ticks": 900900,
+        "luma": 81
+      },
+      "sensor_input": {
+        "basis": "Stand-in, not measured on an X-T30 II. The frame period is declared as 1001/60000 s, with half of it active, as in the X-S10, X-T30 and X-T4 records. With the 74 ms of the X-E4 record the emulated AF-C did not settle on the scene. 2.04's rate table (0x25ea984) gives still live view the numbers 1001 and 60000 with a factor of 2, which may mean 29.97 frames a second; this is open. The flat scene is that of the public X-E4 record, where it is declared. The part xt3-image-sensor is a stand-in too: the emulator needs one image-sensor part, and this is the one of the public X-E4 and X-S10 records. That the X-T30 II sensor uses the same registers is not verified.",
+        "frame_active_ticks": 450450,
+        "frame_period_ticks": 900900,
+        "statistics_scene": {
+          "black_level": 1024,
+          "luma": 4096,
+          "name": "diagnostic-flat-linear-statistics",
+          "samples_per_cell": 1024,
+          "signal_shift": 2
+        }
+      },
+      "serial_flash": {
+        "basis": "Stand-in, not measured on an X-T30 II. The 2.04 driver accepts the manufacturers 0x20, 0xc2 and 0x2c (0x11cb5c0); which one an X-T30 II carries is unknown. The low byte selects 0x20; the other identity bytes are unknown and zero.",
+        "contents": "registered-update",
+        "geometry": {
+          "basis": "The 2.04 driver sets a size of 64 KiB for manufacturer 0x20 (0x11cb5c0), taken here as the erase size. The page size and both times are those of the public X-E4 record, where they are declared; not measured on an X-T30 II.",
+          "erase_bytes": 65536,
+          "erase_ticks": 4096,
+          "page_bytes": 256,
+          "page_ticks": 512
+        },
+        "jedec_id": 32
+      },
+      "xp4_storage_dma_audio": {
+        "basis": "Seen in the emulator with the drive dial at MOVIE: 2.04 starts storage DMA channel 4 from the serial audio port 0 receive FIFO 0xfff4f000 into RAM and channel 8 from RAM to serial audio port 1 (0xfff78004), both in 5760-byte blocks on a linked descriptor list. Channel 7 sends the same block size from RAM to serial audio port 0 (0xfff4f004) when AF-S has found focus. Without this declaration these starts are refused and end the run. The byte rate (48 kHz, two 32-bit slots) and the end-of-list interrupt are those of the X-T30 record, where they are stand-ins; not measured on an X-T30 II.",
+        "channels": [
+          4,
+          7,
+          8
+        ],
+        "bytes_per_second": 384000,
+        "irq_at_end": true
+      },
+      "xp4_sensor_frame_timing": {
+        "basis": "2.04 AF-S half press, as in the X-S10 3.11 record. For the contrast scan 2.04 selects sensor readout 17 (register 0x01 = 0x11; 0x0b in still live view) and writes a frame of 340 lines (+0x194) of 526 sensor clocks (+0x198): 2.484 ms at 72 MHz. Its own AF frame period [0x02903c14], set by 0x023f4fa8, is 2498 us, and it skips 9 frames after a scan start [0x028cc66c]. These functions are the X-S10's 0x024b4c78 and 0x0243ca84 (here 0x0237de68). On the stand-in frame period the emulated lens ended 48 to 250 of its 4000 units away from the scene although the frame turned green, or the frame turned red; with this entry it mostly ends within 7 units when the frame turns green, and up to 31 off when the scene is just beyond the start position. The shutter line (registers 0x18 low, 0x19 high) is 167 during the scan. Still live view writes 65500 lines of 388 clocks (418 with the focus selector at C), which is not its frame length, so the other readouts keep the stand-in period; so does AF-C, which stays on readout 11 and writes 1722 lines of 418 clocks (10.0 ms). The words are the firmware's writes, read in emulation; the 72 MHz clock is the X-T4 record's, not measured on an X-T30 II.",
+        "readout": 17,
+        "shutter_register": 24,
+        "clock_hz": 72000000
+      },
+      "shutter": {
+        "basis": "The 2.04 GPIO source table at 0x16925c4 puts the shutter sensors 0x22 and 0x23 on pads 0.3 and 10.2 and the motor outputs 0x1d and 0x1e on pads 1.0 and 1.1; the end check 0x23ab670 can require both sensors high. The two positions, the mode latch, the interrupt line and both times are those of the public X-S10 record, where they are inferred or borrowed; not measured on an X-T30 II. Without a shutter, live view shows a message to turn the camera off and on.",
+        "line": 3,
+        "mode": [
+          1,
+          3
+        ],
+        "motor": [
+          0,
+          1
+        ],
+        "poll_ticks": 48000,
+        "positions": [
+          [
+            false,
+            false
+          ],
+          [
+            true,
+            true
+          ]
+        ],
+        "sensors": [
+          [
+            0,
+            3
+          ],
+          [
+            10,
+            2
+          ]
+        ],
+        "step_ticks": 1440000
+      },
+      "gpio_interrupts": {
+        "basis": "Shutter button. Rows 4 (S1) and 5 (S2) of the 2.04 scan table name pads 0.0 and 0.1 and entries 1 and 2 of the interrupt table 0x156f878, which are GIC lines 167 and 168. 0x1218f50 arms them while the pads read released, the handler 0x1217ea4 marks a press, and the periodic scan 0x1218390 skips a released row of this kind, so a press needs the interrupt. Active low as in the scan table. The X-S10 3.11 and X-T3 5.11 records declare the same two routes. Lens ready pad 15.1: 0x1203a10 waits for the pad high on rows 0x6f and 0x70 of the same table, line 166 (handler 0x1203e04), and for the pad low on row 0x71, line 182 (handler 0x1203e38). The lens mount declares line 182 and this route line 166. Read from the firmware, not measured on a camera.",
+        "routes": [
+          {
+            "port": 0,
+            "pin": 0,
+            "line": 167,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 1,
+            "line": 168,
+            "active_high": false
+          },
+          {
+            "port": 15,
+            "pin": 1,
+            "line": 166,
+            "active_high": true
+          }
+        ]
+      },
+      "countdown_dials": {
+        "basis": "Command dials. The 2.04 dial table 0x171a4d8 holds the rear dial, physical keys 155/156, and the front dial, 157/158; the event translation turns them into CMD_LEFT/CMD_RIGHT and CMD2_L/CMD2_R. The setup 0x121a608 allocates countdown channels 2/3 and 4/5 (timer ids 0x23 to 0x26 in table 0x156e360) in mode 1 with edge field 3. The poller 0x1219cb4 posts the first key of a dial for a positive change of the count (0x121a740) and the second for a negative one, so on both dials the increase step counts down. Edges per detent, which physical turn is the increase and the edge pacing are not measured: one firmware step is one edge here, 1 ms apart and at rest phase 0, as in the X-T3 record.",
+        "dials": [
+          {
+            "control": "rear_command_dial",
+            "channel": 2,
+            "phase_ticks": 54000,
+            "rest_phase": 0,
+            "increase_counts_down": true
+          },
+          {
+            "control": "front_command_dial",
+            "channel": 4,
+            "phase_ticks": 54000,
+            "rest_phase": 0,
+            "increase_counts_down": true
+          }
+        ]
+      },
+      "spi_inputs": {
+        "1": {
+          "basis": "Declared, not measured on an X-T30 II. The 2.04 SPI device table at 0x156e01c puts device 16 on bus 1 with the active-high select pad 12.5.",
+          "level": "low",
+          "power_checksum_registers": {
+            "alarm": {
+              "basis": "The 2.04 power-off 0x22379c8 writes register 25 = 0, stores a countdown in register 37 and writes register 25 = 1; start-up 0x129cd90 writes register 25 = 0.",
+              "enable": 25,
+              "seconds": 37
+            },
+            "basis": "Four-byte frames with a check byte (written by 0x11f6920). The register numbers are those 2.04 reads or writes on the way to live view. The values of registers 0, 4 and 16 are those of the public X-E4 record, where they are declared; not measured on an X-T30 II. They are needed: with 0 in register 0 or 16 2.04 draws no picture, and with 0 in register 4 it does not react to buttons. Register 3 is a temperature: 0x11f5500 looks up a quarter of its value in a table of 91 entries and subtracts 20. 520, also the value of the X-E4 record, is 25 degrees Celsius there; 0 is 70 degrees, and 2.04 then shows its temperature warning within half a minute and stops live view. The other registers are 0 because their values are not known, so the battery, clock and USB power state shown in a run say nothing about a camera.",
+            "chip_select": {
+              "active_high": true,
+              "pin": 5,
+              "port": 12
+            },
+            "disable_writes": [],
+            "inputs": {
+              "0": 64511,
+              "14": 0,
+              "16": 4,
+              "2": 0,
+              "25": 0,
+              "29": 0,
+              "3": 520,
+              "30": 0,
+              "34": 0,
+              "35": 0,
+              "36": 0,
+              "37": 0,
+              "38": 0,
+              "4": 640,
+              "42": 0,
+              "43": 0,
+              "44": 0,
+              "45": 0
+            },
+            "retained_registers": [
+              14,
+              18,
+              29,
+              30,
+              36,
+              37,
+              42,
+              43,
+              44,
+              45
+            ]
+          }
+        },
+        "2": {
+          "basis": "What this bus reads is not known; 2.04 does not sample it on the way to live view.",
+          "unknown_peer": true
+        },
+        "3": {
+          "basis": "What this bus reads is not known; 2.04 does not sample it on the way to live view.",
+          "unknown_peer": true
+        },
+        "4": {
+          "basis": "Stand-in, not measured on an X-T30 II: 2.04 samples this line and no peer is identified.",
+          "level": "low"
+        },
+        "5": {
+          "basis": "Stand-in, not measured on an X-T30 II: 2.04 samples this line and no peer is modeled.",
+          "level": "low"
+        }
+      },
+      "temperature_input": {
+        "basis": "Declared room temperature, not measured on an X-T30 II.",
+        "millicelsius": 25000
+      }
+    },
+    "xp4_lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "xt30ii-lens-detect",
+      "sense_connection_ids": [
+        "xt30ii-lens-sense-0",
+        "xt30ii-lens-sense-1",
+        "xt30ii-lens-sense-2",
+        "xt30ii-lens-sense-3"
+      ],
+      "supply_connection_ids": [
+        "xt30ii-lens-supply-0",
+        "xt30ii-lens-supply-1"
+      ],
+      "ready_connection_id": "xt30ii-lens-ready",
+      "lens_part_id": "xf16-80-lens",
+      "mounted": true,
+      "miso_high": true,
+      "supply_data_only": true
+    },
+    "card_slots": [
+      {
+        "controller_id": "sd-host-0",
+        "detect_connection_id": "sd-card-detect"
+      }
+    ]
+  },
+  "storage_slots": [
+    {
+      "id": "sd_card",
+      "basis": "X-T30 II specifications: one SD card slot (UHS-I)."
+    }
+  ],
+  "connections": [
+    {
+      "id": "sd-card-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 10,
+          "pin": 4,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18723256,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "controls-adc-7",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 7
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18970680,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "controls-adc-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 6
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18970680,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "controls-adc-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 1
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18970680,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "controls-adc-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 9
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18970680,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "controls-adc-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 5
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18970680,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "controls-adc-11",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 11
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18969620,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-8-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 8,
+          "pin": 5,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18970680,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-8-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 8,
+          "pin": 6,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18970680,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-0-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 14,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18970680,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "controls-contacts-15-2-15-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 2,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 3,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18972756,
+            "space": "code"
+          },
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18973084,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-rear-dial-count",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "countdown_timer",
+          "block_id": "countdown-timer-control",
+          "channel": 2,
+          "rest_phase": 0
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18982408,
+            "space": "code"
+          },
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18982720,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-front-dial-count",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "countdown_timer",
+          "block_id": "countdown-timer-control",
+          "channel": 4,
+          "rest_phase": 0
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18982408,
+            "space": "code"
+          },
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18982720,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-rear-dial-press",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 13,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18969320,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-8-4",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 8,
+          "pin": 4,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18970680,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18970680,
+            "space": "code"
+          },
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18972324,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18970680,
+            "space": "code"
+          },
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18972324,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-detect",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18945656,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-supply-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 12,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18945536,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-supply-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 13,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18946000,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-sense-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 0,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18945748,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-sense-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18945768,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-sense-2",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 2,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18945952,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-sense-3",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 0,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18945928,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
+      "id": "xt30ii-lens-ready",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 1,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 182
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xt30ii-204"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18945676,
+            "space": "code"
+          },
+          {
+            "firmware_id": "xt30ii-204",
+            "address": 18889548,
+            "space": "code"
+          }
+        ]
+      }
+    }
+  ],
+  "parts": [
+    "xt3-image-sensor",
+    "xf16-80-lens"
+  ]
+}

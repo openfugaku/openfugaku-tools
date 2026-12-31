@@ -12,9 +12,12 @@ name = "fujimod_emulator"
 crate-type = ["rlib"]
 
 [features]
+dynarmic = ["dep:fujimod-emulator-cpu-dynarmic", "fujimod-emulator-cpu-dynarmic/jit"]
+dynarmic-a64 = ["dynarmic", "fujimod-emulator-cpu-dynarmic/a64-system"]
 perf = ["fujimod-perf/perf"]
 
 [dependencies]
+fujimod-catalog-configuration.workspace = true
 serde = { version = "1", features = ["derive"] }
 fujimod-emulator-devices = { path = "../emulator-devices" }
 fujimod-emulator-cpu = { path = "../emulator-cpu" }
@@ -23,10 +26,11 @@ fujimod-perf.workspace = true
 serde_json = "1"
 toml = "1.1"
 sha2 = "0.10"
+fujimod-emulator-ip-arm.workspace = true
 fujimod-workspace-hack.workspace = true
 
 [dev-dependencies]
-fujimod-emulator-ip-arm.workspace = true
+fujimod-emulator-parts-io.workspace = true
 fujimod-emulator-exr2-resources.workspace = true
 fujimod-emulator-exr2-plan = { path = "../emulator-exr2-plan" }
 fujimod-emulator-exr2-system = { path = "../../crates/emulator-exr2-system" }
@@ -42,6 +46,15 @@ sha2 = { version = "0.10", features = ["asm-aarch64"] }
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 fujimod-emulator-cpu-hvf = { path = "../emulator-cpu-hvf" }
 
+[target.'cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), any(target_os = "linux", target_os = "macos", target_os = "windows")))'.dependencies]
+fujimod-emulator-cpu-dynarmic = { workspace = true, optional = true }
+
+[target.'cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "x86_64")))'.dependencies]
+fujimod-emulator-cpu-dynarmic = { workspace = true, optional = true, features = ["a64-system"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[[example]]
+name = "turn"
+required-features = ["dynarmic"]

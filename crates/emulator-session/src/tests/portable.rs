@@ -1,14 +1,34 @@
 use super::*;
 use crate::contact_driver::{Actuator, Check, ControlInput, Pose, Spec as DriverSpec};
-use fujimod_emulator_cpu::{Register, arm};
+use fujimod_emulator_cpu::{ExecutionPolicy, Register, arm};
 use fujimod_emulator_devices::parts::switch_panel::{Case, Circuit, Control, Signal, Spec};
 use fujimod_emulator_imaging::scene::{Frame, FramePixels, SensorFrames};
 use std::sync::{Arc, Mutex};
 
 #[test]
+fn an_export_for_a_receiver_restores_under_the_requested_policy() {
+    let mut source = card_session();
+    assert_eq!(source.board.execution_policy(), ExecutionPolicy::Exact);
+    let saved = source
+        .export_for_receiver(ExecutionPolicy::Interactive)
+        .unwrap();
+    let mut receiver = card_session();
+    let point = receiver.import_checkpoint(&saved).unwrap();
+    receiver.restore(&point).unwrap();
+    assert_eq!(
+        receiver.board.execution_policy(),
+        ExecutionPolicy::Interactive
+    );
+}
+
+#[test]
 fn durable_media_can_be_installed_before_a_continuing_epoch_runs() {
     let source = card_session();
-    let spec = crate::durable::Spec { cards: vec!["sd".into()], nands: vec![] };
+    let spec = crate::durable::Spec {
+        cards: vec!["sd".into()],
+        nands: vec![],
+        flash: vec![],
+    };
     let saved = crate::durable::Media::capture(&source, &spec).unwrap();
     let mut cold = card_session_with_epoch(Some((9000, vec![321])));
     assert_eq!(cold.board.instruction_counts(), [321]);
@@ -30,6 +50,7 @@ fn durable_card_uses_the_new_hosts_allocation_limit_without_changing_saved_files
     let spec = crate::durable::Spec {
         cards: vec!["sd".into()],
         nands: vec![],
+        flash: vec![],
     };
     let saved = crate::durable::Media::capture(&source, &spec).unwrap();
     let mut cold = card_session();
@@ -100,6 +121,7 @@ fn session() -> Session {
                 unavailable: None,
                 positions: None,
                 initial: None,
+                power_on_position: None,
                 relative: None,
                 width: None,
                 height: None,
@@ -122,18 +144,22 @@ fn session() -> Session {
                             bytes: vec![ack],
                             pointer: None,
                         }],
+                        hold_ticks: 0,
                     })
                     .collect(),
             }],
             interfaces: vec![],
         })
         .unwrap();
-    fujimod_emulator_exr2_images::images_mut(&mut session.resources).unwrap().sensors.insert(
-        "scene".into(),
-        Arc::new(Mutex::new(SensorFrames::new(
-            Frame::new(1, 1, FramePixels::Rgb24(vec![1, 2, 3].into())).unwrap(),
-        ))),
-    );
+    fujimod_emulator_exr2_images::images_mut(&mut session.resources)
+        .unwrap()
+        .sensors
+        .insert(
+            "scene".into(),
+            Arc::new(Mutex::new(SensorFrames::new(
+                Frame::new(1, 1, FramePixels::Rgb24(vec![1, 2, 3].into())).unwrap(),
+            ))),
+        );
     session
 }
 fn continue_session(session: &mut Session) {
@@ -144,6 +170,53 @@ fn continue_session(session: &mut Session) {
     session.pump_contacts().unwrap();
     session.board.run_for_instructions(200, 17).unwrap();
     assert!(!session.contact_driver.as_ref().unwrap().busy());
+}
+
+#[test]
+fn a_timed_press_and_release_each_wait_for_the_declared_guest_ticks() {
+    let mut session = session();
+    let mut spec = session.contact_driver.take().unwrap().spec;
+    for pose in &mut spec.actuators[0].states {
+        pose.ready.clear();
+        pose.expected.clear();
+        pose.hold_ticks = 5;
+    }
+    session.configure_contact_driver(spec).unwrap();
+    let start = session.board.now();
+    session.contact_input("menu", None, false).unwrap();
+    session.contact_input("menu", None, true).unwrap();
+    for (elapsed, expected, completed) in [(4, 21, 0), (5, 1023, 1), (9, 1023, 1), (10, 1023, 2)] {
+        session
+            .run_window(10000, 7, None, Some(start + elapsed))
+            .unwrap();
+        assert_eq!(session.adc_samples("adc").unwrap()[8], expected);
+        assert_eq!(
+            session.contact_driver.as_ref().unwrap().state().completed,
+            completed
+        );
+    }
+}
+
+#[test]
+fn a_full_contact_queue_still_accepts_the_held_buttons_release() {
+    let mut session = session();
+    for _ in 0..31 {
+        session.contact_input("menu", None, false).unwrap();
+        session.contact_input("menu", None, true).unwrap();
+    }
+    session.contact_input("menu", None, false).unwrap();
+    session.contact_input("menu", None, true).unwrap();
+    let error = session.contact_input("menu", None, false).unwrap_err();
+    assert!(error.contains("queue is full"));
+    assert!(
+        session
+            .contact_driver
+            .as_ref()
+            .unwrap()
+            .state()
+            .requested
+            .is_empty()
+    );
 }
 
 #[test]
@@ -176,7 +249,9 @@ fn durable_session_restores_media_sensor_inputs_contacts_and_queued_actions_then
         card.write_bytes(100000 * 512, b"captured card sector")
             .unwrap();
         source.retain_card("sd", card, false, true).unwrap();
-        fujimod_emulator_exr2_images::images_mut(&mut source.resources).unwrap().sensors["scene"]
+        fujimod_emulator_exr2_images::images_mut(&mut source.resources)
+            .unwrap()
+            .sensors["scene"]
             .lock()
             .unwrap()
             .latch(0)
@@ -244,6 +319,54 @@ fn incompatible_session_or_corrupt_archive_is_refused_without_changing_live_stat
     assert_eq!(target.complete_state().unwrap(), before);
 }
 
+// Engine rebinding, adapted from justjake/fujimod#1147 (635e404bc5).
+#[test]
+fn a_checkpoint_rebinds_to_a_session_that_differs_only_in_its_engine() {
+    let definition = |engine: &str| {
+        serde_json::json!({
+            "engine": engine,
+            "inputs": {"update": {"size": 8, "sha256": "1111111111111111111111111111111111111111111111111111111111111111"}},
+            "execution": {"processors": [{"model": "test-core"}]},
+            "devices": {"nodes": [{"id": "timer", "kind": "timer"}]},
+            "scene": {"images": []}
+        })
+    };
+    let (encoded, before) = {
+        let mut source = session();
+        source.definition = definition("unicorn");
+        source.board.run_for_instructions(13, 17).unwrap();
+        let encoded = source
+            .checkpoint(None)
+            .unwrap()
+            .export_checkpoint()
+            .unwrap();
+        (encoded, source.complete_state().unwrap())
+    };
+    let mut receiver = session();
+    receiver.definition = definition("hypervisor");
+    assert!(
+        receiver.import_checkpoint(&encoded).is_err(),
+        "the saved engine differs"
+    );
+    let rebound = crate::checkpoint::Snapshot::rebind_engine(&encoded, &receiver, &[None]).unwrap();
+    assert_eq!(
+        crate::checkpoint::Snapshot::definition(&rebound).unwrap(),
+        receiver.definition
+    );
+    let point = receiver.import_checkpoint(&rebound).unwrap();
+    receiver.restore(&point).unwrap();
+    let mut after = receiver.complete_state().unwrap();
+    after.definition["engine"] = before.definition["engine"].clone();
+    assert_eq!(after, before);
+    // Only the engine is rebound; any other definition difference still refuses.
+    let mut other = session();
+    other.definition = definition("hypervisor");
+    other.definition["devices"]["nodes"][0]["kind"] = serde_json::json!("other");
+    let rebound = crate::checkpoint::Snapshot::rebind_engine(&encoded, &other, &[None]).unwrap();
+    assert!(other.import_checkpoint(&rebound).is_err());
+    assert!(crate::checkpoint::Snapshot::rebind_engine(&encoded, &other, &[None, None]).is_err());
+}
+
 #[test]
 fn serialized_checkpoint_resumes_a_fresh_session_and_checks_image_and_graph_identity() {
     let definition = serde_json::json!({
@@ -293,17 +416,33 @@ fn serialized_checkpoint_resumes_a_fresh_session_and_checks_image_and_graph_iden
 
 #[test]
 fn power_cycle_retains_card_and_packet_and_runs_no_instructions_while_off() {
-    use crate::power_cycle::{ColdBoot, PowerCycle};
+    use crate::power_cycle::{ColdBoot, ColdEpoch, PowerCycle};
     use fujimod_emulator_devices::exr2::{clock, wake_alarm::WakeAlarm};
     struct Builder;
     impl ColdBoot for Builder {
-        fn build(&mut self, tick: u64, counts: Vec<u64>, packet: [u8; 16]) -> Result<Session, String> {
-            let power = Arc::new(Mutex::new(WakeAlarm::new(1_000_000, clock::POWER_HOLD_RELEASE_LIMIT_TICKS)?));
-            power.lock().unwrap().initialize_packet(packet)?;
-            Ok(card_session_with_power(Some((tick, counts)), Some(power)))
+        fn build(
+            &mut self,
+            tick: u64,
+            counts: Vec<u64>,
+            retained: Vec<u8>,
+        ) -> Result<ColdEpoch, String> {
+            let power = Arc::new(Mutex::new(WakeAlarm::new(
+                1_000_000,
+                clock::POWER_HOLD_RELEASE_LIMIT_TICKS,
+            )?));
+            power
+                .lock()
+                .unwrap()
+                .initialize_packet(retained.try_into().map_err(|_| "packet length")?)?;
+            Ok(ColdEpoch {
+                session: card_session_with_power(Some((tick, counts)), Some(power.clone())),
+                supply: power,
+            })
         }
     }
-    let power = Arc::new(Mutex::new(WakeAlarm::new(1_000_000, clock::POWER_HOLD_RELEASE_LIMIT_TICKS).unwrap()));
+    let power = Arc::new(Mutex::new(
+        WakeAlarm::new(1_000_000, clock::POWER_HOLD_RELEASE_LIMIT_TICKS).unwrap(),
+    ));
     {
         let mut p = power.lock().unwrap();
         p.initialize_packet([0x5a; 16]).unwrap();
@@ -311,28 +450,98 @@ fn power_cycle_retains_card_and_packet_and_runs_no_instructions_while_off() {
         p.write(0, 0x6a, 0).unwrap();
         p.write(0, 0x68, 1).unwrap();
     }
-    let mut session = card_session_with_power(None, Some(power));
+    let mut session = card_session_with_power(None, Some(power.clone()));
     session.logic_input("usb_cable", true).unwrap();
-    session.configure_power_cycle(PowerCycle::new("clocks".into(),
-        crate::durable::Spec { cards: vec!["sd".into()], nands: vec![] }, Box::new(Builder))
-        .with_logic_inputs(vec!["usb_cable".into()])).unwrap();
+    session
+        .configure_power_cycle(
+            PowerCycle::new(
+                power.clone(),
+                crate::durable::Spec {
+                    cards: vec!["sd".into()],
+                    nands: vec![],
+                    flash: vec![],
+                },
+                Box::new(Builder),
+            )
+            .with_logic_inputs(vec!["usb_cable".into()]),
+        )
+        .unwrap();
     // Guest store releases power hold, followed by a self-loop.
-    session.board.write_physical(0, &0xe5801000u32.to_le_bytes()).unwrap();
-    session.board.write_physical(4, &0xeafffffeu32.to_le_bytes()).unwrap();
-    session.board.write_register(0, arm::CORE[0], 0xfff88084).unwrap();
+    session
+        .board
+        .write_physical(0, &0xe5801000u32.to_le_bytes())
+        .unwrap();
+    session
+        .board
+        .write_physical(4, &0xeafffffeu32.to_le_bytes())
+        .unwrap();
+    session
+        .board
+        .write_register(0, arm::CORE[0], 0xfff88084)
+        .unwrap();
     session.board.write_register(0, arm::CORE[1], 0).unwrap();
-    session.run_with_limits(10_000_000, 128, None, Some(200_000)).unwrap();
+    session
+        .run_with_limits(10_000_000, 128, None, Some(200_000))
+        .unwrap();
     assert!(session.board.is_powered_off());
     assert_eq!(session.board.now(), 200_000);
     let counts = session.board.instruction_counts();
     assert!(session.checkpoint(None).is_err());
-    session.run_with_limits(10_000_000, 128, None, Some(1_000_000)).unwrap();
+    session
+        .run_with_limits(10_000_000, 128, None, Some(1_000_000))
+        .unwrap();
     assert!(!session.board.is_powered_off());
     assert_eq!(session.board.now(), 1_000_000);
     assert_eq!(session.board.instruction_counts(), counts);
     assert!(session.board.epoch_is_unexecuted());
     assert!(session.resources.logic_level("usb_cable").unwrap().high());
-    assert_eq!(session.resources.clock("clocks").unwrap().power_alarm().unwrap().unwrap().lock().unwrap().packet(), Some([0x5a; 16]));
+    assert_eq!(
+        session
+            .resources
+            .clock("clocks")
+            .unwrap()
+            .power_alarm()
+            .unwrap()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .packet(),
+        Some([0x5a; 16])
+    );
     let revision = session.card_state("sd").unwrap().revision;
-    assert_eq!(session.card_read("sd", "/DCIM/100_FUJI/A.JPG", revision, 100).unwrap(), b"card bytes");
+    assert_eq!(
+        session
+            .card_read("sd", "/DCIM/100_FUJI/A.JPG", revision, 100)
+            .unwrap(),
+        b"card bytes"
+    );
+}
+
+#[test]
+fn a_session_without_connected_controls_adopts_the_snapshots_contacts() {
+    let source = session();
+    let bytes = source.checkpoint(None).unwrap().export().unwrap();
+    let mut target = card_session();
+    fujimod_emulator_exr2_images::images_mut(&mut target.resources)
+        .unwrap()
+        .sensors
+        .insert(
+            "scene".into(),
+            Arc::new(Mutex::new(SensorFrames::new(
+                Frame::new(1, 1, FramePixels::Rgb24(vec![1, 2, 3].into())).unwrap(),
+            ))),
+        );
+    assert!(target.controls.is_none() && target.contact_driver.is_none());
+    let saved = target.import_snapshot(&bytes).unwrap();
+    target.restore(&saved).unwrap();
+    assert_eq!(
+        target.controls.as_ref().map(|panel| panel.spec().clone()),
+        source.controls.as_ref().map(|panel| panel.spec().clone())
+    );
+    assert!(target.contact_driver.is_some());
+
+    // A connected session never drops its contacts for a snapshot without them.
+    let bare = card_session().checkpoint(None).unwrap().export().unwrap();
+    let connected = session();
+    assert!(connected.import_snapshot(&bare).is_err());
 }

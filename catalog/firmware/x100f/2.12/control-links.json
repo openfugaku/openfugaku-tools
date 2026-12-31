@@ -1,0 +1,98 @@
+{
+  "$schema": "https://fujimod.com/schemas/control-links.schema.json",
+  "schema": 1,
+  "id": "x100f-212-control-links",
+  "firmware_id": "x100f-212",
+  "inputs": [
+    {
+      "id": "row-1",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-0",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 0,
+          "lower": 1,
+          "upper": 20
+        }
+      },
+      "basis": "X100F 2.12 scanner at 0x00f56c24, row 1 (S1, event 7). The kind_4 reader at 0x00c79f70 uses combined source 0. Pulling GPIO 0.0 low in the stock emulator asserts this row and releasing it clears the half-press."
+    },
+    {
+      "id": "row-2",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-1",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 1,
+          "lower": 1,
+          "upper": 21
+        }
+      },
+      "basis": "X100F 2.12 scanner at 0x00f56c24, row 2 (S2, event 8). The kind_4 reader at 0x00c79f70 uses combined source 1. Pulling GPIO 0.1 low in the stock emulator asserts this row while S1 is held and produces a JPEG."
+    },
+    {
+      "id": "row-13",
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-11-4-11-3-11-12-11-5",
+        "expected_levels": [
+          false,
+          true,
+          true,
+          true
+        ],
+        "callback": 13076096
+      },
+      "basis": "X100F 2.12 scanner. Both samplers at 0x00c79bf4 and 0x00c79ea4 cache inverted GPIO 11.4, 11.3, 11.12 and 11.5 at 0x00fb4d2c. With only 11.4 low the callback at 0x00c78680 selects physical key 64."
+    },
+    {
+      "id": "row-14",
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-11-4-11-3-11-12-11-5",
+        "expected_levels": [
+          true,
+          false,
+          true,
+          true
+        ],
+        "callback": 13076096
+      },
+      "basis": "X100F 2.12 scanner. Both samplers at 0x00c79bf4 and 0x00c79ea4 cache inverted GPIO 11.4, 11.3, 11.12 and 11.5 at 0x00fb4d2c. With only 11.3 low the callback at 0x00c78680 selects physical key 65."
+    },
+    {
+      "id": "row-15",
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-11-4-11-3-11-12-11-5",
+        "expected_levels": [
+          true,
+          true,
+          false,
+          true
+        ],
+        "callback": 13076096
+      },
+      "basis": "X100F 2.12 scanner. Both samplers at 0x00c79bf4 and 0x00c79ea4 cache inverted GPIO 11.4, 11.3, 11.12 and 11.5 at 0x00fb4d2c. With only 11.12 low the callback at 0x00c78680 selects physical key 66."
+    },
+    {
+      "id": "row-16",
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-11-4-11-3-11-12-11-5",
+        "expected_levels": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "callback": 13076096
+      },
+      "basis": "X100F 2.12 scanner. Both samplers at 0x00c79bf4 and 0x00c79ea4 cache inverted GPIO 11.4, 11.3, 11.12 and 11.5 at 0x00fb4d2c. With only 11.5 low the callback at 0x00c78680 selects physical key 67."
+    }
+  ]
+}

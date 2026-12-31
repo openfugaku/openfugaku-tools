@@ -54,7 +54,7 @@
     },
     "BootFlag": {
       "additionalProperties": false,
-      "description": "A byte the alarm boot tests for a normal boot. Without the bit, the wake\ntakes a boot that never reaches USB. The restart sets the bit before the\nrequest; the power-off publishes it and the firmware clears it after the\nwake.",
+      "description": "A byte the alarm boot tests for a normal boot. Without the bit, the wake\ntakes a boot that never reaches USB. The restart sets the bit before the\nrequest and the firmware clears it after the wake. Where the power-off\ndoes not store the byte itself, `publish` names the stock call that does.",
       "properties": {
         "address": {
           "description": "Address of the byte.",
@@ -68,11 +68,160 @@
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "publish": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeaderPublish"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Stock call that stores the header holding the byte to the power\ncontroller, where the power-off keeps the controller's copy as it is."
         }
       },
       "required": [
         "address",
         "mask"
+      ],
+      "type": "object"
+    },
+    "ClockIo": {
+      "additionalProperties": false,
+      "description": "The stock clock the wake deadline is compared against.",
+      "properties": {
+        "absent_reason": {
+          "description": "Explanation for an absent counter writer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bank_pointer": {
+          "description": "Byte both register helpers read as their bank.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "live_reader": {
+          "description": "Routine that reads the live register shadow when no bus writer is known.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "read_order": {
+          "description": "Register selectors read, in order, to take one counter reading.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "reader": {
+          "description": "Stock routine that reads the counter.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "register_reader": {
+          "description": "Stock routine that reads one counter register.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "register_writer": {
+          "description": "Stock routine that writes one counter register.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "registers": {
+          "$ref": "#/$defs/ClockRegisters",
+          "description": "Counter registers."
+        },
+        "start_value": {
+          "description": "Value the writer stores in the control register to start the counter.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stop_value": {
+          "description": "Value the writer stores in the control register to stop it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "transaction": {
+          "description": "Serial transaction both register helpers target.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "writer": {
+          "description": "Stock routine that writes the counter.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reader",
+        "register_reader",
+        "bank_pointer",
+        "registers",
+        "read_order"
+      ],
+      "type": "object"
+    },
+    "ClockRegisters": {
+      "additionalProperties": false,
+      "description": "The counter registers a writer frames and a reader selects.",
+      "properties": {
+        "control": {
+          "description": "Control register the start and stop values are written to.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "high": {
+          "description": "High halfword of the counter.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "low": {
+          "description": "Low halfword of the counter.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "low",
+        "high"
       ],
       "type": "object"
     },
@@ -108,6 +257,42 @@
         "sha256"
       ],
       "type": "object"
+    },
+    "ConfigurationOverride": {
+      "additionalProperties": false,
+      "description": "Debug-configuration keys that steer the request path.",
+      "properties": {
+        "delay_keys": {
+          "description": "Configuration keys the path reads as its delays.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "enable_key": {
+          "description": "Configuration key that enables the path.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "enable_key",
+        "delay_keys"
+      ],
+      "type": "object"
+    },
+    "DeadlineUnit": {
+      "description": "The unit a queued deadline is expressed in.",
+      "oneOf": [
+        {
+          "const": "epoch-seconds",
+          "description": "Absolute seconds since the epoch the stock clock counts.",
+          "type": "string"
+        }
+      ]
     },
     "DeferredTimer": {
       "additionalProperties": false,
@@ -485,6 +670,133 @@
         }
       ]
     },
+    "HeaderPublish": {
+      "additionalProperties": false,
+      "description": "A stock function that stores a wake header, called with the header's address.",
+      "properties": {
+        "function": {
+          "description": "Address of the function.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "header": {
+          "description": "Address of the header, the function's argument.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "function",
+        "header"
+      ],
+      "type": "object"
+    },
+    "MessageQueue": {
+      "additionalProperties": false,
+      "description": "The message queue a request leaves the core on.",
+      "properties": {
+        "enqueue": {
+          "description": "Stock routine that enqueues the built message.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "description": "Queue identifier the request is sent on.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "description": "Sender parameters carried in the payload, keyed by their payload byte\noffset and mapped to their parameter byte offset.",
+          "patternProperties": {
+            "^\\d+$": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "payload_bytes": {
+          "description": "Bytes in one payload.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sender": {
+          "description": "Stock routine that builds the queue message.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "uninitialized_payload_offsets": {
+          "description": "Payload bytes the sender leaves uninitialized.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "sender",
+        "enqueue",
+        "payload_bytes",
+        "parameters",
+        "uninitialized_payload_offsets"
+      ],
+      "type": "object"
+    },
+    "ParameterStorage": {
+      "additionalProperties": false,
+      "description": "Host-borrowed RAM the request stages the sender's parameter record in.\nThe query passes its address to the sender, which copies the record into\nthe queued message during the call; the bytes are restored afterwards when\nthe camera is still answering.",
+      "properties": {
+        "address": {
+          "description": "Where the record is kept.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "bytes": {
+          "description": "Bytes kept.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "address",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "PayloadDeadline": {
+      "additionalProperties": false,
+      "description": "Where the wake deadline travels once the request leaves the core.",
+      "properties": {
+        "payload_offset": {
+          "description": "Byte offset of the deadline in the queued payload.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unit": {
+          "$ref": "#/$defs/DeadlineUnit",
+          "description": "Unit of the deadline word."
+        }
+      },
+      "required": [
+        "payload_offset",
+        "unit"
+      ],
+      "type": "object"
+    },
     "PowerOff": {
       "additionalProperties": false,
       "description": "The stock power-off reached by the request.",
@@ -559,6 +871,17 @@
             "integer",
             "null"
           ]
+        },
+        "wake_configuration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WakeConfiguration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Stored configuration bytes that make the alarm wake boot as a normal\nstart, where the alarm boot tests them. The restart requires each byte to\nread `value` and writes none of them: storing them is a separate,\npersistent change the camera owner approves."
         }
       },
       "required": [
@@ -617,6 +940,52 @@
       ],
       "type": "object"
     },
+    "RequestConversion": {
+      "additionalProperties": false,
+      "description": "The request-word rewrite a sender applies before it builds its message.",
+      "properties": {
+        "source": {
+          "description": "Request word the host passes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "target": {
+          "description": "Request word the sender sends instead.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source",
+        "target"
+      ],
+      "type": "object"
+    },
+    "RequestToken": {
+      "additionalProperties": false,
+      "description": "A word the stock caller writes into the sender's parameters besides the\nrequest and the deadline.",
+      "properties": {
+        "offset": {
+          "description": "Byte offset of the word in the parameters.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "description": "The word.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset",
+        "value"
+      ],
+      "type": "object"
+    },
     "RequestTransport": {
       "description": "How the host makes the camera call the sender.",
       "oneOf": [
@@ -635,6 +1004,25 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "command": {
+              "description": "Diagnostic query command byte, when located.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "forward": {
+              "description": "Stock routine that forwards a decoded tag to the callback table,\nwhere the image locates that routine (X-Processor 4).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "kind": {
               "const": "borrowed_query",
@@ -657,6 +1045,15 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "tag_decoder": {
+              "description": "Stock routine that decodes the query tag, where the image locates\nthe decoder separately from the query (X-Processor 4).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -743,10 +1140,53 @@
         }
       ]
     },
+    "RestartKind": {
+      "description": "The mechanism a restart document describes.",
+      "oneOf": [
+        {
+          "const": "xp4-wake-deadline",
+          "description": "Message 3 on queue 2 for the processor that acts on it, with the wake\ndeadline as absolute epoch seconds in the queued payload.",
+          "type": "string"
+        }
+      ]
+    },
     "RestartMechanism": {
       "additionalProperties": false,
       "description": "The stock power-off request with a wake deadline. The power-off arms the\npower controller's alarm and cuts power; the alarm boots the camera again.",
       "properties": {
+        "clock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClockIo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Stock clock the deadline is compared against."
+        },
+        "configuration_override": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConfigurationOverride"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Debug-configuration keys that steer the request path."
+        },
+        "deadline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PayloadDeadline"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the wake deadline travels once the request leaves the core."
+        },
         "deadline_offset": {
           "description": "Byte offset of the wake deadline in the sender's parameters.",
           "format": "uint32",
@@ -778,6 +1218,17 @@
           ],
           "description": "Freestanding restart before the operating system, when located."
         },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RestartKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which mechanism this is. Absent from the wake-deadline documents\nschema 2 started with; `xp4-wake-deadline` in schema 3."
+        },
         "parameter_bytes": {
           "description": "Bytes of sender parameters.",
           "format": "uint32",
@@ -787,9 +1238,38 @@
             "null"
           ]
         },
+        "parameter_storage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ParameterStorage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where an X-Processor 4 request stages the sender's parameter record for\nits one query, when the query output is smaller than the record."
+        },
         "power_off": {
-          "$ref": "#/$defs/PowerOff",
-          "description": "What the stock power-off does with the request."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PowerOff"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the stock power-off does with the request. Schema 3 publishes one\nonly where the image holds the power-off the queued request reaches."
+        },
+        "queue": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageQueue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Queue that carries the built request to the processor that acts on it."
         },
         "request": {
           "description": "Request word that selects power-off with a wake.",
@@ -800,12 +1280,41 @@
             "null"
           ]
         },
+        "request_conversion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestConversion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Request-word rewrite the sender applies before sending."
+        },
         "request_offset": {
           "description": "Byte offset of the request word in the sender's parameters.",
           "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "request_token": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestToken"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The request token the stock caller places in the sender's parameters,\nwhere a message request carries one."
+        },
+        "runtime_qualified": {
+          "description": "Whether a camera run confirmed the mechanism's runtime behavior. False\nstates that the request was located but the path never ran.",
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -835,8 +1344,7 @@
         }
       },
       "required": [
-        "ui",
-        "power_off"
+        "ui"
       ],
       "type": "object"
     },
@@ -860,6 +1368,54 @@
       "required": [
         "address",
         "size"
+      ],
+      "type": "object"
+    },
+    "WakeConfiguration": {
+      "additionalProperties": false,
+      "description": "Configuration bytes the stock alarm wake reads before it boots. With every\nbyte at `value` an alarm wake stores `boot_cause` and boots as a normal start\ninstead of resuming an interval session or cutting power again.",
+      "properties": {
+        "alarm_wake": {
+          "description": "Stock routine that tests the keys on an alarm wake.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "boot_cause": {
+          "description": "Boot cause the routine stores when every key holds the value.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "keys": {
+          "description": "Configuration keys: byte offsets from that address.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "pointer": {
+          "description": "Word holding the address of the configuration bytes in RAM.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "description": "The value every key must hold.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pointer",
+        "keys",
+        "value",
+        "alarm_wake",
+        "boot_cause"
       ],
       "type": "object"
     },
@@ -938,7 +1494,7 @@
       "type": "string"
     },
     "schema": {
-      "description": "Document version.",
+      "description": "Document version: [`WAKE_DEADLINE_SCHEMA`] or\n[`XP4_WAKE_DEADLINE_SCHEMA`].",
       "format": "uint32",
       "minimum": 0,
       "type": "integer"

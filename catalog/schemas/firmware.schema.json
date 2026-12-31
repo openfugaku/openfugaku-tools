@@ -457,7 +457,6 @@
         "address",
         "defaults_sha256",
         "pointer_address",
-        "remapping",
         "size",
         "synthetic_signature"
       ],
@@ -570,7 +569,6 @@
         "builder_entry",
         "code_checks",
         "final_version_bytes",
-        "limits",
         "max_instructions",
         "output",
         "pointer_address",
@@ -626,7 +624,6 @@
       },
       "required": [
         "descriptors",
-        "limits",
         "polarity_words"
       ],
       "type": "object"
@@ -636,10 +633,24 @@
       "description": "Declared cpu facts.",
       "properties": {
         "cpsr": {
-          "description": "Declared cpsr.",
+          "description": "Declared cpsr for a legacy EL1 handoff.",
           "format": "uint64",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "entry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FirmwareEntry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared explicit entry descriptor."
         },
         "id": {
           "description": "Declared id.",
@@ -654,8 +665,15 @@
           "type": "integer"
         },
         "regs": {
-          "$ref": "#/$defs/FirmwareRegs",
-          "description": "Declared regs."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FirmwareRegs"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Declared legacy handoff registers."
         },
         "running": {
           "description": "Declared running.",
@@ -667,10 +685,8 @@
         }
       },
       "required": [
-        "cpsr",
         "id",
         "pc",
-        "regs",
         "running",
         "sysregs"
       ],
@@ -816,6 +832,62 @@
         "size"
       ],
       "type": "object"
+    },
+    "FirmwareEntry": {
+      "additionalProperties": false,
+      "description": "Declared entry descriptor facts.",
+      "properties": {
+        "level": {
+          "$ref": "#/$defs/FirmwareEntryLevel",
+          "description": "Declared entry level."
+        },
+        "pstate": {
+          "description": "Declared entry pstate.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "regs": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Declared entry registers keyed by x0 through x30.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "level",
+        "pstate",
+        "regs"
+      ],
+      "type": "object"
+    },
+    "FirmwareEntryLevel": {
+      "description": "Declared entry level.",
+      "oneOf": [
+        {
+          "const": "el1h",
+          "description": "EL1 handoff entry.",
+          "type": "string"
+        },
+        {
+          "const": "el2h",
+          "description": "EL2 entry.",
+          "type": "string"
+        },
+        {
+          "const": "el3h",
+          "description": "EL3 entry.",
+          "type": "string"
+        },
+        {
+          "const": "el3t",
+          "description": "EL3 entry with the SPSel-selected stack pointer (SP_EL0).",
+          "type": "string"
+        }
+      ]
     },
     "FirmwareFacts": {
       "additionalProperties": false,
@@ -1103,7 +1175,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Additional playback UI mode values."
         },
         "cfgdata_location": {
@@ -1115,7 +1186,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Firmware configuration-block location."
         },
         "identity_checks": {
@@ -1126,7 +1196,6 @@
           "type": "array"
         },
         "menu_cursor": {
-          "default": null,
           "description": "Firmware menu-cursor structure base address.",
           "format": "uint64",
           "minimum": 0,
@@ -1144,7 +1213,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Logical keys used by menu controls."
         },
         "observation": {
@@ -1156,7 +1224,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Addresses and values used to observe firmware readiness."
         },
         "remote": {
@@ -1168,11 +1235,9 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Layouts and declarations used by remote camera control."
         },
         "uncached_alias": {
-          "default": null,
           "description": "Uncached alias used to access RAM addresses.",
           "format": "uint64",
           "minimum": 0,
@@ -1182,9 +1247,6 @@
           ]
         }
       },
-      "required": [
-        "identity_checks"
-      ],
       "type": "object"
     },
     "FirmwareGicRedistributorInitial": {
@@ -1223,6 +1285,21 @@
         "value"
       ],
       "type": "object"
+    },
+    "FirmwareGicSecurityStates": {
+      "description": "Security states the firmware runs its GICv3 with (GICD_CTLR.DS).",
+      "oneOf": [
+        {
+          "const": "one",
+          "description": "A single Security state (DS=1).",
+          "type": "string"
+        },
+        {
+          "const": "two",
+          "description": "Secure and Non-secure states (DS=0).",
+          "type": "string"
+        }
+      ]
     },
     "FirmwareHeader": {
       "additionalProperties": false,
@@ -1265,7 +1342,6 @@
           "type": "string"
         },
         "native_flash_offset": {
-          "default": null,
           "description": "Native flash offset, when identified.",
           "format": "uint64",
           "minimum": 0,
@@ -1326,13 +1402,11 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Loader validation entry and the mapped sections required by the loader."
         }
       },
       "required": [
         "flash_offset",
-        "entry_labels",
         "image_sections"
       ],
       "type": "object"
@@ -1427,7 +1501,6 @@
       "required": [
         "bank_rows",
         "check_view",
-        "default_copies",
         "kind",
         "name",
         "nondefault_edits",
@@ -1435,8 +1508,7 @@
         "payload_size",
         "prepare_view",
         "query_view",
-        "record_copies",
-        "record_tags"
+        "record_copies"
       ],
       "type": "object"
     },
@@ -1460,8 +1532,7 @@
         }
       },
       "required": [
-        "profiles",
-        "views"
+        "profiles"
       ],
       "type": "object"
     },
@@ -1649,8 +1720,7 @@
         "file_offset",
         "bytes",
         "sha256",
-        "normalized_sha256",
-        "patches"
+        "normalized_sha256"
       ],
       "type": "object"
     },
@@ -1816,13 +1886,6 @@
           ],
           "description": "Declared boot layout."
         },
-        "browser_configuration_id": {
-          "description": "Declared browser configuration id.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "control_bus_tables_id": {
           "description": "Declared control bus tables id.",
           "type": [
@@ -1910,6 +1973,17 @@
             "array",
             "null"
           ]
+        },
+        "gic_security_states": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FirmwareGicSecurityStates"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "GICv3 Security states; one when absent."
         },
         "hdmi_configuration_id": {
           "description": "Declared hdmi configuration id.",
@@ -2308,7 +2382,6 @@
         "geometry",
         "header",
         "journals",
-        "limits",
         "managed",
         "max_instructions",
         "record",
@@ -2494,6 +2567,15 @@
           "minimum": 0,
           "type": "integer"
         },
+        "ELR_EL3": {
+          "description": "Declared ELR EL3.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "ICC_IGRPEN0_EL1": {
           "description": "Declared ICC IGRPEN0 EL1.",
           "format": "uint64",
@@ -2512,11 +2594,29 @@
           "minimum": 0,
           "type": "integer"
         },
+        "SCR_EL3": {
+          "description": "Declared SCR EL3.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "SCTLR_EL1": {
           "description": "Declared SCTLR EL1.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "SPSR_EL3": {
+          "description": "Declared SPSR EL3.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "SP_EL0": {
           "description": "Declared SP EL0.",
@@ -2529,6 +2629,15 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "SP_EL3": {
+          "description": "Declared SP EL3.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "VBAR_EL1": {
           "description": "Declared VBAR EL1.",
@@ -3286,15 +3395,40 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "PictureCalibration": {
+      "additionalProperties": false,
+      "description": "Measured calibration of the emulator's picture pipeline for one firmware.\n\nThe model's stages (the gain row, the group 13 wrapper, the luma filter, the extra-colour\nand selective-colour blocks, the radial lens-shading table and the first-set 3D table) are\nread from the registers the firmware programs, so the same model runs on every body. This\nrecord holds only what a body's registers cannot tell: the level the camera applies to a\nRAW the still channel did not record, and the lens-shading field to use when the registers\ncarry no radial table.",
+      "properties": {
+        "card_raw_level_gain": {
+          "description": "Level gain E of a card RAW (a RAW the still channel did not record): the 14-bit\nlinear level of a sample before the programmed pipeline is `clip(round(lin_raw * E),\n0, 16383)`.",
+          "format": "double",
+          "type": "number"
+        },
+        "card_raw_shading": {
+          "description": "Coefficients `(c1, c2, c3, c4, c5)` of the quadratic lens-shading field\n`exp(c1 u + c2 v + c3 u^2 + c4 v^2 + c5 u v)` on the sensor frame (`u`, `v` running\n-1..1), applied only when the firmware's register words carry no radial shading table.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 5,
+          "minItems": 5,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
       "required": [
-        "placements"
+        "card_raw_level_gain"
       ],
       "type": "object"
     },
     "PixelFormat": {
       "description": "Implemented scanout encodings.",
       "enum": [
-        "bgra8888"
+        "abgr8888"
       ],
       "type": "string"
     },
@@ -3524,7 +3658,6 @@
           "type": "string"
         },
         "tab": {
-          "default": null,
           "description": "Optional tab key.",
           "format": "uint32",
           "minimum": 0,
@@ -3538,6 +3671,141 @@
         "entry"
       ],
       "type": "object"
+    },
+    "RunDramAddressSpace": {
+      "additionalProperties": false,
+      "description": "Run-specific software-visible DRAM mapping extent and its evidence basis.",
+      "properties": {
+        "basis": {
+          "description": "Source and limits for this modeled mapping extent.",
+          "type": "string"
+        },
+        "bus_limit_bytes": {
+          "description": "Exclusive extent of the DRAM that bus masters address, when the\nmemory plan places their buffers above `limit_bytes`. Between the two,\nthe processors see other hardware; DMA reaches DRAM wherever no\non-chip memory decodes the address, under the processors' device\nwindows too.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "high_regions": {
+          "description": "Optional physical DRAM windows above 4 GiB (`>= 0x1_0000_0000`, within\n40-bit physical space), mapped for both processors and DMA masters.",
+          "items": {
+            "$ref": "#/$defs/RunDramHighRegion"
+          },
+          "type": "array"
+        },
+        "limit_bytes": {
+          "description": "Exclusive mapped DRAM address-space extent in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "limit_bytes",
+        "basis"
+      ],
+      "type": "object"
+    },
+    "RunDramHighRegion": {
+      "additionalProperties": false,
+      "description": "One physical DRAM window above the 32-bit address space (for example,\na 40-bit Cortex-A7 supersection or LPAE buffer window), mapped for both\nprocessors and bus masters.",
+      "properties": {
+        "base": {
+          "description": "Page-aligned physical base address at or above 4 GiB (`0x1_0000_0000`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "description": "Page-aligned size in bytes within the 40-bit physical address space.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "base",
+        "size"
+      ],
+      "type": "object"
+    },
+    "RunStart": {
+      "description": "A supported firmware start entry.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Reset through the selected firmware's real boot ROM.",
+          "properties": {
+            "kind": {
+              "const": "rom",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Reset through the boot ROM with the boot-source straps selecting internal flash: a\npower-on without the SD boot buttons, with whatever card is in the slot.",
+          "properties": {
+            "kind": {
+              "const": "rom_flash",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Enter through the selected firmware's loader entry.",
+          "properties": {
+            "kind": {
+              "const": "loader",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Enter through a removable-card boot entry.",
+          "properties": {
+            "kind": {
+              "const": "sd_card",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Enter the firmware's boot-setup stage from internal flash, in place of the boot ROM.",
+          "properties": {
+            "kind": {
+              "const": "setup",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Scanout": {
       "additionalProperties": false,
@@ -3640,8 +3908,18 @@
           "type": "null"
         }
       ],
-      "default": null,
       "description": "Boot ROM content and its physical load address, when applicable."
+    },
+    "dram_address_space": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RunDramAddressSpace"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The DRAM address space the firmware's own memory plan reaches, for a\nbody whose installed capacity is unknown."
     },
     "generated_facts": {
       "anyOf": [
@@ -3652,7 +3930,6 @@
           "type": "null"
         }
       ],
-      "default": null,
       "description": "Generated observation facts consumed by supported runs."
     },
     "id": {
@@ -3668,7 +3945,6 @@
           "type": "null"
         }
       ],
-      "default": null,
       "description": "Firmware installation and loader facts consumed by the emulator."
     },
     "layouts": {
@@ -3682,11 +3958,44 @@
       ],
       "description": "Located boot, device and persistent-storage layout facts."
     },
+    "picture_calibration": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PictureCalibration"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Measured calibration of the emulator's picture pipeline for this firmware, when one\nwas measured on the camera. An option: without it the emulator runs the generic\nmodel (no level gain, no fitted shading field). Which stages run is never selected\nhere; the registers the firmware programs decide that."
+    },
+    "reset_release": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HardwareResetRelease"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Release mechanism this build uses, when the layouts do not vary it."
+    },
     "schema": {
       "description": "Firmware record version.",
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
+    },
+    "start": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RunStart"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "How the firmware starts: the entry a camera opens it through."
     },
     "update": {
       "anyOf": [
@@ -3697,7 +4006,6 @@
           "type": "null"
         }
       ],
-      "default": null,
       "description": "Firmware update content, when distributed for this version."
     },
     "version": {

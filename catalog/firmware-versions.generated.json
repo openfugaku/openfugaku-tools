@@ -3,12 +3,36 @@
   "schema": 1,
   "releases": [
     {
+      "firmware_id": "gfx100ii-251",
+      "product": "GFX100 II",
+      "version": "2.51",
+      "internal_version": "2.66",
+      "update_sha256": "cae1d15051466b1fb1467e5910269a4056aba05ad7c0c3181668bc78530cbc59",
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx100-ii/"
+    },
+    {
       "firmware_id": "gfx100rf-113",
       "product": "GFX100RF",
       "version": "1.13",
       "internal_version": "1.57",
       "update_sha256": "33ad2dc787defdbdac3bb0a95e914407f768b0532f119cfac1e034c18648397f",
       "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx100rf/"
+    },
+    {
+      "firmware_id": "gfx100rf-114",
+      "product": "GFX100RF",
+      "version": "1.14",
+      "internal_version": "1.59",
+      "update_sha256": "414a5ddec3c858c24e0193f0a1c0e7720b95dc6f7d47422b60030c06a165db84",
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx100rf/"
+    },
+    {
+      "firmware_id": "gfx100s-213",
+      "product": "GFX100S",
+      "version": "2.13",
+      "internal_version": "1.94",
+      "update_sha256": "ea997915ac5accc79699392b47909bb29506f66ec8d571e5804dd1fb0408fd12",
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx100s/"
     },
     {
       "firmware_id": "gfx50r-311",
@@ -107,7 +131,14 @@
       "version": "3.01",
       "internal_version": "1.66",
       "update_sha256": "18351a9a552c06ec9c70483abca1b74ab2a29fa139f19aef244e178045323591",
-      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x100v/"
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x100v/",
+      "boot_rom": {
+        "content": {
+          "size": 32768,
+          "sha256": "2a8b69986dd3fad0b73808c44e0834fa95c7b4e4f84e6c8664d4b0a82f7b24a4"
+        },
+        "address": 4293918720
+      }
     },
     {
       "firmware_id": "x100vi-131",
@@ -115,7 +146,14 @@
       "version": "1.31",
       "internal_version": "1.79",
       "update_sha256": "0d48d2ae26ac7ebab9b0e4cac56324807ec1ea8ae30df06b0b9e79066dc0a14a",
-      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x100vi/"
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x100vi/",
+      "boot_rom": {
+        "content": {
+          "size": 65536,
+          "sha256": "41d68e8cf37b5fb6ba14238fe678eb106cf7c471075ec8e71e8d838afab859eb"
+        },
+        "address": 4293918720
+      }
     },
     {
       "firmware_id": "x20-103",
@@ -139,7 +177,14 @@
       "version": "1.10",
       "internal_version": "1.39",
       "update_sha256": "7dd5b358a66f38d1fc7dad899a77d35fe4e6ed0edd0ed1d04fbca512d5dc8fd6",
-      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x70/"
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x70/",
+      "boot_rom": {
+        "content": {
+          "size": 16384,
+          "sha256": "4ecedfbfc1910bde488d36abe4380621f8845e6afcfc6cf54a49a33ec0abf9be"
+        },
+        "address": 2147483648
+      }
     },
     {
       "firmware_id": "xa1-150",
@@ -226,7 +271,14 @@
       "version": "1.11",
       "internal_version": "1.19",
       "update_sha256": "a34859b8e7ad2b915bcb77b337ddca4799cc29141a57de88909ee5746c62d424",
-      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-e2s/"
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-e2s/",
+      "boot_rom": {
+        "content": {
+          "size": 16384,
+          "sha256": "4ecedfbfc1910bde488d36abe4380621f8845e6afcfc6cf54a49a33ec0abf9be"
+        },
+        "address": 2147483648
+      }
     },
     {
       "firmware_id": "xe3-132",
@@ -306,6 +358,14 @@
       "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-h2/"
     },
     {
+      "firmware_id": "xh2-533",
+      "product": "X-H2",
+      "version": "5.33",
+      "internal_version": "3.55",
+      "update_sha256": "6f9d3d86e5a93ffc3666712e31c9bb83cb798bfaec581fa27fc5a21882546d58",
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-h2/"
+    },
+    {
       "firmware_id": "xh2s-730",
       "product": "X-H2S",
       "version": "7.30",
@@ -343,7 +403,14 @@
       "version": "1.50",
       "internal_version": "1.78",
       "update_sha256": "43d67afa1a2bc9ae8481bc0acf02cb085ed0f515122dcbd26addcae102cd1490",
-      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-m1/"
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-m1/",
+      "boot_rom": {
+        "content": {
+          "size": 16384,
+          "sha256": "4ecedfbfc1910bde488d36abe4380621f8845e6afcfc6cf54a49a33ec0abf9be"
+        },
+        "address": 2147483648
+      }
     },
     {
       "firmware_id": "xm5-130",
@@ -451,7 +518,14 @@
       "version": "5.52",
       "internal_version": "2.39",
       "update_sha256": "4cf56ba6abb4298a844422c016289228bb0acce0a2ae2c6755c05fffb38e92db",
-      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t1/"
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t1/",
+      "boot_rom": {
+        "content": {
+          "size": 16384,
+          "sha256": "4ecedfbfc1910bde488d36abe4380621f8845e6afcfc6cf54a49a33ec0abf9be"
+        },
+        "address": 2147483648
+      }
     },
     {
       "firmware_id": "xt10-131",
@@ -478,8 +552,8 @@
       "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t2/",
       "boot_rom": {
         "content": {
-          "size": 65536,
-          "sha256": "781bd91b2fd60f659016f9070bc03dec5e0325064d649d00f8016f38ead9c1e6"
+          "size": 32768,
+          "sha256": "632445259ac679bf36281ea3f707b127759e0802bd507ba2b8d5b926492fd59f"
         },
         "address": 4293918720
       }
@@ -553,6 +627,14 @@
       "version": "4.31",
       "internal_version": "2.14",
       "update_sha256": "790d6deecf26766188b0e506e40645e6b816addfeba39a52334349405421724e",
+      "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t5/"
+    },
+    {
+      "firmware_id": "xt5-432",
+      "product": "X-T5",
+      "version": "4.32",
+      "internal_version": "2.18",
+      "update_sha256": "99b8b71607b5cc94435447b704427c780669b94758e8cc8ffbc136f0ced885f9",
       "download_url": "https://www.fujifilm-x.com/global/support/download/firmware/cameras/x-t5/"
     },
     {

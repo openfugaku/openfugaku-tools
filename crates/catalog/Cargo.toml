@@ -6,7 +6,7 @@ rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "The reference catalog of SoCs, parts, bodies and firmware and their hardware profiles"
+description = "The reference catalog of SoCs, parts, bodies and firmware and their hardware descriptions"
 
 [lib]
 doctest = false
@@ -17,11 +17,14 @@ fujimod-catalog-card.workspace = true
 fujimod-catalog-execution.workspace = true
 fujimod-catalog-restart.workspace = true
 fujimod-catalog-memory-reservations.workspace = true
+fujimod-catalog-sd-boot-v2.workspace = true
 fujimod-catalog-construction.workspace = true
+fujimod-catalog-run-inputs.workspace = true
 fujimod-catalog-identity.workspace = true
 fujimod-catalog-controls = { workspace = true, optional = true }
 fujimod-catalog-remote = { workspace = true, optional = true }
 fujimod-catalog-settings.workspace = true
+fujimod-catalog-workflows.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 schemars.workspace = true
@@ -31,9 +34,28 @@ serde-wasm-bindgen.workspace = true
 wasm-bindgen.workspace = true
 fujimod-workspace-hack.workspace = true
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+zrip = { version = "0.8.32", default-features = false, features = ["std", "simd"] }
+
+[build-dependencies]
+zstd = "0.13"
+
 [features]
 # JSON Schema derives, used only to generate and check the committed schemas.
-schema = ["fujimod-catalog-bulk/schema", "fujimod-catalog-card/schema", "fujimod-catalog-execution/schema", "fujimod-catalog-restart/schema", "fujimod-catalog-memory-reservations/schema", "fujimod-catalog-construction/schema", "fujimod-catalog-controls/schema", "fujimod-catalog-remote/schema", "fujimod-catalog-settings/schema"]
+schema = [
+  "fujimod-catalog-bulk/schema",
+  "fujimod-catalog-card/schema",
+  "fujimod-catalog-execution/schema",
+  "fujimod-catalog-restart/schema",
+  "fujimod-catalog-memory-reservations/schema",
+  "fujimod-catalog-sd-boot-v2/schema",
+  "fujimod-catalog-construction/schema",
+  "fujimod-catalog-run-inputs/schema",
+  "fujimod-catalog-controls/schema",
+  "fujimod-catalog-remote/schema",
+  "fujimod-catalog-settings/schema",
+  "fujimod-catalog-workflows/schema",
+]
 
 [dev-dependencies]
 fujimod-catalog-controls.workspace = true

@@ -59,7 +59,7 @@ export function groupInputs(
       right = members.get('right');
     const behavior = controls.controls[prefix]?.behavior;
     if (behavior?.kind === 'pad' && up && down && left && right) {
-      const center = members.get('press') ?? menuOk;
+      const center = members.get('press');
       groups.set(prefix, { kind: 'pad', id: prefix, up, down, left, right, center });
       for (const input of [up, down, left, right, center]) if (input) grouped.add(input.id);
       continue;
@@ -85,6 +85,19 @@ export function groupInputs(
       for (const input of [decrease, increase, press]) if (input) grouped.add(input.id);
     }
   }
+  // A focus stick and a selector can both offer directions. The separate
+  // MENU/OK key belongs in the selector, regardless of input order.
+  if (menuOk && !grouped.has(menuOk.id)) {
+    const pads = [...groups.values()].filter(
+      (group): group is Extract<InputGroup, { kind: 'pad' }> =>
+        group.kind === 'pad' && !group.center,
+    );
+    const pad = pads.find((group) => group.id === 'selector') ?? pads[0];
+    if (pad) {
+      pad.center = menuOk;
+      grouped.add(menuOk.id);
+    }
+  }
   const result: InputGroup[] = [];
   for (const input of inputs) {
     const prefix = input.id.split('.')[0]!;
@@ -105,16 +118,15 @@ const SIDE_KEYS = 6;
 
 function controlNode(input: ControlInput, controls: PhysicalControls): ControlNode {
   const control = controls.controls[input.id.split('.')[0]!];
-  if (!control) throw new Error(`Unknown control id ${input.id}`);
-  const mark = marking(control);
+  const mark = control ? marking(control) : undefined;
   const variant = compatibleVariants(input)[0]!;
   return {
     kind: 'control',
     id: input.id,
-    variant: mark.icon === 'record' ? 'record' : variant,
-    ...(mark.face ? { face: mark.face } : {}),
-    ...(mark.icon ? { icon: mark.icon } : {}),
-    ...(mark.shortName ? { caption: mark.shortName } : {}),
+    variant: mark?.icon === 'record' ? 'record' : variant,
+    ...(mark?.face ? { face: mark.face } : {}),
+    ...(mark?.icon ? { icon: mark.icon } : {}),
+    ...(mark?.shortName ? { caption: mark.shortName } : !mark ? { caption: input.label } : {}),
     ...(input.positions
       ? { labels: Object.fromEntries(input.positions.map((p) => [p.id, p.label])) }
       : {}),

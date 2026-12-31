@@ -1,0 +1,25 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "sensor",
+  "base": 4287922176,
+  "size": 4096,
+  "kind": "imaging-controller",
+  "device": {
+    "model": "sensor_command",
+    "command_ticks": 1000,
+    "basis": "sensor command window; frame timing is a sensor-part fact"
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "x100vi-131",
+        "xe5-112",
+        "xh2s-730",
+        "xm5-130",
+        "xt5-431"
+      ]
+    }
+  ]
+}

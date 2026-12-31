@@ -6,18 +6,16 @@
 //! slop reports Long Press 130 ms after touch-down, and a held contact that
 //! stays within the slop reports Press, not Drag, when it moves.
 //! Only timed external contacts and completed bus reads drive this part.
+use fujimod_emulator_devices::parts::touch_input::{ContactInput, Phase};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use fujimod_emulator_devices::parts::touch_input::{ContactInput, Phase};
 
 pub const REPORT_HZ: u64 = 100;
 const TAP_MS: u64 = 110;
 const LONG_PRESS_MS: u64 = 130;
 const QUEUE_LIMIT: usize = 4096;
 
-
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 struct Contact {
     active: bool,
     x: u16,
@@ -29,7 +27,11 @@ struct Contact {
     paired: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+fn default_contact_ids() -> [u8; 2] {
+    [1, 1]
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct TouchController {
     ticks_per_second: u64,
     period: u64,
@@ -44,6 +46,9 @@ pub struct TouchController {
     pair_distance: Option<i64>,
     #[serde(default)]
     long_press_tick: Option<u64>,
+    /// Slot ID each contact carries in report byte 2 while it is active.
+    #[serde(default = "default_contact_ids")]
+    contact_ids: [u8; 2],
     pub reports_sent: u64,
     pub reports_completed: u64,
 }
@@ -66,9 +71,19 @@ impl TouchController {
             sample_tick: None,
             pair_distance: None,
             long_press_tick: None,
+            contact_ids: default_contact_ids(),
             reports_sent: 0,
             reports_completed: 0,
         })
+    }
+
+    /// Set the slot IDs (1..=15) reported for contacts 0 and 1 in byte 2.
+    pub fn with_contact_ids(mut self, ids: [u8; 2]) -> Result<Self, String> {
+        if ids.iter().any(|id| !(1..=15).contains(id)) {
+            return Err("Touch contact IDs must be 1 to 15".into());
+        }
+        self.contact_ids = ids;
+        Ok(self)
     }
 
     /// Append absolute guest ticks, atomically validating the entire script.
@@ -121,7 +136,10 @@ impl TouchController {
     /// acknowledged report or newly enabled route due now, without polling.
     pub fn next_event_tick(&self, now: u64, reads: u64, route_enabled: bool) -> Option<u64> {
         let mut deadline = self.inputs.front().map(|e| e.tick);
-        for tick in [self.sample_tick, self.long_press_tick].into_iter().flatten() {
+        for tick in [self.sample_tick, self.long_press_tick]
+            .into_iter()
+            .flatten()
+        {
             deadline = Some(deadline.map_or(tick, |old| old.min(tick)));
         }
         if self.current.is_some_and(|before| reads > before) {
@@ -141,7 +159,9 @@ impl TouchController {
         frame[1] = kind;
         if kind != 4 && kind != 10 {
             for (i, c) in self.contacts.iter().enumerate() {
-                frame[2] |= u8::from(c.active) << (i * 4);
+                if c.active {
+                    frame[2] |= self.contact_ids[i] << (i * 4);
+                }
                 let offset = 3 + i * 4;
                 frame[offset] = c.x as u8;
                 frame[offset + 1] = c.y as u8;
@@ -240,7 +260,8 @@ impl TouchController {
                     }
                     let c = self.contacts[i];
                     if !c.paired {
-                        if !c.moved && e.tick - c.down_tick <= self.ticks_per_second * TAP_MS / 1000 {
+                        if !c.moved && e.tick - c.down_tick <= self.ticks_per_second * TAP_MS / 1000
+                        {
                             self.report(1)?;
                         } else if c.moved {
                             let distance =

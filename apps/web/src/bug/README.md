@@ -11,8 +11,10 @@ platform-specific SD-card directions. After capture, the TAR's files replace the
 initial data categories, listed with the shared file list (each file downloads
 on its own). Nothing is sent automatically.
 
-A loaded report shows the camera's `screen.bmp` and the manifest's camera-local
-`captured_at` when present. Over USB, the page lists every `R*.TAR` in the
+A loaded report shows the camera's screen and the manifest's camera-local
+`captured_at` when present. The camera saves the screen's planes as they are
+(`screen.ts` lists the formats); the page composites them as the display stacks
+them. Over USB, the page lists every `R*.TAR` in the
 report's folder through the shared file service's folder listing; any listed
 report opens in place. Its file sizes are checked against the manifest. After
 an upload, the Contribute dialog offers
@@ -23,7 +25,7 @@ Contribute dialog, which says the message is posted publicly on GitHub. Its
 Upload sends the archive and message to the sharing Worker's `/issue-reports`
 endpoint. The archive stays private in R2; a server-side token creates the
 public GitHub issue without requiring a reporter account. Provisioning, request
-limits and reconciliation are documented in `apps/usb-sharing/ISSUE_REPORTS.md`.
+limits and reconciliation are documented in [the issue report service](../../../usb-sharing/ISSUE_REPORTS.md).
 
 **Delete from camera after uploading**, in the dialog, is checked by default and
 shown only for a live USB-acquired report. A matching durable storage acknowledgment must
@@ -38,8 +40,7 @@ that adapter; it does not open another device chooser or USB session.
 ## Shared session-file access
 
 The expanded `files` address identifies `x70_file_api` from the session-io library,
-the same file operations used by the RAW/photo-session tools. The previous
-report-specific channel, commands and nonce are removed. `DeviceFiles` is the
+the same file operations used by the RAW/photo-session tools. `DeviceFiles` is the
 reusable browser reader; `bug/transfer.ts` supplies X70 1.10 address bounds and
 uncached RAM mapping, then validates the complete report TAR. Its memory reads
 and writes use the established diagnostic USB SDK.
@@ -53,8 +54,8 @@ intervening. A timeout never frees or reuses a pending camera buffer.
 The scanner wakes the existing report worker only for pending file requests.
 That adapter services the common entry independently of the UI task and refuses
 service/JIG mode. No stock callback-table redirection, console command or camera
-mode change is needed. The QR screen's temporary USB flag and Dev Tools handoff
-are unchanged. After restart of the same build, reopen the report screen or
+mode change is needed. The QR flow can hand the connected camera to Dev Tools.
+After restart of the same build, reopen the report screen or
 enable USB DEBUGGING to retrieve an earlier saved report.
 
 Deletion consent and read verification live in the report client. The general
@@ -79,7 +80,7 @@ Screenshots and results are written to ignored `apps/web/build/bug-report/`.
 ## Compact QR descriptor
 
 The URL fragment contains base64url-encoded, minified JSON generated from
-`link.schema.json`. Its keys are `v` (format/firmware version, currently X70 1.10),
+`link.schema.json`. The browser recognizes `v: 1` for X70 1.10. The other keys are
 `b` (eight hexadecimal build digits), `r` (seven-digit report ID), `n` (TAR bytes),
 `f` (shared file discovery address), and optional `a` (inline TAR).
 The page reconstructs the fixed FUJIMOD/REPORTS directory and R<id>.TAR filename;

@@ -1,0 +1,320 @@
+{
+  "$defs": {
+    "BlockLatency": {
+      "additionalProperties": false,
+      "description": "A functional completion latency for one block.",
+      "properties": {
+        "block_id": {
+          "description": "Processor block the latency applies to.",
+          "type": "string"
+        },
+        "ticks": {
+          "description": "Board ticks from a start to its completion.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "block_id",
+        "ticks"
+      ],
+      "type": "object"
+    },
+    "DiscoveryAperture": {
+      "additionalProperties": false,
+      "description": "One discovery probe aperture, reserved below the high vectors.",
+      "properties": {
+        "address": {
+          "description": "First address of the aperture.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "size": {
+          "description": "Aperture size in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "address",
+        "size"
+      ],
+      "type": "object"
+    },
+    "RunInstructionRate": {
+      "additionalProperties": false,
+      "description": "Closed instruction-derived timebase ratio for a run.",
+      "properties": {
+        "denominator": {
+          "description": "Board ticks advanced per instruction entry.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "numerator": {
+          "description": "Instruction entries consumed per board tick.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "numerator",
+        "denominator"
+      ],
+      "type": "object"
+    },
+    "StorageMappedRead": {
+      "additionalProperties": false,
+      "description": "Controller and pad states under which mapped NOR reads return array data.",
+      "properties": {
+        "miss_byte": {
+          "description": "Byte returned when a mapped read misses.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pad": {
+          "description": "Pad register address, mask, and expected value.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": "array"
+        },
+        "states": {
+          "description": "Accepted controller states.",
+          "items": {
+            "$ref": "#/$defs/StorageMappedReadState"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "states",
+        "miss_byte",
+        "pad"
+      ],
+      "type": "object"
+    },
+    "StorageMappedReadState": {
+      "additionalProperties": false,
+      "description": "One controller state under which mapped NOR reads return array data.",
+      "properties": {
+        "clock": {
+          "description": "Expected clock word.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "control": {
+          "description": "Expected controller words.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "mode": {
+          "description": "Expected mode word.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pad": {
+          "description": "Whether the declared pad word must match.",
+          "type": "boolean"
+        },
+        "samples": {
+          "description": "Valid sample-point values.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "control",
+        "clock",
+        "mode",
+        "samples",
+        "pad"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://fujimod.com/schemas/emulator-processor.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Emulation choices for one processor identity.",
+  "properties": {
+    "$schema": {
+      "const": "https://fujimod.com/schemas/emulator-processor.schema.json",
+      "description": "Stable schema identifier for this document.",
+      "type": "string"
+    },
+    "board_ticks_per_second": {
+      "description": "Board ticks per second, when the processor declares its own time base.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "completion_latencies": {
+      "description": "Functional completion latencies the emulator gives blocks; none is measured.",
+      "items": {
+        "$ref": "#/$defs/BlockLatency"
+      },
+      "type": "array"
+    },
+    "cpu_model": {
+      "description": "CPU model the emulator executes, standing in for an unavailable one.",
+      "type": "string"
+    },
+    "discovery_mmio": {
+      "description": "Discovery probe apertures the emulator reserves, when it declares any.",
+      "items": {
+        "$ref": "#/$defs/DiscoveryAperture"
+      },
+      "type": "array"
+    },
+    "engines": {
+      "description": "Execution engines implemented for this processor, when restricted.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "gui_camera_settings": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Default camera settings applied when opening this processor in the GUI.",
+      "type": "object"
+    },
+    "gui_execution_policy": {
+      "description": "Default GUI execution policy (`\"exact\"` or `\"interactive\"`), when declared.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "id": {
+      "description": "Processor identity this document describes.",
+      "type": "string"
+    },
+    "instructions_per_tick": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RunInstructionRate"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Instruction entries consumed per board tick, when the processor declares one."
+    },
+    "limits": {
+      "description": "Declared limits of the emulator's processor models.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "mmu": {
+      "description": "Memory-management model the emulator implements, when it has one.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "parallel_windows": {
+      "description": "Board ticks in each fixed interactive execution window, when declared.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "pmu_cycles_per_tick": {
+      "description": "PMU counter cycles per board tick, when declared.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "private_mmio": {
+      "description": "Processor blocks the emulator backs privately for each CPU.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "retained_word_blocks": {
+      "description": "Blocks whose unmodeled aligned words read back their last write instead of stopping.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "runtime_abi": {
+      "description": "Runtime ABI the CPU model presents to firmware and mods.",
+      "type": "string"
+    },
+    "schema": {
+      "description": "Processor-emulation document version.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "storage_mapped_read": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/StorageMappedRead"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Controller and pad states under which mapped NOR reads return array data."
+    }
+  },
+  "required": [
+    "$schema",
+    "schema",
+    "id",
+    "cpu_model",
+    "runtime_abi"
+  ],
+  "title": "ProcessorEmulation",
+  "type": "object"
+}

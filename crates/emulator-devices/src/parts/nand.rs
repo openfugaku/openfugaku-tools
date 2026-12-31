@@ -57,6 +57,19 @@ pub struct Changes {
     written_spare: BTreeMap<u32, Vec<u8>>,
 }
 impl Nand {
+    /// Main-area pages changed by input overlays or by committed guest writes.
+    pub fn changed_main_pages(&self) -> impl Iterator<Item = u32> + '_ {
+        let page_bytes = self.options.page_bytes as u64;
+        self.overlays
+            .iter()
+            .flat_map(move |overlay| {
+                let first = overlay.offset / page_bytes;
+                let last = (overlay.offset + overlay.bytes.len() as u64 - 1) / page_bytes;
+                (first as u32)..=(last as u32)
+            })
+            .chain(self.pages.keys().copied())
+    }
+
     pub fn state(&self) -> serde_json::Value {
         let pages = |data: &BTreeMap<u32, Vec<u8>>| {
             data.iter()
@@ -236,6 +249,46 @@ impl Nand {
         tags.extend(spare);
         Self::new(self.options.clone(), self.base.clone(), all, tags)
     }
+    /// Overlay initial main-area bytes, retaining the portions of earlier inputs
+    /// outside the new extent. Programmed media is refused.
+    pub fn overlay_input(&self, overlay: Overlay) -> Result<Self, String> {
+        if !self.pages.is_empty() || !self.written_spare.is_empty() {
+            return Err("Initial NAND inputs require an unprogrammed medium".into());
+        }
+        let start = overlay.offset;
+        let end = start
+            .checked_add(overlay.bytes.len() as u64)
+            .filter(|&end| end > start && end <= self.options.bytes)
+            .ok_or("NAND overlay exceeds medium or is empty")?;
+        let mut inputs = Vec::new();
+        for prior in &self.overlays {
+            let prior_end = prior.offset + prior.bytes.len() as u64;
+            if prior_end <= start || prior.offset >= end {
+                inputs.push(prior.clone());
+                continue;
+            }
+            if prior.offset < start {
+                inputs.push(Overlay {
+                    offset: prior.offset,
+                    bytes: Arc::from(&prior.bytes[..(start - prior.offset) as usize]),
+                });
+            }
+            if prior_end > end {
+                inputs.push(Overlay {
+                    offset: end,
+                    bytes: Arc::from(&prior.bytes[(end - prior.offset) as usize..]),
+                });
+            }
+        }
+        inputs.push(overlay);
+        Self::new(
+            self.options.clone(),
+            self.base.clone(),
+            inputs,
+            self.spare.clone(),
+        )
+    }
+
     /// Replace a checked external initialization window. Programmed media is
     /// refused; the controller's separate cold-retain boundary enforces time.
     pub fn replace_input(

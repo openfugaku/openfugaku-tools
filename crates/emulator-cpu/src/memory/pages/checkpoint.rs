@@ -1,6 +1,6 @@
 //! Self-contained, sparse page images. The decoder checks the constructor's
 //! extent before allocating; no live backing or previous keyframe is needed.
-use super::{Image, PAGE_BYTES, uniform, uniform_byte};
+use super::{Image, PAGE_BYTES, page_uniform_byte, uniform, uniform_byte};
 use std::sync::Arc;
 
 const MAGIC: &[u8; 8] = b"FJMPAGE2";
@@ -15,15 +15,19 @@ impl Image {
     /// final page contains only the bytes inside the backing's extent.
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
         let mut counts = [0usize; 256];
-        for index in 0..self.pages.len() {
-            if let Some(byte) = uniform_byte(self.page_bytes(index)) {
-                counts[byte as usize] += 1;
-            }
+        let uniform_bytes = (0..self.pages.len())
+            .map(|index| page_uniform_byte(&self.pages[index], self.page_bytes(index)))
+            .collect::<Vec<_>>();
+        for byte in uniform_bytes.iter().flatten() {
+            counts[*byte as usize] += 1;
         }
         // Ties keep the lowest byte, so an all-zero image omits zero pages.
-        let blank = (0..=255u8).rev().max_by_key(|&byte| counts[byte as usize]).unwrap();
+        let blank = (0..=255u8)
+            .rev()
+            .max_by_key(|&byte| counts[byte as usize])
+            .unwrap();
         let stored = (0..self.pages.len())
-            .filter(|&index| uniform_byte(self.page_bytes(index)) != Some(blank))
+            .filter(|&index| uniform_bytes[index] != Some(blank))
             .map(|index| (index, &self.pages[index]))
             .collect::<Vec<_>>();
         let size = stored.iter().try_fold(HEADER, |size, (index, _)| {
@@ -64,7 +68,8 @@ impl Image {
             return Err("snapshot page image extent differs".into());
         }
         let count = usize::try_from(word(16)?).map_err(|_| "snapshot page count exceeds target")?;
-        let blank = u8::try_from(word(24)?).map_err(|_| "snapshot blank page byte is not a byte")?;
+        let blank =
+            u8::try_from(word(24)?).map_err(|_| "snapshot blank page byte is not a byte")?;
         let page_count = expected_len.div_ceil(PAGE_BYTES);
         if count > page_count {
             return Err("snapshot page count exceeds extent".into());

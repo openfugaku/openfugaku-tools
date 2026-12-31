@@ -4,8 +4,8 @@
 //! Edge requests continue from the last queued phase, even after the queue drains.
 //! Full-cycle requests remain four edges per cycle. The single shared queue allocation
 //! carries its final phase independently of the encoder model's current physical phase.
-use std::collections::VecDeque;
 use parking_lot::Mutex;
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 pub struct EncoderQueue {
@@ -74,5 +74,52 @@ impl EncoderInput {
             queue.final_phase = phase;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(rest_phase: u8) -> EncoderInput {
+        EncoderInput {
+            events: Arc::new(Mutex::new(EncoderQueue {
+                events: VecDeque::new(),
+                final_phase: rest_phase,
+            })),
+            phase_ticks: 10,
+            rest_phase,
+        }
+    }
+
+    #[test]
+    fn one_click_from_the_declared_rest_phase_is_one_step_each_way() {
+        // Rest phase 3 (both pads high). One detent forward lands on phase 2,
+        // one detent back on phase 1: each is a single-pad change from rest.
+        let forward = input(3);
+        forward.queue_edges(0, 1).unwrap();
+        assert_eq!(
+            forward
+                .events
+                .lock()
+                .events
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![(10, 2)]
+        );
+
+        let reverse = input(3);
+        reverse.queue_edges(0, -1).unwrap();
+        assert_eq!(
+            reverse
+                .events
+                .lock()
+                .events
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![(10, 1)]
+        );
     }
 }

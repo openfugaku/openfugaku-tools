@@ -1,0 +1,233 @@
+{
+  "$schema": "https://fujimod.com/schemas/firmware.schema.json",
+  "schema": 1,
+  "id": "xh2-530",
+  "body_id": "xh2",
+  "version": "5.30",
+  "start": {
+    "kind": "loader"
+  },
+  "update": {
+    "size": 110302544,
+    "sha256": "be47168cb075ef726e67cb4bb08175a896047a3b0de2bcb6e65333b22cfcb203"
+  },
+  "boot_rom": {
+    "content": {
+      "size": 65536,
+      "sha256": "41d68e8cf37b5fb6ba14238fe678eb106cf7c471075ec8e71e8d838afab859eb"
+    },
+    "address": 4293918720
+  },
+  "layouts": {
+    "profiles": {
+      "xh2-530": {
+        "cpu": [
+          {
+            "cpsr": 964,
+            "id": 0,
+            "pc": 361596,
+            "regs": {
+              "x19": 0,
+              "x20": 21896268,
+              "x21": 98896
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 696320,
+              "SP_EL1": 696320,
+              "VBAR_EL1": 366592
+            }
+          },
+          {
+            "cpsr": 964,
+            "id": 1,
+            "pc": 361596,
+            "regs": {
+              "x19": 1,
+              "x20": 21896268,
+              "x21": 98896
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 712704,
+              "SP_EL1": 712704,
+              "VBAR_EL1": 366592
+            }
+          },
+          {
+            "cpsr": 964,
+            "id": 2,
+            "pc": 361596,
+            "regs": {
+              "x19": 2,
+              "x20": 21896268,
+              "x21": 98896
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 729088,
+              "SP_EL1": 729088,
+              "VBAR_EL1": 366592
+            }
+          },
+          {
+            "cpsr": 964,
+            "id": 3,
+            "pc": 361596,
+            "regs": {
+              "x19": 3,
+              "x20": 21896268,
+              "x21": 98896
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 745472,
+              "SP_EL1": 745472,
+              "VBAR_EL1": 366592
+            }
+          }
+        ],
+        "flash_image": {
+          "dat_origin": 628,
+          "xor": 255
+        },
+        "gic_initial": {
+          "0x0": 7
+        },
+        "gic_redistributor_initial": [
+          {
+            "core": 0,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 1,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 2,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 3,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          }
+        ],
+        "limits": [],
+        "preload": [
+          {
+            "address": 17563648,
+            "dat_offset": 1704564,
+            "length": 2048,
+            "sha256": "6807f5eb47d1edacdf3de6c7ad071b4227f6429448aedb6dacb87eb16bf42c48"
+          },
+          {
+            "address": 98896,
+            "word_size": 4,
+            "words": [
+              65534,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535,
+              65535
+            ]
+          },
+          {
+            "address": 98976,
+            "size": 4,
+            "value": 1398030660
+          },
+          {
+            "address": 99104,
+            "size": 4,
+            "value": 1398030660
+          },
+          {
+            "address": 99232,
+            "size": 4,
+            "value": 4
+          },
+          {
+            "address": 99236,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "address": 99240,
+            "size": 8,
+            "value": 0
+          },
+          {
+            "address": 99348,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "address": 99352,
+            "word_size": 4,
+            "words": [
+              0,
+              0,
+              0,
+              98304,
+              0
+            ]
+          },
+          {
+            "address": 100380,
+            "word_size": 4,
+            "words": [
+              1,
+              26,
+              0,
+              257,
+              2906907
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

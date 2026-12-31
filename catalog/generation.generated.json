@@ -3,6 +3,128 @@
   "schema": 1,
   "firmwares": [
     {
+      "firmware_id": "gfx100ii-251",
+      "product": "GFX100 II",
+      "version": "2.51",
+      "internal_version": "2.66",
+      "tables": {
+        "bulk": {
+          "status": "available",
+          "errors": []
+        },
+        "card-files": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "card_files.locate",
+              "reason": "MissingMechanism: Stock card routines located (path_open, open, read, write, close, seek, unlink, opendir), but X-Processor 5 has no card mechanism: stock_sdk is the X-Processor 4 asynchronous SDK, and mailbox needs a reserved RAM region and an AArch64 file-service build"
+            }
+          ]
+        },
+        "controls": {
+          "status": "available",
+          "errors": []
+        },
+        "facts": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "service_entry.usb_condition",
+              "reason": "JIGBOOT producer or its complete USB/MCU conditions did not verify"
+            },
+            {
+              "locator": "service_exit.jig_deinit_link",
+              "reason": "Defaults completion/action slot verified; full UI/SYS deinit routing is not yet located"
+            },
+            {
+              "locator": "framebuffer",
+              "reason": "Runtime scanout is required; static inspection cannot confirm a live framebuffer"
+            }
+          ]
+        },
+        "flash": {
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
+        },
+        "restart": {
+          "status": "available",
+          "errors": []
+        },
+        "settings": {
+          "status": "available",
+          "errors": []
+        },
+        "state": {
+          "status": "available",
+          "errors": []
+        }
+      }
+    },
+    {
+      "firmware_id": "gfx100rf-112",
+      "product": "GFX100RF",
+      "version": "1.12",
+      "internal_version": "1.56",
+      "tables": {
+        "bulk": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "bulk",
+              "reason": "BulkCatalogError: ranges outside window 0x81000+0x1e2c0: 0x2ed4444+0x80, 0x2ed4e78+0x80, 0x2ed4000+0x1000, 0x81000+0x477f000"
+            }
+          ]
+        },
+        "card-files": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "card_files.locate",
+              "reason": "MissingMechanism: Stock card routines located (path_open, open, read, write, close, seek, unlink, opendir), but X-Processor 5 has no card mechanism: stock_sdk is the X-Processor 4 asynchronous SDK, and mailbox needs a reserved RAM region and an AArch64 file-service build"
+            }
+          ]
+        },
+        "controls": {
+          "status": "available",
+          "errors": []
+        },
+        "flash": {
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "memory-reservations",
+              "reason": "ValueError: No reviewed AArch64 memory reservation seeds"
+            }
+          ]
+        },
+        "restart": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "restart",
+              "reason": "RestartCatalogError: No console callback transport facts for this firmware"
+            }
+          ]
+        },
+        "settings": {
+          "status": "available",
+          "errors": []
+        },
+        "state": {
+          "status": "available",
+          "errors": []
+        }
+      }
+    },
+    {
       "firmware_id": "gfx100rf-113",
       "product": "GFX100RF",
       "version": "1.13",
@@ -149,6 +271,65 @@
       }
     },
     {
+      "firmware_id": "gfx100rf-114",
+      "product": "GFX100RF",
+      "version": "1.14",
+      "internal_version": "1.59",
+      "tables": {
+        "bulk": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "bulk",
+              "reason": "BulkCatalogError: ranges outside window 0x81000+0x1e2c0: 0x2ed44a0+0x80, 0x2ed4ed4+0x80, 0x2ed4000+0x1000, 0x81000+0x477f000"
+            }
+          ]
+        },
+        "card-files": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "card_files.locate",
+              "reason": "MissingMechanism: Stock card routines located (path_open, open, read, write, close, seek, unlink, opendir), but X-Processor 5 has no card mechanism: stock_sdk is the X-Processor 4 asynchronous SDK, and mailbox needs a reserved RAM region and an AArch64 file-service build"
+            }
+          ]
+        },
+        "controls": {
+          "status": "available",
+          "errors": []
+        },
+        "facts": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "framebuffer",
+              "reason": "Runtime scanout is required; static inspection cannot confirm a live framebuffer"
+            }
+          ]
+        },
+        "flash": {
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
+        },
+        "restart": {
+          "status": "available",
+          "errors": []
+        },
+        "settings": {
+          "status": "available",
+          "errors": []
+        },
+        "state": {
+          "status": "available",
+          "errors": []
+        }
+      }
+    },
+    {
       "firmware_id": "gfx100s-213",
       "product": "GFX100S",
       "version": "2.13",
@@ -173,13 +354,8 @@
           ]
         },
         "controls": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "controls",
-              "reason": "firmware image not available"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "facts": {
           "status": "unavailable",
@@ -242,7 +418,7 @@
           "errors": [
             {
               "locator": "controls",
-              "reason": "FileNotFoundError: [Errno 2] No such file or directory: '<input>'"
+              "reason": "ControlIdsError: gfx50r has no physical-control record"
             }
           ]
         },
@@ -1539,89 +1715,28 @@
           ]
         },
         "controls": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "controls",
-              "reason": "ControlIdsError: No catalog firmware, body, and physical-control records are published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "facts": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "ui_modes",
-              "reason": "ui_hdmi_allowed_in_current_mode: 1 candidates, 0 verified results (0xbed868: HDMI predicate lacks one checked playback/SETUP playback pair)"
-            },
-            {
-              "locator": "menu_cursor",
-              "reason": "menu_cursor_set_node: 0 candidates, 0 verified results"
-            },
-            {
-              "locator": "remote_menu",
-              "reason": "menu_cursor_set_node: 0 candidates, 0 verified results"
-            },
-            {
-              "locator": "ff80_limits",
-              "reason": "usb_service_debug_dispatch: 0 candidates, 0 verified results"
-            },
-            {
-              "locator": "usb_normal_ids",
-              "reason": "Configuration remap guard lacks its comparison"
-            },
-            {
-              "locator": "app80",
-              "reason": "App80 writer lacks the mailbox offset check"
-            },
-            {
-              "locator": "service_entry",
-              "reason": "ui_dispatch_events_from_mode_flags: 0 verified results from 0 candidates"
-            },
-            {
-              "locator": "debug_enable",
-              "reason": "Configuration remap guard lacks its comparison"
-            },
-            {
-              "locator": "service_exit.jig_deinit_link",
-              "reason": "Defaults completion/action slot verified; full UI/SYS deinit routing is not yet located"
-            },
-            {
-              "locator": "framebuffer",
-              "reason": "Runtime scanout is required; static inspection cannot confirm a live framebuffer"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "first-start": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "first-start",
-              "reason": "ValueError: No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "flash": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "flash_error",
-              "reason": "xpp: flash reader contract is not implemented"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
         },
         "progress": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "progress",
-              "reason": "ValueError: No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "service": {
           "status": "unavailable",
@@ -1633,26 +1748,12 @@
           ]
         },
         "settings": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "settings",
-              "reason": "SettingsCatalogError: No settings profile is available for this firmware"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "state": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "boot_rom_error",
-              "reason": "xpp: no established safely readable boot ROM extent"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "ui_setting_names": {
           "status": "available",
@@ -1988,6 +2089,10 @@
             }
           ]
         },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
+        },
         "progress": {
           "status": "available",
           "errors": []
@@ -2002,13 +2107,8 @@
           ]
         },
         "settings": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "settings",
-              "reason": "SettingsCatalogError: x100v-301: profile header defaults have no marker"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "state": {
           "status": "available",
@@ -3037,13 +3137,8 @@
           ]
         },
         "controls": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "controls",
-              "reason": "ControlIdsError: No catalog firmware, body, and physical-control records are published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "facts": {
           "status": "unavailable",
@@ -3090,7 +3185,7 @@
           "errors": [
             {
               "locator": "service",
-              "reason": "ValueError: No service-workflow locator for unassessed"
+              "reason": "ValueError: No checked EXR II uncached DRAM alias"
             }
           ]
         },
@@ -3600,13 +3695,8 @@
           "errors": []
         },
         "service": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "service",
-              "reason": "ValueError: profile_custom: expected one checked implementation, found 0"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "settings": {
           "status": "available",
@@ -3952,6 +4042,10 @@
             }
           ]
         },
+        "restart": {
+          "status": "available",
+          "errors": []
+        },
         "service": {
           "status": "unavailable",
           "errors": [
@@ -4003,7 +4097,7 @@
           "errors": [
             {
               "locator": "card_files.locate",
-              "reason": "ValueError: card open: 0 checked routines in a mapped section"
+              "reason": "MissingMechanism: Stock card routines located (path_open, open, read, write, close, seek, unlink, opendir), but X-Processor 5 has no card mechanism: stock_sdk is the X-Processor 4 asynchronous SDK, and mailbox needs a reserved RAM region and an AArch64 file-service build"
             }
           ]
         },
@@ -4094,17 +4188,12 @@
           ]
         },
         "flash": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "flash_error",
-              "reason": "mapped loader missing"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
         },
         "progress": {
           "status": "unavailable",
@@ -4116,13 +4205,8 @@
           ]
         },
         "restart": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "restart",
-              "reason": "RestartCatalogError: No console callback transport facts for this firmware"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "service": {
           "status": "unavailable",
@@ -4134,26 +4218,12 @@
           ]
         },
         "settings": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "settings",
-              "reason": "SettingsCatalogError: xp5: expected one flash/update bias"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "state": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "boot_rom_error",
-              "reason": "xp5: no established safely readable boot ROM extent"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "ui_setting_names": {
           "status": "available",
@@ -4616,20 +4686,19 @@
           ]
         },
         "controls": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "controls",
-              "reason": "ControlIdsError: No catalog firmware, body, and physical-control records are published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "facts": {
           "status": "unavailable",
           "errors": [
             {
-              "locator": "inputs",
-              "reason": "firmware image not available"
+              "locator": "app80",
+              "reason": "Checked 185-row dispatch32 table with its dispatcher, 32-byte rows (command@0, handler@8, parameters@16, modes@24, next_mode@28); the 64-bit App80 mailbox and projection are not verified"
+            },
+            {
+              "locator": "framebuffer",
+              "reason": "Runtime scanout is required; static inspection cannot confirm a live framebuffer"
             }
           ]
         },
@@ -4643,17 +4712,12 @@
           ]
         },
         "flash": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "flash_error",
-              "reason": "mapped loader missing"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
         },
         "progress": {
           "status": "unavailable",
@@ -4665,13 +4729,8 @@
           ]
         },
         "restart": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "restart",
-              "reason": "ValueError: power-cut routine: no verified family match (0x13823f0: no four settle calls with w0 = -6); 0 structural candidates "
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "service": {
           "status": "unavailable",
@@ -4683,32 +4742,76 @@
           ]
         },
         "settings": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "settings",
-              "reason": "FileNotFoundError: [Errno 2] No such file or directory: '<input>'"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "state": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "boot_rom_error",
-              "reason": "xp5: no established safely readable boot ROM extent"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "ui_setting_names": {
           "status": "available",
           "errors": []
         },
         "versions": {
+          "status": "available",
+          "errors": []
+        }
+      }
+    },
+    {
+      "firmware_id": "xh2-533",
+      "product": "X-H2",
+      "version": "5.33",
+      "internal_version": "3.55",
+      "tables": {
+        "bulk": {
+          "status": "available",
+          "errors": []
+        },
+        "card-files": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "card_files.locate",
+              "reason": "MissingMechanism: Stock card routines located (path_open, open, read, write, close, seek, unlink, opendir), but X-Processor 5 has no card mechanism: stock_sdk is the X-Processor 4 asynchronous SDK, and mailbox needs a reserved RAM region and an AArch64 file-service build"
+            }
+          ]
+        },
+        "controls": {
+          "status": "available",
+          "errors": []
+        },
+        "flash": {
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
+        },
+        "restart": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "restart",
+              "reason": "RestartCatalogError: No console callback transport facts for this firmware"
+            }
+          ]
+        },
+        "settings": {
+          "status": "available",
+          "errors": []
+        },
+        "state": {
+          "status": "available",
+          "errors": []
+        },
+        "ui_scene_names": {
+          "status": "available",
+          "errors": []
+        },
+        "ui_setting_names": {
           "status": "available",
           "errors": []
         }
@@ -4741,6 +4844,14 @@
           "status": "unavailable",
           "errors": [
             {
+              "locator": "service_entry",
+              "reason": "ui_dispatch_events_from_mode_flags: 0 verified results from 1 candidates (No unique physical-key/JIGBOOT/S2 branch chain)"
+            },
+            {
+              "locator": "service_exit.jig_deinit_link",
+              "reason": "Defaults completion/action slot verified; full UI/SYS deinit routing is not yet located"
+            },
+            {
               "locator": "framebuffer",
               "reason": "Runtime scanout is required; static inspection cannot confirm a live framebuffer"
             }
@@ -4756,17 +4867,12 @@
           ]
         },
         "flash": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "flash_error",
-              "reason": "mapped loader missing"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
         },
         "progress": {
           "status": "unavailable",
@@ -4795,17 +4901,8 @@
           "errors": []
         },
         "state": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "boot_rom_error",
-              "reason": "xp5: no established safely readable boot ROM extent"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "ui_setting_names": {
           "status": "available",
@@ -5552,18 +5649,17 @@
           "status": "available",
           "errors": []
         },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
+        },
         "progress": {
           "status": "available",
           "errors": []
         },
         "restart": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "restart",
-              "reason": "RestartCatalogError: No console callback transport facts for this firmware"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "service": {
           "status": "unavailable",
@@ -5575,22 +5671,12 @@
           ]
         },
         "settings": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "settings",
-              "reason": "SettingsCatalogError: xp5: expected one flash/update bias"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "state": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "boot_rom_error",
-              "reason": "xp5: no established safely readable boot ROM extent"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "ui_setting_names": {
           "status": "available",
@@ -5860,17 +5946,12 @@
           ]
         },
         "flash": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "flash_error",
-              "reason": "xpp: flash reader contract is not implemented"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
         },
         "progress": {
           "status": "unavailable",
@@ -5891,13 +5972,8 @@
           ]
         },
         "settings": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "settings",
-              "reason": "SettingsCatalogError: No settings profile is available for this firmware"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "state": {
           "status": "unavailable",
@@ -5905,10 +5981,6 @@
             {
               "locator": "boot_rom_error",
               "reason": "xpp: no established safely readable boot ROM extent"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
             }
           ]
         },
@@ -6523,13 +6595,8 @@
           "errors": []
         },
         "card-files": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "card_files.locate",
-              "reason": "ValueError: module_open: 0 checked card bindings"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "controls": {
           "status": "available",
@@ -6582,15 +6649,18 @@
           ]
         },
         "flash": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "flash_error",
-              "reason": "xp4: flash reader contract is not implemented"
-            }
-          ]
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
         },
         "progress": {
+          "status": "available",
+          "errors": []
+        },
+        "restart": {
           "status": "available",
           "errors": []
         },
@@ -6604,13 +6674,8 @@
           ]
         },
         "settings": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "settings",
-              "reason": "SettingsCatalogError: xs10-311: profile header defaults have no marker"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "state": {
           "status": "unavailable",
@@ -6646,25 +6711,32 @@
           "errors": [
             {
               "locator": "card_files.locate",
-              "reason": "ValueError: card open: 0 checked routines in a mapped section"
+              "reason": "MissingMechanism: Stock card routines located (path_open, open, read, write, close, seek, unlink, opendir), but X-Processor 5 has no card mechanism: stock_sdk is the X-Processor 4 asynchronous SDK, and mailbox needs a reserved RAM region and an AArch64 file-service build"
             }
           ]
         },
         "controls": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "controls",
-              "reason": "ControlIdsError: No catalog firmware, body, and physical-control records are published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "facts": {
           "status": "unavailable",
           "errors": [
             {
-              "locator": "inputs",
-              "reason": "firmware image not available"
+              "locator": "service_entry",
+              "reason": "ui_dispatch_events_from_mode_flags: 0 verified results from 1 candidates (No unique physical-key/JIGBOOT/S2 branch chain)"
+            },
+            {
+              "locator": "service_exit.jig_deinit_link",
+              "reason": "Defaults completion/action slot verified; full UI/SYS deinit routing is not yet located"
+            },
+            {
+              "locator": "ff80_limits",
+              "reason": "static value differs from the emulator-confirmed value"
+            },
+            {
+              "locator": "framebuffer",
+              "reason": "Runtime scanout is required; static inspection cannot confirm a live framebuffer"
             }
           ]
         },
@@ -6678,17 +6750,12 @@
           ]
         },
         "flash": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "flash_error",
-              "reason": "mapped loader missing"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
         },
         "progress": {
           "status": "unavailable",
@@ -6700,13 +6767,8 @@
           ]
         },
         "restart": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "restart",
-              "reason": "RestartCatalogError: No console callback transport facts for this firmware"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "service": {
           "status": "unavailable",
@@ -6718,26 +6780,12 @@
           ]
         },
         "settings": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "settings",
-              "reason": "FileNotFoundError: [Errno 2] No such file or directory: '<input>'"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "state": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "boot_rom_error",
-              "reason": "xp5: no established safely readable boot ROM extent"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "ui_setting_names": {
           "status": "available",
@@ -7218,7 +7266,15 @@
             }
           ]
         },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
+        },
         "progress": {
+          "status": "available",
+          "errors": []
+        },
+        "restart": {
           "status": "available",
           "errors": []
         },
@@ -7399,36 +7455,12 @@
           "status": "unavailable",
           "errors": [
             {
-              "locator": "ui_modes",
-              "reason": "ui_hdmi_allowed_in_current_mode: 1 candidates, 0 verified results (0xff9ff0: HDMI predicate lacks one checked playback/SETUP playback pair)"
-            },
-            {
-              "locator": "menu_cursor",
-              "reason": "menu_cursor_set_node: 0 candidates, 0 verified results"
-            },
-            {
-              "locator": "remote_menu",
-              "reason": "menu_cursor_set_node: 0 candidates, 0 verified results"
-            },
-            {
-              "locator": "ff80_limits",
-              "reason": "usb_service_debug_dispatch: 0 candidates, 0 verified results"
-            },
-            {
-              "locator": "usb_normal_ids",
-              "reason": "Factory flash/DAT bias lacks a unique checked section table"
-            },
-            {
-              "locator": "app80",
-              "reason": "App80 writer lacks the mailbox offset check"
-            },
-            {
               "locator": "service_exit.jig_deinit_link",
               "reason": "Defaults completion/action slot verified; full UI/SYS deinit routing is not yet located"
             },
             {
-              "locator": "framebuffer",
-              "reason": "Runtime scanout is required; static inspection cannot confirm a live framebuffer"
+              "locator": "ff80_limits",
+              "reason": "static value differs from the emulator-confirmed value"
             }
           ]
         },
@@ -7450,6 +7482,10 @@
             }
           ]
         },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
+        },
         "progress": {
           "status": "unavailable",
           "errors": [
@@ -7458,6 +7494,10 @@
               "reason": "ValueError: No bring-up progress has been recorded for this firmware"
             }
           ]
+        },
+        "restart": {
+          "status": "available",
+          "errors": []
         },
         "service": {
           "status": "unavailable",
@@ -7593,6 +7633,10 @@
             }
           ]
         },
+        "restart": {
+          "status": "available",
+          "errors": []
+        },
         "service": {
           "status": "unavailable",
           "errors": [
@@ -7640,22 +7684,12 @@
           "errors": []
         },
         "card-files": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "card_files.locate",
-              "reason": "ValueError: module_open: 0 checked card bindings"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "controls": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "controls",
-              "reason": "ControlIdsError: No catalog firmware, body, and physical-control records are published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "facts": {
           "status": "unavailable",
@@ -7964,22 +7998,12 @@
       "internal_version": "2.16",
       "tables": {
         "bulk": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "bulk",
-              "reason": "ValueError: Missing service facts: read_gate"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "card-files": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "card_files.locate",
-              "reason": "ValueError: module_open: 0 checked card bindings"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "controls": {
           "status": "available",
@@ -7988,38 +8012,6 @@
         "facts": {
           "status": "unavailable",
           "errors": [
-            {
-              "locator": "ui_modes",
-              "reason": "ui_hdmi_allowed_in_current_mode: 1 candidates, 0 verified results (0x1123fcc: HDMI predicate lacks one checked playback/SETUP playback pair)"
-            },
-            {
-              "locator": "menu_cursor",
-              "reason": "menu_cursor_set_node: 0 candidates, 0 verified results"
-            },
-            {
-              "locator": "remote_menu",
-              "reason": "menu_cursor_set_node: 0 candidates, 0 verified results"
-            },
-            {
-              "locator": "ff80_limits",
-              "reason": "usb_service_debug_dispatch: 0 candidates, 0 verified results"
-            },
-            {
-              "locator": "usb_normal_ids",
-              "reason": "Factory flash/DAT bias lacks a unique checked section table"
-            },
-            {
-              "locator": "app80",
-              "reason": "App80 writer lacks the mailbox offset check"
-            },
-            {
-              "locator": "debug_enable",
-              "reason": "usb_service_configuration_write: 0 verified results from 67 candidates (Configuration callback lacks its checked offset-1+count span; Not the service callback with the offset-80 special case)"
-            },
-            {
-              "locator": "service_entry.usb_condition",
-              "reason": "JIGBOOT producer or its complete USB/MCU conditions did not verify"
-            },
             {
               "locator": "service_exit.jig_deinit_link",
               "reason": "Defaults completion/action slot verified; full UI/SYS deinit routing is not yet located"
@@ -8048,7 +8040,15 @@
             }
           ]
         },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
+        },
         "progress": {
+          "status": "available",
+          "errors": []
+        },
+        "restart": {
           "status": "available",
           "errors": []
         },
@@ -8062,13 +8062,8 @@
           ]
         },
         "settings": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "settings",
-              "reason": "SettingsCatalogError: xt4-212: profile header defaults have no marker"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "state": {
           "status": "unavailable",
@@ -8135,13 +8130,12 @@
           ]
         },
         "flash": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "publication_error",
-              "reason": "empty state capture"
-            }
-          ]
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
         },
         "progress": {
           "status": "unavailable",
@@ -8153,13 +8147,8 @@
           ]
         },
         "restart": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "restart",
-              "reason": "RestartCatalogError: Console callback facts need a running camera: executable arena; arena translation root and path; cache-ready words; normal-mode UI cell and value"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "service": {
           "status": "unavailable",
@@ -8175,17 +8164,8 @@
           "errors": []
         },
         "state": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "boot_rom_error",
-              "reason": "xp5: no established safely readable boot ROM extent"
-            },
-            {
-              "locator": "publication_error",
-              "reason": "empty state capture"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "ui_setting_names": {
           "status": "available",
@@ -8198,49 +8178,90 @@
       }
     },
     {
-      "firmware_id": "xt50-132",
-      "product": "X-T50",
-      "version": "1.32",
-      "internal_version": "1.65",
+      "firmware_id": "xt5-432",
+      "product": "X-T5",
+      "version": "4.32",
+      "internal_version": "2.18",
       "tables": {
         "bulk": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "bulk",
-              "reason": "FileNotFoundError: [Errno 2] No such file or directory: '<input>'"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "card-files": {
           "status": "unavailable",
           "errors": [
             {
               "locator": "card_files.locate",
-              "reason": "ValueError: card open: 0 checked routines in a mapped section"
+              "reason": "MissingMechanism: Stock card routines located (path_open, open, read, write, close, seek, unlink, opendir), but X-Processor 5 has no card mechanism: stock_sdk is the X-Processor 4 asynchronous SDK, and mailbox needs a reserved RAM region and an AArch64 file-service build"
             }
           ]
         },
         "controls": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "controls",
-              "reason": "ControlIdsError: No catalog firmware, body, and physical-control records are published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "facts": {
           "status": "unavailable",
           "errors": [
             {
-              "locator": "usb_normal_ids",
-              "reason": "Configuration initializer has 0 block-region reads"
-            },
+              "locator": "framebuffer",
+              "reason": "Runtime scanout is required; static inspection cannot confirm a live framebuffer"
+            }
+          ]
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
+        },
+        "restart": {
+          "status": "unavailable",
+          "errors": [
             {
-              "locator": "app80",
-              "reason": "Checked 188-row dispatch32 table with its dispatcher, 32-byte rows (command@0, handler@8, parameters@16, modes@24, next_mode@28); the 64-bit App80 mailbox and projection are not verified"
-            },
+              "locator": "restart",
+              "reason": "RestartCatalogError: No console callback transport facts for this firmware"
+            }
+          ]
+        },
+        "settings": {
+          "status": "available",
+          "errors": []
+        },
+        "ui_scene_names": {
+          "status": "available",
+          "errors": []
+        },
+        "ui_setting_names": {
+          "status": "available",
+          "errors": []
+        }
+      }
+    },
+    {
+      "firmware_id": "xt50-132",
+      "product": "X-T50",
+      "version": "1.32",
+      "internal_version": "1.65",
+      "tables": {
+        "bulk": {
+          "status": "available",
+          "errors": []
+        },
+        "card-files": {
+          "status": "unavailable",
+          "errors": [
+            {
+              "locator": "card_files.locate",
+              "reason": "MissingMechanism: Stock card routines located (path_open, open, read, write, close, seek, unlink, opendir), but X-Processor 5 has no card mechanism: stock_sdk is the X-Processor 4 asynchronous SDK, mailbox needs an installed FIL1 file service in reserved RAM (no X-Processor 5 body has one, and the helper a card client uploads is ARMv7 only), and the approved xp5_runtime mechanism (maintainer decision, recorded in the xp5 card-files research notes) is not built"
+            }
+          ]
+        },
+        "controls": {
+          "status": "available",
+          "errors": []
+        },
+        "facts": {
+          "status": "unavailable",
+          "errors": [
             {
               "locator": "framebuffer",
               "reason": "Runtime scanout is required; static inspection cannot confirm a live framebuffer"
@@ -8257,17 +8278,12 @@
           ]
         },
         "flash": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "flash_error",
-              "reason": "mapped loader comparison control: 0 verified candidates"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
         },
         "progress": {
           "status": "unavailable",
@@ -8279,13 +8295,8 @@
           ]
         },
         "restart": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "restart",
-              "reason": "FileNotFoundError: [Errno 2] No such file or directory: '<input>'"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "service": {
           "status": "unavailable",
@@ -8297,24 +8308,15 @@
           ]
         },
         "settings": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "settings",
-              "reason": "FileNotFoundError: [Errno 2] No such file or directory: '<input>'"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "state": {
           "status": "unavailable",
           "errors": [
             {
-              "locator": "boot_rom_error",
-              "reason": "xp5: no established safely readable boot ROM extent"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
+              "locator": "state",
+              "reason": "Withheld: X-T50 1.32 publishes no readable state map, so camera-mount can exercise the firmware-without-a-memory-map refusal"
             }
           ]
         },

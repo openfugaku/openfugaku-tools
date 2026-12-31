@@ -1,0 +1,104 @@
+{
+  "$schema": "https://fujimod.com/schemas/application-startup.generated.schema.json",
+  "schema": 1,
+  "id": "x100v-301-application-startup",
+  "firmware_id": "x100v-301",
+  "firmware_sha256": "18351a9a552c06ec9c70483abca1b74ab2a29fa139f19aef244e178045323591",
+  "kind": "xp4",
+  "cores": 4,
+  "registers": [
+    [
+      "Pc",
+      358060
+    ],
+    [
+      "Pstate",
+      211
+    ],
+    [
+      {
+        "Arm32": {
+          "R": 0
+        }
+      },
+      18153480
+    ],
+    [
+      {
+        "Arm32": {
+          "R": 1
+        }
+      },
+      63596
+    ]
+  ],
+  "images": [
+    {
+      "address": 262144,
+      "size": 110816,
+      "sha256": "d499061311e8519fb8fa5d3d6a41c8bc0f37aee05ef924e404699e60e35766cd",
+      "dat_offset": 393844,
+      "encoding": "raw"
+    },
+    {
+      "address": 13762560,
+      "size": 1024,
+      "sha256": "2f6500397a2471eb402e8dc3be9e6b366a998914532ca6334b03cbc518e4f5b2",
+      "dat_offset": 1442420,
+      "encoding": "raw"
+    },
+    {
+      "address": 13763584,
+      "size": 176128,
+      "sha256": "5f6e6373eaa293289421a09dfe702557e79118103ce4dd47a2271ca84f286747",
+      "dat_offset": 1573492,
+      "encoding": "raw"
+    },
+    {
+      "address": 15863808,
+      "size": 6304576,
+      "sha256": "3be0132c4bb17aa7504aaaf7e6d85d037368d21f49463ea0ce1ae37a764f6c87",
+      "dat_offset": 2622068,
+      "encoding": "method4"
+    },
+    {
+      "address": 28966912,
+      "size": 8568832,
+      "sha256": "b116e52462f245b7bfa341ebf75a644baa32590d3957518dbea436456169cb35",
+      "dat_offset": 5636724,
+      "encoding": "method4"
+    },
+    {
+      "address": 57802752,
+      "size": 10428416,
+      "sha256": "786b025140598f3b9fabb0f4c7c8a873edc197329e678cb2e892d6c9d8bd267e",
+      "dat_offset": 10486388,
+      "encoding": "raw"
+    }
+  ],
+  "loader_handoff": {
+    "address": 63596,
+    "size": 1488,
+    "fill": 0,
+    "words": [
+      {
+        "offset": 320,
+        "value": 2
+      },
+      {
+        "offset": 1484,
+        "value": 32
+      }
+    ],
+    "sha256": "582bdea0d995999fe44fc3e94341f33a58327468a8f878dec0c8e52d317f3a87"
+  },
+  "flash": {
+    "dat_offset": 628,
+    "size": 50136536,
+    "sha256": "8e9b5ab7080c33256c34be0c0d034ef5f6fd641e6176b12d691c5ec3f8765f87"
+  },
+  "labels": [
+    358060,
+    18153480
+  ]
+}

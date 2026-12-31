@@ -1,0 +1,91 @@
+name: PR CI
+run-name: >-
+  PR CI · #${{ github.event.pull_request.number }} ·
+  ${{ github.event.action == 'labeled' && github.event.label.name ||
+      github.event.action == 'synchronize' && 'new commits' ||
+      github.event.action == 'ready_for_review' && 'marked ready' || github.event.action }}
+
+# The checks run the pull request's own code and workflow files as an
+# untrusted pull_request run: a read-only token, no secrets, and cache writes
+# scoped to the pull request. PR CI requests posts the pending status and
+# handles the ci:run label; PR CI result posts the outcome and merges.
+on:
+  pull_request:
+    types: [opened, ready_for_review, synchronize, labeled]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  # A request replaces the pull request's run in progress; a push or any other
+  # label gets a group of its own, so it cancels nothing.
+  group: >-
+    pr-checks-${{ github.event.pull_request.number }}-${{
+      (github.event.action == 'synchronize' || github.event.action == 'labeled' && github.event.label.name != 'ci:run') && github.run_id || 'request' }}
+  cancel-in-progress: true
+
+jobs:
+  merge:
+    name: Merge into main
+    # The rule PR CI requests applies: a ready pull request runs when opened
+    # or marked ready, and on the ci:run label; a push waits for the label.
+    if: >-
+      !github.event.pull_request.draft && (
+        github.event.action == 'opened' || github.event.action == 'ready_for_review' ||
+        (github.event.action == 'labeled' && github.event.label.name == 'ci:run'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      head: ${{ steps.merge.outputs.head }}
+      main: ${{ steps.merge.outputs.main }}
+    steps:
+      # GitHub rebuilds refs/pull/N/merge when the pull request's head changes,
+      # not when main moves, so it can trail main by hours. Merge here instead:
+      # the pull request's head onto main's head as of this run. Every check
+      # job repeats the same merge of these two commits.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: merge
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        # The merge fetches blobs lazily, and GitHub can refuse such a fetch
+        # ("upload-pack: not our ref", as for #807, every time). A merge that
+        # stops without conflicted files is retried after fetching main and
+        # the head with all their blobs, so nothing is fetched lazily; network
+        # failures are retried too. Only conflicted files mean a rebase.
+        run: |
+          merged=; fetch=(--filter=blob:none origin main)
+          for attempt in 1 2 3 4; do
+            if git fetch --no-tags "${fetch[@]}"; then
+              main=$(git rev-parse FETCH_HEAD)
+              if git -c user.name='PR CI' -c user.email=pr-ci@invalid merge --no-commit --no-ff "$main" > /dev/null; then
+                merged=1; break
+              fi
+              if [ -n "$(git ls-files --unmerged)" ]; then
+                echo "::error::The pull request conflicts with main; rebase it"; exit 1
+              fi
+              git merge --abort 2> /dev/null || git reset -q --hard HEAD
+              fetch=(--refetch --no-filter origin main "$HEAD")
+            fi
+            echo "::warning::Fetching main's objects from GitHub failed (attempt $attempt); retrying"
+            sleep $((attempt * 15))
+          done
+          [ -n "$merged" ] || { echo "::error::Could not fetch main's objects from GitHub; re-run this job"; exit 1; }
+          echo "head=$HEAD" >> "$GITHUB_OUTPUT"
+          echo "main=$main" >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: Checks
+    needs: merge
+    permissions:
+      contents: read
+    uses: ./.github/workflows/checks.yml
+    with:
+      ref: ${{ needs.merge.outputs.head }}
+      merge: ${{ needs.merge.outputs.main }}

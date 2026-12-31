@@ -1,0 +1,33 @@
+.docs-landing h1 {
+  margin: 0 0 16px;
+  font-size: 32px;
+}
+.docs-landing h2 {
+  margin: 24px 0 6px;
+  font-size: 19px;
+}
+.docs-landing p {
+  margin: 6px 0;
+  color: var(--dim);
+}
+.docs-landing ul {
+  padding: 0;
+  list-style: none;
+  columns: 2 12em;
+}
+.docs-landing li {
+  padding-block: 4px;
+}
+.docs-overview-card {
+  display: block;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+  color: inherit;
+  text-decoration: none;
+}
+.docs-overview-card h2 {
+  margin: 0;
+}
+.docs-overview-card:hover h2 {
+  text-decoration: underline;
+}

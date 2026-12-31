@@ -19,6 +19,13 @@ pub struct MachTimebaseInfo {
     pub numer: u32,
     pub denom: u32,
 }
+#[repr(C)]
+pub struct MachTimeConstraintPolicy {
+    pub period: u32,
+    pub computation: u32,
+    pub constraint: u32,
+    pub preemptible: c_int,
+}
 #[repr(C, packed(4))]
 #[derive(Clone, Copy)]
 pub struct Kevent {
@@ -61,11 +68,21 @@ pub const EV_CLEAR: u16 = 0x0020;
 pub const NOTE_TRIGGER: u32 = 0x0100_0000;
 pub const NOTE_ABSOLUTE: u32 = 0x0000_0008;
 pub const NOTE_MACHTIME: u32 = 0x0000_0100;
+pub const NOTE_CRITICAL: u32 = 0x0000_0020;
+pub const CLOCK_THREAD_CPUTIME_ID: u32 = 16;
+pub const THREAD_STANDARD_POLICY: c_int = 1;
+pub const THREAD_TIME_CONSTRAINT_POLICY: c_int = 2;
+pub const FEATURE_DCZID_EL0: u32 = 11;
 #[link(name = "System")]
 unsafe extern "C" {
+    pub fn os_release(object: *mut c_void);
     pub fn mach_absolute_time() -> u64;
+    pub fn clock_gettime_nsec_np(clock_id: u32) -> u64;
     pub fn mach_timebase_info(info: *mut MachTimebaseInfo) -> i32;
     pub fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
+    pub fn pthread_self() -> *mut c_void;
+    pub fn pthread_mach_thread_np(thread: *mut c_void) -> u32;
+    pub fn thread_policy_set(thread: u32, flavor: c_int, data: *const c_int, count: u32) -> c_int;
     pub fn kqueue() -> c_int;
     pub fn kevent(
         queue: c_int,
@@ -79,6 +96,12 @@ unsafe extern "C" {
 }
 #[link(name = "Hypervisor", kind = "framework")]
 unsafe extern "C" {
+    pub fn hv_vcpu_config_create() -> *mut c_void;
+    pub fn hv_vcpu_config_get_feature_reg(
+        config: *const c_void,
+        feature: u32,
+        value: *mut u64,
+    ) -> u32;
     pub fn hv_vm_create(config: *const c_void) -> u32;
     pub fn hv_vm_destroy() -> u32;
     pub fn hv_vm_map(address: *mut c_void, ipa: u64, size: usize, flags: u64) -> u32;
@@ -98,6 +121,7 @@ unsafe extern "C" {
     pub fn hv_vcpu_set_trap_debug_exceptions(cpu: u64, value: bool) -> u32;
     pub fn hv_vcpu_set_trap_debug_reg_accesses(cpu: u64, value: bool) -> u32;
     pub fn hv_vcpu_set_vtimer_mask(cpu: u64, value: bool) -> u32;
+    pub fn hv_vcpu_set_vtimer_offset(cpu: u64, ticks: u64) -> u32;
     pub fn hv_vcpu_get_exec_time(cpu: u64, time: *mut u64) -> u32;
 }
 pub fn check(status: u32, operation: &str) -> Result<(), String> {

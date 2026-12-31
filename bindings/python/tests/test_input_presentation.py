@@ -4,6 +4,7 @@ import json
 import unittest
 from io import BytesIO
 from pathlib import Path
+from typing import cast
 
 from fujimod.presentation import SPEC, control
 from fujimod.recording import Frame
@@ -18,6 +19,45 @@ def picture(
 
 
 class InputPresentationTests(unittest.TestCase):
+    def test_declared_controls_have_shared_presentations(self) -> None:
+        catalog = Path(__file__).resolve().parents[3] / "catalog"
+        presentation = json.loads((catalog / "input-presentation.json").read_bytes())
+        for body in ("xe3", "xe5", "xh2", "xh2s", "xs10", "xt100"):
+            document = json.loads(
+                (catalog / "bodies" / body / "controls.json").read_bytes()
+            )
+            for identifier, item in document["controls"].items():
+                behavior = item.get("behavior") or {}
+                members = [identifier]
+                if behavior.get("kind") == "pad":
+                    members.extend(
+                        identifier + "." + direction
+                        for direction in behavior["directions"]
+                    )
+                if behavior.get("kind") == "rocker" or (
+                    behavior.get("kind") in ("dial", "ring")
+                    and behavior.get("motion", {}).get("kind") == "steps"
+                ):
+                    members.extend(
+                        identifier + "." + direction
+                        for direction in ("increase", "decrease")
+                    )
+                if behavior.get("kind") in (
+                    "dial",
+                    "ring",
+                    "rocker",
+                    "pad",
+                ) and behavior.get("press"):
+                    members.append(identifier + ".press")
+                for member in members:
+                    with self.subTest(body=body, control=member):
+                        badge = presentation["controls"][member]
+                        self.assertTrue(badge["label"])
+                        if "icon" in badge:
+                            self.assertIn(badge["icon"], presentation["icons"])
+                        else:
+                            self.assertTrue(badge["text"])
+
     def test_native_recorder_embeds_the_shared_catalog_presentation(self) -> None:
         source = Path(__file__).resolve().parents[3] / "catalog/input-presentation.json"
         self.assertEqual(SPEC, json.loads(source.read_bytes()))
@@ -75,11 +115,23 @@ class InputPresentationTests(unittest.TestCase):
         self.assertEqual(bounds[3], 480 - SPEC["badge"]["bottom"])
         self.assertEqual(bounds[3] - bounds[1], 2 * height + SPEC["badge"]["gap"])
         self.assertEqual(bounds[2], 708)
-        newest = output.crop(
-            (bounds[0], 480 - SPEC["badge"]["bottom"] - height, bounds[2], bounds[3])
-        ).getextrema()[1][0]
-        oldest = output.crop(
-            (bounds[0], bounds[1], bounds[2], bounds[1] + height)
-        ).getextrema()[1][0]
+        newest = cast(
+            tuple[tuple[float, float], ...],
+            output.crop((
+                bounds[0],
+                480 - SPEC["badge"]["bottom"] - height,
+                bounds[2],
+                bounds[3],
+            )).getextrema(),
+        )[1][0]
+        oldest = cast(
+            tuple[tuple[float, float], ...],
+            output.crop((
+                bounds[0],
+                bounds[1],
+                bounds[2],
+                bounds[1] + height,
+            )).getextrema(),
+        )[1][0]
         self.assertLess(newest, 100)
         self.assertGreater(oldest, newest + 100)

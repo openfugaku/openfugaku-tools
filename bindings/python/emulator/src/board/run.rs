@@ -47,6 +47,8 @@ impl<'a, T> Owner<'a, T> {
     }
 }
 fn run(py: Python<'_>, board: &mut Board, limit: Limit, quantum: usize) -> Result<(), String> {
+    // Python reads the shown frame after a run and does not ask for it first.
+    board.capture_every_scanout();
     let owner = Owner::new(board);
     py.detach(move || {
         owner.run(|board| match limit {
@@ -70,6 +72,8 @@ fn run_session(
     limit: Limit,
     quantum: usize,
 ) -> Result<(), String> {
+    // Python reads the shown frame after a run and does not ask for it first.
+    session.board.capture_every_scanout();
     let owner = Owner::new(session);
     py.detach(move || {
         owner.run(|session| match limit {

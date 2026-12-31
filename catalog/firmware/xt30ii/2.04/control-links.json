@@ -1,0 +1,1148 @@
+{
+  "$schema": "https://fujimod.com/schemas/control-links.schema.json",
+  "schema": 1,
+  "id": "xt30ii-204-control-links",
+  "firmware_id": "xt30ii-204",
+  "inputs": [
+    {
+      "id": "row-4",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-0",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 0,
+          "lower": 1,
+          "upper": 1
+        }
+      },
+      "basis": "A kind_4 row: pad 0.0, released high, on line 167 (entry 1 of the interrupt table 0x156f878). The periodic scan 0x1218390 only follows its release; the press is taken by the interrupt handler 0x1217ea4. Its debug key is S1. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-5",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-1",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 1,
+          "lower": 1,
+          "upper": 2
+        }
+      },
+      "basis": "A kind_4 row: pad 0.1, released high, on line 168 (entry 2 of the interrupt table 0x156f878). The periodic scan 0x1218390 only follows its release; the press is taken by the interrupt handler 0x1217ea4. Its debug key is S2. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-6",
+      "target": {
+        "kind": "control",
+        "control_id": "flash_pop_up_lever"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-8-4",
+        "expected_level": true,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 row of the 2.04 scan table: the reader 0x1217838 compares pad 8.4 with 1. High is the raised flash. Its debug key is POP. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-8",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14074,
+            "upper": 14072
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 7 with this band of the configuration block. Position -3: its debug key is E-D-3.0. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-11",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14086,
+            "upper": 14084
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 7 with this band of the configuration block. Position -2: its debug key is E-D-2.0. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-14",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14098,
+            "upper": 14096
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 7 with this band of the configuration block. Position -1: its debug key is E-D-1.0. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-17",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14110,
+            "upper": 14108
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 7 with this band of the configuration block. Position 0: its debug key is E-D=0. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-20",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14122,
+            "upper": 14120
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 7 with this band of the configuration block. Position +1: its debug key is E-D+1.0. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-23",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14134,
+            "upper": 14132
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 7 with this band of the configuration block. Position +2: its debug key is E-D+2.0. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-26",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14146,
+            "upper": 14144
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 7 with this band of the configuration block. Position +3: its debug key is E-D+3.0. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-27",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14150,
+            "upper": 14148
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 7 with this band of the configuration block. Position C: its debug key is E-D=C. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-28",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13986,
+            "upper": 13984
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position B: its debug key is S-B. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-29",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13990,
+            "upper": 13988
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position T: its debug key is S-T. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-30",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13994,
+            "upper": 13992
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position 1: its debug key is S-1/1. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-31",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13998,
+            "upper": 13996
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position 2: its debug key is S-1/2. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-32",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14002,
+            "upper": 14000
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position 4: its debug key is S-1/4. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-33",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14006,
+            "upper": 14004
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position 8: its debug key is S-1/8. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-34",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14010,
+            "upper": 14008
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position 15: its debug key is S-1/15. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-35",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14014,
+            "upper": 14012
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position 30: its debug key is S-1/30. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-36",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14018,
+            "upper": 14016
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position 60: its debug key is S-1/60. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-37",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14022,
+            "upper": 14020
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position 125: its debug key is S-1/125. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-38",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14026,
+            "upper": 14024
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position 180X: no debug key in 2.04 or in the X-T30 2.01; the band lies between those of 1/125 (row 37) and 1/250 (row 39), where the dial has 180X. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-39",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14030,
+            "upper": 14028
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position 250: its debug key is S-1/250. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-40",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14034,
+            "upper": 14032
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position 500: its debug key is S-1/500. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-41",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14038,
+            "upper": 14036
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position 1000: its debug key is S-1/1000. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-42",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14042,
+            "upper": 14040
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position 2000: 2.04 has no debug key for it; the X-T30 2.01 row with the same physical key 98 is named S-1/2000. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-43",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14046,
+            "upper": 14044
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position 4000: its debug key is S-1/4000. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-44",
+      "target": {
+        "kind": "control",
+        "control_id": "shutter_speed_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14050,
+            "upper": 14048
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 6 with this band of the configuration block. Position A: its debug key is S-A. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-45",
+      "target": {
+        "kind": "control",
+        "control_id": "drive_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14246,
+            "upper": 14244
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 1 with this band of the configuration block. Position panorama: its debug key is DRV-PANO. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-46",
+      "target": {
+        "kind": "control",
+        "control_id": "drive_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14250,
+            "upper": 14248
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 1 with this band of the configuration block. Position multiple_exposure: its debug key is DRV-MULTI. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-47",
+      "target": {
+        "kind": "control",
+        "control_id": "drive_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14254,
+            "upper": 14252
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 1 with this band of the configuration block. Position Adv.2: 2.04 has no debug key for it; the X-T30 2.01 row with the same physical key 146 is named DRV-ADV2. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-48",
+      "target": {
+        "kind": "control",
+        "control_id": "drive_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14258,
+            "upper": 14256
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 1 with this band of the configuration block. Position Adv.1: its debug key is DRV-ADV. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-49",
+      "target": {
+        "kind": "control",
+        "control_id": "drive_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14262,
+            "upper": 14260
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 1 with this band of the configuration block. Position S: its debug key is DRV-ONE. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-50",
+      "target": {
+        "kind": "control",
+        "control_id": "drive_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14266,
+            "upper": 14264
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 1 with this band of the configuration block. Position CL: its debug key is DRV-C_L. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-51",
+      "target": {
+        "kind": "control",
+        "control_id": "drive_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14270,
+            "upper": 14268
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 1 with this band of the configuration block. Position CH: its debug key is DRV-C_H. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-52",
+      "target": {
+        "kind": "control",
+        "control_id": "drive_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14274,
+            "upper": 14272
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 1 with this band of the configuration block. Position BKT1: its debug key is DRV-BKT. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-53",
+      "target": {
+        "kind": "control",
+        "control_id": "drive_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14390,
+            "upper": 14388
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 1 with this band of the configuration block. Position BKT2: 2.04 has no debug key for it; the X-T30 2.01 row with the same physical key 139 is named DRV-BKT2. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-54",
+      "target": {
+        "kind": "control",
+        "control_id": "drive_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14394,
+            "upper": 14392
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 1 with this band of the configuration block. Position movie: its debug key is DRV-MOV. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-55",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.down"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14357,
+            "upper": 14355
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 9 with this band of the configuration block. Stick down: its debug key is 8DIR_D. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-56",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.left"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14361,
+            "upper": 14359
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 9 with this band of the configuration block. Stick left: its debug key is 8DIR_L. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-58",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.right"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14369,
+            "upper": 14367
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 9 with this band of the configuration block. Stick right: its debug key is 8DIR_R. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-60",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick.up"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-9",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14377,
+            "upper": 14375
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 9 with this band of the configuration block. Stick up: its debug key is 8DIR_U. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-63",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick"
+      },
+      "electrical": {
+        "kind": "adc_conjunction",
+        "terms": [
+          {
+            "connection_id": "controls-adc-9",
+            "interval": {
+              "kind": "configuration_u16",
+              "lower": 14074,
+              "upper": 14072
+            }
+          },
+          {
+            "connection_id": "controls-adc-5",
+            "interval": {
+              "kind": "configuration_u16",
+              "lower": 72506,
+              "upper": 72504
+            }
+          }
+        ],
+        "callback": 18969880,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 row: its callback 0x1217518 is 1 when ADC channel 9 and channel 5 are both in these bands of the configuration block. Stick press: its debug key is 8DIR_PUSH. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-64",
+      "target": {
+        "kind": "control",
+        "control_id": "disp_back_button"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 72510,
+            "upper": 72508
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 5 with this band of the configuration block. DISP (display)/BACK button: its debug key is DISP_B. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-65",
+      "target": {
+        "kind": "control",
+        "control_id": "q_button"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 72514,
+            "upper": 72512
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 5 with this band of the configuration block. Q (quick menu) button: its debug key is K_Q. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-66",
+      "target": {
+        "kind": "control",
+        "control_id": "menu_ok_button"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 72518,
+            "upper": 72516
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 5 with this band of the configuration block. MENU/OK button: its debug key is EXE_M. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-67",
+      "target": {
+        "kind": "control",
+        "control_id": "front_command_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-11",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 72454,
+            "upper": 72452
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 72474,
+            "upper": 72472
+          }
+        ],
+        "callback": 18969744,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 row: its callback 0x1217490 is 1 when ADC channel 11 is in one of these two bands of the configuration block, one for each position of the auto mode selector lever. It also needs the front dial not to be turning, which is not part of this link. Front dial press: its debug key is CMD2_PUSH. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-68",
+      "target": {
+        "kind": "control",
+        "control_id": "af_l_button"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-11",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 72458,
+            "upper": 72456
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 72478,
+            "upper": 72476
+          }
+        ],
+        "callback": 18969620,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 row: its callback 0x1217414 is 1 when ADC channel 11 is in one of these two bands of the configuration block, one for each position of the auto mode selector lever. AF-L (focus lock) button: 2.04 has no debug key for it; the X-T30 2.01 row with the same physical key 43 is named AF-LOCK. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-69",
+      "target": {
+        "kind": "control",
+        "control_id": "ae_l_button"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-11",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 72462,
+            "upper": 72460
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 72482,
+            "upper": 72480
+          }
+        ],
+        "callback": 18969496,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 row: its callback 0x1217398 is 1 when ADC channel 11 is in one of these two bands of the configuration block, one for each position of the auto mode selector lever. AE-L (exposure lock) button: 2.04 has no debug key for it; the X-T30 2.01 row with the same physical key 42 is named AE-LOCK. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-70",
+      "target": {
+        "kind": "control",
+        "control_id": "fn1_button"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-11",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 72466,
+            "upper": 72464
+          },
+          {
+            "kind": "configuration_u16",
+            "lower": 72486,
+            "upper": 72484
+          }
+        ],
+        "callback": 18969372,
+        "expected_result": 1
+      },
+      "basis": "A kind_5 row: its callback 0x121731c is 1 when ADC channel 11 is in one of these two bands of the configuration block, one for each position of the auto mode selector lever. Fn1 button: its debug key is FUNCTION. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-71",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_mode_selector"
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-15-2-15-3",
+        "expected_levels": [
+          true,
+          false
+        ],
+        "callback": 18967048
+      },
+      "basis": "A kind_5 row: its callback 0x1216a08 compares the levels of pads 15.2 and 15.3, stored by 0x121819c, with this pattern. Position S: its debug key is MF_AF_A. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-72",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_mode_selector"
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-15-2-15-3",
+        "expected_levels": [
+          true,
+          true
+        ],
+        "callback": 18966908
+      },
+      "basis": "A kind_5 row: its callback 0x121697c compares the levels of pads 15.2 and 15.3, stored by 0x121819c, with this pattern. Position C: its debug key is MF_AF_C. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-73",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_mode_selector"
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "controls-contacts-15-2-15-3",
+        "expected_levels": [
+          false,
+          true
+        ],
+        "callback": 18966980
+      },
+      "basis": "A kind_5 row: its callback 0x12169c4 compares the levels of pads 15.2 and 15.3, stored by 0x121819c, with this pattern. Position M: its debug key is MF_AF_M. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-74",
+      "target": {
+        "kind": "control",
+        "control_id": "auto_mode_selector_lever"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-11",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 72466,
+            "upper": 72448
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 11 with this band of the configuration block. Position M: no debug key in 2.04; it posts event 8225, which the X-T20 2.11 names RL_MANUAL, and the band covers one half of the ladder that AF-L, AE-L, Fn1 and the front dial press share. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-75",
+      "target": {
+        "kind": "control",
+        "control_id": "auto_mode_selector_lever"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "controls-adc-11",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 72486,
+            "upper": 72468
+          }
+        ]
+      },
+      "basis": "A kind_1 row of the 2.04 scan table: the reader 0x1217838 compares ADC channel 11 with this band of the configuration block. Position AUTO: no debug key in 2.04; it posts event 8224, which the X-T20 2.11 names RL_AUTO, and the band covers one half of the ladder that AF-L, AE-L, Fn1 and the front dial press share. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-77",
+      "target": {
+        "kind": "control",
+        "control_id": "rear_command_dial"
+      },
+      "electrical": {
+        "kind": "gpio_contacts",
+        "connection_id": "xt30ii-rear-dial-press",
+        "expected_levels": [
+          false
+        ],
+        "callback": 18969320
+      },
+      "basis": "A kind_5 row: its callback 0x12172e8 is 1 when pad 0.13 is low and the rear dial is not turning; the second condition is not part of this link. Rear dial press: its debug key is CMD_PUSH. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-78",
+      "target": {
+        "kind": "control",
+        "control_id": "view_mode_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-8-5",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 row of the 2.04 scan table: the reader 0x1217838 compares pad 8.5 with 0. 2.04 has no debug key for it; the X-T30 2.01 row with the same physical key 32 is named VIEW. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-79",
+      "target": {
+        "kind": "control",
+        "control_id": "playback_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-8-6",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 row of the 2.04 scan table: the reader 0x1217838 compares pad 8.6 with 0. Its debug key is K_PLAY. Read from the firmware, not measured on a camera."
+    },
+    {
+      "id": "row-80",
+      "target": {
+        "kind": "control",
+        "control_id": "delete_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-14",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "A kind_2 row of the 2.04 scan table: the reader 0x1217838 compares pad 0.14 with 0. Its debug key is DELETE. Read from the firmware, not measured on a camera."
+    }
+  ]
+}

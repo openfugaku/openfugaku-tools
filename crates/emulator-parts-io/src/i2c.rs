@@ -1,28 +1,22 @@
 //! Declared I2C targets by seven-bit address, behind the register-pointer
 //! protocol: after a write START, the first byte selects a register (through
-//! the part's `select`, which keeps command bits out of the register number);
+//! the part's `select`, which decodes command bits and can apply side effects);
 //! later written bytes and read bytes move through consecutive registers. A
-//! read START keeps the pointer. Each target keeps its own pointer.
+//! read START keeps the pointer. Each target keeps its own pointer. A part
+//! that is not a register file (`start`, `stop`) sees the transaction bounds
+//! and keeps its own position.
 //!
 //! An address without a declared target is not acknowledged. A register a part
 //! does not model refuses.
-use fujimod_emulator_devices::parts::i2c::Bus;
+use fujimod_emulator_devices::parts::i2c::{Bus, Registers};
+use fujimod_emulator_devices::{
+    Cx,
+    capability::{GravityInput, ProximityInput, TouchPanel},
+    checkpoint::Checkpoint,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-
-/// A part's registers as the pointer protocol reaches them.
-pub trait Registers: Send {
-    fn name(&self) -> &'static str;
-    /// The register a pointer byte selects.
-    fn select(&self, byte: u8) -> u8 {
-        byte
-    }
-    fn write(&mut self, register: u8, value: u8) -> Result<(), String>;
-    fn read(&mut self, register: u8) -> Result<u8, String>;
-    fn save(&self) -> Value;
-    fn restore(&mut self, state: &Value) -> Result<(), String>;
-}
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,13 +55,57 @@ impl Targets {
         let index = self.active.ok_or("I2C byte without an addressed target")?;
         Ok((&mut self.targets[index], &mut self.pointers[index]))
     }
+    fn has_gravity_input(&self) -> bool {
+        self.targets
+            .iter()
+            .any(|target| target.registers.gravity_input().is_some())
+    }
 }
 
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    active: Option<usize>,
+    pointers: Vec<Pointer>,
+    addresses: Vec<u8>,
+}
+
+impl Targets {
+    fn validate_saved(&self, saved: &Checkpoint) -> Result<Saved, String> {
+        let state: Saved = saved.decode("i2c-targets")?;
+        if state.pointers.len() != self.targets.len()
+            || state
+                .active
+                .is_some_and(|index| index >= self.targets.len())
+            || state
+                .addresses
+                .iter()
+                .copied()
+                .ne(self.targets.iter().map(|part| part.address))
+            || saved.children().len() != self.targets.len()
+        {
+            return Err("I2C target wiring differs from checkpoint".into());
+        }
+        for (part, checkpoint) in self.targets.iter().zip(saved.children()) {
+            part.registers.validate_checkpoint(checkpoint)?;
+        }
+        Ok(state)
+    }
+}
 impl Bus for Targets {
     fn start(&mut self, address: u16, read: bool) -> bool {
-        self.active = self.targets.iter().position(|t| u16::from(t.address) == address);
-        if let (Some(index), false) = (self.active, read) {
-            self.pointers[index].selected = false;
+        let addressed = self
+            .targets
+            .iter()
+            .position(|t| u16::from(t.address) == address);
+        if self.active != addressed {
+            self.stop();
+        }
+        self.active = addressed;
+        if let Some(index) = addressed {
+            if !read {
+                self.pointers[index].selected = false;
+            }
+            self.targets[index].registers.start(read);
         }
         self.active.is_some()
     }
@@ -85,6 +123,23 @@ impl Bus for Targets {
         pointer.register = pointer.register.wrapping_add(1);
         Ok(())
     }
+    fn update_targets(&mut self, cx: &mut Cx<'_>, conversion: bool) {
+        for target in &mut self.targets {
+            target.registers.update(cx, conversion);
+        }
+    }
+    fn proximity_input(&self) -> Option<&(dyn ProximityInput + 'static)> {
+        Some(self)
+    }
+    fn proximity_input_mut(&mut self) -> Option<&mut (dyn ProximityInput + 'static)> {
+        Some(self)
+    }
+    fn gravity_input(&self) -> Option<&(dyn GravityInput + 'static)> {
+        self.has_gravity_input().then_some(self)
+    }
+    fn gravity_input_mut(&mut self) -> Option<&mut (dyn GravityInput + 'static)> {
+        self.has_gravity_input().then_some(self)
+    }
     fn read(&mut self) -> Result<u8, String> {
         let (target, pointer) = self.addressed()?;
         let value = target
@@ -95,7 +150,53 @@ impl Bus for Targets {
         Ok(value)
     }
     fn stop(&mut self) {
-        self.active = None;
+        if let Some(index) = self.active.take() {
+            self.targets[index].registers.stop();
+        }
+    }
+    fn next_deadline(&self, now: u64) -> Option<u64> {
+        self.targets
+            .iter()
+            .filter_map(|target| target.registers.next_deadline(now))
+            .min()
+    }
+    fn touch_panel(&self) -> Option<&(dyn TouchPanel + 'static)> {
+        self.targets
+            .iter()
+            .find_map(|target| target.registers.touch_panel())
+    }
+    fn touch_panel_mut(&mut self) -> Option<&mut (dyn TouchPanel + 'static)> {
+        self.targets
+            .iter_mut()
+            .find_map(|target| target.registers.touch_panel_mut())
+    }
+    fn checkpoint(&self) -> Result<Checkpoint, String> {
+        let children = self
+            .targets
+            .iter()
+            .map(|t| t.registers.checkpoint())
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Checkpoint::encode(
+            "i2c-targets",
+            &Saved {
+                active: self.active,
+                pointers: self.pointers.clone(),
+                addresses: self.targets.iter().map(|part| part.address).collect(),
+            },
+        )?
+        .with_children(children))
+    }
+    fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
+        self.validate_saved(saved).map(|_| ())
+    }
+    fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
+        let state = self.validate_saved(saved)?;
+        for (part, checkpoint) in self.targets.iter_mut().zip(saved.children()) {
+            part.registers.restore_checkpoint(checkpoint)?;
+        }
+        self.active = state.active;
+        self.pointers = state.pointers;
+        Ok(())
     }
     fn save(&self) -> Value {
         json!({
@@ -109,7 +210,9 @@ impl Bus for Targets {
             serde_json::from_value(value["active"].clone()).map_err(|e| e.to_string())?;
         let pointers: Vec<Pointer> =
             serde_json::from_value(value["pointers"].clone()).map_err(|e| e.to_string())?;
-        let targets = value["targets"].as_array().ok_or("I2C targets checkpoint")?;
+        let targets = value["targets"]
+            .as_array()
+            .ok_or("I2C targets checkpoint")?;
         if pointers.len() != self.targets.len()
             || targets.len() != self.targets.len()
             || active.is_some_and(|a| a >= self.targets.len())
@@ -122,6 +225,43 @@ impl Bus for Targets {
         self.pointers = pointers;
         self.active = active;
         Ok(())
+    }
+}
+
+impl ProximityInput for Targets {
+    fn admit_sample(&self, address: u8, sample: u16) -> Result<(), String> {
+        self.targets
+            .iter()
+            .find(|target| target.address == address)
+            .and_then(|target| target.registers.proximity_input())
+            .ok_or_else(|| format!("I2C target {address:#04x} has no external proximity input"))?
+            .admit_sample(address, sample)
+    }
+
+    fn set_sample(&mut self, cx: &mut Cx<'_>, address: u8, sample: u16) -> Result<(), String> {
+        self.targets
+            .iter_mut()
+            .find(|target| target.address == address)
+            .and_then(|target| target.registers.proximity_input_mut())
+            .ok_or_else(|| format!("I2C target {address:#04x} has no external proximity input"))?
+            .set_sample(cx, address, sample)
+    }
+}
+
+impl GravityInput for Targets {
+    fn gravity_g(&self) -> [f64; 3] {
+        self.targets
+            .iter()
+            .find_map(|target| target.registers.gravity_input())
+            .map_or([0.0; 3], GravityInput::gravity_g)
+    }
+
+    fn set_gravity_g(&mut self, gravity: [f64; 3]) -> Result<(), String> {
+        self.targets
+            .iter_mut()
+            .find_map(|target| target.registers.gravity_input_mut())
+            .ok_or_else(|| "I2C bus has no modeled accelerometer".to_owned())?
+            .set_gravity_g(gravity)
     }
 }
 
@@ -146,6 +286,7 @@ impl Registers for RetainedRegisters {
             .copied()
             .ok_or_else(|| format!("register {register:#04x} was never written"))
     }
+    fujimod_emulator_devices::checkpoint_fields!(written: BTreeMap<u8, u8>);
     fn save(&self) -> Value {
         serde_json::to_value(self).unwrap()
     }
@@ -196,16 +337,87 @@ mod tests {
     }
 
     #[test]
+    fn a_part_sees_its_transactions_begin_and_end() {
+        use std::sync::{Arc, Mutex};
+
+        struct Bounds(Arc<Mutex<Vec<&'static str>>>);
+        impl Registers for Bounds {
+            fn name(&self) -> &'static str {
+                "bounds"
+            }
+            fn start(&mut self, read: bool) {
+                let bound = if read { "read" } else { "write" };
+                self.0.lock().unwrap().push(bound);
+            }
+            fn stop(&mut self) {
+                self.0.lock().unwrap().push("end");
+            }
+            fn write(&mut self, _: u8, _: u8) -> Result<(), String> {
+                Ok(())
+            }
+            fn read(&mut self, _: u8) -> Result<u8, String> {
+                Ok(0)
+            }
+            fn save(&self) -> Value {
+                Value::Null
+            }
+            fn restore(&mut self, _: &Value) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let bounds = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = Targets::new(vec![
+            Target {
+                address: 0x24,
+                registers: Box::new(Bounds(bounds.clone())),
+            },
+            Target {
+                address: 0x66,
+                registers: Box::new(RetainedRegisters::default()),
+            },
+        ])
+        .unwrap();
+        let seen = || std::mem::take(&mut *bounds.lock().unwrap());
+        // A repeated START to the same address continues its transaction.
+        assert!(bus.start(0x24, false));
+        assert!(bus.start(0x24, true));
+        bus.stop();
+        bus.stop();
+        assert_eq!(seen(), ["write", "read", "end"]);
+        // One to another address, answered or not, ends it.
+        for other in [0x66, 0x67] {
+            bus.start(0x24, true);
+            bus.start(other, false);
+            assert_eq!(seen(), ["read", "end"]);
+            bus.stop();
+            assert!(seen().is_empty());
+        }
+    }
+
+    #[test]
     fn targets_need_distinct_seven_bit_addresses_and_restore_their_state() {
         let retained = || Box::new(RetainedRegisters::default());
         assert!(
             Targets::new(vec![
-                Target { address: 0x66, registers: retained() },
-                Target { address: 0x66, registers: retained() },
+                Target {
+                    address: 0x66,
+                    registers: retained()
+                },
+                Target {
+                    address: 0x66,
+                    registers: retained()
+                },
             ])
             .is_err()
         );
-        assert!(Targets::new(vec![Target { address: 0x78, registers: retained() }]).is_err());
+        assert!(
+            Targets::new(vec![Target {
+                address: 0x78,
+                registers: retained()
+            }])
+            .is_err()
+        );
         let mut bus = bus();
         bus.start(0x66, false);
         bus.write(1).unwrap();

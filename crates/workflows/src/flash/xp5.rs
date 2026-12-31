@@ -44,6 +44,8 @@ pub struct Payload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub staging: Option<Range>,
 }
+/// The catalog flash transport this backend serves.
+pub(super) const TRANSPORT: &str = "xp5-cmd-callback";
 
 const BUFFER_ABI: u64 = 1;
 const STAGING_ABI: u64 = 2;
@@ -99,7 +101,7 @@ impl Payload {
             "Flash payload and catalog firmware differ",
         )?;
         require(
-            flash.transport.as_deref() == Some("xp5-cmd-callback"),
+            flash.transport.as_deref() == Some(TRANSPORT),
             format!("Unsupported flash transport {:?}", flash.transport),
         )?;
         require(
@@ -558,10 +560,9 @@ fn mapped_range(flash: &FirmwareFlash, offset: u64, size: u64) -> bulk::Result<B
     Ok(range)
 }
 
-/// Try the update-backed control extent first. A completed E1 mismatch or
-/// refusal selects the stock-reader path; unknown USB completion stops here.
-/// Read the control chunk through the mapped window: "matched", "differs" or
-/// the completed error. An error that leaves completion unknown stops here,
+/// Read the update-backed control chunk through the mapped window first:
+/// "matched", "differs" or the completed error. Anything but a match selects
+/// the stock-reader path; an error that leaves completion unknown stops here,
 /// before any executable is installed.
 async fn mapped_control(
     reader: &mut Qualified<'_>,
@@ -826,6 +827,7 @@ async fn recover_interrupted(
     }
     restored.map(|()| true)
 }
+
 /// The reader's call count, the timer ticks its staging reads reported, and
 /// whether memory reads have shown a staged read's bytes.
 struct ReaderState {

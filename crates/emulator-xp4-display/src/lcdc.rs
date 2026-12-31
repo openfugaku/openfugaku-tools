@@ -3,10 +3,11 @@
 //! phase routes. The input pixel clock and phase law are explicit functional
 //! assumptions, not measured silicon timing. No guest software is inspected.
 use fujimod_emulator_devices::{Cx, Device, graphics::scanout::Frame};
-use fujimod_framebuffer::raster::PixelOrder;
-use fujimod_framebuffer_xp4::{Picture, Video};
+use fujimod_framebuffer::raster::{self, PixelOrder, Snapshot};
+use fujimod_framebuffer_xp4::Layouts;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Serialize, Deserialize)]
 struct State {
@@ -14,24 +15,42 @@ struct State {
     deadline: Option<u64>,
     phase: usize,
     frames: u64,
-    sequence: u64,
-    last_image: Option<(u32, u32, Vec<u8>)>,
+    /// The phase delays of the last consistent timing (see `timing`).
+    #[serde(default)]
+    timing: Option<[u64; 2]>,
 }
 pub struct Lcdc {
     base: u64,
     ticks_per_pixel: u64,
     irqs: [u32; 2],
-    picture: Option<Picture>,
-    video: Option<Video>,
+    layouts: Layouts,
     state: State,
+    /// Host only: the picture sequence and last image, which no checkpoint
+    /// holds. A new host starts its own sequence.
+    sequence: u64,
+    last_image: Option<(u32, u32, Arc<[u8]>)>,
+    /// The rows behind `last_image`, as captured at its scanout. Host
+    /// memory only: equal rows compose to the same image, so it is reused,
+    /// whichever buffer they were read from.
+    input: Option<(u32, u32, Vec<Snapshot>)>,
+    /// Host only: consecutive captures whose registers did not decode. With
+    /// concurrent processors a capture can fall between two writes of one
+    /// update (a torn update); that frame keeps the last image, and only a
+    /// state that persists over `TORN_LIMIT` captures is an error.
+    torn: u32,
+    /// See [`Lcdc::with_frame_clock`]; construction input, not state.
+    clock: Option<(u64, FrameClock)>,
 }
+/// The frame clock of each output as (a start of vertical blanking, frame period) in ticks;
+/// `None` while the output is stopped.
+pub type FrameClock = Arc<Mutex<[Option<(u64, u64)>; 2]>>;
+const TORN_LIMIT: u32 = 8;
 impl Lcdc {
     pub fn new(
         base: u64,
         ticks_per_pixel: u64,
         irqs: [u32; 2],
-        picture: Option<Picture>,
-        video: Option<Video>,
+        layouts: Layouts,
     ) -> Result<Self, String> {
         if ![0xfff7a000, 0xfffa9000].contains(&base)
             || !(1..=1024).contains(&ticks_per_pixel)
@@ -44,17 +63,46 @@ impl Lcdc {
             base,
             ticks_per_pixel,
             irqs,
-            picture,
-            video,
+            layouts,
             state: State {
                 regs: vec![0; 0x604 / 4],
                 deadline: None,
                 phase: 0,
                 frames: 0,
-                sequence: 0,
-                last_image: None,
+                timing: None,
             },
+            sequence: 0,
+            last_image: None,
+            input: None,
+            torn: 0,
+            clock: None,
         })
+    }
+    /// Let this output's frames last `frame_ticks`, divided as its programmed lines, instead of
+    /// following the stand-in pixel clock, and keep its entry of `clock` at them, for models
+    /// that start their work on the display's frame.
+    pub fn with_frame_clock(mut self, frame_ticks: u64, clock: FrameClock) -> Result<Self, String> {
+        if frame_ticks == 0 {
+            return Err("An XP4 LCDC frame needs a length".into());
+        }
+        self.clock = Some((frame_ticks, clock));
+        self.publish_clock();
+        Ok(self)
+    }
+    fn publish_clock(&self) {
+        let Some((_, clock)) = &self.clock else {
+            return;
+        };
+        let running = self.state.deadline.zip(self.state.timing);
+        clock.lock().unwrap()[self.output()] = running.map(|(deadline, [active, blank])| {
+            // Phase 0 ends the active picture; phase 1 ends the blanking after it.
+            let blanking = if self.state.phase == 0 {
+                deadline
+            } else {
+                deadline.saturating_sub(blank)
+            };
+            (blanking, active + blank)
+        });
     }
     fn r(&self, offset: usize) -> u32 {
         self.state.regs[offset / 4]
@@ -77,9 +125,36 @@ impl Lcdc {
         {
             return Err("XP4 LCDC active area, porches or horizontal total not programmed".into());
         }
+        if let Some((frame, _)) = &self.clock {
+            let active = u128::from(*frame) * u128::from(height) / u128::from(height + blank);
+            // Bounded by `frame`, a u64.
+            let active = active as u64;
+            if active > 0 && active < *frame {
+                return Ok([active, frame - active]);
+            }
+            return Err("XP4 LCDC frame shorter than its programmed lines".into());
+        }
         let line = u64::from(total) * self.ticks_per_pixel;
         // End of active picture -> vertical blank -> next active picture.
         Ok([line * u64::from(height), line * u64::from(blank)])
+    }
+    /// The phase delays for the next phase. Firmware re-times a running
+    /// output in more than one batch: the X-T4 2.12 rear screen, on a
+    /// half press in live view, first writes the new active height
+    /// (+0x20, 600 -> 714 lines) and +0x24, and the totals and porches
+    /// that match it (+0x10, +0x18, +0x1c, +0x24) a frame later. Between
+    /// the batches the registers describe no frame, so the output keeps the
+    /// last consistent timing until they do again. Whether the silicon
+    /// latches timing at a frame boundary is not measured; this is the
+    /// smallest assumption that runs both batches.
+    fn timing(&mut self) -> Result<[u64; 2], String> {
+        match self.phases() {
+            Ok(delays) => {
+                self.state.timing = Some(delays);
+                Ok(delays)
+            }
+            Err(error) => self.state.timing.ok_or(error),
+        }
     }
     fn output(&self) -> usize {
         usize::from(self.base == 0xfffa9000)
@@ -97,35 +172,83 @@ impl Lcdc {
             serde_json::json!({
                 "enabled": self.r(4) == 1, "active": active,
                 "format": format, "layers": layers,
-                "source": format!("0x{source:x}"), "sequence": self.state.sequence,
+                "source": format!("0x{source:x}"), "sequence": self.sequence,
                 "width": self.r(0x14) & 0x3fff, "height": self.r(0x20) & 0x1fff,
                 "tick": cx.now(), "capture": "active-picture-phase",
             }),
         )
     }
     fn capture(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
-        if self.picture.is_none() && self.video.is_none() {
+        if !self.layouts.any() {
             return Ok(());
         }
-        let Some(output)=fujimod_framebuffer_xp4::decode(&self.state.regs,self.picture,self.video)? else {return self.status(cx,false,0,None,0)};
-        let (width,height)=(output.width,output.height);
-        let planes:Vec<_>=output.layers.iter().map(|layer|layer.plane).collect();
-        let top=planes.last().unwrap();
-        let source=top.address;
-        let format=if top.order==PixelOrder::YyCbCr{"yycbcr422"}else{"abgr8888-straight"};
-        let rgba=output.render(|a,n|cx.ram_bytes(a,n))?;
-        if self.state.last_image.as_ref() != Some(&(width, height, rgba.clone())) {
-            self.state.sequence += 1;
-            self.state.last_image = Some((width, height, rgba.clone()));
+        let decoded = match fujimod_framebuffer_xp4::decode(&self.state.regs, self.layouts) {
+            Ok(decoded) => {
+                self.torn = 0;
+                decoded
+            }
+            Err(_) if self.torn < TORN_LIMIT => {
+                self.torn += 1;
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        let Some(output) = decoded else {
+            return self.status(cx, false, 0, None, 0);
+        };
+        let (width, height) = (output.width, output.height);
+        let planes: Vec<_> = output.layers.iter().map(|layer| layer.plane).collect();
+        let top = planes.last().unwrap();
+        let source = top.address;
+        let format = if top.order == PixelOrder::YyCbCr {
+            "yycbcr422"
+        } else {
+            "abgr8888-straight"
+        };
+        if !cx.scanout_requested(self.output()) {
+            return self.status(cx, true, source, Some(format), planes.len());
         }
+        let captured = planes
+            .iter()
+            .map(|plane| raster::capture_into(|a, out| cx.ram_read(a, out), *plane, width, height))
+            .collect::<Result<Vec<_>, _>>()?;
+        // Rotating scanout buffers often hold the same rows.
+        let unchanged = self.input.as_ref().is_some_and(|(w, h, rows)| {
+            (*w, *h) == (width, height)
+                && rows.len() == captured.len()
+                && rows.iter().zip(&captured).all(|(a, b)| a.composes_like(b))
+        });
+        let rgba = match &self.last_image {
+            Some((_, _, image)) if unchanged => image.clone(),
+            _ => {
+                let mut rgba = fujimod_framebuffer::canvas(width, height)?;
+                for rows in &captured {
+                    raster::composite_snapshot(rows, width, height, &mut rgba)?;
+                }
+                let last = self.last_image.as_ref();
+                self.input = Some((width, height, captured));
+                if let Some((w, h, image)) = last
+                    && (*w, *h, image.as_ref()) == (width, height, rgba.as_slice())
+                {
+                    image.clone()
+                } else {
+                    let rgba: Arc<[u8]> = rgba.into();
+                    self.sequence += 1;
+                    self.last_image = Some((width, height, rgba.clone()));
+                    rgba
+                }
+            }
+        };
         cx.scanout(Frame {
             output: self.output(),
-            sequence: self.state.sequence,
+            sequence: self.sequence,
             width,
             height,
             rgba,
         })?;
-        self.status(cx, true, source, Some(format), planes.len())
+        self.status(cx, true, source, Some(format), planes.len())?;
+        cx.clear_scanout_request(self.output());
+        Ok(())
     }
     fn register(offset: u64) -> bool {
         matches!(
@@ -136,7 +259,65 @@ impl Lcdc {
             || (0x400..=0x514).contains(&offset)
     }
 }
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedLcdc {
+    base: u64,
+    ticks_per_pixel: u64,
+    irqs: [u32; 2],
+    regs: Vec<u32>,
+    deadline: Option<u64>,
+    phase: usize,
+    frames: u64,
+    #[serde(default)]
+    timing: Option<[u64; 2]>,
+}
+
+impl SavedLcdc {
+    fn decode(
+        display: &Lcdc,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<State, String> {
+        let saved: Self = data.decode(display.name())?;
+        if (saved.base, saved.ticks_per_pixel, saved.irqs)
+            != (display.base, display.ticks_per_pixel, display.irqs)
+            || !data.blobs().is_empty()
+        {
+            return Err("XP4 LCDC checkpoint wiring differs".into());
+        }
+        Ok(State {
+            regs: saved.regs,
+            deadline: saved.deadline,
+            phase: saved.phase,
+            frames: saved.frames,
+            timing: saved.timing,
+        })
+    }
+}
+
+impl Lcdc {
+    /// Drop host-only picture history; a restored device publishes on demand.
+    fn clear_picture(&mut self) {
+        self.sequence = 0;
+        self.last_image = None;
+        self.input = None;
+    }
+    fn validate_state(&self, s: &State) -> Result<(), String> {
+        if s.regs.len() != 0x604 / 4
+            || s.phase > 1
+            || s.regs[1] > 1
+            || s.deadline.is_some() != (s.regs[1] == 1)
+        {
+            return Err("Invalid XP4 LCDC timing checkpoint".into());
+        }
+        Ok(())
+    }
+}
+
 impl Device for Lcdc {
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         if self.base == 0xfff7a000 {
             "xp4-lcdc0"
@@ -182,6 +363,7 @@ impl Device for Lcdc {
             if value != 0 {
                 match self.phases() {
                     Ok(delays) => {
+                        self.state.timing = Some(delays);
                         self.state.phase = 0;
                         self.state.deadline = cx.now().checked_add(delays[0]);
                         if self.state.deadline.is_none() {
@@ -196,7 +378,9 @@ impl Device for Lcdc {
                 }
             } else {
                 self.state.deadline = None;
+                self.state.timing = None;
             }
+            self.publish_clock();
         }
         self.state.regs[offset as usize / 4] = value;
         if offset == 4
@@ -205,7 +389,7 @@ impl Device for Lcdc {
         {
             cx.fail(error);
         }
-        if offset == 8 && value != 0 && self.picture.is_none() && self.video.is_none() {
+        if offset == 8 && value != 0 && !self.layouts.any() {
             // Pixel transport is a separate unsupported hardware boundary.
             // Discovery may retain its writes, but this never publishes pixels.
             cx.unmodeled();
@@ -213,7 +397,7 @@ impl Device for Lcdc {
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         while let Some(at) = self.state.deadline.filter(|at| *at <= cx.now()) {
-            let delays = match self.phases() {
+            let delays = match self.timing() {
                 Ok(delays) => delays,
                 Err(error) => {
                     self.state.deadline = None;
@@ -236,6 +420,7 @@ impl Device for Lcdc {
             }
             self.state.phase ^= 1;
             self.state.deadline = at.checked_add(delays[self.state.phase]);
+            self.publish_clock();
             if self.state.deadline.is_none() {
                 cx.fail("LCDC deadline overflow");
                 return;
@@ -245,19 +430,45 @@ impl Device for Lcdc {
     fn next_deadline(&self, _: u64) -> Option<u64> {
         self.state.deadline
     }
+    fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+        let saved = SavedLcdc {
+            base: self.base,
+            ticks_per_pixel: self.ticks_per_pixel,
+            irqs: self.irqs,
+            regs: self.state.regs.clone(),
+            deadline: self.state.deadline,
+            phase: self.state.phase,
+            frames: self.state.frames,
+            timing: self.state.timing,
+        };
+        fujimod_emulator_devices::checkpoint::Checkpoint::encode(self.name(), &saved)
+    }
+    fn validate_checkpoint(
+        &self,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        self.validate_state(&SavedLcdc::decode(self, data)?)
+    }
+    fn restore_checkpoint(
+        &mut self,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        let state = SavedLcdc::decode(self, data)?;
+        self.validate_state(&state)?;
+        self.state = state;
+        self.clear_picture();
+        self.publish_clock();
+        Ok(())
+    }
     fn save(&self) -> Value {
         serde_json::to_value(&self.state).unwrap()
     }
     fn restore(&mut self, value: &Value) -> Result<(), String> {
         let s: State = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        if s.regs.len() != 0x604 / 4
-            || s.phase > 1
-            || s.regs[1] > 1
-            || s.deadline.is_some() != (s.regs[1] == 1)
-        {
-            return Err("Invalid XP4 LCDC timing checkpoint".into());
-        }
+        self.validate_state(&s)?;
         self.state = s;
+        self.clear_picture();
+        self.publish_clock();
         Ok(())
     }
 }
@@ -266,13 +477,33 @@ impl Device for Lcdc {
 mod tests {
     use super::*;
     use fujimod_emulator_devices::{Host, Record};
-    #[derive(Default)]
+    use fujimod_framebuffer_xp4::{Overlay, Picture, Video};
+    const PICTURE: Layouts = Layouts {
+        picture: Some(Picture::Abgr8888Straight),
+        overlay: None,
+        video: None,
+    };
     struct Clock {
         now: u64,
         edges: Vec<(u64, u32)>,
         ram: Vec<u8>,
         images: Vec<Frame>,
         outputs: Vec<Value>,
+        requests: bool,
+        reads: std::cell::Cell<usize>,
+    }
+    impl Default for Clock {
+        fn default() -> Self {
+            Self {
+                now: 0,
+                edges: Vec::new(),
+                ram: Vec::new(),
+                images: Vec::new(),
+                outputs: Vec::new(),
+                requests: true,
+                reads: std::cell::Cell::new(0),
+            }
+        }
     }
     impl Host for Clock {
         fn now(&self) -> u64 {
@@ -290,12 +521,16 @@ mod tests {
             unreachable!()
         }
         fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
+            self.reads.set(self.reads.get() + 1);
             let bytes = self
                 .ram
                 .get(address as usize..address as usize + out.len())
                 .ok_or("Test DMA outside RAM")?;
             out.copy_from_slice(bytes);
             Ok(())
+        }
+        fn scanout_requested(&self, _: usize) -> bool {
+            self.requests
         }
         fn scanout(&mut self, frame: Frame) -> Result<(), String> {
             self.images.push(frame);
@@ -317,7 +552,7 @@ mod tests {
         assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
     }
     fn experiment(pc: u64, noisy: bool) -> (Value, Vec<(u64, u32)>) {
-        let mut d = Lcdc::new(0xfffa9000, 2, [117, 118], None, None).unwrap();
+        let mut d = Lcdc::new(0xfffa9000, 2, [117, 118], Layouts::default()).unwrap();
         let mut h = Clock::default();
         for (offset, value) in [
             (0x10, 8),
@@ -331,6 +566,13 @@ mod tests {
             write(&mut d, &mut h, pc, offset, value);
         }
         assert_eq!(d.next_deadline(0), Some(32));
+        let clock = FrameClock::default();
+        d = d.with_frame_clock(160, clock.clone()).unwrap();
+        // The declared frame, divided as the programmed lines (32 of 80 active).
+        assert_eq!(d.phases(), Ok([64, 96]));
+        d = d.with_frame_clock(80, clock.clone()).unwrap();
+        // Blanking starts with phase 0, a frame of 80 ticks apart.
+        assert_eq!(*clock.lock().unwrap(), [None, Some((32, 80))]);
         for tick in 1..=160 {
             h.now = tick;
             if noisy {
@@ -346,12 +588,14 @@ mod tests {
         }
         assert_eq!(h.edges, [(32, 117), (80, 118), (112, 117), (160, 118)]);
         assert_eq!(d.next_deadline(160), Some(192));
+        assert_eq!(*clock.lock().unwrap(), [None, Some((192, 80))]);
         let before = d.save();
-        let mut restored = Lcdc::new(0xfffa9000, 2, [117, 118], None, None).unwrap();
+        let mut restored = Lcdc::new(0xfffa9000, 2, [117, 118], Layouts::default()).unwrap();
         restored.restore(&before).unwrap();
         assert_eq!(restored.save(), before);
         write(&mut d, &mut h, pc, 4, 0);
         assert_eq!(d.next_deadline(160), None);
+        assert_eq!(*clock.lock().unwrap(), [None, None]);
         (before, h.edges)
     }
     #[test]
@@ -359,14 +603,7 @@ mod tests {
         assert_eq!(experiment(0x1000, false), experiment(0x987654, true));
     }
     fn picture() -> (Lcdc, Clock) {
-        let mut d = Lcdc::new(
-            0xfffa9000,
-            2,
-            [117, 118],
-            Some(Picture::Abgr8888Straight),
-            None,
-        )
-        .unwrap();
+        let mut d = Lcdc::new(0xfffa9000, 2, [117, 118], PICTURE).unwrap();
         let mut h = Clock {
             ram: vec![0; 64],
             ..Clock::default()
@@ -409,8 +646,8 @@ mod tests {
             (1, 1, 4, 2)
         );
         assert_eq!(
-            frame.rgba,
-            [
+            frame.rgba.as_ref(),
+            &[
                 10, 20, 30, 255, 10, 20, 30, 255, 30, 40, 50, 255, 30, 40, 50, 255
             ]
             .repeat(2)
@@ -422,14 +659,7 @@ mod tests {
         h.now = 160;
         d.advance(&mut Cx::new(&mut h, 0, 0, 0));
         assert_eq!(h.images[1], h.images[0]);
-        let mut restored = Lcdc::new(
-            0xfffa9000,
-            2,
-            [117, 118],
-            Some(Picture::Abgr8888Straight),
-            None,
-        )
-        .unwrap();
+        let mut restored = Lcdc::new(0xfffa9000, 2, [117, 118], PICTURE).unwrap();
         restored.restore(&d.save()).unwrap();
         h.now = 240;
         restored.advance(&mut Cx::new(&mut h, 0, 0, 0));
@@ -442,21 +672,157 @@ mod tests {
         assert_eq!(h.outputs.last().unwrap()["active"], false);
     }
     #[test]
+    fn no_consumer_reports_status_without_reading_ram_and_a_request_delivers() {
+        let (mut d, mut h) = picture();
+        h.requests = false;
+        h.now = 80;
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        assert!(h.images.is_empty());
+        assert_eq!(h.outputs.last().unwrap()["active"], true);
+        assert_eq!(h.reads.get(), 0);
+        h.requests = true;
+        h.now = 160;
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        assert_eq!(h.images.len(), 1);
+        assert_eq!(h.images[0].sequence, 1);
+        assert!(h.reads.get() > 0);
+    }
+    #[test]
+    fn lcdc1_keeps_its_phase_edge_across_dma_writes_and_restarts() {
+        let (mut d, mut h) = picture();
+        let mut kept = d.next_deadline(0);
+        for now in 0..300 {
+            h.now = now;
+            if now == 105 {
+                // New pixels affect the next scanout, not when it runs.
+                h.ram[16] = 44;
+            }
+            assert_eq!(kept, d.next_deadline(now), "at {now}");
+            if kept == Some(now) {
+                let mut cx = Cx::new(&mut h, 0, 0, 0);
+                d.advance(&mut cx);
+                assert_eq!(cx.refusal(), None);
+                kept = d.next_deadline(now);
+            }
+            if matches!(now, 170 | 200) {
+                write(&mut d, &mut h, 0, 4, u64::from(now == 200));
+                kept = d.next_deadline(now);
+            }
+        }
+        assert_eq!(
+            h.edges,
+            [
+                (32, 117),
+                (80, 118),
+                (112, 117),
+                (160, 118),
+                (232, 117),
+                (280, 118)
+            ]
+        );
+        assert_eq!(h.images.len(), 3);
+        assert_ne!(h.images[0].rgba, h.images[1].rgba);
+        assert_eq!(h.images[1], h.images[2]);
+    }
+
+    #[test]
+    fn unchanged_rows_reuse_the_image_and_changed_rows_compose_again() {
+        let (mut d, mut h) = picture();
+        for at in [80, 160] {
+            h.now = at;
+            d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        }
+        assert_eq!(h.images[1], h.images[0]);
+        h.ram[16] = 44;
+        h.now = 240;
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        assert_eq!(h.images[2].sequence, 2);
+        assert_ne!(h.images[2].rgba, h.images[0].rgba);
+        h.now = 320;
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        assert_eq!(h.images[3], h.images[2]);
+    }
+    #[test]
+    fn a_rotated_buffer_with_the_same_rows_reuses_the_image() {
+        let (mut d, mut h) = picture();
+        h.now = 80;
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        // The guest flips to a second buffer holding the same pixels.
+        let pixels = h.ram[16..24].to_vec();
+        h.ram[32..40].copy_from_slice(&pixels);
+        for offset in [0x44, 0x4c] {
+            write(&mut d, &mut h, 0, offset, 32);
+        }
+        h.now = 160;
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        assert_eq!(h.images[1], h.images[0]);
+        assert_eq!(h.outputs.last().unwrap()["source"], "0x20");
+        h.ram[32] = 44;
+        h.now = 240;
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        assert_eq!(h.images[2].sequence, 2);
+        assert_ne!(h.images[2].rgba, h.images[0].rgba);
+        // Back to the first buffer, still unchanged since the first frame.
+        for offset in [0x44, 0x4c] {
+            write(&mut d, &mut h, 0, offset, 16);
+        }
+        h.now = 320;
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        assert_eq!(h.images[3].sequence, 3);
+        assert_eq!(h.images[3].rgba, h.images[0].rgba);
+    }
+    /// Run the LCDC to the end of its next capture phase; any refusal.
+    fn next_capture(d: &mut Lcdc, h: &mut Clock) -> Option<String> {
+        loop {
+            let capturing = d.state.phase == 1;
+            h.now = d.next_deadline(h.now).expect("a running output");
+            let mut cx = Cx::new(h, 0, 0, 0);
+            d.advance(&mut cx);
+            if let Some(refusal) = cx.take_refusal() {
+                return Some(refusal);
+            }
+            if capturing {
+                return None;
+            }
+        }
+    }
+    /// Registers that do not decode keep the last image for `TORN_LIMIT`
+    /// captures (a torn update) and refuse at the next; none publishes.
+    fn refusal_after_torn_captures(d: &mut Lcdc, h: &mut Clock) -> String {
+        let images = h.images.len();
+        for capture in 0..TORN_LIMIT {
+            assert_eq!(next_capture(d, h), None, "capture {capture}");
+        }
+        let refusal = next_capture(d, h).expect("a persistent decode error refuses");
+        assert_eq!(h.images.len(), images);
+        refusal
+    }
+    #[test]
+    fn a_torn_update_keeps_the_last_image_and_a_completed_one_resumes() {
+        let (mut d, mut h) = picture();
+        assert_eq!(next_capture(&mut d, &mut h), None);
+        assert_eq!(h.images.len(), 1);
+        write(&mut d, &mut h, 0, 0x50, 0x20002);
+        assert_eq!(next_capture(&mut d, &mut h), None);
+        assert_eq!(h.images.len(), 1);
+        write(&mut d, &mut h, 0, 0x50, 0x10002);
+        assert_eq!(next_capture(&mut d, &mut h), None);
+        assert_eq!(h.images.len(), 2);
+        assert_eq!(d.torn, 0);
+    }
+    #[test]
     fn unknown_layers_and_picture_modes_refuse() {
         for (offset, value) in [(0x50, 0x20002), (0x4c, 32), (8, 0x12000), (0x54, 0)] {
             let (mut d, mut h) = picture();
             write(&mut d, &mut h, 0, offset, value);
-            h.now = 80;
-            let mut cx = Cx::new(&mut h, 0, 0, 0);
-            d.advance(&mut cx);
-            assert!(cx.refusal().is_some(), "offset {offset:x}");
-            assert!(h.images.is_empty());
+            refusal_after_torn_captures(&mut d, &mut h);
+            assert!(h.images.is_empty(), "offset {offset:x}");
         }
     }
     #[test]
     fn packed_video_reads_pixel_pitch_at_the_phase_and_composes_below_raw_osd() {
         let (mut d, mut h) = picture();
-        d.video = Some(Video::YyCbCr422);
+        d.layouts.video = Some(Video::YyCbCr422);
         h.ram.resize(128, 0xaa);
         h.ram[64..72].copy_from_slice(&[16, 235, 128, 128, 81, 145, 128, 128]);
         h.ram[80..88].copy_from_slice(&[235, 16, 128, 128, 145, 81, 128, 128]);
@@ -479,8 +845,8 @@ mod tests {
         d.advance(&mut Cx::new(&mut h, 0, 0, 0));
         let gray = |v| [v, v, v, 255];
         assert_eq!(
-            h.images[0].rgba,
-            [0, 255, 76, 150, 255, 0, 150, 76]
+            h.images[0].rgba.as_ref(),
+            &[0, 255, 76, 150, 255, 0, 150, 76]
                 .into_iter()
                 .flat_map(gray)
                 .collect::<Vec<_>>()
@@ -496,20 +862,173 @@ mod tests {
         assert_eq!(d.next_deadline(h.now), Some(192));
         // An unsupported packing bit must fail without publishing an image.
         write(&mut d, &mut h, 0, 0x16c, 0x10002);
-        h.now = 240;
-        let mut cx = Cx::new(&mut h, 0, 0, 0);
-        d.advance(&mut cx);
-        assert!(cx.refusal().unwrap().contains("packing"));
+        assert!(refusal_after_torn_captures(&mut d, &mut h).contains("packing"));
         assert_eq!(h.images.len(), 2);
+    }
+    /// The picture fixture with a white 2x1 overlay at x 2, y 1 enabled.
+    fn overlay(declared: bool) -> (Lcdc, Clock) {
+        let (mut d, mut h) = picture();
+        if declared {
+            d.layouts.overlay = Some(Overlay::YyCbCr422);
+        }
+        h.ram.resize(128, 0);
+        h.ram[96..100].copy_from_slice(&[235, 235, 128, 128]);
+        for (offset, value) in [
+            (0x134, 96),
+            (0x138, 1),
+            (0x13c, 0x10002),
+            (0x140, 0x10002),
+            (0x144, 0x10002),
+            (0x148, 0x1000_1000),
+            (0x160, 0xff),
+            (8, 0x11100),
+        ] {
+            write(&mut d, &mut h, 0x1234, offset, value);
+        }
+        h.now = 80;
+        (d, h)
+    }
+    #[test]
+    fn overlay_plane_composes_below_the_picture_and_refuses_undeclared() {
+        let (mut d, mut h) = overlay(false);
+        assert!(refusal_after_torn_captures(&mut d, &mut h).contains("overlay"));
+        assert!(h.images.is_empty());
+        let (mut d, mut h) = overlay(true);
+        d.advance(&mut Cx::new(&mut h, 0, 0, 0));
+        // The picture's opaque pixel covers the overlay; its half-transparent
+        // pixel blends over the overlay's white where the overlay lies.
+        let row = |y: usize| h.images[0].rgba[16 * y..16 * (y + 1)].to_vec();
+        let picture = [
+            10, 20, 30, 255, 10, 20, 30, 255, 30, 40, 50, 255, 30, 40, 50, 255,
+        ];
+        assert_eq!(row(0), picture);
+        assert_eq!(row(1)[..8], picture[..8]);
+        assert_eq!(row(1)[8..], [157, 167, 177, 255, 157, 167, 177, 255]);
+        let status = h.outputs.last().unwrap();
+        assert_eq!(status["layers"], 2);
+        assert_eq!(status["format"], "abgr8888-straight");
     }
     #[test]
     fn unsupported_timing_refuses_before_output_enable() {
-        let mut d = Lcdc::new(0xfff7a000, 2, [112, 113], None, None).unwrap();
+        let mut d = Lcdc::new(0xfff7a000, 2, [112, 113], Layouts::default()).unwrap();
         let mut h = Clock::default();
         let mut cx = Cx::new(&mut h, 0, 0, 0);
         d.write(&mut cx, 0xfff7a004, 4, 1);
         assert!(cx.refusal().is_some());
         assert_eq!(d.next_deadline(0), None);
         assert_eq!(d.r(4), 0);
+    }
+    #[test]
+    fn a_retiming_in_two_batches_keeps_the_last_consistent_timing() {
+        let (mut d, mut h) = picture();
+        let line = 8 * 2;
+        // Active height first (2 -> 3 lines), totals a frame later.
+        write(&mut d, &mut h, 0xdeadbeef, 0x20, 0x10003);
+        h.now = 10 * line;
+        let mut cx = Cx::new(&mut h, 0, 0, 0);
+        d.advance(&mut cx);
+        assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
+        assert!(d.state.deadline.is_some());
+        assert_eq!(d.state.timing, Some([2 * line, 3 * line]));
+        write(&mut d, &mut h, 0xdeadbeef, 0x1c, 6);
+        h.now = 20 * line;
+        let mut cx = Cx::new(&mut h, 0, 0, 0);
+        d.advance(&mut cx);
+        assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
+        assert_eq!(d.state.timing, Some([3 * line, 3 * line]));
+        let saved = d.checkpoint().unwrap();
+        let mut e = Lcdc::new(0xfffa9000, 2, [117, 118], PICTURE).unwrap();
+        e.restore_checkpoint(&saved).unwrap();
+        assert_eq!(e.state.timing, d.state.timing);
+    }
+    #[test]
+    fn lcdc0_keeps_its_phase_edge_while_the_other_output_changes() {
+        let clock = FrameClock::default();
+        let mut d = Lcdc::new(0xfff7a000, 2, [112, 113], Layouts::default())
+            .unwrap()
+            .with_frame_clock(20, clock.clone())
+            .unwrap();
+        let mut h = Clock::default();
+        let mut kept = d.next_deadline(0);
+        for now in 0..80 {
+            h.now = now;
+            // Only this output's own timing sets the phase lengths.
+            clock.lock().unwrap()[1] = (now % 2 == 0).then_some((now + 1, 11));
+            assert_eq!(kept, d.next_deadline(now), "at {now}");
+            if kept == Some(now) {
+                let mut cx = Cx::new(&mut h, 0, 0, 0);
+                d.advance(&mut cx);
+                assert_eq!(cx.refusal(), None);
+                kept = d.next_deadline(now);
+            }
+            // Change the active height and total in separate writes.
+            for (tick, offset, value) in [
+                (1, 0x10, 4),
+                (2, 0x14, 4),
+                (3, 0x1c, 4),
+                (4, 0x20, 0x10003),
+                (5, 4, 1),
+                (15, 0x20, 0x10001),
+                (22, 0x1c, 2),
+                (38, 4, 0),
+                (45, 4, 1),
+            ] {
+                if now == tick {
+                    write(&mut d, &mut h, 0, offset, value);
+                    kept = d.next_deadline(now);
+                }
+            }
+        }
+        assert_eq!(
+            h.edges,
+            [
+                (20, 112),
+                (25, 113),
+                (35, 112),
+                (55, 112),
+                (65, 113),
+                (75, 112)
+            ]
+        );
+    }
+
+    #[test]
+    fn second_channel_publishes_scanout_with_declared_plane_layouts() {
+        let layouts = Layouts {
+            video: Some(Video::YyCbCr422),
+            ..PICTURE
+        };
+        let mut d = Lcdc::new(0xfff7a000, 2, [112, 113], layouts).unwrap();
+        let mut h = Clock {
+            ram: vec![0; 64],
+            ..Clock::default()
+        };
+        h.ram[16..24].copy_from_slice(&[255, 30, 20, 10, 128, 100, 80, 60]);
+        for (offset, value) in [
+            (0x10, 8),
+            (0x14, 0x10004),
+            (0x18, 0x10002),
+            (0x1c, 5),
+            (0x20, 0x10002),
+            (0x24, 0x10001),
+            (0x44, 16),
+            (0x4c, 16),
+            (0x50, 0x10002),
+            (0x54, 0x10002),
+            (0x5c, 0x20004),
+            (0x60, 0x8000800),
+            (8, 0x11000),
+            (4, 1),
+        ] {
+            write(&mut d, &mut h, 0xdeadbeef, offset, value);
+        }
+        h.now = 80;
+        let mut cx = Cx::new(&mut h, 0, 0, 0);
+        d.advance(&mut cx);
+        assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
+        assert_eq!(h.images.len(), 1, "the second channel publishes a frame");
+        assert_eq!(h.images[0].output, 0);
+        assert_eq!(h.outputs.last().unwrap()["active"], true);
+        assert_eq!(h.outputs.last().unwrap()["format"], "abgr8888-straight");
     }
 }

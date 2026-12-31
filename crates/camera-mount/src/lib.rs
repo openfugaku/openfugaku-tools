@@ -2,6 +2,7 @@
 //! Memory is always read-only. Only the SD subtree delegates mutations.
 #[cfg(target_os = "macos")]
 pub mod bridge;
+mod capture;
 pub mod display;
 mod display_tree;
 pub mod files;
@@ -12,7 +13,7 @@ use display_tree::DISPLAY;
 pub mod fskit;
 pub mod read_only;
 mod service;
-mod transport;
+pub mod trace;
 pub mod usb;
 
 use fujimod_usb::operations::card::DirectoryEntry;
@@ -21,6 +22,11 @@ use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
 };
+
+#[cfg(unix)]
+pub(crate) const ESTALE: i32 = libc::ESTALE;
+#[cfg(not(unix))]
+pub(crate) const ESTALE: i32 = 116;
 
 pub const ROOT: u64 = 2; // FSKit reserves item 1 for its parent-of-root sentinel.
 pub const SD: u64 = 3;
@@ -49,6 +55,13 @@ pub trait Device: Send {
     fn has_card(&self) -> bool;
     fn list(&mut self, path: &str) -> Result<Vec<DirectoryEntry>>;
     fn read(&mut self, path: &str, offset: u32, size: u32) -> Result<Vec<u8>>;
+    /// Several `read`s; a device may run them in one camera transaction.
+    fn read_many(&mut self, reads: &[(&str, u32, u32)]) -> Result<Vec<Vec<u8>>> {
+        reads
+            .iter()
+            .map(|(path, offset, size)| self.read(path, *offset, *size))
+            .collect()
+    }
     fn write(&mut self, path: &str, offset: u32, data: &[u8]) -> Result<()>;
     fn create(&mut self, path: &str) -> Result<()>;
     fn delete(&mut self, path: &str) -> Result<()>;
@@ -94,6 +107,7 @@ pub struct CameraFs<D> {
     regions_json: Vec<u8>,
     next_inode: u64,
     generation: u64,
+    listing_lifetime: Duration,
 }
 
 impl<D: Device> CameraFs<D> {
@@ -111,6 +125,12 @@ impl<D: Device> CameraFs<D> {
     }
     pub fn shutdown(&mut self) -> Result<()> {
         self.device.shutdown()
+    }
+    /// Reuse each folder's listing until this filesystem changes it. A
+    /// one-shot command does not see other writers, and a large folder costs
+    /// seconds to list again for every file.
+    pub fn keep_listings(&mut self) {
+        self.listing_lifetime = Duration::MAX;
     }
     pub fn new(device: D, mut regions: Vec<Region>) -> Result<Self> {
         regions.sort_by_key(|r| r.address);
@@ -185,6 +205,7 @@ impl<D: Device> CameraFs<D> {
             regions_json,
             next_inode: 9,
             generation: 1,
+            listing_lifetime: Duration::from_millis(250),
         })
     }
 
@@ -192,7 +213,7 @@ impl<D: Device> CameraFs<D> {
         self.display
             .node(id)
             .or_else(|| self.nodes.get(&id).cloned())
-            .ok_or(libc::ESTALE)
+            .ok_or(crate::ESTALE)
     }
 
     pub fn metadata(&mut self, id: u64) -> Result<Node> {
@@ -202,7 +223,10 @@ impl<D: Device> CameraFs<D> {
         }
         if id > UNLOAD {
             let (_, entries) = self.directory(node.parent, false)?;
-            return entries.into_iter().find(|n| n.id == id).ok_or(libc::ESTALE);
+            return entries
+                .into_iter()
+                .find(|n| n.id == id)
+                .ok_or(crate::ESTALE);
         }
         Ok(node)
     }
@@ -266,7 +290,7 @@ impl<D: Device> CameraFs<D> {
         let cached = self
             .listings
             .get(&id)
-            .is_some_and(|l| continuation || l.when.elapsed() < Duration::from_millis(250));
+            .is_some_and(|l| continuation || l.when.elapsed() < self.listing_lifetime);
         if !cached {
             let entries = self
                 .device
@@ -436,11 +460,11 @@ impl<D: Device> CameraFs<D> {
             let n = zero.len().min((offset - cursor) as usize);
             self.device.write(path, cursor as u32, &zero[..n])?;
             cursor += n as u64;
-            self.nodes.get_mut(&id).ok_or(libc::ESTALE)?.size = cursor;
+            self.nodes.get_mut(&id).ok_or(crate::ESTALE)?.size = cursor;
             self.listings.remove(&node.parent);
         }
         self.device.write(path, offset as u32, data)?;
-        self.nodes.get_mut(&id).ok_or(libc::ESTALE)?.size = node.size.max(end);
+        self.nodes.get_mut(&id).ok_or(crate::ESTALE)?.size = node.size.max(end);
         self.listings.remove(&node.parent);
         Ok(data.len())
     }
@@ -497,7 +521,7 @@ impl<D: Device> CameraFs<D> {
         if size == 0 {
             self.device
                 .create(node.path.as_deref().ok_or(libc::EROFS)?)?;
-            self.nodes.get_mut(&id).ok_or(libc::ESTALE)?.size = 0;
+            self.nodes.get_mut(&id).ok_or(crate::ESTALE)?.size = 0;
         } else if size > node.size {
             self.write(id, size.checked_sub(1).ok_or(libc::EINVAL)?, &[0])?;
         } else {
@@ -505,7 +529,7 @@ impl<D: Device> CameraFs<D> {
                 node.path.as_deref().ok_or(libc::EROFS)?,
                 size.try_into().map_err(|_| libc::EFBIG)?,
             )?;
-            self.nodes.get_mut(&id).ok_or(libc::ESTALE)?.size = size;
+            self.nodes.get_mut(&id).ok_or(crate::ESTALE)?.size = size;
         }
         self.listings.remove(&node.parent);
         self.node(id)

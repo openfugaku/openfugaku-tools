@@ -44,6 +44,7 @@ impl Session {
             input_queue,
             card: self.card_state()?,
             powered_on: self.powered_on,
+            powered_off: self.core.powered_off(),
         })
     }
     /// Replace the declared sensor scene with a RAF's mosaic.
@@ -207,8 +208,11 @@ impl Session {
         self.core.board.read_physical(address, &mut bytes)?;
         Ok(bytes)
     }
+    /// Record each processor's first entry of each address.
     pub fn watch_pcs(&mut self, addresses: &[u64]) -> Result<(), String> {
-        self.core.board.watch_pcs(addresses)
+        self.core
+            .board
+            .watch_pcs(addresses, fujimod_emulator::board::WatchEntries::First)
     }
     pub fn profile(&self, limit: Option<usize>) -> Result<Profile, String> {
         let limit = limit.unwrap_or(1000);

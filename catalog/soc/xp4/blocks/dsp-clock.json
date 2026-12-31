@@ -1,0 +1,46 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "dsp-clock",
+  "base": 4282916864,
+  "size": 8,
+  "kind": "clock-controller",
+  "registers": [
+    {
+      "name": "clock-0",
+      "offset": 0,
+      "width_bytes": 4,
+      "write_mask": 65535,
+      "access": "read-write",
+      "fields": [
+        {
+          "name": "gate",
+          "bit": 5,
+          "width_bits": 1
+        }
+      ]
+    },
+    {
+      "name": "clock-1",
+      "offset": 4,
+      "width_bytes": 4,
+      "write_mask": 65535,
+      "access": "read-write"
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "xt3-511"
+      ],
+      "addresses": [
+        {
+          "firmware_id": "xt3-511",
+          "address": 17273004,
+          "space": "code"
+        }
+      ]
+    }
+  ]
+}

@@ -22,33 +22,46 @@ files that generators only read.
 Never put binary data larger than 128 bytes in JSON, whether as base64, hex or
 number arrays. Write it to a separate binary file and reference that file by path from the JSON.
 
+## Emulation
+
+Emulator devices, scheduling and CPU backends follow
+[program-independent emulation](crates/emulator/PROGRAM_INDEPENDENCE.md). They
+consume only register accesses, modeled peers, external inputs, virtual time and
+DMA, never PCs, firmware addresses, recognized code or software state. A CPU
+fast-forward is allowed only for a loop proven from the instructions being
+executed, with a regression test against execution without it.
+
+## Configuration
+
+Library code takes every input from its caller: a run definition, a camera
+description, a constructor option or an API call. It never reads environment
+variables. An environment variable is a hidden, process-wide input: it escapes
+run definitions, checkpoints and review, and two cameras in one process cannot
+differ in it. Add an explicit option instead, settable when the camera is
+created and, where it can change, through the runtime API.
+
+Only a command-line program (`src/bin/`, a crate's `src/main.rs`) may read the
+environment, and even there prefer a flag. Cargo build scripts (`build.rs`) read
+what Cargo sets. `crates/crate-graph/tests/environment.rs` enforces this: the
+reads that remain are listed in `crates/crate-graph/environment.json`, a new one
+fails, and the list only shrinks. Never add an entry.
+
 ## Checkouts and commits
 
-Work, test and commit in the existing checkout on `main`. Do not create Git
-worktrees, clones or branches; work left in them does not return to `main`, and
-each copy duplicates large build output. Other contributors' edits in the same
-checkout are not a reason to isolate: report tests they break instead.
+Work on a topic branch and open a pull request against `main`; nothing is
+committed to `main` directly. Push after every commit so no work stays only on
+one machine, and rebase onto the pull request's base often with
+`mise run rebase` (`-- --base BRANCH` where `gh` cannot look the base up). When a
+commit conflicts, it changes nothing in the checkout and prints a folder under
+`.rebase/`: resolve the files there and run `mise run rebase -- --continue`, or
+give up with `-- --abort`. Never resolve with plain `git rebase`. In a checkout
+several agents share, commit with `mise run commit -- -m "Describe the change" PATHS...`
+(`scripts/git/commit.py`) rather than staging by hand.
 
-The owner may approve one specific worktree in the conversation. Only then
-create it on its own branch, with `FUJIMOD_WORKTREE_APPROVED="owner approved:
-purpose"` set for `git worktree add -b worktree/PURPOSE PATH origin/main`;
-without it the `post-checkout` hook removes the new worktree. An approval covers
-one worktree and its branch and does not carry over to other agents or
-conversations. Approved creations are logged in `.git/fujimod-worktrees.log`.
-The hooks are installed with `mise run hooks-install`. Inside the worktree,
-commit to its branch with plain `git add` and `git commit` at each milestone.
-Land it with `mise run land` (`scripts/git/land.py`) from the worktree: it
-rebases the branch onto `origin/main`, pushes `main` as a fast-forward and syncs
-the main checkout. Once landed, remove the worktree and delete its branch.
-
-Commit with `mise run commit -- -m "Describe the change" path/one path/two`
-(`scripts/git/commit.py`). It catches up with `origin/main` (merging upstream
-changes into local edits, `scripts/git/sync.py`), commits only the named paths
-from a private index, pushes, and resets the shared index to the new `HEAD`. Only
-the catch-up writes files, and only origin's changes. For a file that also holds someone else's edits,
-pass a diff of only your hunks with `--patch FILE`. The shared index only
-mirrors `HEAD`: do not stage, `git commit`, `merge`, `rebase`, `stash` or
-`pull` in a shared checkout.
+A pull request that changes anything visible includes screenshots of the
+changed screens in its description. Publish them with
+`mise run pr-screenshots -- --pr NUMBER IMAGE...` and paste the Markdown it
+prints; update them when the visible change does.
 
 GitHub Actions workflows run only on `workflow_dispatch`, started by a person.
 Do not add `push`, `pull_request`, `schedule` or other automatic triggers.

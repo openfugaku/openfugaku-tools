@@ -1,17 +1,21 @@
 //! Destroy the source VM and rebind a whole-board archive to fresh vCPUs.
+use fujimod_catalog_configuration::RunEngine;
 use fujimod_emulator::board::{
-    Board, InterruptMap,
+    Board, InterruptMap, WatchEntries,
     bus::{Bus, Mode},
     factory::*,
 };
 use fujimod_emulator_cpu::{Model, Register, timeline::Ratio};
 use fujimod_emulator_devices::checkpoint::Checkpoint;
+use fujimod_emulator_devices::gic::SecurityStates;
 use fujimod_emulator_ip_arm::gicv3::Gic;
 fn board() -> Result<Board, String> {
     Graph {
         processors: vec![Processor {
+            cpu_backend: Default::default(),
             model: Model::ArmV8A,
             released: true,
+            parked_until_sgi: false,
             registers: vec![
                 (Register::Pc, 0x10000),
                 (Register::Pstate, 0x3c5),
@@ -37,11 +41,11 @@ fn board() -> Result<Board, String> {
         instructions_per_tick: Ratio::new(7, 3)?,
     }
     .build(
-        Options::new(Engine::Hypervisor).with_translation_cache_size_bytes(1 << 20),
+        Options::new(RunEngine::Hypervisor).with_translation_cache_size_bytes(1 << 20),
         Bus::new(Mode::Strict),
         Some(InterruptMap {
             cores: 1,
-            gic: Box::new(Gic::new(vec![0], 128)?),
+            gic: Box::new(Gic::new(vec![0], 128, SecurityStates::One)?),
             registers: fujimod_emulator::board::InterruptRegisters::GicV3 {
                 distributor: 0x8000000,
                 redistributor: 0x80a0000,
@@ -60,7 +64,7 @@ pub fn run() -> Result<(), String> {
             .collect::<Vec<_>>();
         source.write_memory(0, 0x10000, &code)?;
         source.cpu(0)?.write_register(Register::V(9), &[0xa7; 16])?;
-        source.watch_pcs(&[0x10000])?;
+        source.watch_pcs(&[0x10000], WatchEntries::First)?;
         source.run_until(13, 17)?;
         let bytes = source.checkpoint(None)?.export()?.to_bytes()?;
         source.run_until(120, 17)?;
@@ -68,7 +72,7 @@ pub fn run() -> Result<(), String> {
         (bytes, later)
     };
     let mut target = board()?;
-    target.watch_pcs(&[0x10000])?;
+    target.watch_pcs(&[0x10000], WatchEntries::First)?;
     let empty = target.checkpoint(None)?.export()?.to_bytes()?;
     let imported = target.import_keyframe(&Checkpoint::from_bytes(&bytes)?)?;
     assert_eq!(

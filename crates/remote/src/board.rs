@@ -1,4 +1,4 @@
-//! In-process board transport. Execution yields between bounded, watched windows.
+//! In-process board transport. Execution yields between bounded guest runs.
 use crate::{backend::Backend, connection::Connection, *};
 use fujimod_emulator_session::{
     Session,
@@ -84,6 +84,21 @@ impl<S: SessionOwner> Connection<BoardBackend<S>> {
         self.backend
             .owner
             .with_session(|s| s.board.set_scene(scene))
+    }
+    /// Show `picture` from the next frame, statistics sample or encode on.
+    /// An unreadable BMP is refused and the picture stays as it was.
+    pub fn set_scene_picture(
+        &mut self,
+        picture: &fujimod_emulator_session::ScenePicture,
+    ) -> Result<()> {
+        self.backend
+            .owner
+            .with_session(|s| s.set_scene_picture(picture))
+    }
+    /// Change what the camera sees: its picture, brightness or focus. A refused
+    /// change leaves it as it was.
+    pub fn change_scene(&mut self, change: &fujimod_emulator_session::SceneChange) -> Result<()> {
+        self.backend.owner.with_session(|s| s.change_scene(change))
     }
     pub async fn advance_until(&mut self, deadline: u64) -> Result<()> {
         while self.now() < deadline {
@@ -407,17 +422,38 @@ impl<S: SessionOwner> Backend for BoardBackend<S> {
             }
             let options = &self.options;
             self.now = self.owner.with_session(|s| {
-                let maps = s.board.mappings().to_vec();
-                s.board
-                    .continuation_begin(reads.stores.clone(), reads.devices.clone(), maps)?;
+                let observing = !reads.stores.is_empty() || !reads.devices.is_empty();
+                let watch = observing && s.board.supports_store_continuations();
+                let mut until = deadline;
+                if watch {
+                    let maps = s.board.mappings().to_vec();
+                    s.board.continuation_begin(
+                        reads.stores.clone(),
+                        reads.devices.clone(),
+                        maps,
+                    )?;
+                } else {
+                    s.board
+                        .validate_continuation(&reads.stores, &reads.devices)?;
+                    // Idle cores can advance guest time without spending the
+                    // instruction budget. Sample at least once per scanner poll.
+                    if observing && let Some(driver) = &s.contact_driver {
+                        until = until.min(s.board.now().saturating_add(driver.spec.poll_ticks));
+                    }
+                }
                 let result = s.run_with_limits(
                     options.window_instructions,
                     options.quantum,
                     None,
-                    Some(deadline),
+                    Some(until),
                 );
-                let cleanup = s.board.continuation_end();
-                result.and(cleanup.map(|_| ()))?;
+                if watch {
+                    let cleanup = s.board.continuation_end();
+                    result?;
+                    cleanup?;
+                } else {
+                    result?;
+                }
                 Ok(s.board.now())
             })?;
             futures_lite::future::yield_now().await;
@@ -472,3 +508,6 @@ impl<S: SessionOwner> Backend for BoardBackend<S> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

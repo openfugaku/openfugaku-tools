@@ -1,7 +1,12 @@
 //! Explicit, bounded CPU/bus observation. No device consumes these records.
 pub mod calls;
+mod execution_metrics;
 pub mod ranges;
 use super::{Board, State, factory::MemoryMap, scalar};
+pub(super) use execution_metrics::OrderedSlices;
+pub use execution_metrics::{
+    PublishedFastReadMappingKey, RegisterAccessKey, RegisterAccessSnapshot, RegisterAccessTotals,
+};
 use fujimod_emulator_cpu::{Access, Cpu, Hook, HookId, HookRange, Model, Register, arm};
 use serde_json::{Value, json};
 use std::{
@@ -158,11 +163,14 @@ impl MemoryContext {
         if cpu.model() == Model::CortexR5F && tcm_overlap(&*cpu, address, size)? {
             return Err("Memory watch intersects a CPU-private TCM overlay".into());
         }
-        let byte_order = if scalar(&*cpu, Register::Pstate)? & (1 << 9) != 0 {
-            "big"
-        } else {
-            "little"
-        };
+        // ARMv7 CPSR bit 9 is E; AArch64 PSTATE bit 9 is the debug mask.
+        // The shared AArch64 execution graphs use the little-endian backend.
+        let byte_order =
+            if cpu.model() != Model::ArmV8A && scalar(&*cpu, Register::Pstate)? & (1 << 9) != 0 {
+                "big"
+            } else {
+                "little"
+            };
         let before = if source != "cpu-fetch" {
             if !(1..=16).contains(&size) {
                 return Err("Memory watch cannot capture this CPU access width".into());
@@ -189,7 +197,9 @@ impl MemoryContext {
         let extra = cpu
             .instruction_progress()
             .unwrap_or(state.accounted[self.core])
-            .saturating_sub(state.accounted[self.core]);
+            .saturating_sub(state.accounted[self.core])
+            // A fetch precedes its instruction, which progress already counts.
+            .saturating_sub(u64::from(source == "cpu-fetch"));
         let instructions = state.instructions.iter().sum::<u64>().saturating_add(extra);
         let elapsed = state
             .timeline
@@ -281,6 +291,21 @@ unsafe fn access(access: Access, address: u64, size: i32, value: i64, data: *mut
 unsafe fn fetch(address: u64, size: u32, data: *mut c_void) {
     let context = unsafe { &*data.cast::<MemoryContext>() };
     if let Err(error) = context.record("cpu-fetch", address, size as u64, None) {
+        context.fail(error);
+    }
+}
+/// `fetch` of an A-profile core: the program counter is virtual, so record
+/// the fetch at the address its MMU translates it to.
+unsafe fn translated_fetch(address: u64, size: u32, data: *mut c_void) {
+    let context = unsafe { &*data.cast::<MemoryContext>() };
+    let Some(cpu) = context.cpu.upgrade() else {
+        return;
+    };
+    // An untranslatable fetch aborts in the processor; it reads no memory.
+    let Ok(physical) = cpu.translate(address, Access::Fetch) else {
+        return;
+    };
+    if let Err(error) = context.record("cpu-fetch", physical, size as u64, None) {
         context.fail(error);
     }
 }
@@ -395,6 +420,43 @@ impl Board {
         sample_offsets: Vec<u64>,
         sample_bounds: Option<Span>,
     ) -> Result<Box<MemoryWatch>, String> {
+        self.memory_watch_begin_with_reads(
+            ranges,
+            limit,
+            maps,
+            true,
+            sample_addresses,
+            sample_offsets,
+            sample_bounds,
+        )
+    }
+
+    /// Observe bounded CPU writes to physical memory, without observing reads.
+    /// This is supported on AArch64 where a read/write hook would impose
+    /// unnecessary overhead on polling loops. On Dynarmic A64 a store
+    /// exclusive is recorded before its outcome is known: one that loses its
+    /// reservation to another processor at that moment is recorded without
+    /// writing, and its retry is recorded again.
+    pub fn memory_write_watch_begin(
+        &self,
+        ranges: Vec<Span>,
+        limit: usize,
+        maps: Vec<MemoryMap>,
+    ) -> Result<Box<MemoryWatch>, String> {
+        self.memory_watch_begin_with_reads(ranges, limit, maps, false, vec![], vec![], None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn memory_watch_begin_with_reads(
+        &self,
+        ranges: Vec<Span>,
+        limit: usize,
+        maps: Vec<MemoryMap>,
+        observe_reads: bool,
+        sample_addresses: Vec<u64>,
+        sample_offsets: Vec<u64>,
+        sample_bounds: Option<Span>,
+    ) -> Result<Box<MemoryWatch>, String> {
         if (!sample_addresses.is_empty() && sample_addresses.len() != self.cpus.len())
             || sample_offsets.len() > 4
             || (!sample_offsets.is_empty()
@@ -407,22 +469,37 @@ impl Board {
         // backend checks them after the processor's own MMU/MPU translation
         // (`cputlb.c` dispatches `UC_HOOK_MEM_*` with the translated page), so
         // one physical range covers every virtual alias, and a remap needs no
-        // re-arming. AArch64 boards leave the backend's page-hook filter off,
-        // which would send every access through the slow path, so they stay
-        // refused.
+        // re-arming. AArch64's page-hook filter is disabled, so expose only a
+        // write-only watch there to keep polling reads out of the callback.
+        let incompatible = self.cpus.iter().enumerate().any(|(core, cpu)| {
+            if matches!(cpu.model(), Model::CortexR5F | Model::CortexA7)
+                || (cpu.model() == Model::ArmV8A && !observe_reads)
+            {
+                return false;
+            }
+            if observe_reads {
+                return true;
+            }
+            let decoder_views = self.state.borrow().decoders.observation_maps(core);
+            maps.iter().chain(&decoder_views).any(|map| {
+                map.core == core
+                    && ranges.iter().any(|&(lo, hi)| {
+                        map.physical < hi && lo < map.physical.saturating_add(map.size as u64)
+                    })
+            })
+        });
         if ranges.is_empty()
             || ranges.len() > 16384
             || limit == 0
             || limit > 1 << 22
             || ranges.iter().any(|&(lo, hi)| lo >= hi || hi > 1 << 32)
-            || self
-                .cpus
-                .iter()
-                .any(|cpu| !matches!(cpu.model(), Model::CortexR5F | Model::CortexA7))
+            || incompatible
         {
-            return Err(
-                "Memory watch requires bounded physical ranges and R5F or A7 processors".into(),
-            );
+            return Err(if observe_reads {
+                "Memory watch requires bounded physical ranges and R5F or A7 processors".into()
+            } else {
+                "Memory write watch requires bounded physical ranges and R5F, A7, or AArch64 processors".into()
+            });
         }
         if self.preservation_active() {
             return Err("A preservation observation conflicts with memory watch".into());
@@ -487,7 +564,7 @@ impl Board {
                 let mut hooks = vec![Hook::Memory {
                     callback: access,
                     data,
-                    read: true,
+                    read: observe_reads,
                     write: true,
                     range: HookRange::Inclusive {
                         begin,
@@ -495,9 +572,9 @@ impl Board {
                     },
                 }];
                 // Instruction hooks compare the virtual program counter, which
-                // only equals the physical range on an MPU/R-profile core with
-                // no MMU. An A-profile fetch of a watched range is not
-                // observable here; data reads and stores are.
+                // equals the physical range on an MPU/R-profile core with no
+                // MMU. An A-profile core observes every fetch once (below) and
+                // translates it through its MMU, as data accesses arrive.
                 if cpu.model() == Model::CortexR5F {
                     hooks.push(Hook::Instruction {
                         callback: fetch,
@@ -518,6 +595,22 @@ impl Board {
                     }
                 }
             }
+            // A fetch is a read: a write-only watch records none, so code
+            // running from a watched range does not fill its record bound.
+            if cpu.model() == Model::CortexA7 && observe_reads {
+                let hook = Hook::Instruction {
+                    callback: translated_fetch,
+                    data,
+                    range: HookRange::All,
+                };
+                match unsafe { cpu.install_hook(hook) } {
+                    Ok(id) => watch.hooks.push((core, id)),
+                    Err(error) => {
+                        self.memory_watch_end(&mut watch)?;
+                        return Err(error);
+                    }
+                }
+            }
         }
         self.physical_memory
             .observation
@@ -533,10 +626,163 @@ impl Board {
     }
 }
 
+/// One architectural instruction entry in scheduler order.
+#[derive(serde::Serialize)]
+pub struct PcEntry {
+    pub core: usize,
+    pub pc: u64,
+    pub size: u32,
+}
+
+#[derive(serde::Serialize)]
+pub struct PcEntries {
+    pub entries: Vec<PcEntry>,
+    pub omitted: u64,
+}
+
+/// Bounded storage shared by instruction observers.
+pub struct PcRecorder {
+    limit: usize,
+    skip: u64,
+    skipped: u64,
+    records: PcEntries,
+}
+
+impl PcRecorder {
+    pub fn new(limit: usize) -> Result<Self, String> {
+        Self::with_skip(limit, 0)
+    }
+
+    /// Record up to `limit` entries after dropping the first `skip`.
+    pub fn with_skip(limit: usize, skip: u64) -> Result<Self, String> {
+        if limit == 0 || limit > 10_000_000 {
+            return Err("PC trace needs a bound between 1 and 10000000 entries".into());
+        }
+        Ok(Self {
+            limit,
+            skip,
+            skipped: 0,
+            records: PcEntries {
+                entries: Vec::new(),
+                omitted: 0,
+            },
+        })
+    }
+
+    pub fn record(&mut self, core: usize, pc: u64, size: u32) {
+        if self.skipped < self.skip {
+            self.skipped += 1;
+            return;
+        }
+        if self.records.entries.len() < self.limit {
+            self.records.entries.push(PcEntry { core, pc, size });
+        } else {
+            self.records.omitted = self.records.omitted.saturating_add(1);
+        }
+    }
+
+    pub fn take(&mut self) -> PcEntries {
+        std::mem::replace(
+            &mut self.records,
+            PcEntries {
+                entries: Vec::new(),
+                omitted: 0,
+            },
+        )
+    }
+}
+
+struct TraceHook {
+    cpu: Weak<dyn Cpu>,
+    hook: HookId,
+    context: Box<TraceContext>,
+}
+struct TraceContext {
+    core: usize,
+    records: Rc<RefCell<PcRecorder>>,
+}
+
+/// Collect a bounded prefix of consecutive instruction entries. Hook ownership
+/// is tied to this value. Dropping it releases the instrumentation.
+pub struct PcTrace {
+    records: Rc<RefCell<PcRecorder>>,
+    hooks: Vec<TraceHook>,
+}
+
+unsafe fn trace_pc(pc: u64, size: u32, context: *mut c_void) {
+    let context = unsafe { &*context.cast::<TraceContext>() };
+    context.records.borrow_mut().record(context.core, pc, size);
+}
+
+impl PcTrace {
+    pub fn take(mut self) -> PcEntries {
+        self.detach();
+        self.records.borrow_mut().take()
+    }
+
+    fn detach(&mut self) {
+        for TraceHook { cpu, hook, context } in self.hooks.drain(..) {
+            if cpu
+                .upgrade()
+                .is_some_and(|cpu| cpu.remove_hook(hook).is_err())
+            {
+                // The CPU still owns a callback pointing at this context.
+                Box::leak(context);
+            }
+        }
+    }
+}
+
+impl Drop for PcTrace {
+    fn drop(&mut self) {
+        self.detach();
+    }
+}
+
+impl Board {
+    pub fn trace_pcs(&self, limit: usize) -> Result<PcTrace, String> {
+        self.trace_pcs_skipping(limit, 0)
+    }
+
+    /// Like [`Self::trace_pcs`], but drops the first `skip` instruction
+    /// entries before recording (tail traces of long boots).
+    pub fn trace_pcs_skipping(&self, limit: usize, skip: u64) -> Result<PcTrace, String> {
+        if self.execution_policy() != fujimod_emulator_cpu::ExecutionPolicy::Exact {
+            return Err("PC tracing requires exact execution policy".into());
+        }
+        let records = Rc::new(RefCell::new(PcRecorder::with_skip(limit, skip)?));
+        let mut trace = PcTrace {
+            records,
+            hooks: Vec::new(),
+        };
+        for (core, cpu) in self.cpus.iter().enumerate() {
+            let mut context = Box::new(TraceContext {
+                core,
+                records: trace.records.clone(),
+            });
+            let hook = unsafe {
+                cpu.install_hook(Hook::Instruction {
+                    callback: trace_pc,
+                    data: (&mut *context as *mut TraceContext).cast(),
+                    range: HookRange::All,
+                })
+            }?;
+            trace.hooks.push(TraceHook {
+                cpu: Rc::downgrade(cpu),
+                hook,
+                context,
+            });
+        }
+        Ok(trace)
+    }
+}
+
 /// Repeated entry observations stop before the selected instruction. Resume
 /// executes that instruction once, even when it is itself a loop target.
 pub(super) struct EntryPoints {
     addresses: RefCell<Vec<u64>>,
+    /// The addresses requested with bit 0 set: Thumb entries, reported as requested.
+    thumb: RefCell<Vec<u64>>,
     pause: Rc<Cell<bool>>,
     event: RefCell<Option<u64>>,
     skip: Cell<Option<u64>>,
@@ -550,7 +796,8 @@ impl EntryPoints {
             self.skip.set(None);
             return false;
         }
-        self.event.replace(Some(pc));
+        let thumb = self.thumb.borrow().binary_search(&pc).is_ok();
+        self.event.replace(Some(pc | u64::from(thumb)));
         self.skip.set(Some(pc));
         self.pause.set(true);
         true
@@ -576,7 +823,9 @@ impl InstructionPoints {
     pub fn event(&self) -> Option<u64> {
         self.entry.event.borrow_mut().take()
     }
+    /// `observed_pc` is the reported event, with bit 0 set for a Thumb entry.
     pub fn resume(&self, current_pc: u64, observed_pc: u64) {
+        let observed_pc = observed_pc & !1;
         self.entry
             .skip
             .set((current_pc == observed_pc).then_some(observed_pc));
@@ -589,6 +838,9 @@ impl super::State {
         pc: u64,
         cpu: &dyn Cpu,
     ) -> Result<bool, String> {
+        if self.entry_points[core].is_empty() {
+            return Ok(false);
+        }
         self.entry_points[core].retain(|entry| entry.strong_count() != 0);
         for entry in self.entry_points[core].iter().filter_map(Weak::upgrade) {
             if entry.hit(pc) {
@@ -610,6 +862,7 @@ impl Board {
             cpu: Rc::downgrade(&self.cpus[core]),
             entry: Rc::new(EntryPoints {
                 addresses: RefCell::new(vec![]),
+                thumb: RefCell::new(vec![]),
                 pause: self.host_pause.clone(),
                 event: RefCell::new(None),
                 skip: Cell::new(None),
@@ -627,7 +880,10 @@ impl Board {
         }
         Ok(points)
     }
-    /// Replace the active addresses, installing hooks only for new ones.
+    /// Replace the active addresses, installing hooks only for new ones. An
+    /// address with bit 0 set is a Thumb entry in interworking form (a Thumb
+    /// function pointer): it observes the instruction at the even address and
+    /// its events keep bit 0.
     pub fn instruction_points_update(
         &self,
         core: usize,
@@ -635,11 +891,22 @@ impl Board {
         mut addresses: Vec<u64>,
     ) -> Result<(), String> {
         let cpu = self.cpu(core)?;
-        if addresses.len() > MAX_INSTRUCTION_POINTS || addresses.iter().any(|pc| pc & 1 != 0) {
-            return Err("Instruction points require bounded aligned addresses".into());
+        if addresses.len() > MAX_INSTRUCTION_POINTS {
+            return Err("Instruction points require a bounded address set".into());
+        }
+        let mut thumb: Vec<u64> = addresses
+            .iter()
+            .filter(|pc| *pc & 1 != 0)
+            .map(|pc| pc & !1)
+            .collect();
+        thumb.sort_unstable();
+        thumb.dedup();
+        for pc in &mut addresses {
+            *pc &= !1;
         }
         addresses.sort_unstable();
         addresses.dedup();
+        *points.entry.thumb.borrow_mut() = thumb;
         // A skip belongs to the stop it resumes from. Once its address leaves
         // the active set, or the host has moved the core elsewhere, it would
         // otherwise swallow that address's next hit.
@@ -849,9 +1116,11 @@ impl Board {
             hooks: vec![],
         });
         for (core, cpu) in self.cpus.iter().enumerate() {
-            if cpu.model() != Model::CortexR5F {
+            // Watched entries are program-counter addresses; an A-profile
+            // core matches them before its MMU translation.
+            if !matches!(cpu.model(), Model::CortexR5F | Model::CortexA7) {
                 self.function_watch_end(&mut watch)?;
-                return Err("Function watch requires R-profile processors".into());
+                return Err("Function watch requires ARMv7 R- or A-profile processors".into());
             }
             watch.contexts.push(Box::new(FunctionContext {
                 state: Rc::downgrade(&self.state),
@@ -892,5 +1161,41 @@ impl Board {
             self.cpus[core].remove_hook(hook)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod recorder_tests {
+    use super::PcRecorder;
+
+    #[test]
+    fn skip_drops_leading_entries_before_recording() {
+        let mut recorder = PcRecorder::with_skip(2, 3).unwrap();
+        for pc in 0..8u64 {
+            recorder.record(0, 0x1000 + pc * 4, 4);
+        }
+        let entries = recorder.take();
+        assert_eq!(
+            entries
+                .entries
+                .iter()
+                .map(|entry| entry.pc)
+                .collect::<Vec<_>>(),
+            vec![0x100c, 0x1010]
+        );
+        assert_eq!(entries.omitted, 3);
+    }
+
+    #[test]
+    fn skipped_entries_do_not_count_as_omitted() {
+        let mut recorder = PcRecorder::with_skip(1, 100).unwrap();
+        for _ in 0..50 {
+            recorder.record(0, 0x1000, 4);
+        }
+        let entries = recorder.take();
+        assert!(entries.entries.is_empty());
+        assert_eq!(entries.omitted, 0);
+        assert!(PcRecorder::new(10).is_ok());
+        assert!(PcRecorder::with_skip(0, 0).is_err());
     }
 }

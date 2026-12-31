@@ -1,5 +1,1459 @@
 [
   {
+    "firmware_id": "gfx100ii-250",
+    "proofs": [
+      {
+        "source": {
+          "dat_offset": 524988,
+          "size": 123584,
+          "compression": "raw",
+          "decoded_size": 123584,
+          "sha256": "61cffb8823bf3086155cdbbef2d5a4f5e72c8bb57c17180758dfd1df519fc242"
+        },
+        "offset": 0,
+        "size": 32768,
+        "sha256": "c746d657769b66afd6f4fa02d5536bd53e63e133f5a0667a1c0ab54ee64dac36"
+      }
+    ],
+    "initialization": {
+      "kind": "xp5"
+    }
+  },
+  {
+    "firmware_id": "gfx100rf-113",
+    "proofs": [
+      {
+        "source": {
+          "dat_offset": 787132,
+          "size": 123584,
+          "compression": "raw",
+          "decoded_size": 123584,
+          "sha256": "5575d75c31a2cb99d9d5d2a004c8469041948732bbac129939f10e836c7bde37"
+        },
+        "offset": 122232,
+        "size": 8,
+        "sha256": "41db1d28e3bf3479aa3a49646ee0e016ae0de9b295533fb5d61e0bd1a5751bde"
+      },
+      {
+        "source": {
+          "dat_offset": 787132,
+          "size": 123584,
+          "compression": "raw",
+          "decoded_size": 123584,
+          "sha256": "5575d75c31a2cb99d9d5d2a004c8469041948732bbac129939f10e836c7bde37"
+        },
+        "offset": 122240,
+        "size": 12,
+        "sha256": "a4274afaa963e918e6bc13e5da8135abb3eb21789f44de5b070a6a87dfa94b63"
+      },
+      {
+        "source": {
+          "dat_offset": 787132,
+          "size": 123584,
+          "compression": "raw",
+          "decoded_size": 123584,
+          "sha256": "5575d75c31a2cb99d9d5d2a004c8469041948732bbac129939f10e836c7bde37"
+        },
+        "offset": 122272,
+        "size": 8,
+        "sha256": "9bb31e50c9e4b1e6d3afbc308de8dce185c4ece3c405e5fc1e3b97b52d26c6a0"
+      },
+      {
+        "source": {
+          "dat_offset": 787132,
+          "size": 123584,
+          "compression": "raw",
+          "decoded_size": 123584,
+          "sha256": "5575d75c31a2cb99d9d5d2a004c8469041948732bbac129939f10e836c7bde37"
+        },
+        "offset": 122280,
+        "size": 8,
+        "sha256": "26e76e94edb247fa7ec09c85ff026bc7e22ffe0c59b8893f8f72552d1b0a520c"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 576908,
+        "size": 92,
+        "sha256": "93195b33a0e6ea9544f8fc71c135248b9979c22c49460a4a6870a400472f36a0"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 593344,
+        "size": 24,
+        "sha256": "f3983de251b1d56e0a07d5d8b303e3a4562976cb601e5a1bf6a62359b04a4f36"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 594200,
+        "size": 24,
+        "sha256": "b7e979bba873c59048b594fbf9c8842beb89f7f4cb5eca7fa8afe6a63835a761"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 761024,
+        "size": 288,
+        "sha256": "ded4d41eb881fee61618a56430a6fd45d1ff501dc8cde6aa58dbc7db9eabb645"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 761472,
+        "size": 640,
+        "sha256": "061dad081d6f3589b8a0c01d7f740ff6fa7d03a7597c4aa0290cf26c3cf2c4e0"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 761552,
+        "size": 4,
+        "sha256": "9d08e3d41b885e2966051dd855d8cf8f127c653872ea79c736149c4dc7422a69"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 761564,
+        "size": 4,
+        "sha256": "40565d1a3c5de7750c59555170d9b0241220492c8b7e1c0585a709c5887ae7d1"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 761576,
+        "size": 4,
+        "sha256": "e645d4fb705e121e93af844caad292b40ab9469f869d0672dd1b47e6e5f0edae"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 761588,
+        "size": 4,
+        "sha256": "7fb5581f9e81e5f9b9601afae2ec015ca382921c4fa03a39c39bbebf7ac93c20"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 761600,
+        "size": 4,
+        "sha256": "f52bf2245c1752e71c8d39c221d2ae11b89f21a487e104b2f0208caece979f2d"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 761620,
+        "size": 4,
+        "sha256": "30e9b39469edba901763abc6e3bcf021b0ff2a5e18ffd35a731ee6a34cd95032"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 761632,
+        "size": 4,
+        "sha256": "ff2212e991a70153a7289ba391be92c6bc3c6823a94a4e3308ef39a4e7d9d4d0"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 761644,
+        "size": 4,
+        "sha256": "224f1282ec2bb13416fe4954c7e81925f837a82279016ed9412e255ded802b9d"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 761656,
+        "size": 4,
+        "sha256": "cc09723b4cf3010d9e591e09eb2929333575d2a806b6b3716253934fcc6c0f52"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 761668,
+        "size": 4,
+        "sha256": "b8268037c77403e13baab628fa16fff400c15b66f32fdef8f3d2f85ab51946fd"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 761680,
+        "size": 36,
+        "sha256": "4c902706bfaa1fb11c89ca3bbafd0e7169aa3485690d639d9f22575131639f8f"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 762112,
+        "size": 264,
+        "sha256": "4b9b5cde7bef53b546436e32e7f911e74f282f958d35622a1aaf947137de4b75"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 763808,
+        "size": 92,
+        "sha256": "6b950a60611256513086d0ab6aecdb11656c3ac53175e044756e0f5317bf744e"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 764204,
+        "size": 92,
+        "sha256": "a93e78946dcbe34ec1d428e638a872b5acb8d4ca09d7af9f9550e55f256c8959"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 764296,
+        "size": 80,
+        "sha256": "364b3a38a3df53f66833b9482618edb6c3abc3f3650a6d7d0e519d15371ba9e7"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 764544,
+        "size": 40,
+        "sha256": "4561477f1a4e6ac9b146eb261dbeb75e3c4202d5e96c0ab1da3e58112bebf6c1"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 766216,
+        "size": 172,
+        "sha256": "bfffda698792e76f2d2241bcd09eef833c935a1e423aae226891a45dd8a7e8b6"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 1613512,
+        "size": 24,
+        "sha256": "8e527fe8ebacaa9484bdab83625d0c6980d2845d908faab58eb86bd6f4521d7e"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 1615584,
+        "size": 24,
+        "sha256": "ff791747f0cee8649d3f05b464ceb2d2b8b24a6eb8fdc7307be4ce79c508cafd"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 1615704,
+        "size": 24,
+        "sha256": "227400e377fb6daa45bae73fc8c9b122de5032ad030aeeba5c1b013b292c0ec2"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 1615824,
+        "size": 24,
+        "sha256": "864ae40c62d03976b65aef189ba22133e1d36cdae6f7b9eea7c1c795776d3c93"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "12dfd85eadbb043531d4eee849cc1feae9dfae742246a5613e43dab82702f942"
+        },
+        "offset": 1615944,
+        "size": 24,
+        "sha256": "0ce67953506a8ee6c5dbd93c7abc6e250adf097f562b954f739677afc60909d5"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553188,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "fa93654fd92de9d1a556f8f1f8547f8fcddf44ac58327e3b05a6369760f7c899"
+        },
+        "offset": 2817132,
+        "size": 24,
+        "sha256": "f3983de251b1d56e0a07d5d8b303e3a4562976cb601e5a1bf6a62359b04a4f36"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553188,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "fa93654fd92de9d1a556f8f1f8547f8fcddf44ac58327e3b05a6369760f7c899"
+        },
+        "offset": 2817988,
+        "size": 24,
+        "sha256": "b7e979bba873c59048b594fbf9c8842beb89f7f4cb5eca7fa8afe6a63835a761"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553188,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "fa93654fd92de9d1a556f8f1f8547f8fcddf44ac58327e3b05a6369760f7c899"
+        },
+        "offset": 2969932,
+        "size": 36,
+        "sha256": "9c12548b2d560309b0251c08e91ea4661b4dc7b954abfab88203702242f8fc79"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553188,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "fa93654fd92de9d1a556f8f1f8547f8fcddf44ac58327e3b05a6369760f7c899"
+        },
+        "offset": 2972456,
+        "size": 92,
+        "sha256": "cba1f16b5c017abaf285ae16cd32557b246107f88ee33d9586dd52c1e229effc"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553188,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "fa93654fd92de9d1a556f8f1f8547f8fcddf44ac58327e3b05a6369760f7c899"
+        },
+        "offset": 2972548,
+        "size": 80,
+        "sha256": "932b870b6cca7069d7c00228087b00db99d494e821207f1648ffd647042dfe74"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553188,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "fa93654fd92de9d1a556f8f1f8547f8fcddf44ac58327e3b05a6369760f7c899"
+        },
+        "offset": 2972796,
+        "size": 40,
+        "sha256": "c812b64b0418b1a0cf8380060c27d8a3cc0d1257a78ed2f5fe816b6835791086"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553188,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "fa93654fd92de9d1a556f8f1f8547f8fcddf44ac58327e3b05a6369760f7c899"
+        },
+        "offset": 2974468,
+        "size": 172,
+        "sha256": "0a1de5016567ead592a9b11b05211dc5f5c03201bf65755e9ba13080eaa86734"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553188,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "fa93654fd92de9d1a556f8f1f8547f8fcddf44ac58327e3b05a6369760f7c899"
+        },
+        "offset": 2991540,
+        "size": 116,
+        "sha256": "d4fc57576d79d444c94821afba37dbdede65d3ddda6e088907619740d7eb0e72"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553188,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "fa93654fd92de9d1a556f8f1f8547f8fcddf44ac58327e3b05a6369760f7c899"
+        },
+        "offset": 2992256,
+        "size": 116,
+        "sha256": "ff5218e2c77ea119dcdfa2d38b637567fd23dd0796b4f71c179b1866dd3884f7"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553188,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "fa93654fd92de9d1a556f8f1f8547f8fcddf44ac58327e3b05a6369760f7c899"
+        },
+        "offset": 8521352,
+        "size": 144,
+        "sha256": "f0ae9f810f345b25084c0146beb1ee1299a46a4ad35f287694528e7b0f331efc"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553188,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "fa93654fd92de9d1a556f8f1f8547f8fcddf44ac58327e3b05a6369760f7c899"
+        },
+        "offset": 8521496,
+        "size": 120,
+        "sha256": "a04b00620e88ce7d297889c098b2e2cbbaa9a1fc06cc8a3a2926627076684db5"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553188,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "fa93654fd92de9d1a556f8f1f8547f8fcddf44ac58327e3b05a6369760f7c899"
+        },
+        "offset": 8521616,
+        "size": 60,
+        "sha256": "501c48a0d9867428a4d756f88f893d73745cfb93fba6c12acbb25e6537848e12"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553188,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "fa93654fd92de9d1a556f8f1f8547f8fcddf44ac58327e3b05a6369760f7c899"
+        },
+        "offset": 8521680,
+        "size": 72,
+        "sha256": "62dad65c56bf2f786ad11fe76f4af143fa5a4d38f1761983fbe84c12dec23b47"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553188,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "fa93654fd92de9d1a556f8f1f8547f8fcddf44ac58327e3b05a6369760f7c899"
+        },
+        "offset": 8612032,
+        "size": 64,
+        "sha256": "1e3634dc03f158c278d7a5a40255765558a4324ef75bfad5fd51b406f0a1f541"
+      },
+      {
+        "source": {
+          "dat_offset": 16384700,
+          "size": 9817383,
+          "compression": "method4",
+          "decoded_size": 22974464,
+          "sha256": "7dfcd3e834c31dd58a70299c8d337dbe3da0ce3adf8df404271b8dbdc50e78dd"
+        },
+        "offset": 9618000,
+        "size": 312,
+        "sha256": "1a94d630484c1fde420f1c0b314112937607b0ebaac8768c0f9bc5e8c7dea5e6"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 5196,
+        "size": 28,
+        "sha256": "17de0cf791b62abdcdc3d6c726f9e40f8042097c84494ed98cc7db6c7f23b794"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 108900,
+        "size": 20,
+        "sha256": "9940adbd2e654a8756eb761c4a08fa6129b6d5d241307886f509e29ed8914d8e"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 108916,
+        "size": 20,
+        "sha256": "0e165294c21e4fba1f455ae62ee7fece21e14c0c069c9fd064301d857cc51e5f"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 108932,
+        "size": 20,
+        "sha256": "0a2a8d601231b45829b7f61b8ee741946d60b31216242ad80c4de46060def285"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 108952,
+        "size": 20,
+        "sha256": "672bbca61a37fcfb53e469dd8f9627771ad65fa96f665c07f4e852efd0c40008"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 108972,
+        "size": 20,
+        "sha256": "b4eefd0bb4fac803b68ede5dc6d94f6b0997ac904b8c1c75cc360f1c75c53686"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 108992,
+        "size": 20,
+        "sha256": "26564265690d336f3fff779f93bb2105407fe2f5f98e52ef3bc07ebc83d3b931"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 109036,
+        "size": 20,
+        "sha256": "208b0b28dbf219931bc7803ece87a6f4b95b55633fd937c9730bab5d6afecd09"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 112928,
+        "size": 28,
+        "sha256": "54136f3d7bf06b31aa2e2f3ccab5ecb049974d1d5c6eee2f370d51a5e8fd8c12"
+      }
+    ],
+    "initialization": {
+      "kind": "xp5"
+    }
+  },
+  {
+    "firmware_id": "gfx100rf-114",
+    "proofs": [
+      {
+        "source": {
+          "dat_offset": 787132,
+          "size": 123584,
+          "compression": "raw",
+          "decoded_size": 123584,
+          "sha256": "5575d75c31a2cb99d9d5d2a004c8469041948732bbac129939f10e836c7bde37"
+        },
+        "offset": 122232,
+        "size": 8,
+        "sha256": "41db1d28e3bf3479aa3a49646ee0e016ae0de9b295533fb5d61e0bd1a5751bde"
+      },
+      {
+        "source": {
+          "dat_offset": 787132,
+          "size": 123584,
+          "compression": "raw",
+          "decoded_size": 123584,
+          "sha256": "5575d75c31a2cb99d9d5d2a004c8469041948732bbac129939f10e836c7bde37"
+        },
+        "offset": 122240,
+        "size": 12,
+        "sha256": "a4274afaa963e918e6bc13e5da8135abb3eb21789f44de5b070a6a87dfa94b63"
+      },
+      {
+        "source": {
+          "dat_offset": 787132,
+          "size": 123584,
+          "compression": "raw",
+          "decoded_size": 123584,
+          "sha256": "5575d75c31a2cb99d9d5d2a004c8469041948732bbac129939f10e836c7bde37"
+        },
+        "offset": 122272,
+        "size": 8,
+        "sha256": "9bb31e50c9e4b1e6d3afbc308de8dce185c4ece3c405e5fc1e3b97b52d26c6a0"
+      },
+      {
+        "source": {
+          "dat_offset": 787132,
+          "size": 123584,
+          "compression": "raw",
+          "decoded_size": 123584,
+          "sha256": "5575d75c31a2cb99d9d5d2a004c8469041948732bbac129939f10e836c7bde37"
+        },
+        "offset": 122280,
+        "size": 8,
+        "sha256": "26e76e94edb247fa7ec09c85ff026bc7e22ffe0c59b8893f8f72552d1b0a520c"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 576908,
+        "size": 92,
+        "sha256": "93195b33a0e6ea9544f8fc71c135248b9979c22c49460a4a6870a400472f36a0"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 593344,
+        "size": 24,
+        "sha256": "f3983de251b1d56e0a07d5d8b303e3a4562976cb601e5a1bf6a62359b04a4f36"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 594200,
+        "size": 24,
+        "sha256": "b7e979bba873c59048b594fbf9c8842beb89f7f4cb5eca7fa8afe6a63835a761"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 761024,
+        "size": 288,
+        "sha256": "ded4d41eb881fee61618a56430a6fd45d1ff501dc8cde6aa58dbc7db9eabb645"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 761472,
+        "size": 640,
+        "sha256": "061dad081d6f3589b8a0c01d7f740ff6fa7d03a7597c4aa0290cf26c3cf2c4e0"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 761552,
+        "size": 4,
+        "sha256": "9d08e3d41b885e2966051dd855d8cf8f127c653872ea79c736149c4dc7422a69"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 761564,
+        "size": 4,
+        "sha256": "40565d1a3c5de7750c59555170d9b0241220492c8b7e1c0585a709c5887ae7d1"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 761576,
+        "size": 4,
+        "sha256": "e645d4fb705e121e93af844caad292b40ab9469f869d0672dd1b47e6e5f0edae"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 761588,
+        "size": 4,
+        "sha256": "7fb5581f9e81e5f9b9601afae2ec015ca382921c4fa03a39c39bbebf7ac93c20"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 761600,
+        "size": 4,
+        "sha256": "f52bf2245c1752e71c8d39c221d2ae11b89f21a487e104b2f0208caece979f2d"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 761620,
+        "size": 4,
+        "sha256": "30e9b39469edba901763abc6e3bcf021b0ff2a5e18ffd35a731ee6a34cd95032"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 761632,
+        "size": 4,
+        "sha256": "ff2212e991a70153a7289ba391be92c6bc3c6823a94a4e3308ef39a4e7d9d4d0"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 761644,
+        "size": 4,
+        "sha256": "224f1282ec2bb13416fe4954c7e81925f837a82279016ed9412e255ded802b9d"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 761656,
+        "size": 4,
+        "sha256": "cc09723b4cf3010d9e591e09eb2929333575d2a806b6b3716253934fcc6c0f52"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 761668,
+        "size": 4,
+        "sha256": "b8268037c77403e13baab628fa16fff400c15b66f32fdef8f3d2f85ab51946fd"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 761680,
+        "size": 36,
+        "sha256": "4c902706bfaa1fb11c89ca3bbafd0e7169aa3485690d639d9f22575131639f8f"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 762112,
+        "size": 264,
+        "sha256": "4b9b5cde7bef53b546436e32e7f911e74f282f958d35622a1aaf947137de4b75"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 763808,
+        "size": 92,
+        "sha256": "6b950a60611256513086d0ab6aecdb11656c3ac53175e044756e0f5317bf744e"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 764204,
+        "size": 92,
+        "sha256": "a93e78946dcbe34ec1d428e638a872b5acb8d4ca09d7af9f9550e55f256c8959"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 764296,
+        "size": 80,
+        "sha256": "364b3a38a3df53f66833b9482618edb6c3abc3f3650a6d7d0e519d15371ba9e7"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 764544,
+        "size": 40,
+        "sha256": "4561477f1a4e6ac9b146eb261dbeb75e3c4202d5e96c0ab1da3e58112bebf6c1"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 766216,
+        "size": 172,
+        "sha256": "bfffda698792e76f2d2241bcd09eef833c935a1e423aae226891a45dd8a7e8b6"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 1613512,
+        "size": 24,
+        "sha256": "8e527fe8ebacaa9484bdab83625d0c6980d2845d908faab58eb86bd6f4521d7e"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 1615584,
+        "size": 24,
+        "sha256": "ff791747f0cee8649d3f05b464ceb2d2b8b24a6eb8fdc7307be4ce79c508cafd"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 1615704,
+        "size": 24,
+        "sha256": "227400e377fb6daa45bae73fc8c9b122de5032ad030aeeba5c1b013b292c0ec2"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 1615824,
+        "size": 24,
+        "sha256": "864ae40c62d03976b65aef189ba22133e1d36cdae6f7b9eea7c1c795776d3c93"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1173679,
+          "compression": "method4",
+          "decoded_size": 2141152,
+          "sha256": "31abf3f6e567bb4bbad4655e9517adeef5e99d6cec48c9deb29e39a8e3041106"
+        },
+        "offset": 1615944,
+        "size": 24,
+        "sha256": "0ce67953506a8ee6c5dbd93c7abc6e250adf097f562b954f739677afc60909d5"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553206,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "e2070f5bef7bfe91695457161a0942b67c8b3e9b6926bc4b2ff07a5eba49888a"
+        },
+        "offset": 2817132,
+        "size": 24,
+        "sha256": "f3983de251b1d56e0a07d5d8b303e3a4562976cb601e5a1bf6a62359b04a4f36"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553206,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "e2070f5bef7bfe91695457161a0942b67c8b3e9b6926bc4b2ff07a5eba49888a"
+        },
+        "offset": 2817988,
+        "size": 24,
+        "sha256": "b7e979bba873c59048b594fbf9c8842beb89f7f4cb5eca7fa8afe6a63835a761"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553206,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "e2070f5bef7bfe91695457161a0942b67c8b3e9b6926bc4b2ff07a5eba49888a"
+        },
+        "offset": 2969932,
+        "size": 36,
+        "sha256": "9c12548b2d560309b0251c08e91ea4661b4dc7b954abfab88203702242f8fc79"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553206,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "e2070f5bef7bfe91695457161a0942b67c8b3e9b6926bc4b2ff07a5eba49888a"
+        },
+        "offset": 2972456,
+        "size": 92,
+        "sha256": "cba1f16b5c017abaf285ae16cd32557b246107f88ee33d9586dd52c1e229effc"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553206,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "e2070f5bef7bfe91695457161a0942b67c8b3e9b6926bc4b2ff07a5eba49888a"
+        },
+        "offset": 2972548,
+        "size": 80,
+        "sha256": "932b870b6cca7069d7c00228087b00db99d494e821207f1648ffd647042dfe74"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553206,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "e2070f5bef7bfe91695457161a0942b67c8b3e9b6926bc4b2ff07a5eba49888a"
+        },
+        "offset": 2972796,
+        "size": 40,
+        "sha256": "c812b64b0418b1a0cf8380060c27d8a3cc0d1257a78ed2f5fe816b6835791086"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553206,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "e2070f5bef7bfe91695457161a0942b67c8b3e9b6926bc4b2ff07a5eba49888a"
+        },
+        "offset": 2974468,
+        "size": 172,
+        "sha256": "2b3d5cc033f5f64905545abb7ef2f9935ca4ef5db4d520936f69873d3cb5533d"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553206,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "e2070f5bef7bfe91695457161a0942b67c8b3e9b6926bc4b2ff07a5eba49888a"
+        },
+        "offset": 2991540,
+        "size": 116,
+        "sha256": "d4fc57576d79d444c94821afba37dbdede65d3ddda6e088907619740d7eb0e72"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553206,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "e2070f5bef7bfe91695457161a0942b67c8b3e9b6926bc4b2ff07a5eba49888a"
+        },
+        "offset": 2992256,
+        "size": 116,
+        "sha256": "ff5218e2c77ea119dcdfa2d38b637567fd23dd0796b4f71c179b1866dd3884f7"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553206,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "e2070f5bef7bfe91695457161a0942b67c8b3e9b6926bc4b2ff07a5eba49888a"
+        },
+        "offset": 8521352,
+        "size": 144,
+        "sha256": "f0ae9f810f345b25084c0146beb1ee1299a46a4ad35f287694528e7b0f331efc"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553206,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "e2070f5bef7bfe91695457161a0942b67c8b3e9b6926bc4b2ff07a5eba49888a"
+        },
+        "offset": 8521496,
+        "size": 120,
+        "sha256": "a04b00620e88ce7d297889c098b2e2cbbaa9a1fc06cc8a3a2926627076684db5"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553206,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "e2070f5bef7bfe91695457161a0942b67c8b3e9b6926bc4b2ff07a5eba49888a"
+        },
+        "offset": 8521616,
+        "size": 60,
+        "sha256": "501c48a0d9867428a4d756f88f893d73745cfb93fba6c12acbb25e6537848e12"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553206,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "e2070f5bef7bfe91695457161a0942b67c8b3e9b6926bc4b2ff07a5eba49888a"
+        },
+        "offset": 8521680,
+        "size": 72,
+        "sha256": "62dad65c56bf2f786ad11fe76f4af143fa5a4d38f1761983fbe84c12dec23b47"
+      },
+      {
+        "source": {
+          "dat_offset": 8782524,
+          "size": 7553206,
+          "compression": "method4",
+          "decoded_size": 27462872,
+          "sha256": "e2070f5bef7bfe91695457161a0942b67c8b3e9b6926bc4b2ff07a5eba49888a"
+        },
+        "offset": 8612032,
+        "size": 64,
+        "sha256": "1e3634dc03f158c278d7a5a40255765558a4324ef75bfad5fd51b406f0a1f541"
+      },
+      {
+        "source": {
+          "dat_offset": 16384700,
+          "size": 9817438,
+          "compression": "method4",
+          "decoded_size": 22974464,
+          "sha256": "5663c0b6dc9bf3a5c0842a158677421c24631738c38e2ae92b3bc4faae685d47"
+        },
+        "offset": 9618000,
+        "size": 312,
+        "sha256": "1a94d630484c1fde420f1c0b314112937607b0ebaac8768c0f9bc5e8c7dea5e6"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 5196,
+        "size": 28,
+        "sha256": "17de0cf791b62abdcdc3d6c726f9e40f8042097c84494ed98cc7db6c7f23b794"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 108900,
+        "size": 20,
+        "sha256": "9940adbd2e654a8756eb761c4a08fa6129b6d5d241307886f509e29ed8914d8e"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 108916,
+        "size": 20,
+        "sha256": "0e165294c21e4fba1f455ae62ee7fece21e14c0c069c9fd064301d857cc51e5f"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 108932,
+        "size": 20,
+        "sha256": "0a2a8d601231b45829b7f61b8ee741946d60b31216242ad80c4de46060def285"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 108952,
+        "size": 20,
+        "sha256": "672bbca61a37fcfb53e469dd8f9627771ad65fa96f665c07f4e852efd0c40008"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 108972,
+        "size": 20,
+        "sha256": "b4eefd0bb4fac803b68ede5dc6d94f6b0997ac904b8c1c75cc360f1c75c53686"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 108992,
+        "size": 20,
+        "sha256": "26564265690d336f3fff779f93bb2105407fe2f5f98e52ef3bc07ebc83d3b931"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 109036,
+        "size": 20,
+        "sha256": "208b0b28dbf219931bc7803ece87a6f4b95b55633fd937c9730bab5d6afecd09"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "453adf891e782334a16dbbd8d95353b4a5c24ada6beadc683ed1f6c07fce97dd"
+        },
+        "offset": 112928,
+        "size": 28,
+        "sha256": "54136f3d7bf06b31aa2e2f3ccab5ecb049974d1d5c6eee2f370d51a5e8fd8c12"
+      }
+    ],
+    "initialization": {
+      "kind": "xp5"
+    }
+  },
+  {
+    "firmware_id": "gfx100s-213",
+    "proofs": [
+      {
+        "source": {
+          "dat_offset": 2490996,
+          "size": 3932160,
+          "compression": "method4",
+          "decoded_size": 8389100,
+          "sha256": "eb5372dfda41009b969ccf148f031b3976230a6a9d249d0ea3d0588e6feab157"
+        },
+        "offset": 5842284,
+        "size": 40,
+        "sha256": "d7644b4ea00e18d69bc29907471978ba482df57195d9c7e646fd8bf122a5ff8b"
+      },
+      {
+        "source": {
+          "dat_offset": 131700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "e067903cb047a9e8d1e9d3b88518cefdcf655e5ed4d7b810c58eb4696d9befa8"
+        },
+        "offset": 5624,
+        "size": 192,
+        "sha256": "d17cc6070fc5e03c596c22e251fb7e11f6f7622bcfb1343f28adf06a70b53021"
+      },
+      {
+        "source": {
+          "dat_offset": 131700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "e067903cb047a9e8d1e9d3b88518cefdcf655e5ed4d7b810c58eb4696d9befa8"
+        },
+        "offset": 19500,
+        "size": 32,
+        "sha256": "53ee3b3cb9aa649e102d72b2f691b2f70f02d82bbc71f776b4f4935e49747ab5"
+      },
+      {
+        "source": {
+          "dat_offset": 131700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "e067903cb047a9e8d1e9d3b88518cefdcf655e5ed4d7b810c58eb4696d9befa8"
+        },
+        "offset": 19308,
+        "size": 192,
+        "sha256": "e44cbd6250c4dc357d764920f0d9bc7780279d4e2fda68b47680ef418ef4b0b6"
+      },
+      {
+        "source": {
+          "dat_offset": 131700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "e067903cb047a9e8d1e9d3b88518cefdcf655e5ed4d7b810c58eb4696d9befa8"
+        },
+        "offset": 17744,
+        "size": 232,
+        "sha256": "e1ea214eb96ad579af03119c91b9b9d2f3cb982079c96e4a24465aa46b6b0a6d"
+      },
+      {
+        "source": {
+          "dat_offset": 131700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "e067903cb047a9e8d1e9d3b88518cefdcf655e5ed4d7b810c58eb4696d9befa8"
+        },
+        "offset": 21136,
+        "size": 24,
+        "sha256": "d8481dd0090820dd4f3229d398311644a73fcda844a6c2035fc3b91f38bf7cf6"
+      },
+      {
+        "source": {
+          "dat_offset": 131700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "e067903cb047a9e8d1e9d3b88518cefdcf655e5ed4d7b810c58eb4696d9befa8"
+        },
+        "offset": 42712,
+        "size": 28,
+        "sha256": "72d129ee9792644bc280024aec768a3dd59944e392b03046c4631711d7ce0145"
+      }
+    ],
+    "initialization": {
+      "kind": "stock_gpio",
+      "ports": [
+        {
+          "port": 14,
+          "proof": 6
+        }
+      ]
+    }
+  },
+  {
     "firmware_id": "gfx50r-311",
     "proofs": [
       {
@@ -1698,6 +3152,662 @@
     }
   },
   {
+    "firmware_id": "xe5-112",
+    "proofs": [
+      {
+        "source": {
+          "dat_offset": 262844,
+          "size": 131072,
+          "compression": "raw",
+          "decoded_size": 131072,
+          "sha256": "64b490d8313dacdd52a1a25066d8e8bc5d25e14e7a25c364ee06ae268e0bc44b"
+        },
+        "offset": 28184,
+        "size": 24,
+        "sha256": "f3983de251b1d56e0a07d5d8b303e3a4562976cb601e5a1bf6a62359b04a4f36"
+      },
+      {
+        "source": {
+          "dat_offset": 262844,
+          "size": 131072,
+          "compression": "raw",
+          "decoded_size": 131072,
+          "sha256": "64b490d8313dacdd52a1a25066d8e8bc5d25e14e7a25c364ee06ae268e0bc44b"
+        },
+        "offset": 29040,
+        "size": 24,
+        "sha256": "b7e979bba873c59048b594fbf9c8842beb89f7f4cb5eca7fa8afe6a63835a761"
+      },
+      {
+        "source": {
+          "dat_offset": 787132,
+          "size": 123584,
+          "compression": "raw",
+          "decoded_size": 123584,
+          "sha256": "f6fd863952976e96a6ffa4cb90663164e41a79bbe00806a5fbf9fee32c9e0ef5"
+        },
+        "offset": 122240,
+        "size": 8,
+        "sha256": "41db1d28e3bf3479aa3a49646ee0e016ae0de9b295533fb5d61e0bd1a5751bde"
+      },
+      {
+        "source": {
+          "dat_offset": 787132,
+          "size": 123584,
+          "compression": "raw",
+          "decoded_size": 123584,
+          "sha256": "f6fd863952976e96a6ffa4cb90663164e41a79bbe00806a5fbf9fee32c9e0ef5"
+        },
+        "offset": 122248,
+        "size": 12,
+        "sha256": "a4274afaa963e918e6bc13e5da8135abb3eb21789f44de5b070a6a87dfa94b63"
+      },
+      {
+        "source": {
+          "dat_offset": 787132,
+          "size": 123584,
+          "compression": "raw",
+          "decoded_size": 123584,
+          "sha256": "f6fd863952976e96a6ffa4cb90663164e41a79bbe00806a5fbf9fee32c9e0ef5"
+        },
+        "offset": 122280,
+        "size": 8,
+        "sha256": "9bb31e50c9e4b1e6d3afbc308de8dce185c4ece3c405e5fc1e3b97b52d26c6a0"
+      },
+      {
+        "source": {
+          "dat_offset": 787132,
+          "size": 123584,
+          "compression": "raw",
+          "decoded_size": 123584,
+          "sha256": "f6fd863952976e96a6ffa4cb90663164e41a79bbe00806a5fbf9fee32c9e0ef5"
+        },
+        "offset": 122288,
+        "size": 8,
+        "sha256": "26e76e94edb247fa7ec09c85ff026bc7e22ffe0c59b8893f8f72552d1b0a520c"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 602892,
+        "size": 92,
+        "sha256": "689eafaeab9ca8ae0213b9ece2ccc162767a6c0c317c3de4d6b20211e9d2c58a"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 619200,
+        "size": 24,
+        "sha256": "f3983de251b1d56e0a07d5d8b303e3a4562976cb601e5a1bf6a62359b04a4f36"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 620056,
+        "size": 24,
+        "sha256": "b7e979bba873c59048b594fbf9c8842beb89f7f4cb5eca7fa8afe6a63835a761"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 745748,
+        "size": 160,
+        "sha256": "3d046129daa144066817c9b9010bf460d87b0223bdd9642c12f34684090e7c69"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 746068,
+        "size": 508,
+        "sha256": "d75cb080eed00628a6273b18271a0867499ada68c4658ed17e8d5f9460fe3912"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 746148,
+        "size": 4,
+        "sha256": "118a3aadd1b344159536f895d64eb5ea6c68a25b9317eaa1799696556ab060d3"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 746160,
+        "size": 4,
+        "sha256": "25cf006499558b3c80ef6a0c13f756106f771bce869c010bd4f7b88724a20bd1"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 746172,
+        "size": 4,
+        "sha256": "68b0e98f90b3c0ff278f728d8a02b65effe85993bf73ad542f6dc6e3cad27e70"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 746184,
+        "size": 4,
+        "sha256": "d45ee7474ee785f22fe669db85cdd6e3da6ae0cf3feab4d24a97f565c7955fd4"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 746196,
+        "size": 4,
+        "sha256": "4a86587830ccc6eb36a105cd594a8ef8725669caf9bc490aa6c157b712c84935"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 746216,
+        "size": 4,
+        "sha256": "b20b05fd4094c9fafe09749bb8366db3f5def7b491e6e56ab27831537513e67c"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 746228,
+        "size": 4,
+        "sha256": "a5911ac3c3d1a024a0e43ca7c0320c676890cce8888d963964d52cbf320a81db"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 746240,
+        "size": 4,
+        "sha256": "bd48b4bc12abac3ffa95c731fade631507b2cd0db0425f0fe0dd3ec4b948e218"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 746252,
+        "size": 4,
+        "sha256": "5209b9a95fb7688738ec588f9de7e094a16165dc8f344237e2cfed3c70fa1e7d"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 746264,
+        "size": 4,
+        "sha256": "bf3f32bafaf345dee87cbd3f4cf4609444484a420af48c25ec6904de22f0aa14"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 746276,
+        "size": 36,
+        "sha256": "08f74f77abf74cc4a9faa19433a8385578f4488cd17e04f0ec884f89b78f2d1c"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 746576,
+        "size": 232,
+        "sha256": "4d6939556bea0d47adf7b6da48569ced153ef3184412bdef20dd2d444350cf88"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 748240,
+        "size": 92,
+        "sha256": "4dcb8676cab24fd77d0d6033d9d759c329892565e1050d4950d73d5e9a373a2e"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 748636,
+        "size": 92,
+        "sha256": "4c405ec2616b24ef856bd816e5f7e186f827c1d60d12a504b51d81848157833d"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 748728,
+        "size": 80,
+        "sha256": "19d471e85b4992ef8f5360156db661ea7dd63c8b343fa541ca588c3240677f6c"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 748976,
+        "size": 40,
+        "sha256": "00df926f3237b1a024a3aeda1e235d0161e35c07727c41d924d81b507516ff93"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 750636,
+        "size": 172,
+        "sha256": "2cfd091e4667fb58f94f5c3cbf78e45d441c58268c56d4f5e47f5d5da0e4b750"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 1597592,
+        "size": 24,
+        "sha256": "8e527fe8ebacaa9484bdab83625d0c6980d2845d908faab58eb86bd6f4521d7e"
+      },
+      {
+        "source": {
+          "dat_offset": 1311420,
+          "size": 1163349,
+          "compression": "method4",
+          "decoded_size": 2121808,
+          "sha256": "04537ca068bde0e863c8828e4b3272e3b6eeee9385c2dc02088632914d9cdfa9"
+        },
+        "offset": 1599664,
+        "size": 24,
+        "sha256": "ff791747f0cee8649d3f05b464ceb2d2b8b24a6eb8fdc7307be4ce79c508cafd"
+      },
+      {
+        "source": {
+          "dat_offset": 10224316,
+          "size": 8192618,
+          "compression": "method4",
+          "decoded_size": 29141040,
+          "sha256": "eb627807dbca12cb156a5cbcb049277e1a93632f120a930a6a549a5ba7e331e2"
+        },
+        "offset": 2985144,
+        "size": 24,
+        "sha256": "f3983de251b1d56e0a07d5d8b303e3a4562976cb601e5a1bf6a62359b04a4f36"
+      },
+      {
+        "source": {
+          "dat_offset": 10224316,
+          "size": 8192618,
+          "compression": "method4",
+          "decoded_size": 29141040,
+          "sha256": "eb627807dbca12cb156a5cbcb049277e1a93632f120a930a6a549a5ba7e331e2"
+        },
+        "offset": 2986000,
+        "size": 24,
+        "sha256": "b7e979bba873c59048b594fbf9c8842beb89f7f4cb5eca7fa8afe6a63835a761"
+      },
+      {
+        "source": {
+          "dat_offset": 10224316,
+          "size": 8192618,
+          "compression": "method4",
+          "decoded_size": 29141040,
+          "sha256": "eb627807dbca12cb156a5cbcb049277e1a93632f120a930a6a549a5ba7e331e2"
+        },
+        "offset": 3161848,
+        "size": 36,
+        "sha256": "6045930e9d3012e91751e8b6b405a966f4df177a6ddeea845934e52f9d190c01"
+      },
+      {
+        "source": {
+          "dat_offset": 10224316,
+          "size": 8192618,
+          "compression": "method4",
+          "decoded_size": 29141040,
+          "sha256": "eb627807dbca12cb156a5cbcb049277e1a93632f120a930a6a549a5ba7e331e2"
+        },
+        "offset": 3164208,
+        "size": 92,
+        "sha256": "645a064057783f2c7916f86d62b7ca44b1c13d4339390ac4a441c0e560b80f3e"
+      },
+      {
+        "source": {
+          "dat_offset": 10224316,
+          "size": 8192618,
+          "compression": "method4",
+          "decoded_size": 29141040,
+          "sha256": "eb627807dbca12cb156a5cbcb049277e1a93632f120a930a6a549a5ba7e331e2"
+        },
+        "offset": 3164300,
+        "size": 80,
+        "sha256": "736ba9e7c4d9f9f7e4bbb4c6c3b3380cf5d354af09c00142885ecbbad6a099ff"
+      },
+      {
+        "source": {
+          "dat_offset": 10224316,
+          "size": 8192618,
+          "compression": "method4",
+          "decoded_size": 29141040,
+          "sha256": "eb627807dbca12cb156a5cbcb049277e1a93632f120a930a6a549a5ba7e331e2"
+        },
+        "offset": 3164548,
+        "size": 40,
+        "sha256": "c3f79ce91816c3f322550de4c83c38a43753e6f6adebf4101e38184304f9b032"
+      },
+      {
+        "source": {
+          "dat_offset": 10224316,
+          "size": 8192618,
+          "compression": "method4",
+          "decoded_size": 29141040,
+          "sha256": "eb627807dbca12cb156a5cbcb049277e1a93632f120a930a6a549a5ba7e331e2"
+        },
+        "offset": 3166208,
+        "size": 172,
+        "sha256": "da1add894ba564e0a6b42c46e53311efb72b7cb8e70208306b853c64258ebdad"
+      },
+      {
+        "source": {
+          "dat_offset": 10224316,
+          "size": 8192618,
+          "compression": "method4",
+          "decoded_size": 29141040,
+          "sha256": "eb627807dbca12cb156a5cbcb049277e1a93632f120a930a6a549a5ba7e331e2"
+        },
+        "offset": 3183280,
+        "size": 116,
+        "sha256": "9a612ca26bdbc7b8b82a44855491738352c3ba729e8a3d6175a9e6ed779fee4e"
+      },
+      {
+        "source": {
+          "dat_offset": 10224316,
+          "size": 8192618,
+          "compression": "method4",
+          "decoded_size": 29141040,
+          "sha256": "eb627807dbca12cb156a5cbcb049277e1a93632f120a930a6a549a5ba7e331e2"
+        },
+        "offset": 3183996,
+        "size": 116,
+        "sha256": "5bfc9f756e9006cda7f86e78b7c9016f3a2bdff11563d60ceb375693c8dfc191"
+      },
+      {
+        "source": {
+          "dat_offset": 10224316,
+          "size": 8192618,
+          "compression": "method4",
+          "decoded_size": 29141040,
+          "sha256": "eb627807dbca12cb156a5cbcb049277e1a93632f120a930a6a549a5ba7e331e2"
+        },
+        "offset": 9082280,
+        "size": 144,
+        "sha256": "f0ae9f810f345b25084c0146beb1ee1299a46a4ad35f287694528e7b0f331efc"
+      },
+      {
+        "source": {
+          "dat_offset": 10224316,
+          "size": 8192618,
+          "compression": "method4",
+          "decoded_size": 29141040,
+          "sha256": "eb627807dbca12cb156a5cbcb049277e1a93632f120a930a6a549a5ba7e331e2"
+        },
+        "offset": 9082424,
+        "size": 120,
+        "sha256": "a04b00620e88ce7d297889c098b2e2cbbaa9a1fc06cc8a3a2926627076684db5"
+      },
+      {
+        "source": {
+          "dat_offset": 10224316,
+          "size": 8192618,
+          "compression": "method4",
+          "decoded_size": 29141040,
+          "sha256": "eb627807dbca12cb156a5cbcb049277e1a93632f120a930a6a549a5ba7e331e2"
+        },
+        "offset": 9082544,
+        "size": 60,
+        "sha256": "501c48a0d9867428a4d756f88f893d73745cfb93fba6c12acbb25e6537848e12"
+      },
+      {
+        "source": {
+          "dat_offset": 10224316,
+          "size": 8192618,
+          "compression": "method4",
+          "decoded_size": 29141040,
+          "sha256": "eb627807dbca12cb156a5cbcb049277e1a93632f120a930a6a549a5ba7e331e2"
+        },
+        "offset": 9082608,
+        "size": 72,
+        "sha256": "62dad65c56bf2f786ad11fe76f4af143fa5a4d38f1761983fbe84c12dec23b47"
+      },
+      {
+        "source": {
+          "dat_offset": 10224316,
+          "size": 8192618,
+          "compression": "method4",
+          "decoded_size": 29141040,
+          "sha256": "eb627807dbca12cb156a5cbcb049277e1a93632f120a930a6a549a5ba7e331e2"
+        },
+        "offset": 9171392,
+        "size": 64,
+        "sha256": "1e3634dc03f158c278d7a5a40255765558a4324ef75bfad5fd51b406f0a1f541"
+      },
+      {
+        "source": {
+          "dat_offset": 18481852,
+          "size": 9819027,
+          "compression": "method4",
+          "decoded_size": 23044096,
+          "sha256": "367659ef25e14edd8d8abd2cdd96ad458093765d030953be5bece8dbbf5f913f"
+        },
+        "offset": 9729080,
+        "size": 312,
+        "sha256": "8a7bfbf7ddf5b6aba49d7351ad3fd4f978fc1f0a5989a0c45482bd1a787e9dc0"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "a317a19345e2c50597239ba2c4e4fe19731f4f43eb0ffb6459149a1dc3e65b28"
+        },
+        "offset": 68488,
+        "size": 20,
+        "sha256": "42bfa935de337cdfd64980747f25c73a355c723ea8a1471ee59cb3bc9d540f0f"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "a317a19345e2c50597239ba2c4e4fe19731f4f43eb0ffb6459149a1dc3e65b28"
+        },
+        "offset": 68504,
+        "size": 20,
+        "sha256": "aaaf9cfaf59a9eb03c343522bec5d4cfefc78ed568a5f97e4f4d25eeca36b275"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "a317a19345e2c50597239ba2c4e4fe19731f4f43eb0ffb6459149a1dc3e65b28"
+        },
+        "offset": 68520,
+        "size": 20,
+        "sha256": "7074de4ada69818ba2e8db7529e926f37f8776e75ee3f423ab8100fb0d0a5177"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "a317a19345e2c50597239ba2c4e4fe19731f4f43eb0ffb6459149a1dc3e65b28"
+        },
+        "offset": 68540,
+        "size": 20,
+        "sha256": "a4bc14dafbd29f92d3ee2e0f7fa820a32cac24634df98aa1209b77b590b495b1"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "a317a19345e2c50597239ba2c4e4fe19731f4f43eb0ffb6459149a1dc3e65b28"
+        },
+        "offset": 68560,
+        "size": 20,
+        "sha256": "e441e723175d5f325c3cc2c8d03fabc24d53258c2daa961e5851b92b8ecc1f16"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "a317a19345e2c50597239ba2c4e4fe19731f4f43eb0ffb6459149a1dc3e65b28"
+        },
+        "offset": 68580,
+        "size": 20,
+        "sha256": "7a85d59f415583956ec5dd9abc4c32c5f54effbd27a545b66ea80d6fa7017142"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "a317a19345e2c50597239ba2c4e4fe19731f4f43eb0ffb6459149a1dc3e65b28"
+        },
+        "offset": 69340,
+        "size": 20,
+        "sha256": "3455b72d084764d90d1606bdfb06c540bce4576838378af3e4d6692a3ff54ca2"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "a317a19345e2c50597239ba2c4e4fe19731f4f43eb0ffb6459149a1dc3e65b28"
+        },
+        "offset": 69592,
+        "size": 28,
+        "sha256": "ba89c0d89c934912b3aefee55d735cc2174dc8aad1f28a108ec7eae8ce0015d2"
+      },
+      {
+        "source": {
+          "dat_offset": 700,
+          "size": 262144,
+          "compression": "raw",
+          "decoded_size": 262144,
+          "sha256": "a317a19345e2c50597239ba2c4e4fe19731f4f43eb0ffb6459149a1dc3e65b28"
+        },
+        "offset": 79564,
+        "size": 28,
+        "sha256": "6858af055bcc30ba7347a928e0761ef8f8204557b02b4d6d17a62e97a087ff14"
+      }
+    ],
+    "initialization": {
+      "kind": "xp5"
+    }
+  },
+  {
     "firmware_id": "xf1-101",
     "proofs": [
       {
@@ -1855,6 +3965,1426 @@
           "proof": 6
         }
       ]
+    }
+  },
+  {
+    "firmware_id": "xh2-530",
+    "proofs": [
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123712,
+          "compression": "raw",
+          "decoded_size": 123712,
+          "sha256": "a73aee09924485ab65ba9b2747488403aced37b576378b1a2d1cc951fa5d80db"
+        },
+        "offset": 122384,
+        "size": 8,
+        "sha256": "41db1d28e3bf3479aa3a49646ee0e016ae0de9b295533fb5d61e0bd1a5751bde"
+      },
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123712,
+          "compression": "raw",
+          "decoded_size": 123712,
+          "sha256": "a73aee09924485ab65ba9b2747488403aced37b576378b1a2d1cc951fa5d80db"
+        },
+        "offset": 122392,
+        "size": 12,
+        "sha256": "a4274afaa963e918e6bc13e5da8135abb3eb21789f44de5b070a6a87dfa94b63"
+      },
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123712,
+          "compression": "raw",
+          "decoded_size": 123712,
+          "sha256": "a73aee09924485ab65ba9b2747488403aced37b576378b1a2d1cc951fa5d80db"
+        },
+        "offset": 122424,
+        "size": 8,
+        "sha256": "9bb31e50c9e4b1e6d3afbc308de8dce185c4ece3c405e5fc1e3b97b52d26c6a0"
+      },
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123712,
+          "compression": "raw",
+          "decoded_size": 123712,
+          "sha256": "a73aee09924485ab65ba9b2747488403aced37b576378b1a2d1cc951fa5d80db"
+        },
+        "offset": 122432,
+        "size": 8,
+        "sha256": "26e76e94edb247fa7ec09c85ff026bc7e22ffe0c59b8893f8f72552d1b0a520c"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2628616,
+        "size": 404,
+        "sha256": "3bcacc2b4565632e75fb45dcca69e0d9991c03ce41f82bc1cb303737bd6dd37d"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2628836,
+        "size": 24,
+        "sha256": "9f6c2e719c1d7cd885cf55b3cfa19ed18e8de6363c8ddcab94bbbb3138127123"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2629020,
+        "size": 156,
+        "sha256": "319b1529410155ee416ce4f1fbad2044f4a5cfd47f82369a8bc2f5397e0a75e8"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2629176,
+        "size": 92,
+        "sha256": "e34c9eac516c8ea0ff7c339396e8662198a3262f9f3f4de7289bf6359519c864"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2629268,
+        "size": 84,
+        "sha256": "b1b45fc6ec9b4e7ca4f3672d27735f4acf32538fa695ff68d25723b5afa690c8"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2629352,
+        "size": 84,
+        "sha256": "ca4c474b0b7f0b3c053c37a79ce848cf4ed3d5a2cbbbe0f0edbea0b4148a6c7e"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2629676,
+        "size": 24,
+        "sha256": "9f6c2e719c1d7cd885cf55b3cfa19ed18e8de6363c8ddcab94bbbb3138127123"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2774644,
+        "size": 496,
+        "sha256": "08ae1c1cf3f707612dbbc067e9e1f9c7ef6bb35ac0f9123a3ce1bc90d802af78"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2779992,
+        "size": 168,
+        "sha256": "14ac9ef10166370905bfea5098e412e61a5b865dfce530f97ff31e8cc9be0ff3"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2780892,
+        "size": 72,
+        "sha256": "7cfe7ed75b47905c478e37f0d0008ed8c91fbe400a118be218f71368f73f1c38"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2780964,
+        "size": 160,
+        "sha256": "e27d45866a4e8cfbbe38bd7aef17bd69fdfd49c74ba8c8fcd73d2200c239d8e9"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2781124,
+        "size": 160,
+        "sha256": "4ab492f9572b76b68e126568ec292500232aaf1029a53c210cc9fe934dde0584"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2781284,
+        "size": 508,
+        "sha256": "0da65d4c5ea24339b4b847ffb845016e6450d45dc3e0a458f668a1e15b916d81"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2781364,
+        "size": 4,
+        "sha256": "7ecfefce328f4782ebd59d38da5ce97e95ea836650d20368e2ea21d457ebb0a6"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2781376,
+        "size": 4,
+        "sha256": "c3fe8d49f252251201f038159b5c3e923b7a4bb527d9cc2ff3b0111bea1cf7ad"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2781388,
+        "size": 4,
+        "sha256": "1ec9d8a2d7b176eedc9fe3eb41872d01aaeeb7105dbce5e1b11e755a0a11e5a1"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2781400,
+        "size": 4,
+        "sha256": "2b9c58a482401e2797323cdbece574b57a868d12384adfc0d6afd5d62d3b000c"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2781412,
+        "size": 4,
+        "sha256": "d11fe27c130df088518dc5f64a50cc24b029fec4b46205e3a56bcadc1a590d65"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2781432,
+        "size": 4,
+        "sha256": "84b2b0e3d8266e4807d24ba2b37ad6fb94bc56465d862f09c4271f7c443392dd"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2781444,
+        "size": 4,
+        "sha256": "254d5e69e46e45903ccc38c152ccbf7aae996d852d1b888eb59d0befaf13ad2c"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2781456,
+        "size": 4,
+        "sha256": "39a9c44a93770b35cf473cf5c986b11e6f93a24796d0be05825a0e93143cb562"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2781468,
+        "size": 4,
+        "sha256": "51fda58880ddb592bde56ce8ae252156c2dcb9f2d6f39c95b265a675097a7d59"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2781480,
+        "size": 4,
+        "sha256": "97a5c91a25d08ba1779cd54fc0a94a74b56bedf089cd203d426b472d4141d5e8"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2781492,
+        "size": 36,
+        "sha256": "ffdf8abb247e713b069b01921db191889f9462696f6ec2b57b1d1d1396421a87"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2781792,
+        "size": 232,
+        "sha256": "e805fb7f5be482b265ba0bd0890f9100f984349895b232db3bb94297076b23e3"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2782024,
+        "size": 108,
+        "sha256": "a129dd35b266ab46677f3074445e5f35dc7d91dac4492710eef8fd3f65f5d9cf"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2782204,
+        "size": 88,
+        "sha256": "67fec65b53d9563494e13886d31bbe96c29ec0232955ad4f9654be97407a4722"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2783004,
+        "size": 116,
+        "sha256": "e36001773b7dae3746172e420ba1b243fdc49672ec0dceac170aacd013fe411e"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2783456,
+        "size": 92,
+        "sha256": "227ff786b0d1c158340d05d3ccac8112ef5500baea0fc104510d4df9a8ee12f4"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2783752,
+        "size": 100,
+        "sha256": "aa054d6e66f0968206b3be0ec19c85e5c419554eb2876e38af08e27ab0bcb944"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2783852,
+        "size": 92,
+        "sha256": "ecd5b61cf81ce51bf4ab27de11ef89d4213a14b8a2ed21531fd0539cdc9a1b4e"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2783944,
+        "size": 80,
+        "sha256": "4ef38b61d16eabb79f73cc419b1d5fa3073c1baf9991c7b944fde10bb2010f37"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2784192,
+        "size": 40,
+        "sha256": "9382a7d5b6f15e0ab3cb846496931783b5ec1ed66777cfc159a8e1cdf2305450"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2785120,
+        "size": 248,
+        "sha256": "7a5891206200a441744406a3c3a0dbb68b5ccfff4c90e3c0a8a43d08a42e0efb"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2785852,
+        "size": 172,
+        "sha256": "513afb240fa524cac2c2af72d4ecba8ef8c28f1a469bb144240a2c80b7b6b700"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2788480,
+        "size": 80,
+        "sha256": "c512a5a1ab73520dd565c674b427ca9deb20d6d70ccfc28acc3e1818e957b2b9"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2788640,
+        "size": 148,
+        "sha256": "fe737b485c250b8165eaa226a3cc171be73de6edb90fd39823ba5eab1af47466"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2788788,
+        "size": 332,
+        "sha256": "c83673b96efcd4ea9cf5824b27c916dc1b1964f8df492665bb01dc26cf7f649b"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2789120,
+        "size": 156,
+        "sha256": "bff89bdb67193c30054c3f94f5e4edf5e8fd2f678ca2af46ac3ea0d65b916969"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2789324,
+        "size": 56,
+        "sha256": "10dbc6bce640af9ec6463311f0b29895486e6e65ca627a710487e472c87ef0e5"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2792856,
+        "size": 92,
+        "sha256": "b0898881ce737fa62095f81350fd34beb9c00903dbc7fc76c3b2637935d973cd"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2793648,
+        "size": 5820,
+        "sha256": "a564be6708160b7e87e019f6d110ea1d38bbd3694505776c80d2c159b9d02368"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2802192,
+        "size": 108,
+        "sha256": "9ec428f72c5bb34d62c1ab4c2d5903eaea44d47647e7606a1e4d9e750d2e05e2"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2802964,
+        "size": 116,
+        "sha256": "99648e6de44b71542bac3a75d80d2ec2cbdce57e07a310c24c70967ed34461f8"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 2803680,
+        "size": 116,
+        "sha256": "ce90f1974f808f58605d8e3727bf5730bac5a20df3ed4bc54b4f655008233a66"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 8323696,
+        "size": 48,
+        "sha256": "08c7db4062b5f0248089d7ec3fa8541b05687e1c077518c4467e29ba4e9a310e"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 8327992,
+        "size": 24,
+        "sha256": "8e527fe8ebacaa9484bdab83625d0c6980d2845d908faab58eb86bd6f4521d7e"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 8330064,
+        "size": 24,
+        "sha256": "ff791747f0cee8649d3f05b464ceb2d2b8b24a6eb8fdc7307be4ce79c508cafd"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 8330184,
+        "size": 24,
+        "sha256": "227400e377fb6daa45bae73fc8c9b122de5032ad030aeeba5c1b013b292c0ec2"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 8337032,
+        "size": 144,
+        "sha256": "f0ae9f810f345b25084c0146beb1ee1299a46a4ad35f287694528e7b0f331efc"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 8337176,
+        "size": 120,
+        "sha256": "a04b00620e88ce7d297889c098b2e2cbbaa9a1fc06cc8a3a2926627076684db5"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 8337296,
+        "size": 60,
+        "sha256": "501c48a0d9867428a4d756f88f893d73745cfb93fba6c12acbb25e6537848e12"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 8337360,
+        "size": 72,
+        "sha256": "62dad65c56bf2f786ad11fe76f4af143fa5a4d38f1761983fbe84c12dec23b47"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5415597,
+          "compression": "method4",
+          "decoded_size": 12042160,
+          "sha256": "3aacc331157312a03531266cd9aca0daea28597b9f3535bb6141105ad7354b4d"
+        },
+        "offset": 8426112,
+        "size": 64,
+        "sha256": "1e3634dc03f158c278d7a5a40255765558a4324ef75bfad5fd51b406f0a1f541"
+      },
+      {
+        "source": {
+          "dat_offset": 8651380,
+          "size": 7333229,
+          "compression": "method4",
+          "decoded_size": 15515648,
+          "sha256": "a49b88c00d3724239207e6564f2dfbf9d0a59b41962012d44a05738455d2addd"
+        },
+        "offset": 9447816,
+        "size": 312,
+        "sha256": "ae94434980dc47159d218449d0343e4fbb64961b530ba5e63c70a1e31f10e3e1"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "71616d51b45f1763388999b9f4442c6fb51904415ca9c0326738f2f9760aa93e"
+        },
+        "offset": 5000,
+        "size": 28,
+        "sha256": "7881b631b0b6c34bcd3f19bafd773d4a56c00e16f7c70728fcdb2b74d8269e7b"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "71616d51b45f1763388999b9f4442c6fb51904415ca9c0326738f2f9760aa93e"
+        },
+        "offset": 68292,
+        "size": 20,
+        "sha256": "9940adbd2e654a8756eb761c4a08fa6129b6d5d241307886f509e29ed8914d8e"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "71616d51b45f1763388999b9f4442c6fb51904415ca9c0326738f2f9760aa93e"
+        },
+        "offset": 68308,
+        "size": 20,
+        "sha256": "0e165294c21e4fba1f455ae62ee7fece21e14c0c069c9fd064301d857cc51e5f"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "71616d51b45f1763388999b9f4442c6fb51904415ca9c0326738f2f9760aa93e"
+        },
+        "offset": 68324,
+        "size": 20,
+        "sha256": "0a2a8d601231b45829b7f61b8ee741946d60b31216242ad80c4de46060def285"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "71616d51b45f1763388999b9f4442c6fb51904415ca9c0326738f2f9760aa93e"
+        },
+        "offset": 68344,
+        "size": 20,
+        "sha256": "672bbca61a37fcfb53e469dd8f9627771ad65fa96f665c07f4e852efd0c40008"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "71616d51b45f1763388999b9f4442c6fb51904415ca9c0326738f2f9760aa93e"
+        },
+        "offset": 68364,
+        "size": 20,
+        "sha256": "b4eefd0bb4fac803b68ede5dc6d94f6b0997ac904b8c1c75cc360f1c75c53686"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "71616d51b45f1763388999b9f4442c6fb51904415ca9c0326738f2f9760aa93e"
+        },
+        "offset": 68384,
+        "size": 20,
+        "sha256": "26564265690d336f3fff779f93bb2105407fe2f5f98e52ef3bc07ebc83d3b931"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "71616d51b45f1763388999b9f4442c6fb51904415ca9c0326738f2f9760aa93e"
+        },
+        "offset": 68428,
+        "size": 20,
+        "sha256": "208b0b28dbf219931bc7803ece87a6f4b95b55633fd937c9730bab5d6afecd09"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "71616d51b45f1763388999b9f4442c6fb51904415ca9c0326738f2f9760aa93e"
+        },
+        "offset": 72444,
+        "size": 28,
+        "sha256": "a406816aea5d245a3b3bd830177fbd6c49ad7d2801006e68d416d2cfbae219ea"
+      },
+      {
+        "source": {
+          "dat_offset": 164468,
+          "size": 131072,
+          "compression": "raw",
+          "decoded_size": 131072,
+          "sha256": "3d93fb61bb802eca85fabb626b6e95c3951bbf8d982158b3dba488df15288508"
+        },
+        "offset": 8636,
+        "size": 92,
+        "sha256": "3ce11418d6cdcac69968e8e77c8b3690f293a3a755fe34bf388a380fb3767bd5"
+      },
+      {
+        "source": {
+          "dat_offset": 164468,
+          "size": 131072,
+          "compression": "raw",
+          "decoded_size": 131072,
+          "sha256": "3d93fb61bb802eca85fabb626b6e95c3951bbf8d982158b3dba488df15288508"
+        },
+        "offset": 9296,
+        "size": 16,
+        "sha256": "e95e91a99fd37a9d9da00c411c84d2546a799708184a59eccfd68c7b8d6de666"
+      },
+      {
+        "source": {
+          "dat_offset": 164468,
+          "size": 131072,
+          "compression": "raw",
+          "decoded_size": 131072,
+          "sha256": "3d93fb61bb802eca85fabb626b6e95c3951bbf8d982158b3dba488df15288508"
+        },
+        "offset": 9572,
+        "size": 32,
+        "sha256": "9b4e6fa1fe196f01ab9a92253cc3510676df566cd087acc29c3677645c367ca6"
+      },
+      {
+        "source": {
+          "dat_offset": 164468,
+          "size": 131072,
+          "compression": "raw",
+          "decoded_size": 131072,
+          "sha256": "3d93fb61bb802eca85fabb626b6e95c3951bbf8d982158b3dba488df15288508"
+        },
+        "offset": 20772,
+        "size": 52,
+        "sha256": "2f7dacc08151dbf276c5c798d759e0ffc36677efa3fc542393e203818c8864c1"
+      }
+    ],
+    "initialization": {
+      "kind": "xp5"
+    }
+  },
+  {
+    "firmware_id": "xh2-533",
+    "proofs": [
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123712,
+          "compression": "raw",
+          "decoded_size": 123712,
+          "sha256": "2e6bea522911fa509064dcc95b8f21f3b74e9867b6f63d6fd7af421295bf3f96"
+        },
+        "offset": 122384,
+        "size": 8,
+        "sha256": "41db1d28e3bf3479aa3a49646ee0e016ae0de9b295533fb5d61e0bd1a5751bde"
+      },
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123712,
+          "compression": "raw",
+          "decoded_size": 123712,
+          "sha256": "2e6bea522911fa509064dcc95b8f21f3b74e9867b6f63d6fd7af421295bf3f96"
+        },
+        "offset": 122392,
+        "size": 12,
+        "sha256": "a4274afaa963e918e6bc13e5da8135abb3eb21789f44de5b070a6a87dfa94b63"
+      },
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123712,
+          "compression": "raw",
+          "decoded_size": 123712,
+          "sha256": "2e6bea522911fa509064dcc95b8f21f3b74e9867b6f63d6fd7af421295bf3f96"
+        },
+        "offset": 122424,
+        "size": 8,
+        "sha256": "9bb31e50c9e4b1e6d3afbc308de8dce185c4ece3c405e5fc1e3b97b52d26c6a0"
+      },
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123712,
+          "compression": "raw",
+          "decoded_size": 123712,
+          "sha256": "2e6bea522911fa509064dcc95b8f21f3b74e9867b6f63d6fd7af421295bf3f96"
+        },
+        "offset": 122432,
+        "size": 8,
+        "sha256": "26e76e94edb247fa7ec09c85ff026bc7e22ffe0c59b8893f8f72552d1b0a520c"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2628836,
+        "size": 24,
+        "sha256": "9f6c2e719c1d7cd885cf55b3cfa19ed18e8de6363c8ddcab94bbbb3138127123"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2629676,
+        "size": 24,
+        "sha256": "9f6c2e719c1d7cd885cf55b3cfa19ed18e8de6363c8ddcab94bbbb3138127123"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2781000,
+        "size": 160,
+        "sha256": "e27d45866a4e8cfbbe38bd7aef17bd69fdfd49c74ba8c8fcd73d2200c239d8e9"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2781320,
+        "size": 508,
+        "sha256": "6cbb46b827a56ef1513861e230e0696fe92b9130fc7b0bf8f091c45b955bd739"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2781400,
+        "size": 4,
+        "sha256": "5a1d2071132763f37ee911b0fd54537bb1543cdf6cae154006560b51f57027e8"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2781412,
+        "size": 4,
+        "sha256": "d11fe27c130df088518dc5f64a50cc24b029fec4b46205e3a56bcadc1a590d65"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2781424,
+        "size": 4,
+        "sha256": "0191fb3ffd9fb7d9829d2b9451063cf6f966dc30ea18cedd1ef868a5628c5998"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2781436,
+        "size": 4,
+        "sha256": "142fbf519efda1f3f347ad2eda25526243daba0d9ed524143685a8f38fc51747"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2781448,
+        "size": 4,
+        "sha256": "f75dcbde70fc7017373a4ab09cbf3ffa634c018c549d414de0fc51138b71e7d0"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2781468,
+        "size": 4,
+        "sha256": "86e1c72e53bf244cb8ad0d90886b0c9b02cc7dfcdc917a48cdfc24339e5cc9c6"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2781480,
+        "size": 4,
+        "sha256": "97a5c91a25d08ba1779cd54fc0a94a74b56bedf089cd203d426b472d4141d5e8"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2781492,
+        "size": 4,
+        "sha256": "a9fe39d3ad646f6a6402e97509da9ec044dbcbda72e5e30b541087ec1cf71417"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2781504,
+        "size": 4,
+        "sha256": "8eb76fb034ca1b1cca504acfc92a8e7dbe6bbbe68f56b7b5e5d041c0a241e45c"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2781516,
+        "size": 4,
+        "sha256": "46d55c670351291bf10140d500de88551fb39ef63a4abc06bfeb18eaf655d61d"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2781528,
+        "size": 36,
+        "sha256": "c571c14ffb987549117d85864ea41f3874eec2db89e41d98410ba5869c5e3cc5"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2781828,
+        "size": 232,
+        "sha256": "c1f1b3c6fd383b94e6959f3201a04306d49f0aecccc17ea6e001030511d7f52c"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2783492,
+        "size": 92,
+        "sha256": "7f6a1ee62a667554e2e9e89224e4d214e98330d9d9fd9d4c67bcf278e817c594"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2783888,
+        "size": 92,
+        "sha256": "84b08ffa55fb9e6e9f3c17b83966fc9bae27906bf5cce533c74ef196336e83f7"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2783980,
+        "size": 80,
+        "sha256": "c187adcc36b40512b3ecf51053af8dfea46e0bb21ab2956c270fc6edf03b7f55"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2784228,
+        "size": 40,
+        "sha256": "cc992d8bb92c9ba7be8aaea66b8807da177871dbfa143d40e575a417bbb408c2"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2785888,
+        "size": 172,
+        "sha256": "b87e2351cbff1c9b51e03153375800c66e2a2db5506ebbec5ad64a64c6a3e054"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2792892,
+        "size": 92,
+        "sha256": "88d3b629ef21d9722d6c5bac10869faef651e42a34d96d38cb57e7fc0beb1781"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2803000,
+        "size": 116,
+        "sha256": "d7bde960e7f4bec0cb59c20bb4bf494b46fc0faa8f31471d52e1e5c443271ad8"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 2803716,
+        "size": 116,
+        "sha256": "adbaaa8ee823afc2b17f99d5ebf2a95b3c0fc6f3abd84d748f5c2d8c1cfa8ca0"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 8291128,
+        "size": 24,
+        "sha256": "8e527fe8ebacaa9484bdab83625d0c6980d2845d908faab58eb86bd6f4521d7e"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 8293200,
+        "size": 24,
+        "sha256": "ff791747f0cee8649d3f05b464ceb2d2b8b24a6eb8fdc7307be4ce79c508cafd"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 8300168,
+        "size": 144,
+        "sha256": "f0ae9f810f345b25084c0146beb1ee1299a46a4ad35f287694528e7b0f331efc"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 8300312,
+        "size": 120,
+        "sha256": "a04b00620e88ce7d297889c098b2e2cbbaa9a1fc06cc8a3a2926627076684db5"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 8300432,
+        "size": 60,
+        "sha256": "501c48a0d9867428a4d756f88f893d73745cfb93fba6c12acbb25e6537848e12"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 8300496,
+        "size": 72,
+        "sha256": "62dad65c56bf2f786ad11fe76f4af143fa5a4d38f1761983fbe84c12dec23b47"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5419890,
+          "compression": "method4",
+          "decoded_size": 12033968,
+          "sha256": "4cf46a8ba6af3881e998e3eb89d3c584b0a28777bd4ec1a790ce294189901f0a"
+        },
+        "offset": 8418496,
+        "size": 64,
+        "sha256": "1e3634dc03f158c278d7a5a40255765558a4324ef75bfad5fd51b406f0a1f541"
+      },
+      {
+        "source": {
+          "dat_offset": 8651380,
+          "size": 7333291,
+          "compression": "method4",
+          "decoded_size": 15515648,
+          "sha256": "43c2f52fa0ace6829feb1dae8bc9278f8636bb00652dfdfdad35bfb8bed060fa"
+        },
+        "offset": 9447816,
+        "size": 312,
+        "sha256": "b66f68d07b2380b6bcc318d8925fcd2d3fc9c34bdf99ea0b979b9ff256877e90"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "10762b2a939607133b4a69cc602b168fbb7ff015f2e5b172083b9e40c8e71068"
+        },
+        "offset": 5220,
+        "size": 28,
+        "sha256": "685030a21712b236b9dd10eff105d15ec2f0ed5e44191c13976fe66ad16a57fd"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "10762b2a939607133b4a69cc602b168fbb7ff015f2e5b172083b9e40c8e71068"
+        },
+        "offset": 31468,
+        "size": 20,
+        "sha256": "9940adbd2e654a8756eb761c4a08fa6129b6d5d241307886f509e29ed8914d8e"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "10762b2a939607133b4a69cc602b168fbb7ff015f2e5b172083b9e40c8e71068"
+        },
+        "offset": 31484,
+        "size": 20,
+        "sha256": "0e165294c21e4fba1f455ae62ee7fece21e14c0c069c9fd064301d857cc51e5f"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "10762b2a939607133b4a69cc602b168fbb7ff015f2e5b172083b9e40c8e71068"
+        },
+        "offset": 31500,
+        "size": 20,
+        "sha256": "0a2a8d601231b45829b7f61b8ee741946d60b31216242ad80c4de46060def285"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "10762b2a939607133b4a69cc602b168fbb7ff015f2e5b172083b9e40c8e71068"
+        },
+        "offset": 31520,
+        "size": 20,
+        "sha256": "672bbca61a37fcfb53e469dd8f9627771ad65fa96f665c07f4e852efd0c40008"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "10762b2a939607133b4a69cc602b168fbb7ff015f2e5b172083b9e40c8e71068"
+        },
+        "offset": 31540,
+        "size": 20,
+        "sha256": "b4eefd0bb4fac803b68ede5dc6d94f6b0997ac904b8c1c75cc360f1c75c53686"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "10762b2a939607133b4a69cc602b168fbb7ff015f2e5b172083b9e40c8e71068"
+        },
+        "offset": 31560,
+        "size": 20,
+        "sha256": "26564265690d336f3fff779f93bb2105407fe2f5f98e52ef3bc07ebc83d3b931"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "10762b2a939607133b4a69cc602b168fbb7ff015f2e5b172083b9e40c8e71068"
+        },
+        "offset": 31604,
+        "size": 20,
+        "sha256": "208b0b28dbf219931bc7803ece87a6f4b95b55633fd937c9730bab5d6afecd09"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "10762b2a939607133b4a69cc602b168fbb7ff015f2e5b172083b9e40c8e71068"
+        },
+        "offset": 35620,
+        "size": 28,
+        "sha256": "a406816aea5d245a3b3bd830177fbd6c49ad7d2801006e68d416d2cfbae219ea"
+      }
+    ],
+    "initialization": {
+      "kind": "xp5"
     }
   },
   {
@@ -3050,6 +6580,554 @@
     }
   },
   {
+    "firmware_id": "xs20-330",
+    "proofs": [
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123520,
+          "compression": "raw",
+          "decoded_size": 123520,
+          "sha256": "84a2cfa813d6ce289a4dbd86488da73d943bc22661d72ef14d305a8a35f5f8d3"
+        },
+        "offset": 122152,
+        "size": 8,
+        "sha256": "41db1d28e3bf3479aa3a49646ee0e016ae0de9b295533fb5d61e0bd1a5751bde"
+      },
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123520,
+          "compression": "raw",
+          "decoded_size": 123520,
+          "sha256": "84a2cfa813d6ce289a4dbd86488da73d943bc22661d72ef14d305a8a35f5f8d3"
+        },
+        "offset": 122160,
+        "size": 12,
+        "sha256": "a4274afaa963e918e6bc13e5da8135abb3eb21789f44de5b070a6a87dfa94b63"
+      },
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123520,
+          "compression": "raw",
+          "decoded_size": 123520,
+          "sha256": "84a2cfa813d6ce289a4dbd86488da73d943bc22661d72ef14d305a8a35f5f8d3"
+        },
+        "offset": 122192,
+        "size": 8,
+        "sha256": "9bb31e50c9e4b1e6d3afbc308de8dce185c4ece3c405e5fc1e3b97b52d26c6a0"
+      },
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123520,
+          "compression": "raw",
+          "decoded_size": 123520,
+          "sha256": "84a2cfa813d6ce289a4dbd86488da73d943bc22661d72ef14d305a8a35f5f8d3"
+        },
+        "offset": 122200,
+        "size": 8,
+        "sha256": "26e76e94edb247fa7ec09c85ff026bc7e22ffe0c59b8893f8f72552d1b0a520c"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2629628,
+        "size": 24,
+        "sha256": "9f6c2e719c1d7cd885cf55b3cfa19ed18e8de6363c8ddcab94bbbb3138127123"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2630468,
+        "size": 24,
+        "sha256": "9f6c2e719c1d7cd885cf55b3cfa19ed18e8de6363c8ddcab94bbbb3138127123"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2781880,
+        "size": 160,
+        "sha256": "e27d45866a4e8cfbbe38bd7aef17bd69fdfd49c74ba8c8fcd73d2200c239d8e9"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2782200,
+        "size": 508,
+        "sha256": "06ef039246dc24155fe51bf759900dd9b02b7d83615c9e170d2723b366ddf497"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2782280,
+        "size": 4,
+        "sha256": "fd917b24bc63a5d4b503599c4ab625762a09aa6d26dc3df11f1776eec2c2e66d"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2782292,
+        "size": 4,
+        "sha256": "5c9d354f9ac68a1595085c01f8bece608f06db550bd51c686d1f029bc6dca0f0"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2782304,
+        "size": 4,
+        "sha256": "659d072fe86756adc2285af871e14d0e75890c746d60422f65350ce01f00813e"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2782316,
+        "size": 4,
+        "sha256": "d634da3953242a9e849ae74811dd3cee4d54b5fe987f1234a2debdcbdb7f5893"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2782328,
+        "size": 4,
+        "sha256": "4d6a8cedd45edb473fa261a446cbbbd0ddf02bc00ed3d51a2644b497fd457d63"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2782348,
+        "size": 4,
+        "sha256": "1d99d63c36ee6a3d7cbd0db368818d22ecde169ce1bd3aefefc6665ed5f28019"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2782360,
+        "size": 4,
+        "sha256": "21ff61d855ba0fffba57561171e235b8ef26c2c2ce4dec2359655f81bfb223b3"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2782372,
+        "size": 4,
+        "sha256": "69dfa0fddbc7c45c35abdacd1474b6eac71d9bfe23c368c332d2781e111de56a"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2782384,
+        "size": 4,
+        "sha256": "c09c734ac9376f74925dad94529fb28f41248e5580847aad7e5ffa5cf1f2e43e"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2782396,
+        "size": 4,
+        "sha256": "2de9f9435bcfb9c340aab197a6cae72ab0effe96fddd56045c4809ecc3368782"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2782408,
+        "size": 36,
+        "sha256": "9402aea6ae1ab3d1f809add29d2ad0154a134630e41a1be2eabdf908752f1d55"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2782708,
+        "size": 232,
+        "sha256": "1f38bb74477464364c7a59bc1c9a844af2aca4263d6571398da41017ecf856e7"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2784372,
+        "size": 92,
+        "sha256": "b3eae6e7f57478596687ac1ef36771d94f62482b20739cf63220e83ee4f4105c"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2784768,
+        "size": 92,
+        "sha256": "11cb16547e24a7a2ed2917c04bb3fa6b6b59fcec5e8c00820b05b0df315d57d2"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2784860,
+        "size": 80,
+        "sha256": "f85db851a16024d382671eeb1761d0ac7098106b35c5ef5d0dde8af7c3805099"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2785108,
+        "size": 40,
+        "sha256": "fa04610b205db2f66a259efb8d9d45a11f2668dbe87603b4b7350604310ae0e0"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2786768,
+        "size": 172,
+        "sha256": "ac674fdfbe6d618a566b15cd3e5ccdb6b48bcf8efda00130a433d14df7d19229"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2793772,
+        "size": 92,
+        "sha256": "e8b958c887611768391352098611fb8f89d637b1f817b4481f37e1df304be494"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2803880,
+        "size": 116,
+        "sha256": "fdcc59055ec2c513348fbfa8f380e0c95e5e2b033858474b87bd04e0b1476051"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 2804596,
+        "size": 116,
+        "sha256": "a41899558fec10291b7f1aaa7abb1fc9f1c9d7154a09e2f3a31f01c41ed123e6"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 8448128,
+        "size": 24,
+        "sha256": "8e527fe8ebacaa9484bdab83625d0c6980d2845d908faab58eb86bd6f4521d7e"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 8450200,
+        "size": 24,
+        "sha256": "ff791747f0cee8649d3f05b464ceb2d2b8b24a6eb8fdc7307be4ce79c508cafd"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 8457168,
+        "size": 144,
+        "sha256": "f0ae9f810f345b25084c0146beb1ee1299a46a4ad35f287694528e7b0f331efc"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 8457312,
+        "size": 120,
+        "sha256": "a04b00620e88ce7d297889c098b2e2cbbaa9a1fc06cc8a3a2926627076684db5"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 8457432,
+        "size": 60,
+        "sha256": "501c48a0d9867428a4d756f88f893d73745cfb93fba6c12acbb25e6537848e12"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 8457496,
+        "size": 72,
+        "sha256": "62dad65c56bf2f786ad11fe76f4af143fa5a4d38f1761983fbe84c12dec23b47"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5401070,
+          "compression": "method4",
+          "decoded_size": 12011836,
+          "sha256": "0bce45c8bdf0b0e6f245431f61f42ecda87d69cf9fe761afe44a2719f7e55e06"
+        },
+        "offset": 8546240,
+        "size": 64,
+        "sha256": "1e3634dc03f158c278d7a5a40255765558a4324ef75bfad5fd51b406f0a1f541"
+      },
+      {
+        "source": {
+          "dat_offset": 8651380,
+          "size": 7320350,
+          "compression": "method4",
+          "decoded_size": 15470592,
+          "sha256": "9a0104aef3fa6a5579edb2cc06cd3f35e6e7044f33fdf1ebc1103a06ae405462"
+        },
+        "offset": 9448304,
+        "size": 312,
+        "sha256": "0c739bd5b1a80ddf5bbb940c41eb62b815fbb72979f7d55d24bf1962d0f842b5"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "3d5de3b64582004ce74a57a0d595de86aa493b8a1ba3b801286c9c4540e9f242"
+        },
+        "offset": 4988,
+        "size": 28,
+        "sha256": "0300b8064231e0e977ab7c3a325d6fb24d9876fa55efe802fe11cd7f76dcbcbc"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "3d5de3b64582004ce74a57a0d595de86aa493b8a1ba3b801286c9c4540e9f242"
+        },
+        "offset": 68280,
+        "size": 20,
+        "sha256": "9940adbd2e654a8756eb761c4a08fa6129b6d5d241307886f509e29ed8914d8e"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "3d5de3b64582004ce74a57a0d595de86aa493b8a1ba3b801286c9c4540e9f242"
+        },
+        "offset": 68296,
+        "size": 20,
+        "sha256": "0e165294c21e4fba1f455ae62ee7fece21e14c0c069c9fd064301d857cc51e5f"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "3d5de3b64582004ce74a57a0d595de86aa493b8a1ba3b801286c9c4540e9f242"
+        },
+        "offset": 68312,
+        "size": 20,
+        "sha256": "0a2a8d601231b45829b7f61b8ee741946d60b31216242ad80c4de46060def285"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "3d5de3b64582004ce74a57a0d595de86aa493b8a1ba3b801286c9c4540e9f242"
+        },
+        "offset": 68332,
+        "size": 20,
+        "sha256": "672bbca61a37fcfb53e469dd8f9627771ad65fa96f665c07f4e852efd0c40008"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "3d5de3b64582004ce74a57a0d595de86aa493b8a1ba3b801286c9c4540e9f242"
+        },
+        "offset": 68352,
+        "size": 20,
+        "sha256": "b4eefd0bb4fac803b68ede5dc6d94f6b0997ac904b8c1c75cc360f1c75c53686"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "3d5de3b64582004ce74a57a0d595de86aa493b8a1ba3b801286c9c4540e9f242"
+        },
+        "offset": 68372,
+        "size": 20,
+        "sha256": "26564265690d336f3fff779f93bb2105407fe2f5f98e52ef3bc07ebc83d3b931"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "3d5de3b64582004ce74a57a0d595de86aa493b8a1ba3b801286c9c4540e9f242"
+        },
+        "offset": 68416,
+        "size": 20,
+        "sha256": "208b0b28dbf219931bc7803ece87a6f4b95b55633fd937c9730bab5d6afecd09"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "3d5de3b64582004ce74a57a0d595de86aa493b8a1ba3b801286c9c4540e9f242"
+        },
+        "offset": 72432,
+        "size": 28,
+        "sha256": "a406816aea5d245a3b3bd830177fbd6c49ad7d2801006e68d416d2cfbae219ea"
+      }
+    ],
+    "initialization": {
+      "kind": "xp5"
+    }
+  },
+  {
     "firmware_id": "xt1-552",
     "proofs": [
       {
@@ -4163,6 +8241,590 @@
           "proof": 6
         }
       ]
+    }
+  },
+  {
+    "firmware_id": "xt5-431",
+    "proofs": [
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123520,
+          "compression": "raw",
+          "decoded_size": 123520,
+          "sha256": "84a2cfa813d6ce289a4dbd86488da73d943bc22661d72ef14d305a8a35f5f8d3"
+        },
+        "offset": 122152,
+        "size": 8,
+        "sha256": "41db1d28e3bf3479aa3a49646ee0e016ae0de9b295533fb5d61e0bd1a5751bde"
+      },
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123520,
+          "compression": "raw",
+          "decoded_size": 123520,
+          "sha256": "84a2cfa813d6ce289a4dbd86488da73d943bc22661d72ef14d305a8a35f5f8d3"
+        },
+        "offset": 122160,
+        "size": 12,
+        "sha256": "a4274afaa963e918e6bc13e5da8135abb3eb21789f44de5b070a6a87dfa94b63"
+      },
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123520,
+          "compression": "raw",
+          "decoded_size": 123520,
+          "sha256": "84a2cfa813d6ce289a4dbd86488da73d943bc22661d72ef14d305a8a35f5f8d3"
+        },
+        "offset": 122192,
+        "size": 8,
+        "sha256": "9bb31e50c9e4b1e6d3afbc308de8dce185c4ece3c405e5fc1e3b97b52d26c6a0"
+      },
+      {
+        "source": {
+          "dat_offset": 393844,
+          "size": 123520,
+          "compression": "raw",
+          "decoded_size": 123520,
+          "sha256": "84a2cfa813d6ce289a4dbd86488da73d943bc22661d72ef14d305a8a35f5f8d3"
+        },
+        "offset": 122200,
+        "size": 8,
+        "sha256": "26e76e94edb247fa7ec09c85ff026bc7e22ffe0c59b8893f8f72552d1b0a520c"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2620752,
+        "size": 24,
+        "sha256": "9f6c2e719c1d7cd885cf55b3cfa19ed18e8de6363c8ddcab94bbbb3138127123"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2621592,
+        "size": 24,
+        "sha256": "9f6c2e719c1d7cd885cf55b3cfa19ed18e8de6363c8ddcab94bbbb3138127123"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2773420,
+        "size": 288,
+        "sha256": "8c340ee5aa6f83191c6cb6696e77b7d18f00a7961d9030331d153f9f0c52c443"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2773868,
+        "size": 648,
+        "sha256": "6493609327dd9b4ae7db01a34061829fd996440d7b1e9467811bbb2199d5580d"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2773948,
+        "size": 4,
+        "sha256": "24e226135bf42c5fbf72e3df2736e37b19d3ba68449a3f5b988107c0ec77f85a"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2773960,
+        "size": 4,
+        "sha256": "c6a577b622a0d41697adcdb8e6c27562d7a0ac951a3a0ccb132513921110948b"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2773972,
+        "size": 4,
+        "sha256": "0d5f9361dd45205341214cbb906eae9bf1910d37e388ca835061e1b856764faf"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2773984,
+        "size": 4,
+        "sha256": "5c85c7b44bd3bd3e59cc56500296e70bda1850ad476440f869445f05557ef43d"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2773996,
+        "size": 4,
+        "sha256": "ec3c4fa2c99436c5cb9c387c94e952894dc75b68d58d5c83b16796693c59941e"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2774016,
+        "size": 4,
+        "sha256": "3309514a5d8fedb49a707d297249026fcd7f623105a4be4bf76a91797d2d0034"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2774028,
+        "size": 4,
+        "sha256": "c88175e8dfd6bcc8f515258db1d2461b45208b58e54128ee5f67a0199a759f59"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2774040,
+        "size": 4,
+        "sha256": "ecae3857a0a239db64b3e9e5673f7471a6efc4cb32c3ec6dccaeef99a5e7c262"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2774052,
+        "size": 4,
+        "sha256": "890cd7bad8eb55465c469ee5ebf376920afebea1af5a1bfec2eef2f490797146"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2774064,
+        "size": 4,
+        "sha256": "7b5db22589a5a1c75f7afb60ee497abb61330649107cdbe5caa81a0bbbec11c3"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2774076,
+        "size": 36,
+        "sha256": "b5559cdc7bae3d412fb228516a4ab39b54116dbd35ef927c4f8b94b9e551b768"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2774516,
+        "size": 264,
+        "sha256": "9aea515b1bd22be4a81d2c94fec694ef7509659e76b4d7409dddc4adb3d9ced6"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2776212,
+        "size": 92,
+        "sha256": "b1ecd1bc5fedbb8ca498e37e325d19b8e00586142a9e5d0aebff00d6ee5ffe22"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2776608,
+        "size": 92,
+        "sha256": "6fcce77e0a66420fc2f0b3c20ba057b171ce0e666fa7f24aa8c3de0726465560"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2776700,
+        "size": 80,
+        "sha256": "42992660f5e22ec93528a7dd83af6389dd0373c6678ed7c2ddca59010ca4b535"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2776948,
+        "size": 40,
+        "sha256": "3fc2a0dad2ab8075bc9bae65e2450dd029127c67ae22701e4fdbb2a55787018e"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2778620,
+        "size": 172,
+        "sha256": "154a5955e164716f670790df1b985fc97d4715e9da26f286eb8f581ce08b0f89"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2785624,
+        "size": 92,
+        "sha256": "417aeee0cc33d69ed2e7640935dd78a2e2465a1245917c7efd450e1c6baa0b5e"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2795732,
+        "size": 116,
+        "sha256": "0740d66fd1a66a6a6fac40e1a95c375d7ac74d611d24249e38a08dac9e471b56"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 2796448,
+        "size": 116,
+        "sha256": "35b7c621dba346ec26a68afd033226b67c63e8c2a4b8007738f8e05d0b2dd2c5"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 8318520,
+        "size": 24,
+        "sha256": "8e527fe8ebacaa9484bdab83625d0c6980d2845d908faab58eb86bd6f4521d7e"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 8320592,
+        "size": 24,
+        "sha256": "ff791747f0cee8649d3f05b464ceb2d2b8b24a6eb8fdc7307be4ce79c508cafd"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 8320712,
+        "size": 24,
+        "sha256": "227400e377fb6daa45bae73fc8c9b122de5032ad030aeeba5c1b013b292c0ec2"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 8320832,
+        "size": 24,
+        "sha256": "864ae40c62d03976b65aef189ba22133e1d36cdae6f7b9eea7c1c795776d3c93"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 8320952,
+        "size": 24,
+        "sha256": "0ce67953506a8ee6c5dbd93c7abc6e250adf097f562b954f739677afc60909d5"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 8327560,
+        "size": 144,
+        "sha256": "f0ae9f810f345b25084c0146beb1ee1299a46a4ad35f287694528e7b0f331efc"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 8327704,
+        "size": 120,
+        "sha256": "a04b00620e88ce7d297889c098b2e2cbbaa9a1fc06cc8a3a2926627076684db5"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 8327824,
+        "size": 60,
+        "sha256": "501c48a0d9867428a4d756f88f893d73745cfb93fba6c12acbb25e6537848e12"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 8327888,
+        "size": 72,
+        "sha256": "62dad65c56bf2f786ad11fe76f4af143fa5a4d38f1761983fbe84c12dec23b47"
+      },
+      {
+        "source": {
+          "dat_offset": 3146356,
+          "size": 5354712,
+          "compression": "method4",
+          "decoded_size": 11743456,
+          "sha256": "fd5f899217a833552f135d719d22e025aea2e0780b2fd1f8c66b353ead969724"
+        },
+        "offset": 8416640,
+        "size": 64,
+        "sha256": "1e3634dc03f158c278d7a5a40255765558a4324ef75bfad5fd51b406f0a1f541"
+      },
+      {
+        "source": {
+          "dat_offset": 8520308,
+          "size": 7328205,
+          "compression": "method4",
+          "decoded_size": 15446016,
+          "sha256": "d74dba337fe4078a6ee15ca5fddba7e502bdefb980825a09a15f9b13a01eb350"
+        },
+        "offset": 9462968,
+        "size": 312,
+        "sha256": "0faffc525c2c0aefed939dde2ac5f0a59e884a3a23dfdaaea8a0690604f6e814"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "85167309a22b87f3c2f34473b4d4f4eba69d73a162f9513850f42192b97d0028"
+        },
+        "offset": 5000,
+        "size": 28,
+        "sha256": "38eb3368628304a68e2dbd1a5f218a52c7b0ec2fc3b7a2acbb3821890e6af769"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "85167309a22b87f3c2f34473b4d4f4eba69d73a162f9513850f42192b97d0028"
+        },
+        "offset": 68356,
+        "size": 20,
+        "sha256": "9940adbd2e654a8756eb761c4a08fa6129b6d5d241307886f509e29ed8914d8e"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "85167309a22b87f3c2f34473b4d4f4eba69d73a162f9513850f42192b97d0028"
+        },
+        "offset": 68372,
+        "size": 20,
+        "sha256": "0e165294c21e4fba1f455ae62ee7fece21e14c0c069c9fd064301d857cc51e5f"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "85167309a22b87f3c2f34473b4d4f4eba69d73a162f9513850f42192b97d0028"
+        },
+        "offset": 68388,
+        "size": 20,
+        "sha256": "0a2a8d601231b45829b7f61b8ee741946d60b31216242ad80c4de46060def285"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "85167309a22b87f3c2f34473b4d4f4eba69d73a162f9513850f42192b97d0028"
+        },
+        "offset": 68408,
+        "size": 20,
+        "sha256": "672bbca61a37fcfb53e469dd8f9627771ad65fa96f665c07f4e852efd0c40008"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "85167309a22b87f3c2f34473b4d4f4eba69d73a162f9513850f42192b97d0028"
+        },
+        "offset": 68428,
+        "size": 20,
+        "sha256": "b4eefd0bb4fac803b68ede5dc6d94f6b0997ac904b8c1c75cc360f1c75c53686"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "85167309a22b87f3c2f34473b4d4f4eba69d73a162f9513850f42192b97d0028"
+        },
+        "offset": 68448,
+        "size": 20,
+        "sha256": "26564265690d336f3fff779f93bb2105407fe2f5f98e52ef3bc07ebc83d3b931"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "85167309a22b87f3c2f34473b4d4f4eba69d73a162f9513850f42192b97d0028"
+        },
+        "offset": 68492,
+        "size": 20,
+        "sha256": "208b0b28dbf219931bc7803ece87a6f4b95b55633fd937c9730bab5d6afecd09"
+      },
+      {
+        "source": {
+          "dat_offset": 628,
+          "size": 163840,
+          "compression": "raw",
+          "decoded_size": 163840,
+          "sha256": "85167309a22b87f3c2f34473b4d4f4eba69d73a162f9513850f42192b97d0028"
+        },
+        "offset": 72508,
+        "size": 28,
+        "sha256": "a406816aea5d245a3b3bd830177fbd6c49ad7d2801006e68d416d2cfbae219ea"
+      }
+    ],
+    "initialization": {
+      "kind": "xp5"
     }
   }
 ]

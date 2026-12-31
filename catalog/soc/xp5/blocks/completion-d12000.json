@@ -1,0 +1,59 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "completion-d12000",
+  "base": 4291895296,
+  "size": 4096,
+  "kind": "imaging-controller",
+  "interrupts": [
+    {
+      "output": "irq",
+      "line": 209
+    }
+  ],
+  "device": {
+    "model": "completion",
+    "starts": [
+      {
+        "offset": 0,
+        "mask": 1
+      },
+      {
+        "offset": 256,
+        "mask": 1
+      }
+    ],
+    "completion": [
+      {
+        "offset": 4,
+        "set": 65537
+      }
+    ],
+    "ack": {
+      "offset": 4,
+      "mode": "w1c"
+    },
+    "delay_ticks": 200000,
+    "basis": "completion handshake"
+  },
+  "registers": [
+    {
+      "name": "command",
+      "offset": 0,
+      "width_bytes": 4,
+      "access": "read-write",
+      "reads": {
+        "kind": "self-clearing"
+      }
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "xe5-112",
+        "xt5-431"
+      ]
+    }
+  ]
+}

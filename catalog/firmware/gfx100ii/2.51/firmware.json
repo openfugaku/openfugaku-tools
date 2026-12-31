@@ -1,0 +1,140 @@
+{
+  "$schema": "https://fujimod.com/schemas/firmware.schema.json",
+  "schema": 1,
+  "id": "gfx100ii-251",
+  "body_id": "gfx100ii",
+  "version": "2.51",
+  "start": {
+    "kind": "loader"
+  },
+  "update": {
+    "size": 163184655,
+    "sha256": "cae1d15051466b1fb1467e5910269a4056aba05ad7c0c3181668bc78530cbc59"
+  },
+  "layouts": {
+    "profiles": {
+      "gfx100ii-251": {
+        "cpu": [
+          {
+            "cpsr": 964,
+            "id": 0,
+            "pc": 360956,
+            "regs": {
+              "x19": 0,
+              "x20": 22903552,
+              "x21": 74992
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 790528,
+              "SP_EL1": 733184,
+              "VBAR_EL1": 366592
+            }
+          },
+          {
+            "cpsr": 964,
+            "id": 1,
+            "pc": 360956,
+            "regs": {
+              "x19": 1,
+              "x20": 22903552,
+              "x21": 74992
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 798720,
+              "SP_EL1": 749568,
+              "VBAR_EL1": 366592
+            }
+          },
+          {
+            "cpsr": 964,
+            "id": 2,
+            "pc": 360956,
+            "regs": {
+              "x19": 2,
+              "x20": 22903552,
+              "x21": 74992
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 806912,
+              "SP_EL1": 765952,
+              "VBAR_EL1": 366592
+            }
+          },
+          {
+            "cpsr": 964,
+            "id": 3,
+            "pc": 360956,
+            "regs": {
+              "x19": 3,
+              "x20": 22903552,
+              "x21": 74992
+            },
+            "running": true,
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 815104,
+              "SP_EL1": 782336,
+              "VBAR_EL1": 366592
+            }
+          }
+        ],
+        "flash_image": {
+          "dat_origin": 700,
+          "xor": 255
+        },
+        "gic_initial": {
+          "0x0": 7
+        },
+        "gic_redistributor_initial": [
+          {
+            "core": 0,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 1,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 2,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 3,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          }
+        ],
+        "limits": []
+      }
+    }
+  }
+}

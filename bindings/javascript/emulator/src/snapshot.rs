@@ -4,9 +4,9 @@ use super::{
     results::{Point, SessionSnapshot},
     session::Session,
 };
-use fujimod_emulator_session::checkpoint::Snapshot;
 use fujimod_emulator_cpu::ExecutionPolicy;
 use fujimod_emulator_devices::{checkpoint::Checkpoint as Encoded, graphics::scanout::Frame};
+use fujimod_emulator_session::checkpoint::Snapshot;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -131,7 +131,7 @@ impl Session {
                 height: frame.height,
                 sequence: frame.sequence,
             });
-            pixels.push(Arc::from(frame.rgba.as_slice()));
+            pixels.push(frame.rgba.clone());
         }
         let header = Header {
             policy: saved.execution_policy().name().into(),
@@ -186,7 +186,11 @@ impl Session {
             {
                 return Err("snapshot observation batch differs".into());
             }
-            session.core.board.watch_pcs(&batch[0].1)?;
+            // A session installs only watches of first entries (`watch_pcs`).
+            session
+                .core
+                .board
+                .watch_pcs(&batch[0].1, fujimod_emulator::board::WatchEntries::First)?;
         }
         let mut frames = BTreeMap::new();
         for (image, rgba) in header.frames.into_iter().zip(encoded.blobs()) {
@@ -205,7 +209,7 @@ impl Session {
                     width: image.width,
                     height: image.height,
                     sequence: image.sequence,
-                    rgba: rgba.to_vec(),
+                    rgba: rgba.clone(),
                 }),
             );
         }

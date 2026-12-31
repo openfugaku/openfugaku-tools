@@ -10,8 +10,10 @@
 //! contents, erased (0xff) past the supplied image.
 use fujimod_emulator_devices::parts::micron_nor;
 use fujimod_emulator_devices::{Cx, Device, Record, Value as Field};
+use fujimod_emulator_devices::{capability::FlashStore, checkpoint::Checkpoint};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -71,6 +73,28 @@ struct ArrayWrite {
     /// Erased size, or the programmed bytes.
     erase: Option<u64>,
     program: Vec<u8>,
+}
+
+impl ArrayWrite {
+    fn completion(&self, chip_select: u8) -> Record {
+        let size = self.erase.unwrap_or(self.program.len() as u64);
+        let fields = [
+            ("chip_select", Field::int(chip_select)),
+            ("offset", Field::int(self.offset)),
+            ("size", Field::int(size)),
+            ("tick", Field::int(self.due)),
+        ];
+        match self.erase {
+            Some(_) => Record::new("X-Processor Pro flash erase complete", fields),
+            None => Record::new(
+                "X-Processor Pro flash program complete",
+                fields.into_iter().chain([(
+                    "payload_sha256",
+                    Field::Str(format!("{:x}", Sha256::digest(&self.program))),
+                )]),
+            ),
+        }
+    }
 }
 
 /// Passive union of every byte read through the aperture, including DMA reads.
@@ -298,7 +322,7 @@ impl Aperture {
             || !page_ok
             || (contents.unreported && contents.page.is_none())
             || contents.overlay.iter().any(|(&index, bytes)| {
-                (index + 1) * GRANULE > self.size || bytes.len() as u64 != GRANULE
+                index >= self.size / GRANULE || bytes.len() as u64 != GRANULE
             })
         {
             return Err("Invalid X-Processor Pro flash contents".into());
@@ -509,6 +533,12 @@ impl Device for FlashController {
     fn name(&self) -> &'static str {
         "xpp-flash"
     }
+    fn flash_store(&self) -> Option<&(dyn FlashStore + 'static)> {
+        Some(self)
+    }
+    fn flash_store_mut(&mut self) -> Option<&mut (dyn FlashStore + 'static)> {
+        Some(self)
+    }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         self.advance(cx);
         if self.aperture.contains(address, size as usize) {
@@ -629,20 +659,7 @@ impl Device for FlashController {
             let (chip_select, write) = self.array_write.take().unwrap();
             self.aperture
                 .apply(write.offset, write.erase, &write.program);
-            let size = write.erase.unwrap_or(write.program.len() as u64);
-            cx.record(Record::new(
-                if write.erase.is_some() {
-                    "X-Processor Pro flash erase complete"
-                } else {
-                    "X-Processor Pro flash program complete"
-                },
-                [
-                    ("chip_select", Field::int(chip_select)),
-                    ("offset", Field::int(write.offset)),
-                    ("size", Field::int(size)),
-                    ("tick", Field::int(write.due)),
-                ],
-            ));
+            cx.record(write.completion(chip_select));
         }
         // Collected page stores are shifted out at once: done and written.
         if self.aperture.take_unreported() {
@@ -650,7 +667,15 @@ impl Device for FlashController {
         }
         for nor in self.nor.values_mut() {
             nor.advance(cx.now());
-            if let Some(due) = nor.next_deadline() {
+            // begin_array_write already queued this chip's completion. Every status
+            // poll reaches advance, so queuing it again here scales with poll count.
+            // Register writes have no matching ArrayWrite and still need their event.
+            if let Some(due) = nor.next_deadline()
+                && !self
+                    .array_write
+                    .as_ref()
+                    .is_some_and(|(_, write)| write.due == due)
+            {
                 cx.schedule(due, 0);
             }
         }
@@ -702,6 +727,60 @@ impl Device for FlashController {
     }
     fn fingerprint(&self) -> Result<Value, String> {
         Ok(self.checkpoint()?.state())
+    }
+}
+
+const COMMITTED_NOR: &str = "xpp-nor-committed";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommittedNor {
+    base: Value,
+    size: u64,
+    overlay: BTreeMap<u64, Vec<u8>>,
+}
+
+impl FlashController {
+    fn committed_contents(&self, saved: &Checkpoint) -> Result<Contents, String> {
+        let saved: CommittedNor = saved.decode(COMMITTED_NOR)?;
+        if saved.size != self.aperture.size
+            || saved.base != fujimod_emulator_devices::state::bytes(&self.aperture.image)
+        {
+            return Err("Committed X-Processor Pro NOR backing differs".into());
+        }
+        let contents = Contents {
+            overlay: saved.overlay,
+            ..Contents::default()
+        };
+        self.aperture.check_contents(&contents)?;
+        Ok(contents)
+    }
+}
+
+impl FlashStore for FlashController {
+    fn committed(&self) -> Result<Checkpoint, String> {
+        let contents = self
+            .aperture
+            .contents
+            .lock()
+            .map_err(|_| "X-Processor Pro NOR lock poisoned")?;
+        Checkpoint::encode(
+            COMMITTED_NOR,
+            &CommittedNor {
+                base: fujimod_emulator_devices::state::bytes(&self.aperture.image),
+                size: self.aperture.size,
+                overlay: contents.overlay.clone(),
+            },
+        )
+    }
+
+    fn validate_committed(&self, saved: &Checkpoint) -> Result<(), String> {
+        self.committed_contents(saved).map(|_| ())
+    }
+
+    fn retain_committed(&mut self, saved: &Checkpoint) -> Result<(), String> {
+        self.aperture
+            .restore_contents(self.committed_contents(saved)?)
     }
 }
 
@@ -994,6 +1073,31 @@ mod tests {
     const BASE: u64 = 0xfff14000;
     const WINDOW: u64 = 0xf0000000;
 
+    #[test]
+    fn flash_completion_hashes_the_program_payload() {
+        let write = ArrayWrite {
+            due: 20,
+            offset: 0x100,
+            erase: None,
+            program: vec![0, 255, 136, 18],
+        };
+        let program = write.completion(0);
+        assert_eq!(program.name, "X-Processor Pro flash program complete");
+        assert_eq!(
+            program.fields.last().unwrap().1,
+            Field::str("565fe69b530ea24e0e1ca4f2f28088abb7a06b3273786e133435ee613420db7b")
+        );
+        assert_eq!(program.fields.last().unwrap().0, "payload_sha256");
+        let erase = ArrayWrite {
+            erase: Some(4096),
+            program: vec![],
+            ..write
+        }
+        .completion(0);
+        assert_eq!(erase.name, "X-Processor Pro flash erase complete");
+        assert_eq!(erase.fields.len(), 4);
+    }
+
     fn array_controller(image: Vec<u8>) -> (FlashController, Arc<Aperture>) {
         let aperture = Arc::new(Aperture::new(WINDOW, 0x08000000, image).unwrap());
         let nor = micron_nor::Registers::new(micron_nor::Options {
@@ -1075,6 +1179,24 @@ mod tests {
                 .unwrap()
                 .contains("Unsupported serial-flash command phases")
         );
+    }
+
+    #[test]
+    fn polling_does_not_duplicate_array_completion() {
+        let (mut d, aperture) = array_controller(vec![0; 0x2000]);
+        let mut h = RecordingHost::default();
+        put(&mut d, &mut h, 0x04, 0xf0001000);
+        command(&mut d, &mut h, 0x06, 0x18040, 0x01);
+        command(&mut d, &mut h, 0x21, 0x18047, 0x03);
+        let due = h.now + 10;
+        for _ in 0..8 {
+            assert_eq!(status(&mut d, &mut h), 1);
+        }
+        assert_eq!(h.events.iter().filter(|(_, at, _)| *at == due).count(), 1);
+        assert_eq!(aperture.read(WINDOW + 0x1000, 4).unwrap(), [0; 4]);
+        at(&mut d, &mut h, due);
+        assert_eq!(status(&mut d, &mut h), 0);
+        assert_eq!(aperture.read(WINDOW + 0x1000, 4).unwrap(), [0xff; 4]);
     }
 
     #[test]

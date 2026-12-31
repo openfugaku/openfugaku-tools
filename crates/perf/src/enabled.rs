@@ -13,8 +13,9 @@ use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::thread::ThreadId;
 
-const MAX_DEVICES: usize = 128;
+const MAX_DEVICES: usize = 512;
 const MAX_CORES: usize = 16;
 const PHASE_COUNT: usize = 5;
 const BYTE_COUNT: usize = 8;
@@ -140,17 +141,18 @@ impl SpanCounts {
 }
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+static GUIDE_GENERATION: AtomicU64 = AtomicU64::new(0);
+static GUIDE_LIFECYCLE: Mutex<()> = Mutex::new(());
 static GUIDE: Mutex<Option<String>> = Mutex::new(None);
 static START_RAW: AtomicU64 = AtomicU64::new(0);
 static START_PROCESS: Mutex<Option<f64>> = Mutex::new(None);
 static START_THREAD: Mutex<Option<f64>> = Mutex::new(None);
-static SPANS: [SpanCounts; SpanKind::COUNT] =
-    [const { SpanCounts::new() }; SpanKind::COUNT];
+static START_THREAD_OWNER: Mutex<Option<ThreadId>> = Mutex::new(None);
+static SPANS: [SpanCounts; SpanKind::COUNT] = [const { SpanCounts::new() }; SpanKind::COUNT];
 static DEVICES: [[CellCounts; PHASE_COUNT]; MAX_DEVICES] =
     [const { [const { CellCounts::new() }; PHASE_COUNT] }; MAX_DEVICES];
 static ENGINES: [CellCounts; MAX_CORES] = [const { CellCounts::new() }; MAX_CORES];
-static ENGINE_RUNS: [EngineRunCounts; MAX_CORES] =
-    [const { EngineRunCounts::new() }; MAX_CORES];
+static ENGINE_RUNS: [EngineRunCounts; MAX_CORES] = [const { EngineRunCounts::new() }; MAX_CORES];
 static BYTES: [AtomicU64; BYTE_COUNT] = [const { AtomicU64::new(0) }; BYTE_COUNT];
 static DEVICE_WORK: [AtomicU64; DeviceWorkCounter::COUNT] =
     [const { AtomicU64::new(0) }; DeviceWorkCounter::COUNT];
@@ -163,7 +165,10 @@ struct WaitLedger {
 
 impl WaitLedger {
     const fn new() -> Self {
-        Self { descriptions: BTreeMap::new(), waits: Vec::new() }
+        Self {
+            descriptions: BTreeMap::new(),
+            waits: Vec::new(),
+        }
     }
 }
 
@@ -279,7 +284,9 @@ pub fn capture_context() -> Option<DeviceContext> {
 pub fn run_on_worker<R>(context: Option<DeviceContext>, job: impl FnOnce() -> R) -> R {
     worker_thread();
     let previous = DEVICE_CONTEXT.with(|slot| slot.replace(context));
-    let started = context.filter(|_| ACTIVE.load(Ordering::Relaxed)).map(|_| raw_now());
+    let started = context
+        .filter(|_| ACTIVE.load(Ordering::Relaxed))
+        .map(|_| raw_now());
     let result = job();
     if let (Some(context), Some(started)) = (context, started) {
         let elapsed = elapsed_raw(started);
@@ -295,7 +302,12 @@ pub fn run_on_worker<R>(context: Option<DeviceContext>, job: impl FnOnce() -> R)
 pub fn register_devices(names: &[&'static str]) {
     let mut registered = DEVICE_NAMES.lock().unwrap_or_else(|e| e.into_inner());
     registered.clear();
-    registered.extend(names.iter().take(MAX_DEVICES).map(|name| (*name).to_owned()));
+    registered.extend(
+        names
+            .iter()
+            .take(MAX_DEVICES)
+            .map(|name| (*name).to_owned()),
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -343,10 +355,8 @@ fn reset_ledger() {
     SAMPLED_PEAK_FOOTPRINT.store(0, Ordering::Relaxed);
     LIFETIME_FOOTPRINT.store(0, Ordering::Relaxed);
     *COUNTER_BASELINE.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    COUNTERS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
+    COUNTERS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    *START_THREAD_OWNER.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -361,11 +371,22 @@ fn install_reporter() {
 fn install_reporter() {}
 
 pub fn begin_guide(id: &str) {
+    let _lifecycle = GUIDE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
+    begin_guide_locked(id);
+}
+
+fn begin_guide_locked(id: &str) {
+    if ACTIVE.load(Ordering::Acquire) {
+        let _ = end_guide_locked();
+    }
+    GUIDE_GENERATION.fetch_add(1, Ordering::Relaxed);
     reset_ledger();
     *GUIDE.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.to_owned());
     START_RAW.store(raw_now(), Ordering::Relaxed);
     *START_PROCESS.lock().unwrap_or_else(|e| e.into_inner()) = process_cpu_seconds();
     *START_THREAD.lock().unwrap_or_else(|e| e.into_inner()) = thread_cpu_seconds();
+    *START_THREAD_OWNER.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(std::thread::current().id());
     ACTIVE.store(true, Ordering::Relaxed);
     sample_memory();
     install_reporter();
@@ -380,6 +401,42 @@ pub fn begin_guide(id: &str) {
         });
     }
     begin_span(SpanKind::Guide, GuestProgress::default(), None);
+}
+
+/// Start a guide only when no other guide owns the process-wide ledger.
+#[must_use = "the scope guard must live until guide recording should stop"]
+pub struct GuideScope {
+    generation: Option<u64>,
+    _owner_thread: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+pub fn guide_scope(id: &str) -> GuideScope {
+    let _lifecycle = GUIDE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
+    if ACTIVE.load(Ordering::Acquire) {
+        return GuideScope {
+            generation: None,
+            _owner_thread: std::marker::PhantomData,
+        };
+    }
+    begin_guide_locked(id);
+    GuideScope {
+        generation: Some(GUIDE_GENERATION.load(Ordering::Acquire)),
+        _owner_thread: std::marker::PhantomData,
+    }
+}
+
+impl Drop for GuideScope {
+    fn drop(&mut self) {
+        let Some(generation) = self.generation else {
+            return;
+        };
+        let _lifecycle = GUIDE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
+        let still_owner = ACTIVE.load(Ordering::Acquire)
+            && GUIDE_GENERATION.load(Ordering::Acquire) == generation;
+        if still_owner {
+            let _ = end_guide_locked();
+        }
+    }
 }
 
 /// Count a predicate evaluation for an interned wait description.
@@ -401,7 +458,9 @@ pub fn begin_wait(description: &str) -> usize {
 }
 
 pub fn record_wait_evaluation(index: usize) {
-    if !ACTIVE.load(Ordering::Relaxed) || index == usize::MAX { return; }
+    if !ACTIVE.load(Ordering::Relaxed) || index == usize::MAX {
+        return;
+    }
     let mut ledger = WAITS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(wait) = ledger.waits.get_mut(index) {
         wait.predicate_evaluations += 1;
@@ -409,9 +468,13 @@ pub fn record_wait_evaluation(index: usize) {
 }
 
 pub fn record_wait_stop(index: usize, cause: &str, device: Option<&str>) {
-    if !ACTIVE.load(Ordering::Relaxed) || index == usize::MAX { return; }
+    if !ACTIVE.load(Ordering::Relaxed) || index == usize::MAX {
+        return;
+    }
     let mut ledger = WAITS.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(wait) = ledger.waits.get_mut(index) else { return; };
+    let Some(wait) = ledger.waits.get_mut(index) else {
+        return;
+    };
     wait.continuations += 1;
     if let Some(device) = device {
         if let Some(count) = wait.device_stops.get_mut(device) {
@@ -428,58 +491,39 @@ pub fn record_wait_stop(index: usize, cause: &str, device: Option<&str>) {
     }
 }
 
-pub fn end_guide() -> GuideSummary {
-    if !ACTIVE.swap(false, Ordering::Relaxed) {
-        return GuideSummary::empty();
-    }
-    let ended = raw_now();
-    sample_memory();
-    let process_cpu = (*START_PROCESS.lock().unwrap_or_else(|e| e.into_inner()))
+fn guide_process_cpu_seconds() -> Option<f64> {
+    (*START_PROCESS.lock().unwrap_or_else(|e| e.into_inner()))
         .zip(process_cpu_seconds())
-        .map(|(start, end)| (end - start).max(0.0));
-    let thread_cpu = (*START_THREAD.lock().unwrap_or_else(|e| e.into_inner()))
-        .zip(thread_cpu_seconds())
-        .map(|(start, end)| (end - start).max(0.0));
-    let guide = GUIDE
+        .map(|(start, end)| (end - start).max(0.0))
+}
+
+fn guide_owner_cpu_seconds() -> Option<f64> {
+    let current = std::thread::current().id();
+    if START_THREAD_OWNER
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .take()
-        .unwrap_or_default();
-    let spans = (0..SpanKind::COUNT)
-        .filter_map(|index| {
-            let counts = &SPANS[index];
-            let count = counts.count.load(Ordering::Relaxed);
-            if count == 0 {
-                return None;
-            }
-            let (kind, wait) = span_labels(index);
-            Some(SpanSummary {
-                kind: kind.to_owned(),
-                wait: wait.map(str::to_owned),
-                count,
-                elapsed_ns: scale(counts.raw.load(Ordering::Relaxed)),
-                thread_cpu_ns: counts.thread_cpu.load(Ordering::Relaxed),
-                instructions: counts.instructions.load(Ordering::Relaxed),
-                ticks: counts.ticks.load(Ordering::Relaxed),
-            })
-        })
-        .collect();
-    let waits = WAITS.lock().unwrap_or_else(|e| e.into_inner()).waits.iter()
-        .map(|counts| {
-            let mut stops = counts.stops.clone();
-            for (device, count) in &counts.device_stops {
-                stops.insert(format!("device:{device}"), *count);
-            }
-            WaitSummary {
-                description: counts.description.clone(),
-                predicate_evaluations: counts.predicate_evaluations,
-                continuations: counts.continuations,
-                instructions: counts.instructions,
-                ticks: counts.ticks,
-                thread_cpu_ns: counts.thread_cpu_ns,
-                stops,
-            }
-        }).collect();
+        .as_ref()
+        .is_none_or(|owner| owner != &current)
+    {
+        return None;
+    }
+    (*START_THREAD.lock().unwrap_or_else(|e| e.into_inner()))
+        .zip(thread_cpu_seconds())
+        .map(|(start, end)| (end - start).max(0.0))
+}
+
+fn seconds_to_ns(seconds: Option<f64>) -> Option<u64> {
+    seconds.map(|seconds| {
+        let nanoseconds = (seconds.max(0.0) * 1_000_000_000.0).round();
+        if nanoseconds >= u64::MAX as f64 {
+            u64::MAX
+        } else {
+            nanoseconds as u64
+        }
+    })
+}
+
+fn device_summaries() -> Vec<DeviceSummary> {
     let names = DEVICE_NAMES.lock().unwrap_or_else(|e| e.into_inner());
     let mut devices = Vec::new();
     for (index, phases) in DEVICES.iter().enumerate() {
@@ -502,8 +546,11 @@ pub fn end_guide() -> GuideSummary {
             });
         }
     }
-    drop(names);
-    let engines = ENGINES
+    devices
+}
+
+fn engine_summaries() -> Vec<EngineSummary> {
+    ENGINES
         .iter()
         .enumerate()
         .filter_map(|(core, cell)| {
@@ -550,16 +597,90 @@ pub fn end_guide() -> GuideSummary {
                 }
             })
         })
+        .collect()
+}
+
+/// Read cumulative timing from the active guide without taking ownership of it.
+pub fn guide_performance_snapshot() -> Option<GuidePerformanceSnapshot> {
+    let _lifecycle = GUIDE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
+    if !ACTIVE.load(Ordering::Acquire) {
+        return None;
+    }
+    let guide = GUIDE.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    Some(GuidePerformanceSnapshot {
+        guide,
+        elapsed_ns: scale(elapsed_raw(START_RAW.load(Ordering::Relaxed))),
+        process_cpu_ns: seconds_to_ns(guide_process_cpu_seconds()),
+        owner_cpu_ns: seconds_to_ns(guide_owner_cpu_seconds()),
+        engines: engine_summaries(),
+        devices: device_summaries(),
+    })
+}
+
+pub fn end_guide() -> GuideSummary {
+    let _lifecycle = GUIDE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
+    end_guide_locked()
+}
+
+fn end_guide_locked() -> GuideSummary {
+    if !ACTIVE.swap(false, Ordering::Relaxed) {
+        return GuideSummary::empty();
+    }
+    let ended = raw_now();
+    sample_memory();
+    let process_cpu = guide_process_cpu_seconds();
+    let thread_cpu = guide_owner_cpu_seconds();
+    let guide = GUIDE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .unwrap_or_default();
+    let spans = (0..SpanKind::COUNT)
+        .filter_map(|index| {
+            let counts = &SPANS[index];
+            let count = counts.count.load(Ordering::Relaxed);
+            if count == 0 {
+                return None;
+            }
+            let (kind, wait) = span_labels(index);
+            Some(SpanSummary {
+                kind: kind.to_owned(),
+                wait: wait.map(str::to_owned),
+                count,
+                elapsed_ns: scale(counts.raw.load(Ordering::Relaxed)),
+                thread_cpu_ns: counts.thread_cpu.load(Ordering::Relaxed),
+                instructions: counts.instructions.load(Ordering::Relaxed),
+                ticks: counts.ticks.load(Ordering::Relaxed),
+            })
+        })
         .collect();
+    let waits = WAITS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .waits
+        .iter()
+        .map(|counts| {
+            let mut stops = counts.stops.clone();
+            for (device, count) in &counts.device_stops {
+                stops.insert(format!("device:{device}"), *count);
+            }
+            WaitSummary {
+                description: counts.description.clone(),
+                predicate_evaluations: counts.predicate_evaluations,
+                continuations: counts.continuations,
+                instructions: counts.instructions,
+                ticks: counts.ticks,
+                thread_cpu_ns: counts.thread_cpu_ns,
+                stops,
+            }
+        })
+        .collect();
+    let devices = device_summaries();
+    let engines = engine_summaries();
     let bytes = ByteCounter::ALL
         .iter()
         .zip(BYTES.iter())
-        .map(|(counter, value)| {
-            (
-                counter.name().to_owned(),
-                value.load(Ordering::Relaxed),
-            )
-        })
+        .map(|(counter, value)| (counter.name().to_owned(), value.load(Ordering::Relaxed)))
         .collect();
     let device_work = DeviceWorkCounter::ALL
         .iter()
@@ -863,11 +984,15 @@ impl EngineRunGuard {
 
             let counts = &ENGINE_RUNS[self.core];
             counts.runs.fetch_add(1, Ordering::Relaxed);
-            counts.instructions.fetch_add(self.instructions, Ordering::Relaxed);
+            counts
+                .instructions
+                .fetch_add(self.instructions, Ordering::Relaxed);
             counts.end_reasons[reason.index()].fetch_add(1, Ordering::Relaxed);
             let bucket = &counts.instruction_histogram[histogram_index(self.instructions)];
             bucket.runs.fetch_add(1, Ordering::Relaxed);
-            bucket.instructions.fetch_add(self.instructions, Ordering::Relaxed);
+            bucket
+                .instructions
+                .fetch_add(self.instructions, Ordering::Relaxed);
         }
         self.finished = true;
     }
@@ -929,10 +1054,7 @@ pub fn device(index: u16, _kind: &'static str, phase: DevicePhase) -> Accumulato
         };
     }
     let context = DeviceContext { index, phase };
-    accumulator(
-        &DEVICES[index as usize][phase as usize],
-        Some(context),
-    )
+    accumulator(&DEVICES[index as usize][phase as usize], Some(context))
 }
 
 pub fn engine_run(core: u8, worker: bool) -> EngineRunGuard {
@@ -1005,10 +1127,7 @@ pub fn write_chrome_trace(path: &Path) -> io::Result<()> {
                 };
                 args.insert(key, value);
             }
-            args.insert(
-                "span_id".into(),
-                format!("{:x}", record.span_id.0).into(),
-            );
+            args.insert("span_id".into(), format!("{:x}", record.span_id.0).into());
             args.insert(
                 "parent_id".into(),
                 format!("{:x}", record.parent_id.0).into(),
@@ -1029,7 +1148,10 @@ pub fn write_chrome_trace(path: &Path) -> io::Result<()> {
         "displayTimeUnit": "ns",
         "traceEvents": events,
     });
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         std::fs::create_dir_all(parent)?;
     }
     let temporary = path.with_extension("json.tmp");
@@ -1042,13 +1164,13 @@ pub fn write_chrome_trace(path: &Path) -> io::Result<()> {
 
 #[cfg(target_arch = "wasm32")]
 pub fn write_chrome_trace(path: &Path) -> io::Result<()> {
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(
-        path,
-        b"{\"displayTimeUnit\":\"ns\",\"traceEvents\":[]}",
-    )
+    std::fs::write(path, b"{\"displayTimeUnit\":\"ns\",\"traceEvents\":[]}")
 }
 
 fn memory_summary() -> MemorySummary {
@@ -1305,7 +1427,11 @@ mod tests {
         let menu = begin_wait("menu ready");
         record_wait_evaluation(menu);
         let summary = end_guide();
-        let wait = summary.waits.iter().find(|wait| wait.description == "display frame").unwrap();
+        let wait = summary
+            .waits
+            .iter()
+            .find(|wait| wait.description == "display frame")
+            .unwrap();
         assert_eq!(wait.predicate_evaluations, 2);
         assert_eq!(wait.continuations, 2);
         assert_eq!(wait.stops.get("device:display-timing"), Some(&1));
@@ -1321,7 +1447,15 @@ mod tests {
             (wait_span.instructions, wait_span.ticks)
         );
         assert_eq!(wait.thread_cpu_ns, wait_span.thread_cpu_ns);
-        assert_eq!(summary.waits.iter().find(|wait| wait.description == "menu ready").unwrap().predicate_evaluations, 1);
+        assert_eq!(
+            summary
+                .waits
+                .iter()
+                .find(|wait| wait.description == "menu ready")
+                .unwrap()
+                .predicate_evaluations,
+            1
+        );
     }
 
     #[test]
@@ -1524,17 +1658,47 @@ mod tests {
     }
 
     #[test]
+    fn guide_scopes_borrow_active_guides_and_preserve_replacements() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let scope = guide_scope("phase-owner");
+        assert_eq!(guide_performance_snapshot().unwrap().guide, "phase-owner");
+
+        std::thread::scope(|threads| {
+            for _ in 0..4 {
+                threads.spawn(|| {
+                    let borrowed = guide_scope("nested-phase");
+                    let snapshot = guide_performance_snapshot().unwrap();
+                    assert_eq!(snapshot.guide, "phase-owner");
+                    assert!(snapshot.owner_cpu_ns.is_none());
+                    drop(borrowed);
+                });
+            }
+        });
+        assert_eq!(guide_performance_snapshot().unwrap().guide, "phase-owner");
+
+        begin_guide("replacement");
+        drop(scope);
+        assert_eq!(guide_performance_snapshot().unwrap().guide, "replacement");
+        assert_eq!(end_guide().guide, "replacement");
+
+        let owned = guide_scope("owned");
+        assert!(guide_performance_snapshot().is_some());
+        drop(owned);
+        assert!(guide_performance_snapshot().is_none());
+    }
+
+    #[test]
     fn counters_report_guide_deltas_from_existing_snapshots() {
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         begin_guide("counters");
-    set_cpu_counters(vec![Ok(BTreeMap::from([
-        ("translations".to_owned(), 40),
-        ("loop_instructions".to_owned(), 900),
-    ]))]);
-    set_cpu_counters(vec![Ok(BTreeMap::from([
-        ("translations".to_owned(), 47),
-        ("loop_instructions".to_owned(), 950),
-    ]))]);
+        set_cpu_counters(vec![Ok(BTreeMap::from([
+            ("translations".to_owned(), 40),
+            ("loop_instructions".to_owned(), 900),
+        ]))]);
+        set_cpu_counters(vec![Ok(BTreeMap::from([
+            ("translations".to_owned(), 47),
+            ("loop_instructions".to_owned(), 950),
+        ]))]);
         let summary = end_guide();
         assert_eq!(summary.counters[0].delta["translations"], Some(7));
         assert_eq!(summary.counters[0].delta["loop_instructions"], Some(50));

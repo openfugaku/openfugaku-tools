@@ -106,6 +106,15 @@ fn host_gpu_mode_for(cpu_only: bool, verify: bool) -> (bool, bool) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn host_gpu_enabled_for_device(
+    gpu_requested: bool,
+    verify_gpu: bool,
+    device_type: wgpu::DeviceType,
+) -> bool {
+    gpu_requested && (verify_gpu || device_type != wgpu::DeviceType::Cpu)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn host_gpu_mode() -> (bool, bool) {
     let enabled = |name| std::env::var(name).is_ok_and(|value| value == "1");
     host_gpu_mode_for(
@@ -222,7 +231,23 @@ impl Engine {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let (gpu_requested, verify_gpu) = host_gpu_mode();
-            if gpu_requested {
+            let gpu_enabled = if gpu_requested {
+                match fujimod_emulator_gpu::context() {
+                    // Software adapters pay the compute dispatch and readback costs on
+                    // top of CPU rasterization and disagree between runs on llvmpipe.
+                    // Keep them available for explicit parity checks.
+                    Ok(gpu) => host_gpu_enabled_for_device(
+                        gpu_requested,
+                        verify_gpu,
+                        gpu.adapter_device_type(),
+                    ),
+                    Err(error) if !verify_gpu && error.starts_with("host GPU adapter:") => false,
+                    Err(error) => return Err(error),
+                }
+            } else {
+                false
+            };
+            if gpu_enabled {
                 return if verify_gpu {
                     self.execute_host_gpu_verified(words, read)
                 } else {
@@ -284,11 +309,12 @@ impl Engine {
                 next.workload, reference.workload
             ));
         }
-        if rendered.snapshots != cpu_snapshots {
-            return Err(gpu_draw::snapshot_mismatch(
-                &rendered.snapshots,
-                &cpu_snapshots,
-            ));
+        // Vulkan §36.1 lets an RGBA8 driver blend at destination precision, so
+        // every snapshot here may differ from the CPU reference by one byte.
+        if let Some(difference) =
+            gpu_draw::snapshot_mismatch(&rendered.snapshots, &cpu_snapshots, |_| true)
+        {
+            return Err(difference);
         }
         if rendered.written_ranges != cpu_written_ranges {
             return Err(format!(

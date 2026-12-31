@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -48,6 +49,61 @@ def test_commit_takes_only_named_paths_and_pushes(repos: tuple[Path, Path]) -> N
         " M b.txt"
     ]
     assert (checkout / "b.txt").read_text() == "someone else\n"
+
+
+def commit_command(checkout: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    script = Path(__file__).with_name("commit.py")
+    return subprocess.run(
+        [sys.executable, str(script), "--allow-main", *arguments],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_no_push_keeps_the_commit_local_until_the_next_one(
+    repos: tuple[Path, Path],
+) -> None:
+    remote, checkout = repos
+    before = run("git", "rev-parse", "main", cwd=remote)
+    (checkout / "a.txt").write_text("local\n")
+    kept = commit_command(checkout, "--no-push", "-m", "Local", "a.txt")
+    assert kept.returncode == 0, kept.stderr
+    assert run("git", "log", "-1", "--format=%s", cwd=checkout) == "Local\n"
+    assert run("git", "status", "--porcelain", cwd=checkout) == ""
+    assert run("git", "rev-parse", "main", cwd=remote) == before
+    (checkout / "b.txt").write_text("next\n")
+    pushed = commit_command(checkout, "-m", "Next", "b.txt")
+    assert pushed.returncode == 0, pushed.stderr
+    subjects = run("git", "log", "-3", "--format=%s", "main", cwd=remote)
+    assert subjects.splitlines() == ["Next", "Local", "base"]
+
+
+def test_the_message_comes_from_a_file(
+    repos: tuple[Path, Path], tmp_path: Path
+) -> None:
+    remote, checkout = repos
+    message = tmp_path / "message.txt"
+    message.write_text("Subject\n\nA `body` with $HOME kept as written.\n")
+    (checkout / "a.txt").write_text("changed\n")
+    done = commit_command(checkout, "-F", str(message), "a.txt")
+    assert done.returncode == 0, done.stderr
+    body = run("git", "log", "-1", "--format=%B", "main", cwd=remote)
+    assert body.rstrip("\n") + "\n" == message.read_text()
+
+
+def test_an_empty_or_missing_message_file_is_refused(
+    repos: tuple[Path, Path], tmp_path: Path
+) -> None:
+    _, checkout = repos
+    before = run("git", "rev-parse", "HEAD", cwd=checkout)
+    (checkout / "a.txt").write_text("changed\n")
+    (tmp_path / "empty.txt").write_text("\n")
+    for name, reason in (("empty.txt", "is empty"), ("none.txt", "cannot read")):
+        refused = commit_command(checkout, "-F", str(tmp_path / name), "a.txt")
+        assert refused.returncode and reason in refused.stderr
+    assert run("git", "rev-parse", "HEAD", cwd=checkout) == before
 
 
 def test_patch_commits_chosen_hunks_and_keeps_the_rest(
@@ -171,3 +227,13 @@ def test_untrack_keeps_the_file_on_disk(repos: tuple[Path, Path]) -> None:
     assert "b.txt" not in files
     assert (checkout / "b.txt").read_text() == "b\n"
     assert run("git", "status", "--porcelain", cwd=checkout) == ""
+
+
+def test_commits_on_main_are_refused(repos: tuple[Path, Path]) -> None:
+    from commit import refuse_protected
+
+    _, checkout = repos
+    with pytest.raises(Failure, match="pull requests"):
+        refuse_protected(Repository(checkout))
+    run("git", "switch", "-q", "-c", "someone/topic", cwd=checkout)
+    refuse_protected(Repository(checkout))

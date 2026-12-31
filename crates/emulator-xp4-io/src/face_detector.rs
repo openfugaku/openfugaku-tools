@@ -7,10 +7,11 @@
 //! | Offset | Use |
 //! |---|---|
 //! | +0x00 | bit 0 written 0 to stop; reads nonzero once idle (the stop polls it) |
-//! | +0x04 | bit 0 starts a run |
+//! | +0x04 | bit 0 starts a run; it reads 1 until the run finishes |
 //! | +0x08 | mode: bits 2..0 (< 5), flags 4, 8, 12, 16 |
 //! | +0x0c..+0x5fc | configuration words, read back by the driver |
-//! | +0x600..+0x608 | results |
+//! | +0x600..+0x608 | results; +0x600 bits 4..0 count the faces |
+//! | +0x610..+0x6cc | face list: 16 entries of three words |
 //! | +0x6e0, +0x6e4 | configuration words |
 //! | +0x700 | channel flags, bits 0, 4, 8, 16, 20, 24 |
 //! | +0x704 | channel fields, read with +0x700 |
@@ -26,12 +27,23 @@
 //! handler on interrupt line 123. The handler reads +0x730, writes it back
 //! to +0x734 and posts the finished run to the face task.
 //!
+//! The X-S10 3.11 driver also starts runs in mode 4 and polls +0x734 bit 0
+//! for their finish while the interrupt stays enabled and its handler still
+//! clears +0x734; a mode 4 run therefore finishes without raising the line,
+//! or the handler would consume the finish the poll waits for. The driver
+//! sets +0x04 bit 0 for each run without writing it clear in between, so the
+//! start bit clears itself when a run finishes. Between runs it writes
+//! +0x708 with no bits and polls +0x700 until all six channel flags read 1
+//! without arming the channels, so a finished run sets the six flags.
+//!
 //! Modeled: configuration words read back their last write; arming sets
-//! the six channel flags at once; a mode 0 run finishes `run_ticks` after
-//! its start and raises the line until +0x734 bit 0 is cleared. The image
-//! is not read and no face is detected: the result words read zero. The
-//! run time and the arming latency are not measured. Runs in other modes
-//! (the driver also starts mode 4 and polls +0x734) are refused.
+//! the six channel flags at once; a mode 0 or mode 4 run finishes
+//! `run_ticks` after its start, clears the start bit and sets the six
+//! channel flags; a mode 0 run
+//! raises the line until +0x734 bit 0 is cleared. The image is not read and no face is
+//! detected: the result words read zero. The run time and the arming
+//! latency are not measured. Runs in modes 1 to 3 are refused.
+use fujimod_emulator_devices::bus::ReadValidity;
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -53,8 +65,11 @@ const CHANNELS: u32 = 0x0111_0111;
 const MODE_BITS: u32 = 0x1_1117;
 /// Configuration words that read back their last write.
 const CONFIGURATION: &[(u64, u64)] = &[(0x0c, 0x10), (0x14, 0x600), (0x6e0, 0x6e8), (0x710, 0x720)];
-/// Result words; no face is detected, so they read zero.
+/// Result words and the face list; no face is detected, so they read zero.
 const RESULTS: &[u64] = &[0x600, 0x604, 0x608];
+/// The face list the X-S10 3.11 driver reads after a run: 16 entries of
+/// three words.
+const FACES: (u64, u64) = (0x610, 0x6d0);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,13 +92,25 @@ pub struct FaceDetector {
     state: State,
 }
 
+/// Whether a run in `mode` is modeled: modes 0 and 4.
+fn runs_in(mode: u32) -> bool {
+    matches!(mode & 7, 0 | 4)
+}
+
 fn configuration(offset: u64) -> bool {
-    offset & 3 == 0 && CONFIGURATION.iter().any(|&(lo, hi)| (lo..hi).contains(&offset))
+    offset & 3 == 0
+        && CONFIGURATION
+            .iter()
+            .any(|&(lo, hi)| (lo..hi).contains(&offset))
 }
 
 impl FaceDetector {
     pub fn new(base: u64, irq: u32, ticks: u64) -> Result<Self, String> {
-        if base & 0xfff != 0 || base > u64::from(u32::MAX) || !(32..512).contains(&irq) || ticks == 0 {
+        if base & 0xfff != 0
+            || base > u64::from(u32::MAX)
+            || !(32..512).contains(&irq)
+            || ticks == 0
+        {
             return Err("Invalid XP4 face detector".into());
         }
         Ok(Self {
@@ -98,10 +125,13 @@ impl FaceDetector {
         vec![(self.base, self.base + WINDOW)]
     }
     fn check(&self, state: &State) -> Result<(), String> {
-        if state.words.iter().any(|(o, v)| !configuration(*o) || *v == 0)
+        if state
+            .words
+            .iter()
+            .any(|(o, v)| !configuration(*o) || *v == 0)
             || state.mode & !MODE_BITS != 0
             || state.channels & !CHANNELS != 0
-            || state.due.is_some() && (state.finished || state.mode & 7 != 0)
+            || state.due.is_some() && (state.finished || !runs_in(state.mode))
         {
             return Err("Invalid XP4 face detector checkpoint".into());
         }
@@ -109,18 +139,15 @@ impl FaceDetector {
     }
 }
 
-impl Device for FaceDetector {
-    fn name(&self) -> &'static str {
-        "xp4-face-detector"
-    }
-    fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
-        self.advance(cx);
+impl FaceDetector {
+    /// The word a read returns from the state as it stands, or None for an
+    /// access that is not modeled.
+    fn word(&self, address: u64, size: u8) -> Option<u32> {
         let offset = address.wrapping_sub(self.base);
         if size != 4 || offset & 3 != 0 || offset >= WINDOW {
-            cx.unmodeled();
-            return 0;
+            return None;
         }
-        u64::from(match offset {
+        Some(match offset {
             CONTROL => u32::from(self.state.due.is_none()),
             START => u32::from(self.state.start),
             MODE => self.state.mode,
@@ -128,13 +155,44 @@ impl Device for FaceDetector {
             CHANNEL_FIELDS => 0,
             FINISHED | FINISHED_CLEAR => u32::from(self.state.finished),
             ARM => u32::from(self.state.armed),
-            o if RESULTS.contains(&o) => 0,
+            o if RESULTS.contains(&o) || (FACES.0..FACES.1).contains(&o) => 0,
             o if configuration(o) => self.state.words.get(&o).copied().unwrap_or(0),
-            _ => {
-                cx.unmodeled();
-                return 0;
-            }
+            _ => return None,
         })
+    }
+}
+
+impl Device for FaceDetector {
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &'static str {
+        "xp4-face-detector"
+    }
+    fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
+        self.advance(cx);
+        match self.word(address, size) {
+            Some(word) => u64::from(word),
+            None => {
+                cx.unmodeled();
+                0
+            }
+        }
+    }
+    fn projected_value_until(&self, address: u64, size: u8) -> Option<ReadValidity> {
+        // Every word is a function of the stored state, which only a write
+        // or the end of the run in progress changes. A read never does.
+        self.word(address, size).map(|_| ReadValidity {
+            before: self.state.due.unwrap_or(u64::MAX),
+            countdown_expiry: None,
+        })
+    }
+    fn read_without_advance(&self, address: u64, size: u8, now: u64) -> Option<u64> {
+        // At or after the end of the run a read finishes it first.
+        if self.state.due.is_some_and(|at| at <= now) {
+            return None;
+        }
+        self.word(address, size).map(u64::from)
     }
     fn write(&mut self, cx: &mut Cx<'_>, address: u64, size: u8, value: u64) {
         self.advance(cx);
@@ -153,14 +211,15 @@ impl Device for FaceDetector {
             START if value <= 1 => {
                 let start = value == 1;
                 if start && !self.state.start {
-                    if self.state.mode & 7 != 0 {
+                    if !runs_in(self.state.mode) {
                         return cx.fail(format!(
                             "XP4 face detector run in mode {} is not modeled",
                             self.state.mode & 7
                         ));
                     }
                     if self.state.due.is_some() || self.state.finished {
-                        return cx.fail("XP4 face detector started before its last run was cleared");
+                        return cx
+                            .fail("XP4 face detector started before its last run was cleared");
                     }
                     self.state.due = cx.now().checked_add(self.ticks);
                     if self.state.due.is_none() {
@@ -190,7 +249,7 @@ impl Device for FaceDetector {
                     self.state.words.insert(o, value);
                 }
             }
-            _ => return cx.unmodeled(),
+            _ => cx.unmodeled(),
         }
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
@@ -199,8 +258,12 @@ impl Device for FaceDetector {
         }
         self.state.due = None;
         self.state.runs += 1;
+        self.state.start = false;
+        self.state.channels = CHANNELS;
         self.state.finished = true;
-        cx.set_irq(self.irq, true);
+        if self.state.mode & 7 == 0 {
+            cx.set_irq(self.irq, true);
+        }
     }
     fn next_deadline(&self, _now: u64) -> Option<u64> {
         self.state.due
@@ -235,6 +298,88 @@ mod tests {
         cx.refusal().is_some()
     }
 
+    /// At every tick around two runs, in both modes, and for every word of
+    /// the window: a read without advancing either declines or returns what
+    /// the advancing read returns, and that read then changes nothing; the
+    /// validity ends where the value can first differ.
+    #[test]
+    fn a_read_without_advancing_is_the_advancing_read() {
+        for mode in [0, 4] {
+            let mut d = FaceDetector::new(BASE, 123, 10).unwrap();
+            let mut h = TestHost::new();
+            write(&mut d, &mut h, BASE + MODE, mode);
+            write(&mut d, &mut h, BASE + 0x330, 0x1234);
+            let mut accepted = 0;
+            let mut declined = 0;
+            for now in 0..60u64 {
+                advance(&mut d, &mut h, now);
+                match now {
+                    3 | 30 => {
+                        write(&mut d, &mut h, BASE + ARM, 1);
+                        write(&mut d, &mut h, BASE + CHANNEL_CLEAR, 0x0000_0111);
+                        write(&mut d, &mut h, BASE + START, 1);
+                    }
+                    20 | 47 => write(&mut d, &mut h, BASE + FINISHED_CLEAR, 1),
+                    _ => (),
+                }
+                let saved = d.save();
+                let due = d.state.due;
+                // Ask from this tick and from each later one up to past the run's end.
+                for at in now..now + 14 {
+                    for offset in (0..WINDOW + 8).step_by(4).chain([1, 0x702]) {
+                        for size in [4u8, 2] {
+                            let address = BASE + offset;
+                            let quiet = d.read_without_advance(address, size, at);
+                            let validity = d.projected_value_until(address, size);
+                            let mut probe = FaceDetector::new(BASE, 123, 10).unwrap();
+                            probe.restore(&saved).unwrap();
+                            let mut ph = TestHost::new();
+                            ph.now = at;
+                            let (value, refused) = {
+                                let mut cx = ph.cx();
+                                let value = probe.read(&mut cx, address, size);
+                                (value, cx.refusal().is_some())
+                            };
+                            if due.is_some_and(|tick| at >= tick) {
+                                assert_eq!(quiet, None, "pending at {due:?}, probe at {at}");
+                            }
+                            match quiet {
+                                Some(quiet) => {
+                                    accepted += 1;
+                                    assert!(!refused, "{mode} {now} {at} {offset:#x}");
+                                    assert_eq!(quiet, value, "{mode} {now} {at} {offset:#x}");
+                                    assert_eq!(
+                                        probe.save(),
+                                        saved,
+                                        "{mode} {now} {at} {offset:#x}"
+                                    );
+                                    assert!(
+                                        ph.irqs.is_empty()
+                                            && ph.levels.is_empty()
+                                            && ph.effects.is_empty()
+                                    );
+                                    let validity = validity.unwrap();
+                                    assert_eq!(validity.before, due.unwrap_or(u64::MAX));
+                                    assert_eq!(validity.countdown_expiry, None);
+                                }
+                                None => {
+                                    declined += 1;
+                                    // Declined only for an access that is not
+                                    // modeled or once the run's end is reached.
+                                    assert!(refused || due.is_some_and(|tick| at >= tick));
+                                }
+                            }
+                        }
+                    }
+                }
+                assert_eq!(d.save(), saved);
+            }
+            assert!(
+                accepted > 100_000 && declined > 10_000,
+                "{accepted} {declined}"
+            );
+        }
+    }
     #[test]
     fn a_run_arms_the_channels_and_finishes_without_faces() {
         let mut d = FaceDetector::new(BASE, 123, 10).unwrap();
@@ -244,7 +389,10 @@ mod tests {
         write(&mut d, &mut h, BASE + 0x330, 0x1234);
         assert_eq!(read(&mut d, &mut h, BASE + 0x330), 0x1234);
         write(&mut d, &mut h, BASE + ARM, 1);
-        assert_eq!(read(&mut d, &mut h, BASE + CHANNEL_FLAGS), u64::from(CHANNELS));
+        assert_eq!(
+            read(&mut d, &mut h, BASE + CHANNEL_FLAGS),
+            u64::from(CHANNELS)
+        );
         write(&mut d, &mut h, BASE + CHANNEL_CLEAR, CHANNELS);
         assert_eq!(read(&mut d, &mut h, BASE + CHANNEL_FLAGS), 0);
         write(&mut d, &mut h, BASE + START, 1);
@@ -256,7 +404,7 @@ mod tests {
         assert_eq!(read(&mut d, &mut h, BASE + FINISHED), 1);
         assert_eq!(read(&mut d, &mut h, BASE + FINISHED_CLEAR), 1);
         assert_eq!(read(&mut d, &mut h, BASE + CONTROL), 1);
-        for o in RESULTS {
+        for o in RESULTS.iter().copied().chain((FACES.0..FACES.1).step_by(4)) {
             assert_eq!(read(&mut d, &mut h, BASE + o), 0);
         }
         let saved = d.save();
@@ -267,6 +415,39 @@ mod tests {
         other.restore(&saved).unwrap();
         assert_eq!(read(&mut other, &mut h, BASE + FINISHED), 1);
         assert_eq!(read(&mut other, &mut h, BASE + 0x330), 0x1234);
+    }
+
+    /// The X-S10 3.11 driver sets the start bit for each run without
+    /// writing it clear and polls +0x734 for the finish, in mode 0 and 4.
+    #[test]
+    fn repeated_starts_run_again_once_the_last_run_finished() {
+        let mut d = FaceDetector::new(BASE, 123, 10).unwrap();
+        let mut h = TestHost::new();
+        for (run, mode) in [0u32, 4, 4, 0].into_iter().enumerate() {
+            write(&mut d, &mut h, BASE + MODE, mode);
+            write(&mut d, &mut h, BASE + START, 1);
+            assert_eq!(read(&mut d, &mut h, BASE + START), 1, "run {run}");
+            assert_eq!(read(&mut d, &mut h, BASE + FINISHED_CLEAR), 0);
+            let due = d.next_deadline(0).expect("run started");
+            advance(&mut d, &mut h, due);
+            let line = h.levels.get(&(0, 123)).copied().unwrap_or(false);
+            assert_eq!(line, mode == 0, "run {run} interrupt");
+            assert_eq!(read(&mut d, &mut h, BASE + FINISHED_CLEAR), 1);
+            assert_eq!(read(&mut d, &mut h, BASE + START), 0);
+            assert_eq!(
+                read(&mut d, &mut h, BASE + CHANNEL_FLAGS),
+                u64::from(CHANNELS)
+            );
+            write(&mut d, &mut h, BASE + CHANNEL_CLEAR, 0);
+            assert_eq!(
+                read(&mut d, &mut h, BASE + CHANNEL_FLAGS),
+                u64::from(CHANNELS)
+            );
+            write(&mut d, &mut h, BASE + CHANNEL_CLEAR, CHANNELS);
+            write(&mut d, &mut h, BASE + FINISHED_CLEAR, 1);
+            assert_eq!(read(&mut d, &mut h, BASE + FINISHED_CLEAR), 0);
+        }
+        assert_eq!(d.state.runs, 4);
     }
 
     #[test]
@@ -287,12 +468,19 @@ mod tests {
         let mut h = TestHost::new();
         assert!(refused(&mut d, &mut h, 0x10, None));
         assert!(refused(&mut d, &mut h, 0x600, Some(1)));
+        assert!(refused(&mut d, &mut h, 0x610, Some(1)));
+        assert!(refused(&mut d, &mut h, 0x6d0, None));
         assert!(refused(&mut d, &mut h, 0x800, Some(1)));
         assert!(refused(&mut d, &mut h, CONTROL, Some(1)));
         assert!(refused(&mut d, &mut h, MODE, Some(5)));
-        write(&mut d, &mut h, BASE + MODE, 4);
+        write(&mut d, &mut h, BASE + MODE, 2);
         assert!(refused(&mut d, &mut h, START, Some(1)));
-        assert!(d.restore(&serde_json::json!({"words": {"2048": 1}, "mode": 0, "start": false,
-            "armed": false, "channels": 0, "finished": false, "runs": 0})).is_err());
+        assert!(
+            d.restore(
+                &serde_json::json!({"words": {"2048": 1}, "mode": 0, "start": false,
+            "armed": false, "channels": 0, "finished": false, "runs": 0})
+            )
+            .is_err()
+        );
     }
 }

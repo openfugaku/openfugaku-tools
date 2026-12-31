@@ -210,6 +210,9 @@ pub trait ImageResources: Send + Sync {
     fn sensor_frame(&self, name: &str, frame: &SensorFrame) -> Result<(), String>;
     /// The current frames of sensor inputs that hold a decoded RAF mosaic.
     fn mosaic_frames(&self) -> Result<Vec<(String, SensorFrame)>, String>;
+    /// The current external scene frame of every sensor input. The scene is
+    /// outside the camera, so it survives loss of the camera's supply.
+    fn scene_frames(&self) -> Result<Vec<(String, SensorFrame)>, String>;
 
     fn checkpoint(&self) -> Result<ImageSnapshot, String>;
     /// Check a snapshot against this part's names and kinds without changing it.

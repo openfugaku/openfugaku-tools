@@ -17,6 +17,7 @@ pub mod restart;
 pub mod service_capture;
 pub mod service_mode;
 pub mod state;
+pub mod transport;
 pub mod xt30_201_bulk_words;
 pub mod xt30_201_snapshot;
 

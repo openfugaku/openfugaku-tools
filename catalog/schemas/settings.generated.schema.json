@@ -43,6 +43,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "saved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SavedConfiguration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The camera's saved copy of the configuration store, when located.\nSettings in the `configuration` store are carried by this copy."
+        },
         "sha256": {
           "description": "Build/cache identity of the window; unused when loading settings.",
           "type": "string"
@@ -60,6 +71,26 @@
       "additionalProperties": false,
       "description": "A setting a run requests by name, such as `debug` or `language`.",
       "properties": {
+        "additional_writes": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/NamedSettingWrite"
+            },
+            "type": "array"
+          },
+          "description": "Further writes made only when the matching value is requested.",
+          "type": "object"
+        },
+        "mask": {
+          "description": "For a setting that shares its byte with others: the bits it owns. Each\nvalue is then one byte already in position, and a request replaces only\nthese bits. Absent: the value's bytes are written whole.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "offset": {
           "description": "Byte offset in that store.",
           "format": "uint64",
@@ -88,6 +119,38 @@
         "store",
         "offset",
         "values"
+      ],
+      "type": "object"
+    },
+    "NamedSettingWrite": {
+      "additionalProperties": false,
+      "description": "A further store write for one named setting value.",
+      "properties": {
+        "bytes": {
+          "description": "Bytes written for the selected value.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "offset": {
+          "description": "Byte offset in the target store.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "store": {
+          "description": "Target store, in the same application phase as the primary setting.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "store",
+        "offset",
+        "bytes"
       ],
       "type": "object"
     },
@@ -226,7 +289,6 @@
               "type": "integer"
             },
             "otherwise_high": {
-              "default": null,
               "description": "Optional signed-byte fallback for unmatched inputs with bit 7 set.",
               "format": "uint8",
               "maximum": 255,
@@ -307,6 +369,15 @@
             "null"
           ]
         },
+        "nor_extent_bytes": {
+          "description": "Byte extent of this virtual NOR journal, including its alternate storage.\nSpace after the initialized records is erased (0xff).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "parity_offset": {
           "description": "Record offset of the parity bitmap; the data words precede it.",
           "format": "uint64",
@@ -321,6 +392,58 @@
         "defaults_offset",
         "parity_offset",
         "fields"
+      ],
+      "type": "object"
+    },
+    "SavedConfiguration": {
+      "additionalProperties": false,
+      "description": "The flash copy of the configuration store that stock firmware reads at\nstartup and keeps when its signature is valid, instead of copying the\nwindow. The copy is an image of the store: store offset N is flash offset\n`flash_offset + N`.",
+      "properties": {
+        "basis": {
+          "description": "The stock reads and the signature check that accepts the copy.",
+          "type": "string"
+        },
+        "flash_offset": {
+          "description": "Offset of store offset 0 in the installed flash image.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reads": {
+          "description": "The store ranges the stock initializer reads from the copy, in order.",
+          "items": {
+            "$ref": "#/$defs/SavedRead"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "flash_offset",
+        "reads",
+        "basis"
+      ],
+      "type": "object"
+    },
+    "SavedRead": {
+      "additionalProperties": false,
+      "description": "One store range the stock initializer reads from the saved copy.",
+      "properties": {
+        "bytes": {
+          "description": "Bytes read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Store offset of the first byte read.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset",
+        "bytes"
       ],
       "type": "object"
     },
@@ -493,7 +616,6 @@
       "description": "The stock user profile: a header kept by the power controller\nand journal records in managed flash blocks. Firmware that finds no valid\nheader and records resets the profile to its defaults at startup.",
       "properties": {
         "derived_fields": {
-          "default": [],
           "description": "Fields initialized from the calibration bank or a declared fill.",
           "items": {
             "$ref": "#/$defs/ProfileField"
@@ -502,10 +624,9 @@
         },
         "header": {
           "$ref": "#/$defs/UpdateRange",
-          "description": "Stock eight- or sixteen-byte header. The last two bytes hold marker\n`0xaa` and the checksum that makes the header sum to zero."
+          "description": "Stock eight- or sixteen-byte header. The last two bytes hold the marker\nand the checksum that makes the header sum to zero."
         },
         "loader_offset": {
-          "default": null,
           "description": "X-Processor 4 only: the header's offset in the boot loader's handoff\nblock. Absent for X-Processor Pro, whose header goes to sub-CPU\nregisters.",
           "format": "uint64",
           "minimum": 0,
@@ -513,6 +634,13 @@
             "integer",
             "null"
           ]
+        },
+        "marker": {
+          "description": "The marker byte before the checksum: `0xaa` unless the layout states\nanother one, as the stock check of an X-E5 does.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
         },
         "power_register": {
           "description": "First 16-bit register of the header on a checksum SPI power controller.\nThe header fills one register per two bytes: four registers for an\neight-byte header, eight for a sixteen-byte one.",
@@ -663,7 +791,7 @@
           "type": "null"
         }
       ],
-      "description": "The update window the firmware copies into its erased configuration\nstore, for firmware without a bank. Derived profile fields read it as\nthe `bank` store; it is never placed in flash."
+      "description": "The update window the firmware copies into its erased configuration\nstore, for firmware without a bank. Derived profile fields read it as\nthe `bank` store; it is placed in flash only as part of a saved copy."
     },
     "defaults": {
       "anyOf": [

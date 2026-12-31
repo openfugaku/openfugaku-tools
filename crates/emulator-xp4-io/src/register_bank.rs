@@ -17,9 +17,9 @@ impl RegisterBank {
         let mut sorted = windows.to_vec();
         sorted.sort_unstable();
         if sorted.is_empty()
-            || sorted.iter().any(|&(lo, hi)| {
-                lo & 1 != 0 || hi <= lo || hi > 1 << 32
-            })
+            || sorted
+                .iter()
+                .any(|&(lo, hi)| lo & 1 != 0 || hi <= lo || hi > 1 << 32)
             || sorted.windows(2).any(|pair| pair[0].1 > pair[1].0)
         {
             return Err("Invalid or overlapping XP4 SD host window".into());
@@ -30,18 +30,47 @@ impl RegisterBank {
         })
     }
     fn owns(&self, address: u64, size: u64) -> bool {
-        let end = address + size;
-        self.windows
-            .iter()
-            .any(|&(lo, hi)| lo <= address && end <= hi)
+        let Some(end) = address.checked_add(size) else {
+            return false;
+        };
+        size != 0
+            && size <= 4 - (address & 3)
+            && self
+                .windows
+                .iter()
+                .any(|&(lo, hi)| lo <= address && end <= hi)
     }
 }
+
+impl RegisterBank {
+    fn validate_self(&self, state: &Self) -> Result<(), String> {
+        if state.windows != self.windows
+            || state.registers.iter().any(|(&address, &value)| {
+                address & 3 != 0
+                    || address >= 1 << 32
+                    || value == 0
+                    || value
+                        .to_le_bytes()
+                        .into_iter()
+                        .enumerate()
+                        .any(|(lane, byte)| byte != 0 && !state.owns(address + lane as u64, 1))
+            })
+        {
+            return Err("Invalid XP4 SD host checkpoint".into());
+        }
+        Ok(())
+    }
+}
+
 impl Device for RegisterBank {
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         "xp4-register-bank"
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
-        if !(1..=4).contains(&size) || !self.owns(address, u64::from(size)) {
+        if !self.owns(address, u64::from(size)) {
             cx.unmodeled();
             return 0;
         }
@@ -53,7 +82,7 @@ impl Device for RegisterBank {
         (u64::from(word) >> shift) & ((1u64 << (u32::from(size) * 8)) - 1)
     }
     fn write(&mut self, cx: &mut Cx<'_>, address: u64, size: u8, value: u64) {
-        if !(1..=4).contains(&size) || !self.owns(address, u64::from(size)) {
+        if !self.owns(address, u64::from(size)) {
             cx.unmodeled();
             return;
         }
@@ -76,17 +105,27 @@ impl Device for RegisterBank {
     fn save(&self) -> Value {
         json!(self)
     }
+    fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+        fujimod_emulator_devices::checkpoint::Checkpoint::encode(self.name(), self)
+    }
+    fn validate_checkpoint(
+        &self,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        self.validate_self(&data.decode(self.name())?)
+    }
+    fn restore_checkpoint(
+        &mut self,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        let saved: Self = data.decode(self.name())?;
+        self.validate_self(&saved)?;
+        *self = saved;
+        Ok(())
+    }
     fn restore(&mut self, value: &Value) -> Result<(), String> {
         let state: Self = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        if state.windows != self.windows
-            || state
-                .registers
-                .keys()
-                .any(|&address| !state.owns(address, 4))
-            || state.registers.values().any(|&value| value == 0)
-        {
-            return Err("Invalid XP4 SD host checkpoint".into());
-        }
+        self.validate_self(&state)?;
         *self = state;
         Ok(())
     }
@@ -94,7 +133,10 @@ impl Device for RegisterBank {
 fn record(message: &'static str, address: u64, value: u32) -> Record {
     Record::new(
         message,
-        [("address", Field::int(address)), ("value", Field::int(value))],
+        [
+            ("address", Field::int(address)),
+            ("value", Field::int(value)),
+        ],
     )
 }
 
@@ -137,7 +179,10 @@ mod tests {
         .unwrap();
         let mut clock = Clock::default();
         host.write(&mut Cx::new(&mut clock, 0, 0, 0), 0xfffc6080, 4, 0xf00);
-        assert_eq!(host.read(&mut Cx::new(&mut clock, 0, 0, 0), 0xfffc6080, 4), 0xf00);
+        assert_eq!(
+            host.read(&mut Cx::new(&mut clock, 0, 0, 0), 0xfffc6080, 4),
+            0xf00
+        );
         // An address outside every window is unmodeled (the clock halfword is
         // owned by the clock device, not the bank).
         let mut cx = Cx::new(&mut clock, 0, 0, 0);
@@ -151,9 +196,42 @@ mod tests {
         let mut clock = Clock::default();
         host.write(&mut Cx::new(&mut clock, 0, 0, 0), 0xfffc6078, 1, 0x1);
         host.write(&mut Cx::new(&mut clock, 0, 0, 0), 0xfffc6079, 1, 0x2);
-        assert_eq!(host.read(&mut Cx::new(&mut clock, 0, 0, 0), 0xfffc6078, 4), 0x201);
+        assert_eq!(
+            host.read(&mut Cx::new(&mut clock, 0, 0, 0), 0xfffc6078, 4),
+            0x201
+        );
         let mut cx = Cx::new(&mut clock, 0, 0, 0);
         assert_eq!(host.read(&mut cx, 0xfffc6079, 1), 0x2);
+    }
+
+    #[test]
+    fn checkpoint_retains_the_owned_half_of_a_split_word() {
+        let windows = [(0xfffc4000, 0xfffc402c), (0xfffc402e, 0xfffc5000)];
+        let mut host = RegisterBank::new(&windows).unwrap();
+        let mut clock = Clock::default();
+        let mut cx = Cx::new(&mut clock, 0, 0, 0);
+        host.write(&mut cx, 0xfffc402e, 2, 0x0210);
+        assert!(!cx.is_unmodeled());
+
+        let mut crossing_write = Cx::new(&mut clock, 0, 0, 0);
+        host.write(&mut crossing_write, 0xfffc402e, 4, 1);
+        assert!(crossing_write.is_unmodeled());
+        let mut crossing_read = Cx::new(&mut clock, 0, 0, 0);
+        assert_eq!(host.read(&mut crossing_read, 0xfffc402e, 4), 0);
+        assert!(crossing_read.is_unmodeled());
+
+        let mut cx = Cx::new(&mut clock, 0, 0, 0);
+        let saved = host.checkpoint().unwrap();
+        let mut restored = RegisterBank::new(&windows).unwrap();
+        restored.restore_checkpoint(&saved).unwrap();
+        assert_eq!(restored.read(&mut cx, 0xfffc402e, 2), 0x0210);
+
+        host.registers.insert(0xfffc402c, 1);
+        assert!(
+            restored
+                .restore_checkpoint(&host.checkpoint().unwrap())
+                .is_err()
+        );
     }
 
     #[test]

@@ -1,0 +1,4069 @@
+{
+  "$defs": {
+    "BlockDevice": {
+      "description": "Hardware parameters for a SoC block, selected by its model tag.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "DMA channel count and request-multiplexer connection.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "channels": {
+              "description": "Number of DMA channels.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "dma",
+              "type": "string"
+            },
+            "native_dependencies": {
+              "description": "Other device models this controller depends on.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "request_mux_block_id": {
+              "description": "Request-multiplexer register block identity.",
+              "type": "string"
+            },
+            "timing": {
+              "description": "Declared transfer timing.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "model",
+            "channels",
+            "request_mux_block_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Serial-flash controller's memory-mapped aperture.",
+          "properties": {
+            "aperture_block_id": {
+              "description": "Flash aperture block identity.",
+              "type": "string"
+            },
+            "aperture_size": {
+              "description": "Aperture bytes used by the device model, when it differs from the block size.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "const": "serial_flash",
+              "type": "string"
+            },
+            "native_dependencies": {
+              "description": "Other device models this controller depends on.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "timing": {
+              "description": "Declared command timing.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "model",
+            "aperture_block_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Imaging input buffer's SRAM banks.",
+          "properties": {
+            "bank_bytes": {
+              "description": "Capacity of one SRAM bank.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "const": "imaging_input_buffer",
+              "type": "string"
+            },
+            "reset_ticks": {
+              "description": "Ticks for the input buffer reset.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "sram_region_id": {
+              "description": "SRAM memory-region identity.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "sram_region_id",
+            "bank_bytes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Display-channel pixel packing declared by the controller contract.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "clear_bits": {
+              "description": "Bits a completed output request leaves clear.",
+              "items": {
+                "$ref": "#/$defs/HardwareDisplayStatusBits"
+              },
+              "type": "array"
+            },
+            "converted_osd": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ConvertedOsd"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pixel order and alpha representation of converted OSD pixels."
+            },
+            "frame_basis": {
+              "description": "Frame-law basis, kept separately from the output basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "handshake_ticks": {
+              "description": "Delay of the bit-16 request handshake.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "model": {
+              "const": "display",
+              "type": "string"
+            },
+            "order": {
+              "description": "Position of this window in the declared display-output order.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "overlay_layout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OverlayLayout"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Overlay-plane packing, when specified."
+            },
+            "period_ticks": {
+              "description": "Frame period in device ticks, when the block declares the frame law.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "picture_layout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PictureLayout"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Picture-plane packing, when specified."
+            },
+            "pixel_clock_ticks": {
+              "description": "Pixel-clock ticks per pixel, when declared.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "scanout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HardwareDisplayScanout"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "OSD layer capture for this output."
+            },
+            "set_bits": {
+              "description": "Bits a completed output request leaves set.",
+              "items": {
+                "$ref": "#/$defs/HardwareDisplayStatusBits"
+              },
+              "type": "array"
+            },
+            "timing": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HardwareDisplayTimingBanks"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Programmed timing banks, when declared."
+            },
+            "video_layout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/VideoLayout"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Video-plane packing, when specified."
+            }
+          },
+          "required": [
+            "model"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Serial-controller DMA request lines.",
+          "properties": {
+            "model": {
+              "const": "serial_dma",
+              "type": "string"
+            },
+            "receive_request": {
+              "description": "Receive request identifier.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "transmit_request": {
+              "description": "Transmit request identifier.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "receive_request",
+            "transmit_request"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "DMA interrupt range presented to a companion processor.",
+          "properties": {
+            "companion_irq_base": {
+              "description": "First companion interrupt line for the DMA controller.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "companion_dma",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "companion_irq_base"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ARM GICv2 distributor, which names its CPU interface.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cpu_interface_block_id": {
+              "description": "CPU-interface register block identity.",
+              "type": "string"
+            },
+            "lines": {
+              "description": "Number of implemented interrupt lines.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "gic_v2",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "cpu_interface_block_id",
+            "lines"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ARM GICv3 distributor, which names its redistributor block.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "lines": {
+              "description": "Number of implemented interrupt lines.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "gic_v3",
+              "type": "string"
+            },
+            "redistributor_block_id": {
+              "description": "Redistributor register block identity.",
+              "type": "string"
+            },
+            "redistributor_stride": {
+              "description": "Distance between adjacent redistributor frames.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "redistributor_block_id",
+            "redistributor_stride",
+            "lines"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Imaging sensor command window.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "command_ticks": {
+              "description": "Ticks from command to completion.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "sensor_command",
+              "type": "string"
+            },
+            "reset_ticks": {
+              "description": "Ticks for the sensor command window reset.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "model",
+            "command_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Imaging receiver window.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "imaging_receiver",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Primary control-bus register offsets and modes.",
+          "properties": {
+            "model": {
+              "const": "control_bus",
+              "type": "string"
+            },
+            "modes": {
+              "description": "Supported bus modes.",
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "offsets": {
+              "description": "Register offsets inside the block.",
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "model",
+            "offsets",
+            "modes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Secondary control bus with no extra parameters.",
+          "properties": {
+            "model": {
+              "const": "secondary_bus",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "NAND controller with no extra parameters.",
+          "properties": {
+            "model": {
+              "const": "nand",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Loader DMA controller with no extra parameters.",
+          "properties": {
+            "model": {
+              "const": "loader_dma",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Streaming decompressor.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "const": "decompressor",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "USB core and its fixed interrupt outputs.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "const": "usb",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "USB PHY programming port.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "const": "usb_phy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "One SD host clock word.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "sd_host_clock",
+              "type": "string"
+            },
+            "settle_ticks": {
+              "description": "Ticks for the clock to settle.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "settle_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "GPIO controller.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "gpio",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ADC or temperature conversion block.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "adc",
+              "type": "string"
+            },
+            "sample_ticks": {
+              "description": "Ticks for one conversion.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "sample_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "DMP vector-graphics renderer.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "dmp",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "MOVDC imaging channel.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "const": "movdc",
+              "type": "string"
+            },
+            "reset_ticks": {
+              "description": "Ticks for the block reset.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "reset_ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "One control-request gate word.",
+          "properties": {
+            "ack_ticks": {
+              "description": "Ticks for the request acknowledge.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "control_request",
+              "type": "string"
+            },
+            "request_offset": {
+              "description": "Offset of the request word inside the block.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "ack_ticks",
+            "request_offset",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Control group that owns base parameters, request descriptors and its request word.",
+          "properties": {
+            "ack_ticks": {
+              "description": "Ticks for the request acknowledge.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "control_group",
+              "type": "string"
+            },
+            "request_offset": {
+              "description": "Offset of the request word inside the block.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "ack_ticks",
+            "request_offset",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "GPIO group page with no additional parameters.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "io_groups",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "SPI controller.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "spi",
+              "type": "string"
+            },
+            "parent_clock_ticks": {
+              "description": "Parent-clock ticks per transfer unit.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "parent_clock_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Interval timer.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "clock": {
+              "description": "Declared clock law.",
+              "type": "string"
+            },
+            "layout": {
+              "$ref": "#/$defs/HardwareTimerLayout",
+              "description": "Register layout, which selects the implementation."
+            },
+            "model": {
+              "const": "interval_timer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "layout",
+            "clock",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Generic register block with idle, fixed, command, frame or job behavior.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "commands": {
+              "description": "Command writes that set a status field.",
+              "items": {
+                "$ref": "#/$defs/HardwareRegisterBlockCommand"
+              },
+              "type": "array"
+            },
+            "fixed_words": {
+              "description": "Words that always read a fixed value.",
+              "items": {
+                "$ref": "#/$defs/HardwareRegisterFixedWord"
+              },
+              "type": "array"
+            },
+            "frames": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BlockRegisterBlockFrames"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Frame law, when declared."
+            },
+            "idle_bits": {
+              "description": "Status bits that always read set.",
+              "items": {
+                "$ref": "#/$defs/HardwareRegisterIdleBits"
+              },
+              "type": "array"
+            },
+            "job": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BlockRegisterBlockJob"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Job law, when declared."
+            },
+            "model": {
+              "const": "register_block",
+              "type": "string"
+            },
+            "order": {
+              "description": "Position in the declared register-block order.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "reads_back": {
+              "description": "Reads return the last write to a word, 0 before one; otherwise reads are refused.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "model",
+            "idle_bits",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "PL330 DMA controller.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "bytes_per_tick": {
+              "description": "Bytes moved per tick.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "pl330",
+              "type": "string"
+            },
+            "setup_ticks": {
+              "description": "Ticks before the first byte moves.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timing": {
+              "description": "Declared timing qualification.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "setup_ticks",
+            "bytes_per_tick",
+            "timing",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "One UART port with no additional parameters.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "serial_port",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "JPEG encoder or decoder.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "direction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/JpegDirection"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether the codec decodes, when it is a single-direction block."
+            },
+            "memory_type_block_id": {
+              "description": "Block holding the encoder's memory type word, when declared.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "const": "jpeg_codec",
+              "type": "string"
+            },
+            "run_ticks": {
+              "description": "Ticks for one run.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "run_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Face detection engine.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "face_detection",
+              "type": "string"
+            },
+            "run_ticks": {
+              "description": "Ticks for one run.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "run_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Standard SDHCI host page.",
+          "properties": {
+            "address_high": {
+              "description": "Word holding DMA address bits 34..32 for this host, when it has one.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "capabilities": {
+              "description": "Capabilities register.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "capabilities_2": {
+              "description": "Capabilities 2 register.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "clock_ticks": {
+              "description": "Ticks for the clock to settle.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "sd_host",
+              "type": "string"
+            },
+            "slot_and_version": {
+              "description": "Slot status and version word.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "transfer_ticks": {
+              "description": "Ticks for one transfer.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "vendor_offsets": {
+              "description": "Vendor words that read back their last write.",
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "model",
+            "capabilities",
+            "capabilities_2",
+            "clock_ticks",
+            "slot_and_version",
+            "transfer_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "DesignWare USB3 device controller.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "command_ticks": {
+              "description": "Ticks for one endpoint command.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "xpp_usb",
+              "type": "string"
+            },
+            "transaction_ticks": {
+              "description": "Ticks for one bus transaction.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "command_ticks",
+            "transaction_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "One display output window.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "clear_bits": {
+              "description": "Bits a completed request leaves clear.",
+              "items": {
+                "$ref": "#/$defs/HardwareDisplayStatusBits"
+              },
+              "type": "array"
+            },
+            "handshake_ticks": {
+              "description": "Delay of the bit-16 request handshake.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "model": {
+              "const": "display_output",
+              "type": "string"
+            },
+            "order": {
+              "description": "Position of this window in the declared display-output order.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "scanout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HardwareDisplayScanout"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "OSD layer capture for this output."
+            },
+            "set_bits": {
+              "description": "Bits a completed request leaves set.",
+              "items": {
+                "$ref": "#/$defs/HardwareDisplayStatusBits"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "model",
+            "set_bits",
+            "clear_bits",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Clock bank with PLL lock status.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "lock_ticks": {
+              "description": "Ticks from enable to lock.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "pll_clocks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "lock_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Imaging control page.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "imaging_control",
+              "type": "string"
+            },
+            "readout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BlockSensorReadout"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Sensor read-out law, when declared."
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Imaging statistics engine.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "imaging_statistics",
+              "type": "string"
+            },
+            "period_ticks": {
+              "description": "Frame period in device ticks.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "period_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "XP5 statistics SRAM: two banks the imaging engines write and the AE service reads.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "xp5_imaging_statistics",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "HDMI transmitter with no sink.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "hdmi_tx",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Imaging frame sync and its frame interrupt words.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "interrupts": {
+              "description": "Address of the frame interrupt enable word.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "frame_sync",
+              "type": "string"
+            },
+            "period_ticks": {
+              "description": "Frame period in device ticks.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reads_set_after_clear": {
+              "description": "Bit 0 of +0x00 reads set again at once after a write clears it.",
+              "type": "boolean"
+            },
+            "sources": {
+              "description": "Sources every frame latches.",
+              "items": {
+                "$ref": "#/$defs/BlockFrameSource"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "model",
+            "interrupts",
+            "period_ticks",
+            "sources",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Reset and gate controller.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "reset_gates",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "DRAM controller.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "dram_controller",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Power controller.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "power_control",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Byte-oriented I2C master (the Socionext controller Linux drives as i2c-synquacer).",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "byte_ticks": {
+              "description": "Virtual ticks per address, data byte or STOP.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "byte_i2c",
+              "type": "string"
+            },
+            "storage_without_bus": {
+              "description": "A body that declares no bus for this channel keeps its window as\nregister storage, where reads return the last write.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "model",
+            "byte_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "DesignWare I2C bus.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "clock_hz": {
+              "description": "The ic_clk the SCL counts divide.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "fifo_depth": {
+              "description": "TX and RX FIFO depth.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "i2c",
+              "type": "string"
+            },
+            "tick_hz": {
+              "description": "Device ticks per second.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "fifo_depth",
+            "clock_hz",
+            "tick_hz",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "X-Processor Pro SD channel.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "clock_ticks": {
+              "description": "Ticks for the clock to settle.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "xpp_sd",
+              "type": "string"
+            },
+            "register_offset": {
+              "description": "Offset of the SDHCI bank inside the window.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reset_channel": {
+              "description": "SD channel of the reset-gate line.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reset_ticks": {
+              "description": "Ticks for the wrapper reset.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "transfer_ticks": {
+              "description": "Ticks for one transfer.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "update_offset": {
+              "description": "Offset of the vendor update port before the SDHCI bank.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "register_offset",
+            "update_offset",
+            "reset_channel",
+            "transfer_ticks",
+            "clock_ticks",
+            "reset_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "X-Processor Pro H.264 encoder.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "h264_encoder",
+              "type": "string"
+            },
+            "run_ticks": {
+              "description": "Ticks for one run.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "run_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "One still-processing engine.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "engine": {
+              "$ref": "#/$defs/StillEngineKind",
+              "description": "Engine contract the block runs."
+            },
+            "evidence": {
+              "description": "Evidence for the declared timing, when it is a stand-in.",
+              "items": {
+                "$ref": "#/$defs/Evidence"
+              },
+              "type": "array"
+            },
+            "model": {
+              "const": "still_engine",
+              "type": "string"
+            },
+            "run_ticks": {
+              "description": "Ticks for one job.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "engine",
+            "run_ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Filter engine that prepares pictures for the still and face paths.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "evidence": {
+              "description": "Evidence for the declared timing, when it is a stand-in.",
+              "items": {
+                "$ref": "#/$defs/Evidence"
+              },
+              "type": "array"
+            },
+            "memory_types_block_id": {
+              "description": "Block holding the source and destination memory type words.",
+              "type": "string"
+            },
+            "model": {
+              "const": "filter_engine",
+              "type": "string"
+            },
+            "run_ticks": {
+              "description": "Ticks for one run.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "run_ticks",
+            "memory_types_block_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Imaging engine whose block carries the `KB_` trace tags.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "evidence": {
+              "description": "Evidence for the declared timing, when it is a stand-in.",
+              "items": {
+                "$ref": "#/$defs/Evidence"
+              },
+              "type": "array"
+            },
+            "model": {
+              "const": "kb_engine",
+              "type": "string"
+            },
+            "run_ticks": {
+              "description": "Ticks for one run.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "run_ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Still DSP host interface.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "control_block_ids": {
+              "description": "Blocks holding the DSP's system, program and status words.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "evidence": {
+              "description": "Evidence for the declared timing, when it is a stand-in.",
+              "items": {
+                "$ref": "#/$defs/Evidence"
+              },
+              "type": "array"
+            },
+            "model": {
+              "const": "dsp",
+              "type": "string"
+            },
+            "run_ticks": {
+              "description": "Ticks for one command.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "run_ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Bank of countdown timers, each with its own interrupt line.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "channels": {
+              "description": "Number of channels.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "counter_block_id": {
+              "description": "Block holding the count and reload words.",
+              "type": "string"
+            },
+            "model": {
+              "const": "countdown_timer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "channels",
+            "counter_block_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "USB cable condition word read by the system init task.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "const": "usb_condition",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "XP5 general-purpose timer, optionally with the focus-pulse capture capability.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "focus_capture": {
+              "description": "Whether the timer captures the body's focus pulse.",
+              "type": "boolean"
+            },
+            "model": {
+              "const": "xp5_timer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "focus_capture",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "XP5 extended timer bank whose PWM outputs feed input capture.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "xp5_timer_extended",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Serial-flash memory aperture.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "serial_flash_aperture",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Serial-flash command controller.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "serial_flash_controller",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Flash-storage DMA channel.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "flash_storage_dma",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Clock or power gate page.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "configuration_word": {
+              "description": "Initial configuration word, when the driver writes one.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "model": {
+              "const": "gates",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Clock-bank page with the processor's clock gates.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "clock_banks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Panel PLL page.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "panel_pll",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "General-purpose DMA controller.",
+          "properties": {
+            "a53_irq_base": {
+              "description": "First interrupt line presented to the application cores, when declared.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "companion_irq_base": {
+              "description": "First interrupt line presented to the companion core, when declared.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "model": {
+              "const": "general_dma",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Audio DMA channel.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "bytes_per_tick": {
+              "description": "Bytes moved per tick.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "audio_dma",
+              "type": "string"
+            },
+            "setup_ticks": {
+              "description": "Ticks before the first byte moves.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "setup_ticks",
+            "bytes_per_tick",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "GPIO controller with interrupt inputs and pad behavior.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "xp5_gpio",
+              "type": "string"
+            },
+            "pad_model": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GpioPadModel"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pad model: how an input pad reads while its data latch is set."
+            },
+            "port": {
+              "description": "The one port this view serves, when it is a single-port view of the bank.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "power_latch": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/GpioPin"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The output pin that holds the supply on; driving it low cuts the supply."
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ADC with run-supplied samples.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "xp5_adc",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "SoC temperature conversion page.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "temperature",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Inter-processor mailbox shared with the companion core.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "interprocessor_mailbox",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Audio serial interface and its reset handshake.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "audio_serial",
+              "type": "string"
+            },
+            "reset_offset": {
+              "description": "Offset of the self-clearing soft-reset request.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "reset_offset",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "DDR channel memory-configuration page.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "commit_ticks": {
+              "description": "Ticks the channel takes to commit a configuration.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "memory_configuration",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "commit_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "On-chip HDMI transmitter: its control registers, the DDC master that reads a sink's EDID\nand SCDC registers, and its interrupt. The transmitter owns the hot-plug status word of\n`hot_plug_block_id`, a display cable-status block, so one model answers both.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "hot_plug_block_id": {
+              "description": "Display cable-status block whose word reads the sink's hot-plug line.",
+              "type": "string"
+            },
+            "model": {
+              "const": "hdmi_transmitter",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "hot_plug_block_id",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Cable status word: bit 0 reads `connected_level` while a cable is attached.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "connected_level": {
+              "description": "Bit 0 level while a cable is attached.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "cable_status",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "connected_level",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "DDR PHY mailbox page.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "ddr_phy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "SD interface register set beside an SDHCI host.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "sd_interface",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "UHS-II capabilities page beside an SDHCI host.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "clock_ticks": {
+              "description": "Ticks for the clock to settle.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "sdhci_uhs2",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "clock_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Display output link's request word.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "display_output_link",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "2D/3D renderer.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "renderer",
+              "type": "string"
+            },
+            "preserve_rgba8_pixmap_words": {
+              "description": "Keep the renderer's RGBA8 words when reading back a linear pixmap.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Imaging PHY page.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "imaging_phy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Imaging input page.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "imaging_input",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Imaging resizer.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "imaging_resize",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Phase-detection autofocus page.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "imaging_paf",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Preview channel.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "focus_statistics": {
+              "description": "Whether the +0x400 output fills statistics planes 0..3 with the four contrast filters\nover the window of words +0x7c and +0x80, rather than full-frame colour sums.",
+              "type": "boolean"
+            },
+            "model": {
+              "const": "imaging_preview",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "RIFP input/output page.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "imaging_rifp_io",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "RIFP processing page.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "imaging_rifp",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Temporal noise reduction stage.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "handshake": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CompletionHandshake"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start, completion and acknowledgement handshake, when declared."
+            },
+            "model": {
+              "const": "imaging_tnr",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Frame conversion stage.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "handshake": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CompletionHandshake"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start, completion and acknowledgement handshake, when declared."
+            },
+            "model": {
+              "const": "imaging_fcnv",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Filter and scaler stage.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "handshake": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CompletionHandshake"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start, completion and acknowledgement handshake, when declared."
+            },
+            "model": {
+              "const": "imaging_filter_scaler",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "RZL2 scaler.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "handshake": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CompletionHandshake"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start, completion and acknowledgement handshake, when declared."
+            },
+            "model": {
+              "const": "imaging_rzl2",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "RESZ scaler page.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "handshake": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CompletionHandshake"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start, completion and acknowledgement handshake, when declared."
+            },
+            "inline_source": {
+              "description": "The scaler takes the RIFP RAW movie stream as an inline source: a class-3 start\nwith a zero source address scales the frame the next RIFP run develops.",
+              "type": "boolean"
+            },
+            "model": {
+              "const": "imaging_resz",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Input-capture bank.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "channels": {
+              "description": "Number of 0x20-byte channels in this bank.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "input_capture",
+              "type": "string"
+            },
+            "transmit_requests": {
+              "description": "DMA request lines wired to capture channels' transmit registers.",
+              "items": {
+                "$ref": "#/$defs/CaptureTransmit"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "model",
+            "channels",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "UART port.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "pl011",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "PL022 serial peripheral interface.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "companion_irq_line": {
+              "description": "Companion interrupt line, when connected.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "model": {
+              "const": "pl022",
+              "type": "string"
+            },
+            "receive_request": {
+              "description": "DMA receive request line, when declared.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source_hz": {
+              "description": "Source clock in hertz.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ticks_per_second": {
+              "description": "Device ticks per second.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "transmit_request": {
+              "description": "DMA transmit request line, when declared.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "model",
+            "source_hz",
+            "ticks_per_second",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Register window whose completion handshake is typed.",
+          "properties": {
+            "ack": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CompletionAck"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Acknowledgement behavior."
+            },
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "completion": {
+              "description": "Writes a completed job leaves.",
+              "items": {
+                "$ref": "#/$defs/CompletionWrite"
+              },
+              "type": "array"
+            },
+            "delay_ticks": {
+              "description": "Ticks from start to completion.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "fixed_words": {
+              "description": "Words that always read a fixed value.",
+              "items": {
+                "$ref": "#/$defs/HardwareRegisterFixedWord"
+              },
+              "type": "array"
+            },
+            "irq_mask": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CompletionIrqMask"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Interrupt-enable word, when declared."
+            },
+            "irq_pulse": {
+              "description": "Pulse the interrupt line at each unmasked completion instead of holding it until\nthe acknowledgement: an edge-configured line whose driver has no acknowledge word.",
+              "type": "boolean"
+            },
+            "model": {
+              "const": "completion",
+              "type": "string"
+            },
+            "starts": {
+              "description": "Start writes and their mask.",
+              "items": {
+                "$ref": "#/$defs/CompletionStart"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "model",
+            "delay_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Video codec page.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "video_codec",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Boot-source strap word and boot control words.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "direct_flash_straps": {
+              "description": "Strap value that selects the direct-flash boot.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "model": {
+              "const": "boot_control",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "direct_flash_straps",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Imaging input buffer whose +0x40 start completes with an interrupt.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "imaging_buffer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Program memory and debug page of the imaging DSP.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "handshake": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CompletionHandshake"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start, completion and acknowledgement handshake, when declared."
+            },
+            "model": {
+              "const": "imaging_dsp",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An independent write-only bank command word.",
+          "properties": {
+            "basis": {
+              "description": "Evidence for this device selection.",
+              "type": "string"
+            },
+            "model": {
+              "const": "bank_command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Main power-hold output word: writing 0 releases power and turns the board off.",
+          "properties": {
+            "basis": {
+              "description": "Evidence for this device selection.",
+              "type": "string"
+            },
+            "model": {
+              "const": "power_hold",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Address that only discards reads.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "unmodeled_bus_drain",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Register words with no modeled behavior: each reads back its last\nwrite. The window yields every address another selected device owns.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "register_storage",
+              "type": "string"
+            }
+          },
+          "required": [
+            "model",
+            "basis"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BlockFrameSource": {
+      "additionalProperties": false,
+      "description": "One frame interrupt source; its line is on the block by output name.",
+      "properties": {
+        "status_bit": {
+          "description": "Status and enable bit of the source.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status_bit"
+      ],
+      "type": "object"
+    },
+    "BlockRegister": {
+      "additionalProperties": false,
+      "description": "One named register in a block or IP layout.",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/RegisterAccess",
+          "description": "Accesses the register accepts."
+        },
+        "fields": {
+          "description": "Named bit fields and the values they carry.",
+          "items": {
+            "$ref": "#/$defs/RegisterField"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "Register name within the block.",
+          "type": "string"
+        },
+        "offset": {
+          "description": "Byte offset within the block.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reads": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RegisterReads"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What reads return, when they do not return the register's last write."
+        },
+        "reset": {
+          "description": "Value the register holds after reset, when known.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "width_bytes": {
+          "description": "Register width in bytes.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "write_mask": {
+          "description": "Bits a write may set, when the register accepts only some of them.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "offset",
+        "width_bytes",
+        "access"
+      ],
+      "type": "object"
+    },
+    "BlockRegisterBlockFrames": {
+      "additionalProperties": false,
+      "description": "Frame law of a register block, with its interrupt line on the block.",
+      "properties": {
+        "period_ticks": {
+          "description": "Frame period in device ticks.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "$ref": "#/$defs/HardwareRegisterIdleBits",
+          "description": "Start bit."
+        },
+        "stopped": {
+          "$ref": "#/$defs/HardwareRegisterIdleBits",
+          "description": "Bit that reads set while stopped."
+        }
+      },
+      "required": [
+        "start",
+        "stopped",
+        "period_ticks"
+      ],
+      "type": "object"
+    },
+    "BlockRegisterBlockJob": {
+      "additionalProperties": false,
+      "description": "Job law of a register block, with its interrupt line on the block.",
+      "properties": {
+        "completion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RegisterJobCompletion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Override the default start-bit or interrupt behavior at completion."
+        },
+        "start": {
+          "$ref": "#/$defs/HardwareRegisterIdleBits",
+          "description": "Start bit."
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HardwareRegisterIdleBits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status bit the job sets."
+        },
+        "stop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HardwareRegisterIdleBits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Stop bit."
+        },
+        "ticks": {
+          "description": "Device ticks a job takes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "ticks"
+      ],
+      "type": "object"
+    },
+    "BlockSensorReadout": {
+      "additionalProperties": false,
+      "description": "Sensor read-out law, with its interrupt line on the block.",
+      "properties": {
+        "basis": {
+          "description": "Declared basis.",
+          "type": "string"
+        },
+        "offset": {
+          "description": "Channel offset inside the page.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "starts_on_frame": {
+          "description": "The read-out begins on the first frame after its start.",
+          "type": "boolean"
+        },
+        "ticks": {
+          "description": "Device ticks a read-out takes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
+        "offset",
+        "ticks"
+      ],
+      "type": "object"
+    },
+    "CaptureTransmit": {
+      "additionalProperties": false,
+      "description": "A DMA request line wired to one capture channel's transmit register.",
+      "properties": {
+        "channel": {
+          "description": "Capture channel within the block.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "request": {
+          "description": "DMA request line.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channel",
+        "request"
+      ],
+      "type": "object"
+    },
+    "CompletionAck": {
+      "additionalProperties": false,
+      "description": "Acknowledgement behavior of a completion block.",
+      "properties": {
+        "bits": {
+          "description": "Bits the acknowledgement covers.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/CompletionAckMode",
+          "description": "How a write acknowledges the job."
+        },
+        "offset": {
+          "description": "Offset of the acknowledgement word.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status_offset": {
+          "description": "Offset of the status word an acknowledgement clears, when different.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "offset",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "CompletionAckMode": {
+      "description": "How a completion block acknowledges a job.",
+      "oneOf": [
+        {
+          "const": "w1c",
+          "description": "Writing one to a bit clears it.",
+          "type": "string"
+        }
+      ]
+    },
+    "CompletionHandshake": {
+      "additionalProperties": false,
+      "description": "The register handshake of a block that completes a started job.",
+      "properties": {
+        "ack": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CompletionAck"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Acknowledgement behavior."
+        },
+        "completion": {
+          "description": "Writes a completed job leaves.",
+          "items": {
+            "$ref": "#/$defs/CompletionWrite"
+          },
+          "type": "array"
+        },
+        "irq_mask": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CompletionIrqMask"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Interrupt-enable word, when declared."
+        },
+        "starts": {
+          "description": "Start writes and their mask.",
+          "items": {
+            "$ref": "#/$defs/CompletionStart"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "starts",
+        "completion"
+      ],
+      "type": "object"
+    },
+    "CompletionIrqMask": {
+      "additionalProperties": false,
+      "description": "Interrupt-enable word of a completion block.",
+      "properties": {
+        "bit": {
+          "description": "Enable bit.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Offset of the enable word.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "set_masks": {
+          "description": "Whether a set bit masks the interrupt.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "offset",
+        "bit"
+      ],
+      "type": "object"
+    },
+    "CompletionStart": {
+      "additionalProperties": false,
+      "description": "One start write of a completion block.",
+      "properties": {
+        "mask": {
+          "description": "Bits that start a job.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Offset of the start word inside the block.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset",
+        "mask"
+      ],
+      "type": "object"
+    },
+    "CompletionWrite": {
+      "additionalProperties": false,
+      "description": "One write a completed job leaves behind.",
+      "properties": {
+        "clear": {
+          "description": "Bits the write clears, when set.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offset": {
+          "description": "Offset of the word inside the block.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "set": {
+          "description": "Bits the write sets, when set.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "offset"
+      ],
+      "type": "object"
+    },
+    "ConvertedOsd": {
+      "description": "Pixel formats for a display controller's converted OSD.",
+      "oneOf": [
+        {
+          "const": "bgra8888_straight",
+          "description": "Blue, green, red and straight alpha, in memory order.",
+          "type": "string"
+        },
+        {
+          "const": "abgr8888_premultiplied",
+          "description": "Alpha, premultiplied blue, green and red, in memory order.",
+          "type": "string"
+        }
+      ]
+    },
+    "Evidence": {
+      "additionalProperties": false,
+      "description": "Typed evidence for one catalog fact.",
+      "properties": {
+        "addresses": {
+          "description": "Code or data addresses the fact rests on.",
+          "items": {
+            "$ref": "#/$defs/EvidenceAddress"
+          },
+          "type": "array"
+        },
+        "firmware_ids": {
+          "description": "Firmware identities the fact rests on.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/EvidenceKind",
+          "description": "How the fact was established."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "EvidenceAddress": {
+      "additionalProperties": false,
+      "description": "One firmware address a fact rests on.",
+      "properties": {
+        "address": {
+          "description": "Address within that firmware.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "firmware_id": {
+          "description": "Firmware identity holding the address.",
+          "type": "string"
+        },
+        "space": {
+          "$ref": "#/$defs/EvidenceSpace",
+          "description": "Whether the address selects code or data."
+        }
+      },
+      "required": [
+        "firmware_id",
+        "address",
+        "space"
+      ],
+      "type": "object"
+    },
+    "EvidenceKind": {
+      "description": "How a catalog fact was established.",
+      "oneOf": [
+        {
+          "const": "measured",
+          "description": "Read on a camera.",
+          "type": "string"
+        },
+        {
+          "const": "located",
+          "description": "Found in firmware code or tables.",
+          "type": "string"
+        },
+        {
+          "const": "inferred",
+          "description": "Deduced from the behavior of other facts.",
+          "type": "string"
+        },
+        {
+          "const": "stand-in",
+          "description": "A declared input with no known hardware value.",
+          "type": "string"
+        }
+      ]
+    },
+    "EvidenceSpace": {
+      "description": "The kind of address a fact rests on.",
+      "oneOf": [
+        {
+          "const": "code",
+          "description": "An instruction address.",
+          "type": "string"
+        },
+        {
+          "const": "data",
+          "description": "A data address.",
+          "type": "string"
+        }
+      ]
+    },
+    "GpioPadModel": {
+      "description": "How an XP5 input pad reads.",
+      "oneOf": [
+        {
+          "const": "data-latch",
+          "description": "The pad reads its data latch while the latch is set.",
+          "type": "string"
+        }
+      ]
+    },
+    "GpioPin": {
+      "additionalProperties": false,
+      "description": "One GPIO pin: a port of the bank and a pin of that port.",
+      "properties": {
+        "pin": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "port",
+        "pin"
+      ],
+      "type": "object"
+    },
+    "HardwareDisplayScanout": {
+      "additionalProperties": false,
+      "description": "Host output index and capture period of a display output's OSD layers.",
+      "properties": {
+        "output": {
+          "description": "Host output index of the captured frames.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "period_ticks": {
+          "description": "Capture period in ticks.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "output",
+        "period_ticks"
+      ],
+      "type": "object"
+    },
+    "HardwareDisplayStatusBits": {
+      "additionalProperties": false,
+      "description": "Status bits of one display output register.",
+      "properties": {
+        "mask": {
+          "description": "Bits that read with the declared level.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Word offset from the output base.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset",
+        "mask"
+      ],
+      "type": "object"
+    },
+    "HardwareDisplayTimingBanks": {
+      "additionalProperties": false,
+      "description": "Register-backed display timing, with phase lines taken from the frame routes.",
+      "properties": {
+        "bases": {
+          "description": "Two timing-register page bases, in output order.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "stop_ticks": {
+          "description": "Stop handshake delay in guest ticks.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bases",
+        "stop_ticks"
+      ],
+      "type": "object"
+    },
+    "HardwareRegisterBlockCommand": {
+      "additionalProperties": false,
+      "description": "Command law of a register block: writing exactly `value` to `word` sets\nthe `mask` field of the `status` word to `state`.",
+      "properties": {
+        "mask": {
+          "description": "Field of the status word.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "description": "Value the field takes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "description": "Offset of the status word.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "description": "Command value.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "word": {
+          "description": "Offset of the command word.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mask",
+        "state",
+        "status",
+        "value",
+        "word"
+      ],
+      "type": "object"
+    },
+    "HardwareRegisterFixedWord": {
+      "additionalProperties": false,
+      "description": "A register-block word that always reads one value.",
+      "properties": {
+        "offset": {
+          "description": "Word offset in the block.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "description": "Value the word reads.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset",
+        "value"
+      ],
+      "type": "object"
+    },
+    "HardwareRegisterIdleBits": {
+      "additionalProperties": false,
+      "description": "Status bits of a register block that always read set.",
+      "properties": {
+        "mask": {
+          "description": "Bits that read set.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Word offset in the block.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mask",
+        "offset"
+      ],
+      "type": "object"
+    },
+    "HardwareTimerLayout": {
+      "description": "Interval-timer register layouts.",
+      "oneOf": [
+        {
+          "const": "xp4",
+          "description": "Eight channels at +0x10 + n*8; control select bits set.",
+          "type": "string"
+        },
+        {
+          "const": "xpp",
+          "description": "Sixteen channels at +0x100 + n*0x10; control select bits clear.",
+          "type": "string"
+        }
+      ]
+    },
+    "JpegDirection": {
+      "description": "The direction of a single-direction JPEG block.",
+      "oneOf": [
+        {
+          "const": "encode",
+          "description": "Compresses pictures.",
+          "type": "string"
+        },
+        {
+          "const": "decode",
+          "description": "Decompresses pictures.",
+          "type": "string"
+        }
+      ]
+    },
+    "OverlayLayout": {
+      "description": "Overlay-plane pixel packing declared by a display controller.",
+      "oneOf": [
+        {
+          "const": "yycbcr422",
+          "description": "Two luma samples followed by shared chroma samples.",
+          "type": "string"
+        }
+      ]
+    },
+    "PictureLayout": {
+      "description": "Picture-plane pixel packing declared by a display controller.",
+      "oneOf": [
+        {
+          "const": "abgr8888-straight",
+          "description": "Straight-alpha, blue, green and red bytes, in memory order.",
+          "type": "string"
+        }
+      ]
+    },
+    "RegisterAccess": {
+      "description": "Accesses a register accepts.",
+      "oneOf": [
+        {
+          "const": "read-only",
+          "description": "Reads are accepted; writes are refused.",
+          "type": "string"
+        },
+        {
+          "const": "write-only",
+          "description": "Writes are accepted; reads are refused.",
+          "type": "string"
+        },
+        {
+          "const": "read-write",
+          "description": "Reads and writes are accepted.",
+          "type": "string"
+        }
+      ]
+    },
+    "RegisterField": {
+      "additionalProperties": false,
+      "description": "One named bit field within a register.",
+      "properties": {
+        "bit": {
+          "description": "Least-significant bit of the field.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Field name within the register.",
+          "type": "string"
+        },
+        "values": {
+          "description": "Named values the field carries.",
+          "items": {
+            "$ref": "#/$defs/RegisterFieldValue"
+          },
+          "type": "array"
+        },
+        "width_bits": {
+          "description": "Field width in bits.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "bit",
+        "width_bits"
+      ],
+      "type": "object"
+    },
+    "RegisterFieldValue": {
+      "additionalProperties": false,
+      "description": "One named value of a register bit field.",
+      "properties": {
+        "name": {
+          "description": "Value name.",
+          "type": "string"
+        },
+        "value": {
+          "description": "Value the field carries.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "RegisterJobCompletion": {
+      "description": "Optional completion behavior for a register block's job.",
+      "oneOf": [
+        {
+          "const": "clear_start_on_status",
+          "description": "Clear the start strobe when setting the status bit.",
+          "type": "string"
+        },
+        {
+          "const": "hold_irq_until_reset",
+          "description": "Clear the start bit and leave the interrupt asserted for an external reset.",
+          "type": "string"
+        }
+      ]
+    },
+    "RegisterReads": {
+      "description": "What reads of a register return in place of its last write.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Every read returns `value`.",
+          "properties": {
+            "kind": {
+              "const": "fixed",
+              "type": "string"
+            },
+            "value": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Reads alternate between 0 and `value`, starting with 0.",
+          "properties": {
+            "kind": {
+              "const": "alternates",
+              "type": "string"
+            },
+            "value": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Reads return 0: the register clears itself once written.",
+          "properties": {
+            "kind": {
+              "const": "self-clearing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Reads return 0 before the first write and `value` after it.",
+          "properties": {
+            "kind": {
+              "const": "after-write",
+              "type": "string"
+            },
+            "value": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "StillEngineKind": {
+      "description": "The still-processing engine a block runs.",
+      "oneOf": [
+        {
+          "const": "iifp",
+          "description": "The IIFP engine.",
+          "type": "string"
+        },
+        {
+          "const": "recc",
+          "description": "The RECC engine's control page.",
+          "type": "string"
+        },
+        {
+          "const": "resz",
+          "description": "The RESZ resizer.",
+          "type": "string"
+        },
+        {
+          "const": "reszl",
+          "description": "The RESZL resizer.",
+          "type": "string"
+        },
+        {
+          "const": "retch",
+          "description": "The RETCH engine.",
+          "type": "string"
+        },
+        {
+          "const": "mix",
+          "description": "The MIX engine.",
+          "type": "string"
+        }
+      ]
+    },
+    "VideoLayout": {
+      "description": "Video-plane pixel packing declared by a display controller.",
+      "oneOf": [
+        {
+          "const": "yycbcr422",
+          "description": "Two luma samples followed by shared chroma samples.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$id": "https://fujimod.com/schemas/ip.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A block design several processors instantiate.",
+  "properties": {
+    "$schema": {
+      "const": "https://fujimod.com/schemas/ip.schema.json",
+      "description": "Stable schema identifier for this document.",
+      "type": "string"
+    },
+    "device": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BlockDevice"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Device model shared by every instance, when the design fixes one."
+    },
+    "evidence": {
+      "description": "How the design's facts were established.",
+      "items": {
+        "$ref": "#/$defs/Evidence"
+      },
+      "type": "array"
+    },
+    "id": {
+      "description": "Stable IP identity.",
+      "type": "string"
+    },
+    "parameters": {
+      "description": "Parameters an instance must supply, by name.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "registers": {
+      "description": "Register layout shared by every instance.",
+      "items": {
+        "$ref": "#/$defs/BlockRegister"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "description": "IP record version.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "$schema",
+    "schema",
+    "id",
+    "evidence"
+  ],
+  "title": "Ip",
+  "type": "object"
+}

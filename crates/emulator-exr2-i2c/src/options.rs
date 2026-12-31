@@ -1,8 +1,8 @@
 //! Immutable controller and attached-part construction data.
 use super::{Channel, Profile, Registers, secondary};
 use fujimod_emulator_devices::WordMap;
-use fujimod_emulator_parts_controls::register_status;
 use fujimod_emulator_parts_controls::i2c::{self, command_registers, touch_panel};
+use fujimod_emulator_parts_controls::register_status;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -22,6 +22,18 @@ pub struct Options {
     #[serde(default, deserialize_with = "profile")]
     pub profile: Option<Profile>,
     pub parts: Parts,
+    /// Secondary bus only: the attached parts while a USB cable is
+    /// connected. With it the bus follows the cable instead of holding one
+    /// declared state.
+    #[serde(default)]
+    pub cable_connected: Option<CableConnected>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CableConnected {
+    #[serde(deserialize_with = "profile")]
+    pub profile: Option<Profile>,
+    pub parts: Box<Secondary>,
 }
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -54,6 +66,17 @@ pub struct Secondary {
     pub pwic_read_prefixes: Vec<(u32, Vec<u8>)>,
     pub topology: Option<Vec<u8>>,
     pub connected: Option<bool>,
+    /// Further register targets; see secondary::Bank.
+    #[serde(default)]
+    pub extra_registers: Vec<ExtraRegister>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtraRegister {
+    pub address: u8,
+    pub modes: Vec<u32>,
+    pub values: WordMap,
+    pub masks: WordMap,
 }
 fn topology_valid(rows: &Option<Vec<u8>>) -> bool {
     rows.as_ref().is_none_or(|r| {
@@ -66,7 +89,54 @@ fn byte_map(words: &WordMap) -> bool {
     words.items().all(|(r, v)| r <= 255 && v <= 255)
 }
 impl Options {
+    /// The controller and, when declared, its parts for a connected USB
+    /// cable. Both contracts follow the cable sampled on the wire, so neither
+    /// declares a fixed `connected` state.
+    pub(super) fn build_with_cable(
+        mut self,
+    ) -> Result<(Registers, Option<super::CableContract>), String> {
+        let Some(attached) = self.cable_connected.take() else {
+            return Ok((self.build()?, None));
+        };
+        let Parts::Secondary(disconnected) = &self.parts else {
+            return Err("only the secondary I2C bus follows a USB cable".into());
+        };
+        if disconnected.connected.is_some()
+            || attached.parts.connected.is_some()
+            || !matches!(
+                self.profile,
+                Some(Profile::UsbDisconnected | Profile::Pwic61 | Profile::PwicStartup)
+            )
+            || attached.profile != Some(Profile::DeclaredSecondary)
+        {
+            return Err(
+                "a cable-following I2C bus needs a disconnected profile, declared connected \
+                 replies and no fixed cable state"
+                    .into(),
+            );
+        }
+        let connected = Options {
+            base: self.base,
+            irq: self.irq,
+            modes: self.modes.clone(),
+            transfer_ticks: self.transfer_ticks,
+            profile: attached.profile,
+            parts: Parts::Secondary(attached.parts),
+            cable_connected: None,
+        }
+        .build()?;
+        let contract = super::CableContract {
+            profile: connected.profile,
+            secondary: connected.secondary,
+            parts: connected.parts,
+        };
+        Ok((self.build()?, Some(contract)))
+    }
+
     pub(super) fn build(self) -> Result<Registers, String> {
+        if self.cable_connected.is_some() {
+            return Err("a cable-following I2C bus is built with its controller".into());
+        }
         if self.base & 0x3f != 0
             || self.base.checked_add(0x40).is_none()
             || self.irq >= 128
@@ -192,7 +262,30 @@ impl Options {
                     pwic_read_prefixes,
                     topology,
                     connected,
+                    extra_registers,
                 } = *options;
+                let mut extra_addresses = BTreeSet::new();
+                if extra_registers.iter().any(|e| {
+                    e.address >= 128
+                        || Some(e.address) == register_address
+                        || Some(e.address) == pwic_address
+                        || !extra_addresses.insert(e.address)
+                        || !byte_map(&e.values)
+                        || !byte_map(&e.masks)
+                        || e.masks.items().any(|(r, _)| e.values.get(r).is_none())
+                }) {
+                    return Err("invalid secondary I2C extra register target".into());
+                }
+                let banks = extra_registers
+                    .into_iter()
+                    .map(|e| secondary::Bank {
+                        address: e.address,
+                        modes: e.modes,
+                        read_registers: e.values.items().map(|(r, _)| r).collect(),
+                        masks: e.masks,
+                        registers: e.values,
+                    })
+                    .collect();
                 let mut prefixes = BTreeSet::new();
                 if !topology_valid(&topology)
                     || register_address.is_some_and(|a| a >= 128)
@@ -228,6 +321,8 @@ impl Options {
                     register_masks,
                     pwic_masks,
                     pwic_read_prefixes,
+                    banks,
+                    bridge_address: register_address,
                 };
                 i2c::BusParts {
                     topology,

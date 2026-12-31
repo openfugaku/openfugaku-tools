@@ -68,10 +68,6 @@ declare class Camera {
      */
     static fromSnapshot(bytes: Uint8Array): Camera;
     history(): InputLog;
-    /**
-     * Queue a physical key edge at guest tick `at` (resolved bodies).
-     */
-    input(key: string, pressed: boolean, at: bigint): void;
     memoryRead(address: bigint, size: number): Uint8Array;
     /**
      * Power off and on again, holding `inputs` during the boot.
@@ -109,6 +105,24 @@ declare class Camera {
      */
     sceneRaf(raf: Uint8Array): void;
     setPosition(id: string, position: string): SessionState;
+    /**
+     * Make the picture `stops` brighter than the sensor model's reference (0: the
+     * reference) from the next frame on. Refused unless finite and within ±30 stops.
+     */
+    setSceneEv(stops: number): void;
+    /**
+     * Put the picture in focus at `focus` from the next frame on: `N` lens units or `N%` of
+     * the lens travel; omitted or `none`, in focus at every lens position.
+     */
+    setSceneFocus(focus?: string | null): void;
+    /**
+     * Show a picture on the camera from its next frame, statistics sample or encode
+     * on: `picture` is `bars` or `none` (the flat stand-in), or `bmp` gives the bytes of an
+     * uncompressed 24- or 32-bit BMP. A browser reads no host path or live source. An
+     * unreadable BMP is refused and the picture stays as it was. Separate from
+     * [`Camera::set_scene`], the EXR II analytic scene.
+     */
+    setScenePicture(picture?: string | null, bmp?: Uint8Array | null): void;
     /**
      * Show RGB888 pixels, tightly packed and top row first, as the scene.
      */
@@ -161,6 +175,10 @@ declare class Status {
     [Symbol.dispose](): void;
     readonly failed: boolean;
     readonly instructions: bigint;
+    /**
+     * Whether the modeled power controller is supplying the board.
+     */
+    readonly supplyOn: boolean;
     readonly ticks: bigint;
 }
 
@@ -202,6 +220,7 @@ export type InterruptLine = { Shared: number } | { Core: { core: number; line: n
 */
 export interface RecReport {
     status: string;
+    powered_off: boolean;
     instructions: number;
     virtual_ticks: number;
     ui_mode: number;
@@ -220,6 +239,7 @@ export interface RecReport {
      */
     scanout_instance: number | null;
     failure: string | null;
+    discovery_callee_stubs: unknown;
 }
 
 /**
@@ -315,6 +335,15 @@ export interface QueueState {
 }
 
 /**
+* Host-visible controls and their current positions.
+*/
+export interface ControlState {
+    inputs: ControlInput[];
+    positions: Record<string, string>;
+    inputQueue: QueueState | null;
+}
+
+/**
 * Host-visible controls, card and power after a state-changing command.
 */
 export interface SessionState {
@@ -323,6 +352,7 @@ export interface SessionState {
     inputQueue: QueueState | null;
     card: CardState;
     poweredOn: boolean;
+    poweredOff: boolean;
 }
 
 /**
@@ -347,6 +377,10 @@ export interface ControlInput {
     unavailable?: string;
     positions?: ControlChoice[];
     initial?: string;
+    /**
+     * The position that wakes the modeled supply, when this is its switch.
+     */
+    power_on_position?: string;
     /**
      * Rotary controls accept relative steps.
      */
@@ -465,7 +499,13 @@ export interface EndpointOptions {
 export interface JitOptions {
     threshold?: number;
     batchSize?: number;
+    /**
+     * Per guest architecture. Dispatchers and compiled code cannot be shared.
+     */
     maxFunctions?: number;
+    /**
+     * Resident code budget per guest architecture.
+     */
     maxBytes?: number;
 }
 

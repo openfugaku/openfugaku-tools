@@ -45,10 +45,10 @@ pub struct BorrowedQueries {
     calls: Vec<(Address, DiagnosticTag, Vec<(u32, u32)>, Vec<u8>)>,
 }
 /// The logical program with every write split to the selected write limit.
-struct Expanded {
-    commands: Vec<SequenceCommand>,
+pub(crate) struct Expanded {
+    pub commands: Vec<SequenceCommand>,
     /// Logical command index -> index of its first command in `commands`.
-    first: Vec<usize>,
+    pub first: Vec<usize>,
 }
 
 /// Split each write into ordered chunks no larger than `write`, keeping every
@@ -56,7 +56,7 @@ struct Expanded {
 /// checked like the direct write constructor: an empty write or a range leaving
 /// the address space is refused. The expanded program must fit
 /// `Session::sequence`'s ceiling, which is checked before any request is sent.
-fn expand(commands: Vec<SequenceCommand>, write: NonZeroU32) -> Result<Expanded> {
+pub(crate) fn expand(commands: Vec<SequenceCommand>, write: NonZeroU32) -> Result<Expanded> {
     let limit = write.get() as usize;
     let mut expanded = Vec::with_capacity(commands.len());
     let mut first = Vec::with_capacity(commands.len());

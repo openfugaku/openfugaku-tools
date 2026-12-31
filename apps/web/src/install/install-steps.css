@@ -10,7 +10,7 @@
   font-size: 13px;
 }
 .install-format {
-  margin-top: 4px;
+  margin-bottom: 12px;
   font-size: 15px;
 }
 .install-format summary {
@@ -49,6 +49,9 @@
 }
 .install-aside p:last-child {
   margin-bottom: 0;
+}
+.install-aside .install-rescue {
+  margin-top: 10px;
 }
 .install-steps .battery-cycle-icon,
 .recovery-steps .battery-cycle-icon {

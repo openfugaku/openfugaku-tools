@@ -1,0 +1,44 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "still-dsp-program",
+  "base": 4294224412,
+  "size": 8,
+  "kind": "address-window",
+  "registers": [
+    {
+      "name": "program",
+      "offset": 0,
+      "width_bytes": 4,
+      "write_mask": 4294967295,
+      "access": "read-write"
+    },
+    {
+      "name": "gates",
+      "offset": 4,
+      "width_bytes": 4,
+      "write_mask": 4294967295,
+      "access": "read-write"
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "xt3-511"
+      ],
+      "addresses": [
+        {
+          "firmware_id": "xt3-511",
+          "address": 17273060,
+          "space": "code"
+        },
+        {
+          "firmware_id": "xt3-511",
+          "address": 17272960,
+          "space": "code"
+        }
+      ]
+    }
+  ]
+}

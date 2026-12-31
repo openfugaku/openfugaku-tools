@@ -9,10 +9,23 @@ maintenance is delivered to participating peers before another processor runs.
 A failed delivery remains sticky; public mutations cannot bypass it. Diagnostic
 snapshots expose accepted events and peer outcomes without advancing execution.
 
+The optional `translated_code_megabytes` field sets the size of each Cortex-A7
+core's Dynarmic code store in MiB. It accepts integers from 8 through 128.
+Omission keeps Dynarmic's default of 128 MiB per core. Smaller stores trade
+host memory for more frequent re-translation without changing emulated
+behavior. Unicorn validates the field but does not use it.
+
+The optional boolean `keep_device_records` defaults to `true`. Set it to
+`false` to discard device publications and save host memory. The board
+[reports unavailable history](../emulator/README.md#device-records) and
+requires the same setting when importing a keyframe.
+
 Optional devices are explicit constructor inputs. Initial GIC registers are
 validated against the modeled interface; immutable NOR prefixes retain a
-read/execute-only canonical allocation; byte I2C controllers require declared
-peers and timing. Duplicate physical window ownership refuses before mappings
+read/execute-only canonical allocation. A connected byte I2C controller takes
+a declared peer and timing. The catalog can declare register storage for a
+channel without a bus through `storage_without_bus`. Duplicate physical
+window ownership refuses before mappings
 are installed. Multiple devices with the same name retain separate diagnostic
 keys instead of overwriting one another.
 

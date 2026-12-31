@@ -44,7 +44,7 @@ pub struct FirmwareSettings {
     pub bank: Option<SettingsBank>,
     /// The update window the firmware copies into its erased configuration
     /// store, for firmware without a bank. Derived profile fields read it as
-    /// the `bank` store; it is never placed in flash.
+    /// the `bank` store; it is placed in flash only as part of a saved copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration: Option<ConfigurationWindow>,
     /// Stock default values applied to an otherwise zero bank, when the
@@ -151,13 +151,20 @@ impl SectionLength {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub struct SettingsProfile {
-    /// Stock eight- or sixteen-byte header. The last two bytes hold marker
-    /// `0xaa` and the checksum that makes the header sum to zero.
+    /// Stock eight- or sixteen-byte header. The last two bytes hold the marker
+    /// and the checksum that makes the header sum to zero.
     pub header: UpdateRange,
+    /// The marker byte before the checksum: `0xaa` unless the layout states
+    /// another one, as the stock check of an X-E5 does.
+    #[serde(
+        default = "stock_header_marker",
+        skip_serializing_if = "is_stock_header_marker"
+    )]
+    pub marker: u8,
     /// X-Processor 4 only: the header's offset in the boot loader's handoff
     /// block. Absent for X-Processor Pro, whose header goes to sub-CPU
     /// registers.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loader_offset: Option<u64>,
     /// First 16-bit register of the header on a checksum SPI power controller.
     /// The header fills one register per two bytes: four registers for an
@@ -167,8 +174,16 @@ pub struct SettingsProfile {
     /// Journal records the stock loader requires, by name.
     pub records: BTreeMap<String, ProfileRecord>,
     /// Fields initialized from the calibration bank or a declared fill.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub derived_fields: Vec<ProfileField>,
+}
+
+fn stock_header_marker() -> u8 {
+    0xaa
+}
+
+fn is_stock_header_marker(marker: &u8) -> bool {
+    *marker == stock_header_marker()
 }
 
 /// A stock initialization of a profile field, applied before requested settings.
@@ -216,6 +231,7 @@ pub enum ProfileFieldSource {
         otherwise: u8,
         /// Optional signed-byte fallback for unmatched inputs with bit 7 set.
         #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
         otherwise_high: Option<u8>,
     },
 }
@@ -251,6 +267,66 @@ pub struct ConfigurationWindow {
     pub sha256: String,
     /// The stock copy that fills the configuration store from this window.
     pub basis: String,
+    /// The camera's saved copy of the configuration store, when located.
+    /// Settings in the `configuration` store are carried by this copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved: Option<SavedConfiguration>,
+}
+
+/// The flash copy of the configuration store that stock firmware reads at
+/// startup and keeps when its signature is valid, instead of copying the
+/// window. The copy is an image of the store: store offset N is flash offset
+/// `flash_offset + N`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify)
+)]
+pub struct SavedConfiguration {
+    /// Offset of store offset 0 in the installed flash image.
+    pub flash_offset: u64,
+    /// The store ranges the stock initializer reads from the copy, in order.
+    pub reads: Vec<SavedRead>,
+    /// The stock reads and the signature check that accepts the copy.
+    pub basis: String,
+}
+
+/// One store range the stock initializer reads from the saved copy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify)
+)]
+pub struct SavedRead {
+    /// Store offset of the first byte read.
+    pub offset: u64,
+    /// Bytes read.
+    pub bytes: u64,
+}
+
+impl SavedConfiguration {
+    /// The store extent the reads cover: the end of the last range.
+    pub fn extent(&self) -> u64 {
+        self.reads
+            .iter()
+            .map(|read| read.offset.saturating_add(read.bytes))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Whether `size` bytes at store `offset` lie inside one read.
+    pub fn covers(&self, offset: u64, size: u64) -> bool {
+        self.reads.iter().any(|read| {
+            offset >= read.offset
+                && offset
+                    .checked_add(size)
+                    .is_some_and(|end| end <= read.offset + read.bytes)
+        })
+    }
 }
 
 /// One journal record: stock defaults and fixed bytes, sealed with one parity
@@ -284,6 +360,10 @@ pub struct ProfileRecord {
     /// (little-endian). Absent for a single copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copies: Option<u8>,
+    /// Byte extent of this virtual NOR journal, including its alternate storage.
+    /// Space after the initialized records is erased (0xff).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nor_extent_bytes: Option<u32>,
 }
 
 /// A method-4 encoded section of the installed flash image.
@@ -378,6 +458,32 @@ pub struct NamedSetting {
     pub offset: u64,
     /// Encoded bytes for each value name; all the same length.
     pub values: BTreeMap<String, Vec<u8>>,
+    /// For a setting that shares its byte with others: the bits it owns. Each
+    /// value is then one byte already in position, and a request replaces only
+    /// these bits. Absent: the value's bytes are written whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<u8>,
+    /// Further writes made only when the matching value is requested.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub additional_writes: BTreeMap<String, Vec<NamedSettingWrite>>,
+}
+
+/// A further store write for one named setting value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct NamedSettingWrite {
+    /// Target store, in the same application phase as the primary setting.
+    pub store: String,
+    /// Byte offset in the target store.
+    pub offset: u64,
+    /// Bytes written for the selected value.
+    pub bytes: Vec<u8>,
 }
 
 impl FirmwareSettings {
@@ -409,6 +515,24 @@ impl FirmwareSettings {
                         .any(|setting| setting.store == "bank")
                 {
                     return fail("configuration window with bank contents or settings");
+                }
+                if let Some(saved) = &window.saved {
+                    let mut end = 0;
+                    for read in &saved.reads {
+                        if read.bytes == 0
+                            || read.offset < end
+                            || read.offset.checked_add(read.bytes).is_none()
+                        {
+                            return fail("saved configuration reads are empty or overlap");
+                        }
+                        end = read.offset + read.bytes;
+                    }
+                    if saved.reads.is_empty()
+                        || saved.basis.is_empty()
+                        || saved.flash_offset.checked_add(end).is_none()
+                    {
+                        return fail("saved configuration without reads or basis");
+                    }
                 }
                 window.bytes
             }
@@ -461,6 +585,12 @@ impl FirmwareSettings {
             // such as the debug gate; the profile builder does not place it.
             stores.insert("ram", (0x48_0000, BTreeSet::new()));
         }
+        let saved = self.configuration.as_ref().and_then(|w| w.saved.as_ref());
+        if let Some(saved) = saved {
+            // The configuration store as the stock initializer leaves it,
+            // carried in flash by the saved copy.
+            stores.insert("configuration", (saved.extent(), BTreeSet::new()));
+        }
         if let Some(profile) = profile {
             let size = profile.header.size;
             if !matches!(size, 8 | 16) {
@@ -483,6 +613,17 @@ impl FirmwareSettings {
                 {
                     return fail("profile record name, defaults or parity outside the record");
                 }
+                if let Some(extent) = record.nor_extent_bytes {
+                    let occupied = record.bytes * u64::from(record.copies.unwrap_or(1));
+                    if record.managed_index.is_some()
+                        || !extent.is_multiple_of(0x10000)
+                        || u64::from(extent) < occupied
+                        || extent == 0
+                        || extent > 0x100000
+                    {
+                        return fail("invalid NOR journal extent");
+                    }
+                }
                 if record.copies.is_some_and(|copies| {
                     !(2..=8).contains(&copies)
                         || record.defaults_offset < COPY_NUMBER_BYTES
@@ -491,6 +632,24 @@ impl FirmwareSettings {
                     return fail("profile record copies overlap their copy number");
                 }
                 stores.insert(name, (record.parity_offset, BTreeSet::new()));
+            }
+            // An explicit erased tail must not cover another journal's contents.
+            for (name, record) in &profile.records {
+                let Some(extent) = record.nor_extent_bytes else {
+                    continue;
+                };
+                let start = u64::from(record.block) << 16;
+                let end = start + u64::from(extent);
+                for (other_name, other) in &profile.records {
+                    if name == other_name || other.managed_index.is_some() {
+                        continue;
+                    }
+                    let other_start = u64::from(other.block) << 16;
+                    let other_size = other.bytes * u64::from(other.copies.unwrap_or(1));
+                    if start < other_start + other_size && other_start < end {
+                        return fail("NOR journal extent overlaps another record");
+                    }
+                }
             }
         }
         let place = |stores: &mut BTreeMap<&str, (u64, BTreeSet<u64>)>,
@@ -526,15 +685,113 @@ impl FirmwareSettings {
                     .and_then(|p| p.records.get(store))
                     .is_some_and(|record| record.copies.is_some())
         };
+        // Masked settings may share one byte when their masks are disjoint.
+        let mut shared: BTreeMap<(&str, u64), u8> = BTreeMap::new();
         for (name, setting) in &self.settings {
             let mut sizes = setting.values.values().map(Vec::len);
             let size = sizes.next().unwrap_or(0);
             if name.is_empty()
                 || !sizes.all(|other| other == size)
                 || numbered(&setting.store, setting.offset)
-                || !place(&mut stores, &setting.store, setting.offset, size)
             {
                 return fail("named setting is empty, uneven, unstored or overlaps a field");
+            }
+            let placed = match setting.mask {
+                None => place(&mut stores, &setting.store, setting.offset, size),
+                Some(mask) => {
+                    if mask == 0
+                        || size != 1
+                        || setting.values.values().any(|value| value[0] & !mask != 0)
+                    {
+                        return fail("masked named setting needs one-byte values inside its mask");
+                    }
+                    match shared.get_mut(&(setting.store.as_str(), setting.offset)) {
+                        Some(owned) if *owned & mask == 0 => {
+                            *owned |= mask;
+                            true
+                        }
+                        Some(_) => false,
+                        None => {
+                            shared.insert((&setting.store, setting.offset), mask);
+                            place(&mut stores, &setting.store, setting.offset, size)
+                        }
+                    }
+                }
+            };
+            if !placed {
+                return fail("named setting is empty, uneven, unstored or overlaps a field");
+            }
+            if setting.store == "configuration"
+                && !saved.is_some_and(|saved| saved.covers(setting.offset, size as u64))
+            {
+                return fail("configuration setting outside the saved copy's reads");
+            }
+        }
+        // Preserve the existing primary-field rules while rejecting every byte
+        // overlap involving a new additional write. Different values of the
+        // same setting are exclusive, so they may target the same bytes.
+        let mut occupied: Vec<(&str, u64, u64, Option<(&str, &str)>)> = Vec::new();
+        for field in &self.fields {
+            occupied.push((
+                "bank",
+                field.offset,
+                field.offset + field.bytes.len() as u64,
+                None,
+            ));
+        }
+        for (name, record) in profile.into_iter().flat_map(|p| &p.records) {
+            for field in &record.fields {
+                occupied.push((
+                    name,
+                    field.offset,
+                    field.offset + field.bytes.len() as u64,
+                    None,
+                ));
+            }
+        }
+        for setting in self.settings.values() {
+            let size = setting.values.values().next().map_or(0, Vec::len);
+            occupied.push((
+                &setting.store,
+                setting.offset,
+                setting.offset + size as u64,
+                None,
+            ));
+        }
+        for (name, setting) in &self.settings {
+            for (value, writes) in &setting.additional_writes {
+                if !setting.values.contains_key(value) || writes.is_empty() {
+                    return fail("additional writes need an existing value and at least one write");
+                }
+                for write in writes {
+                    let size = write.bytes.len();
+                    let end = write.offset.checked_add(size as u64);
+                    let Some((extent, _)) = stores.get(write.store.as_str()) else {
+                        return fail("additional write names an absent store");
+                    };
+                    if size == 0
+                        || size > 128
+                        || numbered(&write.store, write.offset)
+                        || end.is_none_or(|end| end > *extent)
+                        || (write.store == "bank") != (setting.store == "bank")
+                    {
+                        return fail(
+                            "additional write is empty, outside its store or in another application phase",
+                        );
+                    }
+                    let end = end.expect("checked write extent");
+                    if occupied.iter().any(|(store, start, previous_end, owner)| {
+                        *store == write.store
+                            && write.offset < *previous_end
+                            && *start < end
+                            && !owner.is_some_and(|(other_name, other_value)| {
+                                other_name == name && other_value != value
+                            })
+                    }) {
+                        return fail("additional write overlaps a field or setting");
+                    }
+                    occupied.push((&write.store, write.offset, end, Some((name, value))));
+                }
             }
         }
         for field in profile.into_iter().flat_map(|p| &p.derived_fields) {
@@ -608,3 +865,35 @@ impl FirmwareSettings {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod named_setting_json_tests {
+    use super::NamedSetting;
+
+    #[test]
+    fn old_and_compound_named_settings_round_trip() {
+        let old = r#"{"store":"header","offset":4,"values":{"done":[7]}}"#;
+        let setting: NamedSetting = serde_json::from_str(old).unwrap();
+        assert!(setting.additional_writes.is_empty());
+        assert_eq!(
+            serde_json::to_value(&setting).unwrap(),
+            serde_json::from_str::<serde_json::Value>(old).unwrap()
+        );
+        let compound = r#"{"store":"header","offset":4,"values":{"done":[7]},"additional_writes":{"done":[{"store":"main","offset":14,"bytes":[1]}]}}"#;
+        let setting: NamedSetting = serde_json::from_str(compound).unwrap();
+        assert_eq!(setting.additional_writes["done"][0].offset, 14);
+        assert_eq!(
+            serde_json::to_value(&setting).unwrap(),
+            serde_json::from_str::<serde_json::Value>(compound).unwrap()
+        );
+        let masked = r#"{"store":"main","offset":200,"values":{"on":[16]},"mask":48}"#;
+        let setting: NamedSetting = serde_json::from_str(masked).unwrap();
+        assert_eq!(setting.mask, Some(48));
+        assert_eq!(
+            serde_json::to_value(&setting).unwrap(),
+            serde_json::from_str::<serde_json::Value>(masked).unwrap()
+        );
+        let unknown = r#"{"store":"header","offset":4,"values":{"done":[7]},"additional_writes":{"done":[{"store":"main","offset":14,"bytes":[1],"extra":1}]}}"#;
+        assert!(serde_json::from_str::<NamedSetting>(unknown).is_err());
+    }
+}

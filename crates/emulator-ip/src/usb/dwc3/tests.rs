@@ -322,6 +322,72 @@ fn in_transactions_preserve_owned_trbs_until_completion_and_honor_halt() {
     assert!(!d.state.endpoints[3].stalled);
 }
 
+/// Sends one bulk OUT packet and returns the model's reply or refusal.
+fn send(d: &mut Dwc3, b: &mut Board, ep: usize, data: &[u8]) -> Result<Reply, String> {
+    let ident = d
+        .transaction(b.now, ep, false, Some(data.to_vec()))
+        .unwrap();
+    b.now += 4;
+    let pc = b.pc;
+    let mut cx = Cx::new(b, 0, pc, 0);
+    d.event(&mut cx, 0);
+    cx.take_refusal().map_or(Ok(()), Err)?;
+    Ok(d.reply(ident).unwrap().clone())
+}
+fn chained(b: &mut Board, address: usize, buffer: u32, size: u32) {
+    trb(b, address, buffer, size, 1);
+    b.ram[address + 12..address + 16].copy_from_slice(&(1u32 << 4 | 4 | 1).to_le_bytes());
+}
+
+#[test]
+fn chained_out_trbs_continue_in_the_next_one_and_complete_once() {
+    let (mut d, mut b) = ready(0x9988);
+    endpoint(&mut d, &mut b, 2, 8);
+    chained(&mut b, 0x2000, 0x3000, 16);
+    trb(&mut b, 0x2010, 0x4000, 8, 1);
+    start(&mut d, &mut b, 2, 0x2000);
+    for (n, packet) in [b"abcdefgh", b"ijklmnop"].into_iter().enumerate() {
+        assert_eq!(send(&mut d, &mut b, 2, packet), Ok(Reply::Ack));
+        // The first TRB is given back when it is full, without an event.
+        assert_eq!(b.ram[0x200c] & 1, u8::from(n == 0));
+        assert!(!b.irq);
+    }
+    assert_eq!(&b.ram[0x2008..0x200c], &[0; 4]);
+    assert_eq!(send(&mut d, &mut b, 2, b"qrstuvwx"), Ok(Reply::Ack));
+    assert!(b.irq);
+    assert_eq!(b.ram[0x201c] & 1, 0);
+    assert_eq!(&b.ram[0x3000..0x3010], b"abcdefghijklmnop");
+    assert_eq!(&b.ram[0x4000..0x4008], b"qrstuvwx");
+    assert!(d.state.endpoints[2].trb.is_none());
+}
+
+#[test]
+fn chained_trbs_outside_the_modelled_case_are_refused() {
+    // A chained TRB that is not whole packets.
+    let (mut d, mut b) = ready(0x9988);
+    endpoint(&mut d, &mut b, 2, 8);
+    chained(&mut b, 0x2000, 0x3000, 12);
+    start(&mut d, &mut b, 2, 0x2000);
+    assert!(send(&mut d, &mut b, 2, b"abcdefgh").is_err());
+    // A short packet inside the chain.
+    let (mut d, mut b) = ready(0x9988);
+    endpoint(&mut d, &mut b, 2, 8);
+    chained(&mut b, 0x2000, 0x3000, 16);
+    start(&mut d, &mut b, 2, 0x2000);
+    assert!(send(&mut d, &mut b, 2, b"abc").is_err());
+    // Chained IN transfers stay unsupported.
+    let (mut d, mut b) = ready(0x9988);
+    endpoint(&mut d, &mut b, 3, 8);
+    chained(&mut b, 0x2000, 0x3000, 16);
+    start(&mut d, &mut b, 3, 0x2000);
+    d.transaction(b.now, 3, false, None).unwrap();
+    b.now += 4;
+    let pc = b.pc;
+    let mut cx = Cx::new(&mut b, 0, pc, 0);
+    d.event(&mut cx, 0);
+    assert!(cx.take_refusal().is_some());
+}
+
 #[test]
 fn event_ring_wraps_and_irq_remains_high_until_all_bytes_are_acknowledged() {
     let (mut d, mut b) = ready(0x1350);
@@ -762,4 +828,82 @@ fn core_reset_refuses_pending_operations_without_canceling_them() {
     let before = d.save();
     assert!(write(&mut d, &mut b, DCTL, RUN | RESET).is_err());
     assert_eq!(d.save(), before);
+}
+
+#[test]
+fn usb_port_parks_naked_transactions_until_the_guest_starts_a_transfer() {
+    let (mut d, mut b) = ready(0x1357);
+    endpoint(&mut d, &mut b, 3, 8);
+    let port = |d: &mut Dwc3, b: &mut Board, f: &mut dyn FnMut(&mut Dwc3, &mut Cx<'_>)| {
+        let pc = b.pc;
+        let mut cx = Cx::new(b, 0, pc, 0);
+        f(d, &mut cx);
+    };
+    assert!(UsbPort::cable_connected(&d));
+    assert!(d.host_ready(UsbHostWait::Enabled).unwrap());
+    assert!(d.host_in_wants_token(0x81).unwrap());
+    port(&mut d, &mut b, &mut |d, cx| {
+        d.host_in_token(cx, 0x81).unwrap()
+    });
+    assert!(!d.host_in_wants_token(0x81).unwrap());
+    assert!(!d.host_ready(UsbHostWait::Idle).unwrap());
+    let at = d.next_deadline(b.now).unwrap();
+    tick(&mut d, &mut b, at);
+    // NAKed: parked until the guest's next command, with no timer.
+    assert!(d.state.parked.contains_key(&3));
+    assert_eq!(d.next_deadline(b.now), None);
+    assert!(!d.host_ready(UsbHostWait::InPacket(0x81)).unwrap());
+    assert!(!d.host_in_wants_token(0x81).unwrap());
+    assert!(d.state.replies.is_empty());
+    let parked = d.save();
+    d.restore(&parked).unwrap();
+    b.ram[0x3000..0x3003].copy_from_slice(b"abc");
+    trb(&mut b, 0x2000, 0x3000, 3, 1);
+    for (n, value) in [0, 0x2000, 0].into_iter().enumerate() {
+        write(&mut d, &mut b, 0xc800 + 3 * 16 + n as u32 * 4, value).unwrap();
+    }
+    write(&mut d, &mut b, 0xc800 + 3 * 16 + 12, ACTIVE | 6).unwrap();
+    while let Some(at) = d.next_deadline(b.now) {
+        tick(&mut d, &mut b, at);
+    }
+    assert!(d.host_ready(UsbHostWait::InPacket(0x81)).unwrap());
+    assert!(d.host_ready(UsbHostWait::Idle).unwrap());
+    port(&mut d, &mut b, &mut |d, cx| {
+        assert!(d.host_in(cx, 0x81, 2).is_err());
+        assert_eq!(d.host_in(cx, 0x81, 8).unwrap(), b"abc");
+    });
+    assert!(d.host_in_wants_token(0x81).unwrap());
+    assert!(d.state.replies.is_empty() && d.state.host.is_empty());
+    let saved = d.save();
+    d.restore(&saved).unwrap();
+}
+
+#[test]
+fn usb_port_reset_drops_parked_and_in_flight_transactions() {
+    let (mut d, mut b) = ready(0x1357);
+    endpoint(&mut d, &mut b, 3, 8);
+    let pc = b.pc;
+    {
+        let mut cx = Cx::new(&mut b, 0, pc, 0);
+        d.host_in_token(&mut cx, 0x81).unwrap();
+    }
+    let at = d.next_deadline(b.now).unwrap();
+    tick(&mut d, &mut b, at);
+    assert!(d.state.parked.contains_key(&3));
+    {
+        let mut cx = Cx::new(&mut b, 0, pc, 0);
+        d.host_in_token(&mut cx, 0x81).unwrap();
+        d.host_reset(&mut cx).unwrap();
+    }
+    assert!(d.state.host.is_empty() && d.state.parked.is_empty());
+    assert!(
+        !d.state
+            .pending
+            .iter()
+            .any(|p| matches!(p.operation, Operation::Transaction { .. }))
+    );
+    while let Some(at) = d.next_deadline(b.now) {
+        tick(&mut d, &mut b, at);
+    }
+    assert!(d.state.replies.is_empty());
 }

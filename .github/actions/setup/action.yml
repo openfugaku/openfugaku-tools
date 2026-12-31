@@ -4,21 +4,176 @@ inputs:
   javascript:
     description: Install all JavaScript packages and matching Wasm tools
     default: 'false'
+  desktop:
+    description: Install the Linux headers the desktop GUI crate builds against
+    default: 'false'
+  build:
+    description: Set up compile caches and JavaScript and Python packages; test shards that only run built tests skip it
+    default: 'true'
+  tool-cache:
+    description: Read and save the archive of installed tools
+    default: 'true'
+outputs:
+  compiler-cache-save-key:
+    description: Archive key to populate when the Linux x64 compiler cache lacks an exact hit
+    value: ${{ steps.compiler-cache.outputs.cache-hit != 'true' && steps.compiler-cache.outputs.cache-primary-key || '' }}
 runs:
   using: composite
   steps:
-    - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
-    - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+    # Only main saves caches. A pull request can read main's entries, but nobody
+    # else can read what it saves, and its tool archive alone is about 2 GB of the
+    # 10 GB that all caches share, the firmware library of the Rust test shards
+    # included. scripts/ci/caches.test.ts checks this.
+    # The archive belongs to one runner image. The Linux package jobs pin an
+    # older image that no other job uses, so they pass tool-cache: 'false' and
+    # download their tools: about a minute in jobs of 20 to 60 minutes, for 3.8 GB.
+    # Tools come from GitHub release assets, which throttle busy runners and
+    # sometimes cut a download short (a ninja "checksum mismatch"). The cache
+    # restore itself can be rate limited (HTTP 429), which sends every tool back
+    # to GitHub, so it gets a retry budget, and a failed install runs once more
+    # without the partial downloads. Tools that installed are kept.
+    - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+      id: mise
+      continue-on-error: true
       with:
-        shared-key: ${{ runner.os }}-ci
-    - shell: bash
-      run: uv sync --locked
-    - name: Install TypeScript compiler for Cargo browser assets
-      shell: bash
-      run: pnpm install --frozen-lockfile
-    - if: inputs.javascript == 'true'
+        # The version developers run; later releases refuse emsdk, whose plugin
+        # downloads a moving branch that the lockfile cannot checksum.
+        version: 2026.9.15
+        cache_restore_retry_budget: 60s
+        cache_save_retry_budget: 60s
+        cache_save: ${{ github.ref == 'refs/heads/main' }}
+        cache: ${{ inputs.tool-cache }}
+    - if: steps.mise.outcome == 'failure'
       shell: bash
       run: |
+        rm -rf ~/.local/share/mise/downloads ~/.cache/mise/invocation-downloads
+        sleep 30
+    - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+      if: steps.mise.outcome == 'failure'
+      with:
+        version: 2026.9.15
+        cache_restore_retry_budget: 60s
+        cache_save_retry_budget: 60s
+        cache_save: ${{ github.ref == 'refs/heads/main' }}
+        cache: ${{ inputs.tool-cache }}
+    # Every Rust build compiles protobuf schemas, links libjpeg and runs GPU
+    # tests on the software Vulkan driver; only the desktop app needs GTK.
+    - name: Install Linux build packages
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        DESKTOP: ${{ inputs.desktop }}
+      run: |
+        packages=(protobuf-compiler mesa-vulkan-drivers libjpeg-dev libboost-dev)
+        if [ "$DESKTOP" = true ]; then
+          packages+=(libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev)
+        fi
+        # The download takes seconds, but the runners' default mirror sometimes
+        # serves about 100 kB/s, which no stall timeout catches. Bound the whole
+        # download, then change mirror; apt keeps what it already fetched. The
+        # last attempt has no limit. Only downloads are interrupted, never dpkg.
+        download() {
+          sudo timeout "$1" apt-get -o Acquire::Retries=3 update &&
+            sudo timeout "$1" apt-get -o Acquire::Retries=3 install -y --download-only "${packages[@]}"
+        }
+        for limit in 60 120 0; do
+          if download "$limit"; then break; fi
+          [ "$limit" != 0 ] || exit 1
+          echo "::warning::Package download failed or exceeded ${limit}s; using archive.ubuntu.com"
+          sudo find /etc/apt -type f \( -name '*.list' -o -name '*.sources' -o -name 'apt-mirrors.txt' \) \
+            -exec sed -i 's/azure\.archive\.ubuntu\.com/archive.ubuntu.com/g' {} +
+        done
+        sudo apt-get install -y "${packages[@]}"
+    # Self-hosted jobs reuse the mounted mbx store directly. Only disposable
+    # Linux x64 runners transfer a bundle between jobs.
+    - shell: bash
+      if: inputs.build == 'true'
+      run: |
+        {
+          echo CARGO_INCREMENTAL=0
+          echo MBX_LEARNED_INCREMENTAL=0
+          # Keep the entire export group alive until the disposable job ends.
+          if [[ "${{ runner.environment }}" == github-hosted ]]; then
+            echo MBX_GC_AUTO=0
+            # mbx packs each workspace crate's incremental state into its cached
+            # results: 2.9 GiB, about half of the compressed bundle.
+            echo MBX_SHARED_INCREMENTAL=0
+          fi
+        } >> "$GITHUB_ENV"
+    - name: Restore compiler cache bundle
+      id: compiler-cache
+      if: inputs.build == 'true' && runner.environment == 'github-hosted' && runner.os == 'Linux' && runner.arch == 'X64'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/mbx-bundle
+        key: mbx-v3-linux-x64-${{ hashFiles('Cargo.lock', 'mise.toml') }}
+        # Not on main, which saves the bundle: it holds Cargo's target directory,
+        # so a bundle built on top of an older one keeps the older one's files and
+        # grows with every change of Cargo.lock (from 3.0 to 4.7 GB the first time).
+        restore-keys: ${{ github.ref != 'refs/heads/main' && 'mbx-v3-linux-x64-' || '' }}
+    - name: Import cached Rust compilations
+      if: steps.compiler-cache.outputs.cache-matched-key != ''
+      shell: bash
+      run: mise exec -- mbx cache import "$RUNNER_TEMP/mbx-bundle"
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      if: inputs.build == 'true'
+      with:
+        prefix-key: v1-rust
+        shared-key: crates
+        cache-targets: false
+        cache-on-failure: true
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.build == 'true' && github.ref == 'refs/heads/main'
+      with:
+        path: |
+          ~/.cache/uv
+          ~/.local/share/pnpm/store
+        key: packages-${{ runner.os }}-${{ hashFiles('uv.lock', 'pnpm-lock.yaml') }}
+        restore-keys: packages-${{ runner.os }}-
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.build == 'true' && github.ref != 'refs/heads/main'
+      with:
+        path: |
+          ~/.cache/uv
+          ~/.local/share/pnpm/store
+        key: packages-${{ runner.os }}-${{ hashFiles('uv.lock', 'pnpm-lock.yaml') }}
+        restore-keys: packages-${{ runner.os }}-
+    - shell: bash
+      if: inputs.build == 'true'
+      run: |
+        pnpm config set store-dir ~/.local/share/pnpm/store
+        uv sync --locked
+    - name: Install TypeScript compiler for Cargo browser assets
+      if: inputs.build == 'true'
+      shell: bash
+      run: pnpm install --frozen-lockfile
+    # The wasm-bindgen CLI comes from GitHub release assets, which throttle
+    # busy runners with HTTP 618. Each version is downloaded once and cached.
+    - id: wasm-bindgen
+      if: inputs.javascript == 'true'
+      shell: bash
+      run: |
+        version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+        [ -n "$version" ] || { echo 'No wasm-bindgen version in Cargo.lock' >&2; exit 1; }
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: wasm-bindgen-cache
+      if: inputs.javascript == 'true' && github.ref == 'refs/heads/main'
+      with:
+        path: target/tooling/bin
+        key: wasm-bindgen-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-bindgen.outputs.version }}
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: wasm-bindgen-restore
+      if: inputs.javascript == 'true' && github.ref != 'refs/heads/main'
+      with:
+        path: target/tooling/bin
+        key: wasm-bindgen-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-bindgen.outputs.version }}
+    - if: inputs.javascript == 'true'
+      shell: bash
+      env:
+        CACHED: ${{ steps.wasm-bindgen-cache.outputs.cache-hit || steps.wasm-bindgen-restore.outputs.cache-hit }}
+      run: |
         pnpm install --frozen-lockfile
-        pnpm --filter fujimod run setup:tooling
+        if [ "$CACHED" != true ]; then pnpm --filter fujimod run setup:tooling; fi
         echo "$GITHUB_WORKSPACE/target/tooling/bin" >> "$GITHUB_PATH"

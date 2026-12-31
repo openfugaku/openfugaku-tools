@@ -1,12 +1,21 @@
 import { runtimeHeaders } from './src/security.ts';
-import { releaseRoute, validateReleaseInfo, type ReleaseInfo } from './src/patch/releases.ts';
+import {
+  releasePageTag,
+  releaseRoute,
+  validateReleaseInfo,
+  type ReleaseInfo,
+} from './src/patch/releases.ts';
 import { createAuth } from './src/auth/runtime.ts';
 import type { AuthEnv } from './src/auth/options.ts';
 import { serveDeviceToken, serveGoogleToken, type ProviderTokenApi } from './src/devices/routes.ts';
 import { serveDownloadEvent } from './src/downloads/routes.ts';
 import { byteRange, otaRoute } from './src/ota/routes.ts';
+import { siteRelease, sortReleases, type SiteRelease } from './src/site-releases.ts';
+import { communityRoute, isCommunityPath } from './src/community/routes.ts';
+import { serveCommunity } from './src/community/worker.ts';
+import { errorPages, errorPageStatus } from './src/error-pages/routes.ts';
 
-const repository = 'justjake/fujimod';
+const repository = 'openfugaku/fujimod';
 const api = `https://api.github.com/repos/${repository}/releases`;
 const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'fujimod-web' };
 const downloads = `https://github.com/${repository}/releases/download`;
@@ -16,6 +25,7 @@ interface GitHubRelease {
   draft: boolean;
   prerelease: boolean;
   published_at: string | null;
+  body: string | null;
   assets: { name: string; state: string }[];
 }
 interface Context {
@@ -50,10 +60,17 @@ interface AuthHandler {
 }
 type AuthFactory = (env: AuthEnv, baseURL: string) => AuthHandler;
 const currentKey = 'current';
+const listKey = 'list';
+const bodiesKey = 'bodies';
 const storeBytesKey = (name: string) => `ota/store/${name}`;
 const manifestBytesKey = (firmware: string) => `ota/manifest/${firmware}`;
+/**
+ * The asset that names each body a release has: its OTA manifest, or for a body without one the
+ * root file of an X-Processor 4 body or the mod file of an X-Processor 5 body.
+ */
+const bodyAsset = /^(.+)-(?:latest\.json|FFINIT\.BIN|[A-Z0-9]{1,5}MOD\.BIN)$/;
 const site = 'https://fujimod.com';
-const releaseCacheUrl = `${site}/ota/release.json`;
+const bodiesCacheUrl = `${site}/ota/bodies.json`;
 const manifestCacheUrl = (firmware: string) => `${site}/ota/${firmware}/latest.json`;
 const storeCacheUrl = (name: string) => `${site}/ota/store/${name}`;
 /** Camera update metadata is read from GitHub at most this often per edge. */
@@ -66,11 +83,36 @@ class UpstreamError extends Error {
     this.status = status;
   }
 }
-async function currentRelease(
-  fetcher: typeof fetch,
-  token?: string,
-): Promise<ReleaseInfo | undefined> {
-  let newest: GitHubRelease | undefined;
+interface BodyReleases {
+  bodies: Record<string, ReleaseInfo>;
+  assets: Record<string, string>;
+}
+interface BodyReleaseLookup extends BodyReleases {
+  fallback?: ReleaseInfo;
+}
+interface ReleaseCandidate {
+  info: ReleaseInfo;
+  publishedAt: number;
+  assets: string[];
+}
+/** One read of GitHub's release list: the newest patch release, every
+ * published release with its notes for the site's pages, and each body's
+ * newest patch release with the assets it provides. */
+interface Releases extends BodyReleases {
+  current: ReleaseInfo | undefined;
+  list: SiteRelease[];
+}
+function releaseInfo(release: GitHubRelease): ReleaseInfo {
+  return {
+    tag: release.tag_name,
+    name: release.name || release.tag_name,
+    published_at: release.published_at!,
+    prerelease: release.prerelease,
+  };
+}
+async function fetchReleases(fetcher: typeof fetch, token?: string): Promise<Releases> {
+  const list: SiteRelease[] = [];
+  const candidates: ReleaseCandidate[] = [];
   const requestHeaders = token ? { ...headers, Authorization: `Bearer ${token}` } : headers;
   // GitHub orders by creation rather than publication time. Inspect every page,
   // including prereleases and releases published from older tags.
@@ -82,43 +124,90 @@ async function currentRelease(
     const releases = (await response.json()) as GitHubRelease[];
     if (!Array.isArray(releases)) throw new UpstreamError(502);
     for (const release of releases) {
-      if (
-        !release.draft &&
-        release.published_at &&
-        release.assets.some(
-          (asset) => asset.name === 'patches.json' && asset.state === 'uploaded',
-        ) &&
-        (!newest || Date.parse(release.published_at) > Date.parse(newest.published_at!))
-      )
-        newest = release;
+      const published = siteRelease(release);
+      if (!published) continue;
+      list.push(published);
+      const assets = release.assets
+        .filter((asset) => asset.state === 'uploaded')
+        .map((asset) => asset.name);
+      if (!assets.includes('patches.json')) continue;
+      candidates.push({
+        info: releaseInfo(release),
+        publishedAt: Date.parse(release.published_at!),
+        assets,
+      });
     }
     if (!response.headers.get('link')?.includes('rel="next"')) break;
   }
-  return newest
-    ? {
-        tag: newest.tag_name,
-        name: newest.name || newest.tag_name,
-        published_at: newest.published_at!,
-        prerelease: newest.prerelease,
-      }
-    : undefined;
+  let newest: ReleaseCandidate | undefined;
+  const bodyCandidates = new Map<string, ReleaseCandidate>();
+  for (const candidate of candidates) {
+    if (!newest || candidate.publishedAt > newest.publishedAt) newest = candidate;
+    for (const asset of candidate.assets) {
+      const firmware = bodyAsset.exec(asset)?.[1];
+      if (!firmware) continue;
+      const known = bodyCandidates.get(firmware);
+      if (!known || candidate.publishedAt > known.publishedAt)
+        bodyCandidates.set(firmware, candidate);
+    }
+  }
+  const bodies = Object.fromEntries(
+    Array.from(bodyCandidates, ([firmware, candidate]): [string, ReleaseInfo] => [
+      firmware,
+      candidate.info,
+    ]),
+  );
+  const distinct = new Map<string, ReleaseCandidate>();
+  for (const candidate of bodyCandidates.values()) distinct.set(candidate.info.tag, candidate);
+  const assetTags = new Map<string, string>();
+  for (const candidate of [...distinct.values()].sort((a, b) => b.publishedAt - a.publishedAt))
+    for (const asset of candidate.assets)
+      if (!assetTags.has(asset)) assetTags.set(asset, candidate.info.tag);
+  return {
+    current: newest?.info,
+    list: sortReleases(list),
+    bodies,
+    assets: Object.fromEntries(assetTags),
+  };
 }
 async function saveChanged(store: ReleaseStore, key: string, value: Uint8Array) {
   const known = await store.get(key, 'arrayBuffer');
   if (known && equalBytes(new Uint8Array(known), value)) return;
   await store.put(key, value);
 }
+interface ReleaseBytes {
+  current: Uint8Array<ArrayBuffer> | undefined;
+  list: Uint8Array<ArrayBuffer>;
+  bodies: Uint8Array<ArrayBuffer> | undefined;
+}
+function encodeReleases(releases: Releases): ReleaseBytes {
+  const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+  return {
+    current: releases.current ? encode(releases.current) : undefined,
+    list: encode(releases.list),
+    bodies: Object.keys(releases.bodies).length
+      ? encode({ bodies: releases.bodies, assets: releases.assets })
+      : undefined,
+  };
+}
+/** Keep each stored copy that was produced; a list with no patch release
+ * leaves the stored current and body releases in place. */
+async function saveReleases(store: ReleaseStore, bytes: ReleaseBytes) {
+  await Promise.all([
+    bytes.current ? saveChanged(store, currentKey, bytes.current) : undefined,
+    saveChanged(store, listKey, bytes.list),
+    bytes.bodies ? saveChanged(store, bodiesKey, bytes.bodies) : undefined,
+  ]);
+}
 /** Fetch or refresh the release metadata shared by every proxy route. */
-async function refreshCurrent(
+async function refreshReleases(
   store: ReleaseStore,
   fetcher: typeof fetch,
   token?: string,
-): Promise<Uint8Array<ArrayBuffer> | undefined> {
-  const release = await currentRelease(fetcher, token);
-  if (!release) return undefined;
-  const text = new TextEncoder().encode(JSON.stringify(release));
-  await saveChanged(store, currentKey, text);
-  return text;
+): Promise<ReleaseBytes> {
+  const bytes = encodeReleases(await fetchReleases(fetcher, token));
+  await saveReleases(store, bytes);
+  return bytes;
 }
 function releaseAsset(tag: string, name: string) {
   return `${downloads}/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
@@ -150,9 +239,33 @@ function edgeEntry(bytes: Uint8Array<ArrayBuffer>, contentType: string): Respons
 function isFresh(entry: CachedBytes | undefined): boolean {
   return entry !== undefined && Date.now() - entry.fetchedAt < otaFresh;
 }
-function releaseTag(bytes: Uint8Array<ArrayBuffer>): string | undefined {
+function parseBodyReleases(bytes: Uint8Array<ArrayBuffer>): BodyReleases | undefined {
   try {
-    return validateReleaseInfo(JSON.parse(new TextDecoder().decode(bytes))).tag;
+    const value = JSON.parse(new TextDecoder().decode(bytes)) as Partial<BodyReleases> | null;
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      !value.bodies ||
+      typeof value.bodies !== 'object' ||
+      Array.isArray(value.bodies) ||
+      !value.assets ||
+      typeof value.assets !== 'object' ||
+      Array.isArray(value.assets)
+    )
+      return undefined;
+    const bodyEntries: [string, ReleaseInfo][] = [];
+    for (const [firmware, info] of Object.entries(value.bodies)) {
+      if (!firmware) return undefined;
+      bodyEntries.push([firmware, validateReleaseInfo(info)]);
+    }
+    if (!bodyEntries.length) return undefined;
+    const tags = new Set(bodyEntries.map(([, body]) => body.tag));
+    const assetEntries: [string, string][] = [];
+    for (const [name, tag] of Object.entries(value.assets)) {
+      if (!name || typeof tag !== 'string' || !tags.has(tag)) return undefined;
+      assetEntries.push([name, tag]);
+    }
+    return { bodies: Object.fromEntries(bodyEntries), assets: Object.fromEntries(assetEntries) };
   } catch {
     return undefined;
   }
@@ -195,17 +308,29 @@ export async function serveRelease(
   if (cached) return head(cached);
   try {
     let body: Uint8Array<ArrayBuffer>;
-    if (route.kind === 'current') {
+    if (route.kind === 'current' || route.kind === 'list' || route.kind === 'bodies') {
       // Answer from the stored copy and refresh it in the background; only the
-      // first lookup after a deployment waits on GitHub.
-      const refresh = () => refreshCurrent(store, fetcher, token);
-      const known = await store.get(currentKey, 'arrayBuffer');
+      // first lookup after a deployment waits on GitHub, and a refused
+      // refresh keeps the stored copy.
+      const refresh = () => refreshReleases(store, fetcher, token);
+      const known = await store.get(
+        route.kind === 'current' ? currentKey : route.kind,
+        'arrayBuffer',
+      );
       if (known) {
         context.waitUntil(refresh().catch(() => undefined));
         body = new Uint8Array(known);
       } else {
-        const fetched = await refresh();
-        if (!fetched) return head(failure(404, 'No patch release has been published.'));
+        const fetched = (await refresh())[route.kind];
+        if (!fetched)
+          return head(
+            failure(
+              404,
+              route.kind === 'bodies'
+                ? 'No release has been published.'
+                : 'No patch release has been published.',
+            ),
+          );
         body = fetched;
       }
     } else {
@@ -225,7 +350,7 @@ export async function serveRelease(
       }
     }
     const contentType =
-      route.kind === 'current' || route.file.endsWith('.json')
+      route.kind !== 'asset' || route.file.endsWith('.json')
         ? 'application/json'
         : route.file.endsWith('.md')
           ? 'text/markdown; charset=utf-8'
@@ -235,7 +360,7 @@ export async function serveRelease(
     response.headers.set('X-Content-Type-Options', 'nosniff');
     response.headers.set(
       'Cache-Control',
-      `public, max-age=0, s-maxage=${route.kind === 'current' ? 300 : 31536000}`,
+      `public, max-age=0, s-maxage=${route.kind === 'asset' ? 31536000 : 300}`,
     );
     context.waitUntil(cache.put(key, response.clone()));
     return head(response);
@@ -250,41 +375,43 @@ export async function serveRelease(
     );
   }
 }
-/** The current release's tag. A five-minute edge copy answers camera requests;
- * a KV copy covers an origin outage; only a cold cache calls GitHub's API. */
-async function currentTag(
+/** Each body's newest patch release and the assets it provides. A five-minute
+ * edge copy answers camera requests; a KV copy covers an origin outage; only a
+ * cold or stale cache calls GitHub's API. */
+async function bodyReleases(
   cache: ReleaseCache,
   store: ReleaseStore,
   context: Context,
   fetcher: typeof fetch,
   token?: string,
-): Promise<string | undefined> {
-  const cached = await readCached(cache, releaseCacheUrl);
-  if (cached && isFresh(cached)) {
-    const tag = releaseTag(cached.bytes);
-    if (tag) return tag;
-  }
-  let stale = cached?.bytes;
+): Promise<BodyReleaseLookup | undefined> {
+  const cached = await readCached(cache, bodiesCacheUrl);
+  let staleBytes = cached?.bytes;
+  let stale = staleBytes ? parseBodyReleases(staleBytes) : undefined;
+  if (cached && isFresh(cached) && stale) return stale;
   if (!stale) {
-    const known = await store.get(currentKey, 'arrayBuffer');
-    if (known) stale = new Uint8Array(known);
+    const known = await store.get(bodiesKey, 'arrayBuffer');
+    if (known) {
+      staleBytes = new Uint8Array(known);
+      stale = parseBodyReleases(staleBytes);
+    }
   }
   try {
-    const release = await currentRelease(fetcher, token);
-    if (!release) return undefined;
-    const bytes = new TextEncoder().encode(JSON.stringify(release));
+    const releases = await fetchReleases(fetcher, token);
+    const bytes = encodeReleases(releases);
+    if (!bytes.bodies)
+      return releases.current ? { bodies: {}, assets: {}, fallback: releases.current } : undefined;
     context.waitUntil(
-      cache.put(new Request(releaseCacheUrl), edgeEntry(bytes, 'application/json')),
+      cache.put(new Request(bodiesCacheUrl), edgeEntry(bytes.bodies, 'application/json')),
     );
-    context.waitUntil(saveChanged(store, currentKey, bytes));
-    return release.tag;
+    context.waitUntil(saveReleases(store, bytes));
+    return { bodies: releases.bodies, assets: releases.assets };
   } catch (error) {
-    const tag = stale ? releaseTag(stale) : undefined;
-    if (stale && tag) {
+    if (stale && staleBytes) {
       context.waitUntil(
-        cache.put(new Request(releaseCacheUrl), edgeEntry(stale, 'application/json')),
+        cache.put(new Request(bodiesCacheUrl), edgeEntry(staleBytes, 'application/json')),
       );
-      return tag;
+      return stale;
     }
     throw error;
   }
@@ -378,8 +505,21 @@ async function serveManifest(
     return manifestResponse(request.method, stale);
   };
   try {
-    const tag = await currentTag(cache, store, context, fetcher, token);
-    if (!tag) return fallback() ?? failure(404, 'No release has been published.');
+    const index = await bodyReleases(cache, store, context, fetcher, token);
+    const tag =
+      index && Object.prototype.hasOwnProperty.call(index.bodies, firmware)
+        ? index.bodies[firmware].tag
+        : index?.fallback?.tag;
+    if (!tag)
+      return (
+        fallback() ??
+        failure(
+          404,
+          index
+            ? 'No release manifest has been published for this firmware.'
+            : 'No release has been published.',
+        )
+      );
     const upstream = await assetRequest(tag, `${firmware}-latest.json`, fetcher);
     if (upstream?.status !== 200)
       return (
@@ -423,7 +563,11 @@ async function serveStore(
   let problem: unknown;
   let bytes: Uint8Array<ArrayBuffer> | undefined;
   try {
-    const tag = await currentTag(cache, store, context, fetcher, token);
+    const index = await bodyReleases(cache, store, context, fetcher, token);
+    const tag =
+      index && Object.prototype.hasOwnProperty.call(index.assets, name)
+        ? index.assets[name]
+        : undefined;
     if (!tag) throw new UpstreamError(404);
     const upstream = await assetRequest(tag, name, fetcher);
     if (upstream?.status !== 200) throw new UpstreamError(upstream?.status === 404 ? 404 : 502);
@@ -516,11 +660,42 @@ async function serveOtaPath(
   }
   return failure(404, 'OTA route not found.');
 }
+/** Browsers opening an address get the site's error page for a missing
+ * address, a failure or an outage; other clients keep the plain response. */
 export async function serveRequest(
   request: Request,
   env: Env,
   context: Context,
   makeAuth: AuthFactory = createAuth,
+): Promise<Response> {
+  let response: Response;
+  try {
+    response = await route(request, env, context, makeAuth);
+  } catch (error) {
+    console.error(error);
+    response = failure(500, 'Internal error.');
+  }
+  if (
+    (response.status !== 404 && response.status < 500) ||
+    request.headers.get('sec-fetch-mode') !== 'navigate' ||
+    response.headers.get('content-type')?.startsWith('text/html')
+  )
+    return response;
+  const page = await env.ASSETS.fetch(
+    new Request(new URL(errorPages[errorPageStatus(response.status)], request.url)),
+  );
+  const headers = new Headers(page.headers);
+  headers.set('Cache-Control', 'no-store');
+  return new Response(request.method === 'HEAD' ? null : page.body, {
+    status: response.status,
+    headers,
+  });
+}
+async function route(
+  request: Request,
+  env: Env,
+  context: Context,
+  makeAuth: AuthFactory,
 ): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === '/api/auth/device/token') {
@@ -541,7 +716,32 @@ export async function serveRequest(
       fetch,
       env.GITHUB_TOKEN,
     );
-  if (!url.pathname.startsWith('/releases/')) return env.ASSETS.fetch(request);
+  if (isCommunityPath(url.pathname)) {
+    if (communityRoute(url.pathname)?.kind === 'page') {
+      // One prerendered shell reads the person or build from the address.
+      url.pathname = '/community/';
+      return env.ASSETS.fetch(new Request(url, request));
+    }
+    return serveCommunity(
+      request,
+      await caches.open('fujimod-community'),
+      env.RELEASES,
+      context,
+      fetch,
+      env.GITHUB_TOKEN,
+    );
+  }
+  const tag = releasePageTag(url.pathname);
+  if (tag) {
+    const page = await env.ASSETS.fetch(request);
+    if (page.status !== 404 || tag === 'latest') return page;
+    // A release may have been published since the last static site build.
+    // The same client shell resolves the tag from the original browser URL.
+    url.pathname = '/releases/latest/';
+    return env.ASSETS.fetch(new Request(url, request));
+  }
+  if (url.pathname === '/releases/' || !url.pathname.startsWith('/releases/'))
+    return env.ASSETS.fetch(request);
   return serveRelease(
     request,
     await caches.open('fujimod-releases'),

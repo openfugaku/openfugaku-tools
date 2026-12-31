@@ -1,0 +1,216 @@
+{
+  "schema": 1,
+  "body": "xt30ii",
+  "detentSounds": {
+    "shutter_speed_dial": "firm",
+    "exposure_compensation_dial": "crisp",
+    "drive_dial": "firm"
+  },
+  "layout": [
+    {
+      "kind": "grid",
+      "className": "g2",
+      "children": [
+        {
+          "kind": "control",
+          "id": "shutter_speed_dial",
+          "variant": "dial",
+          "caption": "SPEED"
+        },
+        {
+          "kind": "control",
+          "id": "exposure_compensation_dial",
+          "variant": "dial",
+          "caption": "EV"
+        },
+        {
+          "kind": "control",
+          "id": "drive_dial",
+          "variant": "dial",
+          "caption": "DRIVE",
+          "labels": {
+            "movie": "MOVIE",
+            "multiple_exposure": "MULTI",
+            "panorama": "PANO"
+          }
+        },
+        {
+          "kind": "control",
+          "id": "auto_mode_selector_lever",
+          "variant": "segment",
+          "caption": "AUTO",
+          "labels": {
+            "M": "M",
+            "AUTO": "AUTO"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "space"
+    },
+    {
+      "kind": "grid",
+      "className": "g2",
+      "children": [
+        {
+          "kind": "control",
+          "id": "shutter_button",
+          "variant": "shutter",
+          "caption": "SHUTTER"
+        },
+        {
+          "kind": "control",
+          "id": "on_off_switch",
+          "variant": "segment",
+          "caption": "POWER",
+          "labels": {
+            "ON": "ON",
+            "OFF": "OFF"
+          }
+        },
+        {
+          "kind": "control",
+          "id": "focus_mode_selector",
+          "variant": "segment",
+          "caption": "FOCUS",
+          "labels": {
+            "S": "S",
+            "C": "C",
+            "M": "M"
+          }
+        },
+        {
+          "kind": "row",
+          "className": "pairrow",
+          "children": [
+            {
+              "kind": "control",
+              "id": "fn1_button",
+              "variant": "key",
+              "face": ["Fn1"]
+            },
+            {
+              "kind": "control",
+              "id": "flash_pop_up_lever",
+              "variant": "segment",
+              "caption": "FLASH",
+              "labels": {
+                "raised": "UP",
+                "lowered": "DOWN"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "control",
+          "id": "front_command_dial",
+          "variant": "key",
+          "caption": "FRONT DIAL",
+          "face": ["PRESS"]
+        },
+        {
+          "kind": "control",
+          "id": "rear_command_dial",
+          "variant": "key",
+          "caption": "REAR DIAL",
+          "face": ["PRESS"]
+        }
+      ]
+    },
+    {
+      "kind": "divider"
+    },
+    {
+      "kind": "grid",
+      "className": "back",
+      "children": [
+        {
+          "kind": "column",
+          "className": "c1",
+          "children": [
+            {
+              "kind": "grid",
+              "className": "side-keys",
+              "children": [
+                {
+                  "kind": "control",
+                  "id": "delete_button",
+                  "variant": "key",
+                  "icon": "delete"
+                },
+                {
+                  "kind": "control",
+                  "id": "playback_button",
+                  "variant": "key",
+                  "icon": "playback"
+                },
+                {
+                  "kind": "control",
+                  "id": "view_mode_button",
+                  "variant": "key",
+                  "face": ["VIEW", "MODE"]
+                },
+                {
+                  "kind": "control",
+                  "id": "q_button",
+                  "variant": "key",
+                  "face": ["Q"]
+                },
+                {
+                  "kind": "control",
+                  "id": "ae_l_button",
+                  "variant": "key",
+                  "face": ["AE-L"]
+                },
+                {
+                  "kind": "control",
+                  "id": "af_l_button",
+                  "variant": "key",
+                  "face": ["AF-L"]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "column",
+          "className": "c2 clusters",
+          "children": [
+            {
+              "kind": "dpad",
+              "id": "focus_stick",
+              "caption": "FOCUS LEVER",
+              "bindings": {
+                "up": "focus_stick.up",
+                "down": "focus_stick.down",
+                "left": "focus_stick.left",
+                "right": "focus_stick.right",
+                "center": "focus_stick.press"
+              }
+            },
+            {
+              "kind": "row",
+              "className": "pair",
+              "children": [
+                {
+                  "kind": "control",
+                  "id": "menu_ok_button",
+                  "variant": "key",
+                  "face": ["MENU", "OK"]
+                },
+                {
+                  "kind": "control",
+                  "id": "disp_back_button",
+                  "variant": "key",
+                  "face": ["DISP", "BACK"]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "combos": []
+}

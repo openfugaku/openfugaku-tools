@@ -7,6 +7,7 @@
 //! No target reset/clock routing is inferred.
 use fujimod_emulator_devices::{Cx, Device, Record, Value as Field};
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 const REQUEST_OFFSET: u64 = 0x80;
@@ -29,6 +30,10 @@ pub struct Requests {
     /// Each block's `[base, base + 0x100)` window.
     blocks: Vec<(u64, u64)>,
     generation: u64,
+    /// The earliest due tick of any word (outer `None`: not computed since
+    /// the last change to a word's deadline).
+    #[serde(skip)]
+    earliest: Cell<Option<Option<u64>>>,
 }
 impl Requests {
     pub fn new(inputs: &[(u64, u64)]) -> Result<Self, String> {
@@ -63,6 +68,7 @@ impl Requests {
             registers: BTreeMap::new(),
             blocks,
             generation: 0,
+            earliest: Cell::new(None),
         })
     }
     fn in_block(&self, address: u64) -> bool {
@@ -71,7 +77,33 @@ impl Requests {
             .any(|&(lo, hi)| lo <= address && address < hi)
     }
 }
+
+impl Requests {
+    fn validate_self(&self, state: &Self) -> Result<(), String> {
+        if !state.words.keys().eq(self.words.keys())
+            || state.blocks != self.blocks
+            || state
+                .registers
+                .keys()
+                .any(|&address| !state.in_block(address))
+            || state.words.iter().any(|(a, w)| {
+                w.ticks != self.words[a].ticks
+                    || !matches!(w.value, 0 | 2 | 3 | 5 | 6)
+                    || w.due.is_some() != (w.value != 0)
+                    || w.due
+                        .is_some_and(|(_, token)| token == 0 || token > state.generation)
+            })
+        {
+            return Err("Invalid XP4 request checkpoint or clock input".into());
+        }
+        Ok(())
+    }
+}
+
 impl Device for Requests {
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         "xp4-control-requests"
     }
@@ -87,12 +119,18 @@ impl Device for Requests {
         cx.unmodeled();
         0
     }
+    /// Request, gate and completion words read stored state that only a write
+    /// or the acknowledge event changes.
+    fn read_stable(&self, address: u64, size: u8) -> bool {
+        size == 4 && (self.words.contains_key(&address) || self.in_block(address))
+    }
     fn write(&mut self, cx: &mut Cx<'_>, address: u64, size: u8, value: u64) {
         if size != 4 {
             cx.unmodeled();
             return;
         }
         if let Some(word) = self.words.get_mut(&address) {
+            self.earliest.set(None);
             if !matches!(value, 0 | 2 | 3 | 5 | 6) {
                 cx.fail("Unsupported XP4 control request bits");
                 return;
@@ -122,9 +160,15 @@ impl Device for Requests {
         cx.unmodeled();
     }
     fn next_deadline(&self, _: u64) -> Option<u64> {
-        self.words.values().filter_map(|w| w.due.map(|d| d.0)).min()
+        if let Some(known) = self.earliest.get() {
+            return known;
+        }
+        let earliest = self.words.values().filter_map(|w| w.due.map(|d| d.0)).min();
+        self.earliest.set(Some(earliest));
+        earliest
     }
     fn event(&mut self, cx: &mut Cx<'_>, token: u64) {
+        self.earliest.set(None);
         for (&address, word) in &mut self.words {
             if let Some((at, generation)) = word.due
                 && generation == token
@@ -147,24 +191,27 @@ impl Device for Requests {
     fn save(&self) -> Value {
         json!(self)
     }
+    fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+        fujimod_emulator_devices::checkpoint::Checkpoint::encode(self.name(), self)
+    }
+    fn validate_checkpoint(
+        &self,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        self.validate_self(&data.decode(self.name())?)
+    }
+    fn restore_checkpoint(
+        &mut self,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        let saved: Self = data.decode(self.name())?;
+        self.validate_self(&saved)?;
+        *self = saved;
+        Ok(())
+    }
     fn restore(&mut self, value: &Value) -> Result<(), String> {
         let state: Self = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        if !state.words.keys().eq(self.words.keys())
-            || state.blocks != self.blocks
-            || state
-                .registers
-                .keys()
-                .any(|&address| !state.in_block(address))
-            || state.words.iter().any(|(a, w)| {
-                w.ticks != self.words[a].ticks
-                    || !matches!(w.value, 0 | 2 | 3 | 5 | 6)
-                    || w.due.is_some() != (w.value != 0)
-                    || w.due
-                        .is_some_and(|(_, token)| token == 0 || token > state.generation)
-            })
-        {
-            return Err("Invalid XP4 request checkpoint or clock input".into());
-        }
+        self.validate_self(&state)?;
         *self = state;
         Ok(())
     }

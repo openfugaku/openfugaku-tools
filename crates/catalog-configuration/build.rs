@@ -29,7 +29,10 @@ fn main() {
     configuration_files.sort();
     let mut configuration_source =
         String::from("const BUNDLED_RUN_CONFIGURATIONS: &[(&str, &str)] = &[\n");
-    let mut overlay_source = String::from("const BUNDLED_RUN_OVERLAYS: &[(&str, &str)] = &[\n");    for path in configuration_files {
+    let mut overlay_source = String::from("const BUNDLED_RUN_OVERLAYS: &[(&str, &str)] = &[\n");
+    let mut processor_source =
+        String::from("const BUNDLED_PROCESSOR_EMULATIONS: &[(&str, &str)] = &[\n");
+    for path in configuration_files {
         let Some(relative) = path.strip_prefix(&root).ok() else {
             continue;
         };
@@ -53,15 +56,52 @@ fn main() {
                 "    ({id:?}, include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../{include}\"))),\n"
             ));
             println!("cargo:rerun-if-changed={}", path.display());
+        } else if parent.file_name().is_some_and(|name| name == "processors") {
+            let Some(id) = path.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            processor_source.push_str(&format!(
+                "    ({id:?}, include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../{include}\"))),\n"
+            ));
+            println!("cargo:rerun-if-changed={}", path.display());
         }
     }
     configuration_source.push_str("];\n");
     overlay_source.push_str("];\n");
+    processor_source.push_str("];\n");
+    let assets = configurations.join("assets");
+    println!("cargo:rerun-if-changed={}", assets.display());
+    let mut asset_files = fs::read_dir(&assets)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.extension()
+                        .is_some_and(|extension| extension == "bin" || extension == "edid")
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    asset_files.sort();
+    processor_source.push_str("const BUNDLED_ASSETS: &[(&str, &[u8])] = &[\n");
+    for path in asset_files {
+        let Some(id) = path.file_stem().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        processor_source.push_str(&format!(
+            "    ({id:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../configurations/emulator/assets/{name}\"))),\n"
+        ));
+    }
+    processor_source.push_str("];\n");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("output directory"))
         .join("bundled_configurations.rs");
     fs::write(
         &output,
-        configuration_source + &overlay_source,
+        configuration_source + &overlay_source + &processor_source,
     )
     .expect("write embedded run-configuration index");
 }

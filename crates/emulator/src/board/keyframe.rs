@@ -24,11 +24,15 @@ struct Saved {
     instructions: Vec<u64>,
     epoch_instructions: Vec<u64>,
     accounted: Vec<u64>,
+    /// Entries each processor executed in a walk out of a held spin that the
+    /// run's end left unaccounted. Its registers are already past them, so a
+    /// keyframe without them cannot be restored.
+    spin_debt: Vec<u64>,
     deadlines: Vec<Option<u64>>,
     generations: Vec<u64>,
     error: Option<String>,
     #[serde(with = "portable::records")]
-    records: Vec<Record>,
+    records: Option<Vec<Record>>,
     console: Vec<String>,
     #[serde(with = "portable::frames")]
     frames: BTreeMap<usize, fujimod_emulator_devices::graphics::scanout::Frame>,
@@ -48,6 +52,7 @@ pub struct Keyframe {
     owner: Weak<RefCell<State>>,
     processors: Vec<Box<dyn CpuSnapshot>>,
     devices: bus::Checkpoint,
+    domain: Option<domain::Checkpoint>,
     memory: memory::Checkpoint,
     decoders: decoder::Checkpoint,
     exclusive: Monitors,
@@ -58,7 +63,7 @@ pub struct Keyframe {
     quantum: Option<usize>,
     host_pause: bool,
     isolated_core: Option<usize>,
-    hooks: Vec<(usize, HookId)>,
+    hooks: Vec<(usize, Option<HookId>)>,
     mmio: Vec<(usize, u64, usize, u64)>,
     controllers: Vec<Option<usize>>,
     observations: Vec<(usize, Vec<u64>)>,
@@ -76,6 +81,10 @@ impl Keyframe {
     }
     pub fn encoded_device_bytes(&self) -> usize {
         self.devices.encoded_bytes()
+            + self
+                .domain
+                .as_ref()
+                .map_or(0, domain::Checkpoint::encoded_bytes)
     }
     pub fn now(&self) -> u64 {
         self.saved.timeline.now()
@@ -84,10 +93,24 @@ impl Keyframe {
         &self.saved.instructions
     }
 }
+#[cfg(test)]
+impl Keyframe {
+    pub(super) fn spin_debt_mut(&mut self) -> &mut Vec<u64> {
+        &mut self.saved.spin_debt
+    }
+}
 impl State {
     fn checkpoint_boundary(&self) -> Result<(), String> {
         if self.active_slice.is_some() || self.parallel.is_some() || self.memory_access {
             return Err("keyframe requires a stopped board".into());
+        }
+        if self.memory.models_data_cache() {
+            return Err("keyframes do not support modeled data-cache state".into());
+        }
+        // A held processor's registers stand at the walk's first state, not
+        // at its entry count; only its next turn resumes it.
+        if self.spins.any_held() || self.register_loops.holding() {
+            return Err("keyframe requires no processor held in a spin or loop".into());
         }
         Ok(())
     }
@@ -97,9 +120,12 @@ impl State {
         let Self {
             execution_policy,
             device_workers: _,
+            host_scene: _,
+            parked_until_sgi: _,
             host_pause: _,
             clock_limit: _,
             power_off,
+            xip_epochs: _,
             memory: _,
             bus: _,
             timeline,
@@ -107,9 +133,21 @@ impl State {
             core_interrupts: _,
             interrupt_changed,
             released,
+            release_state_changed: _,
+            pins_dirty: _,
+            security_delivered: _,
+            security_written: _,
+            #[cfg(test)]
+                security_reference: _,
+            #[cfg(test)]
+                security_pushes: _,
+            #[cfg(test)]
+                security_reads: _,
             waiting,
             waiting_event,
             events,
+            window_events: _,
+            gic_guest_accessed: _,
             pins,
             interrupt_delivery,
             instructions,
@@ -126,6 +164,7 @@ impl State {
             mprofile,
             aprofile,
             armv7a,
+            send_events: _,
             armv7a_entries: _,
             entry_points: _,
             implementation_cluster,
@@ -135,11 +174,37 @@ impl State {
             reset_contexts: _,
             exclusive: _,
             code_run,
+            code_shadow: _,
+            blocks: _,
+            run_entries: _,
+            polls: _,
+            // Every run ends with no processor held in a spin. Entries a
+            // walk out of a spin executed past the run's end are accounted
+            // at the processor's next turn: that debt is board state.
+            spins,
+            // Nor held in a register loop, which leaves nothing behind.
+            register_loops: _,
+            settled: _,
             active_slice: _,
+            code_write_deferred: _,
             parallel: _,
+            #[cfg(not(target_os = "emscripten"))]
+                overlap: _,
             decoders: _,
+            device_guard: _,
             memory_access: _,
             continuation: _,
+            // Host loop fast-forward configuration, wiring and counters; the
+            // proof leaves no architectural trace to restore.
+            mprofile_loops: _,
+            // Host-only diagnostics; not part of a keyframe.
+            run_timing: _,
+            access_histogram: _,
+            mmio_callback_counts: _,
+            store_observer: _,
+            callback_service_time: _,
+            domain: _,
+            scanout_demand: _,
         } = self;
         Saved {
             execution_policy: *execution_policy,
@@ -156,6 +221,7 @@ impl State {
             instructions: instructions.clone(),
             epoch_instructions: epoch_instructions.clone(),
             accounted: accounted.clone(),
+            spin_debt: spins.debt().to_vec(),
             deadlines: deadlines.clone(),
             generations: generations.clone(),
             error: error.clone(),
@@ -165,7 +231,7 @@ impl State {
             outputs: outputs.clone(),
             mprofile: mprofile
                 .iter()
-                .map(|p| p.as_ref().map(|p| p.checkpoint()))
+                .map(|p| p.as_ref().map(|p| p.lock().checkpoint()))
                 .collect(),
             aprofile: aprofile.clone(),
             armv7a: armv7a.clone(),
@@ -173,11 +239,15 @@ impl State {
             unmodeled_system: unmodeled_system.clone(),
             processor_deadlines: processor_deadlines.clone(),
             processor_generations: processor_generations.clone(),
-            code_run: *code_run,
+            code_run: match code_run {
+                RunCode::Running(core) => Some(*core),
+                RunCode::Unknown | RunCode::DmaStopped(_) => None,
+            },
             gic: interrupts.as_ref().map(|g| g.gic.save()),
         }
     }
     fn restore_state(&mut self, saved: &Saved) -> Result<(), String> {
+        self.spins.restore_debt(&saved.spin_debt)?;
         self.execution_policy = saved.execution_policy;
         self.power_off = saved.power_off;
         self.clock_limit = None;
@@ -192,7 +262,8 @@ impl State {
             .clone_from(&saved.interrupt_delivery);
         self.irq_observations.clone_from(&saved.irq_observations);
         self.instructions.clone_from(&saved.instructions);
-        self.epoch_instructions.clone_from(&saved.epoch_instructions);
+        self.epoch_instructions
+            .clone_from(&saved.epoch_instructions);
         self.accounted.clone_from(&saved.accounted);
         self.deadlines.clone_from(&saved.deadlines);
         self.generations.clone_from(&saved.generations);
@@ -203,11 +274,16 @@ impl State {
         self.outputs.clone_from(&saved.outputs);
         for (profile, saved) in self.mprofile.iter_mut().zip(&saved.mprofile) {
             if let (Some(profile), Some(saved)) = (profile, saved) {
-                profile.restore_checkpoint(saved);
+                profile.lock().restore_checkpoint(saved);
             }
         }
         self.aprofile.clone_from(&saved.aprofile);
-        self.armv7a.clone_from(&saved.armv7a);
+        for (profile, saved) in self.armv7a.iter_mut().zip(&saved.armv7a) {
+            match (profile, saved) {
+                (Some(profile), Some(saved)) => profile.restore_from(saved),
+                (profile, saved) => profile.clone_from(saved),
+            }
+        }
         self.implementation_cluster
             .clone_from(&saved.implementation_cluster);
         self.unmodeled_system.clone_from(&saved.unmodeled_system);
@@ -215,10 +291,13 @@ impl State {
             .clone_from(&saved.processor_deadlines);
         self.processor_generations
             .clone_from(&saved.processor_generations);
-        self.code_run = saved.code_run;
+        self.code_run = saved.code_run.map_or(RunCode::Unknown, RunCode::Running);
+        self.code_write_deferred = false;
         if let (Some(interrupts), Some(gic)) = (&mut self.interrupts, &saved.gic) {
             interrupts.gic.restore(gic)?;
         }
+        // The controller and the processors are replaced together.
+        self.security_delivered.fill(None);
         Ok(())
     }
 }
@@ -234,13 +313,18 @@ impl Board {
             None
         }
     }
+    /// In-memory keyframes share storage with their original board.
+    pub fn owns_keyframe(&self, saved: &Keyframe) -> bool {
+        Weak::ptr_eq(&saved.owner, &Rc::downgrade(&self.state))
+    }
     fn keyframe_owner(&self, saved: &Keyframe) -> Result<(), String> {
-        if !Weak::ptr_eq(&saved.owner, &Rc::downgrade(&self.state)) {
+        if !self.owns_keyframe(saved) {
             return Err("keyframe belongs to a different board".into());
         }
         Ok(())
     }
     pub fn checkpoint(&self, previous: Option<&Keyframe>) -> Result<Keyframe, String> {
+        self.return_execute_in_place()?;
         let state = self
             .state
             .try_borrow()
@@ -251,6 +335,11 @@ impl Board {
         }
         // Refuse an unsupported device before copying any physical memory.
         let devices = state.bus.checkpoint(previous.map(|p| &p.devices))?;
+        let domain = state
+            .domain
+            .as_ref()
+            .map(|domain| domain.checkpoint(previous.and_then(|p| p.domain.as_ref())))
+            .transpose()?;
         state.memory.rearm(&self.cpus)?;
         let processors = self
             .cpus
@@ -264,6 +353,7 @@ impl Board {
             owner: Rc::downgrade(&self.state),
             processors,
             devices,
+            domain,
             memory,
             decoders: state.decoders.checkpoint(),
             exclusive: state
@@ -278,7 +368,7 @@ impl Board {
             quantum: self.quantum.get(),
             host_pause: self.host_pause.get(),
             isolated_core: self.isolated_core.get(),
-            hooks: self.hooks.clone(),
+            hooks: self.hook_wiring(),
             mmio: self.mmio.clone(),
             controllers: state
                 .core_interrupts
@@ -290,13 +380,14 @@ impl Board {
         })
     }
     pub fn restore_keyframe(&mut self, saved: &Keyframe) -> Result<(), String> {
+        self.return_execute_in_place()?;
         self.keyframe_owner(saved)?;
-        let mut state = self
+        let state = self
             .state
             .try_borrow_mut()
             .map_err(|_| "keyframe requires a stopped board")?;
         state.checkpoint_boundary()?;
-        if saved.hooks != self.hooks
+        if saved.hooks != self.hook_wiring()
             || saved.observations != self.observation_topology()
             || saved.mmio != self.mmio
             || saved.controllers
@@ -310,7 +401,15 @@ impl Board {
                 .mprofile
                 .iter()
                 .map(Option::is_some))
-            || state.armv7a.iter().map(|p|p.as_ref().map(|p|&p.config)).ne(saved.saved.armv7a.iter().map(|p|p.as_ref().map(|p|&p.config)))
+            || state
+                .armv7a
+                .iter()
+                .map(|p| p.as_ref().map(|p| &p.config))
+                .ne(saved
+                    .saved
+                    .armv7a
+                    .iter()
+                    .map(|p| p.as_ref().map(|p| &p.config)))
             || state.aprofile.iter().map(Option::is_some).ne(saved
                 .saved
                 .aprofile
@@ -319,13 +418,19 @@ impl Board {
         {
             return Err("keyframe execution wiring differs".into());
         }
+        state.spins.validate_debt(&saved.saved.spin_debt)?;
         state.bus.validate_checkpoint(&saved.devices)?;
+        match (&state.domain, &saved.domain) {
+            (None, None) => (),
+            (Some(domain), Some(saved_domain)) => domain.validate_checkpoint(saved_domain)?,
+            _ => return Err("keyframe device domain differs".into()),
+        }
         state.memory.validate_checkpoint(&saved.memory)?;
         state.memory.rearm(&self.cpus)?;
         state.decoders.validate_checkpoint(&saved.decoders)?;
         for (profile, saved_profile) in state.mprofile.iter().zip(&saved.saved.mprofile) {
             if let (Some(profile), Some(saved_profile)) = (profile, saved_profile) {
-                profile.validate_checkpoint(saved_profile)?;
+                profile.lock().validate_checkpoint(saved_profile)?;
             }
         }
         for (profile, saved_profile) in state.aprofile.iter().zip(&saved.saved.aprofile) {
@@ -338,6 +443,17 @@ impl Board {
             .lock()
             .map_err(|_| "exclusive monitors poisoned")?
             .validate_checkpoint(&saved.exclusive)?;
+        drop(state);
+        // The engines learn the policy only from `set_execution_policy`.
+        // Restoring the board's own copy alone would leave them on the policy
+        // the board was built with, and a later request for the keyframe's
+        // policy would find nothing to change. A keyframe is validated first,
+        // so a refused one leaves the board on its own policy.
+        self.set_execution_policy(saved.execution_policy())?;
+        let mut state = self
+            .state
+            .try_borrow_mut()
+            .map_err(|_| "keyframe requires a stopped board")?;
         let result = (|| {
             let memory = state.memory.clone();
             state
@@ -350,6 +466,12 @@ impl Board {
             for (cpu, saved) in self.cpus.iter().zip(&saved.processors) {
                 cpu.restore(saved.as_ref())?;
             }
+            // Some backend snapshots carry architecture only. Reapply the
+            // saved board policy even when the receiving board already has
+            // that policy: its CPU backends may still have their initial one.
+            for cpu in self.cpus.iter() {
+                cpu.set_execution_policy(saved.saved.execution_policy)?;
+            }
             // RAM/TCM restoration can invalidate reservations. The complete
             // physical domain rolls back only after every CPU has restored.
             state
@@ -358,6 +480,18 @@ impl Board {
                 .map_err(|_| "exclusive monitors poisoned")?
                 .restore_checkpoint(&saved.exclusive)?;
             state.restore_state(&saved.saved)?;
+            let enable_m4_reads =
+                state.execution_policy == ExecutionPolicy::Interactive && board_loop_window(&state);
+            for read in &self.m4_engine_reads {
+                read.set_enabled(enable_m4_reads);
+            }
+            if let (Some(mut domain), Some(saved_domain)) = (state.domain.take(), &saved.domain) {
+                domain.restore_checkpoint(saved_domain, &mut state.timeline)?;
+                state.domain = Some(domain);
+            }
+            for (cpu, profile) in self.cpus.iter().zip(&state.aprofile) {
+                cpu.set_fast_counters(profile.as_ref().map(aprofile::Profile::fast_counters))?;
+            }
             state.memory.rearm(&self.cpus)?;
             Ok::<_, String>(())
         })();
@@ -373,7 +507,10 @@ impl Board {
         self.quantum.set(saved.quantum);
         self.host_pause.set(saved.host_pause);
         self.isolated_core.set(saved.isolated_core);
-        Ok(())
+        drop(state);
+        // Watch the addresses the restored entries have not recorded yet.
+        self.watch_prune.set((0, self.watch_prune.get().1));
+        self.sync_watch_hooks()
     }
 }
 

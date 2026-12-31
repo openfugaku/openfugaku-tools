@@ -1,6 +1,8 @@
-//! Explicit physical ROM/SRAM windows alongside application DRAM.
-use super::{Backing, Cluster};
+//! Explicit physical ROM/SRAM and extended 40-bit DRAM windows alongside application DRAM.
 use serde::Deserialize;
+
+/// Cortex-A7 physical address space limit (40-bit PA: supersections and LPAE).
+const PHYSICAL_LIMIT: u64 = 1u64 << 40;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -11,11 +13,10 @@ pub struct Region {
 }
 pub(super) struct Window {
     pub base: u64,
-    pub data: Backing,
-    pub permissions: u32,
+    pub size: usize,
 }
 
-pub(super) fn allocate(regions: Vec<Region>, dram_size: usize) -> Result<Vec<Window>, String> {
+pub(super) fn validate(regions: Vec<Region>, dram_size: usize) -> Result<Vec<Window>, String> {
     let mut windows: Vec<Window> = Vec::new();
     for region in regions {
         let end = region.base.checked_add(region.size as u64);
@@ -23,69 +24,19 @@ pub(super) fn allocate(regions: Vec<Region>, dram_size: usize) -> Result<Vec<Win
             || region.size == 0
             || region.size % 4096 != 0
             || region.base < dram_size as u64
-            || !end.is_some_and(|end| end <= 1 << 32)
+            || !end.is_some_and(|end| end <= PHYSICAL_LIMIT)
             || region.permissions == 0
             || region.permissions & !7 != 0
             || windows.iter().any(|other| {
-                region.base < other.base + other.data.len() as u64 && other.base < end.unwrap()
+                region.base < other.base + other.size as u64 && other.base < end.unwrap()
             })
         {
             return Err("Invalid or overlapping ARM32 physical memory window".into());
         }
         windows.push(Window {
             base: region.base,
-            data: Backing::zeros(region.size),
-            permissions: region.permissions,
+            size: region.size,
         });
     }
     Ok(windows)
-}
-
-impl Cluster {
-    pub(super) fn memory_pointer(
-        &self,
-        address: u64,
-        size: usize,
-        permissions: u32,
-    ) -> Result<*mut u8, String> {
-        let end = address
-            .checked_add(size as u64)
-            .ok_or("Physical memory extent overflow")?;
-        if let Some(view) = &self.frozen_nor {
-            let base = fujimod_emulator_xp4_storage::storage::FLASH;
-            if address < base + view.len() as u64 && base < end {
-                if address < base || end > base + view.len() as u64 || permissions == 0 || permissions & 2 != 0 {
-                    return Err("Protected immutable NOR physical memory".into());
-                }
-                return Ok(unsafe { view.as_ptr().add((address - base) as usize).cast_mut() });
-            }
-        }
-        let low = unsafe { (*self.state.get()).low_alias }.map(|index| &self.memory[index]);
-        if let Some(window) = low
-            && end <= window.data.len() as u64
-        {
-            if window.permissions & permissions != permissions {
-                return Err("Protected ARM32 physical memory".into());
-            }
-            return Ok(unsafe { window.data.as_ptr().add(address as usize) });
-        }
-        if end <= self.ram.len() as u64 {
-            return Ok(unsafe { self.ram.as_ptr().add(address as usize) });
-        }
-        if let Some(alias) = self.dram_alias
-            && alias <= address
-            && end <= alias + self.ram.len() as u64
-        {
-            return Ok(unsafe { self.ram.as_ptr().add((address - alias) as usize) });
-        }
-        for window in &self.memory {
-            if window.base <= address && end <= window.base + window.data.len() as u64 {
-                if window.permissions & permissions != permissions {
-                    return Err("Protected ARM32 physical memory".into());
-                }
-                return Ok(unsafe { window.data.as_ptr().add((address - window.base) as usize) });
-            }
-        }
-        Err("Outside declared ARM32 physical memory".into())
-    }
 }

@@ -12,6 +12,8 @@ fn json_files(directory: &Path) -> Vec<PathBuf> {
         } else if path
             .extension()
             .is_some_and(|extension| extension == "json")
+            // Block location reports are evidence summaries, not catalog documents.
+            && path.file_name().is_none_or(|name| name != "blocks.generated.json")
         {
             files.push(path);
         }
@@ -43,17 +45,14 @@ fn reference_and_run_configuration_documents_validate_generated_schemas() {
         catalog.join("generation.generated.json"),
     ];
     for layer in ["soc", "parts", "bodies", "firmware", "progress"] {
-        files.extend(json_files(&catalog.join(layer)).into_iter().filter(|path| {
-            // Publishing overrides have a separate web type contract.
-            layer != "progress"
-                || path
-                    .file_name()
-                    .is_some_and(|name| name == "progress.generated.json")
-        }));
+        files.extend(json_files(&catalog.join(layer)));
     }
     files.extend(json_files(&package.join("../../configurations/emulator")));
 
     for path in files {
+        if path.file_name().and_then(|name| name.to_str()) == Some("osd-anchors.json") {
+            continue;
+        }
         let document: Value = serde_json::from_slice(&fs::read(&path).expect("catalog document"))
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let schema_reference = document
@@ -93,6 +92,66 @@ fn reference_and_run_configuration_documents_validate_generated_schemas() {
                 .join("; ")
         );
     }
+}
+
+#[test]
+fn x_processor_4_restart_document_validates_its_generated_schema() {
+    let package = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let fixture = package.join("../catalog-restart/tests/fixtures/xp4-wake-deadline.json");
+    let document: Value = serde_json::from_slice(
+        &fs::read(&fixture).unwrap_or_else(|error| panic!("{}: {error}", fixture.display())),
+    )
+    .expect("restart fixture");
+    assert_eq!(document["schema"], 3);
+
+    let path = package.join("../../catalog/schemas/restart.generated.schema.json");
+    let schema: Value = serde_json::from_slice(
+        &fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display())),
+    )
+    .expect("restart schema");
+    let validator =
+        validator_for(&schema).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let errors: Vec<_> = validator.iter_errors(&document).collect();
+    assert!(
+        errors.is_empty(),
+        "{}: {}",
+        fixture.display(),
+        errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ")
+    );
+    assert!(
+        serde_json::to_string(&schema)
+            .unwrap()
+            .contains("xp4-wake-deadline"),
+        "the schema names the schema 3 mechanism"
+    );
+}
+
+#[test]
+fn the_restart_schema_rejects_non_numeric_parameter_keys() {
+    let package = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let fixture = package.join("../catalog-restart/tests/fixtures/xp4-wake-deadline.json");
+    let mut document: Value = serde_json::from_slice(
+        &fs::read(&fixture).unwrap_or_else(|error| panic!("{}: {error}", fixture.display())),
+    )
+    .expect("restart fixture");
+    document["mechanism"]["queue"]["parameters"] = serde_json::json!({"offset": 0});
+
+    let path = package.join("../../catalog/schemas/restart.generated.schema.json");
+    let schema: Value = serde_json::from_slice(
+        &fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display())),
+    )
+    .expect("restart schema");
+    let validator =
+        validator_for(&schema).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    assert!(
+        validator.iter_errors(&document).next().is_some(),
+        "{}: a non-numeric payload offset key is rejected",
+        fixture.display()
+    );
 }
 
 #[test]
@@ -173,8 +232,317 @@ fn xt30_control_records_validate_physical_ownership_and_local_shutter_levels() {
         .get_mut("focus_stick")
         .unwrap()
         .connection_ids
-        .retain(|id| id != &terms[1].connection_id);
+        .retain(|id| id != terms[1].connection_id());
     assert!(ids.validate(&missing, &connections).is_err());
+}
+
+fn validated_control_links(
+    model: &str,
+    version: &str,
+) -> fujimod_catalog_controls::FirmwareControlIds {
+    use fujimod_catalog_controls::{FirmwareControlIds, FirmwareControlLinks, PhysicalControls};
+    use std::collections::BTreeSet;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog");
+    let read = |path: &str| -> Value {
+        serde_json::from_slice(&fs::read(root.join(path)).unwrap()).unwrap()
+    };
+    let body = read(&format!("bodies/{model}/body.json"));
+    let physical =
+        PhysicalControls::decode_document(&read(&format!("bodies/{model}/controls.json")), model)
+            .unwrap();
+    let firmware = format!("firmware/{model}/{version}");
+    let generated = FirmwareControlIds::decode_document(
+        &read(&format!("{firmware}/control-ids.generated.json")),
+        model,
+    )
+    .unwrap();
+    let links: FirmwareControlLinks =
+        serde_json::from_value(read(&format!("{firmware}/control-links.json"))).unwrap();
+    let selection = fujimod_catalog::ReferenceCatalog::load(&root)
+        .unwrap()
+        .resolve_firmware(&format!("{model}-{}", version.replace('.', "")))
+        .unwrap();
+    let loaded =
+        FirmwareControlIds::decode_document(selection.control_ids.as_ref().unwrap(), model)
+            .unwrap();
+    let connections: BTreeSet<&str> = body["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    loaded.validate(&physical, &connections).unwrap();
+
+    // Every link lands on its input; the generated file alone leaves it unset.
+    let input = |ids: &FirmwareControlIds, id: &str| {
+        ids.inputs
+            .iter()
+            .find(|input| input.id == id)
+            .cloned()
+            .unwrap()
+    };
+    for link in &links.inputs {
+        let (before, after) = (input(&generated, &link.id), input(&loaded, &link.id));
+        if let Some(electrical) = &link.electrical {
+            assert_eq!(before.electrical, None, "{}", link.id);
+            assert_eq!(after.electrical.as_ref(), Some(electrical), "{}", link.id);
+        }
+        if let Some(target) = &link.target {
+            assert_ne!(&before.target, target, "{}", link.id);
+            assert_eq!(&after.target, target, "{}", link.id);
+        }
+    }
+
+    loaded
+}
+
+#[test]
+fn x100vi_control_links_claim_the_function_buttons() {
+    use fujimod_catalog_controls::InputTarget;
+    let loaded = validated_control_links("x100vi", "1.31");
+    for (row, control) in [("row-99", "fn1_button"), ("row-111", "fn2_button")] {
+        let input = loaded.inputs.iter().find(|input| input.id == row).unwrap();
+        assert!(
+            matches!(&input.target, InputTarget::Control { control_id } if control_id == control),
+            "{row}"
+        );
+    }
+}
+
+#[test]
+fn x100f_control_links_resolve_shutter_buttons_and_focus_controls() {
+    use fujimod_catalog_controls::{ElectricalInput, facts::GpioScanner};
+
+    let loaded = validated_control_links("x100f", "2.12");
+    // S1 and S2 each have another, unwired callback row. Check the physical rows by ID.
+    let row = |id: &str, key: &str| {
+        let input = loaded.inputs.iter().find(|r| r.id == id).unwrap();
+        assert_eq!(input.debug_key.as_deref(), Some(key));
+        input.electrical.as_ref().unwrap()
+    };
+    for (id, key, pin) in [("row-1", "S1", 0), ("row-2", "S2", 1)] {
+        assert_eq!(
+            row(id, key),
+            &ElectricalInput::Gpio {
+                connection_id: format!("controls-gpio-0-{pin}"),
+                expected_level: false,
+                scanner: GpioScanner::Combined {
+                    source: pin,
+                    lower: 1,
+                    upper: 20 + pin as u16,
+                },
+            }
+        );
+    }
+    for (id, key, line) in [
+        ("row-25", "FUNCTION", "controls-gpio-0-14"),
+        ("row-92", "FUNCTION2", "controls-gpio-2-4"),
+    ] {
+        assert_eq!(
+            row(id, key),
+            &ElectricalInput::Gpio {
+                connection_id: line.to_owned(),
+                expected_level: false,
+                scanner: GpioScanner::Direct,
+            }
+        );
+    }
+    for (index, key) in ["8DIR_U", "8DIR_D", "8DIR_R", "8DIR_L"].iter().enumerate() {
+        let mut expected_levels = vec![true; 4];
+        expected_levels[index] = false;
+        assert_eq!(
+            row(&format!("row-{}", 13 + index), key),
+            &ElectricalInput::GpioContacts {
+                connection_id: "controls-contacts-11-4-11-3-11-12-11-5".to_owned(),
+                expected_levels,
+                callback: 0xc78680,
+            }
+        );
+    }
+    for (id, key, levels) in [
+        ("row-85", "MF_AF_A", [false, true]),
+        ("row-86", "MF_AF_C", [true, true]),
+        ("row-87", "MF_AF_M", [true, false]),
+    ] {
+        assert!(matches!(
+            row(id, key),
+            ElectricalInput::GpioContacts { connection_id, expected_levels, .. }
+                if connection_id == "controls-contacts-10-9-10-10" && expected_levels == &levels
+        ));
+    }
+}
+
+#[test]
+fn xt20_control_links_complete_the_generated_inputs_and_validate() {
+    use fujimod_catalog_controls::ElectricalInput;
+
+    let loaded = validated_control_links("xt20", "2.11");
+    // The ladder keys, GPIO contacts and dial positions the links supply.
+    let connection = |key: &str| {
+        let input = loaded
+            .inputs
+            .iter()
+            .find(|input| input.debug_key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key}"));
+        match input.electrical.as_ref() {
+            Some(
+                ElectricalInput::Adc { connection_id, .. }
+                | ElectricalInput::Gpio { connection_id, .. }
+                | ElectricalInput::GpioContacts { connection_id, .. },
+            ) => connection_id.clone(),
+            other => panic!("{key}: {other:?}"),
+        }
+    };
+    for (keys, expected) in [
+        (
+            &["UP", "DOWN", "LEFT", "RIGHT", "EXE_M", "K_Q", "DISP_B"][..],
+            "controls-adc-3",
+        ),
+        (&["DRV-PANO", "DRV-BKT", "DRV-MOV"], "controls-adc-1"),
+        (&["S-B", "S-1/125", "S-A"], "controls-adc-6"),
+        (&["E-D-3.0", "E-D=0", "E-D=C"], "controls-adc-7"),
+        (&["K_PLAY"], "controls-gpio-11-5"),
+        (&["DELETE"], "controls-gpio-0-14"),
+        (&["VIEW"], "controls-gpio-0-15"),
+        (&["S1"], "controls-gpio-0-0"),
+        (&["S2"], "controls-gpio-0-1"),
+        (
+            &["MF_AF_A", "MF_AF_C", "MF_AF_M"],
+            "controls-contacts-10-9-10-10",
+        ),
+    ] {
+        for key in keys {
+            assert_eq!(connection(key), expected, "{key}");
+        }
+    }
+}
+
+#[test]
+fn xs10_control_links_wire_the_menu_controls_and_validate() {
+    use fujimod_catalog_controls::{ElectricalInput, FirmwareControlIds, PhysicalControls};
+    use std::collections::BTreeSet;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog");
+    let read = |path: &str| -> Value {
+        serde_json::from_slice(&fs::read(root.join(path)).unwrap()).unwrap()
+    };
+    let body = read("bodies/xs10/body.json");
+    let physical =
+        PhysicalControls::decode_document(&read("bodies/xs10/controls.json"), "xs10 controls")
+            .unwrap();
+    let selection = fujimod_catalog::ReferenceCatalog::load(&root)
+        .unwrap()
+        .resolve_firmware("xs10-311")
+        .unwrap();
+    let loaded =
+        FirmwareControlIds::decode_document(selection.control_ids.as_ref().unwrap(), "xs10")
+            .unwrap();
+    let connections: BTreeSet<&str> = body["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    loaded.validate(&physical, &connections).unwrap();
+
+    // The keys a menu walk needs each reach the connection their scanner row reads.
+    let connection = |key: &str| -> String {
+        let inputs: Vec<_> = loaded
+            .inputs
+            .iter()
+            .filter(|input| input.debug_key.as_deref() == Some(key))
+            .filter_map(|input| match &input.electrical {
+                Some(ElectricalInput::Gpio { connection_id, .. })
+                | Some(ElectricalInput::Adc { connection_id, .. }) => Some(connection_id.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(inputs.len(), 1, "{key}");
+        inputs[0].clone()
+    };
+    for (keys, expected) in [
+        (&["S1"][..], "controls-gpio-0-0"),
+        (&["S2"], "controls-gpio-0-1"),
+        (&["EXE_M", "DISP_B"], "controls-adc-5"),
+        (&["8DIR_U", "8DIR_D", "8DIR_L", "8DIR_R"], "controls-adc-9"),
+        (&["K_PLAY"], "controls-gpio-8-6"),
+        (&["DRIVE"], "controls-gpio-8-5"),
+        (&["K_Q"], "controls-gpio-0-13"),
+    ] {
+        for key in keys {
+            assert_eq!(connection(key), expected, "{key}");
+        }
+    }
+}
+
+#[test]
+fn gfx100s_control_links_wire_the_controls_and_validate() {
+    use fujimod_catalog_controls::{ElectricalInput, FirmwareControlIds, PhysicalControls};
+    use std::collections::BTreeSet;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog");
+    let read = |path: &str| -> Value {
+        serde_json::from_slice(&fs::read(root.join(path)).unwrap()).unwrap()
+    };
+    let body = read("bodies/gfx100s/body.json");
+    let physical = PhysicalControls::decode_document(
+        &read("bodies/gfx100s/controls.json"),
+        "gfx100s controls",
+    )
+    .unwrap();
+    let selection = fujimod_catalog::ReferenceCatalog::load(&root)
+        .unwrap()
+        .resolve_firmware("gfx100s-213")
+        .unwrap();
+    let loaded =
+        FirmwareControlIds::decode_document(selection.control_ids.as_ref().unwrap(), "gfx100s")
+            .unwrap();
+    let connections: BTreeSet<&str> = body["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    loaded.validate(&physical, &connections).unwrap();
+
+    let connections_of = |key: &str| -> Vec<String> {
+        let inputs: Vec<Vec<String>> = loaded
+            .inputs
+            .iter()
+            .filter(|input| input.debug_key.as_deref() == Some(key))
+            .filter_map(|input| match &input.electrical {
+                Some(ElectricalInput::Gpio { connection_id, .. })
+                | Some(ElectricalInput::Adc { connection_id, .. }) => {
+                    Some(vec![connection_id.clone()])
+                }
+                Some(ElectricalInput::AdcConjunction { terms, .. }) => Some(
+                    terms
+                        .iter()
+                        .map(|term| term.connection_id().to_owned())
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(inputs.len(), 1, "{key}: {inputs:?}");
+        inputs.into_iter().next().unwrap()
+    };
+    for (keys, expected) in [
+        (&["CARD"][..], &["sd-card-detect"][..]),
+        (&["S1"], &["controls-gpio-0-0"]),
+        (&["S2"], &["controls-gpio-0-1"]),
+        (&["DRIVE"], &["controls-gpio-6-1"]),
+        (&["DELETE"], &["controls-gpio-6-2"]),
+        (
+            &["8DIR_U", "8DIR_D", "8DIR_L", "8DIR_R", "8DIR_PUSH"],
+            &["controls-adc-9", "controls-gpio-7-9"],
+        ),
+        (&["EXE_M", "K_Q", "AE-LOCK"], &["controls-adc-3"]),
+        (&["DISP_B"], &["controls-gpio-9-5"]),
+        (&["K_PLAY"], &["controls-gpio-9-6"]),
+    ] {
+        for key in keys {
+            assert_eq!(connections_of(key), expected, "{key}");
+        }
+    }
 }
 
 #[test]

@@ -1,4 +1,19 @@
 //! Bounded GICv2 register model. No CPU registers, program text or RTOS state.
+/// Pending and active banks are usually sparse. Probe a chunk at a time
+/// before inspecting individual interrupt lines.
+fn asserted_lines(flags: &[bool]) -> impl Iterator<Item = usize> + '_ {
+    flags
+        .chunks(32)
+        .enumerate()
+        .filter(|(_, chunk)| chunk.contains(&true))
+        .flat_map(|(group, chunk)| {
+            chunk
+                .iter()
+                .enumerate()
+                .filter_map(move |(index, &set)| set.then_some(group * 32 + index))
+        })
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Gic {
@@ -23,7 +38,13 @@ impl Gic {
         serde_json::to_value(self).unwrap()
     }
     pub fn restore(&mut self, value: &serde_json::Value) -> Result<(), String> {
-        let mut state: Self = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        let state: Self = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        self.validate_state(&state)?;
+        *self = state;
+        Ok(())
+    }
+
+    pub fn validate_state(&self, state: &Self) -> Result<(), String> {
         let vectors = [&state.enabled, &state.pending, &state.active];
         if state.cores != self.cores
             || state.lines != self.lines
@@ -55,12 +76,11 @@ impl Gic {
                 }
             }
         }
-        let eligible = state.eligible.clone();
-        state.refresh();
-        if state.eligible != eligible {
+        let mut recalculated = state.clone();
+        recalculated.refresh();
+        if recalculated.eligible != state.eligible {
             return Err("GIC checkpoint eligibility differs from its registers".into());
         }
-        *self = state;
         Ok(())
     }
     pub fn new(cores: usize, lines: usize) -> Self {
@@ -90,21 +110,38 @@ impl Gic {
     fn bank(core: usize, line: usize) -> usize {
         if line < 32 { core } else { 0 }
     }
+    fn edge_triggered(&self, line: usize) -> bool {
+        self.config[line / 16] & (2 << (line % 16 * 2)) != 0
+    }
+    fn held_level(&self, line: usize) -> bool {
+        line >= 32 && self.levels[line] && !self.edge_triggered(line)
+    }
     pub fn set_line(&mut self, line: usize, high: bool) {
         if line >= 32 && line < self.lines {
-            let edge = self.config[line / 16] & (2 << (line % 16 * 2)) != 0;
-            if !edge || high && !self.levels[line] {
-                self.pending[0][line] = high;
-            }
+            let update_pending = !self.edge_triggered(line) || high && !self.levels[line];
             self.levels[line] = high;
+            if update_pending && self.pending[0][line] != high {
+                self.pending[0][line] = high;
+                self.spi_changed(line);
+            }
         }
-        self.refresh();
+    }
+    /// Whether driving `line` high and then low changes nothing: the line is
+    /// low and pending exactly when it is edge-triggered, so the rise latches
+    /// nothing new or the fall withdraws what the rise pended. Every change
+    /// to the registers refreshes `eligible`, so the drive's own refreshes
+    /// leave it as it is too.
+    pub fn drive_is_quiet(&self, line: usize) -> bool {
+        line >= 32
+            && line < self.lines
+            && !self.levels[line]
+            && self.pending[0][line] == self.edge_triggered(line)
     }
     pub fn pulse(&mut self, line: usize) {
-        if line < self.lines && line >= 32 {
+        if line < self.lines && line >= 32 && !self.pending[0][line] {
             self.pending[0][line] = true;
+            self.spi_changed(line);
         }
-        self.refresh();
     }
     pub fn next_irq(&self, core: usize) -> Option<usize> {
         self.eligible[core]
@@ -114,39 +151,73 @@ impl Gic {
     pub fn pulse_would_wake(&self, line: usize) -> bool {
         line >= 32
             && line < self.lines
-            && (0..self.cores).any(|core| self.choose_irq_with_pulse(core, Some(line)).is_some())
+            && (0..self.cores).any(|core| self.eligible_with(core, line).is_some())
     }
     fn refresh(&mut self) {
         for core in 0..self.cores {
             self.eligible[core] = self.choose_irq(core);
         }
     }
+    /// Only this SPI can become a new candidate. When it goes away,
+    /// only cores that had selected it need a full scan.
+    fn spi_changed(&mut self, line: usize) {
+        for core in 0..self.cores {
+            if self.pending[0][line] {
+                self.eligible[core] = self.eligible_with(core, line);
+            } else if self.eligible[core] == Some(line) {
+                self.eligible[core] = self.choose_irq(core);
+            }
+        }
+        debug_assert!(
+            (0..self.cores).all(|core| self.eligible[core] == self.choose_irq(core)),
+            "incremental GICv2 eligibility differs from a full scan"
+        );
+    }
+    /// Compare a newly pending SPI with the current winner.
+    fn eligible_with(&self, core: usize, line: usize) -> Option<usize> {
+        self.choose_among(core, self.eligible[core].into_iter().chain(Some(line)))
+    }
     fn choose_irq(&self, core: usize) -> Option<usize> {
         self.choose_irq_with_pulse(core, None)
     }
     fn choose_irq_with_pulse(&self, core: usize, pulse: Option<usize>) -> Option<usize> {
+        self.choose_among(
+            core,
+            asserted_lines(&self.pending[core][..32])
+                .chain(asserted_lines(&self.pending[0][32..]).map(|line| line + 32))
+                .chain(pulse),
+        )
+    }
+    /// The interrupt `core` takes among `candidates`: the lowest priority
+    /// value, then the lowest line, of those it can be signalled now.
+    fn choose_among(&self, core: usize, candidates: impl Iterator<Item = usize>) -> Option<usize> {
         if self.control & 1 == 0 || self.cpu_control[core] & 1 == 0 {
             return None;
         }
         let group_mask = (0xffu16 << (self.binary_point[core] + 1)) & 0xff;
-        let running = (0..self.lines)
-            .filter(|&line| self.active[core][line])
-            .map(|line| self.priority[Self::bank(core, line)][line] as u16 & group_mask)
-            .min()
-            .unwrap_or(256);
-        (0..self.lines)
+        // Scan the active bank only when a pending interrupt can reach this core.
+        let mut running = None;
+        candidates
             .filter(|&line| {
                 let bank = Self::bank(core, line);
                 self.enabled[bank][line]
-                    && (self.pending[bank][line] || pulse == Some(line))
                     && if line < 32 {
                         !self.active[core][line]
                     } else {
                         !self.active.iter().any(|a| a[line])
                     }
                     && self.priority[bank][line] < self.mask[core]
-                    && (u16::from(self.priority[bank][line]) & group_mask) < running
                     && (line < 32 || self.targets[line] & (1 << core) != 0)
+                    && (u16::from(self.priority[bank][line]) & group_mask)
+                        < *running.get_or_insert_with(|| {
+                            asserted_lines(&self.active[core])
+                                .map(|active| {
+                                    u16::from(self.priority[Self::bank(core, active)][active])
+                                        & group_mask
+                                })
+                                .min()
+                                .unwrap_or(256)
+                        })
             })
             .min_by_key(|&line| (self.priority[Self::bank(core, line)][line], line))
     }
@@ -159,11 +230,19 @@ impl Gic {
         write: bool,
         value: u32,
     ) -> Result<u32, String> {
-        let result = self.access_inner(core, distributor, offset, size, write, value);
-        if write || (!distributor && offset == 0xc) {
+        let result = self.access_inner(core, distributor, offset, size, write, value)?;
+        if distributor && write {
             self.refresh();
+        } else if !distributor && (write || (offset == 0xc && result & 1023 != 1023)) {
+            // CPU state is banked. An acknowledgment or EOI can also
+            // change the availability of a single shared interrupt.
+            self.eligible[core] = self.choose_irq(core);
+            let irq = ((if write { value } else { result }) & 1023) as usize;
+            if matches!(offset, 0xc | 0x10) && (32..self.lines).contains(&irq) {
+                self.spi_changed(irq);
+            }
         }
-        result
+        Ok(result)
     }
     fn access_inner(
         &mut self,
@@ -219,10 +298,7 @@ impl Gic {
                     let irq = (value & 1023) as usize;
                     if irq < self.lines {
                         self.active[core][irq] = false;
-                        if irq >= 32
-                            && self.levels[irq]
-                            && self.config[irq / 16] & (2 << (irq % 16 * 2)) == 0
-                        {
+                        if self.held_level(irq) {
                             self.pending[0][irq] = true;
                         }
                     }
@@ -299,18 +375,19 @@ impl Gic {
         if (0xc00..0xc00 + self.config.len() as u32 * 4).contains(&offset) {
             let index = ((offset - 0xc00) / 4) as usize;
             if write {
+                // GICv2 1.4.2: a high line switched to edge waits for a new
+                // rise; one switched to level pends while its input is high.
+                for line in (index * 16).max(32)..(index * 16 + 16).min(self.lines) {
+                    let bit = 2 << (line % 16 * 2);
+                    if (self.config[index] ^ value) & bit != 0 && self.levels[line] {
+                        self.pending[0][line] = value & bit == 0;
+                    }
+                }
                 self.config[index] = value;
             }
             return Ok(self.config[index]);
         }
-        for (start, action) in [
-            (0x100, 0),
-            (0x180, 1),
-            (0x200, 2),
-            (0x280, 3),
-            (0x300, 4),
-            (0x380, 5),
-        ] {
+        for (action, start) in (0x100..0x400).step_by(0x80).enumerate() {
             if offset >= start && offset < start + self.lines.div_ceil(32) as u32 * 4 {
                 let first = ((offset - start) / 4) as usize * 32;
                 let mut result = 0;
@@ -322,10 +399,7 @@ impl Gic {
                     let bank = Self::bank(core, line);
                     // GICv2 4.3.8: clearing a level-sensitive SPI's pending
                     // state has no effect while its input stays asserted.
-                    let held = action == 3
-                        && line >= 32
-                        && self.levels[line]
-                        && self.config[line / 16] & (2 << (line % 16 * 2)) == 0;
+                    let held = action == 3 && self.held_level(line);
                     let array = if action < 2 {
                         &mut self.enabled
                     } else if action < 4 {
@@ -371,11 +445,26 @@ impl Gic {
 }
 
 impl fujimod_emulator_devices::gic::InterruptController for Gic {
+    fn outputs_change_only_through_calls(&self) -> bool {
+        true
+    }
     fn pins(&self, core: usize) -> Result<(bool, bool), String> {
         if core >= self.cores {
             return Err("GICv2 output targets absent processor".into());
         }
         Ok((self.next_irq(core).is_some(), false))
+    }
+    fn sgi_pending(&self, core: usize) -> Result<bool, String> {
+        if core >= self.cores {
+            return Err("GICv2 wake targets absent processor".into());
+        }
+        Ok(self.sgi_sources[core].iter().any(|sources| *sources != 0))
+    }
+    fn eligible(&self, core: usize) -> Result<Option<usize>, String> {
+        if core >= self.cores {
+            return Err("GICv2 output targets absent processor".into());
+        }
+        Ok(self.next_irq(core))
     }
     fn set_spi(&mut self, id: usize, high: bool) -> Result<(), String> {
         if !(32..self.lines).contains(&id) {
@@ -384,10 +473,26 @@ impl fujimod_emulator_devices::gic::InterruptController for Gic {
         self.set_line(id, high);
         Ok(())
     }
+    fn pulse_spi(&mut self, id: usize) -> Result<(), String> {
+        if !(32..self.lines).contains(&id) {
+            return Err("GICv2 SPI outside configured lines".into());
+        }
+        self.pulse(id);
+        Ok(())
+    }
+    fn spi_drive_is_quiet(&self, id: usize) -> bool {
+        self.drive_is_quiet(id)
+    }
     fn set_ppi(&mut self, _core: usize, _id: usize, _high: bool) -> Result<(), String> {
         Err("GICv2 private level inputs are not modeled".into())
     }
-    fn system(&mut self, _core: usize, _register: u16, _value: Option<u64>) -> Result<u64, String> {
+    fn system_from(
+        &mut self,
+        _core: usize,
+        _register: u16,
+        _value: Option<u64>,
+        _source: fujimod_emulator_devices::gic::ProcessorSecurity,
+    ) -> Result<u64, String> {
         Err("GICv2 uses its MMIO CPU interface".into())
     }
     fn distributor(
@@ -410,6 +515,7 @@ impl fujimod_emulator_devices::gic::InterruptController for Gic {
     }
     fn redistributor(
         &mut self,
+        _issuer: usize,
         _core: usize,
         _offset: u64,
         _size: u8,
@@ -455,6 +561,94 @@ impl Gic {
 mod tests {
     use super::*;
     #[test]
+    fn line_changes_keep_the_same_choice_as_a_full_scan() {
+        let mut g = Gic::new(4, 96);
+        g.access(0, true, 0, 4, true, 1).unwrap();
+        for core in 0..4 {
+            g.access(core, false, 0, 4, true, 1).unwrap();
+            g.access(core, false, 4, 4, true, 0xf0).unwrap();
+            g.access(core, false, 8, 4, true, 3).unwrap();
+        }
+        let mut seed = 0x2545f4914f6cdd1du64;
+        let mut next = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        for _ in 0..20_000 {
+            let line = 32 + next(64) as usize;
+            let core = next(4) as usize;
+            match next(10) {
+                0..=3 => g.set_line(line, next(2) == 0),
+                4 => g.pulse(line),
+                5 => {
+                    let offset = 0x400 + line as u32;
+                    g.access(core, true, offset, 1, true, next(16) as u32 * 0x10)
+                        .unwrap();
+                }
+                6 => {
+                    let offset = 0x800 + line as u32;
+                    g.access(core, true, offset, 1, true, 1 + next(15) as u32)
+                        .unwrap();
+                }
+                7 => {
+                    let offset = if next(4) == 0 { 0x180 } else { 0x100 } + line as u32 / 32 * 4;
+                    g.access(core, true, offset, 4, true, 1 << (line % 32))
+                        .unwrap();
+                }
+                8 => {
+                    let irq = g.access(core, false, 12, 4, false, 0).unwrap();
+                    if irq != 1023 && next(2) == 0 {
+                        g.access(core, false, 16, 4, true, irq).unwrap();
+                    }
+                }
+                _ => {
+                    let offset = 0xc00 + line as u32 / 16 * 4;
+                    g.access(
+                        core,
+                        true,
+                        offset,
+                        4,
+                        true,
+                        (next(2) as u32 * 2) << (line % 16 * 2),
+                    )
+                    .unwrap();
+                }
+            }
+            for core in 0..4 {
+                assert_eq!(g.next_irq(core), g.choose_irq(core));
+            }
+            let probe = 32 + next(64) as usize;
+            assert_eq!(
+                g.pulse_would_wake(probe),
+                (0..4).any(|core| g.choose_irq_with_pulse(core, Some(probe)).is_some())
+            );
+        }
+    }
+    #[test]
+    fn shared_acknowledgment_and_level_completion_update_peer_choices() {
+        let mut g = Gic::new(2, 64);
+        g.access(0, true, 0, 4, true, 1).unwrap();
+        g.access(0, true, 0x104, 4, true, 3).unwrap();
+        g.access(0, true, 0x820, 2, true, 0x0303).unwrap();
+        for core in 0..2 {
+            g.access(core, false, 0, 4, true, 1).unwrap();
+            g.access(core, false, 4, 4, true, 255).unwrap();
+        }
+        g.set_line(32, true);
+        g.set_line(33, true);
+        assert_eq!(g.next_irq(1), Some(32));
+        assert_eq!(g.access(0, false, 12, 4, false, 0).unwrap(), 32);
+        assert_eq!(g.next_irq(1), Some(33));
+        g.access(0, false, 16, 4, true, 32).unwrap();
+        assert_eq!(g.next_irq(1), Some(32));
+        g.access(1, false, 4, 4, true, 0).unwrap();
+        assert_eq!(g.next_irq(0), Some(32));
+        assert_eq!(g.next_irq(1), None);
+    }
+
+    #[test]
     fn banked_sgi_pending_bytes_preserve_sources_active_state_and_other_targets() {
         let mut g = Gic::new(2, 64);
         g.access(0, true, 0, 4, true, 1).unwrap();
@@ -499,6 +693,24 @@ mod tests {
         assert_eq!(resumed.save(), before);
     }
     #[test]
+    fn sgi_pending_reports_a_latched_sgi_even_with_the_cpu_interface_disabled() {
+        use fujimod_emulator_devices::gic::InterruptController;
+        let mut g = Gic::new(4, 64);
+        for core in 0..4 {
+            assert!(!g.sgi_pending(core).unwrap());
+        }
+        // Core 0 sends SGI 1 to cores 1..3, which have not set up their interfaces.
+        g.access(0, true, 0xf00, 4, true, 0x000e_0001).unwrap();
+        for core in 0..4 {
+            assert_eq!(g.sgi_pending(core).unwrap(), core != 0);
+            assert_eq!(g.next_irq(core), None);
+        }
+        // A pending shared interrupt is not a wake request.
+        g.set_line(40, true);
+        assert!(!g.sgi_pending(0).unwrap());
+        assert!(g.sgi_pending(4).is_err());
+    }
+    #[test]
     fn clearing_an_asserted_level_line_leaves_it_pending() {
         let mut g = Gic::new(1, 128);
         g.access(0, true, 0, 4, true, 1).unwrap();
@@ -517,6 +729,64 @@ mod tests {
         g.set_line(83, true);
         g.access(0, true, 0x288, 4, true, 1 << 19).unwrap();
         assert_eq!(g.next_irq(0), None);
+    }
+    #[test]
+    fn a_line_switched_from_level_to_edge_while_high_waits_for_a_new_rise() {
+        let mut g = Gic::new(1, 192);
+        g.access(0, true, 0, 4, true, 1).unwrap();
+        g.access(0, false, 0, 4, true, 1).unwrap();
+        g.access(0, false, 4, 4, true, 255).unwrap();
+        // Line 166, level-sensitive and high, as a ready line at rest.
+        g.set_line(166, true);
+        // Switched to edge-triggered and enabled: the held level is no edge.
+        g.access(0, true, 0xc28, 4, true, 2 << 12).unwrap();
+        g.access(0, true, 0x114, 4, true, 1 << 6).unwrap();
+        assert_eq!(g.next_irq(0), None);
+        // The line falls and rises again: that rise pends it.
+        g.set_line(166, false);
+        assert_eq!(g.next_irq(0), None);
+        g.set_line(166, true);
+        assert_eq!(g.next_irq(0), Some(166));
+        // Cleared, then switched back to level-sensitive while high: the
+        // input pends it again.
+        g.access(0, true, 0x294, 4, true, 1 << 6).unwrap();
+        g.access(0, true, 0xc28, 4, true, 0).unwrap();
+        assert_eq!(g.next_irq(0), Some(166));
+    }
+    #[test]
+    fn a_drive_is_quiet_when_rising_and_falling_changes_no_register() {
+        let mut g = Gic::new(1, 128);
+        g.access(0, true, 0, 4, true, 1).unwrap();
+        g.access(0, false, 0, 4, true, 1).unwrap();
+        g.access(0, false, 4, 4, true, 255).unwrap();
+        g.access(0, true, 0x104, 4, true, 1 << 16).unwrap();
+        let drive = |g: &mut Gic| {
+            g.set_line(48, true);
+            g.set_line(48, false);
+        };
+        // A level line that is not pending: the fall withdraws what the rise pended.
+        assert!(g.drive_is_quiet(48));
+        let before = g.save();
+        drive(&mut g);
+        assert_eq!(g.save(), before);
+        // Pended by software, the fall clears it; held high, the fall is a change.
+        g.access(0, true, 0x204, 4, true, 1 << 16).unwrap();
+        assert!(!g.drive_is_quiet(48));
+        g.access(0, true, 0x284, 4, true, 1 << 16).unwrap();
+        g.set_line(48, true);
+        assert!(!g.drive_is_quiet(48));
+        g.set_line(48, false);
+        // An edge line latches the first pulse and no other until acknowledged.
+        g.access(0, true, 0xc0c, 4, true, 2).unwrap();
+        assert!(!g.drive_is_quiet(48));
+        drive(&mut g);
+        assert!(g.drive_is_quiet(48));
+        let before = g.save();
+        drive(&mut g);
+        assert_eq!(g.save(), before);
+        assert_eq!(g.access(0, false, 12, 4, false, 0).unwrap(), 48);
+        assert!(!g.drive_is_quiet(48));
+        assert!(!g.drive_is_quiet(20) && !g.drive_is_quiet(128));
     }
     #[test]
     fn checkpoint_preserves_active_irq_and_deferred_sgi_sources() {
@@ -564,5 +834,20 @@ mod tests {
             g.access(core, false, 16, 4, true, 3).unwrap();
             assert_eq!(g.access(core, false, 12, 4, false, 0).unwrap(), 1023);
         }
+    }
+    #[test]
+    fn clearing_pending_keeps_a_level_spi_pending_while_its_line_is_high() {
+        let mut g = Gic::new(2, 512);
+        g.access(0, true, 0, 4, true, 1).unwrap();
+        g.access(0, false, 0, 4, true, 1).unwrap();
+        g.access(0, false, 4, 4, true, 255).unwrap();
+        g.access(0, true, 0x100 + 8, 4, true, 1 << 19).unwrap();
+        g.access(0, true, 0x800 + 80, 4, true, 1 << 24).unwrap();
+        g.set_line(83, true);
+        g.access(0, true, 0x280 + 8, 4, true, 1 << 19).unwrap();
+        assert_eq!(g.next_irq(0), Some(83));
+        g.set_line(83, false);
+        g.access(0, true, 0x280 + 8, 4, true, 1 << 19).unwrap();
+        assert_eq!(g.next_irq(0), None);
     }
 }

@@ -44,7 +44,7 @@ fn scheduler_frames_console_and_outputs_are_detached_captured_data() {
                 sequence: 7,
                 width: 2,
                 height: 1,
-                rgba: vec![1, 2, 3, 255, 4, 5, 6, 255],
+                rgba: std::sync::Arc::from([1, 2, 3, 255, 4, 5, 6, 255]),
             },
         );
         state.console.push("captured serial output".into());
@@ -76,20 +76,32 @@ fn scheduler_frames_console_and_outputs_are_detached_captured_data() {
 }
 
 #[test]
+fn empty_record_history_keeps_its_original_encoding_and_differs_from_disabled() {
+    #[derive(Serialize, Deserialize)]
+    struct History(#[serde(with = "records")] Option<Vec<Record>>);
+
+    let legacy = Encoded::encode("history", &Vec::<Record>::new()).unwrap();
+    let history: History = legacy.decode("history").unwrap();
+    assert_eq!(history.0, Some(Vec::new()));
+    assert_eq!(Encoded::encode("history", &history).unwrap(), legacy);
+    let disabled = Encoded::encode("history", &History(None)).unwrap();
+    assert_ne!(disabled, legacy);
+    assert!(disabled.decode::<History>("history").unwrap().0.is_none());
+}
+
+#[test]
 fn event_record_hex_values_keep_their_variant_in_portable_archives() {
     let (bytes, expected) = {
         let source = board();
-        source
-            .state
-            .borrow_mut()
-            .records
-            .push(fujimod_emulator_devices::Record::new(
+        source.state.borrow_mut().records.as_mut().unwrap().push(
+            fujimod_emulator_devices::Record::new(
                 "portable-record",
                 [(
                     "address",
                     fujimod_emulator_devices::record::Value::Hex(0x1234),
                 )],
-            ));
+            ),
+        );
         (
             source
                 .checkpoint(None)
@@ -116,7 +128,7 @@ fn invalid_topology_scheduler_or_mode_is_refused_without_mutating_the_receiver()
     let encoded = source.checkpoint(None).unwrap().export().unwrap();
     let target = board();
     let before = target.complete_state().unwrap();
-    for corrupt in 0..7 {
+    for corrupt in 0..8 {
         let mut header: Header<Saved, decoder::Checkpoint, observe::Entries> =
             encoded.decode(KIND).unwrap();
         match corrupt {
@@ -132,7 +144,10 @@ fn invalid_topology_scheduler_or_mode_is_refused_without_mutating_the_receiver()
                 .unwrap(),
             4 => header.controllers[0] = Some(999),
             5 => header.runtime.timeline = Timeline::new(Ratio::new(4, 3).unwrap(), 2).unwrap(),
-            _ => header.observations.clear(),
+            6 => header.observations.clear(),
+            _ => {
+                header.runtime.spin_debt.pop();
+            }
         }
         let bad = Encoded::encode(KIND, &header)
             .unwrap()

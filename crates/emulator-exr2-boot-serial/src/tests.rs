@@ -6,7 +6,7 @@ use fujimod_emulator_devices::{
     exr2::gpio::{Gpio, InitialOutput},
     test_host::ram::Ram,
 };
-use fujimod_emulator_exr2_plan::serial::{FixedLowByteInput, PinLevel};
+use fujimod_emulator_exr2_plan::serial::{PinLevel, Spi0Connection};
 fn model(connected: bool) -> (SerialState, Pads) {
     let mut levels = [0; 16];
     levels[11] = 0;
@@ -23,7 +23,7 @@ fn model(connected: bool) -> (SerialState, Pads) {
     )
     .unwrap();
     let pads = gpio.pads();
-    let input = FixedLowByteInput {
+    let input = Spi0Connection {
         required: [0xc0, 0x30, 0],
         selection: PinLevel {
             pin: Pin { port: 11, pin: 2 },

@@ -1,13 +1,16 @@
 //! Counted R-profile execution over the pinned Unicorn accelerator.
 //! The owner supplies physical backing and interrupt pins; devices never see
 //! translation metadata or the processor's architectural state.
+use crate::Core as UnicornCore;
 use crate::{
     accounting::{Accounting, Span},
     memory::{Memory, OwnerBarrierLease},
 };
-use crate::Core as UnicornCore;
-use fujimod_emulator_cpu::memory::Backing;
 use fujimod_emulator_cpu::*;
+use fujimod_emulator_cpu::{
+    armv7r::{pmu, tcm as tcm_banks},
+    memory::Backing,
+};
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -23,7 +26,6 @@ mod exclusive;
 mod loops;
 mod mapping;
 use crate::observers;
-mod pmu;
 mod run;
 mod snapshot;
 mod tcm;
@@ -54,7 +56,7 @@ const SCTLR_V: u64 = 1 << 13;
 #[serde(deny_unknown_fields)]
 pub struct Options {
     pub cp14_identity: u32,
-    pub tcm: super::tcm::Options,
+    pub tcm: tcm_banks::Options,
     /// The processor's VINITHI input: exception vectors start at 0xffff0000 (SCTLR.V set at reset).
     #[serde(default)]
     pub high_vectors: bool,
@@ -134,7 +136,7 @@ pub(super) struct Execution {
     policy: Cell<ExecutionPolicy>,
     parallel_tcg: bool,
     pmu: Cell<pmu::Counter>,
-    tcm: [super::tcm::Bank; 2],
+    tcm: [tcm_banks::Bank; 2],
     tcm_pending: Cell<Option<(usize, u32)>>,
     observed_backings: RefCell<Vec<BackingObserver>>,
     maps: RefCell<Vec<Mapping>>,
@@ -208,7 +210,7 @@ impl Core {
     }
     /// Construct an engine used by the native worker backend, where multiple
     /// processors may execute concurrently over shared guest memory.
-    pub(super) fn new_parallel_worker(
+    pub(crate) fn new_parallel_worker(
         cpu: UnicornCore,
         options: Options,
         wiring: Wiring,
@@ -237,7 +239,7 @@ impl Core {
         let record = cpu
             .accounting()
             .ok_or("missing R-profile accounting record")?;
-        let tcm = super::tcm::banks(options.tcm)?;
+        let tcm = tcm_banks::banks(options.tcm)?;
         let monitor = wiring
             .memory
             .monitors
@@ -314,12 +316,13 @@ impl Core {
         if let Some(cache) = options
             .data_cache
             .as_ref()
-            .filter(|c| !c.checked.is_empty())
+            .filter(|c| !c.checked.is_empty() || c.timing.is_some())
         {
             *e.data_cache.borrow_mut() = Some(super::data_cache::Cache::new(
                 e.id.get(),
                 e.memory.shared().data_lines(cache.geometry())?,
                 cache.checked.clone(),
+                cache.timing,
             )?);
         }
         unsafe {
@@ -389,15 +392,15 @@ impl Core {
         }
         Ok(Self { execution: e })
     }
-    pub(super) fn pause_handle(&self) -> Arc<AtomicU32> {
+    pub(crate) fn pause_handle(&self) -> Arc<AtomicU32> {
         self.execution.pause_requested.clone()
     }
-    pub(super) fn owner_callback_parked(&self, parked: bool) -> Result<(), String> {
+    pub(crate) fn owner_callback_parked(&self, parked: bool) -> Result<(), String> {
         self.execution
             .memory
             .set_parked(self.execution.id.get(), parked)
     }
-    pub(super) fn acknowledge_owner_barrier(&self) {
+    pub(crate) fn acknowledge_owner_barrier(&self) {
         let execution = &self.execution;
         if execution.policy.get() == ExecutionPolicy::Interactive
             && execution.pause_requested.load(Ordering::Acquire) != 0
@@ -635,6 +638,7 @@ impl Execution {
                 || special(word)
                 || self.data_cache_operation(word).is_some()
                 || self.reads_cache_geometry(word)
+                || self.arm_preload(word)
                 || self.loop_candidate(address, word)
             {
                 InstructionDisposition::ObserveAndEndBlock
@@ -665,12 +669,13 @@ impl Execution {
     }
     fn block(&self, block: Block) -> Result<(), String> {
         self.settle(0, true)?;
+        self.charge_data_cache_to_count();
         let tick = self
             .clock
             .get()
             .map(|clock| clock.after(self.count.get()).map(|current| current.now))
             .transpose()?;
-        crate::rprofile::publish_guest_tick(tick);
+        crate::GuestClockTickScope::publish(tick);
         self.guest_profile_block(block.address);
         if self.thumb_common_block_path(block) {
             #[cfg(test)]
@@ -847,6 +852,14 @@ impl Execution {
             self.settle(self.tail(address, false), false)?;
         }
         let coarse_arm = !self.thumb.get() && self.policy.get() == ExecutionPolicy::Interactive;
+        if self.data_cache.borrow().is_some() {
+            let mut bytes = [0; 4];
+            self.cpu.read_memory(address, &mut bytes[..size as usize])?;
+            if self.data_cache_delays_wait(u32::from_le_bytes(bytes), size) {
+                self.reset_budget();
+                return self.cpu.stop();
+            }
+        }
         if !coarse_arm {
             if self.count.get() >= self.cap.get() {
                 self.reset_budget();
@@ -883,7 +896,7 @@ impl Execution {
         let word = u32::from_le_bytes(bytes);
         let cpsr = self.scalar(arm::CPSR)?;
         let thumb = self.thumb.get();
-        if !thumb && self.execute_loop(address, word)? {
+        if self.execute_loop(address, word)? {
             return Ok(());
         }
         let condition = if thumb {
@@ -910,6 +923,9 @@ impl Execution {
             self.tighten(self.count.get())?;
         }
         if !thumb && self.clock_poll(address, word, cpsr)? {
+            return Ok(());
+        }
+        if self.preload_instruction(word, address, size)? {
             return Ok(());
         }
         let hint = if thumb && size == 2 {
@@ -1231,10 +1247,37 @@ impl crate::memory::CodeOwner for Execution {
     fn watch_code(&self, address: u64, bytes: u64) -> Result<(), String> {
         self.cpu.watch_stores(address, bytes)
     }
-    fn invalidate_code_page(&self, address: u64) -> Result<(), String> {
-        self.cpu.invalidate_code(Some((address, address + 4096)))
+    fn invalidate_backing_page(&self, backing_page: usize) -> Result<(), String> {
+        self.cpu.invalidate_backing(backing_page, 4096)
     }
     fn prepare_code_write(&self) -> Result<(), String> {
         self.prepare_flush()
+    }
+}
+
+impl Execution {
+    pub(super) fn pmu_access(
+        &self,
+        crm: u32,
+        opc2: u32,
+        value: Option<u32>,
+    ) -> Result<u32, String> {
+        pmu::Counter::check(crm, opc2)?;
+        let clock = self
+            .clock
+            .get()
+            .ok_or("R-profile PMU requires an explicit guest clock")?;
+        let now = clock
+            .after(if self.active.get() {
+                self.progress()
+                    .ok_or("missing R-profile PMU instruction progress")?
+            } else {
+                0
+            })?
+            .now;
+        let mut counter = self.pmu.get();
+        let result = counter.access(crm, opc2, value, now)?;
+        self.pmu.set(counter);
+        Ok(result)
     }
 }

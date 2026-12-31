@@ -43,6 +43,18 @@ pub fn generated_documents() -> BTreeMap<&'static str, Value> {
         ),
     );
     documents.insert(
+        "emulator-camera.generated.schema.json",
+        schema::<fujimod_catalog_run_inputs::CameraDescription>(
+            fujimod_catalog_run_inputs::camera::CAMERA_SCHEMA_URI,
+        ),
+    );
+    documents.insert(
+        "emulator-actions.generated.schema.json",
+        schema::<fujimod_catalog_run_inputs::Actions>(
+            fujimod_catalog_run_inputs::camera::ACTIONS_SCHEMA_URI,
+        ),
+    );
+    documents.insert(
         "emulator-rehearsal.generated.schema.json",
         schema::<fujimod_catalog::rehearsal::Rehearsal>(
             fujimod_catalog::rehearsal::REHEARSAL_SCHEMA_URI,
@@ -52,12 +64,6 @@ pub fn generated_documents() -> BTreeMap<&'static str, Value> {
         "catalog-annotations.generated.schema.json",
         schema::<fujimod_catalog::provenance::CatalogAnnotations>(
             fujimod_catalog::provenance::ANNOTATIONS_SCHEMA_URI,
-        ),
-    );
-    documents.insert(
-        "emulator-hardware-inputs.generated.schema.json",
-        schema::<fujimod_catalog_run_inputs::HardwareInputs>(
-            fujimod_catalog_run_inputs::HARDWARE_INPUTS_SCHEMA_URI,
         ),
     );
     documents.insert(
@@ -95,9 +101,9 @@ pub fn generated_documents() -> BTreeMap<&'static str, Value> {
         ),
     );
     documents.insert(
-        "progress-override.generated.schema.json",
-        schema::<fujimod_catalog::progress::ProgressOverride>(
-            fujimod_catalog::progress::PROGRESS_OVERRIDE_SCHEMA_URI,
+        "sd-boot-v2.generated.schema.json",
+        schema::<fujimod_catalog_sd_boot_v2::FirmwareSdBootV2>(
+            fujimod_catalog_sd_boot_v2::SD_BOOT_V2_SCHEMA_URI,
         ),
     );
     documents.insert(
@@ -105,6 +111,22 @@ pub fn generated_documents() -> BTreeMap<&'static str, Value> {
         schema::<fujimod_catalog::nand_boot::FirmwareNandBoot>(
             fujimod_catalog::nand_boot::NAND_BOOT_SCHEMA_URI,
         ),
+    );
+    documents.insert(
+        "rom-start.generated.schema.json",
+        schema::<fujimod_catalog::rom_start::FirmwareRomStart>(
+            fujimod_catalog::rom_start::ROM_START_SCHEMA_URI,
+        ),
+    );
+    documents.insert(
+        "nand-boot-rom.generated.schema.json",
+        schema::<fujimod_catalog::nand_boot_rom::NandBootRom>(
+            fujimod_catalog::nand_boot_rom::NAND_BOOT_ROM_SCHEMA_URI,
+        ),
+    );
+    documents.insert(
+        "service-workflow.generated.schema.json",
+        schema::<fujimod_catalog_workflows::Document>(fujimod_catalog_workflows::SCHEMA_URI),
     );
     documents.insert(
         "boot-patch.generated.schema.json",
@@ -137,6 +159,18 @@ pub fn generated_documents() -> BTreeMap<&'static str, Value> {
         ),
     );
     documents.insert(
+        "application-startup.generated.schema.json",
+        schema::<fujimod_catalog::application_startup::ApplicationStartup>(
+            fujimod_catalog::application_startup::APPLICATION_STARTUP_SCHEMA_URI,
+        ),
+    );
+    documents.insert(
+        "rec-readiness.generated.schema.json",
+        schema::<fujimod_catalog::rec_readiness::RecReadiness>(
+            fujimod_catalog::rec_readiness::REC_READINESS_SCHEMA_URI,
+        ),
+    );
+    documents.insert(
         "ui-scene-names.generated.schema.json",
         schema::<fujimod_catalog::ui_scene_names::UiSceneNames>(
             fujimod_catalog::ui_scene_names::UI_SCENE_NAMES_SCHEMA_URI,
@@ -155,8 +189,24 @@ pub fn generated_documents() -> BTreeMap<&'static str, Value> {
         ),
     );
     documents.insert(
-        "soc.schema.json",
-        schema::<fujimod_catalog::reference::Soc>("https://fujimod.com/schemas/soc.schema.json"),
+        "ip.schema.json",
+        schema::<fujimod_catalog::ip::Ip>(fujimod_catalog::ip::IP_SCHEMA_URI),
+    );
+    let mut soc =
+        schema::<fujimod_catalog::reference::Soc>("https://fujimod.com/schemas/soc.schema.json");
+    // A processor document lists no blocks; each block is its own record file.
+    if let Some(properties) = soc.get_mut("properties").and_then(Value::as_object_mut) {
+        properties.remove("blocks");
+    }
+    if let Some(required) = soc.get_mut("required").and_then(Value::as_array_mut) {
+        required.retain(|item| item != "blocks");
+    }
+    documents.insert("soc.schema.json", soc);
+    documents.insert(
+        "soc-block.schema.json",
+        schema::<fujimod_catalog::reference::SocBlockRecord>(
+            fujimod_catalog::reference::SOC_BLOCK_SCHEMA_URI,
+        ),
     );
     documents.insert(
         "part.schema.json",
@@ -182,6 +232,12 @@ pub fn generated_documents() -> BTreeMap<&'static str, Value> {
         "emulator-run-overlay.schema.json",
         schema::<fujimod_catalog_configuration::RunOverlay>(
             fujimod_catalog_configuration::RUN_OVERLAY_SCHEMA_URI,
+        ),
+    );
+    documents.insert(
+        "emulator-processor.schema.json",
+        schema::<fujimod_catalog_configuration::ProcessorEmulation>(
+            fujimod_catalog_configuration::PROCESSOR_EMULATION_SCHEMA_URI,
         ),
     );
     documents.insert(
@@ -254,6 +310,12 @@ pub fn generated_documents() -> BTreeMap<&'static str, Value> {
         "control-ids.schema.json",
         schema::<fujimod_catalog_controls::FirmwareControlIds>(
             fujimod_catalog_controls::CONTROL_IDS_SCHEMA_URI,
+        ),
+    );
+    documents.insert(
+        "control-links.schema.json",
+        schema::<fujimod_catalog_controls::FirmwareControlLinks>(
+            fujimod_catalog_controls::CONTROL_LINKS_SCHEMA_URI,
         ),
     );
     documents

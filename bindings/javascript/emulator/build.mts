@@ -16,9 +16,13 @@ import { gzipSync } from 'node:zlib';
 import { parseArgs } from 'node:util';
 import { sharedStringEncoding } from './shared-memory-encoding.ts';
 import { optimizeWasm } from './wasm-optimization.mts';
+import { cargoArtifacts, readLinkedCrates } from '../scripts/linked-crates.ts';
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const defaultOutput = resolve(root, '../../target/emulator');
+const unicornRoot = resolve(root, '../../crates/emulator-cpu-unicorn');
+const unicornTargets = 'arm;aarch64';
+const unicornProject = join(unicornRoot, 'wasm-guests.cmake');
 const unicornLicenses = [
   'COPYING',
   'COPYING.LGPL2',
@@ -119,9 +123,12 @@ export function options(args: string[], base = root): BuildOptions {
   )
     throw new Error('Invalid --opt-level value.');
   const incremental = values.incremental;
-  const codegenUnits = values['codegen-units'] === undefined
-    ? incremental ? 256 : undefined
-    : Number(values['codegen-units']);
+  const codegenUnits =
+    values['codegen-units'] === undefined
+      ? incremental
+        ? 256
+        : undefined
+      : Number(values['codegen-units']);
   if (codegenUnits !== undefined && (!Number.isSafeInteger(codegenUnits) || codegenUnits < 1))
     throw new Error('--codegen-units must be a positive integer.');
   if (values.allocator !== 'dlmalloc' && values.allocator !== 'emmalloc')
@@ -258,12 +265,15 @@ export function buildPlan(selected: BuildOptions, source: NodeJS.ProcessEnv): Bu
   if (selected.rustSimd128) rustFlags.push('-C', 'target-feature=+simd128');
   env.CARGO_ENCODED_RUSTFLAGS = rustFlags.join('\x1f');
   delete env.RUSTFLAGS;
+  // C and C++ that build scripts compile with cc (the openh264 decoder) join
+  // the threaded module, so their objects need the same shared-memory flags.
+  env.CFLAGS_wasm32_unknown_emscripten = '-pthread';
+  env.CXXFLAGS_wasm32_unknown_emscripten = '-pthread';
 
   const simdFlags = selected.rustSimd128 || selected.cSimd128 ? ['-msimd128'] : [];
   const cFlags = [
     '-fwasm-exceptions',
     '-sSUPPORT_LONGJMP=wasm',
-    '-DCONFIG_TCI_WASM_TIER',
     '-pthread',
     ...(selected.cSimd128 ? ['-msimd128'] : []),
   ];
@@ -274,7 +284,7 @@ export function buildPlan(selected: BuildOptions, source: NodeJS.ProcessEnv): Bu
     '--locked',
     '-j2',
     '--profile',
-    'dist',
+    'release-web',
     '--lib',
     ...(selected.perf ? ['--features', 'perf'] : []),
     '--target',
@@ -286,13 +296,14 @@ export function buildPlan(selected: BuildOptions, source: NodeJS.ProcessEnv): Bu
     'emcmake',
     'cmake',
     '-S',
-    join(root, '../../crates/emulator-cpu-unicorn/vendor/unicorn'),
+    join(out, 'unicorn-source'),
     '-B',
     unicorn,
     '-G',
     'Ninja',
     '-DCMAKE_BUILD_TYPE=Release',
-    '-DUNICORN_ARCH=arm',
+    `-DUNICORN_ARCH=${unicornTargets}`,
+    `-DCMAKE_PROJECT_unicorn_INCLUDE=${unicornProject}`,
     '-DUNICORN_TCG_INTERPRETER=ON',
     '-DUNICORN_BUILD_TESTS=OFF',
     '-DUNICORN_INSTALL=OFF',
@@ -303,9 +314,10 @@ export function buildPlan(selected: BuildOptions, source: NodeJS.ProcessEnv): Bu
   const cmakeBuild = ['ninja', '-j2', '-C', unicorn, 'unicorn'];
   const link = [
     'emcc',
-    join(target, 'wasm32-unknown-emscripten/dist/libfujimod_emulator_javascript.a'),
+    join(target, 'wasm32-unknown-emscripten/release-web/libfujimod_emulator_javascript.a'),
     '-o',
     join(out, 'camera.mjs'),
+    `-Wl,-Map=${join(out, 'camera.map')}`,
     // Keep the standalone module within static hosting's per-file size budget.
     selected.incremental ? '-O1' : '-Oz',
     '--no-entry',
@@ -332,6 +344,8 @@ export function buildPlan(selected: BuildOptions, source: NodeJS.ProcessEnv): Bu
     join(out, 'jit/host.js'),
     // emcc runs wasm-bindgen on the linked module and emits its declarations.
     '-sWASM_BINDGEN',
+    // openh264 is C++: link its standard library.
+    '-sDEFAULT_TO_CXX=1',
     '-Wno-experimental',
     '--emit-tsd',
     'camera.d.ts',
@@ -414,7 +428,8 @@ export function unicornCacheMatches(cachePath: string, plan: BuildPlan): boolean
       emsdk,
       'upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake',
     ),
-    UNICORN_ARCH: 'arm',
+    UNICORN_ARCH: unicornTargets,
+    CMAKE_PROJECT_unicorn_INCLUDE: unicornProject,
     UNICORN_BUILD_TESTS: 'OFF',
     UNICORN_INSTALL: 'OFF',
     UNICORN_LEGACY_STATIC_ARCHIVE: 'OFF',
@@ -492,6 +507,17 @@ export function build(selected: BuildOptions) {
   const plan = buildPlan(selected, process.env);
   const out = resolve(selected.out);
   mkdirSync(out, { recursive: true });
+  run(
+    [
+      'cmake',
+      `-DSOURCE_DIR=${join(unicornRoot, 'vendor/unicorn')}`,
+      `-DOUTPUT_DIR=${join(out, 'unicorn-source')}`,
+      '-DWASM_GUESTS=ON',
+      '-P',
+      join(unicornRoot, 'stage-source.cmake'),
+    ],
+    plan.env,
+  );
   const cache = join(out, 'unicorn/CMakeCache.txt');
   if (!unicornCacheMatches(cache, plan)) {
     rmSync(join(out, 'unicorn'), { recursive: true, force: true });
@@ -507,13 +533,19 @@ export function build(selected: BuildOptions) {
   const start = performance.now();
   run(plan.cmakeBuild, plan.env);
   const unicornSeconds = (performance.now() - start) / 1000;
-  run(['cargo', `+${pinned.nightly}`, ...plan.rust.slice(1)], plan.env);
+  const cameraArtifacts = cargoArtifacts(
+    [`+${pinned.nightly}`, ...plan.rust.slice(1)],
+    root,
+    plan.env,
+  );
   const rustSeconds = (performance.now() - start) / 1000 - unicornSeconds;
   const webgpuEnv: NodeJS.ProcessEnv = {
     ...plan.env,
     // This wasm-bindgen module shares a worker with Emscripten, but uses its
     // own non-shared memory and does not need atomics.
     CARGO_ENCODED_RUSTFLAGS: ['-C', 'panic=abort'].join('\x1f'),
+    // Keep dependency object names in the standalone Wasm linker map.
+    CARGO_PROFILE_RELEASE_WEB_LTO: 'off',
   };
   if (selected.incremental) {
     delete webgpuEnv.CARGO_PROFILE_DIST_LTO;
@@ -522,16 +554,16 @@ export function build(selected: BuildOptions) {
     delete webgpuEnv.CARGO_PROFILE_DIST_INCREMENTAL;
   }
   const webgpuStart = performance.now();
-  run(
+  const webgpuMap = join(out, 'dmp-webgpu.map');
+  const webgpuArtifacts = cargoArtifacts(
     [
-      'cargo',
       `+${pinned.nightly}`,
       '-Zbuild-std=std,panic_abort',
-      'build',
+      'rustc',
       '--locked',
       '-j2',
       '--profile',
-      'dist',
+      'release-web',
       '--lib',
       '--target',
       'wasm32-unknown-unknown',
@@ -540,14 +572,16 @@ export function build(selected: BuildOptions) {
       '-p',
       'fujimod-emulator-ip-dmp-webgpu',
     ],
+    root,
     webgpuEnv,
+    [`-Clink-arg=-Map=${webgpuMap}`],
   );
   run(
     [
       wasmBindgen(process.env),
       join(
         webgpuEnv.CARGO_TARGET_DIR!,
-        'wasm32-unknown-unknown/dist/fujimod_emulator_ip_dmp_webgpu.wasm',
+        'wasm32-unknown-unknown/release-web/fujimod_emulator_ip_dmp_webgpu.wasm',
       ),
       '--target',
       'web',
@@ -559,7 +593,10 @@ export function build(selected: BuildOptions) {
     webgpuEnv,
   );
   const webgpuSeconds = (performance.now() - webgpuStart) / 1000;
-  const archive = join(out, 'rust/wasm32-unknown-emscripten/dist/libfujimod_emulator_javascript.a');
+  const archive = join(
+    out,
+    'rust/wasm32-unknown-emscripten/release-web/libfujimod_emulator_javascript.a',
+  );
   const symbols = capture([
     'emnm',
     '--defined-only',
@@ -626,10 +663,39 @@ export function build(selected: BuildOptions) {
     simd128: { rust: selected.rustSimd128, c: selected.cSimd128 },
     unicorn_commit: capture(['git', 'rev-parse', 'HEAD'], vendor).trim(),
     unicorn_dirty: false,
+    unicorn_patch_sha256: hash(
+      readFileSync(join(unicornRoot, 'patches/translated-code-backing.patch')),
+    ),
+    unicorn_guest_address_patch_sha256: hash(
+      readFileSync(join(unicornRoot, 'patches/wasm-guest-address.patch')),
+    ),
+    unicorn_block_budget_patch_sha256: hash(
+      readFileSync(join(unicornRoot, 'patches/wasm-block-budget.patch')),
+    ),
     unicorn_tci_sha256: hash(readFileSync(join(vendor, 'qemu/tcg/tci.c'))),
   };
+  const cameraMap = join(out, 'camera.map');
+  writeFileSync(
+    join(out, 'linked-crates.json'),
+    JSON.stringify({
+      rust: receipt.rust,
+      emscripten: receipt.emscripten,
+      perf: receipt.perf,
+      modules: {
+        'camera.wasm': {
+          sha256: receipt.wasm_sha256,
+          linkedDirectories: readLinkedCrates(cameraMap, cameraArtifacts),
+        },
+        'dmp_webgpu_bg.wasm': {
+          sha256: hash(readFileSync(join(out, 'dmp_webgpu_bg.wasm'))),
+          linkedDirectories: readLinkedCrates(webgpuMap, webgpuArtifacts),
+        },
+      },
+    }) + '\n',
+  );
   const receiptPath = join(out, 'build.json');
   writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
+  rmSync(cameraMap);
   stageRuntimeNotices(out);
   if (selected.stagePackage) stagePackage(out);
   console.log(JSON.stringify(receipt, null, 2));

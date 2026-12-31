@@ -5,6 +5,7 @@ const FLASH_APERTURE_BYTES: u64 = 0x08000000;
 pub mod preload;
 pub mod sd_card_fast_read;
 mod sd_loader;
+pub mod zero_ranges;
 
 /// How FFINIT reads FFBOOT. An X-T3 (5.11) reached live view in about 5 s
 /// with `Fast` and a bound packed FFBOOT stage, against about 35 s to the
@@ -63,7 +64,9 @@ pub(crate) fn indicator_entry() -> Result<usize> {
     let code = asset.text.bytes();
     let mut calls = Vec::new();
     for site in (asset.symbols["ffinit_entry"]..asset.symbols["ffinit_dram_ready"]).step_by(4) {
-        if word(code, site)? >> 24 == 0xea && branch(code, site, 0xea)? == asset.symbols["ffinit_prepare"] {
+        if word(code, site)? >> 24 == 0xea
+            && branch(code, site, 0xea)? == asset.symbols["ffinit_prepare"]
+        {
             calls.push(site);
         }
     }
@@ -88,7 +91,15 @@ pub fn package(
         .ok_or_else(|| image::Error::Invalid("Missing XP4 preloaded data map".into()))?;
     let data = preload.install(inverted, &plan, setup.dat_offset, &mut ram)?;
     crate::green_led::preserve_loader_green(recipe, source, &mut ram)?;
-    let init = ffinit(inverted, setup, api, &ram, api.load_address, None, SdCardRead::Rom)?;
+    let init = ffinit(
+        inverted,
+        setup,
+        api,
+        &ram,
+        api.load_address,
+        None,
+        SdCardRead::Rom,
+    )?;
     Ok(vec![
         image::File::new("ffinit.bin", init)?,
         image::File::new("ffboot.bin", ram)?,
@@ -130,7 +141,15 @@ pub(super) fn rescue_baseline(
 ) -> Result<Vec<image::File>> {
     let plan = cold_plan(inverted, plan, cold)?;
     let ram = image::transform(inverted, &plan)?;
-    let init = ffinit(inverted, setup, api, &ram, api.load_address, None, SdCardRead::Rom)?;
+    let init = ffinit(
+        inverted,
+        setup,
+        api,
+        &ram,
+        api.load_address,
+        None,
+        SdCardRead::Rom,
+    )?;
     Ok(vec![
         image::File::new("ffinit.bin", init)?,
         image::File::new("ffboot.bin", ram)?,
@@ -562,7 +581,12 @@ pub fn ffinit(
 #[cfg(test)]
 mod tests;
 
-pub fn layout(setup: &Setup, api: &FileApi, base: u32, read: SdCardRead) -> Result<serde_json::Value> {
+pub fn layout(
+    setup: &Setup,
+    api: &FileApi,
+    base: u32,
+    read: SdCardRead,
+) -> Result<serde_json::Value> {
     let asset = &sd_loader::LAYOUT.ffinit;
     let symbols = &asset.symbols;
     let text = asset.text.bytes();

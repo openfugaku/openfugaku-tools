@@ -5,7 +5,7 @@ import importlib
 import struct
 import weakref
 from types import SimpleNamespace
-from typing import cast
+from typing import Literal, cast
 
 import pytest
 from fujimod import catalog, emulator, usb
@@ -23,13 +23,15 @@ from fujimod.emulator.board import Session, _boot_report
 
 NATIVE_EXPORTS = frozenset({
     "prepare_configuration",
+    "compile_controls",
+    "xp4_byte_i2c_definition",
+    "arm64_register",
     "load_input_assets",
     "NativeError",
     "Board",
     "Checkpoint",
     "Xp4",
     "xpp_definition",
-    "AnalogInputs",
     "CardMedium",
     "NandMedium",
     "DeviceContext",
@@ -39,8 +41,6 @@ NATIVE_EXPORTS = frozenset({
     "mono12_phase_gain",
     "jpeg_encode_yycbcr",
     "jpeg_decode_yycbcr",
-    "FrontierEntry",
-    "Intervention",
     "gpu_ui_render",
     "prepare_host_gpu",
     "UiBatch",
@@ -76,11 +76,12 @@ NATIVE_EXPORTS = frozenset({
     "STATISTICS_PROFILE",
     "settings_header",
     "settings_profile",
+    "xp5_device_windows",
 })
 
 
 def test_emulator_is_a_nested_native_module_with_complete_exports() -> None:
-    assert len(NATIVE_EXPORTS) == 54
+    assert len(NATIVE_EXPORTS) == 55
     importlib.import_module("fujimod")
     assert importlib.import_module("fujimod.catalog") is catalog
     assert importlib.import_module("fujimod.usb") is usb
@@ -160,6 +161,10 @@ def test_board_runs_authored_program_and_releases_native_state() -> None:
         board.run(1)
         assert board.instructions == 1
         assert board.cpus[0].reg_read({"Arm32": {"R": 0}}) == 42
+        report = board.run_report()
+        assert report["instructions_by_core"] == [1]
+        assert report["first_frame"] is None
+        assert report["devices"] == []
     finally:
         board.close()
     assert board.closed
@@ -212,7 +217,11 @@ def test_board_from_inputs_validates_configuration_and_paths_first() -> None:
         )
 
 
-def test_board_from_inputs_forwards_ordered_overlay_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("cpu_backend", [None, "unicorn", "dynarmic"])
+def test_board_from_inputs_forwards_overlay_ids_and_flash_seeds(
+    monkeypatch: pytest.MonkeyPatch,
+    cpu_backend: Literal["unicorn", "dynarmic"] | None,
+) -> None:
     calls: list[dict[str, object]] = []
 
     class NativeBoard:
@@ -227,31 +236,60 @@ def test_board_from_inputs_forwards_ordered_overlay_ids(monkeypatch: pytest.Monk
         def close(self) -> None:
             pass
 
-    monkeypatch.setattr(
-        board_module, "_native", SimpleNamespace(Board=NativeBoard)
-    )
+    monkeypatch.setattr(board_module, "_native", SimpleNamespace(Board=NativeBoard))
     board = Board.from_inputs(
-        configuration_id="x70-110-rec",
-        overlays=("x70-110-rec-usb",),
+        configuration_id="xt5-431-rec",
+        overlays=("xt5-431-rec-usb",),
         update="update.dat",
         boot_rom="boot.rom",
+        flash_seeds=((0x4000, "seed.dat"),),
+        data_cache_checked=[{"address": 0x39_0000, "size": 0x27_0000}],
+        execution_policy="interactive",
+        cpu_backend=cpu_backend,
     )
     assert calls == [
         {
-            "configuration_id": "x70-110-rec",
-            "overlays": ("x70-110-rec-usb",),
+            "configuration_id": "xt5-431-rec",
+            "overlays": ("xt5-431-rec-usb",),
             "update": "update.dat",
             "boot_rom": "boot.rom",
+            "card_image": None,
+            "card_files": [],
+            "second_card_image": None,
+            "second_card_files": [],
+            "scene": None,
             "nand": None,
             "settings": None,
             "clock_seconds_2000": None,
             "preferred_languages": [],
             "camera": None,
             "access_point": None,
+            "phone": None,
             "capability_reply": None,
+            "data_cache_checked": [(0x39_0000, 0x60_0000)],
+            "camera_settings": {},
+            "flash_seeds": [(0x4000, "seed.dat")],
+            "execution_policy": "interactive",
+            "engine": None,
+            "cpu_backend": cpu_backend,
+            "manifest": None,
+            "application_plan": None,
+            "discovery": False,
+            "quantum": None,
+            "instruction_rate": None,
         }
     ]
     board.close()
+
+
+def test_board_from_inputs_refuses_malformed_data_cache_ranges() -> None:
+    for bad in ("0x1000", [{"address": 0x1000, "size": 0}], [(0x1000, 16)]):
+        with pytest.raises(TypeError, match="data_cache_checked"):
+            Board.from_inputs(
+                configuration_id="x70-110-rec",
+                update="update.bin",
+                data_cache_checked=bad,  # ty: ignore[invalid-argument-type]  # deliberately invalid
+            )
 
 
 def test_board_from_inputs_rejects_duplicate_overlays_before_native() -> None:
@@ -298,6 +336,43 @@ def test_board_execution_policy_is_typed_and_requires_an_open_board() -> None:
         board.set_execution_policy("interactive")
 
 
+def test_board_handoff_spin_is_checked_and_requires_an_open_board() -> None:
+    class Native:
+        spin = 150
+
+        def handoff_spin_us(self) -> int:
+            return self.spin
+
+        def set_handoff_spin_us(self, microseconds: int) -> None:
+            self.spin = microseconds
+
+        def close(self) -> None:
+            pass
+
+    board = Board.__new__(Board)
+    board._native = cast(native.Board, Native())
+    board._closed = False
+
+    assert board.handoff_spin_us == 150
+    board.set_handoff_spin_us(0)
+    assert board.handoff_spin_us == 0
+    board.set_handoff_spin_us(20)
+    assert board.handoff_spin_us == 20
+    with pytest.raises(ValueError, match="0 to 1000000"):
+        board.set_handoff_spin_us(-1)
+    with pytest.raises(ValueError, match="0 to 1000000"):
+        board.set_handoff_spin_us(1_000_001)
+    with pytest.raises(TypeError, match="whole number"):
+        board.set_handoff_spin_us(cast(int, 1.5))
+    assert board.handoff_spin_us == 20
+
+    board.close()
+    with pytest.raises(RuntimeError, match="runtime is closed"):
+        _ = board.handoff_spin_us
+    with pytest.raises(RuntimeError, match="runtime is closed"):
+        board.set_handoff_spin_us(20)
+
+
 def test_boot_report_decodes_the_stopped_guest_observation() -> None:
     report = _boot_report({
         "status": "rec",
@@ -317,8 +392,29 @@ def test_boot_report_decodes_the_stopped_guest_observation() -> None:
     assert report["instructions"] == 120
     assert report["menu_node"] == 7
     assert report["pending"] is False
-    with pytest.raises(RuntimeError, match="unknown status"):
+    with pytest.raises(RuntimeError, match="unknown status: 'ready'"):
         _boot_report({"status": "ready"})
+
+
+@pytest.mark.parametrize("status", ["time-limit", "powered-off"])
+def test_boot_report_decodes_every_native_end_of_boot(status: str) -> None:
+    # The native EXR II boot ends with these when its time limit passes or
+    # the camera drops its supply, as an X70 restart does.
+    report = _boot_report({
+        "status": status,
+        "instructions": 1,
+        "virtual_ticks": 1,
+        "ui_mode": 0xFFFFFFFF,
+        "system_mode": 0xFFFFFFFF,
+        "menu_active": 0xFFFFFFFF,
+        "pending_mode": 0xFFFFFFFF,
+        "menu_node": 0xFFFFFFFF,
+        "pending": True,
+        "setup_presses": 0,
+        "translation_cache_size_bytes": 0,
+        "failure": None,
+    })
+    assert report["status"] == status
 
 
 def test_failure_poll_preserves_native_values_without_full_observation() -> None:

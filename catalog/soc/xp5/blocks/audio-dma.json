@@ -1,0 +1,30 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "audio-dma",
+  "base": 4287856640,
+  "size": 4096,
+  "kind": "dma",
+  "interrupts": [
+    {
+      "output": "irq",
+      "line": 253
+    }
+  ],
+  "device": {
+    "model": "audio_dma",
+    "setup_ticks": 1000,
+    "bytes_per_tick": 1,
+    "basis": "audio DMA channel"
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "xe5-112",
+        "xs20-330",
+        "xt5-431"
+      ]
+    }
+  ]
+}

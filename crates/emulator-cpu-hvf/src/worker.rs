@@ -1,7 +1,8 @@
 //! A vCPU never leaves its owning thread. Callbacks execute on the Cpu owner;
 //! while paused for one, this worker serves register/snapshot/stop RPCs.
-use super::{ffi, machine::Machine};
+use super::{NativeExit, ffi, machine::Machine};
 use fujimod_emulator_cpu::{arm64::TranslationState, *};
+use std::num::NonZeroU64;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
@@ -10,33 +11,232 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 mod portable;
+const SCTLR_NATIVE_RES1: u64 = (1 << 7) | (1 << 8);
+
+/// Two loaded registers, optional base writeback, and the next PC.
+pub type MmioUpdates = arrayvec::ArrayVec<(Register, u64), 4>;
 
 pub enum Op {
+    ConfigureAarch64Model(arm64::cortex_a53::Config),
+    PollLoops(bool),
     Read(Register),
     Write(Register, Vec<u8>),
     Translate(u64, Access),
     Snapshot,
-    Restore(Registers),
+    Restore(Box<Registers>),
     Interrupt(Interrupt, bool),
-    Run(Run, ExecutionPolicy, bool, mpsc::Sender<Event>),
+    Run(Run, ExecutionPolicy, bool, Option<Arc<NativeCohort>>),
+    RunToNativeExit,
+    StepCodeWrite,
     Resume(bool),
+    /// Resume an ordered synchronous run without waiting for a separate ack.
+    RunResume(bool),
+    /// Retire a parked guest MMIO access: write these registers (loaded
+    /// values, base writeback and the next PC), then continue the run.
+    CompleteMmio(MmioUpdates),
+    /// Complete MMIO in an ordered synchronous run; failures reach Event::Done.
+    RunCompleteMmio(MmioUpdates),
+    /// Device-published reads this vCPU may serve without its owner.
+    FastWindows(Vec<FastWindow>),
     Shutdown,
+}
+/// One readable MMIO window with device-published reads. `offset` maps a
+/// physical address to the callback offset space, as in the owner's window.
+#[derive(Clone)]
+pub struct FastWindow {
+    pub base: u64,
+    pub end: u64,
+    pub offset: u64,
+    /// Sorted by register offset, preserving declaration order within an offset.
+    pub reads: Arc<[FastMmioRead]>,
+    pub permissions: u32,
+    pub shared: Option<Arc<dyn SharedMmio>>,
+}
+impl FastWindow {
+    fn published_read(
+        &self,
+        offset: u64,
+        size: u32,
+        tick: Option<u64>,
+    ) -> Option<(u64, Option<u64>)> {
+        let first = self
+            .reads
+            .partition_point(|read| read.register_offset < offset);
+        self.reads[first..]
+            .iter()
+            .take_while(|read| read.register_offset == offset)
+            .find_map(|read| read.held_at(offset, size, tick))
+    }
+}
+/// One decoded transfer of a trapped load/store, translated on the vCPU
+/// thread. `ram` marks a transfer that touches mapped RAM; the owner then
+/// returns the trap to the framework as before.
+pub struct MmioTransfer {
+    pub physical: u64,
+    pub size: u8,
+    pub register: u8,
+    pub signed: bool,
+    pub wide: bool,
+    pub ram: bool,
+    /// The store data register's value; zero for loads and XZR.
+    pub store: u64,
+}
+/// A data abort decoded where the vCPU lives. `transfers` holds every
+/// transfer prepared in order; `failure` is the error that stopped
+/// preparation after them (fetch, decode, translation or register read).
+pub struct MmioAccess {
+    pub pc: u64,
+    pub load: bool,
+    pub simd: bool,
+    pub transfers: arrayvec::ArrayVec<MmioTransfer, 2>,
+    pub writeback: Option<(u8, u64)>,
+    pub failure: Option<ExecutionError>,
+    /// A data cache clean by address (`arm64::is_data_cache_clean_by_va`); it has no
+    /// transfers.
+    pub cache_clean: bool,
+}
+impl MmioTransfer {
+    /// The architectural register value of a loaded device word.
+    pub fn loaded(&self, raw: u64) -> u64 {
+        let bits = u32::from(self.size) * 8;
+        let mut value = raw & (u64::MAX >> (64 - bits));
+        if self.signed {
+            let shift = 64 - bits;
+            value = ((value << shift) as i64 >> shift) as u64;
+        }
+        if !self.wide {
+            value &= u32::MAX as u64;
+        }
+        value
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct IsvMmio {
+    physical: u64,
+    size: u8,
+    register: u8,
+    load: bool,
+    signed: bool,
+    wide: bool,
+}
+
+impl IsvMmio {
+    fn transfer(self) -> MmioTransfer {
+        MmioTransfer {
+            physical: self.physical,
+            size: self.size,
+            register: self.register,
+            signed: self.signed,
+            wide: self.wide,
+            ram: false,
+            store: 0,
+        }
+    }
+}
+
+/// Use the ISS only when the stage-2 data abort describes a scalar transfer
+/// and HVF supplied the faulting IPA. The instruction decoder handles the
+/// remaining cases, including writeback, pair, SIMD, and cache maintenance.
+fn decode_mmio_from_esr(trap: &Trap) -> Option<IsvMmio> {
+    let syndrome = trap.syndrome;
+    const ISV: u64 = 1 << 24;
+    const FNV_EA_CM_S1PTW: u64 = 0xf << 7;
+    if syndrome >> 26 != 0x24
+        || syndrome & ISV == 0
+        || syndrome & FNV_EA_CM_S1PTW != 0
+        || !(0x04..=0x0f).contains(&(syndrome & 0x3f))
+    {
+        return None;
+    }
+    let size = 1u8 << ((syndrome >> 22) & 3);
+    let load = syndrome & (1 << 6) == 0;
+    let signed = syndrome & (1 << 21) != 0;
+    let wide = syndrome & (1 << 15) != 0;
+    if (trap.physical_address & 0xfff) + u64::from(size) > 0x1000
+        || (size == 8 && (!wide || signed))
+        || (size < 8 && !signed && wide)
+        || (signed && (!load || (size == 4 && !wide)))
+    {
+        return None;
+    }
+    Some(IsvMmio {
+        physical: trap.physical_address,
+        size,
+        register: ((syndrome >> 16) & 0x1f) as u8,
+        load,
+        signed,
+        wide,
+    })
+}
+
+fn fast_counter_read(
+    syndrome: u64,
+    clock: Clock,
+    progress: u64,
+    counters: FastCounters,
+) -> Option<(u32, u64)> {
+    if syndrome >> 26 != 0x18 || syndrome & 1 == 0 {
+        return None;
+    }
+    let register = arm::SystemRegister::from_trap_syndrome(syndrome)
+        .encoding()
+        .ok()?;
+    let now = || clock.after(progress).ok().map(|clock| clock.now);
+    let value = match register {
+        0xdf00 => counters.counter_hz,
+        0xdf01 => {
+            architectural_counter_count(now()?, counters.counter_hz, counters.ticks_per_second)
+                .ok()?
+        }
+        0xdce8 => counters.pmu_raw(now()?).ok()? as u64,
+        _ => return None,
+    };
+    Some((((syndrome >> 5) & 31) as u32, value))
+}
+
+/// Allocated A64 prefetch forms have no modeled memory write. Keep this
+/// narrower than the load/store decoder's rejection set: reserved encodings
+/// and unsupported store families must retain conservative invalidation.
+fn is_prefetch(word: u32) -> bool {
+    word & 0xff00_0000 == 0xd800_0000 // PRFM literal.
+        || word & 0xffc0_0000 == 0xf980_0000 // PRFM unsigned immediate.
+        || word & 0xffe0_0c00 == 0xf880_0000 // PRFUM unscaled immediate.
+        || word & 0xffe0_4c00 == 0xf8a0_4800 // PRFM register, option<1> = 1.
+}
+
+fn zero_block(address: u64, dczid: u64) -> (u64, usize) {
+    // DCZID.BS encodes log2(block size in 32-bit words).
+    let bytes = 4_usize << (dczid & 15);
+    (address & !(bytes as u64 - 1), bytes)
+}
+
+pub fn base_register(r: u8) -> Register {
+    if r == 31 {
+        Register::Sp
+    } else {
+        Register::X(r)
+    }
 }
 pub enum Value {
     Empty,
     Bytes(Vec<u8>),
     Address(u64),
-    Registers(Registers),
-    Exit(Result<Exit, ExecutionError>),
-}
-pub struct Command {
-    pub op: Op,
-    pub reply: mpsc::Sender<Result<Value, String>>,
+    Registers(Box<Registers>),
+    NativeExit(NativeExit),
+    CodeWriteStep(Option<Trap>),
 }
 pub enum Event {
     Before(u64),
-    Trap(Trap),
-    Done,
+    /// Any other architectural trap; the worker returns it from the run.
+    Trap,
+    /// A data abort with its instruction already decoded by the worker.
+    Mmio(Trap, MmioAccess),
+    CodeWrite(Trap),
+    CodeWritten {
+        address: u64,
+        size: usize,
+    },
+    Done(Result<Exit, ExecutionError>),
 }
 #[derive(Clone)]
 pub struct Registers {
@@ -45,6 +245,39 @@ pub struct Registers {
     system: Vec<(u16, u64)>,
     interrupts: [bool; 2],
     exclusive: fujimod_emulator_cpu::exclusive::Saved,
+    model: Option<arm64::cortex_a53::State>,
+}
+impl Registers {
+    pub(super) fn validate_affinity(&self, expected: Option<u64>) -> Result<(), String> {
+        if self.model.as_ref().map(|model| model.mpidr()) != expected {
+            return Err("HVF snapshot AArch64 model affinity differs".into());
+        }
+        Ok(())
+    }
+    pub(super) fn validate_model(
+        &self,
+        expected: Option<arm64::cortex_a53::Config>,
+    ) -> Result<(), String> {
+        if self.model.as_ref().map(|model| model.config()) != expected {
+            return Err("HVF snapshot AArch64 model configuration differs".into());
+        }
+        if let Some(model) = &self.model {
+            model.validate()?;
+            if !matches!(self.core[ffi::PSTATE as usize] & 0x1f, 4 | 5) {
+                return Err("HVF modeled snapshot requires AArch64 EL1 state".into());
+            }
+            for &register in &[ffi::SCTLR, 0xd000] {
+                let mut saved = model.clone();
+                let value = saved
+                    .access(register, None)?
+                    .ok_or("missing modeled register")?;
+                if !self.system.contains(&(register, value)) {
+                    return Err("HVF snapshot modeled register state differs".into());
+                }
+            }
+        }
+        Ok(())
+    }
 }
 // Architecturally writable EL1 state. Excludes device/GIC acknowledgments,
 // read-only feature registers and the backend's debug instrumentation.
@@ -52,11 +285,87 @@ const SYSTEM: &[u16] = &[
     0xc080, 0xc082, 0xc100, 0xc101, 0xc102, 0xc200, 0xc201, 0xc208, 0xc288, 0xc289, 0xc290, 0xc300,
     0xc3a0, 0xc510, 0xc518, 0xc600, 0xc681, 0xc684, 0xc708, 0xd000, 0xde82, 0xde83, 0xe208,
 ];
+/// A Mach scheduling policy owned by the vCPU thread. Multicast peers
+/// need overlapping host execution to make progress through shared memory.
+struct RealtimeCohortWorker(u32);
+
+impl RealtimeCohortWorker {
+    fn enter(timebase: ffi::MachTimebaseInfo) -> Option<Self> {
+        let thread = unsafe { ffi::pthread_mach_thread_np(ffi::pthread_self()) };
+        // Reserve one native window with room for its entry and exit work.
+        let computation = u32::try_from(mach_deadline(0, 200_000, timebase)).ok()?;
+        let constraint = u32::try_from(mach_deadline(0, 300_000, timebase)).ok()?;
+        let policy = ffi::MachTimeConstraintPolicy {
+            period: 0,
+            computation,
+            constraint,
+            preemptible: 1,
+        };
+        let status = unsafe {
+            ffi::thread_policy_set(
+                thread,
+                ffi::THREAD_TIME_CONSTRAINT_POLICY,
+                std::ptr::from_ref(&policy).cast(),
+                (size_of::<ffi::MachTimeConstraintPolicy>() / size_of::<std::ffi::c_int>()) as u32,
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        Some(Self(thread))
+    }
+}
+
+impl Drop for RealtimeCohortWorker {
+    fn drop(&mut self) {
+        unsafe {
+            ffi::thread_policy_set(self.0, ffi::THREAD_STANDARD_POLICY, std::ptr::null(), 0);
+            // The time-constraint policy clears the thread's QoS class.
+            ffi::pthread_set_qos_class_self_np(ffi::QOS_CLASS_USER_INTERACTIVE, 0);
+        }
+    }
+}
+
+pub struct NativeCohort {
+    pub start: Arc<RunStart>,
+    members: Mutex<Vec<u64>>,
+    reservation_unavailable: AtomicBool,
+}
+
+impl NativeCohort {
+    pub fn new(start: Arc<RunStart>) -> Self {
+        Self {
+            start,
+            members: Mutex::new(Vec::new()),
+            reservation_unavailable: AtomicBool::new(false),
+        }
+    }
+
+    pub fn add(&self, cpu: u64) {
+        self.members.lock().unwrap().push(cpu);
+    }
+
+    fn close(&self) -> Result<(), String> {
+        if self.start.close() {
+            let members = self.members.lock().unwrap();
+            unsafe {
+                ffi::check(
+                    ffi::hv_vcpus_exit(members.as_ptr(), members.len() as u32),
+                    "close vCPU cohort",
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct Shared {
+    pub(super) execution_counters: Option<ExecutionCounters>,
     pub stop: AtomicBool,
     pub native_active: AtomicBool,
     pub deadline: AtomicBool,
     pub progress: AtomicU64,
+    interactive_time_scale_override: Option<u64>,
     pub limit: AtomicU64,
     /// Wall time the timer thread waits before it interrupts the vCPU again. The
     /// worker shrinks it to the execution budget still left after a preemption.
@@ -67,16 +376,84 @@ pub struct Shared {
     pub budget_generation: AtomicU64,
     pub budget_shutdown: AtomicBool,
     pub budget_timer_kqueue: AtomicI32,
-    pub budget_lock: Mutex<()>,
+    pub budget_lock: Mutex<Option<Arc<NativeCohort>>>,
+    /// The owner's guest-clock anchor for the next run. Interactive runs
+    /// evaluate clocked device reads at anchor + executed time.
+    pub guest_clock: Mutex<Option<(Clock, NonZeroU64)>>,
+    pub fast_counters: Mutex<Option<FastCounters>>,
+    pub interrupt_pins: Arc<InterruptPins>,
+    pub interrupt_registers: std::sync::OnceLock<Arc<dyn InterruptRegisterPort>>,
+    /// PC and PSTATE as the worker hands control to its owner: before each
+    /// event, run completion and command reply. They stay exact until the
+    /// owner lets the vCPU execute again, so the owner reads them without a
+    /// worker round trip. `parked_valid` is false when publishing failed.
+    pub parked_pc: AtomicU64,
+    pub parked_pstate: AtomicU64,
+    pub parked_valid: AtomicBool,
     run_wakeup: Mutex<Option<RunWakeup>>,
+}
+pub(super) struct ExecutionCounters {
+    exit_reasons: [AtomicU64; 4],
+    exception_classes: [AtomicU64; 64],
+    elapsed_ns: AtomicU64,
+}
+macro_rules! exception_class_counter_names {
+    ($($ec:literal),+ $(,)?) => {
+        [$(concat!("hv_vcpu_run_exit_reason_1_esr_ec_", stringify!($ec))),+]
+    };
+}
+pub(super) const EXCEPTION_CLASS_COUNTER_NAMES: [&str; 64] = exception_class_counter_names![
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
+    0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f,
+    0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f,
+];
+impl Default for ExecutionCounters {
+    fn default() -> Self {
+        Self {
+            exit_reasons: std::array::from_fn(|_| AtomicU64::new(0)),
+            exception_classes: std::array::from_fn(|_| AtomicU64::new(0)),
+            elapsed_ns: AtomicU64::new(0),
+        }
+    }
+}
+impl ExecutionCounters {
+    fn record_exit(&self, reason: u32, exception_class: Option<u8>) {
+        let index = match reason {
+            0 => 0,
+            1 => 1,
+            2 => 2,
+            _ => 3,
+        };
+        self.exit_reasons[index].fetch_add(1, Ordering::Relaxed);
+        if let Some(ec) = exception_class {
+            self.exception_classes[usize::from(ec)].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    pub(super) fn exit_reason(&self, index: usize) -> u64 {
+        self.exit_reasons[index].load(Ordering::Relaxed)
+    }
+    pub(super) fn exception_class(&self, ec: usize) -> u64 {
+        self.exception_classes[ec].load(Ordering::Relaxed)
+    }
+    pub(super) fn elapsed_ns(&self) -> u64 {
+        self.elapsed_ns.load(Ordering::Relaxed)
+    }
 }
 impl Default for Shared {
     fn default() -> Self {
         Self {
+            execution_counters: std::env::var_os("FUJIMOD_EXECUTION_COUNTERS")
+                .is_some()
+                .then(ExecutionCounters::default),
             stop: AtomicBool::new(false),
             native_active: AtomicBool::new(false),
             deadline: AtomicBool::new(false),
             progress: AtomicU64::new(0),
+            interactive_time_scale_override: std::env::var("FUJIMOD_HVF_TIME_SCALE")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .map(|scale| scale.clamp(1, 16)),
             limit: AtomicU64::new(u64::MAX),
             wake_limit_ns: AtomicU64::new(u64::MAX),
             measured: AtomicBool::new(false),
@@ -85,7 +462,14 @@ impl Default for Shared {
             budget_generation: AtomicU64::new(0),
             budget_shutdown: AtomicBool::new(false),
             budget_timer_kqueue: AtomicI32::new(-1),
-            budget_lock: Mutex::new(()),
+            budget_lock: Mutex::new(None),
+            guest_clock: Mutex::new(None),
+            fast_counters: Mutex::new(None),
+            interrupt_pins: Arc::default(),
+            interrupt_registers: std::sync::OnceLock::new(),
+            parked_pc: AtomicU64::new(0),
+            parked_pstate: AtomicU64::new(0),
+            parked_valid: AtomicBool::new(false),
             run_wakeup: Mutex::new(None),
         }
     }
@@ -174,9 +558,13 @@ impl Drop for BudgetTimer {
 pub struct BudgetRun(Arc<Shared>);
 
 impl BudgetRun {
-    pub fn start(shared: Arc<Shared>) -> Result<Self, String> {
+    fn start(
+        shared: Arc<Shared>,
+        scale: u64,
+        cohort: Option<Arc<NativeCohort>>,
+    ) -> Result<Self, String> {
         {
-            let _guard = shared
+            let mut active_cohort = shared
                 .budget_lock
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -188,9 +576,11 @@ impl BudgetRun {
             shared
                 .budget_start_ticks
                 .store(unsafe { ffi::mach_absolute_time() }, Ordering::Release);
-            shared
-                .wake_limit_ns
-                .store(shared.limit.load(Ordering::Acquire), Ordering::Release);
+            shared.wake_limit_ns.store(
+                guest_to_host_wait_ns(shared.limit.load(Ordering::Acquire), scale),
+                Ordering::Release,
+            );
+            *active_cohort = cohort;
             shared.budget_active.store(true, Ordering::Release);
             shared.budget_generation.fetch_add(1, Ordering::AcqRel);
         }
@@ -209,16 +599,16 @@ impl BudgetRun {
 
 impl Drop for BudgetRun {
     fn drop(&mut self) {
-        {
-            let _guard = self
-                .0
-                .budget_lock
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.0.budget_active.store(false, Ordering::Release);
-            self.0.budget_generation.fetch_add(1, Ordering::AcqRel);
-        }
-        let _ = self.0.notify_budget_change();
+        let mut cohort = self
+            .0
+            .budget_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // An expiry for this generation is now harmless. The next run or
+        // shutdown wakes the timer to replace or remove any pending event.
+        self.0.budget_active.store(false, Ordering::Release);
+        self.0.budget_generation.fetch_add(1, Ordering::AcqRel);
+        *cohort = None;
     }
 }
 
@@ -314,7 +704,10 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 ident: generation,
                 filter: ffi::EVFILT_TIMER,
                 flags: ffi::EV_ADD | ffi::EV_ENABLE | ffi::EV_ONESHOT,
-                fflags: ffi::NOTE_MACHTIME | ffi::NOTE_ABSOLUTE,
+                // A core can stay inside HVF through a whole budget without
+                // an exit. Timer coalescing lets it overrun and holds up the
+                // other workers at the window boundary.
+                fflags: ffi::NOTE_MACHTIME | ffi::NOTE_ABSOLUTE | ffi::NOTE_CRITICAL,
                 data: mach_deadline(start_ticks, limit_ns, timebase).min(i64::MAX as u64) as i64,
                 udata: std::ptr::null_mut(),
             };
@@ -370,7 +763,7 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 armed_generation = None;
                 fired_generation = Some(fired);
             }
-            let _guard = shared
+            let cohort = shared
                 .budget_lock
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -380,8 +773,12 @@ fn budget_timer(cpu: u64, shared: Arc<Shared>, ready: mpsc::Sender<Result<(), St
                 && !shared.deadline.load(Ordering::Acquire)
             {
                 shared.deadline.store(true, Ordering::Release);
-                unsafe {
-                    let _ = ffi::hv_vcpus_exit(&cpu, 1);
+                if let Some(cohort) = &*cohort {
+                    let _ = cohort.close();
+                } else {
+                    unsafe {
+                        let _ = ffi::hv_vcpus_exit(&cpu, 1);
+                    }
                 }
             }
         } else if ready_events
@@ -425,28 +822,114 @@ fn submit_kqueue_change(queue: i32, event: &ffi::Kevent) -> Result<(), String> {
 
 const BUDGET_USER_IDENT: u64 = 0;
 
+fn mach_nanoseconds(ticks: u64, timebase: ffi::MachTimebaseInfo) -> u64 {
+    let ns = u128::from(ticks) * u128::from(timebase.numer) / u128::from(timebase.denom);
+    ns.min(u128::from(u64::MAX)) as u64
+}
 fn mach_deadline(start: u64, limit_ns: u64, timebase: ffi::MachTimebaseInfo) -> u64 {
     let numerator = u128::from(limit_ns) * u128::from(timebase.denom);
     let ticks = numerator.div_ceil(u128::from(timebase.numer));
     start.saturating_add(ticks.min(u128::from(u64::MAX)) as u64)
 }
+fn host_to_guest_ns(host_ns: u64, scale: u64) -> u64 {
+    host_ns.saturating_mul(scale.max(1))
+}
+
+fn guest_to_host_wait_ns(guest_ns: u64, scale: u64) -> u64 {
+    if guest_ns == u64::MAX {
+        u64::MAX
+    } else {
+        guest_ns.div_ceil(scale.max(1)).max(1)
+    }
+}
+
 struct Processor {
     cpu: u64,
+    /// Native DC ZVA geometry from the configuration that created this vCPU.
+    dczid: u64,
     monitor: fujimod_emulator_cpu::exclusive::Owner,
     exit: *const ffi::Exit,
     vm: Arc<Machine>,
     shared: Arc<Shared>,
     interrupts: [bool; 2],
+    fast_windows: Vec<FastWindow>,
+    timebase: ffi::MachTimebaseInfo,
+    cohort_reservation: Option<RealtimeCohortWorker>,
+    /// Upper bound on the count a guest could have read in a previous run.
+    virtual_counter_floor: u64,
+    reply: mpsc::SyncSender<Result<Value, String>>,
+    /// Host-only diagnostic: with `FUJIMOD_ACCESS_HISTOGRAM` set, device
+    /// reads served in place, by physical address and PC.
+    fast_read_histogram: std::cell::RefCell<Option<std::collections::HashMap<(u64, u64), u64>>>,
+    /// Caller-selected permission to accelerate proven Interactive poll rounds.
+    poll_rounds: bool,
+    poll: Option<PollRound>,
+    /// Counters: rounds skipped to a device change or the end of a run, and
+    /// the guest nanoseconds they charged.
+    poll_skips: u64,
+    poll_skipped_ns: u64,
+    model: std::cell::RefCell<Option<arm64::cortex_a53::State>>,
+    has_executed: std::cell::Cell<bool>,
+}
+/// A device read served in place: the load's PC and physical address, the
+/// value and the first tick at which a scheduled device event may change it.
+struct Served {
+    pc: u64,
+    address: u64,
+    value: u64,
+    until: Option<u64>,
+}
+/// The last device read an interactive run served in place, as the start of
+/// a poll round. Firmware that waits for a device reads its status in a
+/// loop; a round from the read back to it that only computes in registers
+/// (`a64_round::round_is_pure`) has no input but the registers and the
+/// value. When two consecutive reads, with no owner callback between them,
+/// are of the same address at the same PC, return the same clocked value
+/// and find X0-X30, SP and PSTATE the same, and the round between them is
+/// pure, every later round repeats it until the value can change. The run
+/// then charges the guest time up to that tick, or to its limit, instead of
+/// executing those rounds. The round's length is found once by
+/// single-stepping it. Host-only: only interactive runs, which are not
+/// repeatable, skip rounds.
+struct PollRound {
+    pc: u64,
+    address: u64,
+    value: u64,
+    registers: [u64; 33],
+    /// The traced round's proof, once made.
+    proven: Option<bool>,
 }
 impl Processor {
-    fn create(vm: Arc<Machine>, shared: Arc<Shared>) -> Result<Self, String> {
+    fn create(
+        vm: Arc<Machine>,
+        shared: Arc<Shared>,
+        reply: mpsc::SyncSender<Result<Value, String>>,
+    ) -> Result<Self, String> {
+        let mut timebase = ffi::MachTimebaseInfo::default();
+        let result = unsafe { ffi::mach_timebase_info(&mut timebase) };
+        if result != 0 || timebase.numer == 0 || timebase.denom == 0 {
+            return Err(format!("read Mach timebase: {result}"));
+        }
         let mut cpu = 0;
         let mut exit = std::ptr::null();
+        let mut dczid = 0;
         unsafe {
-            ffi::check(
-                ffi::hv_vcpu_create(&mut cpu, &mut exit, std::ptr::null()),
-                "create vCPU",
-            )?;
+            let config = ffi::hv_vcpu_config_create();
+            if config.is_null() {
+                return Err("HVF create vCPU configuration returned null".into());
+            }
+            let configured = ffi::check(
+                ffi::hv_vcpu_config_get_feature_reg(config, ffi::FEATURE_DCZID_EL0, &mut dczid),
+                "read configured DCZID_EL0",
+            )
+            .and_then(|()| {
+                ffi::check(
+                    ffi::hv_vcpu_create(&mut cpu, &mut exit, config),
+                    "create vCPU",
+                )
+            });
+            ffi::os_release(config);
+            configured?;
         }
         let monitor = vm
             .monitors
@@ -464,11 +947,26 @@ impl Processor {
         };
         let p = Self {
             cpu,
+            dczid,
             monitor,
             exit,
             vm,
             shared,
             interrupts: [false; 2],
+            fast_windows: Vec::new(),
+            timebase,
+            cohort_reservation: None,
+            virtual_counter_floor: 0,
+            reply,
+            fast_read_histogram: std::cell::RefCell::new(
+                std::env::var_os("FUJIMOD_ACCESS_HISTOGRAM").map(|_| Default::default()),
+            ),
+            poll_rounds: true,
+            poll: None,
+            poll_skips: 0,
+            poll_skipped_ns: 0,
+            model: Default::default(),
+            has_executed: Default::default(),
         };
         unsafe {
             ffi::check(
@@ -517,6 +1015,111 @@ impl Processor {
             )
         }
     }
+    fn model_el1(&self) -> Result<(), String> {
+        if !matches!(self.reg(ffi::PSTATE)? & 0x1f, 4 | 5) {
+            return Err("configured AArch64 model supports AArch64 EL1 execution only".into());
+        }
+        Ok(())
+    }
+    fn configure_model(&self, config: arm64::cortex_a53::Config) -> Result<(), String> {
+        if self.has_executed.get() || self.model.borrow().is_some() {
+            return Err("AArch64 model must be configured once before execution".into());
+        }
+        self.model_el1()?;
+        let model = arm64::cortex_a53::State::with_affinity(
+            config,
+            self.sys(ffi::SCTLR)?,
+            self.sys(arm64::cortex_a53::MPIDR_EL1)?,
+        )?;
+        self.set_sys(ffi::SCTLR, model.sctlr() | SCTLR_NATIVE_RES1)?;
+        *self.model.borrow_mut() = Some(model);
+        Ok(())
+    }
+    /// ITD/SED control AArch32 EL0, which this bounded model cannot execute.
+    /// Native hosts without AArch32 force these bits to one. Preserve guest
+    /// state separately and project only those inert bits to the native CPU.
+    fn model_access(&self, register: u16, value: Option<u64>) -> Result<Option<u64>, String> {
+        let Some(mut next) = self.model.borrow().clone() else {
+            return Ok(None);
+        };
+        let result = next.access(register, value)?;
+        if result.is_some() && value.is_some() {
+            if register == ffi::SCTLR {
+                self.set_sys(ffi::SCTLR, next.sctlr() | SCTLR_NATIVE_RES1)?;
+            }
+            *self.model.borrow_mut() = Some(next);
+        }
+        Ok(result)
+    }
+    fn check_native_model(&self) -> Result<(), String> {
+        if let Some(model) = self.model.borrow().as_ref() {
+            self.model_el1()?;
+            if (self.sys(ffi::SCTLR)? ^ model.sctlr()) & !SCTLR_NATIVE_RES1 != 0 {
+                return Err("native SCTLR differs from the configured AArch64 model".into());
+            }
+        }
+        Ok(())
+    }
+    fn model_instruction(&self, word: u32, pc: u64) -> Result<bool, String> {
+        if word & 0xffd0_0000 != 0xd510_0000 || self.model.borrow().is_none() {
+            return Ok(false);
+        }
+        let register = (word >> 5) as u16;
+        if !arm64::cortex_a53::State::register(register) {
+            return Ok(false);
+        }
+        self.model_el1()?;
+        let rt = word & 31;
+        let read = word & (1 << 21) != 0;
+        let value = if read {
+            None
+        } else {
+            Some(if rt == 31 { 0 } else { self.reg(rt)? })
+        };
+        let result = self
+            .model_access(register, value)?
+            .ok_or("missing AArch64 model register")?;
+        if read && rt != 31 {
+            self.set_reg(rt, result)?;
+        }
+        self.set_reg(ffi::PC, pc.wrapping_add(4))?;
+        self.shared.progress.fetch_add(1, Ordering::Relaxed);
+        Ok(true)
+    }
+    #[inline]
+    fn run_vcpu(&self, operation: &'static str) -> Result<(), String> {
+        let _native = self
+            .vm
+            .native_execution
+            .read()
+            .map_err(|_| "HVF execution gate poisoned")?;
+        self.run_native(operation)
+    }
+
+    #[inline]
+    fn run_native(&self, operation: &'static str) -> Result<(), String> {
+        self.has_executed.set(true);
+        let Some(counters) = self.shared.execution_counters.as_ref() else {
+            unsafe { ffi::check(ffi::hv_vcpu_run(self.cpu), operation)? };
+            return self.check_native_model();
+        };
+
+        // This interval brackets only hv_vcpu_run, including time spent executing guest code.
+        let started = Instant::now();
+        let result = unsafe { ffi::hv_vcpu_run(self.cpu) };
+        let elapsed_ns = started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+        counters.elapsed_ns.fetch_add(elapsed_ns, Ordering::Relaxed);
+        ffi::check(result, operation)?;
+        self.check_native_model()?;
+        let reason = unsafe { (*self.exit).reason };
+        let exception_class = if reason == 1 {
+            Some(((unsafe { (*self.exit).exception.syndrome } >> 26) & 0x3f) as u8)
+        } else {
+            None
+        };
+        counters.record_exit(reason, exception_class);
+        Ok(())
+    }
     fn sp(&self) -> Result<u16, String> {
         Ok(if self.reg(ffi::PSTATE)? & 1 == 0 {
             ffi::SP0
@@ -545,6 +1148,20 @@ impl Processor {
             || id == 0xc230
             || (r.op0 == 3 && r.op1 == 0 && r.crn == 12 && (8..=15).contains(&r.crm))
     }
+    /// Publish the PC and PSTATE the owner may read while this vCPU waits.
+    fn publish_parked(&self) {
+        let pc = self.reg(ffi::PC);
+        let pstate = self.reg(ffi::PSTATE);
+        if let (Ok(pc), Ok(pstate)) = (pc, pstate) {
+            self.shared.parked_pc.store(pc, Ordering::Relaxed);
+            self.shared
+                .parked_pstate
+                .store(pstate & !(1 << 21), Ordering::Relaxed);
+            self.shared.parked_valid.store(true, Ordering::Release);
+        } else {
+            self.shared.parked_valid.store(false, Ordering::Release);
+        }
+    }
     fn read(&self, r: Register) -> Result<Vec<u8>, String> {
         if let Some(id) = Self::id(r) {
             let value = self.reg(id)?
@@ -559,6 +1176,9 @@ impl Processor {
             Register::Sp => Ok(self.sys(self.sp()?)?.to_le_bytes().to_vec()),
             Register::Arm64System(r) => {
                 let id = r.encoding()?;
+                if let Some(value) = self.model_access(id, None)? {
+                    return Ok(value.to_le_bytes().to_vec());
+                }
                 if id == ffi::MDSCR {
                     return Ok(0u64.to_le_bytes().to_vec());
                 }
@@ -607,6 +1227,9 @@ impl Processor {
             Register::Sp => self.set_sys(self.sp()?, value),
             Register::Arm64System(r) => {
                 let id = r.encoding()?;
+                if self.model_access(id, Some(value))?.is_some() {
+                    return Ok(());
+                }
                 if id == ffi::MDSCR {
                     return if value == 0 {
                         Ok(())
@@ -623,11 +1246,19 @@ impl Processor {
         }
     }
     fn translation(&self) -> Result<TranslationState, String> {
+        let sctlr = self.sys(ffi::SCTLR)?;
+        let (tcr, ttbr0, ttbr1) = if sctlr & 1 != 0 {
+            (self.sys(ffi::TCR)?, self.sys(0xc100)?, self.sys(0xc101)?)
+        } else {
+            // With the MMU disabled, walk() checks the exception level and
+            // returns the input address before consulting any table register.
+            (0, 0, 0)
+        };
         Ok(TranslationState {
-            sctlr: self.sys(ffi::SCTLR)?,
-            tcr: self.sys(ffi::TCR)?,
-            ttbr0: self.sys(0xc100)?,
-            ttbr1: self.sys(0xc101)?,
+            sctlr,
+            tcr,
+            ttbr0,
+            ttbr1,
             pstate: self.reg(ffi::PSTATE)?,
         })
     }
@@ -640,7 +1271,7 @@ impl Processor {
         self.translation()?
             .translate(va, access, |a| self.table_word(a))
     }
-    fn exclusive(&self, pc: u64, d: arm64::Exclusive) -> Result<(), String> {
+    fn exclusive(&self, pc: u64, d: arm64::Exclusive) -> Result<Option<Event>, String> {
         let address = if d.base == 31 {
             self.sys(self.sp()?)?
         } else {
@@ -664,6 +1295,7 @@ impl Processor {
         }
         self.vm.check_access(pa, size, if d.load { 1 } else { 2 })?;
         let mut bytes = [0; 16];
+        let mut event = None;
         if d.load {
             self.vm
                 .exclusive_load(self.monitor, pa, &mut bytes[..size])?;
@@ -696,17 +1328,33 @@ impl Processor {
                 std::sync::atomic::fence(Ordering::Release);
             }
             let success = self.vm.exclusive_store(self.monitor, pa, &bytes[..size])?;
+            if success && self.vm.is_code_page(pa) {
+                event = Some(Event::CodeWritten { address: pa, size });
+            }
             if d.status != 31 {
                 self.set_reg(d.status as u32, u64::from(!success))?;
             }
         }
-        self.set_reg(ffi::PC, pc.wrapping_add(4))
+        self.set_reg(ffi::PC, pc.wrapping_add(4))?;
+        Ok(event)
+    }
+    fn native_write_range(&self, mut address: u64, mut bytes: usize) -> Result<(), String> {
+        while bytes != 0 {
+            let n = bytes.min(0x1000 - (address & 0xfff) as usize);
+            match self.translate(address, Access::Write) {
+                Ok(pa) => self.vm.written(Some((pa, n)))?,
+                Err(_) => self.vm.written(None)?,
+            }
+            address = address.wrapping_add(n as u64);
+            bytes -= n;
+        }
+        Ok(())
     }
     fn observe_native_write(&self, word: u32, pc: u64) -> Result<(), String> {
         if !self.vm.has_exclusive() {
             return Ok(());
         }
-        if word & 0x0a00_0000 == 0x0800_0000 {
+        if word & 0x0a00_0000 == 0x0800_0000 && !is_prefetch(word) {
             // Decode known scalar/SIMD/pair transfers. Unsupported memory
             // families conservatively lose every reservation before entry.
             match arm64::decode_load_store(word, pc, |r| {
@@ -718,17 +1366,7 @@ impl Processor {
             }) {
                 Ok(d) if !d.load => {
                     for t in d.transfers {
-                        let mut at = t.address;
-                        let mut left = t.size as usize;
-                        while left != 0 {
-                            let n = left.min(0x1000 - (at & 0xfff) as usize);
-                            match self.translate(at, Access::Write) {
-                                Ok(pa) => self.vm.written(Some((pa, n)))?,
-                                Err(_) => self.vm.written(None)?,
-                            }
-                            at = at.wrapping_add(n as u64);
-                            left -= n;
-                        }
+                        self.native_write_range(t.address, t.size as usize)?;
                     }
                 }
                 Ok(_) => (),
@@ -736,7 +1374,10 @@ impl Processor {
             }
         }
         if word & 0xffff_ffe0 == 0xd50b_7420 {
-            self.vm.written(None)?;
+            let rt = word & 31;
+            let address = if rt == 31 { 0 } else { self.reg(rt)? };
+            let (address, bytes) = zero_block(address, self.dczid);
+            self.native_write_range(address, bytes)?;
         } // DC ZVA
         if word == 0xd69f_03e0 || word & 0xff00_0000 == 0xd400_0000 {
             self.vm.clear_exclusive(self.monitor); // ERET / synchronous exception
@@ -744,12 +1385,14 @@ impl Processor {
         Ok(())
     }
     fn snapshot(&self) -> Result<Registers, String> {
+        let (irq, fiq) = self.interrupt_levels();
         let mut out = Registers {
             core: [0; 35],
             vectors: [[0; 16]; 32],
             system: Vec::new(),
-            interrupts: self.interrupts,
+            interrupts: [irq, fiq],
             exclusive: self.vm.save_exclusive(self.monitor),
+            model: self.model.borrow().clone(),
         };
         for (r, v) in out.core.iter_mut().enumerate() {
             *v = self.reg(r as u32)?;
@@ -764,11 +1407,19 @@ impl Processor {
             }
         }
         for &r in SYSTEM {
-            out.system.push((r, self.sys(r)?));
+            out.system.push((
+                r,
+                match self.model_access(r, None)? {
+                    Some(value) => value,
+                    None => self.sys(r)?,
+                },
+            ));
         }
         Ok(out)
     }
     fn restore(&mut self, state: Registers) -> Result<(), String> {
+        state.validate_model(self.model.borrow().as_ref().map(|model| model.config()))?;
+        state.validate_affinity(self.model.borrow().as_ref().map(|model| model.mpidr()))?;
         for (r, v) in state.core.iter().enumerate() {
             self.set_reg(r as u32, *v)?;
         }
@@ -781,16 +1432,41 @@ impl Processor {
             }
         }
         for (r, v) in state.system {
-            self.set_sys(r, v)?;
+            self.set_sys(
+                r,
+                if r == ffi::SCTLR && state.model.is_some() {
+                    v | SCTLR_NATIVE_RES1
+                } else {
+                    v
+                },
+            )?;
         }
+        *self.model.borrow_mut() = state.model;
         self.interrupts = state.interrupts;
+        if self.shared.interrupt_registers.get().is_some() {
+            self.shared
+                .interrupt_pins
+                .publish(state.interrupts[0], state.interrupts[1]);
+        }
+        self.virtual_counter_floor = 0;
         self.vm.restore_exclusive(self.monitor, state.exclusive);
         Ok(())
     }
+    fn interrupt_levels(&self) -> (bool, bool) {
+        if self.shared.interrupt_registers.get().is_some() {
+            self.shared.interrupt_pins.levels()
+        } else {
+            (self.interrupts[0], self.interrupts[1])
+        }
+    }
     fn deliver_interrupt(&self) -> Result<(), String> {
+        let (irq_level, fiq_level) = self.interrupt_levels();
+        if !irq_level && !fiq_level {
+            return Ok(());
+        }
         let pstate = self.reg(ffi::PSTATE)? & !(1 << 21);
-        let fiq = self.interrupts[1] && pstate & (1 << 6) == 0;
-        let irq = self.interrupts[0] && pstate & (1 << 7) == 0;
+        let fiq = fiq_level && pstate & (1 << 6) == 0;
+        let irq = irq_level && pstate & (1 << 7) == 0;
         if !fiq && !irq {
             return Ok(());
         }
@@ -812,23 +1488,40 @@ impl Processor {
         self.set_reg(ffi::PC, self.sys(0xc600)?.wrapping_add(offset))?;
         self.set_reg(ffi::PSTATE, (pstate & 0xf0000000) | 0x3c5)
     }
-    fn paused(&mut self, commands: &mpsc::Receiver<Command>) -> Result<bool, String> {
+    fn paused(&mut self, commands: &mpsc::Receiver<Op>) -> Result<bool, String> {
         loop {
-            let c = commands
-                .recv()
-                .map_err(|_| "HVF owner disconnected in callback")?;
-            if let Op::Resume(handled) = c.op {
-                let _ = c.reply.send(Ok(Value::Empty));
+            let op = handoff_recv(commands).map_err(|_| "HVF owner disconnected in callback")?;
+            if let Op::Resume(handled) = op {
+                let _ = self.reply.send(Ok(Value::Empty));
                 return Ok(handled);
             }
-            if matches!(c.op, Op::Run(..) | Op::Shutdown) {
-                let _ = c
-                    .reply
-                    .send(Err("cannot run/destroy a CPU inside its callback".into()));
-            } else {
-                let result = self.execute(c.op);
-                let _ = c.reply.send(result);
+            if let Op::RunResume(handled) = op {
+                return Ok(handled);
             }
+            if let Op::CompleteMmio(updates) = op {
+                let result = updates
+                    .iter()
+                    .try_for_each(|&(register, value)| self.write(register, &value.to_le_bytes()));
+                let _ = self.reply.send(result.clone().map(|()| Value::Empty));
+                result?;
+                return Ok(true);
+            }
+            if let Op::RunCompleteMmio(updates) = op {
+                updates.iter().try_for_each(|&(register, value)| {
+                    self.write(register, &value.to_le_bytes())
+                })?;
+                return Ok(true);
+            }
+            if matches!(op, Op::Run(..)) {
+                return Err("cannot run a CPU inside its callback".into());
+            }
+            let result = if matches!(op, Op::Shutdown) {
+                Err("cannot destroy a CPU inside its callback".into())
+            } else {
+                self.execute(op)
+            };
+            self.publish_parked();
+            let _ = self.reply.send(result);
         }
     }
     fn run(
@@ -836,24 +1529,334 @@ impl Processor {
         request: Run,
         policy: ExecutionPolicy,
         observe: bool,
-        events: &mpsc::Sender<Event>,
-        commands: &mpsc::Receiver<Command>,
+        start: Option<Arc<NativeCohort>>,
+        events: &mpsc::SyncSender<Event>,
+        commands: &mpsc::Receiver<Op>,
     ) -> Result<Exit, ExecutionError> {
+        if self.model.borrow().is_some() {
+            if policy != ExecutionPolicy::Exact {
+                return Err("configured AArch64 model requires Exact execution on HVF".into());
+            }
+            self.model_el1()?;
+        }
+        if request.instructions != Some(0) {
+            self.has_executed.set(true);
+        }
         match policy {
             ExecutionPolicy::Exact => {
                 let mdscr = self.sys(ffi::MDSCR)?;
                 self.set_sys(ffi::MDSCR, mdscr | 1)?;
                 self.run_exact(request, observe, events, commands)
             }
-            ExecutionPolicy::Interactive => self.run_interactive(request, events, commands),
+            ExecutionPolicy::Interactive => self.run_interactive(request, start, events, commands),
+        }
+    }
+    /// Decode a data abort's instruction where the vCPU state lives, so the
+    /// owner receives one event instead of fetching, decoding and
+    /// translating through register RPCs.
+    fn prepare_mmio(&self) -> MmioAccess {
+        let mut access = MmioAccess {
+            pc: 0,
+            load: false,
+            simd: false,
+            transfers: arrayvec::ArrayVec::new(),
+            writeback: None,
+            failure: None,
+            cache_clean: false,
+        };
+        let result = (|| -> Result<(), ExecutionError> {
+            let pc = self.reg(ffi::PC)?;
+            access.pc = pc;
+            let mut word = [0; 4];
+            // The vCPU is stopped throughout this decode. The instruction
+            // and its data operands share translation controls, while each
+            // address walk reads its own descriptors and checks permissions.
+            let translation = self.translation()?;
+            let pa = translation.translate(pc, Access::Fetch, |a| self.table_word(a))?;
+            self.vm.read(pa, &mut word)?;
+            self.vm.check_access(pa, 4, 4)?;
+            let word = u32::from_le_bytes(word);
+            if arm64::is_data_cache_clean_by_va(word) {
+                access.cache_clean = true;
+                return Ok(());
+            }
+            let decoded = arm64::decode_load_store(word, pc, |r| {
+                if r == 31 {
+                    self.sys(self.sp()?)
+                } else {
+                    self.reg(r as u32)
+                }
+            })
+            .map_err(ExecutionError::InvalidInstruction)?;
+            access.load = decoded.load;
+            access.simd = decoded.simd;
+            access.writeback = decoded.writeback;
+            let kind = if decoded.load {
+                Access::Read
+            } else {
+                Access::Write
+            };
+            for t in decoded.transfers {
+                let physical = translation.translate(t.address, kind, |a| self.table_word(a))?;
+                let ram = self
+                    .vm
+                    .overlaps(physical, physical.saturating_add(t.size as u64))?;
+                let store = if decoded.load || decoded.simd || ram || t.register == 31 {
+                    0
+                } else {
+                    self.reg(t.register as u32)?
+                };
+                access.transfers.push(MmioTransfer {
+                    physical,
+                    size: t.size,
+                    register: t.register,
+                    signed: t.signed,
+                    wide: t.wide,
+                    ram,
+                    store,
+                });
+                if ram {
+                    break;
+                }
+            }
+            Ok(())
+        })();
+        access.failure = result.err();
+        access
+    }
+    fn prepare_mmio_from_isv(&self, isv: IsvMmio) -> Result<MmioAccess, ExecutionError> {
+        let pc = self.reg(ffi::PC)?;
+        let mut transfer = isv.transfer();
+        transfer.ram = self.vm.overlaps(
+            isv.physical,
+            isv.physical.saturating_add(u64::from(isv.size)),
+        )?;
+        if !isv.load && !transfer.ram && isv.register != 31 {
+            transfer.store = self.reg(u32::from(isv.register))?;
+        }
+        let mut transfers = arrayvec::ArrayVec::new();
+        transfers.push(transfer);
+        Ok(MmioAccess {
+            pc,
+            load: isv.load,
+            simd: false,
+            transfers,
+            writeback: None,
+            failure: None,
+            cache_clean: false,
+        })
+    }
+
+    fn fast_mmio_isv(
+        &self,
+        isv: IsvMmio,
+        tick: Option<u64>,
+    ) -> Result<Option<Served>, ExecutionError> {
+        if !isv.load {
+            return Ok(None);
+        }
+        let transfer = isv.transfer();
+        let Some((raw, until)) = self.fast_mmio_value(&transfer, tick)? else {
+            return Ok(None);
+        };
+        self.write_mmio_load(&transfer, raw)?;
+        let pc = self.reg(ffi::PC)?;
+        self.set_reg(ffi::PC, pc.wrapping_add(4))?;
+        Ok(Some(Served {
+            pc,
+            address: transfer.physical,
+            value: raw,
+            until,
+        }))
+    }
+
+    /// Serve a single scalar device load from a published read in an
+    /// interactive run, at this core's guest clock. Anything else, including
+    /// a declined read, stays an owner callback.
+    fn fast_mmio(
+        &self,
+        trap: &Trap,
+        access: &MmioAccess,
+        tick: Option<u64>,
+    ) -> Result<Option<Served>, ExecutionError> {
+        let [t] = access.transfers.as_slice() else {
+            return Ok(None);
+        };
+        if access.failure.is_some()
+            || !access.load
+            || access.simd
+            || t.ram
+            || t.size > 8
+            || t.physical != trap.physical_address
+        {
+            return Ok(None);
+        }
+        let Some((raw, until)) = self.fast_mmio_value(t, tick)? else {
+            return Ok(None);
+        };
+        self.write_mmio_load(t, raw)?;
+        if let Some((r, v)) = access.writeback {
+            self.write(base_register(r), &v.to_le_bytes())?;
+        }
+        self.set_reg(ffi::PC, access.pc.wrapping_add(4))?;
+        Ok(Some(Served {
+            pc: access.pc,
+            address: t.physical,
+            value: raw,
+            // A written-back base register changes every round.
+            until: until.filter(|_| access.writeback.is_none()),
+        }))
+    }
+
+    fn fast_mmio_value(
+        &self,
+        transfer: &MmioTransfer,
+        tick: Option<u64>,
+    ) -> Result<Option<(u64, Option<u64>)>, ExecutionError> {
+        let address = transfer.physical;
+        let Some(end) = address.checked_add(u64::from(transfer.size)) else {
+            return Ok(None);
+        };
+        let at = self
+            .fast_windows
+            .partition_point(|window| window.base <= address);
+        let Some(window) = at
+            .checked_sub(1)
+            .map(|index| &self.fast_windows[index])
+            .filter(|window| end <= window.end && window.permissions & 1 != 0)
+        else {
+            return Ok(None);
+        };
+        if self.vm.overlaps(address, end)? {
+            return Ok(None);
+        }
+        let offset = window.offset + (address - window.base);
+        let value = window.published_read(offset, u32::from(transfer.size), tick);
+        if value.is_some()
+            && let Some(histogram) = self.fast_read_histogram.borrow_mut().as_mut()
+        {
+            let pc = self.reg(ffi::PC).unwrap_or(0);
+            *histogram.entry((address, pc)).or_default() += 1;
+        }
+        Ok(value)
+    }
+
+    fn window_mmio(
+        &self,
+        access: &MmioAccess,
+        tick: Option<u64>,
+    ) -> Result<Option<bool>, ExecutionError> {
+        let (Some(tick), [transfer]) = (tick, access.transfers.as_slice()) else {
+            return Ok(None);
+        };
+        if access.failure.is_some() || access.simd || transfer.ram {
+            return Ok(None);
+        }
+        let address = transfer.physical;
+        let size = u32::from(transfer.size);
+        let index = self
+            .fast_windows
+            .partition_point(|window| window.base <= address);
+        let Some(window) = index.checked_sub(1).map(|index| &self.fast_windows[index]) else {
+            return Ok(None);
+        };
+        let permission = if access.load { 1 } else { 2 };
+        if address
+            .checked_add(u64::from(size))
+            .is_none_or(|end| end > window.end)
+            || window.permissions & permission == 0
+        {
+            return Ok(None);
+        }
+        let Some(port) = &window.shared else {
+            return Ok(None);
+        };
+        let value = (!access.load).then_some(transfer.store);
+        let offset = window.offset + (address - window.base);
+        let Some(result) = port.access_native(tick, offset, size, value) else {
+            return Ok(None);
+        };
+        let (word, stop) = result?;
+        if access.load {
+            self.write_mmio_load(transfer, word)?;
+        }
+        if let Some((register, value)) = access.writeback {
+            self.write(base_register(register), &value.to_le_bytes())?;
+        }
+        self.set_reg(ffi::PC, access.pc.wrapping_add(4))?;
+        Ok(Some(stop))
+    }
+
+    fn window_interrupt_register(&self, syndrome: u64) -> Result<Option<bool>, String> {
+        let Some(port) = self.shared.interrupt_registers.get() else {
+            return Ok(None);
+        };
+        let register = arm::SystemRegister::from_trap_syndrome(syndrome).encoding()?;
+        if !arm64::interrupt_controller_register(register) {
+            return Ok(None);
+        }
+        arm64::validate_framework_register_access(register, self.reg(ffi::PSTATE)?)?;
+        let rt = ((syndrome >> 5) & 31) as u32;
+        let read = syndrome & 1 != 0;
+        let value = if read {
+            None
+        } else if rt == 31 {
+            Some(0)
+        } else {
+            Some(self.reg(rt)?)
+        };
+        // HVF runs guest EL0/1 in the non-secure world.
+        let Some((word, stop)) = port.access(register, value, false, true)? else {
+            return Ok(Some(true));
+        };
+        if read && rt != 31 {
+            self.set_reg(rt, word)?;
+        }
+        self.set_reg(ffi::PC, self.reg(ffi::PC)?.wrapping_add(4))?;
+        Ok(Some(stop))
+    }
+
+    fn write_mmio_load(&self, transfer: &MmioTransfer, raw: u64) -> Result<(), String> {
+        if transfer.register != 31 {
+            self.set_reg(u32::from(transfer.register), transfer.loaded(raw))?;
+        }
+        Ok(())
+    }
+
+    fn fast_sysreg_read(
+        &self,
+        syndrome: u64,
+        clock: Clock,
+        progress: u64,
+        counters: FastCounters,
+    ) -> Result<bool, ExecutionError> {
+        let Some((rt, value)) = fast_counter_read(syndrome, clock, progress, counters) else {
+            return Ok(false);
+        };
+        if rt != 31 {
+            self.set_reg(rt, value)?;
+        }
+        self.set_reg(ffi::PC, self.reg(ffi::PC)?.wrapping_add(4))?;
+        Ok(true)
+    }
+
+    /// Report an architectural trap; data aborts carry their decoded access.
+    fn trap_event(&self, trap: Trap) -> Event {
+        if self.vm.is_code_write(trap) {
+            Event::CodeWrite(trap)
+        } else if matches!(trap.syndrome >> 26, 0x24 | 0x25) {
+            Event::Mmio(trap, self.prepare_mmio())
+        } else {
+            Event::Trap
         }
     }
     fn send_event(
         &self,
-        events: &mpsc::Sender<Event>,
+        events: &mpsc::SyncSender<Event>,
         event: Event,
         disconnected: &'static str,
     ) -> Result<(), ExecutionError> {
+        self.publish_parked();
         events
             .send(event)
             .map_err(|_| ExecutionError::Backend(disconnected.into()))?;
@@ -864,8 +1867,8 @@ impl Processor {
         &mut self,
         request: Run,
         observe: bool,
-        events: &mpsc::Sender<Event>,
-        commands: &mpsc::Receiver<Command>,
+        events: &mpsc::SyncSender<Event>,
+        commands: &mpsc::Receiver<Op>,
     ) -> Result<Exit, ExecutionError> {
         self.shared.progress.store(0, Ordering::Relaxed);
         self.shared.measured.store(true, Ordering::Relaxed);
@@ -908,6 +1911,9 @@ impl Processor {
                     continue;
                 }
             }
+            if self.model.borrow().is_some() {
+                self.model_el1()?;
+            }
             // Clock/PMU and ICC accesses belong to the framework. Decode them
             // before native entry so host clocks or a host GIC cannot leak in.
             let mut bytes = [0; 4];
@@ -925,23 +1931,24 @@ impl Processor {
                     message,
                 })?;
             let word = u32::from_le_bytes(bytes);
-            let hint = match word {
-                0xd503207f => Some(fujimod_emulator_cpu::Hint::WaitForInterrupt),
-                0xd503205f => Some(fujimod_emulator_cpu::Hint::WaitForEvent),
-                0xd503209f => Some(fujimod_emulator_cpu::Hint::SendEvent),
-                0xd50320bf => Some(fujimod_emulator_cpu::Hint::SendEventLocal),
-                _ => None,
-            };
-            if let Some(hint) = hint {
-                self.set_reg(ffi::PC, pc.wrapping_add(4))?;
-                self.shared.progress.fetch_add(1, Ordering::Relaxed);
-                return Ok(Exit::Hint(hint));
+            if self.model_instruction(word, pc)? {
+                continue;
+            }
+            if arm64::framework_instruction(word) {
+                // The owner must observe clocks and wake peers at this
+                // instruction's entry, before accounting it. Leave both PC
+                // and progress unchanged; the owner completes and charges it.
+                return Ok(Exit::BeforeInstruction(word));
             }
             if let Some(d) =
                 arm64::decode_exclusive(word).map_err(ExecutionError::InvalidInstruction)?
             {
-                self.exclusive(pc, d)?;
+                let event = self.exclusive(pc, d)?;
                 self.shared.progress.fetch_add(1, Ordering::Relaxed);
+                if let Some(event) = event {
+                    self.send_event(events, event, "HVF code write owner disconnected")?;
+                    self.paused(commands)?;
+                }
                 continue;
             }
             if word & 0xffff_f0ff == 0xd503_305f {
@@ -951,37 +1958,37 @@ impl Processor {
                 self.shared.progress.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
-            {
-                if word & 0xffd00000 == 0xd5100000 && Self::framework_register((word >> 5) as u16) {
-                    let syndrome = (0x18 << 26)
-                        | (1 << 25)
-                        | ((((word >> 19) & 3) as u64) << 20)
-                        | ((((word >> 5) & 7) as u64) << 17)
-                        | ((((word >> 16) & 7) as u64) << 14)
-                        | ((((word >> 12) & 15) as u64) << 10)
-                        | (((word & 31) as u64) << 5)
-                        | ((((word >> 8) & 15) as u64) << 1)
-                        | ((word >> 21) & 1) as u64;
-                    self.shared.progress.fetch_add(1, Ordering::Relaxed);
-                    let trap = Trap {
-                        syndrome,
-                        virtual_address: 0,
-                        physical_address: 0,
-                    };
-                    self.send_event(events, Event::Trap(trap), "HVF trap owner disconnected")?;
-                    if !self.paused(commands)? {
-                        return Ok(Exit::Trap(trap));
-                    }
-                    continue;
+            // Additional host-input registers (for example AMU and RNG) are
+            // deliberately trapped, but the framework does not emulate them.
+            // Preserve that rejection path rather than returning an instruction
+            // the owner could neither complete nor advance.
+            if word & 0xffd00000 == 0xd5100000 && Self::framework_register((word >> 5) as u16) {
+                let syndrome = (0x18 << 26)
+                    | (1 << 25)
+                    | ((((word >> 19) & 3) as u64) << 20)
+                    | ((((word >> 5) & 7) as u64) << 17)
+                    | ((((word >> 16) & 7) as u64) << 14)
+                    | ((((word >> 12) & 15) as u64) << 10)
+                    | (((word & 31) as u64) << 5)
+                    | ((((word >> 8) & 15) as u64) << 1)
+                    | ((word >> 21) & 1) as u64;
+                self.shared.progress.fetch_add(1, Ordering::Relaxed);
+                let trap = Trap {
+                    syndrome,
+                    virtual_address: 0,
+                    physical_address: 0,
+                };
+                self.send_event(events, Event::Trap, "HVF trap owner disconnected")?;
+                if !self.paused(commands)? {
+                    return Ok(Exit::Trap(trap));
                 }
+                continue;
             }
             self.observe_native_write(word, pc)?;
             let exit = loop {
                 let pstate = self.reg(ffi::PSTATE)?;
                 self.set_reg(ffi::PSTATE, pstate | (1 << 21))?;
-                unsafe {
-                    ffi::check(ffi::hv_vcpu_run(self.cpu), "run")?;
-                }
+                self.run_vcpu("run")?;
                 self.set_reg(ffi::PSTATE, self.reg(ffi::PSTATE)? & !(1 << 21))?;
                 let exit = unsafe { *self.exit };
                 // The SDK latches cancellation issued while stopped for the
@@ -1009,7 +2016,8 @@ impl Processor {
                         virtual_address: exit.exception.virtual_address,
                         physical_address: exit.exception.physical_address,
                     };
-                    self.send_event(events, Event::Trap(trap), "HVF trap owner disconnected")?;
+                    let event = self.trap_event(trap);
+                    self.send_event(events, event, "HVF trap owner disconnected")?;
                     if !self.paused(commands)? {
                         return Ok(Exit::Trap(trap));
                     }
@@ -1024,10 +2032,13 @@ impl Processor {
         }
         Ok(Exit::Stopped)
     }
-    /// Guest time this run has executed, from the hypervisor's per-vCPU
-    /// execution clock. Wall time the thread spends preempted or paused for an
-    /// owner callback is not guest work: charging it lets a core the host did
-    /// not schedule advance a whole barrier round past its peers.
+    /// Guest time this run has executed in nanoseconds, from the
+    /// hypervisor's per-vCPU execution clock. Wall time the thread spends
+    /// preempted or paused for an owner callback is not guest work: charging
+    /// it lets a core the host did not schedule advance a whole barrier round
+    /// past its peers. The arm64 SDK (`hv_vcpu.h`) reports this clock in
+    /// mach_absolute_time units, 125/3 ns each on Apple silicon, not in
+    /// nanoseconds.
     fn exec_time(&self) -> Result<u64, ExecutionError> {
         let mut time = 0;
         unsafe {
@@ -1036,18 +2047,46 @@ impl Processor {
                 "read execution time",
             )?;
         }
-        Ok(time)
+        Ok(mach_nanoseconds(time, self.timebase))
     }
-    fn update_interactive_progress(&self, started: u64) -> Result<u64, ExecutionError> {
-        let progress = self.exec_time()?.saturating_sub(started);
+    /// Fixed windows charge worker CPU time so servicing a synchronous device
+    /// access advances the processor clock. A parked thread uses no CPU time.
+    fn interactive_time(&self, use_worker_clock: bool) -> Result<u64, ExecutionError> {
+        if use_worker_clock {
+            let elapsed = unsafe { ffi::clock_gettime_nsec_np(ffi::CLOCK_THREAD_CPUTIME_ID) };
+            if elapsed == 0 {
+                return Err(format!(
+                    "read HVF worker CPU time: {}",
+                    std::io::Error::last_os_error()
+                )
+                .into());
+            }
+            return Ok(elapsed);
+        }
+        self.exec_time()
+    }
+
+    /// Progress charges the execution clock and any proven skipped rounds.
+    fn update_interactive_progress(
+        &self,
+        started: u64,
+        scale: u64,
+        skipped: u64,
+        use_worker_clock: bool,
+    ) -> Result<u64, ExecutionError> {
+        let progress = host_to_guest_ns(
+            self.interactive_time(use_worker_clock)?
+                .saturating_sub(started),
+            scale,
+        )
+        .saturating_add(skipped);
         self.shared.progress.fetch_max(progress, Ordering::Relaxed);
         Ok(progress)
     }
     /// Stop at the execution budget. A wall timer that fired while the thread
     /// was not running only interrupts the vCPU; the worker re-arms it for the
     /// budget that execution has not consumed yet.
-    fn interactive_budget_spent(&self, started: u64) -> Result<bool, ExecutionError> {
-        let progress = self.update_interactive_progress(started)?;
+    fn interactive_budget_spent(&self, progress: u64, scale: u64) -> Result<bool, ExecutionError> {
         let limit = self.shared.limit.load(Ordering::Acquire);
         if progress >= limit {
             return Ok(true);
@@ -1063,9 +2102,10 @@ impl Processor {
                 self.shared
                     .budget_start_ticks
                     .store(unsafe { ffi::mach_absolute_time() }, Ordering::Release);
-                self.shared
-                    .wake_limit_ns
-                    .store(limit.saturating_sub(progress).max(1), Ordering::Release);
+                self.shared.wake_limit_ns.store(
+                    guest_to_host_wait_ns(limit.saturating_sub(progress), scale),
+                    Ordering::Release,
+                );
                 self.shared.budget_generation.fetch_add(1, Ordering::AcqRel);
             }
             self.shared
@@ -1074,11 +2114,141 @@ impl Processor {
         }
         Ok(false)
     }
+    /// Native CNTVCT and CNTFRQ run at the Mach counter frequency. Set
+    /// their origin to guest time here; HVF still advances CNTVCT at the
+    /// native rate until the next anchor, even with a scaled run budget.
+    fn anchor_virtual_counter(&self, clock: Clock, counters: FastCounters) -> Result<u64, String> {
+        let native_hz =
+            1_000_000_000 * u64::from(self.timebase.denom) / u64::from(self.timebase.numer);
+        let count = architectural_counter_count(clock.now, native_hz, counters.ticks_per_second)?
+            .max(self.virtual_counter_floor);
+        let offset = unsafe { ffi::mach_absolute_time() }.wrapping_sub(count);
+        unsafe {
+            ffi::check(
+                ffi::hv_vcpu_set_vtimer_offset(self.cpu, offset),
+                "anchor native virtual counter",
+            )?;
+        }
+        Ok(offset)
+    }
+
+    fn disable_single_step(&self) -> Result<(), String> {
+        let mdscr = self.sys(ffi::MDSCR)?;
+        if mdscr & 1 != 0 {
+            self.set_sys(ffi::MDSCR, mdscr & !1)?;
+        }
+        let pstate = self.reg(ffi::PSTATE)?;
+        if pstate & (1 << 21) != 0 {
+            self.set_reg(ffi::PSTATE, pstate & !(1 << 21))?;
+        }
+        Ok(())
+    }
+    /// After a device read served in place: whether it repeats the last one
+    /// with the same registers after a pure round (`PollRound`), and if so
+    /// the tick its value holds until. The first repeat traces the round.
+    fn poll_round(&mut self, served: Served) -> Result<Option<u64>, ExecutionError> {
+        let Some(until) = served.until.filter(|_| self.poll_rounds) else {
+            self.poll = None;
+            return Ok(None);
+        };
+        if self.interrupt_levels() != (false, false) {
+            self.poll = None;
+            return Ok(None);
+        }
+        let mut registers = [0; 33];
+        for (index, slot) in registers.iter_mut().enumerate() {
+            *slot = match index {
+                0..=30 => self.reg(index as u32)?,
+                31 => self.sys(self.sp()?)?,
+                _ => self.reg(ffi::PSTATE)?,
+            };
+        }
+        let repeat = self.poll.as_ref().is_some_and(|last| {
+            last.pc == served.pc
+                && last.address == served.address
+                && last.value == served.value
+                && last.registers == registers
+        });
+        if !repeat {
+            self.poll = Some(PollRound {
+                pc: served.pc,
+                address: served.address,
+                value: served.value,
+                registers,
+                proven: None,
+            });
+            return Ok(None);
+        }
+        match self.poll.as_ref().and_then(|last| last.proven) {
+            Some(true) => Ok(Some(until)),
+            Some(false) => Ok(None),
+            None => {
+                let pure = self.trace_round(served.pc, registers[30])?;
+                if let Some(last) = self.poll.as_mut() {
+                    last.proven = Some(pure);
+                }
+                Ok(None)
+            }
+        }
+    }
+    /// Single-step from just after the load at `pc` until execution comes
+    /// back to it, stepping only instructions a pure round may hold, and
+    /// prove the round of that length (`a64_round::round_is_pure`).
+    fn trace_round(&self, pc: u64, lr: u64) -> Result<bool, String> {
+        let mdscr = self.sys(ffi::MDSCR)?;
+        self.set_sys(ffi::MDSCR, mdscr | 1)?;
+        let result = (|| {
+            let mut steps = 1;
+            loop {
+                if self.shared.stop.load(Ordering::Acquire) {
+                    return Ok(false);
+                }
+                let at = self.reg(ffi::PC)?;
+                if at == pc {
+                    let mut read = |address| self.instruction(address);
+                    return Ok(a64_round::round_is_pure(&mut read, pc, steps, lr));
+                }
+                if steps >= a64_round::LONGEST_ROUND {
+                    return Ok(false);
+                }
+                match self.instruction(at) {
+                    Some(word) if a64_round::computes_in_registers(word) => {}
+                    _ => return Ok(false),
+                }
+                self.set_reg(ffi::PSTATE, self.reg(ffi::PSTATE)? | (1 << 21))?;
+                self.run_vcpu("trace poll round")?;
+                let exit = unsafe { *self.exit };
+                match exit.reason {
+                    // A canceled entry may not have executed it.
+                    0 if self.reg(ffi::PC)? == at => continue,
+                    0 => {}
+                    1 if exit.exception.syndrome >> 26 == 0x32 => {}
+                    reason => {
+                        return Err(format!(
+                            "HVF poll round trace exit {reason} syndrome {:#x}",
+                            exit.exception.syndrome
+                        ));
+                    }
+                }
+                steps += 1;
+            }
+        })();
+        self.set_sys(ffi::MDSCR, mdscr & !1)?;
+        self.disable_single_step()?;
+        result
+    }
+    fn instruction(&self, address: u64) -> Option<u32> {
+        let physical = self.translate(address, Access::Fetch).ok()?;
+        let mut word = [0; 4];
+        self.vm.read(physical, &mut word).ok()?;
+        Some(u32::from_le_bytes(word))
+    }
     fn run_interactive(
         &mut self,
         request: Run,
-        events: &mpsc::Sender<Event>,
-        commands: &mpsc::Receiver<Command>,
+        start: Option<Arc<NativeCohort>>,
+        events: &mpsc::SyncSender<Event>,
+        commands: &mpsc::Receiver<Op>,
     ) -> Result<Exit, ExecutionError> {
         self.shared.progress.store(0, Ordering::Relaxed);
         self.shared.measured.store(true, Ordering::Relaxed);
@@ -1092,46 +2262,115 @@ impl Processor {
         }
         self.set_reg(ffi::PC, request.begin)?;
         self.deliver_interrupt()?;
-        if request.until == Some(self.reg(ffi::PC)?) {
+        if let Some(until) = request.until
+            && self.reg(ffi::PC)? == until
+        {
             return Ok(Exit::Stopped);
         }
         let limit = request.instructions.map(|n| n as u64).unwrap_or(u64::MAX);
         self.shared.limit.store(limit, Ordering::Release);
 
-        let started = self.exec_time()?;
-        let _budget = BudgetRun::start(self.shared.clone()).map_err(ExecutionError::Backend)?;
-        let mdscr = self.sys(ffi::MDSCR)?;
-        self.set_sys(ffi::MDSCR, mdscr & !1)?;
-        let pstate = self.reg(ffi::PSTATE)?;
-        self.set_reg(ffi::PSTATE, pstate & !(1 << 21))?;
+        // Synchronous MMIO uses the same worker as the guest instructions.
+        let use_worker_clock = self
+            .fast_windows
+            .iter()
+            .any(|window| window.shared.is_some());
+        let mut progress = 0;
+        let mut skipped = 0;
+        self.poll = None;
+        let window_clock = *self
+            .shared
+            .guest_clock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let counters = *self
+            .shared
+            .fast_counters
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (clock, window_scale) =
+            window_clock.map_or((None, 1), |(clock, scale)| (Some(clock), scale.get()));
+        let scale = self
+            .shared
+            .interactive_time_scale_override
+            .unwrap_or(window_scale);
+        self.disable_single_step()?;
+        if let Some(cohort) = &start {
+            if self.cohort_reservation.is_none() {
+                self.cohort_reservation = RealtimeCohortWorker::enter(self.timebase);
+            }
+            if self.cohort_reservation.is_none() {
+                cohort
+                    .reservation_unavailable
+                    .store(true, Ordering::Release);
+            }
+            cohort.start.arrive();
+            // A partially reserved group would let the promoted workers
+            // run ahead of peers with ordinary scheduling.
+            if cohort.reservation_unavailable.load(Ordering::Acquire) {
+                self.cohort_reservation = None;
+            }
+        }
+        let mut virtual_counter_offset = match (clock, counters) {
+            (Some(clock), Some(counters)) => Some(self.anchor_virtual_counter(clock, counters)?),
+            _ => None,
+        };
+        let started = self.interactive_time(use_worker_clock)?;
+        let _budget = BudgetRun::start(self.shared.clone(), scale, start.clone())
+            .map_err(ExecutionError::Backend)?;
         loop {
-            if self.shared.stop.load(Ordering::Acquire) {
+            if self.shared.stop.load(Ordering::Acquire)
+                || start.as_ref().is_some_and(|cohort| cohort.start.closed())
+            {
                 return Ok(Exit::Stopped);
             }
-            if self.interactive_budget_spent(started)? {
+            if self.interactive_budget_spent(progress, scale)? {
+                if let Some(start) = &start {
+                    start.close()?;
+                }
                 return Ok(Exit::Stopped);
             }
 
             self.deliver_interrupt()?;
-            let pstate = self.reg(ffi::PSTATE)?;
-            self.set_reg(ffi::PSTATE, pstate & !(1 << 21))?;
-            let mdscr = self.sys(ffi::MDSCR)?;
-            self.set_sys(ffi::MDSCR, mdscr & !1)?;
             self.shared.native_active.store(true, Ordering::Release);
-            if self.shared.stop.load(Ordering::Acquire) {
+            if self.shared.stop.load(Ordering::Acquire)
+                || start.as_ref().is_some_and(|cohort| cohort.start.closed())
+            {
                 self.shared.native_active.store(false, Ordering::Release);
-                self.update_interactive_progress(started)?;
                 return Ok(Exit::Stopped);
             }
-            let run_result = unsafe { ffi::check(ffi::hv_vcpu_run(self.cpu), "run") };
+            let run_result = self.run_vcpu("run");
             self.shared.native_active.store(false, Ordering::Release);
             run_result?;
+            if let Some(offset) = virtual_counter_offset {
+                // Sample before owner callbacks. Time parked after an exit
+                // could not have been observed by this vCPU.
+                self.virtual_counter_floor =
+                    unsafe { ffi::mach_absolute_time() }.wrapping_sub(offset);
+            }
+            progress =
+                self.update_interactive_progress(started, scale, skipped, use_worker_clock)?;
             let exit = unsafe { *self.exit };
             if self.shared.stop.load(Ordering::Acquire) {
                 return Ok(Exit::Stopped);
             }
-            if self.interactive_budget_spent(started)? {
-                return Ok(Exit::Stopped);
+            // A native synchronous exit has already entered its instruction.
+            // Deliver or complete it even if that entry exhausted the time
+            // budget. Dropping it here leaves PC at the trapped instruction;
+            // a budget shorter than one native exit would then retry forever.
+            // A debug single-step exit has already retired its instruction,
+            // and cancellation carries no synchronous access to complete.
+            let synchronous = exit.reason == 1 && exit.exception.syndrome >> 26 != 0x32;
+            if !synchronous {
+                if start.as_ref().is_some_and(|cohort| cohort.start.closed()) {
+                    return Ok(Exit::Stopped);
+                }
+                if self.interactive_budget_spent(progress, scale)? {
+                    if let Some(start) = &start {
+                        start.close()?;
+                    }
+                    return Ok(Exit::Stopped);
+                }
             }
             match exit.reason {
                 0 => continue,
@@ -1153,11 +2392,97 @@ impl Processor {
                         virtual_address: exit.exception.virtual_address,
                         physical_address: exit.exception.physical_address,
                     };
-                    self.send_event(events, Event::Trap(trap), "HVF trap owner disconnected")?;
+                    if ec == 0x18
+                        && let (Some(clock), Some(counters)) = (clock, counters)
+                        && self.fast_sysreg_read(trap.syndrome, clock, progress, counters)?
+                    {
+                        continue;
+                    }
+                    if ec == 0x18
+                        && let Some(stop) = self.window_interrupt_register(trap.syndrome)?
+                    {
+                        if stop {
+                            return Ok(Exit::Stopped);
+                        }
+                        continue;
+                    }
+                    let code_write = self.vm.is_code_write(trap);
+                    let event = if code_write {
+                        Event::CodeWrite(trap)
+                    } else if matches!(ec, 0x24 | 0x25) {
+                        let tick = clock
+                            .and_then(|clock| clock.after(progress).ok())
+                            .map(|clock| clock.now);
+                        let (served, access) = if let Some(isv) = decode_mmio_from_esr(&trap) {
+                            match self.fast_mmio_isv(isv, tick)? {
+                                Some(served) => (Some(served), None),
+                                None => (None, Some(self.prepare_mmio_from_isv(isv)?)),
+                            }
+                        } else {
+                            let access = self.prepare_mmio();
+                            match self.fast_mmio(&trap, &access, tick)? {
+                                Some(served) => (Some(served), None),
+                                None => (None, Some(access)),
+                            }
+                        };
+                        if let Some(served) = served {
+                            if let Some(clock) = clock
+                                && let Some(until) = self.poll_round(served)?
+                            {
+                                // Charge the rounds up to the first tick at
+                                // which the value can change, or the limit.
+                                let to = clock
+                                    .ratio
+                                    .budget(clock.now, clock.phase, until)?
+                                    .min(limit);
+                                if to > progress {
+                                    skipped += to - progress;
+                                    self.poll_skips += 1;
+                                    self.poll_skipped_ns += to - progress;
+                                    progress = to;
+                                    self.shared.progress.fetch_max(progress, Ordering::Relaxed);
+                                    if let Some(counters) = counters {
+                                        virtual_counter_offset =
+                                            Some(self.anchor_virtual_counter(
+                                                clock.after(progress)?,
+                                                counters,
+                                            )?);
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        let access = access.ok_or("HVF device read lost its access")?;
+                        if let Some(stop) = self.window_mmio(&access, tick)? {
+                            self.poll = None;
+                            if stop {
+                                return Ok(Exit::Stopped);
+                            }
+                            continue;
+                        }
+                        Event::Mmio(trap, access)
+                    } else {
+                        Event::Trap
+                    };
+                    // The owner may act on this callback: a round must
+                    // start after it.
+                    self.poll = None;
+                    if let Some(cohort) = &start {
+                        cohort.close()?;
+                        self.cohort_reservation = None;
+                    }
+                    self.send_event(events, event, "HVF trap owner disconnected")?;
                     let handled = self.paused(commands)?;
-                    self.update_interactive_progress(started);
                     if !handled {
                         return Ok(Exit::Trap(trap));
+                    }
+                    if code_write {
+                        progress = self.update_interactive_progress(
+                            started,
+                            scale,
+                            skipped,
+                            use_worker_clock,
+                        )?;
                     }
                 }
                 2 => return Err("masked host virtual timer unexpectedly activated".into()),
@@ -1169,21 +2494,86 @@ impl Processor {
             }
         }
     }
+    fn run_to_native_exit(&self) -> Result<NativeExit, String> {
+        self.disable_single_step()?;
+        if self.shared.stop.load(Ordering::Acquire) {
+            return Ok(NativeExit::Canceled);
+        }
+        self.run_vcpu("run diagnostic")?;
+        let exit = unsafe { *self.exit };
+        match exit.reason {
+            0 => Ok(NativeExit::Canceled),
+            1 => Ok(NativeExit::Exception(Trap {
+                syndrome: exit.exception.syndrome,
+                virtual_address: exit.exception.virtual_address,
+                physical_address: exit.exception.physical_address,
+            })),
+            2 => Ok(NativeExit::VirtualTimer),
+            reason => Err(format!("unknown HVF diagnostic exit reason {reason}")),
+        }
+    }
+    /// The owner holds the VM execution gate with all peers parked. Arm
+    /// single-step so only the faulting instruction can use the open page.
+    fn step_code_write(&self) -> Result<Option<Trap>, String> {
+        let mdscr = self.sys(ffi::MDSCR)?;
+        let pc = self.reg(ffi::PC)?;
+        self.set_sys(ffi::MDSCR, mdscr | 1)?;
+        let result = (|| {
+            loop {
+                self.set_reg(ffi::PSTATE, self.reg(ffi::PSTATE)? | (1 << 21))?;
+                self.run_native("retry watched store")?;
+                let exit = unsafe { *self.exit };
+                match exit.reason {
+                    // An async barrier may have left a canceled-entry latch.
+                    0 if self.reg(ffi::PC)? == pc => continue,
+                    0 if self.reg(ffi::PC)? == pc.wrapping_add(4) => return Ok(None),
+                    1 if exit.exception.syndrome >> 26 == 0x32 => return Ok(None),
+                    1 => {
+                        return Ok(Some(Trap {
+                            syndrome: exit.exception.syndrome,
+                            virtual_address: exit.exception.virtual_address,
+                            physical_address: exit.exception.physical_address,
+                        }));
+                    }
+                    reason => return Err(format!("unexpected HVF code store retry exit {reason}")),
+                }
+            }
+        })();
+        let restore = self.set_reg(ffi::PSTATE, self.reg(ffi::PSTATE)? & !(1 << 21));
+        self.set_sys(ffi::MDSCR, mdscr)?;
+        restore?;
+        result
+    }
     fn execute(&mut self, op: Op) -> Result<Value, String> {
         match op {
+            Op::PollLoops(enabled) => {
+                self.poll_rounds = enabled;
+                self.poll = None;
+                Ok(Value::Empty)
+            }
+            Op::ConfigureAarch64Model(config) => {
+                self.configure_model(config)?;
+                Ok(Value::Empty)
+            }
             Op::Read(r) => Ok(Value::Bytes(self.read(r)?)),
             Op::Write(r, b) => {
                 self.write(r, &b)?;
                 Ok(Value::Empty)
             }
             Op::Translate(a, k) => Ok(Value::Address(self.translate(a, k)?)),
-            Op::Snapshot => Ok(Value::Registers(self.snapshot()?)),
+            Op::RunToNativeExit => Ok(Value::NativeExit(self.run_to_native_exit()?)),
+            Op::StepCodeWrite => Ok(Value::CodeWriteStep(self.step_code_write()?)),
+            Op::Snapshot => Ok(Value::Registers(Box::new(self.snapshot()?))),
             Op::Restore(s) => {
-                self.restore(s)?;
+                self.restore(*s)?;
                 Ok(Value::Empty)
             }
             Op::Interrupt(line, level) => {
                 self.interrupts[usize::from(line == Interrupt::Fiq)] = level;
+                Ok(Value::Empty)
+            }
+            Op::FastWindows(windows) => {
+                self.fast_windows = windows;
                 Ok(Value::Empty)
             }
             _ => Err("invalid HVF command in this state".into()),
@@ -1192,6 +2582,27 @@ impl Processor {
 }
 impl Drop for Processor {
     fn drop(&mut self) {
+        if self.poll_skips != 0 {
+            eprintln!(
+                "FUJIMOD poll rounds: vCPU {} skipped {} times, {} guest ns",
+                self.cpu, self.poll_skips, self.poll_skipped_ns
+            );
+        }
+        if let Some(histogram) = self.fast_read_histogram.get_mut().take() {
+            let mut rows: Vec<_> = histogram.into_iter().collect();
+            rows.sort_by_key(|&(key, n)| (std::cmp::Reverse(n), key));
+            let total: u64 = rows.iter().map(|(_, n)| n).sum();
+            eprintln!(
+                "FUJIMOD fast read histogram: vCPU {} served {total} device reads in place",
+                self.cpu
+            );
+            for ((address, pc), n) in rows.into_iter().take(12) {
+                eprintln!(
+                    "FUJIMOD fast read histogram: vCPU {} read {address:#x} pc={pc:#x} count={n}",
+                    self.cpu
+                );
+            }
+        }
         self.vm
             .monitors
             .lock()
@@ -1205,10 +2616,20 @@ impl Drop for Processor {
 pub fn serve(
     vm: Arc<Machine>,
     shared: Arc<Shared>,
-    commands: mpsc::Receiver<Command>,
+    commands: mpsc::Receiver<Op>,
+    reply: mpsc::SyncSender<Result<Value, String>>,
+    events: mpsc::SyncSender<Event>,
     ready: mpsc::Sender<Result<u64, String>>,
 ) {
-    let mut p = match Processor::create(vm, shared) {
+    // A camera core is never descheduled. Firmware rendezvous assume a
+    // spinning peer keeps pace, so a vCPU must not yield to background host
+    // work while it runs guest code.
+    let qos = unsafe { ffi::pthread_set_qos_class_self_np(ffi::QOS_CLASS_USER_INTERACTIVE, 0) };
+    if qos != 0 {
+        let _ = ready.send(Err(format!("set HVF vCPU QoS: {qos}")));
+        return;
+    }
+    let mut p = match Processor::create(vm, shared, reply) {
         Ok(p) => p,
         Err(e) => {
             let _ = ready.send(Err(e));
@@ -1216,22 +2637,220 @@ pub fn serve(
         }
     };
     let _ = ready.send(Ok(p.cpu));
-    while let Ok(c) = commands.recv() {
-        match c.op {
+    loop {
+        // A reserved worker may reuse its reservation for the next cohort.
+        // Block in the channel so it consumes no reservation while idle.
+        let op = if p.cohort_reservation.is_some() {
+            commands.recv()
+        } else {
+            handoff_recv(&commands)
+        };
+        let Ok(op) = op else { break };
+        if !matches!(&op, Op::Run(_, ExecutionPolicy::Interactive, _, Some(_))) {
+            p.cohort_reservation = None;
+        }
+        match op {
             Op::Shutdown => {
-                let _ = c.reply.send(Ok(Value::Empty));
+                let _ = p.reply.send(Ok(Value::Empty));
                 break;
             }
-            Op::Run(request, policy, observe, events) => {
-                let result = p.run(request, policy, observe, &events, &commands);
-                let _ = c.reply.send(Ok(Value::Exit(result)));
-                let _ = events.send(Event::Done);
+            Op::Run(request, policy, observe, start) => {
+                let result = p.run(request, policy, observe, start, &events, &commands);
+                p.publish_parked();
+                let _ = events.send(Event::Done(result));
                 p.shared.notify_run_wakeup();
             }
             op => {
                 let result = p.execute(op);
-                let _ = c.reply.send(result);
+                p.publish_parked();
+                let _ = p.reply.send(result);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_zero_footprint_uses_dczid_and_aligns_the_whole_block() {
+        assert_eq!(zero_block(0x123f, 4), (0x1200, 64));
+        assert_eq!(zero_block(0x127f, 5), (0x1200, 128));
+        assert_eq!(zero_block(0x1803, 9), (0x1800, 2048));
+        assert_eq!(zero_block(0x3ffff, 15), (0x20000, 131072));
+        assert_eq!(zero_block(u64::MAX, 4), (u64::MAX - 63, 64));
+    }
+
+    #[test]
+    fn prefetch_recognition_excludes_stores_reserved_modes_and_simd() {
+        for word in [
+            0xd800_0000,
+            0xd8ff_ffff, // Literal, both ends of imm19/prfop.
+            0xf980_0000,
+            0xf9bf_ffff, // Unsigned immediate.
+            0xf880_0000,
+            0xf89f_f3ff, // Unscaled immediate.
+            0xf8a0_4800,
+            0xf8bf_fbff, // Register, legal extend options.
+        ] {
+            assert!(is_prefetch(word), "{word:#010x}");
+        }
+        for word in [
+            0xdc00_0000, // Reserved SIMD literal.
+            0xfd80_0000, // SIMD store.
+            0xf900_0000, // STR X0, [X0].
+            0xf840_0000, // LDUR X0, [X0].
+            0xf880_0400,
+            0xf880_0800,
+            0xf880_0c00, // Unallocated prefetch modes.
+            0xf8a0_0800,
+            0xf8a0_2800, // Reserved register extend options.
+            0xf8a0_0000, // Atomic memory family.
+        ] {
+            assert!(!is_prefetch(word), "{word:#010x}");
+        }
+    }
+
+    #[test]
+    fn scaled_progress_and_wait_preserve_deadlines_and_unbounded_runs() {
+        assert_eq!(host_to_guest_ns(40_000_000, 1), 40_000_000);
+        assert_eq!(guest_to_host_wait_ns(40_000_000, 1), 40_000_000);
+        assert_eq!(host_to_guest_ns(10_000_000, 4), 40_000_000);
+        assert_eq!(guest_to_host_wait_ns(40_000_000, 4), 10_000_000);
+        assert_eq!(guest_to_host_wait_ns(40_000_001, 4), 10_000_001);
+        assert_eq!(guest_to_host_wait_ns(0, 4), 1);
+        assert_eq!(host_to_guest_ns(u64::MAX, 16), u64::MAX);
+        assert_eq!(guest_to_host_wait_ns(u64::MAX, 16), u64::MAX);
+        assert_eq!(guest_to_host_wait_ns(u64::MAX - 1, 16), 1 << 60);
+    }
+
+    #[test]
+    fn counter_reads_use_the_guest_clock_and_decline_writes() {
+        fn syndrome(encoding: u16, rt: u64) -> u64 {
+            let r = arm::SystemRegister::from_encoding(encoding);
+            (0x18 << 26)
+                | (1 << 25)
+                | (u64::from(r.op0) << 20)
+                | (u64::from(r.op2) << 17)
+                | (u64::from(r.op1) << 14)
+                | (u64::from(r.crn) << 10)
+                | (rt << 5)
+                | (u64::from(r.crm) << 1)
+                | 1
+        }
+        let clock = Clock {
+            now: 48,
+            phase: 0,
+            ratio: timeline::Ratio::new(2, 1).unwrap(),
+        };
+        let counters = FastCounters {
+            counter_hz: 8,
+            ticks_per_second: 4,
+            pmu_hz: 32,
+            pmu_control: 9,
+            pmu_enabled: true,
+            pmu_offset: 10,
+            pmu_anchor: 40,
+        };
+        for (register, value) in [(0xdf00, 8), (0xdf01, 120), (0xdce8, 12)] {
+            for rt in [0, 31] {
+                let read = syndrome(register, rt);
+                assert_eq!(
+                    fast_counter_read(read, clock, 24, counters),
+                    Some((rt as u32, value))
+                );
+                assert_eq!(fast_counter_read(read & !1, clock, 24, counters), None);
+            }
+        }
+        assert_eq!(
+            fast_counter_read(syndrome(0xdf11, 0), clock, 0, counters),
+            None
+        );
+        assert_eq!(
+            fast_counter_read(syndrome(0xdce8, 0), Clock { now: 10, ..clock }, 0, counters),
+            None
+        );
+    }
+
+    #[test]
+    fn published_lookup_tries_matching_descriptors_in_order() {
+        use std::sync::atomic::{AtomicU16, AtomicU32};
+
+        let reads = [
+            FastMmioRead::atomic_u32(4, Arc::new(AtomicU32::new(3))),
+            FastMmioRead::clocked_u32(8, Arc::new(|tick| (tick < 20).then_some((7, 20)))),
+            FastMmioRead::atomic_u16(8, Arc::new(AtomicU16::new(8))),
+            FastMmioRead::atomic_u32(8, Arc::new(AtomicU32::new(9))),
+            FastMmioRead::atomic_u32(12, Arc::new(AtomicU32::new(10))),
+        ];
+        for read in &reads {
+            read.set_enabled(true);
+        }
+        let window = FastWindow {
+            base: 0,
+            end: 16,
+            offset: 0,
+            reads: Arc::from(reads),
+            permissions: 1,
+            shared: None,
+        };
+        assert_eq!(window.published_read(8, 4, Some(19)), Some((7, Some(20))));
+        assert_eq!(window.published_read(8, 4, Some(20)), Some((9, None)));
+        assert_eq!(window.published_read(8, 2, Some(19)), Some((8, None)));
+        assert_eq!(window.published_read(6, 4, Some(19)), None);
+        assert_eq!(window.published_read(12, 2, Some(19)), None);
+    }
+
+    #[test]
+    fn isv_accepts_scalar_transfers_and_declines_incomplete_syndromes() {
+        let syndrome = (0x24 << 26)
+            | (1 << 25)
+            | (1 << 24)
+            | (1 << 22)
+            | (1 << 21)
+            | (31 << 16)
+            | (1 << 15)
+            | 0x07;
+        let trap = Trap {
+            syndrome,
+            virtual_address: 0x456,
+            physical_address: 0x8456,
+        };
+        assert_eq!(
+            decode_mmio_from_esr(&trap),
+            Some(IsvMmio {
+                physical: 0x8456,
+                size: 2,
+                register: 31,
+                load: true,
+                signed: true,
+                wide: true,
+            })
+        );
+        for bit in [26, 24, 10, 9, 8, 7, 6, 5] {
+            assert_eq!(
+                decode_mmio_from_esr(&Trap {
+                    syndrome: syndrome ^ (1 << bit),
+                    ..trap
+                }),
+                None,
+                "syndrome bit {bit}",
+            );
+        }
+        assert_eq!(
+            decode_mmio_from_esr(&Trap {
+                physical_address: 0x8fff,
+                ..trap
+            }),
+            None,
+        );
+        assert_eq!(
+            decode_mmio_from_esr(&Trap {
+                syndrome: syndrome ^ (1 << 21),
+                ..trap
+            }),
+            None,
+        );
     }
 }

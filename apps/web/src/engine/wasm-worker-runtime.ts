@@ -9,6 +9,7 @@ import { loadPreparedBundle } from './prepared-bundle';
 import { CameraStore } from '../cameras/store';
 import { digest } from './identity';
 import { diagnosticReport } from './diagnostics';
+import { PresentedDisplay } from './presented-display';
 import { faultFrom } from '@fujimod/emulator-ui/engine/fault';
 import {
   createCamera,
@@ -70,7 +71,9 @@ export async function loadWasm(
       const url = new URL(manifest.wasm, new URL('wasm.json', bundle)).href;
       const response = await downloads.fetch(url, () => fetch(url));
       if (!response.ok) throw Error('Wasm binary is unavailable.');
-      return response.arrayBuffer();
+      if (manifest.wasmEncoding !== 'gzip') return response.arrayBuffer();
+      if (!response.body) throw Error('Wasm binary is unavailable.');
+      return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     }),
     timing.measureAsync('moduleImport', async () => {
       const url = new URL(manifest.module, new URL('wasm.json', bundle));
@@ -91,6 +94,8 @@ export async function loadWasm(
       wasmBinary,
       (path) => new URL(path, new URL(manifest.wasm, new URL('wasm.json', bundle))).href,
       {
+        tcgJit:
+          manifest.jitThreshold === undefined ? undefined : { threshold: manifest.jitThreshold },
         executionPolicy: manifest.executionPolicy,
         dmpCpuRenderer,
       },
@@ -168,6 +173,7 @@ export class WasmWorkerRuntime {
   private module?: EmulatorModule;
   private camera?: Camera;
   private manifest?: EmulatorManifest;
+  private display?: PresentedDisplay;
   private dmpWebGpu?: DmpWebGpuModule;
   private config?: EngineConfig;
   private state?: SessionState;
@@ -310,13 +316,15 @@ export class WasmWorkerRuntime {
       if (!(await this.completeDmpRequests())) return report;
     }
   }
+  private poweredOff() {
+    return this.require().status().supplyOn === false;
+  }
   private observe(state: SessionState) {
-    this.state = state;
-    this.send({ type: 'state', state });
+    this.state = { ...state, poweredOff: this.poweredOff() };
+    this.send({ type: 'state', state: this.state });
   }
   private observeCurrent() {
-    if (this.manifest && this.manifest.construction !== 'resolved')
-      this.observe(this.require().state());
+    if (this.manifest) this.observe(this.require().state());
   }
   private async dispatch(request: WasmRequest): Promise<unknown> {
     if (request.action === 'prepare') {
@@ -335,7 +343,7 @@ export class WasmWorkerRuntime {
     if (request.action === 'error_report') return this.errorReport();
     const s = this.require();
     if (
-      this.manifest?.usb &&
+      (this.manifest?.usb || this.manifest?.rewind === false) &&
       [
         'checkpoint',
         'restore_checkpoint',
@@ -345,7 +353,11 @@ export class WasmWorkerRuntime {
         'rollback',
       ].includes(request.action)
     )
-      throw Error('A USB-connected execution cannot rewind external host transactions.');
+      throw Error(
+        this.manifest?.usb
+          ? 'A USB-connected execution cannot rewind external host transactions.'
+          : 'Rewind is unavailable for this camera bundle.',
+      );
     switch (request.action) {
       case 'export_snapshot':
         return s.exportSnapshot().snapshot;
@@ -370,11 +382,7 @@ export class WasmWorkerRuntime {
         return s.usbStatus(request.node);
       case 'press':
       case 'release': {
-        if (this.manifest?.construction === 'resolved') {
-          if (request.action === 'press' && request.stage)
-            throw Error('Resolved key ABI does not support staged or touch input.');
-          s.input(request.id, request.action === 'press', s.status().ticks);
-        } else if (request.action === 'press') this.observe(s.press(request.id, request.stage));
+        if (request.action === 'press') this.observe(s.press(request.id, request.stage));
         else this.observe(s.release(request.id));
         return;
       }
@@ -422,8 +430,11 @@ export class WasmWorkerRuntime {
         );
         return;
       }
-      case 'checkpoint':
-        return this.captureCheckpoint();
+      case 'checkpoint': {
+        const saved = this.captureCheckpoint();
+        if (!saved) throw Error('The camera power supply is off.');
+        return saved;
+      }
       case 'restore_checkpoint':
         s.restore(request.id);
         this.afterRestore();
@@ -512,13 +523,16 @@ export class WasmWorkerRuntime {
   private async loadSnapshot(bytes: Uint8Array, config: EngineConfig) {
     if (this.camera) throw Error('Wasm worker already booted.');
     this.config = config;
-    const { module, manifest, identity, loadTimings, dmpWebGpu } = await this.prepare(config.bundle);
+    const { module, manifest, identity, loadTimings, dmpWebGpu } = await this.prepare(
+      config.bundle,
+    );
     this.loadTimings = loadTimings;
     this.module = module;
     this.dmpWebGpu = dmpWebGpu;
     const session = module.Camera.fromSnapshot(bytes);
     this.camera = session;
     this.manifest = manifest;
+    this.display = manifest.displays ? new PresentedDisplay(manifest.displays) : undefined;
     this.runtimeKey = await digest(
       new TextEncoder().encode(`${identity}:${await digest(new Uint8Array(bytes))}`),
     );
@@ -546,14 +560,17 @@ export class WasmWorkerRuntime {
   ) {
     if (this.camera) throw Error('Wasm worker already booted.');
     this.config = config;
-    const saved = config.camera ? await this.cameras.saved(config.camera.id) : undefined;
+    let saved = config.camera ? await this.cameras.saved(config.camera.id) : undefined;
     this.scene = scene && 'rgb' in scene ? scene : undefined;
     this.send({ type: 'progress', message: 'Loading Wasm runtime…' });
-    const { module, manifest, identity, loadTimings, dmpWebGpu } = await this.prepare(config.bundle);
+    const { module, manifest, identity, loadTimings, dmpWebGpu } = await this.prepare(
+      config.bundle,
+    );
     this.loadTimings = loadTimings;
     this.module = module;
     this.dmpWebGpu = dmpWebGpu;
     this.manifest = manifest;
+    this.display = manifest.displays ? new PresentedDisplay(manifest.displays) : undefined;
     this.runtimeKey = await this.timings.measureAsync('runtimeIdentity', async () =>
       digest(
         new TextEncoder().encode(
@@ -591,6 +608,7 @@ export class WasmWorkerRuntime {
             1000,
         );
     const preferredLanguages = this.replayMode ? [] : [...navigator.languages];
+    let create: () => ReturnType<typeof createCamera>;
     if (manifest.construction === 'prepared') {
       const prepared = manifest.prepared;
       if (!prepared || !config.bundle) throw Error('Prepared camera has no bundle files.');
@@ -598,20 +616,19 @@ export class WasmWorkerRuntime {
         prepared,
         new URL('wasm.json', config.bundle),
       );
-      this.camera = this.timings.measure('create', () =>
+      create = () =>
         createCamera(
           module,
           JSON.stringify({ document: text, clockSeconds2000, preferredLanguages }),
           new Uint8Array(dat),
           'prepared',
           inputs,
-        ),
-      );
+        );
     } else
-      this.camera = this.timings.measure('create', () =>
+      create = () =>
         createCamera(
           module,
-          manifest.construction === 'resolved'
+          manifest.construction === 'resolved' || manifest.construction === 'application'
             ? manifest.session
             : {
                 schema: 1,
@@ -624,11 +641,21 @@ export class WasmWorkerRuntime {
               },
           new Uint8Array(dat),
           manifest.construction,
-        ),
-      );
-    const session = this.camera;
+        );
+    let session = (this.camera = this.timings.measure('create', create));
     if (manifest.construction !== 'resolved') {
-      if (saved) this.observe(session.restoreDurable(new Uint8Array(saved.durable)));
+      if (saved) {
+        try {
+          this.observe(session.restoreDurable(new Uint8Array(saved.durable)));
+        } catch (error) {
+          // A save from an emulator with another storage format cannot be read:
+          // the camera starts with fresh storage, which replaces the save.
+          console.warn('Starting with fresh camera storage:', error);
+          session.free();
+          session = this.camera = this.timings.measure('create', create);
+          saved = undefined;
+        }
+      }
       if (files.length) {
         const packed = packFiles(files);
         this.observe(session.replaceCard(packed.rows, packed.bytes, config.bootInputs ?? []));
@@ -637,16 +664,29 @@ export class WasmWorkerRuntime {
       this.observeCurrent();
     } else if (files.length || config.camera || Object.keys(config.initialPositions ?? {}).length)
       throw Error('Resolved ABI has no storage or initial positions.');
+    // A first-start sequence belongs only to fresh stock storage. Never
+    // replay it over restored settings, a service chord or a custom SD card.
+    const firstBoot =
+      !saved && !files.length && !config.bootInputs?.length ? manifest.firstBoot : undefined;
     this.send({
       type: 'progress',
       message: 'Booting camera…',
-      assets: [loadingStep('build', 'complete'), bootProgress(0, bootTotal(manifest))],
+      assets: [
+        loadingStep('build', 'complete'),
+        bootProgress(0, firstBoot?.ticks ?? bootTotal(manifest)),
+      ],
     });
     if (scene && 'raf' in scene) {
       showScene(session, scene);
       scene = undefined;
     }
-    await this.coldBoot(config.bootInputs);
+    await this.coldBoot(config.bootInputs, firstBoot);
+    if (config.execution?.initialSteps?.length) {
+      this.stop();
+      for (const step of config.execution.initialSteps) await this.replayStep(step);
+      this.rebase();
+      this.start();
+    }
     this.send({
       type: 'progress',
       message: 'Booting camera…',
@@ -673,7 +713,7 @@ export class WasmWorkerRuntime {
       throw error;
     }
   }
-  private async coldBoot(held: BootInput[] = []) {
+  private async coldBoot(held: BootInput[] = [], firstBoot?: EmulatorManifest['firstBoot']) {
     const s = this.require();
     this.points = [];
     this.failed = false;
@@ -683,7 +723,8 @@ export class WasmWorkerRuntime {
     if (this.scene) showScene(s, this.scene);
     if (this.state?.poweredOn !== false) {
       let lastProgress = -Infinity;
-      const start = Number(s.status().ticks);
+      const origin = s.status().ticks;
+      const start = Number(origin);
       const reportProgress = (ticks: number) => {
         const now = performance.now();
         if (now - lastProgress < 100) return;
@@ -691,7 +732,7 @@ export class WasmWorkerRuntime {
         this.send({
           type: 'progress',
           message: 'Booting camera…',
-          assets: [bootProgress(ticks - start, bootTotal(this.manifest!))],
+          assets: [bootProgress(ticks - start, firstBoot?.ticks ?? bootTotal(this.manifest!))],
         });
       };
       if (this.manifest!.bootTicks)
@@ -707,14 +748,28 @@ export class WasmWorkerRuntime {
         (this.manifest!.construction === 'session' && this.manifest!.session.preview)
       )
         s.preview();
-      if (held.some((input) => input.position === undefined)) s.releaseBootInputs(held);
+      // Application starts connect the physical input driver after stock calibration loads.
+      if (
+        (this.manifest!.construction === 'application' && this.manifest!.bootTicks > 0) ||
+        held.some((input) => input.position === undefined)
+      )
+        s.releaseBootInputs(held);
+      if (firstBoot) {
+        for (const press of firstBoot.presses) {
+          await this.runUntil(origin + BigInt(press.at), reportProgress);
+          s.press(press.id);
+          await this.runUntil(origin + BigInt(press.release), reportProgress);
+          s.release(press.id);
+        }
+        await this.runUntil(origin + BigInt(firstBoot.ticks), reportProgress);
+      }
     }
     this.observeCurrent();
     this.started = performance.now();
     this.startedTicks = s.status().ticks;
     this.speedSamples = [{ wall: this.started, ticks: this.startedTicks }];
     this.rebase();
-    if (this.manifest!.construction !== 'resolved' && !this.manifest!.usb) this.captureCheckpoint();
+    if (this.recordHistory()) this.captureCheckpoint();
     this.publish(true);
     this.start();
   }
@@ -759,11 +814,7 @@ export class WasmWorkerRuntime {
             if (target > now && this.state?.poweredOn !== false) {
               // A whole presentation quantum avoids tiny history transactions at the pacing edge.
               await this.timings.measureAsync('run', () => this.runUntil(maximum));
-              if (
-                this.manifest!.construction !== 'resolved' &&
-                !this.manifest!.usb &&
-                s.status().ticks >= this.nextCheckpoint
-              )
+              if (this.recordHistory() && s.status().ticks >= this.nextCheckpoint)
                 this.captureCheckpoint();
               if (performance.now() >= this.nextSave) await this.autoSave();
               if (s.status().ticks >= this.nextPresentation) {
@@ -793,7 +844,17 @@ export class WasmWorkerRuntime {
       ),
     );
   }
-  private captureCheckpoint(): Checkpoint {
+  private recordHistory() {
+    const manifest = this.manifest!;
+    // The first checkpoint also enables automatic undo snapshots on every
+    // exact-mode input. Some boards only fit the running and cold images.
+    return manifest.construction !== 'resolved' && !manifest.usb && manifest.rewind !== false;
+  }
+  private captureCheckpoint(): Checkpoint | undefined {
+    if (this.poweredOff()) {
+      this.points = [];
+      return;
+    }
     const { retainedIds, ...saved } = this.require().checkpoint();
     this.points = this.points.filter((point) => retainedIds.includes(point.id));
     this.points.push(saved);
@@ -819,7 +880,8 @@ export class WasmWorkerRuntime {
   private inspectSource(tick: bigint) {
     if (this.manifest!.construction === 'resolved' || tick < this.nextInspection) return;
     this.sourceFrames =
-      this.manifest!.construction === 'prepared' || this.manifest!.session.preview
+      this.manifest!.construction === 'prepared' ||
+      (this.manifest!.construction === 'session' && this.manifest!.session.preview)
         ? this.require().previewState().frames
         : undefined;
     this.sourceTicks = tick;
@@ -837,11 +899,7 @@ export class WasmWorkerRuntime {
       while (s.status().ticks < end) {
         const next = s.status().ticks + quantum;
         await this.runUntil(next < end ? next : end);
-        if (
-          this.manifest!.construction !== 'resolved' &&
-          !this.manifest!.usb &&
-          s.status().ticks >= this.nextCheckpoint
-        )
+        if (this.recordHistory() && s.status().ticks >= this.nextCheckpoint)
           this.captureCheckpoint();
         if (s.status().ticks >= this.nextPresentation) {
           this.observeCurrent();
@@ -891,10 +949,19 @@ export class WasmWorkerRuntime {
     this.speedSamples.push({ wall, ticks: status.ticks });
     while (this.speedSamples.length > 2 && wall - this.speedSamples[1]!.wall >= 2000)
       this.speedSamples.shift();
-    const frame = this.timings.measure('frame', () => s.frame(this.manifest!.output));
+    const shown = this.display?.observe((output) => {
+      const presented = s.frame(output);
+      if (!presented) return undefined;
+      const sequence = presented.sequence;
+      presented.free();
+      return sequence;
+    });
+    const frame = this.timings.measure('frame', () =>
+      s.frame(shown?.output ?? this.manifest!.output),
+    );
     if (!frame) return;
     const { rgba, width, height } = frame,
-      sequence = Number(frame.sequence);
+      sequence = shown?.sequence ?? Number(frame.sequence);
     frame.free();
     if (typeof SharedArrayBuffer !== 'undefined' && rgba.buffer instanceof SharedArrayBuffer) {
       this.leased = new Promise<void>((resolve) => {

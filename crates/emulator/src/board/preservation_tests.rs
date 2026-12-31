@@ -1,11 +1,12 @@
 use super::bus::{Bus, Mode};
-use super::factory::{Engine, Graph, MemoryMap, Options, Processor, Ram};
+use super::factory::{Graph, MemoryMap, Options, Processor, Ram};
 use super::memory::BusMapping;
 use super::preservation::{
     PhysicalRange, PreservationBusSource, PreservationFault, PreservationState,
     PreservationViolation, ProtectedRanges,
 };
 use super::*;
+use fujimod_catalog_configuration::RunEngine;
 use fujimod_emulator_cpu::{Model, Register, arm, timeline::Ratio};
 
 fn board(alias: bool) -> Board {
@@ -31,9 +32,11 @@ fn board(alias: bool) -> Board {
 fn mapped_board(mappings: Vec<MemoryMap>, decoders: Vec<decoder::Decoder>) -> Board {
     Graph {
         processors: vec![Processor {
+            cpu_backend: Default::default(),
             model: Model::CortexR5F,
             registers: vec![(Register::Pc, 0x10000)],
             released: true,
+            parked_until_sgi: false,
             mprofile: None,
             rprofile: Some(Default::default()),
         }],
@@ -48,7 +51,7 @@ fn mapped_board(mappings: Vec<MemoryMap>, decoders: Vec<decoder::Decoder>) -> Bo
         instructions_per_tick: Ratio::new(1, 1).unwrap(),
     }
     .build(
-        Options::new(Engine::Unicorn).with_translation_cache_size_bytes(1 << 20),
+        Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1 << 20),
         Bus::new(Mode::Strict),
         None,
     )
@@ -59,16 +62,20 @@ pub(super) fn two_core_board() -> Board {
     Graph {
         processors: vec![
             Processor {
+                cpu_backend: Default::default(),
                 model: Model::CortexR5F,
                 registers: vec![(Register::Pc, 0x10000)],
                 released: true,
+                parked_until_sgi: false,
                 mprofile: None,
                 rprofile: Some(Default::default()),
             },
             Processor {
+                cpu_backend: Default::default(),
                 model: Model::CortexR5F,
                 registers: vec![(Register::Pc, 0x10000)],
                 released: true,
+                parked_until_sgi: false,
                 mprofile: None,
                 rprofile: Some(Default::default()),
             },
@@ -99,7 +106,7 @@ pub(super) fn two_core_board() -> Board {
         instructions_per_tick: Ratio::new(1, 1).unwrap(),
     }
     .build(
-        Options::new(Engine::Unicorn).with_translation_cache_size_bytes(1 << 20),
+        Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1 << 20),
         Bus::new(Mode::Strict),
         None,
     )
@@ -385,7 +392,7 @@ fn host_and_model_bus_writes_are_unverifiable() {
         let state = board.state.borrow();
         board
             .physical_memory
-            .write_dma(&board.cpus, &state.exclusive, 0x10088, &[7])
+            .write_dma(&board.cpus, &state.exclusive, 0x10088, &[7], |_, _| {})
             .unwrap();
     }
     let state = preservation.state();
@@ -516,7 +523,7 @@ fn empty_host_writes_stay_clean() {
         let state = board.state.borrow();
         board
             .physical_memory
-            .write_dma(&board.cpus, &state.exclusive, 0x10084, &[])
+            .write_dma(&board.cpus, &state.exclusive, 0x10084, &[], |_, _| {})
             .unwrap();
     }
     let state = preservation.state();

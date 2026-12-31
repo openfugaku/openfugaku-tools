@@ -1,10 +1,10 @@
-use fujimod_emulator_devices::exr2::irq_routes::IrqRoutes;
 use crate::*;
+use fujimod_emulator_devices::Cx;
+use fujimod_emulator_devices::Device;
+use fujimod_emulator_devices::exr2::irq_routes::IrqRoutes;
 use fujimod_emulator_exr2_isp_testing::*;
 use fujimod_emulator_imaging::analysis::ImageLayout;
 use fujimod_emulator_imaging::scene::{FrameEdge, ImageFrames, StatisticsFrames, StatisticsSpan};
-use fujimod_emulator_devices::Cx;
-use fujimod_emulator_devices::Device;
 pub(super) fn producer(
     hist: bool,
 ) -> (Block18000, StatisticsFrames, ImageFrames, IrqRoutes, Memory) {
@@ -188,7 +188,7 @@ fn producer_with_raster_banks() -> (
     (d, frames, images, routes, m, layout, pixels)
 }
 #[test]
-fn statistics_dma_histogram_and_paired_ack_backpressure() {
+fn statistics_dma_histogram_and_paired_ack_beside_the_next_accumulation() {
     let (mut d, frames, images, _, mut m) = producer(true);
     images
         .publish(FrameEdge { index: 1, tick: 10 }, &[5; 16])
@@ -222,9 +222,13 @@ fn statistics_dma_histogram_and_paired_ack_backpressure() {
         4
     );
     assert_eq!(d.next_deadline(15), None);
+    // The completed record's handshake does not block the next edge.
+    images
+        .publish(FrameEdge { index: 2, tick: 16 }, &[5; 16])
+        .unwrap();
     frames.publish(FrameEdge { index: 2, tick: 16 }).unwrap();
     advance(&mut d, &mut m, 16);
-    assert_eq!(d.next_deadline(16), None);
+    assert_eq!(d.next_deadline(16), Some(21));
     reject(&mut d, &mut m, 0xfff189f4, 1);
     for ch in 0..2 {
         let clear = 0xfff1888c + ch * 0x100;
@@ -238,13 +242,110 @@ fn statistics_dma_histogram_and_paired_ack_backpressure() {
         assert_eq!(read(&mut d, &mut m, clear), 0);
         assert_eq!(read(&mut d, &mut m, flag), 0);
     }
-    images
-        .publish(FrameEdge { index: 3, tick: 30 }, &[5; 16])
-        .unwrap();
-    frames.publish(FrameEdge { index: 3, tick: 30 }).unwrap();
-    advance(&mut d, &mut m, 30);
-    advance(&mut d, &mut m, 35);
+    advance(&mut d, &mut m, 21);
+    assert_eq!(m.effects.last(), Some(&Effect::Irq(0, 0x2e)));
     assert_eq!(&m.bytes[0xb000..0xb004], &[9; 4]);
+}
+
+/// Clears and requests channel CH's acknowledgment, then confirms it after the flag clears.
+fn acknowledge(d: &mut Block18000, m: &mut Memory, ch: u64) {
+    let clear = 0xfff1888c + ch * 0x100;
+    let flag = 0xfff188f4 + ch * 0x100;
+    write(d, m, clear, 0);
+    write(d, m, flag, 1);
+    let now = m.now + 2;
+    advance(d, m, now);
+    assert_eq!(read(d, m, clear), 0);
+    assert_eq!(read(d, m, flag), 0);
+}
+
+#[test]
+fn statistics_edge_on_the_completion_tick_starts_the_next_record() {
+    // The transfer clock equals the frame period: each completion shares its
+    // tick with the next edge, and the guest acknowledges after that edge.
+    let (mut d, frames, _, _, mut m) = producer(false);
+    for index in 1..=12u64 {
+        let tick = 5 + 5 * index;
+        frames.publish(FrameEdge { index, tick }).unwrap();
+        advance(&mut d, &mut m, tick);
+        assert_eq!(d.next_deadline(tick), Some(tick + 5));
+        if index > 1 {
+            assert_eq!(m.effects.last(), Some(&Effect::Irq(0, 0x2e)));
+            acknowledge(&mut d, &mut m, 0);
+            acknowledge(&mut d, &mut m, 1);
+        }
+    }
+    assert_eq!(
+        m.effects
+            .iter()
+            .filter(|e| matches!(e, Effect::Irq(..)))
+            .count(),
+        11
+    );
+}
+
+#[test]
+fn a_completion_after_the_acknowledgment_waits_for_the_strict_handshake_to_finish() {
+    let (mut d, frames, _, _, mut m) = producer(false);
+    frames.publish(FrameEdge { index: 1, tick: 10 }).unwrap();
+    advance(&mut d, &mut m, 10);
+    frames.publish(FrameEdge { index: 2, tick: 15 }).unwrap();
+    advance(&mut d, &mut m, 15);
+    // Record 1 completed and record 2 latched on the same tick.
+    assert_eq!(d.next_deadline(15), Some(20));
+    acknowledge(&mut d, &mut m, 0);
+    // An edge meeting record 2's unfinished accumulation is refused.
+    frames.publish(FrameEdge { index: 3, tick: 17 }).unwrap();
+    advance(&mut d, &mut m, 17);
+    assert_eq!(d.next_deadline(17), Some(20));
+    write(&mut d, &mut m, 0xfff1898c, 0);
+    write(&mut d, &mut m, 0xfff189f4, 1);
+    // Record 1 is acknowledged; out-of-order steps are still refused.
+    reject(&mut d, &mut m, 0xfff1888c, 0);
+    advance(&mut d, &mut m, 20);
+    let state = d.save();
+    assert_eq!(state["ack_channel"], 1);
+    assert_eq!(state["ack_queued"], true);
+    assert_eq!(m.effects.last(), Some(&Effect::Irq(0, 0x2e)));
+    // Record 1's confirmation reads finish its handshake; record 2's begins.
+    assert_eq!(read(&mut d, &mut m, 0xfff1898c), 0);
+    assert_eq!(read(&mut d, &mut m, 0xfff189f4), 0);
+    let state = d.save();
+    assert_eq!(state["ack_channel"], 0);
+    assert_eq!(state["ack_queued"], false);
+    reject(&mut d, &mut m, 0xfff189f4, 1);
+    reject(&mut d, &mut m, 0xfff188f4, 1);
+    acknowledge(&mut d, &mut m, 0);
+    acknowledge(&mut d, &mut m, 1);
+    assert_eq!(d.save()["ack_channel"], serde_json::Value::Null);
+    assert_eq!(
+        m.effects
+            .iter()
+            .filter(|e| matches!(e, Effect::Irq(..)))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_completion_beside_an_unacknowledged_record_stops_as_an_overrun() {
+    let (mut d, frames, _, _, mut m) = producer(false);
+    frames.publish(FrameEdge { index: 1, tick: 10 }).unwrap();
+    advance(&mut d, &mut m, 10);
+    frames.publish(FrameEdge { index: 2, tick: 15 }).unwrap();
+    advance(&mut d, &mut m, 15);
+    acknowledge(&mut d, &mut m, 0);
+    write(&mut d, &mut m, 0xfff1898c, 0);
+    let effects = m.effects.len();
+    m.now = 20;
+    let mut cx = Cx::new(&mut m, 0, 0, 0);
+    d.advance(&mut cx);
+    assert!(
+        cx.refusal()
+            .unwrap()
+            .contains("unsupported statistics completion overrun")
+    );
+    assert_eq!(m.effects.len(), effects);
 }
 
 #[test]
@@ -742,8 +843,21 @@ fn raster_worker_finishes_while_masked_but_discards_stopped_transfers() {
 fn producer_windows_and_completion_line_are_options() {
     // EXR Processor Pro (X-Pro1) has the same producer registers at FFF22000, its parameter bank at FFF34000 and
     // raises interrupt source 0x27 when a transfer completes.
-    let images = ImageFrames::from_pixels(ImageLayout { width: 4, height: 2, stride: 8 }, vec![5; 16]).unwrap();
-    let frames = StatisticsFrames::new(vec![StatisticsSpan { destination: 0, offset: 0, bytes: vec![3; 4] }]).unwrap();
+    let images = ImageFrames::from_pixels(
+        ImageLayout {
+            width: 4,
+            height: 2,
+            stride: 8,
+        },
+        vec![5; 16],
+    )
+    .unwrap();
+    let frames = StatisticsFrames::new(vec![StatisticsSpan {
+        destination: 0,
+        offset: 0,
+        bytes: vec![3; 4],
+    }])
+    .unwrap();
     let routes = routes(0x27);
     let mut d = Block18000::new(
         fujimod_emulator_imaging::exr2_isp::options::producer::Options {
@@ -761,7 +875,12 @@ fn producer_windows_and_completion_line_are_options() {
             irq: 0x27,
             mode_layout: fujimod_emulator_imaging::exr2_isp::options::producer::ModeLayout::ExrPro,
         },
-        producer::Wiring { grid: None, frames: frames.clone(), images: images.clone(), routes },
+        producer::Wiring {
+            grid: None,
+            frames: frames.clone(),
+            images: images.clone(),
+            routes,
+        },
     )
     .unwrap();
     assert!(d.pollable(0xfff22890, 4));
@@ -778,6 +897,11 @@ fn producer_windows_and_completion_line_are_options() {
         (0xfff34008, 0x03ff03ff),
         (0xfff34048, 0x022b012e),
         (0xfff3404c, 0x020e012e),
+        (0xfff34018, 0),
+        (0xfff34018, 0x07ff07ff),
+        (0xfff3401c, 0x10100),
+        (0xfff34200, 0xffffffff),
+        (0xfff343fc, 0xffff),
         (0xfff34000, 0x01030001),
     ] {
         write(&mut d, &mut m, address, value);
@@ -799,7 +923,9 @@ fn producer_windows_and_completion_line_are_options() {
         write(&mut d, &mut m, 0xfff22000 + o, v as u64);
     }
     advance(&mut d, &mut m, 2);
-    images.publish(FrameEdge { index: 1, tick: 10 }, &[5; 16]).unwrap();
+    images
+        .publish(FrameEdge { index: 1, tick: 10 }, &[5; 16])
+        .unwrap();
     frames.publish(FrameEdge { index: 1, tick: 10 }).unwrap();
     advance(&mut d, &mut m, 10);
     assert!(m.effects.is_empty());
@@ -809,12 +935,22 @@ fn producer_windows_and_completion_line_are_options() {
 
 #[test]
 fn exr_pro_layout_refuses_parameter_bank_arithmetic() {
-    let images = ImageFrames::from_pixels(ImageLayout { width: 4, height: 2, stride: 8 }, vec![5; 16]).unwrap();
+    let images = ImageFrames::from_pixels(
+        ImageLayout {
+            width: 4,
+            height: 2,
+            stride: 8,
+        },
+        vec![5; 16],
+    )
+    .unwrap();
     let frames = StatisticsFrames::new(vec![]).unwrap();
     let options = fujimod_emulator_imaging::exr2_isp::options::producer::Options {
         pixels_per_tick: None,
         contrast: None,
-        metering: Some(fujimod_emulator_imaging::exr2_isp::options::metering::Arithmetic::RgbCellMeans12),
+        metering: Some(
+            fujimod_emulator_imaging::exr2_isp::options::metering::Arithmetic::RgbCellMeans12,
+        ),
         clock: fujimod_emulator_imaging::exr2_isp::dma::Clock::Fixed { ticks: 5 },
         ack_ticks: 2,
         stop_ticks: 3,
@@ -826,6 +962,11 @@ fn exr_pro_layout_refuses_parameter_bank_arithmetic() {
         irq: 0x27,
         mode_layout: fujimod_emulator_imaging::exr2_isp::options::producer::ModeLayout::ExrPro,
     };
-    let wiring = producer::Wiring { grid: None, frames, images, routes: routes(0x27) };
+    let wiring = producer::Wiring {
+        grid: None,
+        frames,
+        images,
+        routes: routes(0x27),
+    };
     assert!(Block18000::new(options, wiring).is_err());
 }

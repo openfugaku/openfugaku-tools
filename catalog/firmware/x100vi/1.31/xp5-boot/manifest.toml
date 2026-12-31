@@ -1,0 +1,117 @@
+# Cold OS boot: reconstructed EL3 -> EL1t handoff at 0x9920c.
+version = 1
+firmware = "x100vi-131"
+load_firmware = true
+# Host execution only: the M4 pair computes (the IBIS servo) far more than it waits in delay loops,
+# so it runs in block execution. The guest state is the same either way (as on the X-T5 and X-E5).
+mprofile_block_execution = true
+
+# Device windows: x100vi-131.d/*.toml, merged in filename order.
+
+[[ram]]
+base = 0
+size = 0x40000000 # Stock low Normal map; cfg0x7508000, frames0x8473000, RTOS pools.
+dram = true
+
+# Linux DRAM366MiB plus virtio/IPC/shared arenas through0x68000000.
+# 0x30c86b0 gives the explicit subranges; all SoC devices remain at0xfa/0xff.
+[[ram]]
+base = 0x40000000
+size = 0x28000000
+dram = true
+
+# The firmware uses DRAM up to 0x80000000, not the catalog body's 0x68000000: the subject-detection
+# 0x68000000 read now lands in DRAM, as in the X-T5 runner, so the body's bus drain there is RAM.
+[[ram]]
+base = 0x68000000
+size = 0x18000000
+dram = true
+
+# DRAM channel 2, as in the X-T5 runner: 1.31 holds the X-T5's DRAM channel table at 0x19ef440
+# (0+1 GiB, 0x40000000+1 GiB, 0x80000000+1 GiB, 0x1c0000000+1 GiB). The
+# still sequence programs the sensor's still DMA destination (image register +0xd0) to 0xbb00f6b0
+# right after S2 in MF (X100VI 1.31, focus lever M); without this region the run stops with
+# "no physical bus memory at 0xbb00f6b0". The SoC's 0x80000000 bus drain in it is not built.
+[[ram]]
+base = 0x80000000
+size = 0x40000000
+dram = true
+
+# DRAM channel 3, as in the X-T5 runner: 0x1c0000000 + 1 GiB from the same channel table. 1.31's
+# bus-drain routine 0x159dba8 takes addresses up to 0x1ffffffff and reads 0x1c0000000 for this
+# channel (0x80000000 and 0x68000000 for the ones below). Playback needs it: after PLAY the
+# picture database opens (0x63ea8dc) with a 0xc000000-byte SQLite heap at 0x1d4001000
+# (0x63ee820 -> sqlite3_config(SQLITE_CONFIG_HEAP) 0x644e164), and the allocator's init
+# (0x63f1238 via 0x644e290) writes heap block headers (0x1d4001004, 0x1e0000ff4) about 0.6 s after
+# PLAY; without this region the run stops there with an unmapped write. Playback also uses
+# fixed buffers in this channel (0x1e0001000, 0x1e0801000, 0x1e3801000; 0x63eec40). As in the
+# X-T5 runner, the first 16 KiB granule stays with the SoC's 4-byte bus-drain read window at
+# 0x1c0000000.
+[[ram]]
+base = 0x1c0004000
+size = 0x3fffc000
+dram = true
+
+# DDR PHY register and firmware space, two PHYs of 0x1a0000 bytes (the X-T5 runner gives its DDR
+# PHY RAM the same extents: "DDR PHY register/firmware space").
+# The first half-press (S1) writes the second PHY's mailbox at 0xfb5a0000 and makes a DMA access at
+# 0xfb4a0000 (one run each); a device window cannot receive the DMA. The first PHY (0xfb000000 RAM,
+# 0xfb1a0000 stub) is X-T5 parity, not observed on the X100VI: in the runs checked its stub saw no
+# write and no read of the polled status word, and the RAM keeps no access log.
+[[ram]]
+base = 0xfb000000
+size = 0x1a0000
+
+[[ram]]
+base = 0xfb400000
+size = 0x1a0000
+
+# BIS/M-profile local SRAM: stock14d3f14 copies section5 before c928[21] release.
+[[ram]]
+base = 0xfa200000
+size = 0x100000
+
+[[ram]]
+base = 0xff800000
+size = 0x40000
+
+[[sd]]
+base = 0xff9b0000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+
+# Inherited SCTLR (MMU off), D/A masks and MPIDRs are assumptions.
+# Stock replaces SP_EL0/SP_EL1 before calling C, builds its MMU map,
+# then invokes the normal section6 entry in x20. x21 names the reset
+# hardware-info buffer, initialized above for the normal virtual-board profile.
+
+# Run input: no card in SD slot 2. The body has no second socket, which the host reads as an empty slot.
+[[sd]]
+base = 0xff9b4000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+
+# Input engine: +0x17c bit 31 reads as busy, as on the X-E5. The live-view stop check 0x0330f498
+# (accessors 0x0331eaac for +0x140 and 0x0331fc78 for +0x17c, via 0x0318bd34) reports stopped when
+# +0x140 bit 0 is set or bit 31 is clear. Only the not-stopped path (0x032dd744) unregisters the
+# frame callback 0x032e3b7c (0x032dfc80), so a bit 31 that always reads 0 leaks one callback slot
+# per live-view restart. After MENU and back the six-slot list is full and the AE callback of the
+# next shot is lost, which leaves the screen black. INFERRED as on the X-E5: bit 31 reads set while
+# the engine is enabled and +0x140 bit 0 is clear; the firmware never writes +0x17c.
+[[window_options]]
+base = 0xff946000
+set = { busy_status = true }

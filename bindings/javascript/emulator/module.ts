@@ -15,6 +15,11 @@ export type Status = EmulatorModule['Status']['prototype'];
 export interface ModuleFactoryOptions {
   wasmBinary: ArrayBuffer;
   locateFile(path: string): string;
+  /** Instantiates `wasmBinary`, so the generated loader never fetches the module itself. */
+  instantiateWasm(
+    imports: WebAssembly.Imports,
+    receive: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void,
+  ): object;
 }
 
 export type EmulatorModuleFactory = (options: ModuleFactoryOptions) => Promise<unknown>;
@@ -30,7 +35,22 @@ export async function instantiateEmulatorModule(
   locateFile: (path: string) => string,
   options: ModuleOptions = {},
 ): Promise<EmulatorModule> {
-  const loaded = await factory({ wasmBinary, locateFile });
+  let failInstantiation: (reason: unknown) => void = () => {};
+  const instantiationFailed = new Promise<never>((_, reject) => (failInstantiation = reject));
+  const loaded = await Promise.race([
+    factory({
+      wasmBinary,
+      locateFile,
+      instantiateWasm(imports, receive) {
+        WebAssembly.instantiate(wasmBinary, imports).then(
+          ({ instance, module }) => receive(instance, module),
+          failInstantiation,
+        );
+        return {};
+      },
+    }),
+    instantiationFailed,
+  ]);
   if (
     !record(loaded) ||
     typeof loaded.configure !== 'function' ||
@@ -82,6 +102,55 @@ export interface PreparedInputs {
   camera?: Record<string, Uint8Array>;
 }
 
+interface ApplicationSession {
+  lensMounted?: boolean;
+  configurationId: string;
+  overlays?: string[];
+  settings?: Record<string, string>;
+}
+
+function applicationSession(value: unknown): value is ApplicationSession {
+  return (
+    record(value) &&
+    Object.keys(value).every((key) =>
+      ['configurationId', 'overlays', 'settings', 'lensMounted'].includes(key),
+    ) &&
+    (value.lensMounted === undefined || typeof value.lensMounted === 'boolean') &&
+    (value.settings === undefined ||
+      (record(value.settings) &&
+        !Array.isArray(value.settings) &&
+        Object.values(value.settings).every((setting) => typeof setting === 'string'))) &&
+    typeof value.configurationId === 'string' &&
+    value.configurationId.trim().length > 0 &&
+    (value.overlays === undefined ||
+      (Array.isArray(value.overlays) &&
+        value.overlays.every((id: unknown) => typeof id === 'string' && id.trim().length > 0)))
+  );
+}
+
+/**
+ * Open an X-Processor Pro, 4 or 5 application from a stock update.
+ * The bundled catalog selects an application handoff or X-Processor 5
+ * loader and verifies the firmware identity. A boot ROM is not supplied.
+ * After running the guest through startup, call camera.releaseBootInputs([])
+ * to connect controls using the loaded calibration, even with no boot holds.
+ */
+export function createApplicationCamera(
+  module: EmulatorModule,
+  configurationId: string,
+  update: Uint8Array,
+  overlays: readonly string[] = [],
+  settings?: Readonly<Record<string, string>>,
+  lensMounted?: boolean,
+): Camera {
+  const document = JSON.stringify({
+    schema: 1,
+    prepared: { application: { configurationId, overlays, settings, lensMounted } },
+    browser: {},
+  });
+  return module.Camera.fromPrepared(JSON.stringify({ document }), update, new Uint8Array());
+}
+
 /** Construct a camera the way its manifest declares. */
 export function createCamera(
   module: EmulatorModule,
@@ -91,6 +160,17 @@ export function createCamera(
   inputs?: PreparedInputs,
 ): Camera {
   switch (construction) {
+    case 'application':
+      if (!applicationSession(config)) throw new Error('Invalid application session.');
+      if (inputs) throw new Error('Application startup accepts only the firmware update.');
+      return createApplicationCamera(
+        module,
+        config.configurationId,
+        dat,
+        config.overlays,
+        config.settings,
+        config.lensMounted,
+      );
     case 'resolved':
       return module.Camera.fromResolved(JSON.stringify(config), dat);
     case 'session':
@@ -148,13 +228,20 @@ export function parseEmulatorManifest(value: unknown): EmulatorManifest {
     manifest.module.length === 0 ||
     typeof manifest.wasm !== 'string' ||
     manifest.wasm.length === 0 ||
-    !['resolved', 'session', 'prepared'].includes(manifest.construction) ||
+    (manifest.wasmEncoding !== undefined && manifest.wasmEncoding !== 'gzip') ||
+    !['resolved', 'session', 'prepared', 'application'].includes(manifest.construction) ||
+    (manifest.construction === 'application' && !applicationSession(manifest.session)) ||
     (manifest.construction === 'prepared' &&
       (!record(manifest.prepared) ||
         typeof manifest.prepared.document !== 'string' ||
         typeof manifest.prepared.bootRom !== 'string')) ||
     (manifest.executionPolicy !== undefined &&
       !['interactive', 'exact'].includes(manifest.executionPolicy)) ||
+    (manifest.rewind !== undefined && typeof manifest.rewind !== 'boolean') ||
+    (manifest.jitThreshold !== undefined &&
+      (!Number.isSafeInteger(manifest.jitThreshold) ||
+        manifest.jitThreshold < 1 ||
+        manifest.jitThreshold > 1_000_000)) ||
     (manifest.dmpCpuRenderer !== undefined && typeof manifest.dmpCpuRenderer !== 'boolean') ||
     !record(manifest.session) ||
     !Number.isSafeInteger(manifest.ticksPerSecond) ||
@@ -168,6 +255,32 @@ export function parseEmulatorManifest(value: unknown): EmulatorManifest {
     manifest.output > 0xffffffff
   )
     throw new Error('Unsupported emulator manifest.');
+  const firstBoot = manifest.firstBoot;
+  if (firstBoot !== undefined) {
+    if (
+      manifest.construction !== 'application' ||
+      !record(firstBoot) ||
+      !Number.isSafeInteger(firstBoot.ticks) ||
+      firstBoot.ticks < manifest.bootTicks ||
+      !Array.isArray(firstBoot.presses)
+    )
+      throw new Error('Invalid first boot sequence.');
+    let earliest = manifest.bootTicks;
+    for (const press of firstBoot.presses) {
+      if (
+        !record(press) ||
+        typeof press.id !== 'string' ||
+        press.id.trim().length === 0 ||
+        !Number.isSafeInteger(press.at) ||
+        press.at < earliest ||
+        !Number.isSafeInteger(press.release) ||
+        press.release <= press.at ||
+        press.release > firstBoot.ticks
+      )
+        throw new Error('Invalid first boot press.');
+      earliest = press.release;
+    }
+  }
   if (manifest.observations !== undefined) {
     if (
       !Array.isArray(manifest.observations) ||
@@ -186,6 +299,19 @@ export function parseEmulatorManifest(value: unknown): EmulatorManifest {
     )
       throw new Error('Invalid observation declaration.');
   }
+  if (
+    manifest.displays !== undefined &&
+    (!Array.isArray(manifest.displays) ||
+      manifest.displays.length < 2 ||
+      new Set(manifest.displays).size !== manifest.displays.length ||
+      manifest.displays.some(
+        (output: unknown) =>
+          !Number.isSafeInteger(output) ||
+          (output as number) < 0 ||
+          (output as number) > 0xffffffff,
+      ))
+  )
+    throw new Error('Invalid emulator displays.');
   if (manifest.inputs !== undefined && !Array.isArray(manifest.inputs))
     throw new Error('Invalid emulator inputs.');
   if (
@@ -201,20 +327,35 @@ export interface EmulatorManifest {
   abi: 1;
   module: string;
   wasm: string;
-  construction: 'resolved' | 'session' | 'prepared';
+  /** Set when `wasm` names a gzip-compressed module the loader inflates. */
+  wasmEncoding?: 'gzip';
+  construction: 'resolved' | 'session' | 'prepared' | 'application';
   /** Native prepared run: the document is JSON text, the boot ROM is raw bytes. */
   prepared?: { document: string; bootRom: string };
   /** Override the default policy for native-parity qualification bundles. */
   executionPolicy?: ExecutionPolicyName;
+  /** Set false when a second machine image would exceed the browser heap. */
+  rewind?: boolean;
+  /** Compile a translated block after this many executions, within the module's code budget. */
+  jitThreshold?: number;
   /** Select the CPU rasterizer for DMP command lists. */
   dmpCpuRenderer?: boolean;
+  /** Application sessions name a bundled configurationId, optional overlays and initial settings. */
   session: Record<string, unknown>;
   ticksPerSecond: number;
   /** Guest ticks run before any REC check; prepared boots stop at REC and run none. */
   bootTicks: number;
+  /** On an unsaved application start, press controls after calibration. All ticks are absolute. */
+  firstBoot?: { ticks: number; presses: { id: string; at: number; release: number }[] };
   /** Prepared boots: the guest tick at which this bundle first reaches REC, for progress. */
   recTicks?: number;
   output: number;
+  /**
+   * Scanout outputs of a body with several displays (rear LCD, EVF): the one
+   * that presented most recently is shown, the first before any presents.
+   * Without it, `output` is shown.
+   */
+  displays?: number[];
   inputs?: ControlInput[];
   /** Optional external endpoint and boot inputs configured by the caller. */
   usb?: {

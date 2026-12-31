@@ -1,0 +1,93 @@
+{
+  "$schema": "https://fujimod.com/schemas/flash.generated.schema.json",
+  "schema": 1,
+  "id": "x100v-301-flash",
+  "firmware_id": "x100v-301",
+  "device": {
+    "kind": "serial-nor"
+  },
+  "window": {
+    "address": 4026531840,
+    "size": 67108864
+  },
+  "e1_window": {
+    "address": 4026531840,
+    "size": 67108864
+  },
+  "update_image": {
+    "dat_offset": 628,
+    "xor": 255
+  },
+  "reader": {
+    "symbol": "stock flash reader",
+    "alignment": 128,
+    "scratch": {
+      "state": {
+        "address": 22502276,
+        "size": 96
+      },
+      "pointer": 22502332,
+      "size": 22502296
+    },
+    "part": {
+      "address": 22502364,
+      "descriptors": [
+        22083024,
+        22083444,
+        22083864
+      ]
+    }
+  },
+  "transport": "xp4-stock-query",
+  "code_ranges": [
+    {
+      "name": "flash command routine",
+      "address": 17379216,
+      "size": 948
+    },
+    {
+      "name": "stock flash reader",
+      "address": 17380164,
+      "size": 772
+    },
+    {
+      "name": "flash DMA transfer",
+      "address": 17378768,
+      "size": 324
+    },
+    {
+      "name": "flash controller initialization",
+      "address": 17381344,
+      "size": 312
+    },
+    {
+      "name": "flash read preparation",
+      "address": 17383808,
+      "size": 88
+    },
+    {
+      "name": "flash scratch copy",
+      "address": 17376356,
+      "size": 144
+    }
+  ],
+  "state_checks": [
+    {
+      "name": "flash driver initialized",
+      "address": 22502276,
+      "size": 4,
+      "value": 2003199317
+    },
+    {
+      "name": "flash read mode",
+      "address": 22502368,
+      "size": 1,
+      "value": 0
+    }
+  ],
+  "control": {
+    "offset": 0,
+    "size": 32768,
+    "sha256": "568986864bdef7ce5ea9564d7a66fa71ef1f9a11bd1d2323cfdcccfbf18bee26"
+  }
+}

@@ -1,0 +1,440 @@
+{
+  "$defs": {
+    "Action": {
+      "description": "One input at a guest time.",
+      "oneOf": [
+        {
+          "description": "Press a key and release it after `hold_ms`.",
+          "properties": {
+            "press": {
+              "$ref": "#/$defs/Press"
+            }
+          },
+          "required": [
+            "press"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Press a key and keep it down until a `release`.",
+          "properties": {
+            "hold": {
+              "$ref": "#/$defs/Control"
+            }
+          },
+          "required": [
+            "hold"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Release a held key.",
+          "properties": {
+            "release": {
+              "$ref": "#/$defs/Control"
+            }
+          },
+          "required": [
+            "release"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Move a dial, switch or lever to a named position.",
+          "properties": {
+            "set": {
+              "$ref": "#/$defs/ControlPosition"
+            }
+          },
+          "required": [
+            "set"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Drive a GPIO input pin.",
+          "properties": {
+            "gpio": {
+              "$ref": "#/$defs/GpioLevel"
+            }
+          },
+          "required": [
+            "gpio"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Write a 32-bit word to physical memory.",
+          "properties": {
+            "poke": {
+              "$ref": "#/$defs/MemoryWord"
+            }
+          },
+          "required": [
+            "poke"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Move a declared input word of the power peer.",
+          "properties": {
+            "power_input": {
+              "$ref": "#/$defs/PowerWord"
+            }
+          },
+          "required": [
+            "power_input"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Set an ADC channel's sample, as the body's converter reads it.",
+          "properties": {
+            "adc": {
+              "$ref": "#/$defs/AdcSample"
+            }
+          },
+          "required": [
+            "adc"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Connect an HDMI sink to the body's HDMI connector.",
+          "properties": {
+            "hdmi": {
+              "$ref": "#/$defs/HdmiSink"
+            }
+          },
+          "required": [
+            "hdmi"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Plug a USB cable from a data host into the body's USB port.",
+          "properties": {
+            "usb": {
+              "$ref": "#/$defs/UsbCable"
+            }
+          },
+          "required": [
+            "usb"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Enumerate the body's USB port as a host does once the cable is in:\nreset, device and configuration descriptors, strings.",
+          "properties": {
+            "usb_enumerate": {
+              "$ref": "#/$defs/UsbEnumerate"
+            }
+          },
+          "required": [
+            "usb_enumerate"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Change the picture the camera sees, in the forms of the camera\ndescription's `picture`; a BMP path is relative to the action list.",
+          "properties": {
+            "picture": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "picture"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Change how bright the picture is, in stops (the camera description's\n`picture_ev`).",
+          "properties": {
+            "picture_ev": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "picture_ev"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Change where the picture is in focus (the camera description's\n`picture_focus`); `none` puts it in focus at every lens position.",
+          "properties": {
+            "picture_focus": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "picture_focus"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "After the enumeration, open an ff80 session on the USB port and read\nthe device information (no memory access).",
+          "properties": {
+            "ff80_identify": {
+              "$ref": "#/$defs/Ff80Identify"
+            }
+          },
+          "required": [
+            "ff80_identify"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "After the ff80 identification, read a physical memory range over ff80\nand report its SHA-256 (compared with `sha256` when given).",
+          "properties": {
+            "ff80_read": {
+              "$ref": "#/$defs/Ff80Read"
+            }
+          },
+          "required": [
+            "ff80_read"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "at_ms": {
+          "description": "Guest milliseconds after the run starts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at_ms"
+      ],
+      "type": "object",
+      "unevaluatedProperties": false
+    },
+    "AdcSample": {
+      "additionalProperties": false,
+      "description": "An ADC channel and the sample it reads until the next change.",
+      "properties": {
+        "channel": {
+          "description": "The body's ADC channel.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sample": {
+          "description": "The sample the channel reads until the next change.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channel",
+        "sample"
+      ],
+      "type": "object"
+    },
+    "Control": {
+      "additionalProperties": false,
+      "description": "A key by its catalog name.",
+      "properties": {
+        "control": {
+          "description": "The key's catalog name, such as `MENU_OK`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "control"
+      ],
+      "type": "object"
+    },
+    "ControlPosition": {
+      "additionalProperties": false,
+      "description": "A dial, switch or lever and its position.",
+      "properties": {
+        "control": {
+          "type": "string"
+        },
+        "position": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "control",
+        "position"
+      ],
+      "type": "object"
+    },
+    "Ff80Identify": {
+      "additionalProperties": false,
+      "description": "An ff80 identification right after the USB enumeration.",
+      "type": "object"
+    },
+    "Ff80Read": {
+      "additionalProperties": false,
+      "description": "A memory range read over ff80.",
+      "properties": {
+        "address": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "description": "Expected SHA-256 of the range, lowercase hex.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "address",
+        "size"
+      ],
+      "type": "object"
+    },
+    "GpioLevel": {
+      "additionalProperties": false,
+      "description": "A GPIO input level.",
+      "properties": {
+        "high": {
+          "type": "boolean"
+        },
+        "pin": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "port",
+        "pin",
+        "high"
+      ],
+      "type": "object"
+    },
+    "HdmiSink": {
+      "additionalProperties": false,
+      "description": "An HDMI sink on the body's connector.",
+      "properties": {
+        "connected": {
+          "description": "Whether the sink is connected; only connecting is modeled.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connected"
+      ],
+      "type": "object"
+    },
+    "MemoryWord": {
+      "additionalProperties": false,
+      "description": "A word written to physical memory.",
+      "properties": {
+        "address": {
+          "description": "Four-byte aligned physical address.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "address",
+        "value"
+      ],
+      "type": "object"
+    },
+    "PowerWord": {
+      "additionalProperties": false,
+      "description": "A declared input word of the power peer.",
+      "properties": {
+        "register": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "register",
+        "value"
+      ],
+      "type": "object"
+    },
+    "Press": {
+      "additionalProperties": false,
+      "description": "A key press and its hold.",
+      "properties": {
+        "control": {
+          "description": "The key's catalog name, such as `MENU_OK`.",
+          "type": "string"
+        },
+        "hold_ms": {
+          "description": "Guest milliseconds the key stays down. Omitted, 150.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "control"
+      ],
+      "type": "object"
+    },
+    "UsbCable": {
+      "additionalProperties": false,
+      "description": "A USB cable from a data host on the body's USB port.",
+      "properties": {
+        "connected": {
+          "description": "Whether the cable is plugged in; only plugging in is modeled.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connected"
+      ],
+      "type": "object"
+    },
+    "UsbEnumerate": {
+      "additionalProperties": false,
+      "description": "A host's enumeration of the USB port; it takes no options.",
+      "type": "object"
+    }
+  },
+  "$id": "https://fujimod.com/schemas/emulator-actions.generated.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The inputs a run applies, in any order; each names its guest time.",
+  "items": {
+    "$ref": "#/$defs/Action"
+  },
+  "title": "Actions",
+  "type": "array"
+}

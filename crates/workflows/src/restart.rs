@@ -14,8 +14,9 @@ use crate::{
     Limits,
     bulk::{Access, BulkError, Result, check_camera, hex},
 };
+use fujimod_catalog_bulk::{CmdCallback, WordValue};
 use fujimod_catalog_restart::{
-    BootFlag, DeferredTimer, FirmwareRestart, RecIdle, RequestTransport, WordValue,
+    BootFlag, DeferredTimer, FirmwareRestart, RecIdle, RequestTransport, WakeConfiguration,
 };
 use fujimod_usb::{
     ff80::{
@@ -75,7 +76,8 @@ fn address(value: u64) -> Result<Address> {
         .map_err(|_| BulkError::Check(format!("{value:#x} is beyond 32-bit addressing")))
 }
 
-/// Request parameters: the power-off request and the wake deadline.
+/// Request parameters: the power-off request, the wake deadline and, where
+/// published, the stock caller's request token.
 pub fn parameters(restart: &FirmwareRestart) -> Result<Vec<u8>> {
     let m = &restart.mechanism;
     let (Some(request), Some(request_offset), Some(deadline_offset), Some(bytes)) = (
@@ -89,11 +91,40 @@ pub fn parameters(restart: &FirmwareRestart) -> Result<Vec<u8>> {
         ));
     };
     let mut parameters = vec![0; bytes as usize];
-    for (offset, value) in [(request_offset, request), (deadline_offset, WAKE_DEADLINE)] {
+    let token = m.request_token.map(|token| (token.offset, token.value));
+    for (offset, value) in [(request_offset, request), (deadline_offset, WAKE_DEADLINE)]
+        .into_iter()
+        .chain(token)
+    {
         let at = offset as usize;
         parameters[at..at + 4].copy_from_slice(&value.to_le_bytes());
     }
     Ok(parameters)
+}
+
+/// Where a borrowed query stages the parameter record, and how many bytes it
+/// borrows there: the published parameter storage, or the query output fields
+/// when they hold the whole record. The query passes this address to the
+/// sender as its argument.
+pub fn staging(restart: &FirmwareRestart) -> Result<(u64, u32)> {
+    let Some(RequestTransport::BorrowedQuery {
+        output_fields,
+        output_bytes,
+        ..
+    }) = &restart.mechanism.transport
+    else {
+        return Err(BulkError::Check(
+            "Only a borrowed query stages a parameter record".into(),
+        ));
+    };
+    let record = parameters(restart)?.len();
+    match &restart.mechanism.parameter_storage {
+        Some(storage) => Ok((storage.address, storage.bytes)),
+        None if record <= *output_bytes as usize => Ok((*output_fields, *output_bytes)),
+        None => Err(BulkError::Check(
+            "This firmware's request record is larger than its query output and no parameter storage is published".into(),
+        )),
+    }
 }
 
 /// Bytes for `queue_auto_restart_contract` in the portable ARM32 guard.
@@ -209,6 +240,36 @@ async fn set_boot_flag(access: &mut Access<'_>, flag: Option<&BootFlag>) -> Resu
     Ok(BootFlagStep::Set { before, after })
 }
 
+/// Require every stored configuration byte the alarm wake tests to hold its
+/// value. Without them the wake cuts power again or resumes an interval session,
+/// so nothing is written and the request is refused. Reads only.
+async fn require_wake_configuration(
+    access: &mut Access<'_>,
+    wake: Option<&WakeConfiguration>,
+    alias: u64,
+) -> Result<()> {
+    let Some(wake) = wake else {
+        return Ok(());
+    };
+    let base = word(&access.raw(wake.pointer + alias, 4).await?);
+    require(
+        base != 0,
+        "The camera's configuration pointer is not initialized",
+    )?;
+    for key in &wake.keys {
+        let value = access.raw(base + u64::from(*key), 1).await?[0];
+        require(
+            value == wake.value,
+            &format!(
+                "Configuration {key:#x} reads {value:#04x}, not {:#04x}: the alarm wake would not \
+                 boot. Store the wake configuration on the camera first",
+                wake.value
+            ),
+        )?;
+    }
+    Ok(())
+}
+
 async fn require_words(access: &mut Access<'_>, words: &[WordValue], message: &str) -> Result<()> {
     for w in words {
         require(
@@ -228,9 +289,19 @@ pub async fn request(
     recover: bool,
 ) -> Result<Requested> {
     restart.validate().map_err(BulkError::Check)?;
+    let m = &restart.mechanism;
+    // A request without a located power-off has no return path: the image never
+    // shows where the wake is handled, so refuse before touching the camera.
+    let power_off = m.power_off.as_ref().ok_or_else(|| {
+        BulkError::Check("This image publishes no power-off that returns from the request".into())
+    })?;
+    // A record that has nowhere to be staged is refused before touching the camera.
+    let stage = match &m.transport {
+        Some(RequestTransport::BorrowedQuery { .. }) => Some(staging(restart)?),
+        _ => None,
+    };
     check_camera(session, &restart.product, &restart.internal_version).await?;
     let alias = restart.code_alias;
-    let m = &restart.mechanism;
     let mut access = Access { session, limits };
     for check in &restart.code_checks {
         let bytes = access.raw(check.address + alias, check.size).await?;
@@ -239,6 +310,7 @@ pub async fn request(
             &format!("Stock code differs: {}", check.name),
         )?;
     }
+    require_wake_configuration(&mut access, power_off.wake_configuration.as_ref(), alias).await?;
     match &m.transport {
         None => Err(BulkError::Check(
             "This firmware's power-off arms a fixed alarm interval and takes no request".into(),
@@ -247,9 +319,9 @@ pub async fn request(
             callback_table,
             callback_offset,
             stock_callback,
-            output_fields,
-            output_bytes,
+            ..
         }) => {
+            let (stage, stage_bytes) = stage.expect("a borrowed query has its staging");
             // The table pointer may hold the cached or the uncached alias.
             let table = word(&access.raw(callback_table + alias, 4).await?);
             let physical = if table >= alias { table - alias } else { table };
@@ -261,18 +333,31 @@ pub async fn request(
             if !recover {
                 require_idle(&mut access, &m.ui, alias).await?;
             }
-            let original = access.raw(*output_fields, u64::from(*output_bytes)).await?;
+            let original = access.raw(stage, u64::from(stage_bytes)).await?;
             let mut fields = parameters(restart)?;
-            fields.resize(*output_bytes as usize, 0);
-            let tag = u32::try_from(*output_fields).map_err(|_| {
-                BulkError::Check("Query output fields beyond 32-bit addressing".into())
+            fields.resize(stage_bytes as usize, 0);
+            let tag = u32::try_from(stage).map_err(|_| {
+                BulkError::Check("Parameter staging beyond 32-bit addressing".into())
             })?;
+            let unchanged = original.clone();
             let mut borrowed = BorrowedQueries::new(
                 address(slot)?,
                 address(*stock_callback)?,
-                address(*output_fields)?,
+                address(stage)?,
                 original,
             )?;
+            // The header goes to the power controller before the power-off is
+            // requested; the staged record is left as it was for this call.
+            if let Some(publish) = power_off.boot_flag.and_then(|flag| flag.publish) {
+                let header = u32::try_from(publish.header)
+                    .map_err(|_| BulkError::Check("Wake header beyond 32-bit addressing".into()))?;
+                borrowed.call(
+                    address(publish.function)?,
+                    DiagnosticTag::Research(header),
+                    vec![(0, 0)],
+                    unchanged,
+                )?;
+            }
             let sender = m
                 .sender
                 .ok_or_else(|| BulkError::Check("No restart sender is published".into()))?;
@@ -282,7 +367,7 @@ pub async fn request(
                 vec![(0, 0)],
                 fields,
             )?;
-            set_boot_flag(&mut access, m.power_off.boot_flag.as_ref()).await?;
+            set_boot_flag(&mut access, power_off.boot_flag.as_ref()).await?;
             match borrowed.invoke(access.session, limits.memory).await {
                 Ok(_) => Ok(Requested::Accepted),
                 // The whole sequence ran and restored both words; the send was refused.
@@ -290,16 +375,17 @@ pub async fn request(
                 Err(_) => Ok(Requested::SessionEnded),
             }
         }
-        Some(RequestTransport::ConsoleCallback {
-            slot,
-            stock_callback,
-            stub_area,
-            stub_bytes,
-            translation,
-            ready_words,
-            data_cache_clean,
-            instruction_cache_sync,
-        }) => {
+        Some(RequestTransport::ConsoleCallback(callback)) => {
+            let CmdCallback {
+                slot,
+                stock_callback,
+                stub_area,
+                stub_bytes,
+                translation,
+                ready_words,
+                data_cache_clean,
+                instruction_cache_sync,
+            } = callback;
             require_words(
                 &mut access,
                 translation,
@@ -364,7 +450,7 @@ pub async fn request(
                 u32::try_from(*slot).is_ok(),
                 "Console callback slot beyond 32-bit addressing",
             )?;
-            set_boot_flag(&mut access, m.power_off.boot_flag.as_ref()).await?;
+            set_boot_flag(&mut access, power_off.boot_flag.as_ref()).await?;
             // Write the stub, clean it out to memory on every core, then drop
             // stale instructions.
             let mut clean = call(*data_cache_clean, true);
@@ -396,11 +482,13 @@ pub async fn request(
 mod tests {
     use super::*;
     use crate::bulk::tests::{limits, opened, read, write};
+    use fujimod_catalog_restart::{AlarmRegisters, ParameterStorage, PowerOff, RequestToken};
     use futures_lite::future::block_on;
 
     const FLAG: BootFlag = BootFlag {
         address: 0x2882c9c,
         mask: 0x20,
+        publish: None,
     };
 
     fn boot_flag(
@@ -463,19 +551,129 @@ mod tests {
             "../../../catalog/firmware/x70/1.10/restart.generated.json"
         ))
         .unwrap();
-        assert!(restart.mechanism.power_off.boot_flag.is_none());
-        restart.mechanism.power_off.boot_flag = Some(FLAG);
+        let power_off = restart.mechanism.power_off.as_mut().unwrap();
+        assert!(power_off.boot_flag.is_none());
+        power_off.boot_flag = Some(FLAG);
         restart.validate().unwrap();
         for mask in [0, 0x21] {
-            restart.mechanism.power_off.boot_flag = Some(BootFlag { mask, ..FLAG });
+            let power_off = restart.mechanism.power_off.as_mut().unwrap();
+            power_off.boot_flag = Some(BootFlag { mask, ..FLAG });
             assert!(restart.validate().is_err());
         }
         let mut fixed: FirmwareRestart = serde_json::from_str(include_str!(
             "../../../catalog/firmware/x100s/1.21/restart.generated.json"
         ))
         .unwrap();
-        fixed.mechanism.power_off.boot_flag = Some(FLAG);
+        fixed.mechanism.power_off.as_mut().unwrap().boot_flag = Some(FLAG);
         assert!(fixed.validate().is_err());
+    }
+
+    const WAKE: fn() -> WakeConfiguration = || WakeConfiguration {
+        pointer: 0x0184_3554,
+        keys: vec![0x3b5, 0x3b6],
+        value: 1,
+        alarm_wake: 0x012b_989c,
+        boot_cause: 2,
+    };
+
+    fn wake_configuration(steps: Vec<fujimod_usb::testing::Exchange>) -> (Result<()>, usize) {
+        let (mut session, script) = opened(steps);
+        let mut access = Access {
+            session: &mut session,
+            limits: limits(),
+        };
+        let wake = WAKE();
+        let result = block_on(require_wake_configuration(&mut access, Some(&wake), 0));
+        (result, script.remaining())
+    }
+
+    #[test]
+    fn stored_wake_configuration_is_read_and_accepted() {
+        let mut steps = read(0x0184_3554, &0x045e_8000u32.to_le_bytes());
+        steps.extend(read(0x045e_83b5, &[1]));
+        steps.extend(read(0x045e_83b6, &[1]));
+        let (result, remaining) = wake_configuration(steps);
+        result.unwrap();
+        assert_eq!(remaining, 0);
+    }
+
+    #[test]
+    fn missing_wake_configuration_refuses_before_any_write() {
+        let mut steps = read(0x0184_3554, &0x045e_8000u32.to_le_bytes());
+        steps.extend(read(0x045e_83b5, &[1]));
+        steps.extend(read(0x045e_83b6, &[0]));
+        let (result, remaining) = wake_configuration(steps);
+        assert!(
+            matches!(&result, Err(BulkError::Check(message)) if message.contains("0x3b6")),
+            "{result:?}"
+        );
+        assert_eq!(remaining, 0);
+    }
+
+    #[test]
+    fn the_x_s10_document_publishes_a_configured_alarm_wake() {
+        let restart: FirmwareRestart = serde_json::from_str(include_str!(
+            "../../../catalog/firmware/xs10/3.11/restart.generated.json"
+        ))
+        .unwrap();
+        restart.validate().unwrap();
+        let power_off = restart.mechanism.power_off.as_ref().unwrap();
+        assert!(power_off.boot_flag.is_none());
+        let wake = power_off.wake_configuration.as_ref().unwrap();
+        assert_eq!(
+            (wake.keys.as_slice(), wake.value),
+            ([0x3b5, 0x3b6].as_slice(), 1)
+        );
+        assert_eq!(staging(&restart).unwrap(), (0x033a_1440, 12));
+        let mut both = restart.clone();
+        both.mechanism.power_off.as_mut().unwrap().boot_flag = Some(FLAG);
+        assert!(
+            both.validate().is_err(),
+            "a configured wake sets no interval flag"
+        );
+    }
+
+    #[test]
+    fn the_x_t20_document_requires_its_stored_wake_configuration() {
+        // A camera restarted to REC with both bytes stored as 1 and switched off
+        // again with both at 0, so the request must refuse without them.
+        let restart: FirmwareRestart = serde_json::from_str(include_str!(
+            "../../../catalog/firmware/xt20/2.11/restart.generated.json"
+        ))
+        .unwrap();
+        restart.validate().unwrap();
+        let power_off = restart.mechanism.power_off.as_ref().unwrap();
+        let wake = power_off.wake_configuration.as_ref().unwrap();
+        assert_eq!(
+            (wake.pointer, wake.keys.as_slice(), wake.value),
+            (0x00ff_b164, [0x3b5, 0x3b6].as_slice(), 1)
+        );
+        // The query's own output words hold the request and the deadline.
+        assert_eq!(staging(&restart).unwrap(), (0x01d4_fc8c, 8));
+        let expected: Vec<u8> = [0x86, WAKE_DEADLINE]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        assert_eq!(parameters(&restart).unwrap(), expected);
+
+        let mut flagged = restart.clone();
+        flagged.mechanism.power_off.as_mut().unwrap().boot_flag = Some(FLAG);
+        assert!(
+            flagged.validate().is_err(),
+            "a configured wake sets no flag"
+        );
+        let mut keyless = restart.clone();
+        let wake = &mut keyless
+            .mechanism
+            .power_off
+            .as_mut()
+            .unwrap()
+            .wake_configuration;
+        wake.as_mut().unwrap().keys.clear();
+        assert!(
+            keyless.validate().is_err(),
+            "a configured wake names its keys"
+        );
     }
 
     #[test]
@@ -506,11 +704,16 @@ mod tests {
         .unwrap();
         restart.validate().unwrap();
         assert!(restart.mechanism.transport.is_none());
-        assert_eq!(restart.mechanism.power_off.entry, 0x692944);
+        assert_eq!(
+            restart.mechanism.power_off.as_ref().unwrap().entry,
+            0x692944
+        );
         assert_eq!(
             restart
                 .mechanism
                 .power_off
+                .as_ref()
+                .unwrap()
                 .fixed_interval
                 .as_ref()
                 .unwrap()
@@ -518,6 +721,194 @@ mod tests {
             [60, 0]
         );
         assert!(parameters(&restart).is_err());
+    }
+
+    #[test]
+    fn an_x_processor_4_document_validates_and_publishes_no_power_off() {
+        let restart: FirmwareRestart = serde_json::from_str(include_str!(
+            "../../catalog-restart/tests/fixtures/xp4-wake-deadline.json"
+        ))
+        .unwrap();
+        restart.validate().unwrap();
+        assert!(restart.mechanism.power_off.is_none());
+    }
+
+    #[test]
+    fn an_x_processor_4_request_is_refused_before_camera_io() {
+        let restart: FirmwareRestart = serde_json::from_str(include_str!(
+            "../../catalog-restart/tests/fixtures/xp4-wake-deadline.json"
+        ))
+        .unwrap();
+        let (mut session, script) = opened(vec![fujimod_usb::testing::Exchange::Read {
+            maximum: 8,
+            data: vec![0; 8],
+        }]);
+        let result = block_on(request(&mut session, &restart, limits(), false));
+        assert!(
+            matches!(&result, Err(BulkError::Check(message)) if message.contains("power-off")),
+            "{result:?}"
+        );
+        assert_eq!(script.remaining(), 1, "no camera I/O before the refusal");
+    }
+
+    #[test]
+    fn the_x_e4_document_publishes_a_configured_alarm_wake() {
+        let restart: FirmwareRestart = serde_json::from_str(include_str!(
+            "../../../catalog/firmware/xe4/2.01/restart.generated.json"
+        ))
+        .unwrap();
+        restart.validate().unwrap();
+        // The stored wake configuration makes the alarm boot an ordinary one, so
+        // the power-off needs no interval shooting flag, which can press the shutter.
+        let power_off = restart.mechanism.power_off.as_ref().unwrap();
+        assert!(power_off.boot_flag.is_none());
+        let wake = power_off.wake_configuration.as_ref().unwrap();
+        assert_eq!(
+            (wake.keys.as_slice(), wake.value),
+            ([0x3b5, 0x3b6].as_slice(), 1)
+        );
+        assert_eq!(restart.mechanism.runtime_qualified, Some(true));
+        // The record goes whole into the FF80 data-window state with the stock token.
+        assert_eq!(staging(&restart).unwrap(), (0x0322_f724, 12));
+        let expected: Vec<u8> = [0x86, WAKE_DEADLINE, 0x0102_0001]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        assert_eq!(parameters(&restart).unwrap(), expected);
+    }
+
+    #[test]
+    fn the_x100v_document_publishes_a_configured_alarm_wake() {
+        let restart: FirmwareRestart = serde_json::from_str(include_str!(
+            "../../../catalog/firmware/x100v/3.01/restart.generated.json"
+        ))
+        .unwrap();
+        restart.validate().unwrap();
+        let power_off = restart.mechanism.power_off.as_ref().unwrap();
+        assert!(power_off.boot_flag.is_none());
+        let wake = power_off.wake_configuration.as_ref().unwrap();
+        assert_eq!(
+            (wake.keys.as_slice(), wake.value),
+            ([0x3b5, 0x3b6].as_slice(), 1)
+        );
+        // Unlike the X-E4 and X-S10, the enable is bit 15 of register 38.
+        assert_eq!(
+            (power_off.alarm.enable, power_off.alarm.enable_value),
+            (38, 0x8000)
+        );
+        assert_eq!(staging(&restart).unwrap(), (0x02ef_9bd8, 12));
+        let expected: Vec<u8> = [0x86, WAKE_DEADLINE, 0x0102_0001]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        assert_eq!(parameters(&restart).unwrap(), expected);
+    }
+
+    #[test]
+    fn the_x_t4_document_stages_its_record_and_publishes_no_power_off() {
+        let restart: FirmwareRestart = serde_json::from_str(include_str!(
+            "../../../catalog/firmware/xt4/2.12/restart.generated.json"
+        ))
+        .unwrap();
+        restart.validate().unwrap();
+        assert!(restart.mechanism.power_off.is_none());
+        // The record goes whole into the FF80 data-window state with the stock token.
+        assert_eq!(staging(&restart).unwrap(), (0x033c_ef30, 12));
+        let expected: Vec<u8> = [0x86, WAKE_DEADLINE, 0x0102_0001]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        assert_eq!(parameters(&restart).unwrap(), expected);
+        let (mut session, script) = opened(vec![fujimod_usb::testing::Exchange::Read {
+            maximum: 8,
+            data: vec![0; 8],
+        }]);
+        let result = block_on(request(&mut session, &restart, limits(), false));
+        assert!(
+            matches!(&result, Err(BulkError::Check(message)) if message.contains("power-off")),
+            "{result:?}"
+        );
+        assert_eq!(script.remaining(), 1, "no camera I/O before the refusal");
+    }
+
+    #[test]
+    fn an_x_processor_4_request_without_parameter_storage_is_refused_before_camera_io() {
+        let mut restart: FirmwareRestart = serde_json::from_str(include_str!(
+            "../../catalog-restart/tests/fixtures/xp4-wake-deadline.json"
+        ))
+        .unwrap();
+        restart.mechanism.power_off = Some(PowerOff {
+            entry: 0x021a_6508,
+            halt: 0x021a_6598,
+            power_cut: 0x011c_373c,
+            request_deadline_offset: Some(8),
+            alarm: AlarmRegisters {
+                seconds: vec![37],
+                enable: 25,
+                enable_value: 1,
+            },
+            deadline_parameter: None,
+            rollover_parameter: None,
+            fixed_interval: None,
+            boot_flag: None,
+            wake_configuration: None,
+        });
+        restart.validate().unwrap();
+        let (mut session, script) = opened(vec![fujimod_usb::testing::Exchange::Read {
+            maximum: 8,
+            data: vec![0; 8],
+        }]);
+        let result = block_on(request(&mut session, &restart, limits(), false));
+        assert!(
+            matches!(&result, Err(BulkError::Check(message)) if message.contains("parameter storage")),
+            "{result:?}"
+        );
+        assert_eq!(script.remaining(), 1, "no camera I/O before the refusal");
+    }
+
+    #[test]
+    fn an_x_processor_4_record_is_staged_whole_in_its_parameter_storage() {
+        let mut restart: FirmwareRestart = serde_json::from_str(include_str!(
+            "../../catalog-restart/tests/fixtures/xp4-wake-deadline.json"
+        ))
+        .unwrap();
+        assert!(
+            staging(&restart).is_err(),
+            "eight output bytes hold no 12-byte record"
+        );
+        restart.mechanism.parameter_storage = Some(ParameterStorage {
+            address: 0x0322_f724,
+            bytes: 12,
+        });
+        restart.mechanism.request_token = Some(RequestToken {
+            offset: 8,
+            value: 0x0102_0001,
+        });
+        restart.validate().unwrap();
+        assert_eq!(staging(&restart).unwrap(), (0x0322_f724, 12));
+        let request = restart.mechanism.request.unwrap();
+        let expected: Vec<u8> = [request, WAKE_DEADLINE, 0x0102_0001]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        assert_eq!(parameters(&restart).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_record_that_fits_the_output_fields_is_staged_there() {
+        let restart: FirmwareRestart = serde_json::from_str(include_str!(
+            "../../../catalog/firmware/x70/1.10/restart.generated.json"
+        ))
+        .unwrap();
+        let Some(RequestTransport::BorrowedQuery {
+            output_fields,
+            output_bytes,
+            ..
+        }) = restart.mechanism.transport
+        else {
+            panic!("the X70 restart borrows a query");
+        };
+        assert_eq!(staging(&restart).unwrap(), (output_fields, output_bytes));
     }
 
     #[test]

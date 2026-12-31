@@ -32,7 +32,12 @@ impl TimingHost for Host<'_, '_> {
 
 impl XppTiming {
     /// `irqs` are each bank's GIC lines for phases 0, 1 and 2.
-    pub fn new(bases: [u64; 2], irqs: [[u8; 3]; 2], frame_ticks: u64, stop_ticks: u64) -> Result<Self, String> {
+    pub fn new(
+        bases: [u64; 2],
+        irqs: [[u8; 3]; 2],
+        frame_ticks: u64,
+        stop_ticks: u64,
+    ) -> Result<Self, String> {
         if bases[0] & 0xfff != 0
             || bases[1] & 0xfff != 0
             || bases[0].abs_diff(bases[1]) < 0x1000
@@ -42,13 +47,27 @@ impl XppTiming {
         {
             return Err("Invalid X-Processor Pro display timing wiring".into());
         }
-        let mut state = Timing::new(Some(frame_ticks as i64), stop_ticks as i64, "configured-clocked".into(), 0);
+        let mut state = Timing::new(
+            Some(frame_ticks as i64),
+            stop_ticks as i64,
+            "configured-clocked".into(),
+            0,
+        );
         state.bases = bases;
         state.irqs = irqs;
         Ok(Self { state })
     }
     pub fn windows(&self) -> [(u64, u64); 2] {
         self.state.bases.map(|b| (b, b + 0x1000))
+    }
+    fn check_state(&self, state: &Timing) -> Result<(), String> {
+        if state.frame_period_ticks != self.state.frame_period_ticks
+            || state.stop_delay_ticks != self.state.stop_delay_ticks
+            || state.banks.iter().any(|b| b.next_phase_index >= 3)
+        {
+            return Err("Invalid X-Processor Pro display timing checkpoint".into());
+        }
+        Ok(())
     }
 }
 
@@ -76,7 +95,10 @@ impl Device for XppTiming {
             return;
         }
         let (now, cpu) = (cx.now() as i64, cx.cpu as i64);
-        if let Err(error) = self.state.write(cpu, a, size.into(), value.into(), now, false, &mut Host(cx)) {
+        if let Err(error) =
+            self.state
+                .write(cpu, a, size.into(), value.into(), now, false, &mut Host(cx))
+        {
             cx.fail(error.0);
         }
     }
@@ -92,7 +114,36 @@ impl Device for XppTiming {
         }
     }
     fn next_deadline(&self, now: u64) -> Option<u64> {
-        self.state.deadline_with_clock(now as i64, true).map(|v| v as u64)
+        self.state
+            .deadline_with_clock(now as i64, true)
+            .map(|v| v as u64)
+    }
+    // Bases and IRQ routes are wiring: they are not saved and come from self.
+    fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+        fujimod_emulator_devices::checkpoint::Checkpoint::encode(self.name(), &self.state)
+    }
+    fn validate_checkpoint(
+        &self,
+        saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        if !saved.children().is_empty() || !saved.blobs().is_empty() {
+            return Err("xpp-display-timing snapshot has unexpected parts".into());
+        }
+        let state: Timing = saved.decode(self.name())?;
+        self.check_state(&state)
+    }
+    fn restore_checkpoint(
+        &mut self,
+        saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        self.validate_checkpoint(saved)?;
+        let mut state: Timing = saved.decode(self.name())?;
+        (state.bases, state.irqs) = (self.state.bases, self.state.irqs);
+        self.state = state;
+        Ok(())
+    }
+    fn fingerprint(&self) -> Result<Value, String> {
+        Ok(self.checkpoint()?.state())
     }
     fn save(&self) -> Value {
         serde_json::to_value(&self.state).unwrap()

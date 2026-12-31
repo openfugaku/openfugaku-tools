@@ -1,0 +1,25 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "flash",
+  "base": 4287668224,
+  "size": 4096,
+  "kind": "nand-controller",
+  "device": {
+    "model": "serial_flash_controller",
+    "basis": "serial-flash command controller; the part identity is the body flash part"
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "x100vi-131",
+        "xe5-112",
+        "xh2-530",
+        "xh2s-730",
+        "xm5-130",
+        "xt5-431"
+      ]
+    }
+  ]
+}

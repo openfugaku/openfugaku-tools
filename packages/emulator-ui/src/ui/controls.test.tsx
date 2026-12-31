@@ -2,7 +2,7 @@ import type { PhysicalControls } from 'fujimod';
 import x70 from '../../../../catalog/bodies/x70/controls.json';
 import { render } from '@solidjs/web';
 import { flush } from 'solid-js';
-import { beforeAll, afterEach, expect, test, vi } from 'vite-plus/test';
+import { beforeAll, afterEach, describe, expect, test, vi } from 'vite-plus/test';
 import { ControlSession, Controls } from './controls';
 import { LayoutEditor } from './layout-editor';
 import { LayoutInspector } from './LayoutInspector';
@@ -178,6 +178,244 @@ test('keyboard dials stop at their physical limits and relative dials preserve d
   expect(session.relativeSteps.get('control_ring')).toBe(1);
   expect((command.querySelector('.vals') as HTMLElement).style.backgroundPositionX).toBe('16px');
 });
+test('a tap or Enter presses only a relative dial that has a press, and a drag only turns it', async () => {
+  const relative = { supported: true, relative: true };
+  const { host, engine, session } = mount(
+    [
+      // The dial's own contact shares its id.
+      { id: 'rear_command_dial', label: 'Rear', kind: 'button', ...relative },
+      // The contact is an input of its own, which the emulator resolves from the dial's id.
+      { id: 'front_command_dial', label: 'Front', kind: 'rotary', ...relative },
+      { id: 'front_command_dial.press', label: 'Front press', kind: 'button', supported: true },
+      { id: 'control_ring', label: 'Ring', kind: 'rotary', ...relative },
+    ],
+    {
+      schema: 1,
+      body: 'fixture',
+      layout: ['rear_command_dial', 'front_command_dial', 'control_ring'].map((id) => ({
+        kind: 'control',
+        id,
+        variant: 'ticks',
+      })),
+      combos: [],
+    },
+  );
+  const slider = (id: string) => {
+    const dial = host.querySelector<HTMLElement>(`[role="slider"][data-id="${id}"]`)!;
+    dial.setPointerCapture = vi.fn();
+    dial.hasPointerCapture = () => false;
+    return dial;
+  };
+  const gesture = (id: string, travel: number, end = 'pointerup') => {
+    slider(id).dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 100 }));
+    if (travel) window.dispatchEvent(new MouseEvent('pointermove', { clientX: 100 + travel }));
+    window.dispatchEvent(new MouseEvent(end, { clientX: 100 + travel }));
+  };
+  const key = (id: string, init: KeyboardEventInit) =>
+    slider(id).dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }));
+
+  for (const id of ['rear_command_dial', 'front_command_dial']) {
+    engine.press.mockClear();
+    engine.release.mockClear();
+    gesture(id, 0);
+    key(id, { key: 'Enter' });
+    key(id, { key: ' ' });
+    key(id, { key: 'Enter', repeat: true });
+    await vi.waitFor(() => expect(engine.release).toHaveBeenCalledTimes(3));
+    expect(engine.press.mock.calls).toEqual([[id], [id], [id]]);
+    expect(engine.rotate).not.toHaveBeenCalled();
+  }
+  engine.press.mockClear();
+
+  // A drag turns one step per 16 px, right is positive, and the marks follow the pointer.
+  for (const id of ['rear_command_dial', 'control_ring']) {
+    engine.rotate.mockClear();
+    gesture(id, 40);
+    flush();
+    expect(engine.rotate.mock.calls).toEqual([
+      [id, 1],
+      [id, 1],
+    ]);
+    expect(slider(id).querySelector<HTMLElement>('.vals')!.style.backgroundPositionX).toBe('32px');
+    engine.rotate.mockClear();
+    gesture(id, -20);
+    expect(engine.rotate.mock.calls).toEqual([[id, -1]]);
+  }
+  engine.rotate.mockClear();
+  // Neither a turn short of a detent nor a canceled touch is a tap.
+  gesture('rear_command_dial', 8);
+  gesture('rear_command_dial', 0, 'pointercancel');
+  gesture('control_ring', 0);
+  key('control_ring', { key: 'Enter' });
+  session.setPowered(false);
+  key('rear_command_dial', { key: 'Enter' });
+  await Promise.resolve();
+  expect(engine.press).not.toHaveBeenCalled();
+  expect(engine.rotate).not.toHaveBeenCalled();
+});
+
+describe('holding a relative dial down', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  function dials() {
+    vi.useFakeTimers();
+    const relative = { supported: true, relative: true };
+    const panel = mount(
+      [
+        { id: 'rear_command_dial', label: 'Rear', kind: 'button', ...relative },
+        { id: 'front_command_dial', label: 'Front', kind: 'rotary', ...relative },
+        { id: 'front_command_dial.press', label: 'Front press', kind: 'button', supported: true },
+        { id: 'control_ring', label: 'Ring', kind: 'rotary', ...relative },
+        {
+          id: 'aperture',
+          label: 'Aperture',
+          kind: 'ring',
+          supported: true,
+          positions: [
+            { id: '2.8', label: '2.8' },
+            { id: '4', label: '4' },
+          ],
+        },
+      ],
+      {
+        schema: 1,
+        body: 'fixture',
+        layout: ['rear_command_dial', 'front_command_dial', 'control_ring', 'aperture'].map(
+          (id) => ({ kind: 'control', id, variant: id === 'aperture' ? 'dial' : 'ticks' }),
+        ),
+        combos: [],
+      },
+    );
+    const { engine } = panel;
+    const slider = (id: string) =>
+      panel.host.querySelector<HTMLElement>(`[role="slider"][data-id="${id}"]`)!;
+    const down = (id: string) => {
+      const dial = slider(id);
+      dial.setPointerCapture = vi.fn();
+      dial.hasPointerCapture = () => false;
+      dial.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 100 }));
+      return dial;
+    };
+    const send = (type: string, clientX = 100, target: EventTarget = window) =>
+      target.dispatchEvent(new MouseEvent(type, { clientX }));
+    /** Presses, releases and turns the camera got, once queued taps have gone out. */
+    const sent = async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      return [engine.press, engine.release, engine.rotate].map((call) => call.mock.calls.length);
+    };
+    return { ...panel, stop: panel.session.listen(), slider, down, send, sent };
+  }
+
+  test.each(['rear_command_dial', 'front_command_dial'])(
+    '%s stays pressed until it is let go',
+    async (id) => {
+      const { engine, down, send, sent } = dials();
+      down(id);
+      vi.advanceTimersByTime(2000);
+      expect(engine.press.mock.calls).toEqual([[id, undefined]]);
+      expect(await sent()).toEqual([1, 0, 0]);
+      send('pointerup');
+      expect(engine.release.mock.calls).toEqual([[id]]);
+      expect(await sent()).toEqual([1, 1, 0]);
+    },
+  );
+
+  test('moving a dial that is held down neither turns it nor lets go of it', async () => {
+    const { down, send, sent } = dials();
+    down('rear_command_dial');
+    vi.advanceTimersByTime(1000);
+    send('pointermove', 180);
+    expect(await sent()).toEqual([1, 0, 0]);
+    send('pointerup', 180);
+    expect(await sent()).toEqual([1, 1, 0]);
+  });
+
+  test('a drag that comes to rest does not press', async () => {
+    const { down, send, sent } = dials();
+    down('rear_command_dial');
+    send('pointermove', 120);
+    vi.advanceTimersByTime(2000);
+    send('pointerup', 120);
+    expect(await sent()).toEqual([0, 0, 1]);
+  });
+
+  test('a drag that starts slowly does not press', async () => {
+    const { down, send, sent } = dials();
+    down('rear_command_dial');
+    for (let x = 101; x <= 116; x++) {
+      vi.advanceTimersByTime(200);
+      send('pointermove', x);
+    }
+    send('pointerup', 116);
+    expect(await sent()).toEqual([0, 0, 1]);
+  });
+
+  test.each<[string, (panel: ReturnType<typeof dials>) => void]>([
+    ['a canceled pointer', ({ send }) => send('pointercancel')],
+    [
+      'lost capture',
+      ({ send, slider }) => send('lostpointercapture', 100, slider('rear_command_dial')),
+    ],
+    ['the window losing focus', ({ send }) => send('blur')],
+    ['the supply going off', ({ session }) => session.setPowered(false)],
+    ['the emulator stopping', ({ session }) => session.disable()],
+    ['the session ending', ({ stop }) => stop()],
+  ])('%s lets go of a held dial, once', async (_, end) => {
+    const panel = dials();
+    panel.down('rear_command_dial');
+    vi.advanceTimersByTime(1000);
+    end(panel);
+    expect(await panel.sent()).toEqual([1, 1, 0]);
+    panel.send('pointerup');
+    expect(await panel.sent()).toEqual([1, 1, 0]);
+  });
+
+  test('a finger that rests still holds while its pressure changes', async () => {
+    const { down, send, sent } = dials();
+    down('rear_command_dial');
+    for (let n = 0; n < 10; n++) {
+      vi.advanceTimersByTime(100);
+      send('pointermove');
+    }
+    expect(await sent()).toEqual([1, 0, 0]);
+  });
+
+  test('a gesture that has ended does not press later', async () => {
+    const { down, send, sent } = dials();
+    down('rear_command_dial');
+    send('pointercancel');
+    vi.advanceTimersByTime(2000);
+    expect(await sent()).toEqual([0, 0, 0]);
+  });
+
+  test('a dial without a press and a dial with positions do not press', async () => {
+    vi.stubGlobal(
+      'DOMMatrixReadOnly',
+      class {
+        m41 = 0;
+      },
+    );
+    const { engine, down, send, sent } = dials();
+    for (const id of ['control_ring', 'aperture']) {
+      down(id);
+      vi.advanceTimersByTime(2000);
+      send('pointerup');
+    }
+    expect(await sent()).toEqual([0, 0, 0]);
+    expect(engine.setPosition.mock.calls).toEqual([['aperture', '4']]);
+  });
+
+  test('a long touch opens the context menu only on a dial without a press', () => {
+    const { slider } = dials();
+    const menu = (id: string) =>
+      slider(id).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    expect(menu('front_command_dial')).toBe(false);
+    expect(menu('control_ring')).toBe(true);
+  });
+});
+
 test('a mounted empty panel reacts to the guest input inventory arriving later', () => {
   const host = document.createElement('div');
   document.body.append(host);
@@ -427,4 +665,56 @@ test('rocker halves and tab send separate native contact presses and releases', 
   }
   expect(engine.rotate).not.toHaveBeenCalled();
   stop();
+});
+
+test('supply loss disables controls without changing the physical power-switch position', () => {
+  const viewer = { pressFeedback: vi.fn() };
+  const session = new ControlSession(viewer, vi.fn(), async () => {});
+  session.powerID = 'power_switch';
+  session.positions.set('power_switch', 'ON');
+  session.ready = true;
+  session.setPowered(false);
+  expect(session.powered).toBe(false);
+  expect(session.positions.get('power_switch')).toBe('ON');
+  expect(session.disabled('shutter_button')).toBe(true);
+  expect(session.disabled('power_switch')).toBe(false);
+});
+
+test('a catalog power switch sends positions and waits for the modeled supply state', () => {
+  const id = 'main_switch';
+  const { host, engine, session } = mount(
+    [
+      {
+        id,
+        label: 'Power',
+        kind: 'switch',
+        supported: true,
+        initial: 'RUN',
+        power_on_position: 'RUN',
+        positions: [
+          { id: 'STOP', label: 'Off' },
+          { id: 'RUN', label: 'On' },
+        ],
+      },
+    ],
+    {
+      schema: 1,
+      body: 'fixture',
+      combos: [],
+      layout: [{ kind: 'control', id, variant: 'segment' }],
+    },
+  );
+  const stop = host.querySelector<HTMLButtonElement>('[data-value="STOP"]')!;
+  const run = host.querySelector<HTMLButtonElement>('[data-value="RUN"]')!;
+  stop.click();
+  expect(engine.setPosition).toHaveBeenLastCalledWith(id, 'STOP');
+  expect(session.powered).toBe(true);
+
+  session.setPowered(false);
+  flush();
+  expect(run.disabled).toBe(false);
+  run.click();
+  expect(engine.setPosition).toHaveBeenLastCalledWith(id, 'RUN');
+  expect(session.powered).toBe(false);
+  expect(engine.power).not.toHaveBeenCalled();
 });

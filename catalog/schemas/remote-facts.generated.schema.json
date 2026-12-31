@@ -1,5 +1,24 @@
 {
   "$defs": {
+    "AdcBandTerm": {
+      "additionalProperties": false,
+      "description": "One ADC connection and the interval required on its sample.",
+      "properties": {
+        "connection_id": {
+          "description": "Body connection carrying this sample.",
+          "type": "string"
+        },
+        "interval": {
+          "$ref": "#/$defs/AdcInterval",
+          "description": "Unconditional interval tested on this sample."
+        }
+      },
+      "required": [
+        "connection_id",
+        "interval"
+      ],
+      "type": "object"
+    },
     "AdcCondition": {
       "description": "Scanner state a callback requires before an analog interval counts.",
       "oneOf": [
@@ -197,23 +216,17 @@
       ]
     },
     "AdcTerm": {
-      "additionalProperties": false,
-      "description": "One ADC connection and the band required by a compound callback.",
-      "properties": {
-        "connection_id": {
-          "description": "Body connection carrying this sample.",
-          "type": "string"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AdcBandTerm",
+          "description": "One ADC connection and its required sample band."
         },
-        "interval": {
-          "$ref": "#/$defs/AdcInterval",
-          "description": "Unconditional interval tested on this sample."
+        {
+          "$ref": "#/$defs/GpioContactTerm",
+          "description": "One GPIO contact and its required logic level."
         }
-      },
-      "required": [
-        "connection_id",
-        "interval"
       ],
-      "type": "object"
+      "description": "One connection term required by a compound callback."
     },
     "AddressIdentity": {
       "additionalProperties": false,
@@ -243,15 +256,161 @@
       ],
       "type": "object"
     },
+    "BindingActionChoice": {
+      "description": "An action offered in a binding picker.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A declared action with its registry identity.",
+          "properties": {
+            "action_id": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "declared",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "action_id",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A legacy action identified by its saved binding identity.",
+          "properties": {
+            "binding_id": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "legacy",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "binding_id",
+            "name"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BindingApply": {
+      "additionalProperties": false,
+      "description": "Accepted binding-choice writer and its compiled menu owners.",
+      "properties": {
+        "callback": {
+          "description": "Linked callback entry.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "controls": {
+          "description": "Control IDs and their selected choice records.",
+          "items": {
+            "$ref": "#/$defs/BindingApplyControl"
+          },
+          "type": "array"
+        },
+        "function_action": {
+          "description": "Generated action ID for the computed function picker; zero when absent.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "function_owner": {
+          "description": "Record that owns the compiled function choices.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "callback",
+        "function_owner",
+        "function_action",
+        "controls"
+      ],
+      "type": "object"
+    },
+    "BindingApplyControl": {
+      "additionalProperties": false,
+      "description": "Compiled row and choice owners for one control ID.",
+      "properties": {
+        "choice_owner": {
+          "description": "Record whose choices are committed for the control.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "control": {
+          "description": "Control ID accepted by the writer.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "function_item": {
+          "description": "High 16-bit item handle carried by the composite function action ID;\nzero when absent.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "row_owner": {
+          "description": "Menu row representing the control.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "control",
+        "row_owner",
+        "choice_owner",
+        "function_item"
+      ],
+      "type": "object"
+    },
     "BindingChoices": {
       "additionalProperties": false,
       "description": "Exact binding picker owners.",
       "properties": {
+        "accepted_apply": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BindingApply"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Accepted writer and control owners for compiled function choices."
+        },
         "count": {
           "description": "Selectable count.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "mod_actions": {
+          "description": "Action identities in their selectable order.",
+          "items": {
+            "$ref": "#/$defs/BindingActionChoice"
+          },
+          "type": "array"
         },
         "mod_owners": {
           "description": "Curated mod owners.",
@@ -275,7 +434,8 @@
       "required": [
         "count",
         "native_owners",
-        "mod_owners"
+        "mod_owners",
+        "mod_actions"
       ],
       "type": "object"
     },
@@ -620,6 +780,17 @@
           },
           "type": "array"
         },
+        "menu_tree": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MenuTreeCatalog"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Static declarations served by the unified menu-tree provider."
+        },
         "owner_constants": {
           "additionalProperties": {
             "format": "uint32",
@@ -864,8 +1035,7 @@
             }
           },
           "required": [
-            "kind",
-            "stages"
+            "kind"
           ],
           "type": "object"
         },
@@ -900,13 +1070,11 @@
                   "type": "null"
                 }
               ],
-              "default": null,
               "description": "Center press input, when present."
             }
           },
           "required": [
-            "kind",
-            "directions"
+            "kind"
           ],
           "type": "object"
         },
@@ -946,8 +1114,7 @@
                 {
                   "type": "null"
                 }
-              ],
-              "default": null
+              ]
             }
           },
           "required": [
@@ -983,7 +1150,6 @@
                   "type": "null"
                 }
               ],
-              "default": null,
               "description": "Press input, when the dial is pushable."
             }
           },
@@ -1021,7 +1187,6 @@
                   "type": "null"
                 }
               ],
-              "default": null,
               "description": "Press input, when the ring is pushable."
             }
           },
@@ -1048,8 +1213,7 @@
             }
           },
           "required": [
-            "kind",
-            "positions"
+            "kind"
           ],
           "type": "object"
         },
@@ -1077,8 +1241,7 @@
             }
           },
           "required": [
-            "kind",
-            "positions"
+            "kind"
           ],
           "type": "object"
         },
@@ -1296,7 +1459,6 @@
           "type": "integer"
         },
         "released": {
-          "default": null,
           "description": "Value read while no control of this ladder is held, when established.",
           "format": "uint16",
           "maximum": 65535,
@@ -1346,8 +1508,7 @@
             }
           },
           "required": [
-            "kind",
-            "positions"
+            "kind"
           ],
           "type": "object"
         },
@@ -1423,6 +1584,21 @@
         {
           "const": "command_control",
           "description": "Relative command dial used to change the selected value.",
+          "type": "string"
+        },
+        {
+          "const": "movie_record",
+          "description": "Button that starts and stops movie recording in the stock firmware's\ndefault assignment, whatever its face says.",
+          "type": "string"
+        },
+        {
+          "const": "playback_zoom_in",
+          "description": "Button that magnifies the displayed picture in stock playback.",
+          "type": "string"
+        },
+        {
+          "const": "playback_zoom_out",
+          "description": "Button that reduces playback magnification in stock playback.",
           "type": "string"
         }
       ]
@@ -1782,7 +1958,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "A callback whose Boolean result is the conjunction of several ADC bands.",
+          "description": "A callback whose Boolean result is the conjunction of ADC bands and optional GPIO contacts.",
           "properties": {
             "callback": {
               "description": "Located callback evaluating all terms.",
@@ -1821,7 +1997,6 @@
           "description": "Analog input interpreted using located sample bands or calibration offsets.",
           "properties": {
             "callback": {
-              "default": null,
               "description": "Firmware callback evaluating the input, when present.",
               "format": "uint64",
               "minimum": 0,
@@ -1835,7 +2010,6 @@
               "type": "string"
             },
             "expected_result": {
-              "default": null,
               "description": "Callback result interpreted as active, when present.",
               "format": "uint32",
               "minimum": 0,
@@ -2263,7 +2437,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Physical-key to UI-event table of a processor whose scanner rows hold\nphysical keys; absent when the rows hold UI events directly."
         },
         "firmware_id": {
@@ -2301,7 +2474,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Native names and their source table identity, when the table was located."
         },
         "scanner": {
@@ -2516,6 +2688,25 @@
         "icon_index",
         "data_address_offset",
         "data_size_offset"
+      ],
+      "type": "object"
+    },
+    "GpioContactTerm": {
+      "additionalProperties": false,
+      "description": "One GPIO connection and the logic level required on its contact.",
+      "properties": {
+        "connection_id": {
+          "description": "Body connection carrying this digital contact.",
+          "type": "string"
+        },
+        "expected_level": {
+          "description": "Logic level required on the contact.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "connection_id",
+        "expected_level"
       ],
       "type": "object"
     },
@@ -2745,6 +2936,28 @@
             "row"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Direct position of a mounted lens's physical aperture ring.",
+          "properties": {
+            "kind": {
+              "const": "lens_aperture_ring",
+              "type": "string"
+            },
+            "value": {
+              "description": "F-number in tenths: 0 is A, then 14 for F1.4, 160 for F16, and so\non. The mounted lens turns it into its own stop.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -2753,7 +2966,6 @@
       "description": "Input routines located in one firmware; a routine the locators did not find is absent.",
       "properties": {
         "calibration": {
-          "default": null,
           "description": "Routine reading 16-bit control calibration values.",
           "format": "uint64",
           "minimum": 0,
@@ -2771,7 +2983,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Routine reading stable key scanner state."
         }
       },
@@ -3093,7 +3304,6 @@
       "description": "One located input's identity, ownership, and checked electrical predicates.",
       "properties": {
         "debug_key": {
-          "default": null,
           "description": "Exact debug command token for this input, absent for native-only inputs.",
           "type": [
             "string",
@@ -3109,7 +3319,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Located electrical interpretation, absent when the hardware is not modeled."
         },
         "event": {
@@ -3131,7 +3340,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Scanner row and its source witness, absent for inputs outside that table."
         },
         "target": {
@@ -3685,6 +3893,161 @@
       ],
       "type": "object"
     },
+    "MenuTreeAttachment": {
+      "additionalProperties": false,
+      "description": "A declared root's placement in a stock menu.",
+      "properties": {
+        "anchor": {
+          "description": "Stock menu anchor.",
+          "type": "string"
+        },
+        "order": {
+          "description": "Order among roots at this anchor and placement.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "place": {
+          "$ref": "#/$defs/MenuTreePlace",
+          "description": "How the root is placed at the anchor."
+        },
+        "record": {
+          "description": "Existing record symbol when the mod supplies one.",
+          "type": "string"
+        },
+        "root": {
+          "description": "Declared root path.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "anchor",
+        "place",
+        "order",
+        "record"
+      ],
+      "type": "object"
+    },
+    "MenuTreeCatalog": {
+      "additionalProperties": false,
+      "description": "Static FM_MENU declarations used by the compiled menu-tree provider.",
+      "properties": {
+        "attachments": {
+          "description": "Declared roots attached at stock menu anchors.",
+          "items": {
+            "$ref": "#/$defs/MenuTreeAttachment"
+          },
+          "type": "array"
+        },
+        "nodes": {
+          "description": "Declared tree nodes in provider order.",
+          "items": {
+            "$ref": "#/$defs/MenuTreeNode"
+          },
+          "type": "array"
+        },
+        "schema": {
+          "description": "Format version.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "schema",
+        "nodes",
+        "attachments"
+      ],
+      "type": "object"
+    },
+    "MenuTreeNode": {
+      "additionalProperties": false,
+      "description": "One declared node and its stable owner/path identity.",
+      "properties": {
+        "action": {
+          "description": "Action named by a VALUE or COMMAND node, when present.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Number assigned by the menu declaration generator.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "identity": {
+          "description": "Stable owner/name identity.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/MenuTreeNodeKind",
+          "description": "Declared menu-node kind."
+        },
+        "label_text": {
+          "description": "Static label literal, or empty when the provider supplies it at runtime.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name within its declaring tree, including its path from that tree's root.",
+          "type": "string"
+        },
+        "order": {
+          "description": "Position among the node's siblings or attached roots.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "owner": {
+          "description": "Owning mod or library.",
+          "type": "string"
+        },
+        "parent": {
+          "description": "Declared parent node path; none for roots attached to a stock anchor.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "description": "Node path named by a LINK node, when present.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "identity",
+        "owner",
+        "id",
+        "kind",
+        "label_text",
+        "order",
+        "action",
+        "target"
+      ],
+      "type": "object"
+    },
+    "MenuTreeNodeKind": {
+      "description": "FM_MENU node kinds.",
+      "enum": [
+        "PAGE",
+        "GROUP",
+        "VALUE",
+        "COMMAND",
+        "INFO",
+        "LINK",
+        "ROWS"
+      ],
+      "type": "string"
+    },
+    "MenuTreePlace": {
+      "description": "Placement of a declared tree at a stock menu anchor.",
+      "enum": [
+        "in",
+        "after",
+        "replace"
+      ],
+      "type": "string"
+    },
     "ModeBusy": {
       "additionalProperties": false,
       "description": "A busy register whose nonzero value withholds native input in one UI mode.",
@@ -3968,7 +4331,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Actions defined by this control's mechanism; absent for mechanical controls."
         },
         "connection_ids": {
@@ -3979,7 +4341,6 @@
           "type": "array"
         },
         "default_function": {
-          "default": null,
           "description": "Documented initial function, when available.",
           "type": [
             "string",
@@ -3987,7 +4348,6 @@
           ]
         },
         "face": {
-          "default": null,
           "description": "Text printed on the control, when present.",
           "type": [
             "string",
@@ -4003,7 +4363,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Meaning of a printed icon, when present."
         },
         "location": {
@@ -4011,7 +4370,6 @@
           "description": "Surface on which the control is located."
         },
         "manual_page": {
-          "default": null,
           "description": "Manual page identifying the control, when available.",
           "format": "uint32",
           "minimum": 0,
@@ -4048,11 +4406,9 @@
               "type": "null"
             }
           ],
-          "default": null,
           "description": "Physical role required by a declared cross-body operation."
         },
         "short_name": {
-          "default": null,
           "description": "Short uppercase caption for an unmarked control (at most 10 characters).",
           "type": [
             "string",
@@ -4063,10 +4419,8 @@
       "required": [
         "name",
         "location",
-        "connection_ids",
         "assignable",
         "pushable",
-        "positions",
         "mechanical"
       ],
       "type": "object"
@@ -4151,9 +4505,68 @@
     "PixelFormat": {
       "description": "Implemented scanout encodings.",
       "enum": [
-        "bgra8888"
+        "abgr8888"
       ],
       "type": "string"
+    },
+    "QfnActionBinding": {
+      "additionalProperties": false,
+      "description": "A compiled action binding and the menu items that project its action.",
+      "properties": {
+        "action_id": {
+          "description": "Registry identity of the action.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "assignments": {
+          "description": "Destinations supported by this binding.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "binding": {
+          "description": "Native Q/Fn binding object.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "choice_capacity": {
+          "description": "Maximum compiled choice capacity.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "menu_owners": {
+          "description": "Menu item identities that project this action.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "Saved action name.",
+          "type": "string"
+        },
+        "owner": {
+          "description": "Generic menu owner.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "owner",
+        "binding",
+        "action_id",
+        "name",
+        "assignments",
+        "choice_capacity",
+        "menu_owners"
+      ],
+      "type": "object"
     },
     "QfnLayout": {
       "additionalProperties": false,
@@ -4523,7 +4936,6 @@
           "type": "string"
         },
         "tab": {
-          "default": null,
           "description": "Optional tab key.",
           "format": "uint32",
           "minimum": 0,
@@ -4815,6 +5227,18 @@
       "additionalProperties": false,
       "description": "Build-time validated observation layouts and coverage.",
       "properties": {
+        "action_choice_owners": {
+          "additionalProperties": false,
+          "description": "Choice-owner addresses keyed by declared action identity.",
+          "patternProperties": {
+            "^\\d+$": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
         "binding": {
           "anyOf": [
             {
@@ -4905,6 +5329,13 @@
           ],
           "description": "Qfn layout."
         },
+        "qfn_action_bindings": {
+          "description": "Declared picker and quick action bindings with their menu owners.",
+          "items": {
+            "$ref": "#/$defs/QfnActionBinding"
+          },
+          "type": "array"
+        },
         "requirements": {
           "description": "Required surface observations.",
           "items": {
@@ -4947,7 +5378,9 @@
       },
       "required": [
         "choice_sets",
+        "action_choice_owners",
         "binding_choices",
+        "qfn_action_bindings",
         "canvas_hosts",
         "requirements",
         "option_requirements",
@@ -4978,7 +5411,6 @@
           "type": "null"
         }
       ],
-      "default": null,
       "description": "Optional task receive boundary required by native input consumers."
     },
     "menu_manifest": {
@@ -4993,7 +5425,6 @@
       "description": "Installed build declarations, absent for stock firmware."
     },
     "parameter_independent_inputs": {
-      "default": [],
       "description": "Controls accepted in declared states while REC parameter work remains active.",
       "items": {
         "$ref": "#/$defs/ParameterIndependentInput"

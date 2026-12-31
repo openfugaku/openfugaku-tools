@@ -9,6 +9,7 @@
 use super::{Clocks, registers::Registers};
 use fujimod_emulator_devices::bus::FastReadWord;
 use fujimod_emulator_devices::parts::card_contacts::Contacts;
+use fujimod_emulator_devices::parts::pins::{LowHistory, OutputLowHistory, Pin};
 use fujimod_emulator_devices::parts::read_fifo::ReadFifo;
 use fujimod_emulator_devices::parts::sd_card::Card;
 use fujimod_emulator_devices::parts::sd_card::faults::{DataDirection, DataFault, DataFaultEvent};
@@ -59,15 +60,112 @@ pub struct Options {
     /// Further DRAM banks SDMA reaches: (physical base, bytes).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ram_banks: Vec<(u64, u64)>,
+    /// 0x40000000..0x60000000 aliases DRAM at 0 (address & 0x3fffffff). XP5
+    /// maps separate DRAM there, and so does an XP4 body whose DRAM space
+    /// covers the window: its hosts turn the alias off.
+    #[serde(default = "dram_alias_default")]
+    pub dram_alias: bool,
+    /// Absolute address of this port's DMA address-high word, which lies
+    /// outside the SDHCI register file (XP5: 0xff90e7d8 + slot * 0xc for
+    /// port 0, written by 0x13a8ea0 before each block transfer). Bits 2..0
+    /// are DMA address bits 34..32; the SDMA system address holds bits 31..0.
+    #[serde(default)]
+    pub address_high: Option<u64>,
+    /// SD clock dividers (clock control bits 15..6) a stock driver programs
+    /// for a card in default speed and in high speed, under the interface
+    /// clock configuration that driver selects. Under that configuration a
+    /// command at a smaller divider, which is a faster clock than the stock
+    /// driver gives that card, refuses: the clock's frequency is not known
+    /// from a measured part. Divider 0 selects the undivided base clock, the
+    /// fastest setting, and refuses with either step. Under another interface
+    /// clock configuration nothing is known and no step applies.
+    #[serde(default)]
+    pub speed_dividers: Option<SpeedDividers>,
+    /// Optional card timing model (see `latency`); none = `transfer_ticks`.
+    #[serde(default)]
+    pub latency: Option<super::latency::Latency>,
+    /// Explicit SDHCI Capabilities 1 register input.
+    #[serde(default)]
+    pub capabilities_1: Option<u32>,
+    /// The card was initialized before this host's guest ran (for example by
+    /// the boot ROM) and ignores initialization until its supply is cycled:
+    /// ACMD41 reports the voltage window with the ready bit clear. Requires
+    /// `supply` to ever leave this state. Absent means a freshly powered card.
+    #[serde(default)]
+    pub initialized_by_boot_rom: bool,
+    /// The GPIO output pad that enables the card supply.
+    #[serde(default)]
+    pub supply: Option<Supply>,
+    /// Ticks the card holds DAT0 busy while it programs the last block of a
+    /// write. Transfer complete follows the busy period, and commands and data
+    /// stay inhibited until then. Zero completes the write at once. The card
+    /// timing model draws its own busy period (`write_busy_us`), so a host
+    /// declares one or the other.
+    #[serde(default)]
+    pub write_busy_ticks: u64,
+    /// Vendor registers (offsets 0x100..0x200) the guest only stores and
+    /// reads back. Each holds its last write and resets to zero; no side
+    /// effect is modeled. A declared register takes precedence over the
+    /// built-in SDH30 vendor words it overlaps, which then refuse.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retained_registers: Vec<RetainedRegister>,
+    /// The slot's write-protect switch reaches this host's write-protect pin:
+    /// present state bit 19 is set while the inserted SD card is locked, and
+    /// clear for an unlocked SD card and an empty slot. X-Processor Pro, 4
+    /// and 5 wire it this way; the SDHCI specification names the opposite
+    /// level. Without it the bit stays clear, for a slot whose switch goes to
+    /// a GPIO. The switch only informs the firmware: a write to a locked SD
+    /// card still reaches the medium.
+    #[serde(default)]
+    pub write_protect_pin: bool,
+}
+/// See [`Options::speed_dividers`].
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SpeedDividers {
+    /// Clock configuration field of the slot's interface block (0..=3).
+    pub interface: u8,
+    pub default_speed: u16,
+    pub high_speed: u16,
+}
+fn dram_alias_default() -> bool {
+    true
+}
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+/// One declared vendor register outside the modeled SDHCI set.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RetainedRegister {
+    pub offset: u16,
+    /// Access width in bytes: 2 or 4.
+    pub size: u8,
+}
+/// A card supply enable pad and the shortest power-off that resets the card.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Supply {
+    pub pin: Pin,
+    /// Minimum low time, in virtual-time ticks, after which the card forgets
+    /// its earlier initialization. Only a measured working value is known.
+    pub off_min_ticks: u64,
 }
 const MAX_DATA_FAULTS: usize = 32;
 const COMMAND_TIMEOUT_ERROR: u16 = 1;
 const DATA_CRC_ERROR: u16 = 0x20;
 const ERROR_INTERRUPT: u16 = 0x8000;
+/// Present state bit 19, on both SDHCI register files of a slot: set while the
+/// SD card in the slot is locked (see [`Options::write_protect_pin`]).
+pub(super) const WRITE_PROTECT_PIN: u64 = 0x80000;
 pub struct Wiring {
     pub card: Card,
     pub contacts: Contacts,
     pub irq: InterruptLine,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct SupplyEpoch {
+    rising_edges: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum State {
@@ -102,6 +200,11 @@ enum Phase {
     Ready,
     Sector,
     Boundary,
+    /// The last block of a write is on the card; it programs with DAT0 held
+    /// busy, then the transfer ends with this interrupt status.
+    Programming {
+        status: u16,
+    },
 }
 #[derive(Serialize, Deserialize)]
 struct Request {
@@ -117,6 +220,9 @@ struct Request {
     quantity: usize,
     cursor: usize,
     address: u32,
+    /// Address-high word latched when the command starts (DMA bits 34..32).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    address_high: u32,
     phase: Phase,
     due: Option<u64>,
     command: u8,
@@ -140,6 +246,9 @@ pub struct SdHost {
     card: Card,
     contacts: Contacts,
     irq: Option<InterruptLine>,
+    supply: Option<Arc<dyn OutputLowHistory>>,
+    supply_seen: SupplyEpoch,
+    rom_initialized: bool,
     regs: Registers,
     clocks: Clocks,
     state: State,
@@ -156,6 +265,15 @@ pub struct SdHost {
     faults: Vec<DataFault>,
     fault_history: Vec<DataFaultEvent>,
     cmd8_responses: u64,
+    /// SDH30 vendor words +0x108..=+0x124 (sdhc protocol only). The X-T5 4.31 slot driver
+    /// read-modify-writes +0x124 bit 9 (0x13a8ae0) once a card is present; the meaning is unknown,
+    /// so the words only keep their last 32-bit write.
+    vendor: [u32; 8],
+    /// Last value written to the `address_high` word (DMA address bits 34..32).
+    address_high: u32,
+    latency: Option<super::latency::Model>,
+    /// Last writes to `Options::retained_registers`, in declaration order.
+    retained: Vec<u32>,
 }
 /// CMD6 status (SD Physical Layer 4.3.10) of a card whose group 1 offers
 /// default and high speed and whose groups 2-6 offer function 0 only.
@@ -212,6 +330,44 @@ impl SdHost {
     pub fn new(options: Options, wiring: Wiring) -> Result<Self, String> {
         Self::construct(options, wiring.card, wiring.contacts, Some(wiring.irq))
     }
+    /// Pre-initialize SDHCI Power Control (+0x29, i.e., `regs[0x28]` bits 15..8)
+    /// when a hardware reset handoff enters with slot bus power already enabled.
+    pub fn with_initial_power_control(mut self, value: u8) -> Self {
+        self.regs.set(0x28, u16::from(value) << 8);
+        self
+    }
+    /// Connect the card supply pad declared by `Options::supply`.
+    pub fn with_supply(mut self, history: Arc<dyn OutputLowHistory>) -> Result<Self, String> {
+        let Some(supply) = self.options.supply else {
+            return Err("SD supply history without a declared supply pad".into());
+        };
+        supply.pin.validate()?;
+        self.supply_seen = SupplyEpoch {
+            rising_edges: history.low_history(supply.pin).rising_edges,
+        };
+        self.supply = Some(history);
+        Ok(self)
+    }
+    /// A power cycle at least `off_min_ticks` long resets a card that an
+    /// earlier initializer left initialized. Sampled at each command, so the
+    /// guest need not touch this host while the supply is off.
+    fn observe_supply(&mut self) {
+        let (Some(history), Some(supply)) = (&self.supply, self.options.supply) else {
+            return;
+        };
+        let LowHistory {
+            rising_edges,
+            last_low_ticks,
+        } = history.low_history(supply.pin);
+        if rising_edges != self.supply_seen.rising_edges {
+            self.supply_seen.rising_edges = rising_edges;
+            if last_low_ticks >= supply.off_min_ticks {
+                self.rom_initialized = false;
+                self.state = State::Idle;
+                self.app = false;
+            }
+        }
+    }
     /// An explicitly unconnected interrupt output. Polling is supported; an
     /// enabled interrupt assertion refuses rather than inventing a route.
     pub fn new_polled(options: Options, card: Card, contacts: Contacts) -> Result<Self, String> {
@@ -232,11 +388,56 @@ impl SdHost {
             || options.rca == 0
             || options.ram_bytes == 0
             || options.ram_bytes > 0x1_0000_0000
+            || options.protocol == Protocol::Rom && !options.dram_alias
+            || options.address_high.is_some_and(|a| a & 3 != 0)
         {
             return Err("Invalid SD latency, RCA or DRAM extent".into());
         }
         let clocks = Clocks::new(&[(options.base + 0x2c, options.clock_ticks)])?;
+        if options.supply.is_some_and(|s| s.off_min_ticks == 0) {
+            return Err("SD supply minimum off time must be nonzero".into());
+        }
+        if options.write_busy_ticks != 0 && options.latency.is_some() {
+            return Err(
+                "SD write busy comes from either write_busy_ticks or the card timing model".into(),
+            );
+        }
+        let declared = &options.retained_registers;
+        for (index, register) in declared.iter().enumerate() {
+            let start = usize::from(register.offset);
+            let end = start + usize::from(register.size);
+            let modeled = (start.saturating_sub(3)..end).any(|at| {
+                [1u8, 2, 4]
+                    .into_iter()
+                    .any(|size| at + usize::from(size) > start && Self::modeled(&options, at, size))
+            });
+            if !matches!(register.size, 2 | 4)
+                || start % usize::from(register.size) != 0
+                || !(0x100..0x200).contains(&start)
+                || end > 0x200
+                || modeled
+                || declared[..index].iter().any(|other| {
+                    let other_start = usize::from(other.offset);
+                    other_start < end && start < other_start + usize::from(other.size)
+                })
+            {
+                return Err(format!(
+                    "SD retained register {:#x}/{} is misaligned, overlapping or modeled",
+                    register.offset, register.size
+                ));
+            }
+        }
+        let retained = vec![0; declared.len()];
+        let latency = options
+            .latency
+            .clone()
+            .map(super::latency::Model::new)
+            .transpose()?;
         Ok(Self {
+            latency,
+            rom_initialized: options.initialized_by_boot_rom,
+            supply: None,
+            supply_seen: SupplyEpoch::default(),
             options,
             register_gate: None,
             reads: StorageReads::default(),
@@ -259,6 +460,9 @@ impl SdHost {
             faults: Vec::new(),
             fault_history: Vec::new(),
             cmd8_responses: 0,
+            vendor: [0; 8],
+            address_high: 0,
+            retained,
         })
     }
     /// Declare a data CRC failure for later multi-block transfers.
@@ -306,8 +510,8 @@ impl SdHost {
         }) else {
             return Ok(());
         };
-        if r.transfer != Transfer::Dma && cursor != 0 {
-            return Err("partial PIO data CRC faults are not modeled".into());
+        if r.transfer == Transfer::PioRead && cursor != 0 {
+            return Err("partial PIO read data CRC faults are not modeled".into());
         }
         r.fault = Some(cursor);
         let fault = &mut self.faults[index];
@@ -422,9 +626,16 @@ impl SdHost {
     /// `keep_alias`: a DRAM-alias address stays aliased (ROM and single-block
     /// reads, while physical low RAM may be shadowed by ROM). Outside the
     /// alias, only the ROM protocol refuses; others address DRAM directly.
-    fn physical(&self, address: u32, len: usize, keep_alias: bool) -> Result<u64, String> {
-        let a = address as u64;
-        let alias = (0x40000000..0x60000000).contains(&a);
+    /// `high` supplies DMA address bits 34..32 (XP5 address-high word).
+    fn physical(
+        &self,
+        high: u32,
+        address: u32,
+        len: usize,
+        keep_alias: bool,
+    ) -> Result<u64, String> {
+        let a = u64::from(high) << 32 | u64::from(address);
+        let alias = self.options.dram_alias && (0x40000000..0x60000000).contains(&a);
         if self.options.protocol == Protocol::Rom && !alias {
             return Err("ROM SDMA requires DRAM alias".into());
         }
@@ -441,7 +652,9 @@ impl SdHost {
             || !inside(0, self.options.ram_bytes)
                 && (alias || !self.options.ram_banks.iter().any(|&(b, n)| inside(b, n)))
         {
-            return Err("SD DMA exceeds aligned DRAM".into());
+            return Err(format!(
+                "SD DMA exceeds aligned DRAM: address {a:#x} (physical {physical:#x}) length {len:#x}"
+            ));
         }
         Ok(if keep_alias && alias { a } else { physical })
     }
@@ -514,6 +727,7 @@ impl SdHost {
             quantity: 0,
             cursor: 0,
             address: self.regs.word(0),
+            address_high: self.address_high,
             phase: Phase::Command,
             due: None,
             command,
@@ -562,13 +776,17 @@ impl SdHost {
                 };
                 let inquiry = argument & 0x00ffffff == 0;
                 response = voltage;
-                if !inquiry {
+                // A card initialized earlier ignores initialization: the
+                // ready bit never sets and the card stays where it is.
+                let ignored = self.rom_initialized && !inquiry;
+                if !inquiry && !ignored {
                     request.state = State::Ready;
                     // SDHC, immediately ready, with no 1.8 V switch accepted.
                     response |= 0xc0000000;
                 }
                 self.state != State::Idle
                     || (!inquiry
+                        && !ignored
                         && (argument & !0x51ffff00 != 0
                             || argument & 0x40000000 == 0
                             || argument & voltage == 0))
@@ -691,7 +909,6 @@ impl SdHost {
                     };
                 }
                 self.block_length != 512
-                    || command == 25 && self.contacts.protected()
                     || rom && self.regs.get(6) != 1
                     || (rom || single) && ![0x10, 0x11].contains(&(word as u16))
             }
@@ -713,6 +930,38 @@ impl SdHost {
         }
         Ok(request)
     }
+    /// Ticks until a request's next event under the timing model, or
+    /// `transfer_ticks` without one. `phase`: 0 the command starts, 1 a PIO
+    /// response is in, 2 a later data step; `pio_block`: a PIO step moving
+    /// one block.
+    fn delay(&mut self, now: u64, r: &Request, phase: u8, pio_block: bool) -> u64 {
+        if self.latency.is_none() {
+            return self.options.transfer_ticks;
+        }
+        let dir = match r.payload {
+            Payload::Read(_) => Some(false),
+            Payload::Write(_) => Some(true),
+            _ => None,
+        };
+        let pio = r.transfer != Transfer::Dma;
+        let (blocks, last) = if dir.is_none() {
+            (0, false)
+        } else if !pio {
+            let boundary = 4096usize << (self.regs.get(4) >> 12 & 7);
+            let address = r.address as usize + r.cursor;
+            let len = (r.quantity - r.cursor).min(boundary - address % boundary);
+            (len.div_ceil(512) as u64, r.cursor + len >= r.quantity)
+        } else if pio_block {
+            (1, r.cursor + 512 >= r.quantity)
+        } else {
+            (0, false)
+        };
+        let last_write = dir == Some(true) && last && (!pio || pio_block);
+        self.latency
+            .as_mut()
+            .unwrap()
+            .step(now, r.command, dir, blocks, phase, pio, last_write)
+    }
     fn start(&mut self, cx: &mut Cx<'_>, word: u32) -> Result<(), String> {
         let rom = self.options.protocol == Protocol::Rom;
         if self.busy() || self.regs.get(0x30) != 0 || self.regs.get(0x32) != 0 {
@@ -728,6 +977,30 @@ impl SdHost {
         if self.regs.get(0x3e) & 0x107 == 0x107 {
             return Err("SD command with UHS-II mode selected".into());
         }
+        let stock_clock =
+            |steps: &SpeedDividers| self.contacts.interface_clock() == steps.interface;
+        if let Some(steps) = self
+            .options
+            .speed_dividers
+            .filter(|steps| !rom && stock_clock(steps))
+        {
+            let divider = (clock >> 8 & 0xff | (clock >> 6 & 3) << 8) as u16;
+            let (mode, step) = if self.access_mode == 1 {
+                ("high speed", steps.high_speed)
+            } else {
+                ("default speed", steps.default_speed)
+            };
+            if divider == 0 || divider < step {
+                return Err(format!(
+                    "SD command at clock divider {divider}: the stock driver's {mode} step is {step}"
+                ));
+            }
+        }
+        if self.contacts.uhs2_interface() {
+            // The slot's lines belong to the UHS-II PHY. What a card then sees of a
+            // command on the 4-bit interface is not known from a measured part.
+            return Err("SD command while the slot's UHS-II interface is enabled".into());
+        }
         if !self.contacts.present() {
             // No card answers the command: the controller reports a command
             // timeout and the error interrupt at once. The timeout interval
@@ -735,6 +1008,7 @@ impl SdHost {
             self.latch_error(COMMAND_TIMEOUT_ERROR);
             return self.signal(cx);
         }
+        self.observe_supply();
         let argument = self.regs.word(8);
         let mut r = self.plan(word, argument)?;
         if rom && r.command != 17 && word as u16 != 0 {
@@ -781,7 +1055,12 @@ impl SdHost {
                 self.regs.get(0x34) & self.regs.get(0x38)
             };
             if r.transfer == Transfer::Dma {
-                self.physical(r.address, r.quantity, rom || r.command == 17)?;
+                self.physical(
+                    r.address_high,
+                    r.address,
+                    r.quantity,
+                    rom || r.command == 17,
+                )?;
                 let boundary = 4096usize << (self.regs.get(4) >> 12 & 7);
                 if !rom
                     && r.quantity > boundary - r.address as usize % boundary
@@ -808,11 +1087,8 @@ impl SdHost {
                 self.card.reserve_write(first, (r.quantity / 512) as u32)?;
             }
         }
-        r.due = Some(
-            cx.now()
-                .checked_add(self.options.transfer_ticks)
-                .ok_or("SD deadline overflow")?,
-        );
+        let ticks = self.delay(cx.now(), &r, 0, false);
+        r.due = Some(cx.now().checked_add(ticks).ok_or("SD deadline overflow")?);
         self.select_fault(&mut r)?;
         self.regs.put_word(12, word);
         self.request = Some(r);
@@ -837,9 +1113,7 @@ impl SdHost {
             return Ok(());
         }
         let rom = self.options.protocol == Protocol::Rom;
-        if !self.contacts.present()
-            || matches!(r.payload, Payload::Write(_)) && self.contacts.protected()
-        {
+        if !self.contacts.present() {
             self.request = Some(r);
             return Err("SD contacts changed during transfer".into());
         }
@@ -871,6 +1145,9 @@ impl SdHost {
             self.latch_error(COMMAND_TIMEOUT_ERROR);
             return self.signal(cx);
         }
+        if let Phase::Programming { status } = r.phase {
+            return self.finish(cx, r, status);
+        }
         r.due = None;
         self.response = r.response;
         if r.quantity == 0 {
@@ -894,9 +1171,10 @@ impl SdHost {
                 && r.command != 17
             {
                 r.phase = Phase::Response;
+                let ticks = self.delay(cx.now(), &r, 1, r.transfer == Transfer::PioRead);
                 r.due = Some(
                     cx.now()
-                        .checked_add(self.options.transfer_ticks)
+                        .checked_add(ticks)
                         .ok_or("SD PIO deadline overflow")?,
                 );
                 self.request = Some(r);
@@ -904,6 +1182,11 @@ impl SdHost {
                 return self.signal(cx);
             }
             if r.phase == Phase::Sector && r.transfer == Transfer::PioWrite {
+                // The card returns a block's CRC status after it has received
+                // the block, and does not program a block it rejects.
+                if r.fault == Some(r.cursor) {
+                    return self.data_error(cx, r);
+                }
                 if let Payload::Write(first) = r.payload {
                     self.card.write_bytes(
                         first as u64 * 512 + r.cursor as u64,
@@ -914,11 +1197,11 @@ impl SdHost {
             }
             let block = pio_block(&r);
             self.regs.set(6, ((r.quantity - r.cursor) / block) as u16);
-            if r.fault == Some(r.cursor) {
+            if r.transfer == Transfer::PioRead && r.fault == Some(r.cursor) {
                 return self.data_error(cx, r);
             }
             if r.cursor == r.quantity {
-                return self.finish(cx, r, 2);
+                return self.end_data(cx, r, 2);
             }
             if r.transfer == Transfer::PioRead {
                 let mut bytes = [0; 512];
@@ -963,7 +1246,7 @@ impl SdHost {
             .ok_or("SDMA address overflow")?;
         let end = r.fault.filter(|f| *f > r.cursor).unwrap_or(r.quantity);
         let length = (end - r.cursor).min(boundary - address as usize % boundary);
-        let physical = self.physical(address, length, rom || r.command == 17)?;
+        let physical = self.physical(r.address_high, address, length, rom || r.command == 17)?;
         match r.payload {
             Payload::Write(first) => {
                 cx.ram_read(physical, &mut self.scratch[..length])?;
@@ -1001,8 +1284,23 @@ impl SdHost {
             self.latch_normal(9);
             self.signal(cx)
         } else {
-            self.finish(cx, r, 3)
+            self.end_data(cx, r, 3)
         }
+    }
+    /// End a data transfer with `status`; a write first waits out the card's
+    /// programming busy.
+    fn end_data(&mut self, cx: &mut Cx<'_>, mut r: Request, status: u16) -> Result<(), String> {
+        if !matches!(r.payload, Payload::Write(_)) || self.options.write_busy_ticks == 0 {
+            return self.finish(cx, r, status);
+        }
+        r.phase = Phase::Programming { status };
+        r.due = Some(
+            cx.now()
+                .checked_add(self.options.write_busy_ticks)
+                .ok_or("SD programming deadline overflow")?,
+        );
+        self.request = Some(r);
+        Ok(())
     }
     fn pio(&mut self, cx: &mut Cx<'_>, write: Option<u32>) -> Result<u32, String> {
         if self.options.protocol == Protocol::Rom {
@@ -1037,11 +1335,19 @@ impl SdHost {
                 r.cursor += block;
             }
             r.phase = Phase::Sector;
+            let r = self.request.take().unwrap();
+            let ticks = if !is_write && r.cursor >= r.quantity {
+                self.delay(cx.now(), &r, 2, false)
+            } else {
+                self.delay(cx.now(), &r, 2, true)
+            };
+            let mut r = r;
             r.due = Some(
                 cx.now()
-                    .checked_add(self.options.transfer_ticks)
+                    .checked_add(ticks)
                     .ok_or("SD PIO deadline overflow")?,
             );
+            self.request = Some(r);
         }
         Ok(value)
     }
@@ -1056,6 +1362,12 @@ impl SdHost {
                 };
         }
         let offset = address.wrapping_sub(self.options.base) as usize;
+        if let Some(index) = self.retained_index(offset, size) {
+            return u64::from(self.retained[index]);
+        }
+        if let Some(index) = self.vendor_index(offset, size) {
+            return u64::from(self.vendor[index]);
+        }
         if !self.valid(offset, size) {
             cx.unmodeled();
             return 0;
@@ -1063,6 +1375,9 @@ impl SdHost {
         self.advance(cx);
         if cx.refusal().is_some() {
             return 0;
+        }
+        if offset == 0x44 {
+            return u64::from(self.options.capabilities_1.unwrap());
         }
         if offset == 0x20 {
             return match self.pio(cx, None) {
@@ -1076,6 +1391,11 @@ impl SdHost {
         if offset == 0x24 {
             return 0x20000
                 | if self.contacts.present() { 0x10000 } else { 0 }
+                | if self.options.write_protect_pin && self.contacts.locked_card() {
+                    WRITE_PROTECT_PIN
+                } else {
+                    0
+                }
                 | self.request.as_ref().map_or(0, |r| {
                     if r.phase == Phase::Ready {
                         if r.transfer == Transfer::PioWrite {
@@ -1115,8 +1435,30 @@ impl SdHost {
         };
         self.fifo.publish(ready);
     }
+    /// A built-in vendor word that no declared retained register overlaps.
+    fn vendor_index(&self, offset: usize, size: u8) -> Option<usize> {
+        let declared = self.options.retained_registers.iter().any(|r| {
+            let start = usize::from(r.offset);
+            start < offset + 4 && offset < start + usize::from(r.size)
+        });
+        (self.options.protocol == Protocol::Sdhc
+            && size == 4
+            && (0x108..=0x124).contains(&offset)
+            && offset.is_multiple_of(4)
+            && !declared)
+            .then(|| (offset - 0x108) / 4)
+    }
     fn valid(&self, offset: usize, size: u8) -> bool {
-        if self.options.protocol == Protocol::Sdhc {
+        Self::modeled(&self.options, offset, size)
+    }
+    fn retained_index(&self, offset: usize, size: u8) -> Option<usize> {
+        self.options
+            .retained_registers
+            .iter()
+            .position(|r| usize::from(r.offset) == offset && r.size == size)
+    }
+    fn modeled(options: &Options, offset: usize, size: u8) -> bool {
+        if options.protocol == Protocol::Sdhc {
             Registers::valid(offset, size)
                 || matches!(
                     (offset, size),
@@ -1135,7 +1477,8 @@ impl SdHost {
                         | (0x2e, 1)
                         | (0x2f, 1)
                 )
-        } else if self.options.protocol == Protocol::Application {
+                || options.capabilities_1.is_some() && (offset, size) == (0x44, 4)
+        } else if options.protocol == Protocol::Application {
             Registers::valid(offset, size)
         } else {
             matches!(
@@ -1168,7 +1511,7 @@ impl SdHost {
         value: u32,
     ) -> Result<(), String> {
         let rom = self.options.protocol == Protocol::Rom;
-        if offset == 0x24 || offset == 0x3c || (16..32).contains(&offset) {
+        if offset == 0x24 || offset == 0x3c || offset == 0x44 || (16..32).contains(&offset) {
             return Err("SD response/present-state/auto-command status is read-only".into());
         }
         if offset == 0x20 {
@@ -1230,11 +1573,11 @@ impl SdHost {
                 return Err("SDMA resume requires boundary ACK and current address".into());
             }
             r.phase = Phase::Command;
-            r.due = Some(
-                cx.now()
-                    .checked_add(self.options.transfer_ticks)
-                    .ok_or("SD deadline overflow")?,
-            );
+            let r = self.request.take().unwrap();
+            let ticks = self.delay(cx.now(), &r, 2, false);
+            let mut r = r;
+            r.due = Some(cx.now().checked_add(ticks).ok_or("SD deadline overflow")?);
+            self.request = Some(r);
             return Ok(());
         }
         // Status and signal enables only mask latched status bits and their
@@ -1271,7 +1614,11 @@ impl SdHost {
             // Bit 12 (Host Version 4 Enable, the X-T5 slot driver writes 0x1100)
             // and bits 4-5 (driver strength select, 0x30 after CMD6) are stored
             // with no effect: they select nothing on the modeled lanes.
-            || offset == 0x3e && value & !0x1130 != 0 && value & !0x1137 != 0
+            // Bit 14 (Asynchronous Interrupt Enable) lets an SDIO card raise
+            // its interrupt while the clock is stopped; X-T3 5.11 sets it on
+            // its third host (0x108a484). A memory card has no card interrupt,
+            // so it is stored with no effect.
+            || offset == 0x3e && value & !0x5130 != 0 && value & !0x5137 != 0
             || offset == 0x3e && value & 7 != 0 && value & 7 != 7
             || offset == 0x100 && value & !7 != 0
             || offset == 0x104 && value != 0
@@ -1302,6 +1649,15 @@ struct Snapshot {
     initialization_fault: InitializationFault,
     #[serde(default)]
     cmd8_responses: u64,
+    #[serde(default, skip_serializing_if = "vendor_clear")]
+    vendor: [u32; 8],
+    #[serde(default, skip_serializing_if = "is_zero")]
+    address_high: u32,
+    capabilities_1: Option<u32>,
+    #[serde(default)]
+    rom_initialized: bool,
+    #[serde(default)]
+    supply_seen: SupplyEpoch,
     regs: Registers,
     clocks: Clocks,
     state: State,
@@ -1320,8 +1676,13 @@ struct Snapshot {
     rom_fifo_ready: bool,
     faults: Vec<DataFault>,
     fault_history: Vec<DataFaultEvent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    retained: Vec<u32>,
 }
 impl Device for SdHost {
+    fn future_deadline_is_stable(&self) -> bool {
+        self.clocks.future_deadline_is_stable()
+    }
     fn card_slot(&self) -> Option<&(dyn fujimod_emulator_devices::capability::CardSlot + 'static)> {
         Some(self)
     }
@@ -1339,6 +1700,13 @@ impl Device for SdHost {
             contacts: u8,
             initialization_fault: InitializationFault,
             cmd8_responses: u64,
+            #[serde(skip_serializing_if = "vendor_clear")]
+            vendor: [u32; 8],
+            #[serde(skip_serializing_if = "is_zero")]
+            address_high: u32,
+            capabilities_1: Option<u32>,
+            rom_initialized: bool,
+            supply_seen: SupplyEpoch,
             regs: &'a Registers,
             clocks: &'a Clocks,
             state: State,
@@ -1356,6 +1724,8 @@ impl Device for SdHost {
             rom_fifo_ready: bool,
             faults: &'a [DataFault],
             fault_history: &'a [DataFaultEvent],
+            #[serde(skip_serializing_if = "<[u32]>::is_empty")]
+            retained: &'a [u32],
         }
         fujimod_emulator_devices::checkpoint::Checkpoint::encode(
             self.name(),
@@ -1365,6 +1735,11 @@ impl Device for SdHost {
                 contacts: self.contacts.checkpoint_level(),
                 initialization_fault: self.options.initialization_fault,
                 cmd8_responses: self.cmd8_responses,
+                vendor: self.vendor,
+                address_high: self.address_high,
+                capabilities_1: self.options.capabilities_1,
+                rom_initialized: self.rom_initialized,
+                supply_seen: self.supply_seen,
                 regs: &self.regs,
                 clocks: &self.clocks,
                 state: self.state,
@@ -1380,6 +1755,7 @@ impl Device for SdHost {
                 rom_fifo_ready: self.rom_fifo_ready,
                 faults: &self.faults,
                 fault_history: &self.fault_history,
+                retained: &self.retained,
             },
         )
     }
@@ -1390,6 +1766,12 @@ impl Device for SdHost {
         let state: Snapshot = saved.decode(self.name())?;
         if state.initialization_fault != self.options.initialization_fault {
             return Err("SD initialization fault policy differs".into());
+        }
+        if state.capabilities_1 != self.options.capabilities_1 {
+            return Err("SD Capabilities 1 input differs".into());
+        }
+        if state.retained.len() != self.options.retained_registers.len() {
+            return Err("SD retained register declaration differs".into());
         }
         state
             .reads
@@ -1407,6 +1789,10 @@ impl Device for SdHost {
         self.fifo.restore(&s.fifo, s.fifo_position)?;
         self.card = s.card;
         self.cmd8_responses = s.cmd8_responses;
+        self.vendor = s.vendor;
+        self.address_high = s.address_high;
+        self.rom_initialized = s.rom_initialized;
+        self.supply_seen = s.supply_seen;
         self.reads = s.reads;
         self.contacts.restore_level(s.contacts);
         self.regs = s.regs;
@@ -1422,6 +1808,7 @@ impl Device for SdHost {
         self.rom_fifo_ready = s.rom_fifo_ready;
         self.faults = s.faults;
         self.fault_history = s.fault_history;
+        self.retained = s.retained;
         self.publish_reads();
         Ok(())
     }
@@ -1435,18 +1822,29 @@ impl Device for SdHost {
                 Payload::Write(lba) => serde_json::json!({"kind":"write","lba":lba}),
                 Payload::Metadata { bytes, len } => serde_json::json!({"kind":"metadata","bytes":fujimod_emulator_devices::state::bytes(&bytes),"len":len}),
             };
-            serde_json::json!({"state":r.state,"app":r.app,"block_length":r.block_length,"bus_width":r.bus_width,"response":r.response,
+            let mut value = serde_json::json!({"state":r.state,"app":r.app,"block_length":r.block_length,"bus_width":r.bus_width,"response":r.response,
                 "payload":payload,"transfer":r.transfer,"quantity":r.quantity,"cursor":r.cursor,"address":r.address,"phase":r.phase,
-                "due":r.due,"command":r.command,"fault":r.fault})
+                "due":r.due,"command":r.command,"fault":r.fault});
+            if r.address_high != 0 {
+                value["address_high"] = r.address_high.into();
+            }
+            value
         });
         let mut value = serde_json::json!({"reads":self.reads,"card":self.card.state(),"contacts":[self.contacts.present(),self.contacts.protected()],"registers":self.regs.0.as_slice(),
             "clocks":self.clocks.save(),"state":self.state,"app":self.app,"block_length":self.block_length,"bus_width":self.bus_width,
             "response":self.response,"request":request,"fifo":fujimod_emulator_devices::state::bytes(&fifo),"scratch":fujimod_emulator_devices::state::bytes(&self.scratch),
             "fifo_position":fifo_position,"rom_fifo_ready":self.rom_fifo_ready,
             "initialization_fault":self.options.initialization_fault,"cmd8_responses":self.cmd8_responses,
-            "faults":self.faults,"fault_history":self.fault_history});
+            "capabilities_1":self.options.capabilities_1,"faults":self.faults,"fault_history":self.fault_history});
+        if self.options.initialized_by_boot_rom {
+            value["rom_initialized"] = self.rom_initialized.into();
+            value["supply_seen"] = self.supply_seen.rising_edges.into();
+        }
         if self.access_mode != 0 {
             value["access_mode"] = self.access_mode.into();
+        }
+        if self.address_high != 0 {
+            value["address_high"] = self.address_high.into();
         }
         Ok(value)
     }
@@ -1454,6 +1852,11 @@ impl Device for SdHost {
         "sdhci-memory-card"
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
+        if self.options.address_high == Some(address) {
+            // The driver only writes the word; a read has no observed value.
+            cx.unmodeled();
+            return 0;
+        }
         if !self.registers_enabled() {
             return 0;
         }
@@ -1467,6 +1870,15 @@ impl Device for SdHost {
         value
     }
     fn write(&mut self, cx: &mut Cx<'_>, address: u64, size: u8, value: u64) {
+        if self.options.address_high == Some(address) {
+            // 0x13a8ea0 stores (buffer >> 32) & 7 (ubfx #32, #3 at 0x13a1f3c and 0x13a37c8).
+            if size != 4 || value > 7 {
+                cx.unmodeled();
+            } else {
+                self.address_high = value as u32;
+            }
+            return;
+        }
         if !self.registers_enabled() {
             return;
         }
@@ -1496,6 +1908,18 @@ impl Device for SdHost {
             return;
         }
         let offset = address.wrapping_sub(self.options.base) as usize;
+        if let Some(index) = self.retained_index(offset, size) {
+            if size == 2 && value > u64::from(u16::MAX) || value > u64::from(u32::MAX) {
+                cx.unmodeled();
+            } else {
+                self.retained[index] = value as u32;
+            }
+            return;
+        }
+        if let Some(index) = self.vendor_index(offset, size) {
+            self.vendor[index] = value as u32;
+            return;
+        }
         if !self.valid(offset, size)
             || value
                 > if size == 4 {
@@ -1552,7 +1976,9 @@ impl Device for SdHost {
                 "cursor":r.cursor,"quantity":r.quantity,"deadline":r.due})),
             "clocks":self.clocks.save(), "initialization_fault":self.options.initialization_fault,
             "cmd8_responses":self.cmd8_responses,
-            "data_faults":self.faults, "fault_history":self.fault_history
+            "capabilities_1":self.options.capabilities_1,
+            "data_faults":self.faults, "fault_history":self.fault_history,
+            "latency":self.latency.as_ref().map(|m| serde_json::json!({"stats":m.stats,"busy_until":m.busy_until}))
         })
     }
     fn fast_reads(&self, window_base: u64, window_size: u64) -> Vec<FastReadWord> {
@@ -1629,6 +2055,10 @@ impl fujimod_emulator_devices::capability::CardSlot for SdHost {
     }
 }
 
+fn vendor_clear(vendor: &[u32; 8]) -> bool {
+    vendor.iter().all(|&word| word == 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1659,16 +2089,78 @@ mod tests {
         assert_eq!(read(&mut m, &mut h, 0x2c, 4), 0);
     }
     #[test]
-    fn version_4_enable_and_driver_strength_are_stored_and_other_uhs_bits_refused() {
+    fn version_4_enable_driver_strength_and_async_interrupt_are_stored_and_other_uhs_bits_refused()
+    {
         let mut m = host(Protocol::Sdhc);
         let mut h = Ram::new(0x10000);
-        for value in [0x1100, 0x1130, 0x30] {
+        for value in [0x1100, 0x1130, 0x30, 0x4000, 0x4030] {
             write(&mut m, &mut h, 0x3e, 2, value);
             assert_eq!(read(&mut m, &mut h, 0x3e, 2), value);
         }
+        for value in [0x1400, 0x40] {
+            let mut cx = h.cx();
+            m.write(&mut cx, BASE + 0x3e, 2, value);
+            assert!(cx.refusal().is_some(), "{value:#x}");
+        }
+    }
+    /// The slot's UHS-II port owns the lines while its interface enable is set:
+    /// a command on this host then refuses, and runs again once the bit clears.
+    #[test]
+    fn command_refuses_while_the_slots_uhs2_interface_is_enabled() {
+        let mut m = host(Protocol::Sdhc);
+        let mut h = Ram::new(0x10000);
+        setup(&mut m, &mut h);
+        m.contacts.select_uhs2_interface(true);
+        write(&mut m, &mut h, 8, 4, 0);
         let mut cx = h.cx();
-        m.write(&mut cx, BASE + 0x3e, 2, 0x1400);
-        assert!(cx.refusal().is_some());
+        m.write(&mut cx, BASE + 12, 4, 0);
+        assert!(cx.refusal().is_some_and(|r| r.contains("UHS-II interface")));
+        m.contacts.select_uhs2_interface(false);
+        command(&mut m, &mut h, 0, 0);
+        due(&mut m, &mut h);
+        assert_eq!(read(&mut m, &mut h, 0x30, 2) & 1, 1);
+    }
+    /// With declared stock clock steps, a default-speed card accepts a command
+    /// at the default-speed divider or a slower one, and no faster clock.
+    #[test]
+    fn command_refuses_a_clock_faster_than_the_declared_stock_step() {
+        let mut m = host(Protocol::Sdhc);
+        m.options.speed_dividers = Some(SpeedDividers {
+            interface: 2,
+            default_speed: 4,
+            high_speed: 2,
+        });
+        let mut h = Ram::new(0x10000);
+        setup(&mut m, &mut h);
+        // Another interface clock configuration: no step is known, any divider runs.
+        command(&mut m, &mut h, 0, 0);
+        due(&mut m, &mut h);
+        m.contacts.select_interface_clock(2);
+        for (clock, accepted) in [
+            (0x0005, false),
+            (0x0105, false),
+            (0x0205, false),
+            (0x0405, true),
+            (0xfa05, true),
+        ] {
+            // The card clock stops before its divider changes.
+            write(&mut m, &mut h, 0x2c, 2, 1);
+            write(&mut m, &mut h, 0x2c, 2, clock & !4);
+            write(&mut m, &mut h, 0x2c, 2, clock);
+            h.now += 2;
+            m.advance(&mut h.cx());
+            write(&mut m, &mut h, 0x30, 2, 0xffff);
+            write(&mut m, &mut h, 8, 4, 0);
+            let mut cx = h.cx();
+            m.write(&mut cx, BASE + 12, 4, 0);
+            let refusal = cx.refusal();
+            assert_eq!(refusal.is_none(), accepted, "clock {clock:#x}: {refusal:?}");
+            if accepted {
+                due(&mut m, &mut h);
+            } else {
+                assert!(refusal.unwrap().contains("clock divider"));
+            }
+        }
     }
     #[test]
     fn status_enables_control_latching_and_reset_clears_enables() {
@@ -1697,13 +2189,37 @@ mod tests {
     }
     #[test]
     fn a_word_aligned_base_inside_a_page_is_accepted() {
-        let m = host_at(Protocol::Sdhc, BASE + 0x200);
+        let mut m = host_at(Protocol::Sdhc, BASE + 0x200);
         assert_eq!(m.options.base, BASE + 0x200);
+        let mut h = Ram::new(0x10000);
+        write(&mut m, &mut h, 0x23e, 2, 0x100);
+        assert_eq!(read(&mut m, &mut h, 0x23e, 2), 0x100);
+        let misaligned = Options {
+            base: BASE + 0x202,
+            ..m.options.clone()
+        };
+        let wiring = Wiring {
+            card: Card::new(sd_card::Options {
+                sectors: 0x800000,
+                max_dirty_sectors: 65536,
+            })
+            .unwrap(),
+            contacts: Contacts::new(true, false),
+            irq: InterruptLine::Shared(78),
+        };
+        assert!(SdHost::new(misaligned, wiring).is_err());
     }
     fn host(protocol: Protocol) -> SdHost {
         host_at(protocol, BASE)
     }
     fn host_at(protocol: Protocol, base: u64) -> SdHost {
+        host_with_capabilities(protocol, base, None)
+    }
+    fn host_with_capabilities(
+        protocol: Protocol,
+        base: u64,
+        capabilities_1: Option<u32>,
+    ) -> SdHost {
         SdHost::new(
             Options {
                 base,
@@ -1713,8 +2229,18 @@ mod tests {
                 rca: 0x1234,
                 ram_bytes: 0x10000,
                 initialization_fault: InitializationFault::None,
+                latency: None,
                 high_speed: false,
                 ram_banks: vec![],
+                dram_alias: true,
+                address_high: None,
+                speed_dividers: None,
+                capabilities_1,
+                initialized_by_boot_rom: false,
+                supply: None,
+                write_busy_ticks: 0,
+                retained_registers: vec![],
+                write_protect_pin: false,
             },
             Wiring {
                 card: Card::new(sd_card::Options {
@@ -1728,6 +2254,97 @@ mod tests {
         )
         .unwrap()
     }
+    fn retained(offset: u16, size: u8) -> RetainedRegister {
+        RetainedRegister { offset, size }
+    }
+    fn host_with_retained(retained_registers: Vec<RetainedRegister>) -> Result<SdHost, String> {
+        SdHost::new(
+            Options {
+                retained_registers,
+                ..host(Protocol::Sdhc).options.clone()
+            },
+            Wiring {
+                card: Card::new(sd_card::Options {
+                    sectors: 0x800000,
+                    max_dirty_sectors: 65536,
+                })
+                .unwrap(),
+                contacts: Contacts::new(true, false),
+                irq: InterruptLine::Shared(78),
+            },
+        )
+    }
+    #[test]
+    fn retained_vendor_registers_read_back_their_last_write() {
+        use fujimod_emulator_devices::test_host::recording::RecordingHost;
+
+        let mut sd = host_with_retained(vec![retained(0x108, 2), retained(0x124, 4)]).unwrap();
+        let mut recording = RecordingHost::default();
+        let mut cx = Cx::new(&mut recording, 0, 0, 0);
+        assert_eq!(sd.read(&mut cx, BASE + 0x124, 4), 0);
+        sd.write(&mut cx, BASE + 0x124, 4, 0x200);
+        sd.write(&mut cx, BASE + 0x108, 2, 0x1ff);
+        assert_eq!(cx.refusal(), None);
+        assert_eq!(sd.read(&mut cx, BASE + 0x124, 4), 0x200);
+        assert_eq!(sd.read(&mut cx, BASE + 0x108, 2), 0x1ff);
+
+        let restored = sd.checkpoint().unwrap();
+        let mut copy = host_with_retained(sd.options.retained_registers.clone()).unwrap();
+        copy.restore_checkpoint(&restored).unwrap();
+        assert_eq!(copy.read(&mut cx, BASE + 0x124, 4), 0x200);
+        assert!(host(Protocol::Sdhc).validate_checkpoint(&restored).is_err());
+
+        // Undeclared widths and offsets refuse, as does a built-in vendor
+        // word under a declared register.
+        for (offset, size) in [(0x124, 2), (0x10c, 2), (0x128, 4), (0x108, 4)] {
+            let mut refused = RecordingHost::default();
+            let mut refused_cx = Cx::new(&mut refused, 0, 0, 0);
+            sd.read(&mut refused_cx, BASE + offset, size);
+            assert!(refused_cx.refusal().is_some(), "{offset:#x}/{size}");
+        }
+        for declared in [
+            retained(0x100, 2),
+            retained(0x104, 4),
+            retained(0x3c, 4),
+            retained(0x10a, 4),
+            retained(0x110, 1),
+        ] {
+            assert!(host_with_retained(vec![declared]).is_err(), "{declared:?}");
+        }
+        assert!(host_with_retained(vec![retained(0x110, 4), retained(0x112, 2)]).is_err());
+    }
+    #[test]
+    fn capabilities_1_is_an_explicit_read_only_host_input() {
+        use fujimod_emulator_devices::test_host::recording::RecordingHost;
+
+        for (capabilities_1, expected) in [(Some(0), Some(0)), (Some(8), Some(8)), (None, None)] {
+            let mut host = host_with_capabilities(Protocol::Sdhc, BASE, capabilities_1);
+            let mut recording = RecordingHost::default();
+            let mut cx = Cx::new(&mut recording, 0, 0, 0);
+            let value = host.read(&mut cx, BASE + 0x44, 4);
+            match expected {
+                Some(expected) => {
+                    assert_eq!(value, expected);
+                    assert_eq!(cx.refusal(), None);
+                    host.write(&mut cx, BASE + 0x44, 4, expected);
+                    assert!(cx.refusal().is_some());
+
+                    let mut width_host =
+                        host_with_capabilities(Protocol::Sdhc, BASE, Some(expected as u32));
+                    let mut width_recording = RecordingHost::default();
+                    let mut width_cx = Cx::new(&mut width_recording, 0, 0, 0);
+                    assert_eq!(width_host.read(&mut width_cx, BASE + 0x44, 2), 0);
+                    assert!(width_cx.refusal().is_some());
+                }
+                None => assert!(cx.refusal().is_some()),
+            }
+        }
+        let cap8 = host_with_capabilities(Protocol::Sdhc, BASE, Some(8));
+        let cap0 = host_with_capabilities(Protocol::Sdhc, BASE, Some(0));
+        let saved = cap8.checkpoint().unwrap();
+        assert!(cap0.validate_checkpoint(&saved).is_err());
+        assert_ne!(cap8.fingerprint().unwrap(), cap0.fingerprint().unwrap());
+    }
     #[test]
     fn rca_commands_ignore_reserved_bits_but_keep_card_selection() {
         let mut m = host(Protocol::Sdhc);
@@ -1736,6 +2353,69 @@ mod tests {
             assert!(m.plan(word, 0x12340600).is_ok());
             assert!(m.plan(word, 0x12350600).is_err());
         }
+    }
+    struct FakeSupply(std::sync::Mutex<LowHistory>);
+    impl OutputLowHistory for FakeSupply {
+        fn low_history(&self, _pin: Pin) -> LowHistory {
+            *self.0.lock().unwrap()
+        }
+    }
+    fn acmd41_ocr(m: &mut SdHost, h: &mut Ram) -> u64 {
+        command(m, h, 0x371a0000, 0);
+        due(m, h);
+        command(m, h, 0x29020000, 0x51ff8000);
+        due(m, h);
+        let ocr = read(m, h, 0x10, 4);
+        write(m, h, 0x30, 2, 0xffff);
+        write(m, h, 0x34, 4, u32::MAX.into());
+        ocr
+    }
+    fn supply_host(initialized: bool) -> (SdHost, Arc<FakeSupply>) {
+        let history = Arc::new(FakeSupply(std::sync::Mutex::new(LowHistory {
+            rising_edges: 0,
+            last_low_ticks: 0,
+        })));
+        let mut m = host(Protocol::Sdhc);
+        m.options.initialized_by_boot_rom = initialized;
+        m.rom_initialized = initialized;
+        m.options.supply = Some(Supply {
+            pin: Pin { port: 13, pin: 6 },
+            off_min_ticks: 500,
+        });
+        (m.with_supply(history.clone()).unwrap(), history)
+    }
+    #[test]
+    fn boot_rom_initialized_card_ignores_acmd41_until_supply_cycled_long_enough() {
+        let (mut m, supply) = supply_host(true);
+        let mut h = Ram::new(0x10000);
+        setup(&mut m, &mut h);
+        for _ in 0..3 {
+            assert_eq!(acmd41_ocr(&mut m, &mut h), 0x00ff8000);
+            assert_eq!(m.state, State::Idle);
+        }
+        // A pulse shorter than the minimum off time leaves the card as is.
+        *supply.0.lock().unwrap() = LowHistory {
+            rising_edges: 1,
+            last_low_ticks: 499,
+        };
+        assert_eq!(acmd41_ocr(&mut m, &mut h), 0x00ff8000);
+        *supply.0.lock().unwrap() = LowHistory {
+            rising_edges: 2,
+            last_low_ticks: 500,
+        };
+        assert_eq!(acmd41_ocr(&mut m, &mut h), 0xc0ff8000);
+        assert_eq!(m.state, State::Ready);
+    }
+    #[test]
+    fn card_without_boot_rom_initialization_is_ready_regardless_of_supply() {
+        let (mut m, _supply) = supply_host(false);
+        let mut h = Ram::new(0x10000);
+        setup(&mut m, &mut h);
+        assert_eq!(acmd41_ocr(&mut m, &mut h), 0xc0ff8000);
+        let mut plain = host(Protocol::Sdhc);
+        let mut h = Ram::new(0x10000);
+        setup(&mut plain, &mut h);
+        assert_eq!(acmd41_ocr(&mut plain, &mut h), 0xc0ff8000);
     }
     #[test]
     fn an_identified_card_is_deselected_and_publishes_a_new_rca_in_standby() {
@@ -2010,6 +2690,95 @@ mod tests {
         assert!(!m.busy());
     }
     #[test]
+    fn xp5_address_high_word_moves_sdma_into_a_high_dram_bank() {
+        // X-T5 4.31 movie recording: low SDMA address 0xd0ec6bc0 with address-high 1
+        // (0x13a8ea0 writes 0xff90e7d8 for slot 0 port 0) targets DRAM channel 3.
+        const HIGH: u64 = 0xff90e7d8;
+        let mut m = host(Protocol::Sdhc);
+        m.options.ram_bytes = 0xc0000000;
+        m.options.ram_banks = vec![(0x1c0000000, 0x40000000)];
+        m.options.dram_alias = false;
+        m.options.address_high = Some(HIGH);
+        // The test RAM folds addresses with & 0x3fffffff: 0x1d0ec6bc0 is byte 0x10ec6bc0.
+        let mut h = Ram::new(0x10ec6bc0 + 0x400);
+        setup(&mut m, &mut h);
+        m.state = State::Transfer;
+        m.card.write_bytes(0, &[0x5a; 512]).unwrap();
+        for (size, value) in [(4, 8), (2, 1)] {
+            let mut cx = h.cx();
+            m.write(&mut cx, HIGH, size, value);
+            assert!(cx.refusal().is_some());
+        }
+        let mut cx = h.cx();
+        assert_eq!(m.read(&mut cx, HIGH, 4), 0);
+        assert!(cx.refusal().is_some());
+        let mut cx = h.cx();
+        m.write(&mut cx, HIGH, 4, 1);
+        assert_eq!(cx.refusal(), None);
+        write(&mut m, &mut h, 0, 4, 0xd0ec6bc0);
+        write(&mut m, &mut h, 4, 2, 512);
+        write(&mut m, &mut h, 6, 2, 1);
+        command(&mut m, &mut h, 0x123a0037, 0);
+        let saved = m.checkpoint().unwrap();
+        assert_eq!(m.fingerprint().unwrap()["request"]["address_high"], 1);
+        // The request latched the high bits: a later word write does not move it.
+        let mut cx = h.cx();
+        m.write(&mut cx, HIGH, 4, 0);
+        assert_eq!(cx.refusal(), None);
+        due(&mut m, &mut h);
+        assert!(h.effects.contains(&Effect::Write(0x1d0ec6bc0, 512)));
+        assert_eq!(&h.bytes[0x10ec6bc0..0x10ec6dc0], &[0x5a; 512]);
+        // The exact checkpoint keeps the word and the latched request bits.
+        m.restore_checkpoint(&saved).unwrap();
+        assert_eq!(m.address_high, 1);
+        assert_eq!(m.request.as_ref().unwrap().address_high, 1);
+        // CMD25 reads the card data from the same high address.
+        let mut m = host(Protocol::Sdhc);
+        m.options.ram_bytes = 0xc0000000;
+        m.options.ram_banks = vec![(0x1c0000000, 0x40000000)];
+        m.options.dram_alias = false;
+        m.options.address_high = Some(HIGH);
+        let mut h = Ram::new(0x10ec6bc0 + 0x400);
+        setup(&mut m, &mut h);
+        m.state = State::Transfer;
+        h.bytes[0x10ec6bc0..0x10ec6dc0].fill(0xa5);
+        let mut cx = h.cx();
+        m.write(&mut cx, HIGH, 4, 1);
+        write(&mut m, &mut h, 0, 4, 0xd0ec6bc0);
+        write(&mut m, &mut h, 4, 2, 512);
+        write(&mut m, &mut h, 6, 2, 1);
+        command(&mut m, &mut h, 0x193a0027, 8);
+        due(&mut m, &mut h);
+        assert_eq!(m.card().sector(8).unwrap(), [0xa5; 512]);
+        // Without the high word the same low address is outside every bank.
+        let mut cx = h.cx();
+        m.write(&mut cx, HIGH, 4, 0);
+        write(&mut m, &mut h, 0x30, 2, 0xffff);
+        write(&mut m, &mut h, 0, 4, 0xd0ec6bc0);
+        write(&mut m, &mut h, 6, 2, 1);
+        write(&mut m, &mut h, 8, 2, 8);
+        write(&mut m, &mut h, 10, 2, 0);
+        let mut cx = h.cx();
+        m.write(&mut cx, BASE + 12, 4, 0x193a0027);
+        assert!(cx.refusal().unwrap().contains("address 0xd0ec6bc0"));
+    }
+    #[test]
+    fn xp5_dram_at_0x40000000_is_not_an_alias() {
+        let mut m = host(Protocol::Sdhc);
+        m.options.ram_bytes = 0xc0000000;
+        assert_eq!(m.physical(0, 0x40001000, 512, false).unwrap(), 0x1000);
+        m.options.dram_alias = false;
+        assert_eq!(m.physical(0, 0x40001000, 512, true).unwrap(), 0x40001000);
+        assert_eq!(m.physical(0, 0x40001000, 512, false).unwrap(), 0x40001000);
+        assert_eq!(
+            m.physical(1, 0xd0ec6bc0, 512, false).unwrap_err(),
+            "SD DMA exceeds aligned DRAM: address 0x1d0ec6bc0 (physical 0x1d0ec6bc0) length 0x200"
+        );
+        m.options.ram_banks = vec![(0x1c0000000, 0x40000000)];
+        assert_eq!(m.physical(1, 0xd0ec6bc0, 512, false).unwrap(), 0x1d0ec6bc0);
+        assert!(m.physical(1, 0xfffffe00, 0x400, false).is_err());
+    }
+    #[test]
     fn dma_boundary_requires_ack_resume_and_writes_before_irq() {
         let mut m = host(Protocol::Application);
         let mut h = Ram::new(0x10000);
@@ -2100,8 +2869,15 @@ mod tests {
         assert_eq!(restored.regs.get(0x32), 0x20);
         assert_eq!(restored.fault_history().len(), 1);
     }
+    /// Fill the ready PIO buffer and let the block reach the card.
+    fn send_block(m: &mut SdHost, h: &mut Ram, value: u8) {
+        for _ in 0..128 {
+            write(m, h, 0x20, 4, u32::from_le_bytes([value; 4]) as u64);
+        }
+        due(m, h);
+    }
     #[test]
-    fn write_crc_faults_apply_to_sdma_prefixes_and_pio_command_start() {
+    fn write_crc_faults_apply_to_sdma_prefixes_and_sent_pio_blocks() {
         let mut m = host(Protocol::Application);
         let mut h = Ram::new(0x10000);
         setup(&mut m, &mut h);
@@ -2133,21 +2909,45 @@ mod tests {
         write(&mut m, &mut h, 6, 2, 1);
         command(&mut m, &mut h, 0x193a0026, 6);
         due(&mut m, &mut h);
+        // The host sends the whole block before the card rejects it.
+        assert_eq!(read(&mut m, &mut h, 0x30, 2), 0x11);
+        assert_eq!(read(&mut m, &mut h, 0x32, 2), 0);
+        send_block(&mut m, &mut h, 0x55);
         assert!(!m.busy());
-        assert_eq!(read(&mut m, &mut h, 0x30, 2), 0x8000);
+        assert_eq!(read(&mut m, &mut h, 0x30, 2) & 0x8002, 0x8000);
         assert_eq!(read(&mut m, &mut h, 0x32, 2), 0x20);
+        assert_eq!(m.card.sector(6).unwrap(), [0; 512]);
         assert_eq!(m.fault_history()[1].transferred, 0);
         assert!(m.data_faults().is_empty());
-        // A PIO failure after a committed prefix is not modeled.
+        // The blocks before the rejected one stay written; the retry succeeds.
+        m.inject_data_fault(fault(DataDirection::Write, Some(7), 1))
+            .unwrap();
+        for rejected in [true, false] {
+            write(&mut m, &mut h, 0x32, 2, 0xffff);
+            write(&mut m, &mut h, 0x30, 2, 0xffff);
+            write(&mut m, &mut h, 6, 2, 2);
+            command(&mut m, &mut h, 0x193a0026, 6);
+            due(&mut m, &mut h);
+            send_block(&mut m, &mut h, 0x33);
+            assert_eq!(m.card.sector(6).unwrap(), [0x33; 512]);
+            assert_eq!(read(&mut m, &mut h, 0x32, 2), 0);
+            send_block(&mut m, &mut h, 0x44);
+            assert!(!m.busy());
+            let (error, stored) = if rejected { (0x20, 0) } else { (0, 0x44) };
+            assert_eq!(read(&mut m, &mut h, 0x32, 2), error);
+            assert_eq!(m.card.sector(7).unwrap(), [stored; 512]);
+        }
+        assert_eq!(m.fault_history()[2].transferred, 512);
+        // A PIO read failure after a delivered prefix is not modeled.
         write(&mut m, &mut h, 0x32, 2, 0xffff);
         write(&mut m, &mut h, 0x30, 2, 0xffff);
-        m.inject_data_fault(fault(DataDirection::Write, Some(7), 1))
+        m.inject_data_fault(fault(DataDirection::Read, Some(7), 1))
             .unwrap();
         write(&mut m, &mut h, 6, 2, 2);
         write(&mut m, &mut h, 8, 2, 6);
         write(&mut m, &mut h, 10, 2, 0);
         let mut cx = h.cx();
-        m.write(&mut cx, BASE + 12, 4, 0x193a0026);
+        m.write(&mut cx, BASE + 12, 4, 0x123a0036);
         assert!(cx.refusal().is_some());
     }
     #[test]
@@ -2294,7 +3094,7 @@ mod tests {
         }
     }
     #[test]
-    fn pio_sector_latency_reset_and_write_protection() {
+    fn pio_sector_latency_and_reset() {
         let mut m = host(Protocol::Application);
         let mut h = Ram::new(0x10000);
         setup(&mut m, &mut h);
@@ -2328,10 +3128,175 @@ mod tests {
         command(&mut m, &mut h, 0x193a0026, 4);
         write(&mut m, &mut h, 0x2e, 2, 0x700);
         assert_eq!(m.next_deadline(h.now), None);
+    }
+    /// A host whose write-protect pin the slot's switch drives, with the SD
+    /// card in the transfer state.
+    fn host_with_write_protect_pin(protocol: Protocol) -> (SdHost, Ram) {
+        let mut m = host(protocol);
+        m.options.write_protect_pin = true;
+        let mut h = Ram::new(0x10000);
+        setup(&mut m, &mut h);
+        m.state = State::Transfer;
+        (m, h)
+    }
+    #[test]
+    fn the_write_protect_pin_follows_the_lock_switch_of_an_inserted_sd_card() {
+        let (mut m, mut h) = host_with_write_protect_pin(Protocol::Sdhc);
+        for (present, protected, state) in [
+            (true, false, 0x30000),
+            (true, true, 0xb0000),
+            (false, false, 0x20000),
+            (false, true, 0x20000),
+        ] {
+            m.contacts.set(present, protected);
+            assert_eq!(
+                read(&mut m, &mut h, 0x24, 4),
+                state,
+                "present {present}, protected {protected}"
+            );
+        }
+        // A slot whose switch goes to a GPIO leaves the bit clear.
+        m.options.write_protect_pin = false;
         m.contacts.set(true, true);
-        let mut cx = h.cx();
-        m.write(&mut cx, BASE + 12, 4, 0x193a0026);
-        assert!(cx.refusal().is_some());
+        assert_eq!(read(&mut m, &mut h, 0x24, 4), 0x30000);
+    }
+    #[test]
+    fn a_checkpoint_keeps_the_lock_switch() {
+        for protected in [false, true] {
+            let (mut m, mut h) = host_with_write_protect_pin(Protocol::Sdhc);
+            m.contacts.set(true, protected);
+            let value = read(&mut m, &mut h, 0x24, 4);
+            let saved = m.checkpoint().unwrap();
+            let (mut restored, mut h) = host_with_write_protect_pin(Protocol::Sdhc);
+            restored.contacts.set(false, !protected);
+            restored.restore_checkpoint(&saved).unwrap();
+            assert_eq!(restored.contacts.protected(), protected);
+            assert_eq!(read(&mut restored, &mut h, 0x24, 4), value);
+        }
+    }
+    /// The lock switch is a contact in the slot, not a property of the SD card.
+    #[test]
+    fn a_locked_sd_card_still_takes_the_writes_the_firmware_sends() {
+        let (mut m, mut h) = host_with_write_protect_pin(Protocol::Application);
+        m.contacts.set(true, true);
+        write(&mut m, &mut h, 4, 2, 512);
+        write(&mut m, &mut h, 6, 2, 1);
+        command(&mut m, &mut h, 0x193a0026, 4);
+        due(&mut m, &mut h);
+        for _ in 0..128 {
+            write(&mut m, &mut h, 0x20, 4, 0x12345678);
+        }
+        due(&mut m, &mut h);
+        assert_eq!(read(&mut m, &mut h, 0x30, 2) & 2, 2);
+        assert_eq!(&m.card.sector(4).unwrap()[..4], &[0x78, 0x56, 0x34, 0x12]);
+        // The switch may also move while a write is on its way.
+        write(&mut m, &mut h, 0x30, 2, 0xffff);
+        m.contacts.set(true, false);
+        write(&mut m, &mut h, 6, 2, 1);
+        command(&mut m, &mut h, 0x193a0026, 5);
+        m.contacts.set(true, true);
+        due(&mut m, &mut h);
+        for _ in 0..128 {
+            write(&mut m, &mut h, 0x20, 4, 0x9abcdef0);
+        }
+        due(&mut m, &mut h);
+        assert_eq!(&m.card.sector(5).unwrap()[..4], &[0xf0, 0xde, 0xbc, 0x9a]);
+    }
+    /// On an X-H2 (2026-11-11) a single-block write reached the card, but
+    /// transfer complete did not arrive within 100,000 status polls: the card
+    /// was still programming. Transfer complete follows the declared busy.
+    #[test]
+    fn pio_write_completes_after_the_card_programming_busy() {
+        let mut m = host(Protocol::Application);
+        m.options.write_busy_ticks = 500;
+        let mut h = Ram::new(0x10000);
+        setup(&mut m, &mut h);
+        m.state = State::Transfer;
+        write(&mut m, &mut h, 4, 2, 512);
+        write(&mut m, &mut h, 6, 2, 1);
+        command(&mut m, &mut h, 0x193a0026, 4);
+        due(&mut m, &mut h);
+        for _ in 0..128 {
+            write(&mut m, &mut h, 0x20, 4, 0x12345678);
+        }
+        due(&mut m, &mut h);
+        let written = h.now;
+        assert_eq!(&m.card.sector(4).unwrap()[..4], &[0x78, 0x56, 0x34, 0x12]);
+        assert!(m.busy());
+        assert_eq!(read(&mut m, &mut h, 0x30, 2) & 2, 0);
+        assert_eq!(read(&mut m, &mut h, 0x24, 4) & 3, 3);
+        due(&mut m, &mut h);
+        assert_eq!(h.now, written + 500);
+        assert!(!m.busy());
+        assert_eq!(read(&mut m, &mut h, 0x30, 2) & 2, 2);
+        assert_eq!(read(&mut m, &mut h, 0x24, 4) & 3, 0);
+    }
+    /// The card timing model draws its own programming busy, so a host
+    /// declares either it or a fixed busy period.
+    #[test]
+    fn write_busy_and_the_card_timing_model_are_exclusive() {
+        let latency = super::super::latency::Latency {
+            seed: 1,
+            ticks_per_us: 1,
+            command_us: [10, 20],
+            read_access_us: [100, 200],
+            read_block_us: [30, 40],
+            write_block_us: [50, 60],
+            write_busy_us: [300, 400],
+            write_stall_permille: 0,
+            write_stall_us: [0, 0],
+            gc_permille: 0,
+            gc_us: [0, 0],
+            trace_us: 0,
+        };
+        let wiring = || Wiring {
+            card: Card::new(sd_card::Options {
+                sectors: 0x800000,
+                max_dirty_sectors: 65536,
+            })
+            .unwrap(),
+            contacts: Contacts::new(true, false),
+            irq: InterruptLine::Shared(78),
+        };
+        let base = host(Protocol::Application).options.clone();
+        let both = Options {
+            latency: Some(latency.clone()),
+            write_busy_ticks: 500,
+            ..base.clone()
+        };
+        assert!(SdHost::new(both, wiring()).is_err());
+        for options in [
+            Options {
+                latency: Some(latency),
+                ..base.clone()
+            },
+            Options {
+                write_busy_ticks: 500,
+                ..base
+            },
+        ] {
+            assert!(SdHost::new(options, wiring()).is_ok());
+        }
+    }
+    #[test]
+    fn polling_driver_unmasks_buffer_ready_after_the_command_interrupt() {
+        // GFX 50R 3.11 0xcae030: status 0x21 at once, clear bit 0, then unmask bit 5.
+        let mut m = host(Protocol::Application);
+        let mut h = Ram::new(0x10000);
+        setup(&mut m, &mut h);
+        m.state = State::Transfer;
+        write(&mut m, &mut h, 4, 2, 512);
+        write(&mut m, &mut h, 6, 2, 2);
+        write(&mut m, &mut h, 0x34, 2, 0xee23);
+        write(&mut m, &mut h, 0x38, 2, 0xee01);
+        command(&mut m, &mut h, 0x123a0036, 4);
+        due(&mut m, &mut h);
+        assert_eq!(read(&mut m, &mut h, 0x30, 2), 0x21);
+        assert_eq!(h.effects.last(), Some(&Effect::Irq(78, true)));
+        write(&mut m, &mut h, 0x30, 2, 0xee01);
+        assert_eq!(h.effects.last(), Some(&Effect::Irq(78, false)));
+        write(&mut m, &mut h, 0x38, 2, 0xee23);
+        assert_eq!(h.effects.last(), Some(&Effect::Irq(78, true)));
     }
     #[test]
     fn combined_host_keeps_media_across_rom_and_application_register_accesses() {
@@ -2412,5 +3377,28 @@ mod tests {
         due(&mut m, &mut h);
         assert!(h.effects.contains(&Effect::Write(0x40001000, 512)));
         assert_eq!(&h.bytes[0x1000..0x1200], &[0x7b; 512]);
+    }
+
+    #[test]
+    fn initial_power_control_survives_cmd_dat_reset_and_clears_on_full_reset() {
+        let mut m = host(Protocol::Sdhc).with_initial_power_control(0x0f);
+        let mut h = Ram::new(0x10000);
+        assert_eq!(read(&mut m, &mut h, 0x28, 2), 0x0f00);
+
+        // Handoff loaders reset only CMD and DAT lines while keeping slot bus power.
+        write(&mut m, &mut h, 0x2e, 2, 0x600);
+        assert_eq!(read(&mut m, &mut h, 0x28, 2), 0x0f00);
+
+        write(&mut m, &mut h, 0x2c, 2, 5);
+        due(&mut m, &mut h);
+        write(&mut m, &mut h, 0x34, 2, 0xffff);
+        write(&mut m, &mut h, 0x30, 2, 0xffff);
+        command(&mut m, &mut h, 0, 0);
+        due(&mut m, &mut h);
+        assert_eq!(read(&mut m, &mut h, 0x30, 2) & 0x8001, 1);
+
+        // Software Reset For All clears host/power control.
+        write(&mut m, &mut h, 0x2e, 2, 0x100);
+        assert_eq!(read(&mut m, &mut h, 0x28, 2), 0);
     }
 }

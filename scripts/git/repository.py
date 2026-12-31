@@ -11,6 +11,10 @@ LOCK_WAIT_SECONDS = 600
 # Git keeps index.lock open while it works; an unopened lock this old was left by
 # a killed process.
 STALE_LOCK_SECONDS = 30
+GITLINK = "160000"
+
+# The mode and object of a path in a tree.
+type Entry = tuple[str, str]
 
 
 class Failure(Exception):
@@ -121,3 +125,37 @@ class Repository:
                 check=True,
             ).stdout.strip()
         )
+
+
+def entry(repository: Repository, tree: str, path: str) -> Entry | None:
+    """(mode, object) of a path in a commit, or None when absent."""
+    line = repository.output("ls-tree", "-z", tree, "--", path).rstrip("\0")
+    if not line:
+        return None
+    meta, _ = line.split("\t", 1)
+    mode, _, obj = meta.split()
+    return mode, obj
+
+
+def blob(repository: Repository, obj: str) -> bytes:
+    return subprocess.run(
+        ["git", "cat-file", "blob", obj],
+        cwd=repository.root,
+        capture_output=True,
+        check=True,
+    ).stdout
+
+
+def hash_blob(repository: Repository, content: bytes) -> str:
+    return (
+        subprocess
+        .run(
+            ["git", "hash-object", "-w", "--stdin"],
+            cwd=repository.root,
+            input=content,
+            capture_output=True,
+            check=True,
+        )
+        .stdout.decode()
+        .strip()
+    )

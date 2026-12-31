@@ -8,17 +8,19 @@
 
 use crate::graph::{self, ProcessorStart};
 use fujimod_catalog::{
-    profiles::{BodyProfile, RegisterIdleBits, RegisterLayouts, SocProfile},
-    reference::{Body, ConnectionSignal, MemoryKind, MemoryRegion, RegionSize},
-    soc::ApplicationHardware,
+    profiles::{BlockOverride, BodyBoard, RegisterIdleBits, RegisterLayouts, XppSdHost},
+    reference::{
+        AProfileState, Body, ConnectionSignal, MemoryKind, MemoryRegion, RegionSize, Soc, SocBlock,
+    },
+    soc::BlockDevice,
 };
 use fujimod_catalog_configuration::RunInstructionRate;
 use fujimod_catalog_resolution::ResolvedConfiguration;
-use fujimod_catalog_run_inputs::HardwareReset;
+use fujimod_catalog_run_inputs::hardware_inputs::{HardwareReset, SdCardInput, SdSlotCard};
 use fujimod_emulator::board::factory;
 use fujimod_emulator_cpu::Register;
 use serde_json::{Value, json};
-use std::{borrow::Cow, collections::BTreeMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Performance-counter cycles per board tick of each application core.
 const CYCLES_PER_TICK: u64 = 64;
@@ -87,25 +89,6 @@ impl SensorImageLight {
     }
 }
 
-fn soc_profile(resolved: &ResolvedConfiguration) -> Result<&SocProfile, String> {
-    let selection = resolved
-        .configuration
-        .preset
-        .as_ref()
-        .and_then(|preset| preset.hardware_selection.as_ref())
-        .ok_or("X-Processor Pro assembly requires a hardware selection")?;
-    let soc = &resolved.reference.soc;
-    soc.hardware
-        .as_ref()
-        .and_then(|hardware| hardware.profiles.get(&selection.soc_profile_id))
-        .ok_or_else(|| {
-            format!(
-                "SoC {} has no hardware profile {}",
-                soc.id, selection.soc_profile_id
-            )
-        })
-}
-
 fn bits(bits: &RegisterIdleBits) -> Value {
     json!([bits.offset, bits.mask])
 }
@@ -117,59 +100,828 @@ fn flat_reference(reference: [u32; 3]) -> [u32; 3] {
     [reference[1]; 3]
 }
 
-/// The selected body hardware profile of a resolved run.
-fn body_profile(resolved: &ResolvedConfiguration) -> Result<&BodyProfile, String> {
-    let choice = resolved
-        .configuration
-        .preset
+/// How the board's picture, a daylight photo, becomes the camera's light:
+/// the live-view film's declared conversion and camera-raw radiance. A
+/// caller's sensor picture takes its own path instead.
+fn picture_daylight(reset: &HardwareReset, inputs: &Inputs) -> Result<Option<Value>, String> {
+    let Some(film) = reset
+        .live_view_image
         .as_ref()
-        .and_then(|preset| preset.hardware_selection.as_ref())
-        .ok_or("X-Processor Pro assembly requires a hardware selection")?;
-    let body = &resolved.reference.body;
-    body.hardware
+        .and_then(|image| image.film.as_ref())
+    else {
+        return Ok(None);
+    };
+    let Some(daylight) = film
+        .daylight
         .as_ref()
-        .and_then(|hardware| hardware.profiles.get(&choice.body_profile_id))
-        .ok_or_else(|| {
-            format!(
-                "body {} has no hardware profile {}",
-                body.id, choice.body_profile_id
-            )
-        })
+        .filter(|_| inputs.sensor_image.is_none())
+    else {
+        return Ok(None);
+    };
+    let radiance = film
+        .camera_raw_radiance
+        .as_ref()
+        .ok_or("a daylight picture needs a declared camera-raw radiance")?;
+    if radiance.radiance.contains(&0) {
+        return Err("a camera-raw radiance needs light in every channel".into());
+    }
+    Ok(Some(json!({
+        "color_matrix": daylight.color_matrix,
+        "white": daylight.white,
+        "radiance": radiance.radiance,
+    })))
 }
 
-/// Add body-specific registers to the shared SoC profile. The shared profile
-/// wins every field it declares; a body may add a register block and the
-/// H.264 layout that block belongs to (X-T20 2.11 is the only such body).
-fn register_maps<'a>(
-    soc: &'a RegisterLayouts,
-    body: Option<&RegisterLayouts>,
-) -> Cow<'a, RegisterLayouts> {
-    let Some(body) = body else {
-        return Cow::Borrowed(soc);
-    };
-    if body.h264_encoder.is_none() && body.register_blocks.is_empty() {
-        return Cow::Borrowed(soc);
-    }
-    let mut maps = soc.clone();
-    if maps.h264_encoder.is_none() {
-        maps.h264_encoder = body.h264_encoder.clone();
-    }
-    for block in &body.register_blocks {
-        if !maps
-            .register_blocks
-            .iter()
-            .any(|existing| existing.base == block.base)
-        {
-            maps.register_blocks.push(block.clone());
+/// The body's board.
+fn body_board(resolved: &ResolvedConfiguration) -> Result<&BodyBoard, String> {
+    resolved.board().ok_or_else(|| {
+        format!(
+            "body {} declares no board for X-Processor Pro assembly",
+            resolved.reference.body.id
+        )
+    })
+}
+
+/// The device model of a block, after the selected body's overrides; the last
+/// override naming the block wins.
+fn device_for<'a>(block: &'a SocBlock, overrides: &'a [BlockOverride]) -> Option<&'a BlockDevice> {
+    overrides
+        .iter()
+        .rev()
+        .find(|item| item.block_id == block.id)
+        .map(|item| &item.device)
+        .or(block.device.as_ref())
+}
+
+/// Build the register layout the legacy board builder consumes from the
+/// processor blocks, applying the selected body's device overrides.
+fn block_register_layouts(
+    soc: &Soc,
+    overrides: &[BlockOverride],
+) -> Result<RegisterLayouts, String> {
+    use fujimod_catalog::profiles::*;
+
+    let blocks: BTreeMap<&str, &SocBlock> = soc
+        .blocks
+        .iter()
+        .map(|block| (block.id.as_str(), block))
+        .collect();
+    for override_ in overrides {
+        if !blocks.contains_key(override_.block_id.as_str()) {
+            return Err(format!(
+                "body override names absent SoC {} block {}",
+                soc.id, override_.block_id
+            ));
         }
     }
-    Cow::Owned(maps)
+    let first_irq = |block: &SocBlock| block.interrupts.first().map(|item| item.line as u64);
+    let named_irq = |block: &SocBlock, output: &str| {
+        block
+            .interrupts
+            .iter()
+            .find(|item| item.output == output)
+            .map(|item| item.line as u64)
+    };
+    let irqs = |block: &SocBlock| {
+        block
+            .interrupts
+            .iter()
+            .map(|item| item.line as u64)
+            .collect::<Vec<_>>()
+    };
+
+    let mut maps = RegisterLayouts::default();
+    let mut sd_clocks = Vec::new();
+    let mut control_requests = Vec::new();
+    let mut display_outputs = Vec::new();
+    let mut register_blocks = Vec::new();
+    let mut lcdc = Vec::new();
+    let mut movdc = Vec::new();
+    let mut sd_hosts = Vec::new();
+    let mut serial_bases = Vec::new();
+    let mut spi = BTreeMap::new();
+    let mut i2c = Vec::new();
+    let mut usb_core = None;
+    let mut usb_phy = None;
+
+    for block in &soc.blocks {
+        let Some(device) = device_for(block, overrides) else {
+            continue;
+        };
+        match device {
+            BlockDevice::ControlBus { offsets, modes } => {
+                maps.control_bus0 = Some(PrimaryBusRegisters {
+                    base: block.base,
+                    irq: first_irq(block).unwrap_or_default(),
+                    modes: modes.clone(),
+                    offsets: offsets.clone(),
+                });
+            }
+            BlockDevice::SecondaryBus {} => {
+                maps.control_bus1 = Some(SecondaryBusRegistersAddress {
+                    base: block.base,
+                    irq: first_irq(block).unwrap_or_default(),
+                });
+            }
+            BlockDevice::Nand {} => maps.nand = Some(LoaderDma { base: block.base }),
+            BlockDevice::LoaderDma {} => maps.loader_dma = Some(LoaderDma { base: block.base }),
+            BlockDevice::Decompressor { basis } => {
+                maps.decompressor = Some(Decompressor {
+                    base: block.base,
+                    basis: basis.clone(),
+                    irq_route: first_irq(block),
+                });
+            }
+            BlockDevice::Usb { basis } => usb_core = Some((block, basis.clone())),
+            BlockDevice::UsbPhy { basis } => {
+                usb_phy = Some((block, basis.clone()));
+            }
+            BlockDevice::SdHostClock {
+                settle_ticks,
+                basis,
+            } => {
+                sd_clocks.push((block.base, *settle_ticks, basis.clone()));
+            }
+            BlockDevice::Gpio { basis } => {
+                maps.gpio = Some(Gpio {
+                    base: block.base,
+                    basis: basis.clone(),
+                    size: block.size,
+                });
+            }
+            BlockDevice::Adc {
+                sample_ticks,
+                basis,
+            } => {
+                let value = Adc {
+                    base: block.base,
+                    basis: basis.clone(),
+                    sample_ticks: *sample_ticks,
+                    size: block.size,
+                };
+                if block.id == "temperature" {
+                    maps.temperature = Some(value);
+                } else {
+                    maps.adc = Some(value);
+                }
+            }
+            BlockDevice::Dmp { basis } => {
+                maps.dmp = Some(Dmp {
+                    base: block.base,
+                    basis: basis.clone(),
+                    irq_route: first_irq(block).unwrap_or_default(),
+                    size: block.size,
+                });
+            }
+            BlockDevice::Movdc { reset_ticks, .. } => movdc.push(Movdc {
+                base: block.base,
+                irq: first_irq(block).unwrap_or_default(),
+                reset_ticks: *reset_ticks,
+            }),
+            BlockDevice::ControlRequest {
+                ack_ticks,
+                request_offset,
+                basis,
+            } => {
+                control_requests.push((block.base + *request_offset, *ack_ticks, basis.clone()));
+            }
+            BlockDevice::IoGroups { basis } => {
+                maps.io_groups = Some(IoGroups {
+                    base: block.base,
+                    basis: basis.clone(),
+                });
+            }
+            BlockDevice::Spi {
+                parent_clock_ticks,
+                basis,
+            } => {
+                if let Some(name) = block.id.strip_prefix("spi") {
+                    spi.insert(
+                        name.into(),
+                        Spi {
+                            base: block.base,
+                            basis: basis.clone(),
+                            parent_clock_ticks: *parent_clock_ticks,
+                        },
+                    );
+                }
+            }
+            BlockDevice::SerialFlash {
+                aperture_block_id,
+                aperture_size,
+                timing,
+                native_dependencies,
+                basis,
+            } => {
+                let aperture = blocks.get(aperture_block_id.as_str()).ok_or_else(|| {
+                    format!(
+                        "serial flash {} names absent aperture {}",
+                        block.id, aperture_block_id
+                    )
+                })?;
+                let size = aperture_size.unwrap_or(aperture.size);
+                if timing.is_some() || !native_dependencies.is_empty() {
+                    maps.serial_flash = Some(SerialFlash {
+                        aperture: aperture.base,
+                        base: block.base,
+                        basis: basis.clone().unwrap_or_default(),
+                        irq_route: first_irq(block).unwrap_or_default(),
+                        native_dependencies: native_dependencies.clone(),
+                        size,
+                        timing: timing.clone().unwrap_or_default(),
+                    });
+                } else {
+                    maps.flash_controller = Some(FlashController {
+                        aperture: aperture.base,
+                        base: block.base,
+                        basis: basis.clone().unwrap_or_default(),
+                        irq_route: first_irq(block),
+                        size,
+                    });
+                }
+            }
+            BlockDevice::Dma {
+                channels,
+                request_mux_block_id,
+                timing,
+                native_dependencies,
+                basis,
+            } => {
+                let mux = blocks.get(request_mux_block_id.as_str()).ok_or_else(|| {
+                    format!(
+                        "DMA {} names absent request mux {}",
+                        block.id, request_mux_block_id
+                    )
+                })?;
+                maps.dma = Some(Dma {
+                    base: block.base,
+                    basis: basis.clone().unwrap_or_default(),
+                    channels: u64::from(*channels),
+                    irq_routes: irqs(block),
+                    native_dependencies: native_dependencies.clone(),
+                    request_mux: mux.base,
+                    timing: timing.clone().unwrap_or_default(),
+                });
+            }
+            BlockDevice::IntervalTimer {
+                layout,
+                clock,
+                basis,
+            } => {
+                maps.interval_timer = Some(IntervalTimer {
+                    base: block.base,
+                    basis: basis.clone(),
+                    clock: clock.clone(),
+                    layout: *layout,
+                    routes: irqs(block)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(channel, irq)| TimerRoute {
+                            channel: channel as u64,
+                            irq,
+                        })
+                        .collect(),
+                });
+            }
+            BlockDevice::RegisterBlock {
+                idle_bits,
+                fixed_words,
+                commands,
+                frames,
+                job,
+                basis,
+                order,
+                ..
+            } => {
+                let frames = frames.as_ref().map(|frames| RegisterBlockFrames {
+                    start: frames.start.clone(),
+                    stopped: frames.stopped.clone(),
+                    irq_route: first_irq(block).unwrap_or_default() as u32,
+                    period_ticks: frames.period_ticks,
+                });
+                let job = job.as_ref().map(|job| RegisterBlockJob {
+                    start: job.start.clone(),
+                    status: job.status.clone(),
+                    stop: job.stop.clone(),
+                    completion: job.completion,
+                    irq_route: first_irq(block).unwrap_or_default() as u32,
+                    ticks: job.ticks,
+                });
+                register_blocks.push((
+                    order.unwrap_or(u32::MAX),
+                    RegisterBlock {
+                        base: block.base,
+                        basis: basis.clone(),
+                        idle_bits: idle_bits.clone(),
+                        frames,
+                        job,
+                        fixed_words: fixed_words.clone(),
+                        commands: commands.clone(),
+                        size: block.size,
+                    },
+                ));
+            }
+            BlockDevice::Pl330 {
+                setup_ticks,
+                bytes_per_tick,
+                timing,
+                basis,
+            } => {
+                maps.pl330 = Some(Pl330 {
+                    base: block.base,
+                    irq_routes: irqs(block),
+                    setup_ticks: *setup_ticks,
+                    bytes_per_tick: *bytes_per_tick,
+                    timing: timing.clone(),
+                    basis: basis.clone(),
+                });
+            }
+            BlockDevice::SerialPort { basis } => serial_bases.push((block.base, basis.clone())),
+            BlockDevice::JpegCodec {
+                run_ticks, basis, ..
+            } => {
+                let value = JpegCodec {
+                    base: block.base,
+                    basis: basis.clone(),
+                    irq_route: first_irq(block).unwrap_or_default() as u32,
+                    run_ticks: *run_ticks,
+                    size: block.size,
+                };
+                if block.id.contains("decoder") {
+                    maps.jpeg_decoder = Some(value);
+                } else {
+                    maps.jpeg_encoder = Some(value);
+                }
+            }
+            BlockDevice::FaceDetection { run_ticks, basis } => {
+                maps.face_detection = Some(FaceDetection {
+                    base: block.base,
+                    basis: basis.clone(),
+                    irq_route: first_irq(block).unwrap_or_default() as u32,
+                    run_ticks: *run_ticks,
+                    size: block.size,
+                });
+            }
+            BlockDevice::SdHost {
+                capabilities,
+                capabilities_2,
+                clock_ticks,
+                slot_and_version,
+                transfer_ticks,
+                vendor_offsets,
+                basis,
+                ..
+            } => {
+                sd_hosts.push(SdHost {
+                    base: block.base,
+                    basis: basis.clone(),
+                    capabilities: *capabilities,
+                    capabilities_2: *capabilities_2,
+                    clock_ticks: *clock_ticks,
+                    irq_route: first_irq(block).map(|line| line as u32),
+                    size: block.size,
+                    slot_and_version: *slot_and_version,
+                    transfer_ticks: *transfer_ticks,
+                    vendor_offsets: vendor_offsets.clone(),
+                });
+            }
+            BlockDevice::XppUsb {
+                command_ticks,
+                transaction_ticks,
+                basis,
+            } => {
+                maps.xpp_usb = Some(XppUsb {
+                    base: block.base,
+                    basis: basis.clone(),
+                    command_ticks: *command_ticks,
+                    irq_route: first_irq(block).unwrap_or_default() as u32,
+                    size: block.size,
+                    transaction_ticks: *transaction_ticks,
+                });
+            }
+            BlockDevice::DisplayOutput {
+                set_bits,
+                clear_bits,
+                handshake_ticks,
+                scanout,
+                basis,
+                order,
+            } => {
+                display_outputs.push((
+                    order.unwrap_or(u32::MAX),
+                    DisplayOutput {
+                        handshake_ticks: *handshake_ticks,
+                        base: block.base,
+                        basis: basis.clone(),
+                        clear_bits: clear_bits.clone(),
+                        set_bits: set_bits.clone(),
+                        size: block.size,
+                        scanout: scanout.clone(),
+                    },
+                ));
+            }
+            BlockDevice::PllClocks { lock_ticks, basis } => {
+                maps.pll_clocks = Some(PllClocks {
+                    base: block.base,
+                    basis: basis.clone(),
+                    lock_ticks: *lock_ticks,
+                    size: block.size,
+                });
+            }
+            BlockDevice::ImagingControl { readout, basis } => {
+                maps.imaging_control = Some(ImagingControl {
+                    base: block.base,
+                    basis: basis.clone(),
+                    readout: readout.as_ref().map(|readout| SensorReadout {
+                        basis: readout.basis.clone(),
+                        irq_route: named_irq(block, "readout").unwrap_or_default() as u32,
+                        offset: readout.offset,
+                        ticks: readout.ticks,
+                        starts_on_frame: readout.starts_on_frame,
+                    }),
+                    size: block.size,
+                });
+            }
+            BlockDevice::ImagingStatistics {
+                period_ticks,
+                basis,
+            } => {
+                maps.imaging_statistics = Some(ImagingStatistics {
+                    base: block.base,
+                    basis: basis.clone(),
+                    irq_route: first_irq(block).unwrap_or_default() as u32,
+                    period_ticks: *period_ticks,
+                    size: block.size,
+                });
+            }
+            BlockDevice::HdmiTx { basis } => {
+                maps.hdmi_tx = Some(HdmiTransmitter {
+                    base: block.base,
+                    basis: basis.clone(),
+                    size: block.size,
+                });
+            }
+            BlockDevice::FrameSync {
+                interrupts,
+                period_ticks,
+                sources,
+                basis,
+                reads_set_after_clear,
+            } => {
+                maps.frame_sync = Some(FrameSync {
+                    base: block.base,
+                    basis: basis.clone(),
+                    interrupts: *interrupts,
+                    period_ticks: *period_ticks,
+                    reads_set_after_clear: *reads_set_after_clear,
+                    size: block.size,
+                    sources: sources
+                        .iter()
+                        .map(|source| FrameSource {
+                            irq_route: named_irq(
+                                block,
+                                &format!("frame-status-{}", source.status_bit),
+                            )
+                            .or_else(|| first_irq(block))
+                            .unwrap_or_default() as u32,
+                            status_bit: source.status_bit,
+                        })
+                        .collect(),
+                });
+            }
+            BlockDevice::ResetGates { basis } => {
+                maps.reset_gates = Some(ResetGates {
+                    base: block.base,
+                    basis: basis.clone(),
+                    size: block.size,
+                });
+            }
+            BlockDevice::DramController { basis } => {
+                maps.dram_controller = Some(DramController {
+                    base: block.base,
+                    basis: basis.clone(),
+                    size: block.size,
+                });
+            }
+            BlockDevice::PowerControl { basis } => {
+                maps.power_control = Some(PowerControl {
+                    base: block.base,
+                    basis: basis.clone(),
+                    size: block.size,
+                });
+            }
+            BlockDevice::I2c {
+                fifo_depth,
+                clock_hz,
+                tick_hz,
+                basis,
+            } => i2c.push((
+                block.base,
+                basis.clone(),
+                *clock_hz,
+                *fifo_depth,
+                first_irq(block).unwrap_or_default() as u32,
+                block.size,
+                *tick_hz,
+            )),
+            BlockDevice::XppSd {
+                register_offset,
+                update_offset,
+                reset_channel,
+                transfer_ticks,
+                clock_ticks,
+                reset_ticks,
+                basis,
+            } => {
+                maps.xpp_sd_hosts.push(XppSdHost {
+                    base: block.base,
+                    basis: basis.clone(),
+                    clock_ticks: *clock_ticks,
+                    irq_route: first_irq(block)
+                        .filter(|irq| (32..512).contains(irq))
+                        .ok_or("X-Processor Pro SD host requires a shared interrupt")?
+                        as u32,
+                    register_offset: *register_offset,
+                    reset_channel: *reset_channel,
+                    reset_ticks: *reset_ticks,
+                    size: block.size,
+                    transfer_ticks: *transfer_ticks,
+                    update_offset: *update_offset,
+                });
+            }
+            BlockDevice::InputCapture {
+                channels,
+                transmit_requests,
+                ..
+            } => {
+                if !block.base.is_multiple_of(0x1000)
+                    || block.size != 0x1000
+                    || !(1..=5).contains(channels)
+                    || !transmit_requests.is_empty()
+                {
+                    return Err(
+                        "invalid X-Processor Pro input-capture bank or unsupported DMA wiring"
+                            .into(),
+                    );
+                }
+                maps.input_capture_banks.push((block.base, *channels));
+            }
+            BlockDevice::H264Encoder { run_ticks, basis } => {
+                maps.h264_encoder = Some(H264Encoder {
+                    base: block.base,
+                    basis: basis.clone(),
+                    irq_route: first_irq(block).unwrap_or_default() as u32,
+                    run_ticks: *run_ticks,
+                    size: block.size,
+                });
+            }
+            BlockDevice::SensorCommand {
+                command_ticks,
+                reset_ticks,
+                basis,
+                ..
+            } => {
+                let _ = (command_ticks, reset_ticks, basis);
+            }
+            BlockDevice::ImagingReceiver { basis } => {
+                let _ = basis;
+            }
+            BlockDevice::Display {
+                picture_layout,
+                video_layout,
+                overlay_layout,
+                pixel_clock_ticks,
+                basis,
+                frame_basis,
+                period_ticks,
+                timing,
+                set_bits,
+                clear_bits,
+                handshake_ticks,
+                scanout,
+                order,
+                ..
+            } => {
+                if let Some(pixel_clock_ticks) = pixel_clock_ticks {
+                    lcdc.push(Lcdc {
+                        base: block.base,
+                        basis: basis.clone().unwrap_or_default(),
+                        irq_routes: irqs(block),
+                        picture_layout: picture_layout.as_ref().map(|_| "abgr8888-straight".into()),
+                        pixel_clock_ticks: *pixel_clock_ticks,
+                        video_layout: video_layout.as_ref().map(|_| "yycbcr422".into()),
+                        overlay_layout: overlay_layout.as_ref().map(|_| "yycbcr422".into()),
+                    });
+                }
+                if let Some(period_ticks) = period_ticks {
+                    maps.display_frames = Some(DisplayFrames {
+                        timing: timing.clone(),
+                        basis: frame_basis.clone().unwrap_or_default(),
+                        irq_routes: irqs(block),
+                        period_ticks: *period_ticks,
+                    });
+                }
+                if !set_bits.is_empty()
+                    || !clear_bits.is_empty()
+                    || scanout.is_some()
+                    || handshake_ticks.is_some()
+                {
+                    display_outputs.push((
+                        order.unwrap_or(u32::MAX),
+                        DisplayOutput {
+                            handshake_ticks: *handshake_ticks,
+                            base: block.base,
+                            basis: basis.clone().unwrap_or_default(),
+                            clear_bits: clear_bits.clone(),
+                            set_bits: set_bits.clone(),
+                            size: block.size,
+                            scanout: scanout.clone(),
+                        },
+                    ));
+                }
+            }
+            BlockDevice::ImagingInputBuffer {
+                reset_ticks, basis, ..
+            } => {
+                let _ = (reset_ticks, basis);
+            }
+            BlockDevice::SerialDma { .. }
+            | BlockDevice::CompanionDma { .. }
+            | BlockDevice::GicV2 { .. }
+            | BlockDevice::GicV3 { .. }
+            | BlockDevice::StillEngine { .. }
+            | BlockDevice::FilterEngine { .. }
+            | BlockDevice::KbEngine { .. }
+            | BlockDevice::Dsp { .. }
+            | BlockDevice::CountdownTimer { .. }
+            | BlockDevice::ControlGroup { .. }
+            | BlockDevice::UsbCondition { .. }
+            | BlockDevice::Xp5Timer { .. }
+            | BlockDevice::Xp5TimerExtended { .. }
+            | BlockDevice::SerialFlashAperture { .. }
+            | BlockDevice::SerialFlashController { .. }
+            | BlockDevice::FlashStorageDma { .. }
+            | BlockDevice::Gates { .. }
+            | BlockDevice::ClockBanks { .. }
+            | BlockDevice::PanelPll { .. }
+            | BlockDevice::GeneralDma { .. }
+            | BlockDevice::AudioDma { .. }
+            | BlockDevice::Xp5Gpio { .. }
+            | BlockDevice::Xp5Adc { .. }
+            | BlockDevice::Temperature { .. }
+            | BlockDevice::InterprocessorMailbox { .. }
+            | BlockDevice::AudioSerial { .. }
+            | BlockDevice::MemoryConfiguration { .. }
+            | BlockDevice::DdrPhy { .. }
+            | BlockDevice::CableStatus { .. }
+            | BlockDevice::HdmiTransmitter { .. }
+            | BlockDevice::SdInterface { .. }
+            | BlockDevice::SdhciUhs2 { .. }
+            | BlockDevice::DisplayOutputLink { .. }
+            | BlockDevice::Renderer { .. }
+            | BlockDevice::ImagingPhy { .. }
+            | BlockDevice::ImagingInput { .. }
+            | BlockDevice::ImagingResize { .. }
+            | BlockDevice::ImagingPaf { .. }
+            | BlockDevice::ImagingPreview { .. }
+            | BlockDevice::ImagingRifpIo { .. }
+            | BlockDevice::ImagingRifp { .. }
+            | BlockDevice::ImagingTnr { .. }
+            | BlockDevice::ImagingFcnv { .. }
+            | BlockDevice::ImagingFilterScaler { .. }
+            | BlockDevice::ImagingRzl2 { .. }
+            | BlockDevice::ImagingResz { .. }
+            | BlockDevice::Pl011 { .. }
+            | BlockDevice::Pl022 { .. }
+            | BlockDevice::Completion { .. }
+            | BlockDevice::VideoCodec { .. }
+            | BlockDevice::ImagingBuffer { .. }
+            | BlockDevice::BootControl { .. }
+            | BlockDevice::Xp5ImagingStatistics { .. }
+            | BlockDevice::ImagingDsp { .. }
+            | BlockDevice::ByteI2c { .. }
+            | BlockDevice::UnmodeledBusDrain { .. }
+            | BlockDevice::BankCommand { .. }
+            | BlockDevice::PowerHold { .. }
+            | BlockDevice::RegisterStorage { .. } => {}
+        }
+    }
+
+    if let Some((block, basis)) = usb_core {
+        let phy_base = usb_phy.map(|(phy, _)| phy.base).unwrap_or_default();
+        maps.usb = Some(UsbRegisters {
+            basis,
+            core: block.base,
+            dma_irq: named_irq(block, "host").unwrap_or_default(),
+            irq: named_irq(block, "device").unwrap_or_default(),
+            phy: phy_base,
+        });
+    }
+    if let Some((_, _, basis)) = sd_clocks.first() {
+        maps.sd_host_clocks = Some(SdHostClocks {
+            basis: basis.clone(),
+            settle_ticks: sd_clocks.first().map(|item| item.1).unwrap_or_default(),
+            words: sd_clocks.iter().map(|item| item.0).collect(),
+        });
+    }
+    if let Some((ack_ticks, basis)) = control_requests
+        .first()
+        .map(|item| (item.1, item.2.clone()))
+    {
+        control_requests.sort_by_key(|item| item.0);
+        maps.control_requests = Some(ControlRequests {
+            ack_ticks,
+            basis,
+            registers: control_requests.into_iter().map(|item| item.0).collect(),
+        });
+    }
+    display_outputs.sort_by_key(|item| item.0);
+    if !display_outputs.is_empty() {
+        maps.display_outputs = Some(display_outputs.into_iter().map(|item| item.1).collect());
+    }
+    register_blocks.sort_by_key(|item| item.0);
+    maps.register_blocks = register_blocks.into_iter().map(|item| item.1).collect();
+    lcdc.sort_by_key(|item| item.base);
+    if !lcdc.is_empty() {
+        maps.lcdc = Some(lcdc);
+    }
+    movdc.sort_by_key(|item| item.base);
+    if !movdc.is_empty() {
+        maps.movdc = Some(movdc);
+    }
+    sd_hosts.sort_by_key(|item| item.base);
+    maps.sd_hosts = sd_hosts;
+    serial_bases.sort_by_key(|item| item.0);
+    if !serial_bases.is_empty() {
+        maps.serial_ports = Some(SerialPorts {
+            bases: serial_bases.iter().map(|item| item.0).collect(),
+            basis: serial_bases
+                .first()
+                .map(|item| item.1.clone())
+                .unwrap_or_default(),
+        });
+    }
+    if !spi.is_empty() {
+        maps.spi = Some(spi);
+    }
+    i2c.sort_by_key(|item| item.0);
+    maps.xpp_i2c = i2c.first().map(|first| XppI2cBuses {
+        base: first.0,
+        basis: first.1.clone(),
+        clock_hz: first.2,
+        fifo_depth: first.3,
+        irq_routes: i2c.iter().map(|item| item.4).collect(),
+        size: first.5,
+        stride: i2c
+            .get(1)
+            .map(|second| second.0 - first.0)
+            .unwrap_or(first.5),
+        tick_hz: first.6,
+    });
+    Ok(maps)
+}
+
+/// The GIC node of the selected SoC: the distributor block that carries the
+/// GICv2 device, the CPU-interface block it names and its implemented lines.
+fn gic_node(soc: &Soc) -> Result<Value, String> {
+    let controller = soc.blocks.iter().find_map(|block| match &block.device {
+        Some(BlockDevice::GicV2 {
+            cpu_interface_block_id,
+            lines,
+            ..
+        }) => Some((block, cpu_interface_block_id, lines)),
+        _ => None,
+    });
+    let Some((distributor, cpu_interface_block_id, lines)) = controller else {
+        let gicv3 = soc
+            .blocks
+            .iter()
+            .any(|block| matches!(block.device, Some(BlockDevice::GicV3 { .. })));
+        return Err(if gicv3 {
+            "X-Processor Pro assembly requires a GICv2 interrupt controller".to_string()
+        } else {
+            "X-Processor Pro assembly requires an interrupt controller".to_string()
+        });
+    };
+    let cpu_interface = soc
+        .blocks
+        .iter()
+        .find(|block| block.id == *cpu_interface_block_id)
+        .map(|block| block.base)
+        .ok_or_else(|| {
+            format!("interrupt controller names absent block {cpu_interface_block_id}")
+        })?;
+    Ok(json!({
+        "distributor": distributor.base,
+        "cpu_interface": cpu_interface,
+        "lines": lines,
+    }))
 }
 
 /// Command-dial encoder nodes of the selected body profile. Each declaration
 /// names a body connection whose two GPIO signals are the dial's phase pads, so
 /// the pads come from the body record and only the edge pacing is model policy.
-fn encoder_nodes(body: &Body, profile: &BodyProfile) -> Result<Vec<Value>, String> {
+fn encoder_nodes(body: &Body, profile: &BodyBoard) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
     for declaration in profile.encoders.iter().flatten() {
         let connection = body
@@ -227,8 +979,8 @@ fn encoder_nodes(body: &Body, profile: &BodyProfile) -> Result<Vec<Value>, Strin
     Ok(out)
 }
 
-fn hex_bytes(text: &str, label: &str) -> Result<Vec<u8>, String> {
-    if !text.len().is_multiple_of(2) {
+pub(crate) fn hex_bytes(text: &str, label: &str) -> Result<Vec<u8>, String> {
+    if !text.is_ascii() || !text.len().is_multiple_of(2) {
         return Err(format!("{label} is not whole bytes of hexadecimal"));
     }
     (0..text.len())
@@ -287,6 +1039,8 @@ fn serial_nodes(
         if reset.sub_cpu.is_some()
             || reset.battery_gauge.is_some()
             || reset.lens.is_some()
+            || reset.stepper_driver.is_some()
+            || reset.stabilizer.is_some()
             || !reset.idle_serial_ports.is_empty()
         {
             return Err("serial peers require the serial port map".into());
@@ -295,8 +1049,13 @@ fn serial_nodes(
     };
     let mut claimed = Vec::new();
     let mut claim = |port: u64, label: &str| {
-        if !ports.bases.contains(&port) || claimed.contains(&port) {
-            return Err(format!("{label} port {port:#x} is not a free serial port"));
+        if !ports.bases.contains(&port) {
+            return Err(format!("{label} port {port:#x} is not a serial port"));
+        }
+        if claimed.contains(&port) {
+            return Err(format!(
+                "{label} port {port:#x} is already claimed by another serial peer"
+            ));
         }
         claimed.push(port);
         Ok(())
@@ -304,49 +1063,59 @@ fn serial_nodes(
     if let Some(lens) = &reset.lens {
         claim(lens.port, "lens")?;
     }
-    if let Some(sub_cpu) = &reset.sub_cpu {
+    if let Some(stepper) = &reset.stepper_driver {
+        claim(stepper.port, "stepper driver")?;
+    }
+    // A stepper driver behind a chip select shares its port with that port's peer.
+    let shared = |port: u64| {
+        reset
+            .stepper_driver
+            .as_ref()
+            .is_some_and(|stepper| stepper.select.is_some() && stepper.port == port)
+    };
+    if let Some(sub_cpu) = &reset.sub_cpu
+        && !shared(sub_cpu.port)
+    {
         claim(sub_cpu.port, "sub-CPU")?;
     }
-    if let Some(gauge) = &reset.battery_gauge {
+    if let Some(gauge) = &reset.battery_gauge
+        && !reset
+            .sub_cpu
+            .as_ref()
+            .is_some_and(|sub_cpu| sub_cpu.port == gauge.port)
+        && !shared(gauge.port)
+    {
         claim(gauge.port, "battery gauge")?;
     }
     for idle in &reset.idle_serial_ports {
-        claim(idle.port, "idle serial")?;
+        if !shared(idle.port) {
+            claim(idle.port, "idle serial")?;
+        }
+    }
+    if let Some(stabilizer) = &reset.stabilizer {
+        claim(stabilizer.port, "stabilizer")?;
     }
     if !extra.is_empty() && reset.sub_cpu.is_none() {
         return Err("sub-CPU registers require a declared sub-CPU".into());
     }
     let mut nodes = Vec::new();
     for (n, &base) in ports.bases.iter().enumerate() {
-        if reset.lens.as_ref().is_some_and(|lens| lens.port == base) {
+        if reset.lens.as_ref().is_some_and(|lens| lens.port == base)
+            || reset
+                .stabilizer
+                .as_ref()
+                .is_some_and(|stabilizer| stabilizer.port == base)
+        {
             continue;
         }
-        let peer = if let Some(sub_cpu) = reset.sub_cpu.as_ref().filter(|s| s.port == base) {
-            let mut registers: Vec<Value> = sub_cpu
-                .registers
-                .iter()
-                .map(|r| json!([r.register, r.value]))
-                .collect();
-            registers.extend(extra.iter().map(|&(r, v)| json!([r, v])));
-            json!({
-                "kind": "registers",
-                "registers": registers,
-                "clock": sub_cpu.clock.as_ref().map(|c| json!({
-                    "first": c.first, "hold": c.hold,
-                    "seconds": c.seconds, "ticks_per_second": c.ticks_per_second,
-                })),
-            })
-        } else if let Some(gauge) = reset.battery_gauge.as_ref().filter(|g| g.port == base) {
-            json!({
-                "kind": "frames",
-                "registers": gauge.registers.iter()
-                    .map(|r| json!([r.register, r.value])).collect::<Vec<_>>(),
-            })
-        } else if reset.idle_serial_ports.iter().any(|idle| idle.port == base) {
-            json!({ "kind": "idle" })
-        } else {
-            json!({ "kind": "none" })
-        };
+        if reset
+            .stepper_driver
+            .as_ref()
+            .is_some_and(|stepper| stepper.port == base)
+        {
+            continue;
+        }
+        let peer = serial_peer(reset, extra, base)?;
         nodes.push(json!({
             "name": format!("serial{n}"),
             "model": { "kind": "serial-port", "base": base, "peer": peer },
@@ -355,8 +1124,144 @@ fn serial_nodes(
     Ok(nodes)
 }
 
+/// The declared peer of the serial port at `base`.
+fn serial_peer(reset: &HardwareReset, extra: &[(u8, u8)], base: u64) -> Result<Value, String> {
+    let gauge_registers = reset
+        .battery_gauge
+        .as_ref()
+        .filter(|gauge| gauge.port == base)
+        .map(|gauge| {
+            gauge
+                .registers
+                .iter()
+                .map(|r| (r.register, r.value))
+                .collect::<Vec<_>>()
+        });
+    let gauge_frame_bytes = reset
+        .battery_gauge
+        .as_ref()
+        .filter(|gauge| gauge.port == base)
+        .and_then(|gauge| gauge.frame_bytes);
+    let peer = if let Some(sub_cpu) = reset.sub_cpu.as_ref().filter(|s| s.port == base) {
+        let mut registers: Vec<Value> = sub_cpu
+            .registers
+            .iter()
+            .map(|r| json!([r.register, r.value]))
+            .collect();
+        registers.extend(extra.iter().map(|&(r, v)| json!([r, v])));
+        let mut peer = json!({
+            "kind": "registers",
+            "registers": registers,
+            "clock": sub_cpu.clock.as_ref().map(|c| json!({
+                "first": c.first, "hold": c.hold,
+                "seconds": c.seconds, "ticks_per_second": c.ticks_per_second,
+            })),
+        });
+        if let Some(registers) = gauge_registers {
+            if gauge_frame_bytes.is_some() {
+                return Err("battery gauge frame length is not supported on a sub-CPU port".into());
+            }
+            peer["frames"] = json!(registers);
+        }
+        peer
+    } else if let Some(registers) = gauge_registers {
+        let mut peer = json!({
+            "kind": "frames",
+            "registers": registers,
+        });
+        if let Some(select) = reset.battery_gauge.as_ref().and_then(|g| g.select.as_ref()) {
+            peer["select"] = json!({
+                "port": select.port, "pin": select.pin,
+                "active_high": select.active_high,
+            });
+        }
+        if let Some(bytes) = gauge_frame_bytes {
+            peer["frame_bytes"] = json!(bytes);
+        }
+        peer
+    } else if reset.idle_serial_ports.iter().any(|idle| idle.port == base) {
+        json!({ "kind": "idle" })
+    } else {
+        json!({ "kind": "none" })
+    };
+    Ok(peer)
+}
+
+/// Whether an SD host's update port is one the device accepts: an aligned word
+/// between the reset word and the SDHCI bank that is not a vendor register.
+///
+/// `fujimod_emulator_xpp::sd::valid_update_offset` owns this rule. That crate is
+/// linked only where a board is built (the `xp5-startup` feature, never
+/// WebAssembly), and this module is compiled everywhere, so it keeps a copy.
+/// `sd_update_offset_rule_is_the_device_s` holds the two equal.
+fn valid_sd_update_offset(register_offset: u64, update_offset: u64) -> bool {
+    const VENDOR: [u64; 3] = [0x20, 0x24, 0xec];
+    update_offset != 0
+        && update_offset & 3 == 0
+        && update_offset < register_offset
+        && !VENDOR.contains(&update_offset)
+}
+
+fn selected_sd_hosts<'a>(
+    hosts: &'a [XppSdHost],
+    slots: &'a [SdSlotCard],
+) -> Result<Vec<(&'a XppSdHost, &'a SdCardInput)>, String> {
+    let mut hosts_by_base = BTreeMap::new();
+    let mut reset_channels = BTreeSet::new();
+    for host in hosts {
+        let channel = host.reset_channel;
+        if hosts_by_base.insert(host.base, host).is_some() {
+            return Err(format!(
+                "Duplicate X-Processor Pro SD host at {:#x}",
+                host.base
+            ));
+        }
+        if !reset_channels.insert(channel) {
+            return Err(format!(
+                "Duplicate X-Processor Pro SD reset channel {channel}"
+            ));
+        }
+        if channel > 2
+            || host.base != 0xfff92000 + 0x1000 * channel
+            || host.size != 0x1000
+            || host.register_offset != if channel == 0 { 0x200 } else { 0x100 }
+            || !valid_sd_update_offset(host.register_offset, host.update_offset)
+            || [host.transfer_ticks, host.clock_ticks, host.reset_ticks]
+                .iter()
+                .any(|ticks| !(1..=1 << 32).contains(ticks))
+        {
+            return Err(format!(
+                "Unsupported X-Processor Pro SD host at {:#x}",
+                host.base
+            ));
+        }
+    }
+    let mut selected = BTreeMap::new();
+    for slot in slots {
+        let host = hosts_by_base.get(&slot.host_base).ok_or_else(|| {
+            format!(
+                "SD card input references undeclared host at {:#x}",
+                slot.host_base
+            )
+        })?;
+        if selected
+            .insert(host.reset_channel, (*host, &slot.card))
+            .is_some()
+        {
+            return Err(format!(
+                "Duplicate SD card input for host at {:#x}",
+                slot.host_base
+            ));
+        }
+    }
+    if reset_channels.contains(&0) && !selected.contains_key(&0) {
+        return Err("Missing SD card input for the primary X-Processor Pro SD host".into());
+    }
+    Ok(selected.into_values().collect())
+}
+
 /// Graph nodes for the declared X-Processor Pro register maps and body inputs,
-/// in construction order: GPIO and reset gates precede the SD slot, lens,
+/// in construction order: GPIO and reset gates precede the SD slots, lens,
 /// shutter and key lines that take their lines.
 fn nodes(
     maps: &RegisterLayouts,
@@ -375,7 +1280,10 @@ fn nodes(
     };
     paired(maps.gpio.is_some(), reset.gpio_input.is_some(), "GPIO")?;
     paired(maps.adc.is_some(), reset.adc_input.is_some(), "ADC")?;
-    paired(maps.xpp_sd.is_some(), reset.sd_card.is_some(), "SD")?;
+    let sd_hosts = selected_sd_hosts(&maps.xpp_sd_hosts, &reset.sd_cards)?;
+    if !sd_hosts.is_empty() && maps.reset_gates.is_none() {
+        return Err("X-Processor Pro SD hosts require reset gates".into());
+    }
     paired(maps.xpp_usb.is_some(), reset.usb_cable.is_some(), "USB")?;
     paired(
         maps.dram_controller.is_some(),
@@ -392,13 +1300,6 @@ fn nodes(
         maps.pl330.is_some(),
         "flash DMA",
     )?;
-    if maps
-        .display_frames
-        .as_ref()
-        .is_some_and(|f| f.timing.is_some())
-    {
-        return Err("X-Processor Pro display timing banks have no graph node".into());
-    }
     // The imaging pipeline's frame period, when declared, replaces each
     // imaging law's own period; display frames keep theirs.
     let frame_period = |declared: u64| {
@@ -410,19 +1311,45 @@ fn nodes(
     let mut out = Vec::new();
     let mut node = |name: String, model: Value| out.push(json!({ "name": name, "model": model }));
 
-    if let Some(timer) = &maps.interval_timer {
+    for (n, (base, channels)) in maps.input_capture_banks.iter().enumerate() {
         node(
-            "timers".into(),
-            json!({
-                "kind": "timer", "base": timer.base,
-                "routes": timer.routes.iter().map(|r| json!([r.channel, r.irq])).collect::<Vec<_>>(),
-            }),
+            format!("capture{n}"),
+            json!({ "kind": "input-capture", "base": base, "channels": channels }),
         );
+    }
+    if let Some(timer) = &maps.interval_timer {
+        let mut model = json!({
+            "kind": "timer", "base": timer.base,
+            "routes": timer.routes.iter().map(|r| json!([r.channel, r.irq])).collect::<Vec<_>>(),
+        });
+        // A motor can drive a quadrature encoder or a separate pulse counter.
+        let motors = reset
+            .stepper_driver
+            .iter()
+            .flat_map(|stepper| &stepper.motors);
+        let mut inputs: Vec<Value> = motors
+            .clone()
+            .filter_map(|m| m.encoder.as_ref())
+            .flat_map(|e| &e.counters)
+            .map(|c| json!([c.channel, c.rule]))
+            .collect();
+        inputs.extend(
+            motors
+                .filter_map(|m| m.step_counter)
+                .map(|(channel, _)| json!([channel, "pulse"])),
+        );
+        if !inputs.is_empty() {
+            model["inputs"] = json!(inputs);
+        }
+        if let Some(pads) = &reset.pulse_pads {
+            model["outputs"] = json!(pads.outputs.iter().map(|o| o.0).collect::<Vec<_>>());
+        }
+        node("timers".into(), model);
     }
     if let (Some(gpio), Some(levels)) = (&maps.gpio, &reset.gpio_input) {
         node(
             "gpio".into(),
-            json!({ "kind": "gpio", "base": gpio.base, "inputs": levels.levels }),
+            json!({ "kind": "gpio", "base": gpio.base, "options": { "input_levels": levels.levels } }),
         );
     }
     if let Some(clocks) = &maps.pll_clocks {
@@ -456,6 +1383,10 @@ fn nodes(
                 "dma": dma.base, "irq_routes": dma.irq_routes,
                 "setup_ticks": dma.setup_ticks, "bytes_per_tick": dma.bytes_per_tick,
                 "transfer_ticks": 1,
+                "capture": reset.capture.as_ref().map(|capture| json!({
+                    "base": capture.base, "channel": capture.channel,
+                    "irq": capture.irq, "completion_ticks": capture.completion_ticks,
+                })),
                 "nor": backing.nor.iter().map(|nor| json!({
                     "chip_select": nor.chip_select,
                     "options": {
@@ -479,8 +1410,8 @@ fn nodes(
         node(
             "adc".into(),
             json!({
-                "kind": "adc", "base": adc.base, "samples": samples.samples,
-                "conversion_ticks": adc.sample_ticks,
+                "kind": "adc", "base": adc.base,
+                "options": { "samples": samples.samples, "conversion_ticks": adc.sample_ticks },
             }),
         );
     }
@@ -536,6 +1467,9 @@ fn nodes(
             "start": bits(&job.start), "status": job.status.as_ref().map(bits),
             "stop": job.stop.as_ref().map(bits), "irq": job.irq_route, "ticks": job.ticks,
         })));
+        if let Some(completion) = block.job.as_ref().and_then(|job| job.completion) {
+            model["job"]["completion"] = json!(completion);
+        }
         model["fixed"] = json!(
             block
                 .fixed_words
@@ -566,6 +1500,12 @@ fn nodes(
                         return Err("a still tone unit needs the still color unit".into());
                     }
                     law["tone"] = json!(tone);
+                }
+                if let Some(ycbcr) = development.ycbcr {
+                    if development.tone.is_none() {
+                        return Err("a still YCbCr unit needs the still tone unit".into());
+                    }
+                    law["ycbcr"] = json!(ycbcr);
                 }
                 Some(law)
             } else if block.base == development.resizer {
@@ -743,7 +1683,10 @@ fn nodes(
                 "fifo_depth": buses.fifo_depth, "clock_hz": buses.clock_hz, "tick_hz": buses.tick_hz,
             });
             if let Some(part) = touch_parts.first() {
-                let touch = part.touch_panel.as_ref().ok_or("touch model options are absent")?;
+                let touch = part
+                    .touch_panel
+                    .as_ref()
+                    .ok_or("touch model options are absent")?;
                 node(
                     format!("i2c{bus}"),
                     json!({ "kind": "xt20-touch-i2c", "options": options, "parts": parts,
@@ -765,6 +1708,13 @@ fn nodes(
     } else if !reset.i2c_parts.is_empty() {
         return Err("I2C parts require the I2C buses".into());
     }
+    // Display timing banks, when declared, own their pages inside any display
+    // output window.
+    let timing_banks = maps
+        .display_frames
+        .as_ref()
+        .and_then(|f| f.timing.as_ref())
+        .map(|t| t.bases);
     for (n, output) in maps.display_outputs.iter().flatten().enumerate() {
         let status = |rows: &[fujimod_catalog::profiles::DisplayStatusBits]| {
             rows.iter()
@@ -777,6 +1727,14 @@ fn nodes(
                 "set_bits": status(&output.set_bits), "clear_bits": status(&output.clear_bits),
                 "scanout": output.scanout.as_ref().map(|s| json!([s.output, s.period_ticks])),
             });
+            let holes = timing_banks
+                .into_iter()
+                .flatten()
+                .filter(|bank| (output.base..output.base + output.size).contains(bank))
+                .collect::<Vec<_>>();
+            if !holes.is_empty() {
+                model["holes"] = json!(holes);
+            }
             if let Some(ticks) = output.handshake_ticks {
                 model["handshake_ticks"] = json!(ticks);
             }
@@ -788,6 +1746,7 @@ fn nodes(
             "display-frames".into(),
             json!({
                 "kind": "display-frames", "irqs": frames.irq_routes, "period_ticks": frames.period_ticks,
+                "timing": frames.timing.as_ref().map(|t| json!([t.bases, t.stop_ticks])),
             }),
         );
     }
@@ -822,6 +1781,7 @@ fn nodes(
                     "frame_period": readout_frames,
                 })),
                 "sensor_frame": reset.sensor_frame.as_ref().map(|frame| &frame.profile),
+                "tile_phase": reset.sensor_frame.as_ref().map(|frame| frame.tile_phase),
                 "sensor_image": inputs.sensor_image.map(|image| json!({
                     "width": image.width, "height": image.height,
                     "rgb": image.rgb.iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
@@ -844,19 +1804,25 @@ fn nodes(
                 "frame_lines": sync.sources.iter()
                     .map(|s| json!([s.status_bit / 8, s.irq_route])).collect::<Vec<_>>(),
                 "period_ticks": frame_period(sync.period_ticks),
+                "reads_set_after_clear": sync.reads_set_after_clear,
             }),
         );
     }
-    if let (Some(sd), Some(card)) = (&maps.xpp_sd, &reset.sd_card) {
+    for (sd, card) in sd_hosts {
         if card.format.filesystem != "fat32" {
             return Err("the SD card input must be a FAT32 card".into());
         }
+        let name = if sd.reset_channel == 0 {
+            "sd".into()
+        } else {
+            format!("sd{}", sd.reset_channel)
+        };
         node(
-            "sd".into(),
+            name,
             json!({
                 "kind": "sd",
                 "options": {
-                    "base": sd.base, "register_offset": sd.register_offset,
+                    "base": sd.base, "register_offset": sd.register_offset, "update_offset": sd.update_offset,
                     "transfer_ticks": sd.transfer_ticks, "clock_ticks": sd.clock_ticks,
                     "reset_ticks": sd.reset_ticks, "rca": card.rca, "ram_bytes": ram_bytes,
                     "high_speed": card.high_speed, "ram_banks": ram_banks,
@@ -898,6 +1864,28 @@ fn nodes(
             }),
         );
     }
+    if let Some(stabilizer) = &reset.stabilizer {
+        stabilizer.validate()?;
+        let replies = stabilizer
+            .replies
+            .iter()
+            .map(|&(id, data)| {
+                Ok::<_, String>((
+                    u32::try_from(id).map_err(|error| error.to_string())?,
+                    u16::try_from(data).map_err(|error| error.to_string())?,
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        node(
+            "stabilizer".into(),
+            json!({
+                "kind": "stabilizer", "port": stabilizer.port,
+                "replies": replies, "power": stabilizer.power, "ready": stabilizer.ready,
+                "line": stabilizer.line, "ready_ticks": stabilizer.ready_ticks,
+                "release_ticks": stabilizer.release_ticks, "poll_ticks": stabilizer.poll_ticks,
+            }),
+        );
+    }
     if let Some(shutter) = &reset.shutter {
         node(
             "shutter".into(),
@@ -906,6 +1894,54 @@ fn nodes(
                 "sensors": shutter.sensors, "line": shutter.line, "positions": shutter.positions,
                 "step_ticks": shutter.step_ticks, "poll_ticks": shutter.poll_ticks,
             }),
+        );
+    }
+    if let Some(stepper) = &reset.stepper_driver {
+        if maps.interval_timer.is_none() && stepper.motors.iter().any(|m| m.step_counter.is_some())
+        {
+            return Err("a step counter needs the interval timer".into());
+        }
+        let mut model = json!({
+            "kind": "stepper", "port": stepper.port, "step_ticks": stepper.step_ticks,
+            "motors": stepper.motors.iter().map(|m| {
+                let mut motor = json!({
+                    "command": m.command, "busy": m.busy, "sensor": m.sensor, "home": m.home,
+                });
+                if let Some(counter) = m.step_counter {
+                    motor["step_counter"] = json!(counter);
+                }
+                motor
+            }).collect::<Vec<_>>(),
+        });
+        let mut encoders = stepper
+            .motors
+            .iter()
+            .enumerate()
+            .filter_map(|(n, m)| m.encoder.as_ref().map(|e| (n, e)));
+        if let Some((motor, encoder)) = encoders.next() {
+            if encoders.next().is_some() {
+                return Err("a stepper driver turns at most one encoder".into());
+            }
+            if maps.interval_timer.is_none() {
+                return Err("a stepper encoder needs the interval timer".into());
+            }
+            model["encoder"] = json!({
+                "motor": motor, "phases": encoder.phases, "steps_per_edge": encoder.steps_per_edge,
+            });
+        }
+        if let Some(select) = stepper.select {
+            model["select"] = json!(select);
+            model["peer"] = serial_peer(reset, inputs.sub_cpu_registers, stepper.port)?;
+        }
+        node("stepper-driver".into(), model);
+    }
+    if let Some(pads) = &reset.pulse_pads {
+        if maps.interval_timer.is_none() {
+            return Err("timer pulse pads need the interval timer".into());
+        }
+        node(
+            "pulse-pads".into(),
+            json!({ "kind": "pulse-pads", "outputs": pads.outputs }),
         );
     }
     if let Some(keys) = &reset.key_lines {
@@ -936,44 +1972,32 @@ fn ram_banks(regions: &[MemoryRegion]) -> Vec<(u64, u64)> {
 
 pub fn assemble(resolved: &ResolvedConfiguration, inputs: &Inputs<'_>) -> Result<Assembly, String> {
     let selection = &resolved.reference;
-    let soc = soc_profile(resolved)?;
-    if soc.runtime_abi != "armv7a-unicorn-v1" || soc.cpu_model != "Cortex-A7" {
+    let emulation = resolved.processor_emulation()?;
+    if emulation.runtime_abi != "armv7a-unicorn-v1" || emulation.cpu_model != "Cortex-A7" {
         return Err(format!(
             "SoC profile of {} is not an ARMv7-A Cortex-A7 application profile",
             selection.soc.id
         ));
     }
-    let Some(ApplicationHardware::Armv7a {
-        configuration_base,
-        caches,
-    }) = selection
-        .soc
-        .hardware
-        .as_ref()
-        .and_then(|hardware| hardware.application.as_ref())
-    else {
-        return Err("X-Processor Pro assembly requires ARMv7-A application hardware".into());
-    };
     let reset = resolved
-        .hardware_inputs()?
-        .ok_or("X-Processor Pro assembly requires hardware inputs")?
-        .reset;
+        .hardware_inputs()
+        .cloned()
+        .ok_or("X-Processor Pro assembly requires hardware inputs")?;
     let body = &selection.body;
-    let profile = body_profile(resolved)?;
-    let maps = register_maps(
-        soc.register_maps
-            .as_ref()
-            .ok_or("X-Processor Pro assembly requires the SoC register maps")?,
-        profile.register_maps.as_ref(),
-    );
-    let gic = maps
-        .gic
-        .as_ref()
-        .ok_or("X-Processor Pro assembly requires the GIC map")?;
-    let (numerator, denominator) = reset
-        .execution_clock
-        .as_ref()
-        .map_or((1, 1), |clock| clock.instructions_per_tick);
+    let profile = body_board(resolved)?;
+    let maps = block_register_layouts(&selection.soc, &profile.block_overrides)?;
+    let gic = gic_node(&selection.soc)?;
+    // The body's execution clock overrides the processor's declared rate.
+    let (numerator, denominator) = match (&reset.execution_clock, &emulation.instructions_per_tick)
+    {
+        (Some(clock), _) => clock.instructions_per_tick,
+        (None, Some(rate)) => (rate.numerator, rate.denominator),
+        (None, None) => {
+            return Err(
+                "neither the processor emulation nor the body declares an instruction rate".into(),
+            );
+        }
+    };
     let dram_address_space_limit_bytes = resolved.dram_address_space_limit_bytes()?;
     let execution = graph::assemble_with_starts(
         selection,
@@ -983,11 +2007,37 @@ pub fn assemble(resolved: &ResolvedConfiguration, inputs: &Inputs<'_>) -> Result
             denominator,
         },
         None,
+        resolved.configuration.cpu_backend(),
         inputs.starts,
     )?;
-    let cores = execution.processors.len() as u64;
+    let cores = execution.processors.len();
+    let mut cpus = Vec::with_capacity(cores);
+    for core in 0..cores {
+        let processor = selection.soc.processors.get(core).ok_or_else(|| {
+            format!(
+                "X-Processor Pro assembly starts core {core}; the SoC declares {} processors",
+                selection.soc.processors.len()
+            )
+        })?;
+        let Some(AProfileState::Armv7a {
+            configuration_base,
+            caches,
+        }) = &processor.aprofile
+        else {
+            return Err(format!(
+                "X-Processor Pro assembly requires ARMv7-A application hardware on processor {}",
+                processor.id
+            ));
+        };
+        cpus.push(json!({
+            "mpidr": MPIDR_MULTIPROCESSOR | core as u64,
+            "configuration_base": configuration_base,
+            "cycles_per_tick": CYCLES_PER_TICK,
+            "cache_sizes": [caches.l1_data_bytes, caches.l1_instruction_bytes, caches.l2_bytes],
+        }));
+    }
     let mut node_list = nodes(
-        maps.as_ref(),
+        &maps,
         &reset,
         dram_address_space_limit_bytes,
         &ram_banks(&selection.soc.memory_regions),
@@ -995,17 +2045,15 @@ pub fn assemble(resolved: &ResolvedConfiguration, inputs: &Inputs<'_>) -> Result
     )?;
     // Command dials last: they take GPIO pads the bank node declares.
     node_list.extend(encoder_nodes(body, profile)?);
-    let devices = json!({
+    let mut devices = json!({
         "kind": "xpp",
-        "cpus": (0..cores).map(|core| json!({
-            "mpidr": MPIDR_MULTIPROCESSOR | core,
-            "configuration_base": configuration_base,
-            "cycles_per_tick": CYCLES_PER_TICK,
-            "cache_sizes": [caches.l1_data_bytes, caches.l1_instruction_bytes, caches.l2_bytes],
-        })).collect::<Vec<_>>(),
-        "gic": { "distributor": gic.distributor, "cpu_interface": gic.cpu_interface, "lines": gic.lines },
+        "cpus": cpus,
+        "gic": gic,
         "nodes": node_list,
     });
+    if let Some(daylight) = picture_daylight(&reset, inputs)? {
+        devices["picture_daylight"] = daylight;
+    }
     Ok(Assembly {
         execution,
         devices,
@@ -1049,6 +2097,7 @@ pub fn definition(
         .map(|(processor, registers)| ProcessorStart {
             processor_id: processor.id.clone(),
             released: true,
+            parked_until_sgi: false,
             registers,
         })
         .collect();
@@ -1086,6 +2135,7 @@ mod tests {
             .map(|id| ProcessorStart {
                 processor_id: id.into(),
                 released: true,
+                parked_until_sgi: false,
                 registers: vec![(Register::Pc, 0), (Register::Pstate, 0xd3)],
             })
             .into()
@@ -1123,20 +2173,185 @@ mod tests {
     }
 
     #[test]
-    fn only_the_xt20_body_adds_the_h264_and_playback_registers() {
+    fn sd_update_offset_rule_is_the_device_s() {
+        for register_offset in [0x100, 0x200] {
+            for update_offset in 0..=register_offset + 8 {
+                assert_eq!(
+                    valid_sd_update_offset(register_offset, update_offset),
+                    fujimod_emulator_xpp::sd::valid_update_offset(register_offset, update_offset),
+                    "register bank at {register_offset:#x}, update port at {update_offset:#x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn xpro2_declares_independent_sd_hosts() {
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let assembly = assemble(
+            &resolved,
+            &Inputs {
+                starts: &starts(),
+                sub_cpu_registers: &[],
+                assets: &BTreeMap::new(),
+                sensor_image: None,
+            },
+        )
+        .unwrap();
+        for (name, base, offset, update, irq, reset) in [
+            ("sd", 0xfff92000_u64, 0x200, 0x10, 83, 0),
+            ("sd1", 0xfff93000, 0x100, 0xb0, 84, 1),
+        ] {
+            let sd = node(&assembly.devices, name);
+            assert_eq!(sd["options"]["base"], base);
+            assert_eq!(sd["options"]["register_offset"], offset);
+            assert_eq!(sd["options"]["update_offset"], update);
+            assert_eq!(sd["irq"], irq);
+            assert_eq!(sd["reset_channel"], reset);
+        }
+        let spec: Spec = serde_json::from_value(assembly.devices).unwrap();
+        let flash = BTreeMap::from([(assembly.flash_asset.to_string(), vec![0xff; 0x1000])]);
+        let built = build(
+            assembly.execution,
+            spec,
+            &flash,
+            Mode::Strict,
+            fujimod_catalog_configuration::RunEngine::Unicorn,
+        )
+        .unwrap();
+        assert_ne!(built.nodes["sd"], built.nodes["sd1"]);
+        assert!(built.contacts["sd"].present() && built.contacts["sd1"].present());
+        built.contacts["sd1"].set(false, false);
+        assert!(built.contacts["sd"].present());
+        assert!(!built.contacts["sd1"].present());
+    }
+
+    #[test]
+    fn xpp_sd_hosts_require_a_unique_matching_input() {
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let maps = block_register_layouts(
+            &resolved.reference.soc,
+            &body_board(&resolved).unwrap().block_overrides,
+        )
+        .unwrap();
+        let mut hosts = maps.xpp_sd_hosts;
+        let mut slots = resolved.hardware_inputs().unwrap().sd_cards.clone();
+        assert_eq!(selected_sd_hosts(&hosts, &slots).unwrap().len(), 2);
+        let primary = slots.remove(0);
+        assert!(
+            selected_sd_hosts(&hosts, &slots)
+                .unwrap_err()
+                .contains("Missing")
+        );
+        slots.push(primary);
+        let mut slot = slots[0].clone();
+        slots.push(slot.clone());
+        assert!(
+            selected_sd_hosts(&hosts, &slots)
+                .unwrap_err()
+                .contains("Duplicate SD card")
+        );
+        slots.pop();
+        slot.host_base += 0x10000;
+        slots.push(slot);
+        assert!(
+            selected_sd_hosts(&hosts, &slots)
+                .unwrap_err()
+                .contains("undeclared host")
+        );
+        slots.pop();
+        hosts.push(hosts[0].clone());
+        assert!(
+            selected_sd_hosts(&hosts, &slots)
+                .unwrap_err()
+                .contains("Duplicate X-Processor Pro SD host")
+        );
+    }
+
+    #[test]
+    fn only_xpro2_selects_the_first_input_capture_bank() {
         for (configuration, expected) in [
-            ("gfx50r-311", false),
-            ("xt2-441", false),
-            ("xt20-211", true),
+            ("xpro2-511", &[(0xfff2f000, 5)][..]),
+            ("xt20-211", &[]),
+            ("xt2-441", &[]),
+            ("gfx50r-311", &[]),
         ] {
             let resolved = ResolvedConfiguration::bundled(configuration).unwrap();
-            let soc = soc_profile(&resolved)
-                .unwrap()
-                .register_maps
-                .as_ref()
+            let maps = block_register_layouts(
+                &resolved.reference.soc,
+                &body_board(&resolved).unwrap().block_overrides,
+            )
+            .unwrap();
+            assert_eq!(
+                maps.input_capture_banks.as_slice(),
+                expected,
+                "{configuration}"
+            );
+        }
+    }
+
+    #[test]
+    fn xpp_input_capture_refuses_invalid_windows_and_dma_wiring() {
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let validate = |base, size, channel_count, dma| {
+            let mut soc = resolved.reference.soc.clone();
+            let window = soc
+                .blocks
+                .iter_mut()
+                .find(|block| block.id == "capture0")
                 .unwrap();
-            let body = body_profile(&resolved).unwrap().register_maps.as_ref();
-            let maps = register_maps(soc, body);
+            window.base = base;
+            window.size = size;
+            let mut overrides = body_board(&resolved).unwrap().block_overrides.clone();
+            let input_capture = overrides
+                .iter_mut()
+                .find(|row| row.block_id == "capture0")
+                .unwrap();
+            let BlockDevice::InputCapture {
+                channels,
+                transmit_requests,
+                ..
+            } = &mut input_capture.device
+            else {
+                panic!("X-Pro2 capture0 has no input-capture declaration");
+            };
+            *channels = channel_count;
+            if dma {
+                transmit_requests.push(fujimod_catalog::soc::CaptureTransmit {
+                    channel: 2,
+                    request: 32,
+                });
+            }
+            block_register_layouts(&soc, &overrides)
+        };
+        for (base, size, channels, dma) in [
+            (0xfff2f000, 0x1000, 0, false),
+            (0xfff2f000, 0x1000, 6, false),
+            (0xfff2f004, 0x1000, 5, false),
+            (0xfff2f000, 0x0100, 5, false),
+            (0xfff2f000, 0x1000, 5, true),
+        ] {
+            assert!(
+                validate(base, size, channels, dma)
+                    .unwrap_err()
+                    .contains("input-capture bank")
+            );
+        }
+    }
+
+    #[test]
+    fn the_h264_registers_are_xt20_only_and_the_playback_display_is_xt20_and_xt2() {
+        for (configuration, expected, playback_display) in [
+            ("gfx50r-311", false, false),
+            ("xt2-441", false, true),
+            ("xt20-211", true, true),
+        ] {
+            let resolved = ResolvedConfiguration::bundled(configuration).unwrap();
+            let maps = block_register_layouts(
+                &resolved.reference.soc,
+                &body_board(&resolved).unwrap().block_overrides,
+            )
+            .unwrap();
             assert_eq!(
                 maps.h264_encoder.is_some(),
                 expected,
@@ -1153,8 +2368,44 @@ mod tests {
                 maps.register_blocks
                     .iter()
                     .any(|block| block.base == 0xfffd_5000),
-                expected,
+                playback_display,
                 "{configuration} playback display block"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_two_declared_register_jobs_override_completion() {
+        let assets = assets();
+        for configuration in ["x100f-212", "xt20-211"] {
+            let resolved = ResolvedConfiguration::bundled(configuration).unwrap();
+            let assembly = assemble(
+                &resolved,
+                &Inputs {
+                    starts: &starts(),
+                    sub_cpu_registers: &[],
+                    assets: &assets,
+                    sensor_image: None,
+                },
+            )
+            .unwrap();
+            let overrides: BTreeMap<_, _> = assembly.devices["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|node| {
+                    let block = &node["model"];
+                    let completion = block["job"]["completion"].as_str()?;
+                    Some((block["base"].as_u64().unwrap(), completion))
+                })
+                .collect();
+            assert_eq!(
+                overrides,
+                BTreeMap::from([
+                    (0xfff7_0000, "clear_start_on_status"),
+                    (0xfffe_0000, "hold_irq_until_reset"),
+                ]),
+                "{configuration}"
             );
         }
     }
@@ -1204,14 +2455,14 @@ mod tests {
         assert_eq!(
             node(devices, "controls-encoder-front")["options"],
             json!({
-                "pins": [{"port": 1, "pin": 2}, {"port": 1, "pin": 3}],
+                "pins": [{"port": 1, "pin": 4}, {"port": 1, "pin": 5}],
                 "phase_ticks": 240000,
                 "rest_phase": 2,
             })
         );
         assert_eq!(
             node(devices, "controls-encoder-rear")["options"]["pins"],
-            json!([{"port": 1, "pin": 4}, {"port": 1, "pin": 5}])
+            json!([{"port": 1, "pin": 2}, {"port": 1, "pin": 3}])
         );
         assert_eq!(
             node(devices, "controls-encoder-rear")["counter"],
@@ -1245,7 +2496,7 @@ mod tests {
         assert_eq!(engine(0xfffd_5000)["fixed"], json!([[0x60, 1]]));
         assert_eq!(
             engine(0xfff9_8000)["job"],
-            json!({"start": [4, 1], "status": null, "stop": [0, 1], "irq": 130, "ticks": 144000})
+            json!({"start": [4, 5], "status": null, "stop": [0, 1], "irq": 130, "ticks": 144000})
         );
         assert_eq!(engine(0xfff7_e000)["fixed"], json!([[0x1c, 0x0100_0100]]));
         assert_eq!(
@@ -1329,7 +2580,14 @@ mod tests {
         let assembly = xt20(&assets).unwrap();
         let spec: Spec = serde_json::from_value(assembly.devices).unwrap();
         let flash = BTreeMap::from([(assembly.flash_asset.to_string(), vec![0xff; 0x1000])]);
-        let built = build(assembly.execution, spec, &flash, Mode::Strict).unwrap();
+        let built = build(
+            assembly.execution,
+            spec,
+            &flash,
+            Mode::Strict,
+            fujimod_catalog_configuration::RunEngine::Unicorn,
+        )
+        .unwrap();
         for name in [
             "gpio",
             "resets",
@@ -1343,19 +2601,50 @@ mod tests {
         ] {
             assert!(built.nodes.contains_key(name), "missing node {name}");
         }
+        assert!(!built.contacts.contains_key("sd1"));
+    }
+
+    #[cfg(feature = "xp5-startup")]
+    #[test]
+    fn xpp_application_drives_the_adc_ladder() {
+        use crate::application::Board;
+
+        let assembly = xt20(&assets()).unwrap();
+        let definition = assembly.devices;
+        let spec: Spec = serde_json::from_value(definition.clone()).unwrap();
+        let flash = BTreeMap::from([(assembly.flash_asset.to_string(), vec![0xff; 0x1000])]);
+        let session = build(
+            assembly.execution,
+            spec,
+            &flash,
+            Mode::Strict,
+            fujimod_catalog_configuration::RunEngine::Unicorn,
+        )
+        .unwrap()
+        .into_session(definition)
+        .unwrap();
+        let before = session.adc_samples("adc").unwrap();
+        let mut board = Board::Shared(Box::new(session));
+        board.adc_input(3, 389).unwrap();
+        assert!(board.adc_input(3, 1024).is_err());
+        assert!(board.adc_input(12, 0).is_err());
+        let Board::Shared(session) = board;
+        let mut expected = before;
+        expected[3] = 389;
+        assert_eq!(session.adc_samples("adc").unwrap(), expected);
     }
 
     #[test]
     fn a_live_view_film_reaches_its_unit_and_needs_the_still_color_unit() {
         let resolved = ResolvedConfiguration::bundled("xt20-211").unwrap();
-        let maps = soc_profile(&resolved)
-            .unwrap()
-            .register_maps
-            .as_ref()
-            .unwrap();
+        let maps = block_register_layouts(
+            &resolved.reference.soc,
+            &body_board(&resolved).unwrap().block_overrides,
+        )
+        .unwrap();
         let selection = &resolved.reference;
         let banks = ram_banks(&selection.soc.memory_regions);
-        let reset = resolved.hardware_inputs().unwrap().unwrap().reset;
+        let reset = resolved.hardware_inputs().unwrap().clone();
         let unit = reset.live_view_image.as_ref().unwrap().unit;
         let (starts, assets) = (starts(), assets());
         let built = |reset: &HardwareReset| {
@@ -1366,7 +2655,7 @@ mod tests {
                 sensor_image: None,
             };
             nodes(
-                maps,
+                &maps,
                 reset,
                 selection.body.dram_bytes.unwrap(),
                 &banks,
@@ -1442,14 +2731,14 @@ mod tests {
     fn a_live_view_host_image_is_checked_and_passed_to_its_unit() {
         use fujimod_catalog_run_inputs::hardware_inputs::LiveViewHostImage;
         let resolved = ResolvedConfiguration::bundled("xt20-211").unwrap();
-        let maps = soc_profile(&resolved)
-            .unwrap()
-            .register_maps
-            .as_ref()
-            .unwrap();
+        let maps = block_register_layouts(
+            &resolved.reference.soc,
+            &body_board(&resolved).unwrap().block_overrides,
+        )
+        .unwrap();
         let selection = &resolved.reference;
         let banks = ram_banks(&selection.soc.memory_regions);
-        let mut reset = resolved.hardware_inputs().unwrap().unwrap().reset;
+        let mut reset = resolved.hardware_inputs().unwrap().clone();
         let image = reset.live_view_image.as_mut().unwrap();
         let unit = image.unit;
         image.film = None;
@@ -1472,7 +2761,7 @@ mod tests {
                 sensor_image: None,
             };
             nodes(
-                maps,
+                &maps,
                 reset,
                 selection.body.dram_bytes.unwrap(),
                 &banks,
@@ -1501,11 +2790,11 @@ mod tests {
     fn a_caller_sensor_image_needs_a_declared_frame_and_matching_rows() {
         use fujimod_catalog_run_inputs::hardware_inputs::SensorFrame;
         let resolved = ResolvedConfiguration::bundled("xt20-211").unwrap();
-        let maps = soc_profile(&resolved)
-            .unwrap()
-            .register_maps
-            .as_ref()
-            .unwrap();
+        let maps = block_register_layouts(
+            &resolved.reference.soc,
+            &body_board(&resolved).unwrap().block_overrides,
+        )
+        .unwrap();
         let selection = &resolved.reference;
         let banks = ram_banks(&selection.soc.memory_regions);
         let starts = starts();
@@ -1518,14 +2807,14 @@ mod tests {
                 sensor_image: Some(image),
             };
             nodes(
-                maps,
+                &maps,
                 reset,
                 resolved.dram_address_space_limit_bytes().unwrap(),
                 &banks,
                 &inputs,
             )
         };
-        let mut reset = resolved.hardware_inputs().unwrap().unwrap().reset;
+        let mut reset = resolved.hardware_inputs().unwrap().clone();
         let image = SensorImage {
             width: 2,
             height: 1,
@@ -1540,6 +2829,7 @@ mod tests {
         reset.sensor_frame = Some(SensorFrame {
             profile: fujimod_emulator_xpp::imaging::SENSOR_PROFILE.into(),
             basis: "test".into(),
+            tile_phase: (2, 0),
         });
         let short = SensorImage {
             width: 2,
@@ -1565,16 +2855,16 @@ mod tests {
         reset: &HardwareReset,
         picture: Option<&SensorImage>,
     ) -> Result<Vec<Value>, String> {
-        let maps = soc_profile(resolved)
-            .unwrap()
-            .register_maps
-            .as_ref()
-            .unwrap();
+        let maps = block_register_layouts(
+            &resolved.reference.soc,
+            &body_board(resolved).unwrap().block_overrides,
+        )
+        .unwrap();
         let selection = &resolved.reference;
         let banks = ram_banks(&selection.soc.memory_regions);
         let (starts, assets) = (starts(), assets());
         nodes(
-            maps,
+            &maps,
             reset,
             resolved.dram_address_space_limit_bytes().unwrap(),
             &banks,
@@ -1605,9 +2895,57 @@ mod tests {
     }
 
     #[test]
+    fn the_board_reads_its_picture_through_the_declared_daylight_conversion() {
+        let resolved = ResolvedConfiguration::bundled("xt20-211").unwrap();
+        let mut reset = resolved.hardware_inputs().unwrap().clone();
+        let (starts, assets) = (starts(), assets());
+        let inputs = |image: Option<&'static SensorImage>| Inputs {
+            starts: &starts,
+            sub_cpu_registers: &[],
+            assets: &assets,
+            sensor_image: image,
+        };
+        assert_eq!(
+            picture_daylight(&reset, &inputs(None)).unwrap(),
+            Some(json!({
+                "color_matrix": [11434, -4948, -1210, -3746, 12042, 1903, -666, 1479, 5235],
+                "white": 9666,
+                "radiance": [721, 764, 168],
+            }))
+        );
+        // A caller's sensor picture takes its own path.
+        let image: &'static SensorImage = Box::leak(Box::new(picture()));
+        assert_eq!(
+            picture_daylight(&reset, &inputs(Some(image))).unwrap(),
+            None
+        );
+        let film = reset
+            .live_view_image
+            .as_mut()
+            .unwrap()
+            .film
+            .as_mut()
+            .unwrap();
+        film.camera_raw_radiance = None;
+        assert_eq!(
+            picture_daylight(&reset, &inputs(None)).unwrap_err(),
+            "a daylight picture needs a declared camera-raw radiance"
+        );
+        reset
+            .live_view_image
+            .as_mut()
+            .unwrap()
+            .film
+            .as_mut()
+            .unwrap()
+            .daylight = None;
+        assert_eq!(picture_daylight(&reset, &inputs(None)).unwrap(), None);
+    }
+
+    #[test]
     fn a_rendered_sensor_picture_keeps_the_declared_film_and_still_references() {
         let resolved = ResolvedConfiguration::bundled("xt20-211").unwrap();
-        let reset = resolved.hardware_inputs().unwrap().unwrap().reset;
+        let reset = resolved.hardware_inputs().unwrap().clone();
         let unit = reset.live_view_image.as_ref().unwrap().unit;
         let developer = reset.still_development.as_ref().unwrap().developer;
         let without = picture_test(&resolved, &reset, None).unwrap();
@@ -1638,7 +2976,7 @@ mod tests {
     #[test]
     fn a_camera_raw_sensor_picture_takes_the_wall_radiance_and_flat_gains() {
         let resolved = ResolvedConfiguration::bundled("xt20-211").unwrap();
-        let reset = resolved.hardware_inputs().unwrap().unwrap().reset;
+        let reset = resolved.hardware_inputs().unwrap().clone();
         let unit = reset.live_view_image.as_ref().unwrap().unit;
         let developer = reset.still_development.as_ref().unwrap().developer;
         let radiance = reset
@@ -1697,7 +3035,7 @@ mod tests {
             light: SensorImageLight::CameraRaw,
             ..picture()
         };
-        let mut reset = resolved.hardware_inputs().unwrap().unwrap().reset;
+        let mut reset = resolved.hardware_inputs().unwrap().clone();
         let film = reset
             .live_view_image
             .as_mut()
@@ -1710,7 +3048,7 @@ mod tests {
             picture_test(&resolved, &reset, Some(&raw)).err().unwrap(),
             "a camera-raw sensor picture needs a declared camera-raw radiance"
         );
-        let mut reset = resolved.hardware_inputs().unwrap().unwrap().reset;
+        let mut reset = resolved.hardware_inputs().unwrap().clone();
         let film = reset
             .live_view_image
             .as_mut()
@@ -1731,12 +3069,12 @@ mod tests {
     #[test]
     fn a_declared_zone_exposure_reaches_the_imaging_and_statistics_nodes() {
         let resolved = ResolvedConfiguration::bundled("xt20-211").unwrap();
-        let maps = soc_profile(&resolved)
-            .unwrap()
-            .register_maps
-            .as_ref()
-            .unwrap();
-        let reset = resolved.hardware_inputs().unwrap().unwrap().reset;
+        let maps = block_register_layouts(
+            &resolved.reference.soc,
+            &body_board(&resolved).unwrap().block_overrides,
+        )
+        .unwrap();
+        let reset = resolved.hardware_inputs().unwrap().clone();
         let (starts, assets) = (starts(), assets());
         let inputs = Inputs {
             starts: &starts,
@@ -1746,7 +3084,7 @@ mod tests {
         };
         let banks = ram_banks(&resolved.reference.soc.memory_regions);
         let nodes = nodes(
-            maps,
+            &maps,
             &reset,
             resolved.dram_address_space_limit_bytes().unwrap(),
             &banks,
@@ -1758,22 +3096,23 @@ mod tests {
             named("imaging")["model"]["integration"],
             json!([4, 0x1d, 0x1e])
         );
-        assert_eq!(named("statistics")["model"]["exposure_reference"], 1566);
+        assert_eq!(named("statistics")["model"]["exposure_reference"], 3207);
     }
 
     #[test]
     fn a_declared_sensor_frame_reaches_the_read_out_unit() {
         use fujimod_catalog_run_inputs::hardware_inputs::SensorFrame;
         let resolved = ResolvedConfiguration::bundled("xt20-211").unwrap();
-        let maps = soc_profile(&resolved)
-            .unwrap()
-            .register_maps
-            .as_ref()
-            .unwrap();
-        let mut reset = resolved.hardware_inputs().unwrap().unwrap().reset;
+        let maps = block_register_layouts(
+            &resolved.reference.soc,
+            &body_board(&resolved).unwrap().block_overrides,
+        )
+        .unwrap();
+        let mut reset = resolved.hardware_inputs().unwrap().clone();
         reset.sensor_frame = Some(SensorFrame {
             basis: "test".into(),
             profile: "declared".into(),
+            tile_phase: (3, 1),
         });
         let (starts, assets) = (starts(), assets());
         let inputs = Inputs {
@@ -1784,7 +3123,7 @@ mod tests {
         };
         let banks = ram_banks(&resolved.reference.soc.memory_regions);
         let nodes = nodes(
-            maps,
+            &maps,
             &reset,
             resolved.dram_address_space_limit_bytes().unwrap(),
             &banks,
@@ -1793,6 +3132,7 @@ mod tests {
         .unwrap();
         let imaging = nodes.iter().find(|node| node["name"] == "imaging").unwrap();
         assert_eq!(imaging["model"]["sensor_frame"], "declared");
+        assert_eq!(imaging["model"]["tile_phase"], json!([3, 1]));
         let mut maps = maps.clone();
         maps.imaging_control.as_mut().unwrap().readout = None;
         assert_eq!(
@@ -1807,12 +3147,12 @@ mod tests {
     fn declared_still_development_reaches_the_developer_and_the_resizer() {
         use fujimod_catalog_run_inputs::hardware_inputs::StillDevelopment;
         let resolved = ResolvedConfiguration::bundled("xt20-211").unwrap();
-        let maps = soc_profile(&resolved)
-            .unwrap()
-            .register_maps
-            .as_ref()
-            .unwrap();
-        let mut reset = resolved.hardware_inputs().unwrap().unwrap().reset;
+        let maps = block_register_layouts(
+            &resolved.reference.soc,
+            &body_board(&resolved).unwrap().block_overrides,
+        )
+        .unwrap();
+        let mut reset = resolved.hardware_inputs().unwrap().clone();
         reset.live_view_image.as_mut().unwrap().film = None;
         reset.still_development = Some(StillDevelopment {
             basis: "test".into(),
@@ -1822,6 +3162,7 @@ mod tests {
             source_phase: (2, 2),
             color: None,
             tone: None,
+            ycbcr: None,
             white_balance_reference: None,
         });
         let (starts, assets) = (starts(), assets());
@@ -1832,7 +3173,7 @@ mod tests {
             sensor_image: None,
         };
         let banks = ram_banks(&resolved.reference.soc.memory_regions);
-        let nodes = nodes(maps, &reset, 0, &banks, &inputs).unwrap();
+        let nodes = nodes(&maps, &reset, 0, &banks, &inputs).unwrap();
         let block = |base: u64| {
             nodes
                 .iter()
@@ -1850,33 +3191,49 @@ mod tests {
         );
         assert!(block(0xfff7_e000)["model"].get("work").is_none());
         reset.still_development.as_mut().unwrap().color = Some(0xfff4_7000);
-        let nodes = super::nodes(maps, &reset, 0, &banks, &inputs).unwrap();
+        let nodes = super::nodes(&maps, &reset, 0, &banks, &inputs).unwrap();
         let developer = nodes
             .iter()
             .find(|node| node["model"]["base"] == 0xfff9_8000u64)
             .unwrap();
         assert_eq!(developer["model"]["work"]["color"], 0xfff4_7000u64);
         reset.still_development.as_mut().unwrap().tone = Some(0xfffa_c000);
-        let nodes = super::nodes(maps, &reset, 0, &banks, &inputs).unwrap();
+        let nodes = super::nodes(&maps, &reset, 0, &banks, &inputs).unwrap();
         let developer = nodes
             .iter()
             .find(|node| node["model"]["base"] == 0xfff9_8000u64)
             .unwrap();
         assert_eq!(developer["model"]["work"]["tone"], 0xfffa_c000u64);
+        reset.still_development.as_mut().unwrap().ycbcr = Some(0xfffa_d000);
+        let nodes = super::nodes(&maps, &reset, 0, &banks, &inputs).unwrap();
+        let developer = nodes
+            .iter()
+            .find(|node| node["model"]["base"] == 0xfff9_8000u64)
+            .unwrap();
+        assert_eq!(developer["model"]["work"]["ycbcr"], 0xfffa_d000u64);
+        reset.still_development.as_mut().unwrap().tone = None;
+        assert_eq!(
+            super::nodes(&maps, &reset, 0, &banks, &inputs)
+                .err()
+                .unwrap(),
+            "a still YCbCr unit needs the still tone unit"
+        );
+        reset.still_development.as_mut().unwrap().tone = Some(0xfffa_c000);
+        reset.still_development.as_mut().unwrap().ycbcr = None;
         reset.still_development.as_mut().unwrap().color = None;
         assert_eq!(
-            super::nodes(maps, &reset, 0, &banks, &inputs)
+            super::nodes(&maps, &reset, 0, &banks, &inputs)
                 .err()
                 .unwrap(),
             "a still tone unit needs the still color unit"
         );
         reset.still_development.as_mut().unwrap().color = Some(0xfff4_8000);
         reset.still_development.as_mut().unwrap().tone = None;
-        assert!(super::nodes(maps, &reset, 0, &banks, &inputs).is_err());
+        assert!(super::nodes(&maps, &reset, 0, &banks, &inputs).is_err());
         reset.still_development.as_mut().unwrap().color = None;
         reset.still_development.as_mut().unwrap().resizer = 0xfff7_f004;
         assert_eq!(
-            super::nodes(maps, &reset, 0, &banks, &inputs)
+            super::nodes(&maps, &reset, 0, &banks, &inputs)
                 .err()
                 .unwrap(),
             "still development units must be register blocks with jobs"
@@ -1905,25 +3262,7 @@ mod tests {
             node(&assembly.devices, "statistics")["buffers"][0][1],
             json!(vec![0u32; 80])
         );
-        // A run without a hardware selection has no SoC profile to assemble from.
-        let mut resolved = ResolvedConfiguration::bundled("xt20-211").unwrap();
-        resolved
-            .configuration
-            .preset
-            .as_mut()
-            .unwrap()
-            .hardware_selection = None;
         let (starts, assets) = (starts(), assets());
-        let inputs = Inputs {
-            starts: &starts,
-            sub_cpu_registers: &[],
-            assets: &assets,
-            sensor_image: None,
-        };
-        assert_eq!(
-            assemble(&resolved, &inputs).err().unwrap(),
-            "X-Processor Pro assembly requires a hardware selection"
-        );
         // Profile-header registers need the declared sub-CPU; with it they are appended.
         let resolved = ResolvedConfiguration::bundled("xt20-211").unwrap();
         let inputs = Inputs {
@@ -1938,6 +3277,138 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(registers.last().unwrap(), &json!([0x70, 0xa5]));
+    }
+
+    #[test]
+    fn xh1_graph_declares_the_stabilizer_and_a_selected_gauge() {
+        let resolved = ResolvedConfiguration::bundled("xh1-215").unwrap();
+        let maps = block_register_layouts(
+            &resolved.reference.soc,
+            &body_board(&resolved).unwrap().block_overrides,
+        )
+        .unwrap();
+        let reset = resolved.hardware_inputs().unwrap().clone();
+        let serials = super::serial_nodes(&maps, &reset, &[]).unwrap();
+        // Serial4 belongs to the stabilizer, so no serial-port node claims it.
+        assert!(
+            serials
+                .iter()
+                .all(|node| node["model"]["base"] != 4294098944u64)
+        );
+        let gauge = serials
+            .iter()
+            .find(|node| node["model"]["base"] == 4294086656u64)
+            .unwrap();
+        assert_eq!(gauge["model"]["peer"]["kind"], "frames");
+        assert_eq!(
+            gauge["model"]["peer"]["select"],
+            json!({ "port": 12, "pin": 5, "active_high": true })
+        );
+        let starts = starts();
+        let assets = BTreeMap::from([(
+            "xh1-215-statistics-window".to_string(),
+            include_bytes!("../../../configurations/emulator/assets/xh1-215-statistics-window.bin")
+                .to_vec(),
+        )]);
+        let inputs = Inputs {
+            starts: &starts,
+            sub_cpu_registers: &[],
+            assets: &assets,
+            sensor_image: None,
+        };
+        let banks = ram_banks(&resolved.reference.soc.memory_regions);
+        let nodes = super::nodes(
+            &maps,
+            &reset,
+            resolved.dram_address_space_limit_bytes().unwrap(),
+            &banks,
+            &inputs,
+        )
+        .unwrap();
+        let stabilizer = nodes
+            .iter()
+            .find(|node| node["name"] == "stabilizer")
+            .unwrap();
+        assert_eq!(stabilizer["model"]["kind"], "stabilizer");
+        assert_eq!(stabilizer["model"]["port"], 4294098944u64);
+        assert_eq!(stabilizer["model"]["line"], 9);
+        assert_eq!(stabilizer["model"]["ready"], json!([0, 9]));
+        let _: fujimod_emulator_xpp::board::Node =
+            serde_json::from_value(stabilizer.clone()).unwrap();
+    }
+
+    #[test]
+    fn xh1_command_dials_rest_in_phase_three() {
+        // Both X-H1 command dials declare rest phase 3, the state the body
+        // drives at initialization; the X-T20 declaration above is unchanged.
+        let resolved = ResolvedConfiguration::bundled("xh1-215").unwrap();
+        let assets = BTreeMap::from([(
+            "xh1-215-statistics-window".to_string(),
+            include_bytes!("../../../configurations/emulator/assets/xh1-215-statistics-window.bin")
+                .to_vec(),
+        )]);
+        let assembly = assemble(
+            &resolved,
+            &Inputs {
+                starts: &starts(),
+                sub_cpu_registers: &[],
+                assets: &assets,
+                sensor_image: None,
+            },
+        )
+        .unwrap();
+        for name in ["controls-encoder-front", "controls-encoder-rear"] {
+            assert_eq!(
+                node(&assembly.devices, name)["options"]["rest_phase"],
+                json!(3),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_xh1_first_run_window_is_a_register_block_only_on_xh1() {
+        // The X-H1 pairing screen, reached on a first-run boot, writes and
+        // reads the window at 0xfff1e000; only the X-H1 body declares it.
+        for (configuration, expected) in [("xh1-215", true), ("xt20-211", false)] {
+            let resolved = ResolvedConfiguration::bundled(configuration).unwrap();
+            let maps = block_register_layouts(
+                &resolved.reference.soc,
+                &body_board(&resolved).unwrap().block_overrides,
+            )
+            .unwrap();
+            assert_eq!(
+                maps.register_blocks
+                    .iter()
+                    .any(|block| block.base == 0xfff1_e000),
+                expected,
+                "{configuration} window 0xfff1e000"
+            );
+        }
+    }
+
+    #[test]
+    fn serial_graph_can_share_a_port_between_the_sub_cpu_and_gauge() {
+        let resolved = ResolvedConfiguration::bundled("xt20-211").unwrap();
+        let maps = block_register_layouts(
+            &resolved.reference.soc,
+            &body_board(&resolved).unwrap().block_overrides,
+        )
+        .unwrap();
+        let mut reset = resolved.hardware_inputs().unwrap().clone();
+        let mut separate = super::serial_nodes(&maps, &reset, &[]).unwrap();
+        reset.battery_gauge.as_mut().unwrap().port = reset.sub_cpu.as_ref().unwrap().port;
+        let shared = super::serial_nodes(&maps, &reset, &[]).unwrap();
+        let slot =
+            |nodes: &[Value], name| nodes.iter().position(|node| node["name"] == name).unwrap();
+        let sub_cpu = slot(&shared, "serial2");
+        let gauge = slot(&shared, "serial4");
+        let frames = separate[gauge]["model"]["peer"]["registers"].take();
+        separate[sub_cpu]["model"]["peer"]["frames"] = frames;
+        assert_eq!(shared[sub_cpu], separate[sub_cpu]);
+        assert_eq!(shared[gauge]["model"]["peer"]["kind"], "none");
+        let _: fujimod_emulator_xpp::board::Node =
+            serde_json::from_value(shared[sub_cpu].clone()).unwrap();
     }
 
     #[test]

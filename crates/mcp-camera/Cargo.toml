@@ -1,0 +1,44 @@
+[package]
+name = "fujimod-mcp-camera"
+description = "MCP camera module: boot, drive, observe and profile emulated cameras"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+dynarmic = ["fujimod-emulator-boot/dynarmic"]
+
+[dependencies]
+fujimod-mcp-core.workspace = true
+fujimod-camera.workspace = true
+fujimod-emulator-camera.workspace = true
+fujimod-emulator-boot = { workspace = true, features = ["xp5-startup"] }
+fujimod-emulator-session.workspace = true
+fujimod-emulator-cpu.workspace = true
+fujimod-catalog-resolution.workspace = true
+# The open request's JSON Schema is the camera_open tool's input schema.
+fujimod-catalog-run-inputs = { workspace = true, features = ["schema"] }
+fujimod-emulator-controls.workspace = true
+fujimod-emulator-devices.workspace = true
+fujimod-emulator-gui.workspace = true
+fujimod-recording.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+fujimod-workspace-hack.workspace = true
+
+[dev-dependencies]
+fujimod-emulator-parts-wifi.workspace = true
+futures-lite.workspace = true
+fujimod-fuji-wireless.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rmcp.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+schemars.workspace = true
+base64.workspace = true

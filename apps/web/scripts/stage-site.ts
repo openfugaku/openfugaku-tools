@@ -2,19 +2,31 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { validateCatalog, type Catalog } from '../src/catalog.ts';
 import { validateFeatureMedia, type FeatureMedia } from '../src/home/feature-media.ts';
 import { validateRuntimeApi } from './runtime-api.ts';
+import { parseSdkDocs, sdkDocsFiles, sdkDocsManifest, sdkDocsPath } from './sdk-docs.ts';
 
 export interface SiteInputs {
   runtime: string;
   media: string;
+  sdkDocs: string;
 }
-/** Files of the media for cards the homepage still shows; recordings of removed cards stay behind. */
+/** Files of the media, photographs included, for cards the homepage still shows; recordings of removed cards stay behind. */
 export function featureMediaFiles(media: FeatureMedia, shownCards: Iterable<string>) {
   const shown = new Set(shownCards);
-  const cards = Object.keys(media.cards).filter((card) => shown.has(card));
-  return new Set(cards.flatMap((card) => [media.cards[card].video, media.cards[card].still]));
+  const cards = Object.entries(media.cards)
+    .filter(([id]) => shown.has(id))
+    .map(([, recording]) => recording);
+  return new Set([
+    ...cards.flatMap(({ video, still, photos = [] }) => [
+      video,
+      still,
+      ...photos.flatMap(({ image, full }) => [image, full]),
+    ]),
+    ...Object.values(media.reels ?? {}).flatMap(({ video, still }) => [video, still]),
+  ]);
 }
 
 /** Cold inputs named by prepared manifests accompany the ordinary runtime files. */
@@ -25,8 +37,7 @@ export function runtimeBundleFiles(manifest: unknown) {
   const dmpCpuRenderer = Reflect.get(manifest, 'dmpCpuRenderer');
   if (dmpCpuRenderer !== undefined && typeof dmpCpuRenderer !== 'boolean')
     throw Error('Runtime manifest has an invalid DMP renderer selection.');
-  if (dmpCpuRenderer === false)
-    files.push('dmp_webgpu.js', 'dmp_webgpu_bg.wasm');
+  if (dmpCpuRenderer === false) files.push('dmp_webgpu.js', 'dmp_webgpu_bg.wasm');
   if (manifest.construction !== 'prepared') return files;
   if (
     !('prepared' in manifest) ||
@@ -54,6 +65,17 @@ export function runtimeBundleFiles(manifest: unknown) {
   return [...new Set(files)];
 }
 
+/** The binary a flash-reader's metadata names; metadata-only readers have none. */
+export function flashReaderImage(document: unknown): string | null {
+  if (document === null || typeof document !== 'object')
+    throw Error('Flash reader metadata is not an object.');
+  const image: unknown = Reflect.get(document, 'image');
+  if (image === undefined || image === null) return null;
+  if (typeof image !== 'string' || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(image))
+    throw Error('Flash reader has an invalid image filename.');
+  return image;
+}
+
 export async function stageSite(inputs: SiteInputs, destination = 'public') {
   const catalog = validateCatalog(
     JSON.parse(await readFile(join(inputs.runtime, 'catalog.json'), 'utf8')) as Catalog,
@@ -65,7 +87,9 @@ export async function stageSite(inputs: SiteInputs, destination = 'public') {
   const temporary = await mkdtemp(join(dirname(target), '.site-assets-'));
   const files: { path: string; bytes: number; sha256: string }[] = [];
   async function copy(source: string, path: string) {
-    const data = await readFile(source);
+    await put(await readFile(source), path);
+  }
+  async function put(data: Buffer, path: string) {
     if (!data.length || data.length > 25 * 1024 * 1024) throw Error(`Invalid asset size: ${path}`);
     const staged = join(temporary, path);
     await mkdir(dirname(staged), { recursive: true });
@@ -78,8 +102,18 @@ export async function stageSite(inputs: SiteInputs, destination = 'public') {
   }
   async function copyBundle(directory: string, bundle: string) {
     const manifest: unknown = JSON.parse(await readFile(join(directory, 'wasm.json'), 'utf8'));
-    for (const name of runtimeBundleFiles(manifest))
-      await copy(join(directory, name), bundle + name);
+    for (const name of runtimeBundleFiles(manifest)) {
+      if (name === 'camera.wasm') {
+        // Cloudflare serves at most 25 MiB per asset; the worker inflates the module as it loads.
+        await put(
+          gzipSync(await readFile(join(directory, name)), { level: 9 }),
+          bundle + 'camera.wasm.gz',
+        );
+      } else if (name === 'wasm.json') {
+        const staged = { ...(manifest as object), wasm: 'camera.wasm.gz', wasmEncoding: 'gzip' };
+        await put(Buffer.from(JSON.stringify(staged)), bundle + name);
+      } else await copy(join(directory, name), bundle + name);
+    }
     validateRuntimeApi(
       await readFile(join(directory, 'camera.mjs'), 'utf8'),
       await readFile(
@@ -94,6 +128,7 @@ export async function stageSite(inputs: SiteInputs, destination = 'public') {
       await copy(join(directory, 'licenses', entry.name), bundle + 'licenses/' + entry.name);
   }
   try {
+    await copy(join(inputs.runtime, 'sbom-components.json'), 'runtime/sbom-components.json');
     for (const firmware of emulators) {
       const config = firmware.emulate!;
       if (config.bundle !== `runtime/${firmware.id}/`)
@@ -138,6 +173,29 @@ export async function stageSite(inputs: SiteInputs, destination = 'public') {
         throw Error(`Unexpected service workflow location: ${firmware.id}`);
       await copy(join(inputs.runtime, firmware.id, 'service-workflow.generated.json'), path);
     }
+    for (const firmware of catalog.firmwares) {
+      if (!firmware.flash_reader) continue;
+      const path = `runtime/${firmware.id}/flash-reader.json`;
+      if (firmware.flash_reader !== path)
+        throw Error(`Unexpected flash reader location: ${firmware.id}`);
+      const directory = join(inputs.runtime, firmware.id);
+      const metadata = await readFile(join(directory, 'flash-reader.json'));
+      await put(metadata, path);
+      const document: unknown = JSON.parse(metadata.toString('utf8'));
+      const image = flashReaderImage(document);
+      if (!image) continue;
+      const bytes = await readFile(join(directory, image));
+      const payload: unknown = Reflect.get(document as object, 'payload');
+      const declared: unknown =
+        payload !== null && typeof payload === 'object'
+          ? Reflect.get(payload, 'sha256')
+          : undefined;
+      if (typeof declared !== 'string')
+        throw Error(`Flash reader image has no declared hash: ${firmware.id}`);
+      if (createHash('sha256').update(bytes).digest('hex') !== declared)
+        throw Error(`Flash reader image differs from its declared hash: ${firmware.id}`);
+      await put(bytes, `runtime/${firmware.id}/${image}`);
+    }
     const catalogBytes = Buffer.from(JSON.stringify(catalog));
     await writeFile(join(temporary, 'runtime/catalog.json'), catalogBytes);
     files.push({
@@ -154,8 +212,11 @@ export async function stageSite(inputs: SiteInputs, destination = 'public') {
     const names = featureMediaFiles(media, Object.keys(homepage.cards));
     for (const name of names) await copy(join(inputs.media, name), 'artifacts/docs/' + name);
     await copy(join(inputs.media, 'media.json'), 'artifacts/docs/media.json');
-    await mkdir(target, { recursive: true });
-    for (const directory of ['runtime', 'artifacts']) {
+    const sdkDocs = parseSdkDocs(await readFile(join(inputs.sdkDocs, sdkDocsManifest), 'utf8'));
+    for (const name of sdkDocsFiles(sdkDocs))
+      await copy(join(inputs.sdkDocs, name), `${sdkDocsPath}/${name}`);
+    await mkdir(resolve(target, dirname(sdkDocsPath)), { recursive: true });
+    for (const directory of ['runtime', 'artifacts', sdkDocsPath]) {
       await rm(join(target, directory), { recursive: true, force: true });
       await rename(join(temporary, directory), join(target, directory));
     }

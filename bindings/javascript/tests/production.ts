@@ -3,8 +3,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { initialize, usb, catalog } from '../dist/index.js';
 import * as raw from '../pkg/fujimod.js';
-await initialize({
+const startup = initialize({
   module_or_path: await readFile(new URL('../pkg/fujimod_bg.wasm', import.meta.url)),
+});
+await test('concurrent callers share the pending WASM initialization', async () => {
+  assert.equal(initialize(), startup);
+  await startup;
+});
+await test('production wasm decompresses the embedded reference catalog', () => {
+  const selection = catalog.selections().find(({ firmware }) => firmware.id === 'x70-110');
+  assert.ok(selection, 'x70-110 is in the bundled catalog');
+  assert.equal(selection.body.id, 'x70');
+  assert.ok(selection.parts.length > 0);
 });
 await test('production build excludes synthetic endpoint entry points', () => {
   assert.equal('TestScript' in raw, false);
@@ -1451,17 +1461,29 @@ await test('external WebUSB attachment reuses one Rust owner without navigator d
     assert.equal(first.id, 'attached-camera');
     assert.equal(second.id, first.id);
     assert.equal(fixture.log.filter(([kind]) => kind === 'open').length, 1);
-    assert.equal(fixture.log.some(([kind]) => kind === 'list' || kind === 'picker'), false);
-    const selections = await first.interfaces(), limits = new usb.FirmwareLimits(256, 256, 256, 256), options = new usb.TransferOptions(1000, 1024);
+    assert.equal(
+      fixture.log.some(([kind]) => kind === 'list' || kind === 'picker'),
+      false,
+    );
+    const selections = await first.interfaces(),
+      limits = new usb.FirmwareLimits(256, 256, 256, 256),
+      options = new usb.TransferOptions(1000, 1024);
     try {
-      const session = await first.acquireSession(selections[0], limits, options, 'Attached identity');
+      const session = await first.acquireSession(
+        selections[0],
+        limits,
+        options,
+        'Attached identity',
+      );
       try {
         assert.deepEqual(second.sessionOwner, { kind: 'local', tool: 'Attached identity' });
         const reply = await session.deviceInfo(usb.InfoSelector.Product);
         assert.equal(reply.text, 'SYNTHETIC');
         reply.free();
         await session.close();
-      } finally { session.free(); }
+      } finally {
+        session.free();
+      }
       assert.equal(second.sessionOwner, null);
       await first.close();
       await second.open();
@@ -1473,9 +1495,18 @@ await test('external WebUSB attachment reuses one Rust owner without navigator d
         usb.detachWebUsbDevice(first);
         assert.equal(second.present, false);
         assert.equal((await events.next())?.present, false);
-      } finally { events.close(); events.free(); }
+      } finally {
+        events.close();
+        events.free();
+      }
     } finally {
-      selections.forEach((selection) => selection.free()); limits.free(); options.free();
+      selections.forEach((selection) => selection.free());
+      limits.free();
+      options.free();
     }
-  } finally { first.free(); second.free(); fixture.restore(); }
+  } finally {
+    first.free();
+    second.free();
+    fixture.restore();
+  }
 });

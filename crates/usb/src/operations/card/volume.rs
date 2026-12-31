@@ -30,47 +30,8 @@ impl<'a> Volume<'a> {
         io: Option<&'a mut dyn BufferIo>,
         mailbox_hint: Option<u32>,
     ) -> Result<Self> {
-        capability.validate().map_err(fail)?;
-        require(
-            session
-                .device_info(InfoSelector::Product)
-                .await?
-                .text
-                .trim()
-                == capability.product
-                && session
-                    .device_info(InfoSelector::InternalVersion)
-                    .await?
-                    .text
-                    == capability.internal_version,
-            "Card capability identifies another firmware",
-        )?;
-        let checks = capability
-            .code_checks
-            .iter()
-            .map(|check| {
-                super::super::checks::Sha256Check::from_hex(
-                    check
-                        .address
-                        .try_into()
-                        .map_err(|_| Error::AddressOverflow)?,
-                    check.size.try_into().map_err(|_| Error::InvalidLength)?,
-                    &check.sha256,
-                )
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let mut host = Host {
-            session,
-            limits,
-            io,
-        };
-        super::super::checks::verify_sha256(
-            host.session,
-            host.limits,
-            &checks,
-            host.io.as_mut().map(|io| &mut **io as &mut dyn BufferIo),
-        )
-        .await?;
+        let mut host = Host::new(session, limits, io);
+        verify(&mut host, capability).await?;
         let backend = match &capability.mechanism {
             Mechanism::StockSdk(p) => Backend::Sdk(sdk::prepare(host, p).await?),
             Mechanism::Mailbox {
@@ -89,6 +50,13 @@ impl<'a> Volume<'a> {
                 )
                 .await?,
             ),
+            // An installed provider is entered through the stock CMD callback;
+            // no host backend drives it yet.
+            Mechanism::Xp5Runtime(_) => {
+                return Err(fail(
+                    "X-Processor 5 runtime-install card access is not yet executable",
+                ));
+            }
         };
         Ok(Self {
             backend,
@@ -105,10 +73,11 @@ impl<'a> Volume<'a> {
         }
     }
 
-    fn host(&mut self) -> &mut Host<'a> {
-        match &mut self.backend {
-            Backend::Sdk(s) => &mut s.host,
-            Backend::Mailbox(s) => &mut s.host,
+    /// Time spent waiting for the camera to complete owned-helper operations.
+    pub fn helper_wait(&self) -> std::time::Duration {
+        match &self.backend {
+            Backend::Sdk(_) => std::time::Duration::ZERO,
+            Backend::Mailbox(s) => s.waited,
         }
     }
 
@@ -122,17 +91,17 @@ impl<'a> Volume<'a> {
         match &mut self.backend {
             Backend::Sdk(sdk) => {
                 let result = sdk.transfer(request).await;
-                if sdk.host.session.state() == SessionState::Ready && sdk.idle() {
-                    if let Err(error) = if result.is_err() {
-                        sdk.close().await
-                    } else {
-                        Ok(())
-                    } {
+                if result.is_err() {
+                    sdk.host.session.forget_proofs();
+                }
+                if result.is_err() {
+                    self.usable = sdk.host.session.state() == SessionState::Ready && sdk.idle();
+                    if self.usable
+                        && let Err(error) = sdk.close().await
+                    {
                         self.usable = false;
                         return Err(error);
                     }
-                } else {
-                    self.usable = false;
                 }
                 result
             }
@@ -158,15 +127,30 @@ impl<'a> Volume<'a> {
             self.usable,
             "Card volume fenced after an uncertain operation",
         )?;
-        let host = self.host();
-        host.read(address, size).await
+        match &mut self.backend {
+            Backend::Sdk(sdk) => {
+                // The held query slot and the accelerator use the same source pair.
+                self.usable = false;
+                sdk.release().await?;
+                let raw = sdk.host.read(address, size).await;
+                sdk.hold().await?;
+                self.usable = true;
+                raw
+            }
+            Backend::Mailbox(service) => service.host.read(address, size).await,
+        }
     }
 
     /// Async cleanup must complete before closing the underlying USB session.
     /// An uncertain callback retains its camera allocation and rejects cleanup.
     pub async fn close(mut self) -> Result<()> {
-        require(self.usable, "Card volume fenced; retain its reservation")?;
         match &mut self.backend {
+            // Also a fenced volume gives back what no call can still be using: above
+            // all the query slot. What it keeps, cleanup reports.
+            Backend::Sdk(sdk) if sdk.host.session.state() == SessionState::Ready => {
+                sdk.cleanup().await
+            }
+            _ if !self.usable => Err(fail("Card volume fenced; retain its reservation")),
             Backend::Sdk(sdk) => sdk.cleanup().await,
             Backend::Mailbox(service) => service.finish().await,
         }

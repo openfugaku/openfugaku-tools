@@ -1,9 +1,10 @@
 //! Complete stopped-board state for direct comparison. Device state is the
 //! same typed checkpoint used by keyframes; no content digest is computed.
-use super::{bus, memory, Board};
+use super::{Board, bus, memory};
 use fujimod_emulator_cpu::Model;
 use serde_json::Value;
 use std::fmt;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProcessorState {
@@ -19,7 +20,23 @@ pub struct FrameState {
     pub sequence: u64,
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
+    pub rgba: Arc<[u8]>,
+}
+
+/// An unavailable history cannot establish equality, even with another
+/// unavailable history. Kept histories serialize as the original array.
+#[derive(Clone, Debug, serde::Serialize)]
+pub enum DeviceRecords {
+    #[serde(rename = "not_kept")]
+    NotKept,
+    #[serde(untagged)]
+    Kept(Vec<String>),
+}
+
+impl PartialEq for DeviceRecords {
+    fn eq(&self, other: &Self) -> bool {
+        matches!((self, other), (Self::Kept(a), Self::Kept(b)) if a == b)
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -27,8 +44,9 @@ pub struct BoardState {
     pub(super) memory: memory::Checkpoint,
     pub processors: Vec<ProcessorState>,
     pub bus: bus::State,
+    pub domain: Option<bus::State>,
     pub runtime: Value,
-    pub records: Vec<String>,
+    pub records: DeviceRecords,
     pub console: Vec<String>,
     pub frames: Vec<FrameState>,
     pub pc_entries: Value,
@@ -45,8 +63,16 @@ impl fmt::Debug for BoardState {
 }
 
 impl BoardState {
-    /// First structural difference between two complete board states.
+    const RECORDS_NOTICE: &str = "records cannot be compared: device records were not kept";
+
+    /// First structural difference, or a notice if device records cannot be compared.
     pub fn diff(&self, other: &Self) -> Option<String> {
+        self.diff_available(other)
+            .or_else(|| self.records_notice(other))
+    }
+
+    /// Compare available state so a session can check resources before reporting missing records.
+    pub fn diff_available(&self, other: &Self) -> Option<String> {
         if let Some(message) = self.memory.diff(&other.memory) {
             return Some(format!("memory/{message}"));
         }
@@ -83,10 +109,22 @@ impl BoardState {
         if let Some(message) = diff_bus(&self.bus, &other.bus) {
             return Some(format!("bus/{message}"));
         }
+        match (&self.domain, &other.domain) {
+            (None, None) => (),
+            (Some(left), Some(right)) => {
+                if let Some(message) = diff_bus(left, right) {
+                    return Some(format!("domain/{message}"));
+                }
+            }
+            _ => return Some("domain: presence differs".into()),
+        }
         if let Some(message) = diff_value(&self.runtime, &other.runtime, "runtime") {
             return Some(message);
         }
-        if self.records != other.records {
+        if let (DeviceRecords::Kept(left), DeviceRecords::Kept(right)) =
+            (&self.records, &other.records)
+            && left != right
+        {
             return Some("records differ".into());
         }
         if self.console != other.console {
@@ -110,9 +148,22 @@ impl BoardState {
         diff_value(&self.pc_entries, &other.pc_entries, "pc_entries")
     }
 
+    /// An unavailable history prevents equality even if all other state matches.
+    pub fn records_notice(&self, other: &Self) -> Option<String> {
+        (matches!(self.records, DeviceRecords::NotKept)
+            || matches!(other.records, DeviceRecords::NotKept))
+        .then(|| Self::RECORDS_NOTICE.into())
+    }
+
     /// Canonical typed encoding for clients that compare states as bytes.
-    pub fn to_checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+    /// Refuses missing records because equal bytes would imply equal histories.
+    pub fn to_checkpoint(
+        &self,
+    ) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
         use fujimod_emulator_devices::checkpoint::Checkpoint;
+        if matches!(self.records, DeviceRecords::NotKept) {
+            return Err(Self::RECORDS_NOTICE.into());
+        }
         let mut processors = Vec::new();
         for processor in &self.processors {
             processors.push(
@@ -141,6 +192,20 @@ impl BoardState {
                 .with_children(vec![device.checkpoint.clone()]),
             );
         }
+        let mut domain_devices = Vec::new();
+        for device in self.domain.iter().flat_map(|domain| &domain.devices) {
+            domain_devices.push(
+                Checkpoint::encode(
+                    "device",
+                    &serde_json::json!({
+                        "kind":device.kind,
+                        "mappings":device.mappings,
+                        "native_dependencies":device.native_dependencies,
+                    }),
+                )?
+                .with_children(vec![device.checkpoint.clone()]),
+            );
+        }
         let mut frames = Vec::new();
         for frame in &self.frames {
             frames.push(
@@ -153,7 +218,7 @@ impl BoardState {
                         "height":frame.height,
                     }),
                 )?
-                .with_blobs(vec![frame.rgba.clone().into()]),
+                .with_blobs(vec![frame.rgba.clone()]),
             );
         }
         Ok(Checkpoint::encode(
@@ -180,6 +245,7 @@ impl BoardState {
             self.memory.export()?,
             Checkpoint::encode("processors", &())?.with_children(processors),
             Checkpoint::encode("devices", &())?.with_children(devices),
+            Checkpoint::encode("domain-devices", &())?.with_children(domain_devices),
             Checkpoint::encode("frames", &())?.with_children(frames),
         ]))
     }
@@ -214,6 +280,25 @@ impl BoardState {
                     "state":device.checkpoint.state(),
                 })).collect::<Vec<_>>(),
             },
+            "domain":self.domain.as_ref().map(|domain| serde_json::json!({
+                "mode":domain.mode.name(),
+                "unmodeled":domain.unmodeled,
+                "discovery_shadow":domain.discovery_shadow,
+                "continue_refusals":domain.continue_refusals,
+                "frontier":domain.frontier,
+                "skipped_deadlines":domain.skipped_deadlines,
+                "wakeups":{
+                    "touched":domain.touched,
+                    "dirty":domain.dirty,
+                    "queue":domain.wake_queue,
+                },
+                "devices":domain.devices.iter().map(|device| serde_json::json!({
+                    "kind":device.kind,
+                    "windows":device.mappings,
+                    "native_dependencies":device.native_dependencies,
+                    "state":device.checkpoint.state(),
+                })).collect::<Vec<_>>(),
+            })),
             "runtime":self.runtime,
             "records":self.records,
             "console":self.console,
@@ -232,7 +317,10 @@ impl BoardState {
 impl Board {
     /// Complete future-affecting state while every processor is stopped.
     pub fn complete_state(&self) -> Result<BoardState, String> {
-        let s = self.state.try_borrow().map_err(|_| "state requires a stopped board")?;
+        let s = self
+            .state
+            .try_borrow()
+            .map_err(|_| "state requires a stopped board")?;
         if s.active_slice.is_some() || s.parallel.is_some() || s.memory_access {
             return Err("state requires a stopped board".into());
         }
@@ -256,8 +344,13 @@ impl Board {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let mut runtime = self.state_with_bus(Value::Null);
+        // A spin wake can execute entries whose time is charged next turn.
+        // They affect future execution even though no processor remains held.
+        runtime["spin_debt"] = serde_json::json!(s.spins.debt());
         if let Some(object) = runtime.as_object_mut() {
             object.remove("bus");
+            // The complete state represents retention in `records` itself.
+            object.remove("keep_device_records");
         }
         runtime["scheduler"] = serde_json::json!({
             "deadlines":s.deadlines,
@@ -269,7 +362,15 @@ impl Board {
             "isolated_core":self.isolated_core.get(),
             "host_pause":self.host_pause.get(),
         });
-        let records = s.records.iter().map(|record| format!("{record:?}")).collect();
+        if let Some(domain) = &s.domain {
+            runtime["domain"] = domain.runtime_state();
+        }
+        let records = match &s.records {
+            Some(records) => {
+                DeviceRecords::Kept(records.iter().map(|record| format!("{record:?}")).collect())
+            }
+            None => DeviceRecords::NotKept,
+        };
         let console = s.console.clone();
         let frames = s
             .frames
@@ -286,6 +387,11 @@ impl Board {
             memory: s.memory.checkpoint_full(),
             processors,
             bus: s.bus.state_capture()?,
+            domain: s
+                .domain
+                .as_ref()
+                .map(|domain| domain.state_capture())
+                .transpose()?,
             runtime,
             records,
             console,
@@ -304,7 +410,11 @@ fn diff_bus(left: &bus::State, right: &bus::State) -> Option<String> {
     }
     for (name, a, b) in [
         ("unmodeled", &left.unmodeled, &right.unmodeled),
-        ("discovery_shadow", &left.discovery_shadow, &right.discovery_shadow),
+        (
+            "discovery_shadow",
+            &left.discovery_shadow,
+            &right.discovery_shadow,
+        ),
         ("frontier", &left.frontier, &right.frontier),
     ] {
         if let Some(message) = diff_value(a, b, name) {
@@ -331,7 +441,10 @@ fn diff_bus(left: &bus::State, right: &bus::State) -> Option<String> {
         ));
     }
     for (index, (a, b)) in left.devices.iter().zip(&right.devices).enumerate() {
-        if a.kind != b.kind || a.mappings != b.mappings || a.native_dependencies != b.native_dependencies {
+        if a.kind != b.kind
+            || a.mappings != b.mappings
+            || a.native_dependencies != b.native_dependencies
+        {
             return Some(format!("devices[{index}]: wiring or kind differs"));
         }
         if let Some(message) = a.checkpoint.diff(&b.checkpoint) {
@@ -360,7 +473,11 @@ fn diff_value(left: &Value, right: &Value, path: &str) -> Option<String> {
         }
         (Value::Array(a), Value::Array(b)) => {
             if a.len() != b.len() {
-                return Some(format!("{path}: length {} differs from {}", a.len(), b.len()));
+                return Some(format!(
+                    "{path}: length {} differs from {}",
+                    a.len(),
+                    b.len()
+                ));
             }
             for (index, (x, y)) in a.iter().zip(b).enumerate() {
                 if let Some(message) = diff_value(x, y, &format!("{path}[{index}]")) {

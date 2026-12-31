@@ -68,30 +68,30 @@ fn x_mount_lens(builder: Builder<'_>, model: Model) -> Result<Built, String> {
     } = builder;
     let Model::XMountLens {
         transport,
-        configuration,
-        startup_ticks,
-        busy_ticks,
-        operation_ticks,
         pins,
         gpio,
         controllers: names,
+        lens,
     } = model
     else {
         return Err("constructor called for another model kind".into());
     };
     Ok(Built::Device({
         let transport: crate::serial_dma::Options = decode(transport)?;
-        let configuration: fujimod_emulator_parts_lens::x_mount_link::Configuration =
-            decode(configuration)?;
         let pins: crate::x_mount_connector::Options = decode(pins)?;
+        let lens = lens
+            .map(|file| {
+                let spec = fujimod_emulator_parts_lens::x_mount::Spec::load(&file)?;
+                let timing = fujimod_emulator_parts_lens::x_mount::Timing::from_description(
+                    spec.timing,
+                    12_000_000,
+                )?;
+                Ok::<_, String>((spec, timing))
+            })
+            .transpose()?;
         let device = crate::x_mount_connector::XMountLens::new(
             transport,
-            configuration,
-            fujimod_emulator_parts_lens::x_mount_lens::Timing {
-                startup_ticks,
-                busy_ticks,
-                operation_ticks,
-            },
+            lens,
             pins,
             resources.pads(&gpio)?,
             controllers(built, names)?,
@@ -173,13 +173,14 @@ fn i2c_motor_bridge(builder: Builder<'_>, model: Model) -> Result<Built, String>
         pulses,
         gpio,
         clock_irq,
+        optics,
     } = model
     else {
         return Err("constructor called for another model kind".into());
     };
     Ok(Built::Device({
         let options: fujimod_emulator_parts_lens::lens::bridge::Options = decode(options)?;
-        Box::new(Bridge::new(
+        let mut bridge = Bridge::new(
             options,
             fujimod_emulator_parts_lens::lens::bridge::Wiring {
                 registers: wire!(resources, id, registers, BridgeRegisters),
@@ -187,7 +188,17 @@ fn i2c_motor_bridge(builder: Builder<'_>, model: Model) -> Result<Built, String>
                 gpio: resources.pads(&gpio)?,
                 clock_irq: line(clock_irq)?,
             },
-        )?)
+        )?;
+        if let Some(optics) = optics {
+            if let Some(nd) = &optics.nd {
+                bridge.attach_nd(wire!(resources, id, nd, Aperture));
+            }
+            bridge.attach_aperture(
+                wire!(resources, id, optics.output, Aperture),
+                optics.positions,
+            )?;
+        }
+        Box::new(bridge)
     }))
 }
 
@@ -216,12 +227,16 @@ fn serial_dma_link(builder: Builder<'_>, model: Model) -> Result<Built, String> 
         .into_iter()
         .map(|(mappings, device)| (Some(mappings), device))
         .collect::<Vec<_>>();
-    assert_eq!(devices.len(), 3);
-    // Serial, request selector and DMA wake one another.
+    // Serial and DMA wake one another; the request selector and a shared
+    // UART wake the DMA, which comes last.
+    let dma = devices.len() - 1;
     Ok(Built::Nodes {
         devices,
         public: 0,
-        edges: vec![(2, 0), (0, 2), (2, 1)],
+        edges: (0..dma)
+            .map(|block| (dma, block))
+            .chain([(0, dma)])
+            .collect(),
     })
 }
 
@@ -254,6 +269,7 @@ fn spi_endpoint(
             position,
             optics,
             focus,
+            nd,
         } => {
             let options: Box<fujimod_emulator_parts_lens::lens::Options> = decode(options)?;
             let mut lens = LensUnit::new(
@@ -271,6 +287,18 @@ fn spi_endpoint(
                 lens.attach_aperture(
                     wire!(resources, id, optics.output, Aperture),
                     optics.positions,
+                )?;
+            }
+            if let Some(nd) = nd {
+                lens.attach_nd(
+                    fujimod_emulator_parts_lens::lens::NdOptions {
+                        register: nd.register,
+                        insert_mask: nd.insert_mask,
+                        remove_mask: nd.remove_mask,
+                        factor: nd.factor,
+                    },
+                    wire!(resources, id, nd.aperture, Aperture),
+                    wire!(resources, id, nd.transmission, Aperture),
                 )?;
             }
             if let Some(focus) = focus {
@@ -304,7 +332,10 @@ fn spi_endpoint(
                 )?,
             ));
             resources.clock(&clock)?.attach_power(alarm.clone())?;
-            Box::new(crate::power_endpoint::PowerEndpoint::new(options, alarm)?)
+            resources.register_power_supply(clock, alarm.clone())?;
+            Box::new(
+                fujimod_emulator_exr2_system::power_endpoint::PowerEndpoint::new(options, alarm)?,
+            )
         }
         SerialEndpoint::Panel { options } => {
             let options: fujimod_emulator_parts_io::spi::PanelOptions = decode(options)?;
@@ -319,6 +350,11 @@ fn spi_endpoint(
         SerialEndpoint::Fixed { options } => {
             let options: fujimod_emulator_parts_io::spi::FixedOptions = decode(options)?;
             Box::new(FixedInput::new(options)?)
+        }
+        SerialEndpoint::WordRegisters { options } => {
+            use fujimod_emulator_parts_word_registers::{WordRegisterOptions, WordRegisters};
+            let options: WordRegisterOptions = decode(options)?;
+            Box::new(WordRegisters::new(options)?)
         }
     })
 }

@@ -3,6 +3,7 @@
 //! The records contain device facts and named references. They never contain
 //! another record's filename or an input asset's location.
 
+use crate::provenance::Evidence;
 use fujimod_catalog_identity::{validate_id, validate_sha256};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,6 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const SOC_SCHEMA_URI: &str = "https://fujimod.com/schemas/soc.schema.json";
+pub const SOC_BLOCK_SCHEMA_URI: &str = "https://fujimod.com/schemas/soc-block.schema.json";
 pub const PART_SCHEMA_URI: &str = "https://fujimod.com/schemas/part.schema.json";
 pub const BODY_SCHEMA_URI: &str = "https://fujimod.com/schemas/body.schema.json";
 pub const FIRMWARE_SCHEMA_URI: &str = "https://fujimod.com/schemas/firmware.schema.json";
@@ -59,10 +61,10 @@ pub struct Soc {
     /// Addressable memory regions owned by this SoC.
     pub memory_regions: Vec<MemoryRegion>,
     /// Address and register blocks exposed by the SoC.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<SocBlock>,
-    /// Interrupt routes between SoC blocks and processor cores.
-    pub interrupts: Vec<InterruptRoute>,
     /// Clock domains exposed by the SoC.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clocks: Vec<ClockDomain>,
     /// Additional family-specific hardware parameters, when specified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -72,18 +74,29 @@ pub struct Soc {
     )]
     pub hardware: Option<crate::soc::SocHardware>,
     /// CPU address-space mappings used to construct a processor graph.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mappings: Vec<AddressMapping>,
     /// DMA address-space mappings used to construct a processor graph.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dma_mappings: Vec<DmaMapping>,
     /// Named hardware-decoder states and supported selections.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decoders: Vec<AddressDecoder>,
-    /// Per-core peripheral mappings into named SoC blocks.
-    pub peripherals: Vec<PeripheralMapping>,
     /// Hardware reset and coprocessor setup facts.
     pub reset: SocReset,
 }
 
 impl Soc {
+    /// The measured byte every DRAM cell holds at power-on, when a camera
+    /// measured one.
+    pub fn power_on_ram_fill(&self) -> Option<u8> {
+        self.memory_regions
+            .iter()
+            .filter(|region| region.kind == MemoryKind::Dram)
+            .find_map(|region| region.power_on_ram_fill.as_ref())
+            .map(|fill| fill.byte)
+    }
+
     /// Validate the record's schema identity and internal references.
     pub fn validate(&self, selected_id: &str) -> Result<(), String> {
         if self.schema != 1 || self.schema_uri != SOC_SCHEMA_URI || self.id != selected_id {
@@ -91,10 +104,74 @@ impl Soc {
         }
         validate_id(&self.id)?;
         let mut processors = BTreeSet::new();
+        let mut affinities = BTreeSet::new();
         for core in &self.processors {
             validate_id(&core.id)?;
+            for evidence in &core.evidence {
+                evidence.validate()?;
+            }
             if !processors.insert(core.id.as_str()) {
                 return Err(format!("SoC {} repeats processor {}", self.id, core.id));
+            }
+            let Some(aprofile) = &core.aprofile else {
+                continue;
+            };
+            let expected = match aprofile {
+                AProfileState::Armv7a { .. } => ProcessorModel::CortexA7,
+                AProfileState::Armv8a { .. } => ProcessorModel::CortexA53,
+            };
+            if core.model != expected {
+                return Err(format!(
+                    "SoC {} processor {} A-profile state does not match its model",
+                    self.id, core.id
+                ));
+            }
+            match aprofile {
+                AProfileState::Armv7a { caches, .. } => {
+                    if caches.l1_data_bytes == 0
+                        || caches.l1_instruction_bytes == 0
+                        || caches.l2_bytes == 0
+                    {
+                        return Err(format!(
+                            "SoC {} processor {} declares an empty cache",
+                            self.id, core.id
+                        ));
+                    }
+                }
+                AProfileState::Armv8a {
+                    affinity,
+                    counter_clock_id,
+                    pmu_clock_id,
+                    ..
+                } => {
+                    if !affinities.insert(*affinity) {
+                        return Err(format!("SoC {} repeats a processor affinity", self.id));
+                    }
+                    for clock in [counter_clock_id, pmu_clock_id] {
+                        if !self.clocks.iter().any(|item| item.id == *clock) {
+                            return Err(format!(
+                                "SoC {} processor {} refers to missing clock {clock}",
+                                self.id, core.id
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        for core in &self.processors {
+            if let Some(clock_id) = &core.clock_id
+                && !self.clocks.iter().any(|clock| clock.id == *clock_id)
+            {
+                return Err(format!(
+                    "SoC {} processor {} refers to missing clock {clock_id}",
+                    self.id, core.id
+                ));
+            }
+            if core.mprofile.is_some() && core.model != ProcessorModel::CortexM4 {
+                return Err(format!(
+                    "SoC {} processor {} M-profile state does not match its model",
+                    self.id, core.id
+                ));
             }
         }
         let mut blocks = BTreeSet::new();
@@ -102,6 +179,22 @@ impl Soc {
             validate_id(&block.id)?;
             if !blocks.insert(block.id.as_str()) {
                 return Err(format!("SoC {} repeats block {}", self.id, block.id));
+            }
+        }
+        // A located block owns its address. Legacy `peripheral-window-*` fallbacks
+        // carry no evidence and stay exempt until each processor's migration
+        // replaces them, but two located blocks may never share a base.
+        let mut located_bases = BTreeMap::new();
+        for block in self
+            .blocks
+            .iter()
+            .filter(|block| !block.evidence.is_empty())
+        {
+            if let Some(other) = located_bases.insert(block.base, block.id.as_str()) {
+                return Err(format!(
+                    "SoC {} blocks {other} and {} share base {:#x}",
+                    self.id, block.id, block.base
+                ));
             }
         }
         let mut mapping_ids = BTreeSet::new();
@@ -125,47 +218,38 @@ impl Soc {
                 ));
             }
         }
-        let mut routes = BTreeSet::new();
-        for route in &self.interrupts {
-            if !cores.contains(route.core.as_str()) || !blocks.contains(route.source_block.as_str())
-            {
-                return Err(format!(
-                    "SoC {} interrupt route has an unresolved core or block",
-                    self.id
-                ));
-            }
-            if let Some(output_id) = &route.output_id {
-                validate_id(output_id)?;
-            }
-            if !routes.insert((
-                route.source_block.as_str(),
-                route.output_id.as_deref(),
-                route.core.as_str(),
-                route.line,
-            )) {
-                return Err(format!(
-                    "SoC {} repeats interrupt output {} line {} for core {}",
-                    self.id,
-                    route
-                        .output_id
-                        .as_deref()
-                        .unwrap_or(route.source_block.as_str()),
-                    route.line,
-                    route.core
-                ));
+        for block in &self.blocks {
+            let mut interrupt_outputs = BTreeSet::new();
+            for interrupt in &block.interrupts {
+                validate_id(&interrupt.output)?;
+                if let Some(core) = &interrupt.core
+                    && !cores.contains(core.as_str())
+                {
+                    return Err(format!(
+                        "SoC {} block {} interrupt output {} names absent core {}",
+                        self.id, block.id, interrupt.output, core
+                    ));
+                }
+                if !interrupt_outputs.insert(interrupt.output.as_str()) {
+                    return Err(format!(
+                        "SoC {} block {} repeats interrupt output {}",
+                        self.id, block.id, interrupt.output
+                    ));
+                }
             }
         }
-        let mut peripheral_addresses = BTreeSet::new();
-        for mapping in &self.peripherals {
-            if !cores.contains(mapping.core.as_str()) || !blocks.contains(mapping.block_id.as_str())
-            {
-                return Err(format!(
-                    "SoC {} peripheral mapping has an unresolved core or block",
-                    self.id
-                ));
-            }
-            if !peripheral_addresses.insert((mapping.core.as_str(), mapping.address)) {
-                return Err(format!("SoC {} repeats a peripheral address", self.id));
+        let mut view_addresses = BTreeSet::new();
+        for block in &self.blocks {
+            for view in &block.views {
+                if !cores.contains(view.core.as_str()) {
+                    return Err(format!(
+                        "SoC {} block {} view names absent core {}",
+                        self.id, block.id, view.core
+                    ));
+                }
+                if !view_addresses.insert((view.core.as_str(), view.address)) {
+                    return Err(format!("SoC {} repeats a block view address", self.id));
+                }
             }
         }
         for decoder in &self.decoders {
@@ -210,6 +294,22 @@ impl Soc {
             }
         }
         for block in &self.blocks {
+            if let Some(ip) = &block.ip {
+                validate_id(ip)?;
+            }
+            if let Some(parent) = &block.parent_block_id {
+                validate_id(parent)?;
+            }
+            crate::ip::validate_register_layout(&block.registers, Some(block.size))?;
+            if !block.registers.is_empty() && block.evidence.is_empty() {
+                return Err(format!(
+                    "SoC {} block {} has a register layout without evidence",
+                    self.id, block.id
+                ));
+            }
+            for evidence in &block.evidence {
+                evidence.validate()?;
+            }
             if let Some(clock_id) = &block.clock_id
                 && !self.clocks.iter().any(|clock| clock.id == *clock_id)
             {
@@ -227,6 +327,356 @@ impl Soc {
                     self.id, block.id
                 ));
             }
+            if let Some(device) = &block.device {
+                if !device.allowed_for(block.kind) {
+                    return Err(format!(
+                        "SoC {} block {} device model is not allowed by its kind",
+                        self.id, block.id
+                    ));
+                }
+                match device {
+                    crate::soc::BlockDevice::Dma {
+                        channels,
+                        request_mux_block_id,
+                        ..
+                    } => {
+                        if !blocks.contains(request_mux_block_id.as_str()) {
+                            return Err(format!(
+                                "SoC {} DMA block {} refers to missing request multiplexer {}",
+                                self.id, block.id, request_mux_block_id
+                            ));
+                        }
+                        if *channels == 0 {
+                            return Err(format!(
+                                "SoC {} DMA block {} has no channels",
+                                self.id, block.id
+                            ));
+                        }
+                    }
+                    crate::soc::BlockDevice::SerialFlash {
+                        aperture_block_id, ..
+                    } => {
+                        if !blocks.contains(aperture_block_id.as_str()) {
+                            return Err(format!(
+                                "SoC {} serial flash block {} refers to missing aperture {}",
+                                self.id, block.id, aperture_block_id
+                            ));
+                        }
+                    }
+                    crate::soc::BlockDevice::ImagingInputBuffer {
+                        sram_region_id,
+                        bank_bytes,
+                        ..
+                    } => {
+                        if !self
+                            .memory_regions
+                            .iter()
+                            .any(|item| item.id == *sram_region_id)
+                            || *bank_bytes == 0
+                        {
+                            return Err(format!(
+                                "SoC {} input buffer {} has invalid SRAM banks",
+                                self.id, block.id
+                            ));
+                        }
+                    }
+                    crate::soc::BlockDevice::GicV2 {
+                        cpu_interface_block_id,
+                        lines,
+                        ..
+                    } => {
+                        if !self.blocks.iter().any(|item| {
+                            item.id == *cpu_interface_block_id
+                                && item.kind == SocBlockKind::InterruptController
+                        }) {
+                            return Err(format!(
+                                "SoC {} GIC block {} refers to missing CPU interface {}",
+                                self.id, block.id, cpu_interface_block_id
+                            ));
+                        }
+                        if *lines == 0 {
+                            return Err(format!(
+                                "SoC {} GIC block {} has no lines",
+                                self.id, block.id
+                            ));
+                        }
+                    }
+                    crate::soc::BlockDevice::GicV3 {
+                        redistributor_block_id,
+                        lines,
+                        ..
+                    } => {
+                        if !self.blocks.iter().any(|item| {
+                            item.id == *redistributor_block_id
+                                && item.kind == SocBlockKind::InterruptController
+                        }) {
+                            return Err(format!(
+                                "SoC {} GIC block {} refers to missing redistributor {}",
+                                self.id, block.id, redistributor_block_id
+                            ));
+                        }
+                        if *lines == 0 {
+                            return Err(format!(
+                                "SoC {} GIC block {} has no lines",
+                                self.id, block.id
+                            ));
+                        }
+                    }
+                    crate::soc::BlockDevice::StillEngine { evidence, .. }
+                    | crate::soc::BlockDevice::KbEngine { evidence, .. }
+                    | crate::soc::BlockDevice::Dsp { evidence, .. } => {
+                        for item in evidence {
+                            item.validate()?;
+                        }
+                    }
+                    crate::soc::BlockDevice::FilterEngine {
+                        memory_types_block_id,
+                        evidence,
+                        ..
+                    } => {
+                        if !blocks.contains(memory_types_block_id.as_str()) {
+                            return Err(format!(
+                                "SoC {} filter engine {} refers to missing memory-type block {}",
+                                self.id, block.id, memory_types_block_id
+                            ));
+                        }
+                        for item in evidence {
+                            item.validate()?;
+                        }
+                    }
+                    crate::soc::BlockDevice::CountdownTimer {
+                        channels,
+                        counter_block_id,
+                        ..
+                    } => {
+                        if !blocks.contains(counter_block_id.as_str()) {
+                            return Err(format!(
+                                "SoC {} countdown timer {} refers to missing counter block {}",
+                                self.id, block.id, counter_block_id
+                            ));
+                        }
+                        if *channels == 0 {
+                            return Err(format!(
+                                "SoC {} countdown timer {} has no channels",
+                                self.id, block.id
+                            ));
+                        }
+                    }
+                    crate::soc::BlockDevice::ControlRequest { request_offset, .. }
+                    | crate::soc::BlockDevice::ControlGroup { request_offset, .. } => {
+                        if *request_offset >= block.size {
+                            return Err(format!(
+                                "SoC {} control block {} has its request word outside its window",
+                                self.id, block.id
+                            ));
+                        }
+                    }
+                    crate::soc::BlockDevice::HdmiTransmitter {
+                        hot_plug_block_id, ..
+                    } => {
+                        if !self.blocks.iter().any(|other| {
+                            &other.id == hot_plug_block_id
+                                && matches!(
+                                    other.device,
+                                    Some(crate::soc::BlockDevice::CableStatus { .. })
+                                )
+                        }) {
+                            return Err(format!(
+                                "SoC {} HDMI transmitter {} names no cable-status block {}",
+                                self.id, block.id, hot_plug_block_id
+                            ));
+                        }
+                    }
+                    crate::soc::BlockDevice::JpegCodec {
+                        memory_type_block_id: Some(memory_type_block_id),
+                        ..
+                    } => {
+                        if !blocks.contains(memory_type_block_id.as_str()) {
+                            return Err(format!(
+                                "SoC {} JPEG block {} refers to missing memory-type block {}",
+                                self.id, block.id, memory_type_block_id
+                            ));
+                        }
+                    }
+                    crate::soc::BlockDevice::UsbCondition { .. }
+                    | crate::soc::BlockDevice::JpegCodec { .. }
+                    | crate::soc::BlockDevice::Display { .. }
+                    | crate::soc::BlockDevice::SerialDma { .. }
+                    | crate::soc::BlockDevice::CompanionDma { .. }
+                    | crate::soc::BlockDevice::SensorCommand { .. }
+                    | crate::soc::BlockDevice::ImagingReceiver { .. }
+                    | crate::soc::BlockDevice::ControlBus { .. }
+                    | crate::soc::BlockDevice::SecondaryBus { .. }
+                    | crate::soc::BlockDevice::Nand { .. }
+                    | crate::soc::BlockDevice::LoaderDma { .. }
+                    | crate::soc::BlockDevice::Decompressor { .. }
+                    | crate::soc::BlockDevice::Usb { .. }
+                    | crate::soc::BlockDevice::UsbPhy { .. }
+                    | crate::soc::BlockDevice::SdHostClock { .. }
+                    | crate::soc::BlockDevice::Gpio { .. }
+                    | crate::soc::BlockDevice::Adc { .. }
+                    | crate::soc::BlockDevice::Dmp { .. }
+                    | crate::soc::BlockDevice::Movdc { .. }
+                    | crate::soc::BlockDevice::IoGroups { .. }
+                    | crate::soc::BlockDevice::Spi { .. }
+                    | crate::soc::BlockDevice::IntervalTimer { .. }
+                    | crate::soc::BlockDevice::RegisterBlock { .. }
+                    | crate::soc::BlockDevice::Pl330 { .. }
+                    | crate::soc::BlockDevice::SerialPort { .. }
+                    | crate::soc::BlockDevice::FaceDetection { .. }
+                    | crate::soc::BlockDevice::SdHost { .. }
+                    | crate::soc::BlockDevice::XppUsb { .. }
+                    | crate::soc::BlockDevice::DisplayOutput { .. }
+                    | crate::soc::BlockDevice::PllClocks { .. }
+                    | crate::soc::BlockDevice::ImagingControl { .. }
+                    | crate::soc::BlockDevice::ImagingStatistics { .. }
+                    | crate::soc::BlockDevice::HdmiTx { .. }
+                    | crate::soc::BlockDevice::FrameSync { .. }
+                    | crate::soc::BlockDevice::ResetGates { .. }
+                    | crate::soc::BlockDevice::DramController { .. }
+                    | crate::soc::BlockDevice::PowerControl { .. }
+                    | crate::soc::BlockDevice::ByteI2c { .. }
+                    | crate::soc::BlockDevice::I2c { .. }
+                    | crate::soc::BlockDevice::XppSd { .. }
+                    | crate::soc::BlockDevice::H264Encoder { .. }
+                    | crate::soc::BlockDevice::Xp5Timer { .. }
+                    | crate::soc::BlockDevice::Xp5TimerExtended { .. }
+                    | crate::soc::BlockDevice::SerialFlashAperture { .. }
+                    | crate::soc::BlockDevice::SerialFlashController { .. }
+                    | crate::soc::BlockDevice::FlashStorageDma { .. }
+                    | crate::soc::BlockDevice::Gates { .. }
+                    | crate::soc::BlockDevice::ClockBanks { .. }
+                    | crate::soc::BlockDevice::PanelPll { .. }
+                    | crate::soc::BlockDevice::GeneralDma { .. }
+                    | crate::soc::BlockDevice::AudioDma { .. }
+                    | crate::soc::BlockDevice::Xp5Gpio { .. }
+                    | crate::soc::BlockDevice::Xp5Adc { .. }
+                    | crate::soc::BlockDevice::Temperature { .. }
+                    | crate::soc::BlockDevice::InterprocessorMailbox { .. }
+                    | crate::soc::BlockDevice::AudioSerial { .. }
+                    | crate::soc::BlockDevice::MemoryConfiguration { .. }
+                    | crate::soc::BlockDevice::DdrPhy { .. }
+                    | crate::soc::BlockDevice::CableStatus { .. }
+                    | crate::soc::BlockDevice::SdInterface { .. }
+                    | crate::soc::BlockDevice::SdhciUhs2 { .. }
+                    | crate::soc::BlockDevice::DisplayOutputLink { .. }
+                    | crate::soc::BlockDevice::Renderer { .. }
+                    | crate::soc::BlockDevice::ImagingPhy { .. }
+                    | crate::soc::BlockDevice::ImagingInput { .. }
+                    | crate::soc::BlockDevice::ImagingResize { .. }
+                    | crate::soc::BlockDevice::ImagingPaf { .. }
+                    | crate::soc::BlockDevice::ImagingPreview { .. }
+                    | crate::soc::BlockDevice::ImagingRifpIo { .. }
+                    | crate::soc::BlockDevice::ImagingRifp { .. }
+                    | crate::soc::BlockDevice::ImagingTnr { .. }
+                    | crate::soc::BlockDevice::ImagingFcnv { .. }
+                    | crate::soc::BlockDevice::ImagingFilterScaler { .. }
+                    | crate::soc::BlockDevice::ImagingRzl2 { .. }
+                    | crate::soc::BlockDevice::ImagingResz { .. }
+                    | crate::soc::BlockDevice::InputCapture { .. }
+                    | crate::soc::BlockDevice::Pl011 { .. }
+                    | crate::soc::BlockDevice::Pl022 { .. }
+                    | crate::soc::BlockDevice::Completion { .. }
+                    | crate::soc::BlockDevice::VideoCodec { .. }
+                    | crate::soc::BlockDevice::ImagingBuffer { .. }
+                    | crate::soc::BlockDevice::BootControl { .. }
+                    | crate::soc::BlockDevice::Xp5ImagingStatistics { .. }
+                    | crate::soc::BlockDevice::ImagingDsp { .. }
+                    | crate::soc::BlockDevice::UnmodeledBusDrain { .. }
+                    | crate::soc::BlockDevice::BankCommand { .. }
+                    | crate::soc::BlockDevice::PowerHold { .. }
+                    | crate::soc::BlockDevice::RegisterStorage { .. } => {}
+                }
+            }
+        }
+        let block_by_id: BTreeMap<_, _> = self
+            .blocks
+            .iter()
+            .map(|block| (block.id.as_str(), block))
+            .collect();
+        let mut children: BTreeMap<&str, Vec<(u64, u64, &str)>> = BTreeMap::new();
+        for block in &self.blocks {
+            let Some(parent_id) = &block.parent_block_id else {
+                continue;
+            };
+            let mut current = parent_id.as_str();
+            let mut seen = BTreeSet::new();
+            loop {
+                if !seen.insert(current) {
+                    return Err(format!(
+                        "SoC {} block {} has a parent cycle",
+                        self.id, block.id
+                    ));
+                }
+                let parent = block_by_id.get(current).ok_or_else(|| {
+                    format!(
+                        "SoC {} block {} refers to missing parent block {current}",
+                        self.id, block.id
+                    )
+                })?;
+                match &parent.parent_block_id {
+                    Some(next) => current = next,
+                    None => break,
+                }
+            }
+            let parent = block_by_id[parent_id.as_str()];
+            let parent_end = parent
+                .base
+                .checked_add(parent.size)
+                .ok_or_else(|| format!("SoC {} block {} extent overflows", self.id, parent.id))?;
+            let child_end = block
+                .base
+                .checked_add(block.size)
+                .ok_or_else(|| format!("SoC {} block {} extent overflows", self.id, block.id))?;
+            if block.base < parent.base || child_end > parent_end {
+                return Err(format!(
+                    "SoC {} block {} lies outside its parent block {parent_id}",
+                    self.id, block.id
+                ));
+            }
+            children
+                .entry(parent_id)
+                .or_default()
+                .push((block.base, child_end, block.id.as_str()));
+        }
+        for (parent_id, mut siblings) in children {
+            siblings.sort_unstable();
+            if siblings.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+                return Err(format!(
+                    "SoC {} blocks nested in {parent_id} overlap",
+                    self.id
+                ));
+            }
+        }
+        let mut has_power_on_fill = false;
+        for region in &self.memory_regions {
+            validate_id(&region.id)?;
+            if let Some(fill) = &region.power_on_ram_fill {
+                if region.kind != MemoryKind::Dram {
+                    return Err(format!(
+                        "SoC {} region {} declares a power-on fill outside DRAM",
+                        self.id, region.id
+                    ));
+                }
+                if has_power_on_fill {
+                    return Err(format!(
+                        "SoC {} declares a power-on fill on more than one region",
+                        self.id
+                    ));
+                }
+                has_power_on_fill = true;
+                fill.evidence.validate()?;
+            }
+            let mut consumers = BTreeSet::new();
+            for consumer in &region.consumers {
+                validate_id(consumer)?;
+                if !consumers.insert(consumer.as_str()) {
+                    return Err(format!(
+                        "SoC {} region {} repeats consumer {consumer}",
+                        self.id, region.id
+                    ));
+                }
+            }
         }
         for mapping in &self.mappings {
             if !cores.contains(mapping.core.as_str()) {
@@ -243,9 +693,6 @@ impl Soc {
                     self.id, write.core
                 ));
             }
-        }
-        if let Some(hardware) = &self.hardware {
-            hardware.validate(self)?;
         }
         Ok(())
     }
@@ -267,16 +714,26 @@ pub struct ProcessorCore {
     /// Implemented processor model.
     pub model: ProcessorModel,
     /// Whether this core leaves reset when the SoC starts, when known.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub released: Option<bool>,
     /// Initial architectural register values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub registers: Vec<RegisterValue>,
+    /// Clock domain supplying this core, when specified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_id: Option<String>,
     /// Optional M-profile hardware state.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mprofile: Option<MProfileState>,
     /// Optional R-profile hardware state.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rprofile: Option<RProfileState>,
+    /// Optional A-profile application-processor state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aprofile: Option<AProfileState>,
+    /// How this core's facts not recorded elsewhere were established.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<crate::provenance::Evidence>,
 }
 
 /// A processor core model supported by the current catalog.
@@ -347,8 +804,9 @@ pub enum ProcessorRegister {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub struct MProfileState {
-    /// CPUID register value presented by the processor.
-    pub cpuid: u32,
+    /// CPUID register value presented by the processor, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpuid: Option<u32>,
     /// Vector-table address after reset.
     pub vector_base: u64,
 }
@@ -371,6 +829,7 @@ pub struct RProfileState {
     /// BTCM state after reset.
     pub btcm: TcmState,
     /// Private, non-coherent write-back L1 data cache, as CCSIDR reports it.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub data_cache: Option<DataCacheGeometry>,
 }
 
@@ -391,6 +850,91 @@ pub struct DataCacheGeometry {
     pub sets: u32,
     /// Associativity.
     pub ways: u32,
+    /// What line traffic costs the processor. A run that times its data
+    /// cache charges these to virtual time; without them it cannot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<DataCacheTiming>,
+}
+
+/// Processor cycles of L1 data-cache line traffic, as camera measurements
+/// fit them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct DataCacheTiming {
+    /// Cycles a load or an allocating store waits for a line fill.
+    pub fill_cycles: u32,
+    /// Cycles a dirty victim's write-back costs.
+    pub write_back_cycles: u32,
+    /// Preload (PLD) linefills the processor keeps in flight at once; a
+    /// preload fills its line without stalling, and every fill takes the one
+    /// memory port in turn. Zero, the default, treats PLD as a no-op.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub preload_fills: u32,
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
+/// A-profile application-processor state, tagged by architecture.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum AProfileState {
+    /// ARMv7-A configuration base and cache capacities.
+    Armv7a {
+        /// Configuration base address presented to the core.
+        configuration_base: u64,
+        /// Declared cache capacities.
+        caches: CacheGeometry,
+    },
+    /// ARMv8-A identification, affinity and architectural timer wiring.
+    Armv8a {
+        /// MIDR_EL1 identification value.
+        midr_el1: u64,
+        /// MPIDR_EL1 affinity value.
+        affinity: u64,
+        /// Clock domain supplying the architectural counter.
+        counter_clock_id: String,
+        /// Clock domain supplying the performance monitor.
+        pmu_clock_id: String,
+        /// Physical architectural timer interrupt line.
+        physical_timer_irq: u32,
+        /// Virtual architectural timer interrupt line.
+        virtual_timer_irq: u32,
+    },
+}
+
+/// Cache capacities declared for an A-profile core.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct CacheGeometry {
+    /// Level-one data-cache capacity.
+    pub l1_data_bytes: u64,
+    /// Level-one instruction-cache capacity.
+    pub l1_instruction_bytes: u64,
+    /// Shared level-two cache capacity.
+    pub l2_bytes: u64,
 }
 
 /// A tightly coupled memory reset state.
@@ -429,6 +973,30 @@ pub struct MemoryRegion {
     pub size: RegionSize,
     /// Hardware memory type.
     pub kind: MemoryKind,
+    /// The byte every cell of this region holds at power-on, when a camera
+    /// measured it, with the evidence for that measurement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_on_ram_fill: Option<PowerOnFill>,
+    /// Devices that consume this region without a register window.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consumers: Vec<String>,
+}
+
+/// A measured power-on fill byte for a memory region or a body's DRAM.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct PowerOnFill {
+    /// The byte every cell holds at power-on.
+    pub byte: u8,
+    /// How the byte was established.
+    pub evidence: Evidence,
 }
 
 /// A memory extent with no repeated body-specific capacity.
@@ -446,6 +1014,9 @@ pub enum RegionSize {
     Bytes { bytes: u64 },
     /// The selected body's declared DRAM capacity.
     BodyDram,
+    /// The selected body's declared DRAM capacity after its first `bytes`,
+    /// which the SoC maps separately.
+    BodyDramAfter { bytes: u64 },
 }
 
 /// Memory technologies exposed by the SoC.
@@ -481,12 +1052,26 @@ pub enum MemoryKind {
 pub struct SocBlock {
     /// Block identity used by bodies and run inputs.
     pub id: String,
+    /// IP record this block instantiates, when the design is shared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "string | null")
+    )]
+    pub ip: Option<String>,
     /// Physical base address of the block.
     pub base: u64,
     /// Addressable block size in bytes.
     pub size: u64,
     /// Block's modeled hardware category.
     pub kind: SocBlockKind,
+    /// Containing block, when this block is nested in a larger controller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "string | null")
+    )]
+    pub parent_block_id: Option<String>,
     /// Processor core directly served by this block, for per-core interrupt controllers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
@@ -495,8 +1080,147 @@ pub struct SocBlock {
     )]
     pub processor_core_id: Option<String>,
     /// Clock domain supplying this block, when specified.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock_id: Option<String>,
+    /// Device domain that serves this block, when the design assigns one.
+    ///
+    /// A domain is a separate bus in the emulator; the shared board bus keeps
+    /// every block without this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    /// Per-core addresses where processors see this block.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<SocBlockView>,
+    /// Interrupt outputs raised by this block.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interrupts: Vec<SocBlockInterrupt>,
+    /// Device model and its typed parameters, when declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "BlockDevice | null")
+    )]
+    pub device: Option<crate::soc::BlockDevice>,
+    /// Register layout of a block with no IP record.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registers: Vec<crate::ip::BlockRegister>,
+    /// How the block's facts were established.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<crate::provenance::Evidence>,
+}
+
+/// One block record file under `soc/<id>/blocks/`: the block's fields beside
+/// its schema identity.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct SocBlockRecord {
+    /// Stable schema URI for a block record.
+    #[serde(rename = "$schema")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "\"https://fujimod.com/schemas/soc-block.schema.json\"")
+    )]
+    pub schema_uri: String,
+    /// Block record version.
+    pub schema: u32,
+    /// The block's facts.
+    #[serde(flatten)]
+    pub block: SocBlock,
+}
+
+impl SocBlockRecord {
+    /// Check the record version, position identity and block identity.
+    pub fn validate(&self, file_id: &str) -> Result<(), String> {
+        if self.schema != 1 || self.schema_uri != SOC_BLOCK_SCHEMA_URI {
+            return Err(format!("block {file_id} schema or version differs"));
+        }
+        if self.block.id != file_id {
+            return Err(format!(
+                "block file {file_id} declares identity {}",
+                self.block.id
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl SocBlock {
+    /// Refuse a run overlay change to a fact that is not a declared stand-in.
+    pub fn require_stand_in_override(&self, field: &str) -> Result<(), String> {
+        if self
+            .evidence
+            .iter()
+            .any(crate::provenance::Evidence::permits_override)
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "run overlay changes block {} {field}, whose evidence is not a stand-in",
+                self.id
+            ))
+        }
+    }
+}
+
+/// One processor core's address window into a SoC block.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct SocBlockView {
+    /// Processor core using this view.
+    pub core: String,
+    /// Processor-visible address.
+    pub address: u64,
+    /// Offset in the block for a subwindow, when nonzero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "number | null")
+    )]
+    pub offset: Option<u64>,
+}
+
+/// One interrupt output raised by a SoC block.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct SocBlockInterrupt {
+    /// Named output or channel within the block.
+    pub output: String,
+    /// Interrupt-controller line raised by the output.
+    pub line: u32,
+    /// Processor core receiving a fixed route; absent when the controller selects it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "string | null")
+    )]
+    pub core: Option<String>,
+    /// Pad level that asserts a pin output's line; absent when the line follows the active
+    /// level of the body signal wired to the pad.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "boolean | null")
+    )]
+    pub asserted_level: Option<bool>,
 }
 
 /// Hardware block categories represented in the catalog.
@@ -539,30 +1263,10 @@ pub enum SocBlockKind {
     ClockController,
     /// Memory controller.
     MemoryController,
+    /// Audio serial controller.
+    AudioController,
     /// Addressable register window with no assigned functional category.
     AddressWindow,
-}
-
-/// A routed interrupt line.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
-#[cfg_attr(
-    all(target_arch = "wasm32", not(target_os = "emscripten")),
-    derive(tsify::Tsify),
-    tsify(hashmap_as_object, missing_as_null)
-)]
-pub struct InterruptRoute {
-    /// Processor core receiving the interrupt.
-    pub core: String,
-    /// Interrupt line number on the processor core.
-    pub line: u32,
-    /// SoC block producing the interrupt.
-    pub source_block: String,
-    /// Named output or channel within the source block, when known.
-    #[serde(default)]
-    pub output_id: Option<String>,
 }
 
 /// A SoC clock domain.
@@ -579,10 +1283,10 @@ pub struct ClockDomain {
     /// Clock-domain identity.
     pub id: String,
     /// Clock frequency in hertz, when known.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frequency_hz: Option<u64>,
     /// Parent clock-domain identity, when present.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
 }
 
@@ -687,32 +1391,6 @@ pub struct DecoderChoice {
     pub selection: DecoderSelection,
 }
 
-/// A per-core view into a named SoC block.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
-#[cfg_attr(
-    all(target_arch = "wasm32", not(target_os = "emscripten")),
-    derive(tsify::Tsify),
-    tsify(hashmap_as_object, missing_as_null)
-)]
-pub struct PeripheralMapping {
-    /// Processor core using this peripheral window.
-    pub core: String,
-    /// SoC block identity exposed through this window.
-    pub block_id: String,
-    /// Processor-visible address.
-    pub address: u64,
-    /// Offset in the selected block for a subwindow, when nonzero.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(target_os = "emscripten")),
-        tsify(type = "number | null")
-    )]
-    pub offset: Option<u64>,
-}
-
 /// Hardware state applied when a SoC leaves reset.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -725,9 +1403,10 @@ pub struct PeripheralMapping {
 )]
 pub struct SocReset {
     /// Optional secondary-core release register.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<CoreRelease>,
     /// Coprocessor register writes applied during reset.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coprocessor_writes: Vec<CoprocessorWrite>,
 }
 
@@ -814,6 +1493,10 @@ pub struct Body {
         tsify(type = "number | null")
     )]
     pub dram_bytes: Option<u64>,
+    /// The byte this body's DRAM holds at power-on, when a camera measured a
+    /// value that differs from its processor's DRAM region.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_on_ram_fill: Option<PowerOnFill>,
     /// Optional body-specific physical attachments and signal routing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
@@ -825,33 +1508,50 @@ pub struct Body {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ram_regions: Vec<BodyRamRegion>,
     /// Optional installed NAND geometry.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nand: Option<NandGeometry>,
     /// Optional sensor assembly and its physical characteristics.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensor: Option<SensorAssembly>,
     /// Optional lens assembly and its physical characteristics.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lens: Option<LensAssembly>,
     /// Optional display assembly and its physical characteristics.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<DisplayAssembly>,
     /// Optional MCU endpoint and its body-specific serial wiring.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub microcontroller: Option<MicrocontrollerAssembly>,
     /// Optional power-controller endpoint and its body-specific wiring.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub power_control: Option<PowerControlAssembly>,
+    /// The power supply and external inputs used for cold reconstruction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_supply: Option<PowerSupplyBinding>,
     /// Optional removable-card slot and its body-specific contacts.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_slot: Option<CardSlotAssembly>,
+    /// The removable storage slots the body has, in the order the camera
+    /// numbers them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub storage_slots: Vec<StorageSlot>,
+    /// Storage resources and physical RAM ranges that survive loss of power.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub durable_media: Vec<DurableMedium>,
     /// Physical control-bus devices installed in this body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub control_bus_chips: Vec<ControlBusChip>,
     /// Declared physical control and peripheral connections.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<BodyConnection>,
     /// Reusable part identities installed in this body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<String>,
+    /// Processor blocks this board leaves unconnected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub absent_blocks: Vec<String>,
     /// Physical links between named body connections and SoC blocks or parts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wiring: Vec<BodyWiring>,
 }
 
@@ -865,6 +1565,9 @@ impl Body {
         validate_id(&self.soc_id)?;
         if self.dram_bytes == Some(0) {
             return Err(format!("body {} has no DRAM capacity", self.id));
+        }
+        if let Some(fill) = &self.power_on_ram_fill {
+            fill.evidence.validate()?;
         }
         if let Some(hardware) = &self.hardware {
             hardware.validate(self)?;
@@ -901,11 +1604,91 @@ impl Body {
                 self.id
             ));
         }
+        let mut slots = BTreeSet::new();
+        for slot in &self.storage_slots {
+            if !slots.insert(slot.id) || slot.basis.trim().is_empty() {
+                return Err(format!(
+                    "body {} repeats a storage slot or declares one without a basis",
+                    self.id
+                ));
+            }
+        }
+        let mut durable_resources = Vec::new();
+        let mut retained_ram = Vec::new();
+        for medium in &self.durable_media {
+            match medium {
+                DurableMedium::Card { resource }
+                | DurableMedium::Nand { resource }
+                | DurableMedium::Flash { resource } => {
+                    durable_resources.push(resource.as_str());
+                }
+                DurableMedium::Ram { base, bytes } => {
+                    let end = base
+                        .checked_add(*bytes)
+                        .filter(|end| end > base)
+                        .ok_or("invalid retained RAM range")?;
+                    retained_ram.push((*base, end));
+                }
+            }
+        }
+        unique_ids(durable_resources, "durable resource")?;
+        if let Some(supply) = &self.power_supply {
+            validate_id(&supply.resource)?;
+            if let Some(gpio) = &supply.gpio_hold {
+                validate_id(gpio)?;
+                if supply.hold_clock.is_some() || supply.serial_hold.is_some() {
+                    return Err(format!("body {} has multiple supply hold sources", self.id));
+                }
+            }
+            if let Some(controller) = &supply.alarm_controller {
+                validate_id(controller)?;
+            }
+            if let Some(clock) = &supply.hold_clock {
+                validate_id(clock)?;
+            }
+            if let Some(serial) = &supply.serial_hold {
+                validate_id(&serial.controller)?;
+                let registers = &serial.retained_registers;
+                let distinct = registers.iter().collect::<BTreeSet<_>>();
+                if supply.hold_clock.is_some()
+                    || serial.register >= 0x80
+                    || registers.iter().any(|&register| register >= 0x80)
+                    || distinct.len() != registers.len()
+                    || serial.loader_offset.is_some() && registers.is_empty()
+                {
+                    return Err(format!(
+                        "body {} has an invalid serial supply hold",
+                        self.id
+                    ));
+                }
+            }
+            unique_ids(
+                supply.logic_inputs.iter().map(String::as_str),
+                "retained logic input",
+            )?;
+            if let Some(switch) = &supply.switch {
+                validate_id(&switch.control)?;
+                validate_id(&switch.on)?;
+            }
+        }
+        retained_ram.sort_unstable();
+        if retained_ram.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+            return Err(format!("body {} has overlapping retained RAM", self.id));
+        }
         unique_ids(self.parts.iter().map(String::as_str), "body part")?;
+        unique_ids(
+            self.absent_blocks.iter().map(String::as_str),
+            "body absent block",
+        )?;
         unique_ids(
             self.connections.iter().map(|item| item.id.as_str()),
             "body connection",
         )?;
+        for connection in &self.connections {
+            if let Some(evidence) = &connection.evidence {
+                evidence.validate()?;
+            }
+        }
         unique_ids(
             self.control_bus_chips.iter().map(|item| item.id.as_str()),
             "control-bus endpoint",
@@ -1010,6 +1793,93 @@ pub struct BodyRamRegion {
     pub kind: MemoryKind,
 }
 
+/// A constructed supply and the external inputs that cross a cold boot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct PowerSupplyBinding {
+    pub resource: String,
+    /// Connect a switch-wake supply to this EXR II clock's supply-hold output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold_clock: Option<String>,
+    /// SoC GPIO block whose declared latch releases this XP5 rail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpio_hold: Option<String>,
+    /// SoC serial controller carrying the XP5 wake-alarm part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alarm_controller: Option<String>,
+    /// Connect the supply to a write on the body's checksum serial controller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial_hold: Option<SerialSupplyHold>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<PowerSwitchBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logic_inputs: Vec<String>,
+}
+
+/// Checksum power-controller registers that act on the external supply.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct SerialSupplyHold {
+    /// SoC block carrying the power-controller endpoint.
+    pub controller: String,
+    pub register: u8,
+    pub off_value: u16,
+    /// Register words kept by the external power-controller part.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retained_registers: Vec<u8>,
+    /// Byte offset in the loader handoff block where the boot loader places the
+    /// retained registers, as little-endian words in declared order, at power-on.
+    /// An application start has no loader, so the emulator copies them there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loader_offset: Option<u64>,
+}
+
+/// The physical control and position connected to the supply's wake input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct PowerSwitchBinding {
+    pub control: String,
+    pub on: String,
+}
+
+/// A storage resource or RAM range that survives loss of power.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum DurableMedium {
+    /// External card slot. A run may omit its controller.
+    Card { resource: String },
+    /// Internal NAND.
+    Nand { resource: String },
+    /// Internal flash storage exposed through a flash aperture or controller.
+    Flash { resource: String },
+    /// Retained physical RAM range, including any bytes outside CPU mappings.
+    Ram { base: u64, bytes: u64 },
+}
+
 /// NAND geometry installed in a camera body or storage part.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1047,7 +1917,7 @@ pub struct SensorAssembly {
     /// Body connection identity carrying sensor control and data signals.
     pub connection_id: String,
     /// Body-specific serial control-bus endpoint, when documented.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_bus: Option<ControlBusAttachment>,
 }
 
@@ -1091,7 +1961,7 @@ pub struct SensorRaster {
     /// Active image area as `[x, y, width, height]`.
     pub image_area: [u32; 4],
     /// Sensor clock frequency in hertz when known.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pixel_clock_hz: Option<u64>,
 }
 
@@ -1124,6 +1994,7 @@ pub struct SensorRadiometry {
     /// Invalid readouts while a sensor drive-mode change acquires sync.
     pub mode_change_frames: u8,
     /// Full preview readout field in sensor command-window coordinates.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub preview_field: Option<[u32; 2]>,
     /// Lens projection onto the sensor.
     pub projection: SensorProjection,
@@ -1232,15 +2103,15 @@ pub struct LensAssembly {
     /// Body-specific pulse-controller wiring for this lens.
     pub pulse: PulseInterface,
     /// Documented aperture positions and their optical output.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iris: Option<IrisOptics>,
     /// Documented focus-axis response.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<FocusAxis>,
     /// Body connections wired to motor home switches.
     pub home_connections: Vec<LensHomeConnection>,
     /// Body connection wired to the optional rotary encoder.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoder_connection_id: Option<String>,
 }
 
@@ -1348,7 +2219,7 @@ pub struct DisplayAssembly {
     /// Body connection identity carrying display data.
     pub connection_id: String,
     /// Body-specific serial wiring for this panel.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<SerialRoute>,
 }
 
@@ -1428,6 +2299,60 @@ pub struct CardSlotAssembly {
     pub controller_id: Option<String>,
 }
 
+/// One removable storage slot of a body.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct StorageSlot {
+    /// The slot's name in an open request.
+    pub id: StorageSlotId,
+    /// The slot's label on the body, when the body labels its slots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "string | null")
+    )]
+    pub label: Option<String>,
+    /// Where the slot comes from: the camera's published specification, or
+    /// for a synthetic body, why it has the slot.
+    pub basis: String,
+}
+
+/// The kind and place of a removable storage slot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub enum StorageSlotId {
+    /// The first SD card slot.
+    SdCard,
+    /// The second SD card slot.
+    #[serde(rename = "sd_card_2")]
+    SdCard2,
+    /// The CFexpress Type B slot.
+    CfexpressCard,
+}
+
+impl StorageSlotId {
+    /// The slot's name in an open request.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SdCard => "sd_card",
+            Self::SdCard2 => "sd_card_2",
+            Self::CfexpressCard => "cfexpress_card",
+        }
+    }
+}
+
 /// Display orientation relative to the camera body.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1462,7 +2387,11 @@ pub struct BodyConnection {
     /// Physical connection category.
     pub kind: ConnectionKind,
     /// Electrical or physical signals carried by the connection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub signals: Vec<ConnectionSignal>,
+    /// How the wiring was established, when it is not inherited from a part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<Evidence>,
 }
 
 /// Physical connection categories.
@@ -1524,6 +2453,7 @@ pub enum ConnectionSignal {
     Adc {
         channel: u8,
         #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
         threshold: Option<u16>,
     },
     /// A named SoC block signal.
@@ -1539,12 +2469,20 @@ pub enum ConnectionSignal {
     },
     /// Direct interrupt wire to a processor interrupt-controller input.
     Interrupt { controller_id: String, line: u32 },
+    /// One countdown-timer channel driven as a quadrature input.
+    CountdownTimer {
+        block_id: String,
+        channel: u8,
+        rest_phase: u8,
+    },
     /// Contact reported as bits of a register read through a serial controller.
     SerialStatus {
         block_id: String,
         register: u8,
-        mask: u8,
+        mask: u16,
     },
+    /// A contact on a mounted X-mount lens's physical aperture ring.
+    LensApertureRing,
 }
 
 /// Named control signals carried by SoC blocks.
@@ -1584,6 +2522,9 @@ pub struct BodyWiring {
     pub target_id: String,
     /// Named signal carried by the wire.
     pub signal: WireSignal,
+    /// Seven-bit address of the target on a control bus, for a wire from a bus controller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<u8>,
 }
 
 /// Named physical wire types.
@@ -1768,6 +2709,145 @@ impl Part {
                 ));
             }
         }
+        if let PartModel::Peripheral { interface } = &self.model {
+            match interface {
+                crate::assembly::PeripheralPart::PowerController {
+                    registers,
+                    transport,
+                    port_detection,
+                    wake_alarm,
+                } => {
+                    let mut taken = [false; 128];
+                    for row in registers {
+                        if row.count == 0 || u16::from(row.first) + u16::from(row.count) > 128 {
+                            return Err(format!(
+                                "power controller {} has an invalid register range",
+                                self.id
+                            ));
+                        }
+                        for register in row.first..row.first + row.count {
+                            if std::mem::replace(&mut taken[usize::from(register)], true) {
+                                return Err(format!(
+                                    "power controller {} repeats register {register}",
+                                    self.id
+                                ));
+                            }
+                        }
+                        row.evidence.validate()?;
+                    }
+                    if let Some(port) = port_detection
+                        && (port.accept_mask == 0
+                            || port.accept_value & !port.accept_mask != 0
+                            || u16::from(port.request_register) >= 128
+                            || u16::from(port.result_register) >= 128
+                            || !taken[usize::from(port.request_register)]
+                            || !taken[usize::from(port.result_register)])
+                    {
+                        return Err(format!(
+                            "power controller {} has an invalid port detection",
+                            self.id
+                        ));
+                    }
+                    if let Some(alarm) = wake_alarm {
+                        if [alarm.seconds_low, alarm.seconds_high, alarm.enable]
+                            .iter()
+                            .any(|register| *register >= 128)
+                            || alarm.seconds_low == alarm.seconds_high
+                            || [alarm.seconds_low, alarm.seconds_high].contains(&alarm.enable)
+                        {
+                            return Err(format!(
+                                "power controller {} has an invalid wake alarm",
+                                self.id
+                            ));
+                        }
+                        alarm.evidence.validate()?;
+                    }
+                    if let Some(crate::assembly::PowerControllerTransport::ChecksumPowerSpi {
+                        register_mask,
+                        write_mask,
+                        data_bytes,
+                        request_sum,
+                    }) = transport
+                        && (*register_mask == 0
+                            || write_mask & register_mask != 0
+                            || *data_bytes != 2
+                            || *request_sum != 0xff)
+                    {
+                        return Err(format!(
+                            "power controller {} has an invalid checksum transport",
+                            self.id
+                        ));
+                    }
+                }
+                crate::assembly::PeripheralPart::SerialNorFlash {
+                    sampling: Some(sampling),
+                    ..
+                } => {
+                    if sampling.sample_first > sampling.sample_last || sampling.sample_last > 15 {
+                        return Err(format!(
+                            "serial NOR part {} has an invalid sample window",
+                            self.id
+                        ));
+                    }
+                    sampling.evidence.validate()?;
+                }
+                crate::assembly::PeripheralPart::XMountLens { lens } => {
+                    use crate::assembly::XMountLensSource;
+                    let optics = &lens.optics;
+                    let records = &lens.records;
+                    let invented = lens.source == XMountLensSource::Invented;
+                    if lens.name.trim().is_empty()
+                        || lens.timing.startup_us == 0
+                        || lens.timing.busy_us == 0
+                        || lens.timing.operation_us == 0
+                        || !optics.focal_mm.iter().all(|f| f.is_finite() && *f > 0.0)
+                        || !optics.widest_f.iter().all(|f| f.is_finite() && *f >= 1.0)
+                        || !optics.smallest_f.is_finite()
+                        || optics.smallest_f < optics.widest_f[0].max(optics.widest_f[1])
+                        || optics.closest_focus_cm == 0
+                        || records.identification.is_empty()
+                        || invented != lens.identity.is_some()
+                        || records.catalogs.iter().enumerate().any(|(index, catalog)| {
+                            catalog.selector > 15
+                                || catalog.attributes > 31
+                                || catalog.data.is_empty()
+                                || records.catalogs[..index]
+                                    .iter()
+                                    .any(|other| other.selector == catalog.selector)
+                        })
+                        || lens.link.replies.iter().enumerate().any(|(index, reply)| {
+                            reply.family == 0
+                                || reply.family > 0x1ff
+                                || lens.link.replies[..index]
+                                    .iter()
+                                    .any(|other| other.family == reply.family)
+                        })
+                    {
+                        return Err(format!("X-mount lens part {} is invalid", self.id));
+                    }
+                }
+                crate::assembly::PeripheralPart::ImageSensor {
+                    read_gate,
+                    standby_gate,
+                    generator_timing,
+                    still_optical_black: _,
+                    basis,
+                } if read_gate
+                    .iter()
+                    .chain(standby_gate)
+                    .any(|gate| gate.mask == 0)
+                    || generator_timing.as_ref().is_some_and(|timing| {
+                        timing.readouts.is_empty()
+                            || timing.readouts.contains(&0)
+                            || timing.clock_hz == 0
+                    })
+                    || basis.trim().is_empty() =>
+                {
+                    return Err(format!("image sensor part {} is invalid", self.id));
+                }
+                _ => {}
+            }
+        }
         Ok(())
     }
 }
@@ -1805,10 +2885,10 @@ pub enum PartModel {
         /// Lens motors and their travel/response mechanics.
         motors: Vec<LensMotor>,
         /// Optional physical encoder input.
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         encoder: Option<PartEncoder>,
         /// Optional zoom mechanism.
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         zoom: Option<ZoomMechanism>,
     },
     /// A multi-pin contact actuator.
@@ -1833,6 +2913,7 @@ pub enum PartModel {
         clock_registers: RegisterRange,
         /// Status register exposed by the endpoint, when present.
         #[serde(default)]
+        #[serde(skip_serializing_if = "Option::is_none")]
         status_register: Option<u32>,
         /// Other explicitly initialized register addresses accepted by a run.
         initial_registers: Vec<u32>,
@@ -1876,13 +2957,13 @@ pub enum PartModel {
     /// A display panel endpoint.
     DisplayPanel {
         /// Display raster width in pixels.
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         width: Option<u32>,
         /// Display raster height in pixels.
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         height: Option<u32>,
         /// Display orientation relative to the body.
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         orientation: Option<DisplayOrientation>,
         /// Display endpoint serial protocol.
         serial: SerialOutputKind,
@@ -1893,6 +2974,23 @@ pub enum PartModel {
     Peripheral {
         /// Closed protocol model for the endpoint.
         interface: crate::assembly::PeripheralPart,
+    },
+    /// A motor-driven contact cam with a release latch. The attachment's
+    /// initial position is its run time at reset.
+    ContactCam {
+        /// Drive value that runs the motor.
+        run_drive: u32,
+        /// Drive values that hold the cam still.
+        hold_drives: Vec<u32>,
+        /// Hold drives under which a release input edge releases the latch.
+        release_drives: Vec<u32>,
+        /// Contact states along motor run time, ascending from 0; the last
+        /// is the release latch.
+        positions: Vec<ContactCamPosition>,
+        /// Run time past the latch tolerated before the drive stops.
+        latch_overrun_ticks: u64,
+        /// Release input edge to the return to run time 0.
+        release_ticks: u64,
     },
 }
 
@@ -1996,7 +3094,7 @@ pub struct LensMotor {
     /// Settling time after motion stops.
     pub settle_ticks: u64,
     /// Optional home-switch pin and threshold.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<HomeSwitch>,
 }
 
@@ -2108,6 +3206,23 @@ pub struct ContactPosition {
     pub contacts: Vec<bool>,
 }
 
+/// A contact cam position along motor run time and its contact states.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct ContactCamPosition {
+    /// Motor run time at which these contact states begin.
+    pub run_ticks: u64,
+    /// Resulting contact states.
+    pub contacts: Vec<bool>,
+}
+
 /// A serial bus route to a physical endpoint.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2128,7 +3243,7 @@ pub struct SerialRoute {
     /// Body connection driving chip select.
     pub select_connection_id: String,
     /// Serial clock frequency in hertz, when known.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock_hz: Option<u64>,
     /// Word width in bits.
     pub word_bits: u8,
@@ -2217,6 +3332,50 @@ impl ContentIdentity {
     }
 }
 
+/// Measured calibration of the emulator's picture pipeline for one firmware.
+///
+/// The model's stages (the gain row, the group 13 wrapper, the luma filter, the extra-colour
+/// and selective-colour blocks, the radial lens-shading table and the first-set 3D table) are
+/// read from the registers the firmware programs, so the same model runs on every body. This
+/// record holds only what a body's registers cannot tell: the level the camera applies to a
+/// RAW the still channel did not record, and the lens-shading field to use when the registers
+/// carry no radial table.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct PictureCalibration {
+    /// Level gain E of a card RAW (a RAW the still channel did not record): the 14-bit
+    /// linear level of a sample before the programmed pipeline is `clip(round(lin_raw * E),
+    /// 0, 16383)`.
+    pub card_raw_level_gain: f64,
+    /// Coefficients `(c1, c2, c3, c4, c5)` of the quadratic lens-shading field
+    /// `exp(c1 u + c2 v + c3 u^2 + c4 v^2 + c5 u v)` on the sensor frame (`u`, `v` running
+    /// -1..1), applied only when the firmware's register words carry no radial shading table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_raw_shading: Option<[f64; 5]>,
+}
+
+impl PictureCalibration {
+    /// Validate the calibration ranges.
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.card_raw_level_gain.is_finite() && self.card_raw_level_gain > 0.0) {
+            return Err("picture calibration level gain must be a positive number".into());
+        }
+        if let Some(shading) = self.card_raw_shading
+            && shading.iter().any(|c| !c.is_finite())
+        {
+            return Err("picture calibration shading coefficients must be finite".into());
+        }
+        Ok(())
+    }
+}
+
 /// A named firmware version and the content identities needed to run it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2243,18 +3402,36 @@ pub struct Firmware {
     pub body_id: String,
     /// Human-readable firmware version string.
     pub version: String,
+    /// How the firmware starts: the entry a camera opens it through.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "RunStart | null")
+    )]
+    pub start: Option<fujimod_catalog_run_inputs::RunStart>,
+    /// The DRAM address space the firmware's own memory plan reaches, for a
+    /// body whose installed capacity is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "RunDramAddressSpace | null")
+    )]
+    pub dram_address_space: Option<fujimod_catalog_run_inputs::RunDramAddressSpace>,
     /// Firmware update content, when distributed for this version.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<ContentIdentity>,
     /// Boot ROM content and its physical load address, when applicable.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boot_rom: Option<BootRomIdentity>,
     /// Firmware installation and loader facts consumed by the emulator.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installation: Option<FirmwareInstallation>,
     /// Generated observation facts consumed by supported runs.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generated_facts: Option<FirmwareGeneratedFacts>,
+    /// Release mechanism this build uses, when the layouts do not vary it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_release: Option<crate::profiles::ResetRelease>,
     /// Located boot, device and persistent-storage layout facts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
@@ -2262,6 +3439,16 @@ pub struct Firmware {
         tsify(type = "FirmwareLayouts | null")
     )]
     pub layouts: Option<crate::firmware::FirmwareLayouts>,
+    /// Measured calibration of the emulator's picture pipeline for this firmware, when one
+    /// was measured on the camera. An option: without it the emulator runs the generic
+    /// model (no level gain, no fitted shading field). Which stages run is never selected
+    /// here; the registers the firmware programs decide that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "emscripten")),
+        tsify(type = "PictureCalibration | null")
+    )]
+    pub picture_calibration: Option<PictureCalibration>,
 }
 
 impl Firmware {
@@ -2274,6 +3461,9 @@ impl Firmware {
         validate_id(&self.body_id)?;
         if let Some(content) = &self.update {
             content.validate()?;
+        }
+        if let Some(address_space) = &self.dram_address_space {
+            address_space.validate()?;
         }
         if let Some(boot_rom) = &self.boot_rom {
             boot_rom.content.validate()?;
@@ -2330,6 +3520,22 @@ impl Firmware {
         {
             return Err("remote facts differ from firmware identity".into());
         }
+        if let Some(layouts) = &self.layouts {
+            for (profile_name, profile) in &layouts.profiles {
+                if let Some(cpus) = &profile.cpu {
+                    for cpu in cpus {
+                        cpu.validate().map_err(|error| {
+                            format!("firmware {} profile {profile_name}: {error}", self.id)
+                        })?;
+                    }
+                }
+            }
+        }
+        if let Some(calibration) = &self.picture_calibration {
+            calibration
+                .validate()
+                .map_err(|error| format!("firmware {}: {error}", self.id))?;
+        }
         Ok(())
     }
 }
@@ -2352,7 +3558,7 @@ pub struct BootRomIdentity {
 }
 
 /// The flash layout used to install a firmware update.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
@@ -2365,9 +3571,10 @@ pub struct FirmwareInstallation {
     /// Offset from the update input to the flash image.
     pub flash_offset: u64,
     /// Named executable entry addresses consumed by firmware tooling.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub entry_labels: BTreeMap<String, String>,
     /// Loader validation entry and the mapped sections required by the loader.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loader_validation: Option<FirmwareLoaderValidation>,
     /// Named sections in the installed firmware image.
     pub image_sections: Vec<FirmwareImageSection>,
@@ -2410,7 +3617,7 @@ pub struct FirmwareImageSection {
     /// SHA-256 of the mapped section.
     pub sha256: String,
     /// Native flash offset, when identified.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_flash_offset: Option<u64>,
 }
 
@@ -2426,7 +3633,7 @@ pub struct FirmwareImageSection {
 )]
 pub struct FirmwareGeneratedFacts {
     /// Layouts and declarations used by remote camera control.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "Option<fujimod_catalog_remote::FirmwareFacts>")
@@ -2437,7 +3644,7 @@ pub struct FirmwareGeneratedFacts {
     )]
     pub remote: Option<serde_json::Value>,
     /// Firmware configuration-block location.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "Option<fujimod_catalog_controls::facts::ConfigurationLocation>")
@@ -2448,7 +3655,7 @@ pub struct FirmwareGeneratedFacts {
     )]
     pub cfgdata_location: Option<serde_json::Value>,
     /// Additional playback UI mode values.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "Option<fujimod_catalog_controls::facts::AdditionalUiModes>")
@@ -2459,10 +3666,10 @@ pub struct FirmwareGeneratedFacts {
     )]
     pub additional_ui_modes: Option<serde_json::Value>,
     /// Firmware menu-cursor structure base address.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub menu_cursor: Option<u64>,
     /// Logical keys used by menu controls.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "Option<fujimod_catalog_controls::facts::MenuKeys>")
@@ -2473,7 +3680,7 @@ pub struct FirmwareGeneratedFacts {
     )]
     pub menu_keys: Option<serde_json::Value>,
     /// Uncached alias used to access RAM addresses.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uncached_alias: Option<u64>,
     /// Hash-identified firmware address ranges used for identity checks.
     #[cfg_attr(
@@ -2484,9 +3691,10 @@ pub struct FirmwareGeneratedFacts {
         all(target_arch = "wasm32", not(target_os = "emscripten")),
         tsify(type = "unknown[]")
     )]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub identity_checks: Vec<serde_json::Value>,
     /// Addresses and values used to observe firmware readiness.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "Option<fujimod_catalog_remote::FirmwareObservation>")
@@ -2527,6 +3735,7 @@ pub struct ResolvedSelection {
         all(target_arch = "wasm32", not(target_os = "emscripten")),
         tsify(type = "PhysicalControls | null")
     )]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub physical_controls: Option<serde_json::Value>,
     /// The firmware's generated located inputs, when generated.
     #[serde(default)]
@@ -2540,37 +3749,43 @@ pub struct ResolvedSelection {
     )]
     pub control_ids: Option<serde_json::Value>,
     /// Stock first-start menus, when located for this firmware.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_start: Option<crate::first_start::FirstStartMenu>,
     /// Exact stock scene names and their firmware-specific IDs.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_scene_names: Option<crate::ui_scene_names::UiSceneNames>,
+    /// Where the firmware keeps the state that says the camera is at REC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rec_readiness: Option<crate::rec_readiness::RecReadiness>,
+    /// How an X-Processor 4 or X-Processor Pro application starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application_startup: Option<crate::application_startup::ApplicationStartup>,
     /// Exact stock setting names and their firmware-specific IDs.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_setting_names: Option<crate::ui_setting_names::UiSettingNames>,
     /// Located stock event category codes.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_event_codes: Option<crate::ui_event_codes::UiEventCodes>,
     /// Stock diagnostic bulk reads, when located for this firmware.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bulk: Option<fujimod_catalog_bulk::FirmwareBulk>,
     /// Stock runtime allocation, cache and callback mechanisms.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution: Option<fujimod_catalog_execution::FirmwareExecution>,
     /// Stock restart over debug USB, when located for this firmware.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart: Option<fujimod_catalog_restart::FirmwareRestart>,
     /// Optional card files over the debug link, when located for this firmware.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_files: Option<fujimod_catalog_card::FirmwareCard>,
     /// Settings-bank layout, when located for this firmware.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<fujimod_catalog_settings::FirmwareSettings>,
     /// Stock flash-read contract, when located for this firmware.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flash: Option<crate::capture::FirmwareFlash>,
     /// Safely readable state regions, when established for this selection.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<crate::capture::FirmwareState>,
 }
 
@@ -2579,28 +3794,42 @@ pub struct ResolvedSelection {
 pub struct ReferenceCatalog {
     firmware_versions: Vec<crate::firmware_versions::FirmwareVersion>,
     socs: BTreeMap<String, Soc>,
+    ips: BTreeMap<String, crate::ip::Ip>,
     parts: BTreeMap<String, Part>,
     bodies: BTreeMap<String, Body>,
     firmwares: BTreeMap<String, Firmware>,
     /// Hand-authored physical controls, keyed by body identity.
     physical_controls: BTreeMap<String, serde_json::Value>,
-    /// Generated located inputs, keyed by firmware identity.
+    /// Generated located inputs, keyed by firmware identity, with their
+    /// hand-authored links applied.
     control_ids: BTreeMap<String, serde_json::Value>,
+    /// Hand-authored links to located inputs, keyed by firmware identity,
+    /// until they are applied.
+    control_links: BTreeMap<String, serde_json::Value>,
     first_start: BTreeMap<String, crate::first_start::FirstStartMenu>,
     ui_scene_names: BTreeMap<String, crate::ui_scene_names::UiSceneNames>,
+    rec_readiness: BTreeMap<String, crate::rec_readiness::RecReadiness>,
+    application_startup: BTreeMap<String, crate::application_startup::ApplicationStartup>,
     ui_setting_names: BTreeMap<String, crate::ui_setting_names::UiSettingNames>,
     ui_event_codes: BTreeMap<String, crate::ui_event_codes::UiEventCodes>,
+    osd_items: BTreeMap<String, crate::osd_items::OsdItems>,
+    stock_artwork_colors: BTreeMap<String, serde_json::Value>,
     bulk: BTreeMap<String, fujimod_catalog_bulk::FirmwareBulk>,
     execution: BTreeMap<String, fujimod_catalog_execution::FirmwareExecution>,
     nand_boot: BTreeMap<String, crate::nand_boot::FirmwareNandBoot>,
+    rom_start: BTreeMap<String, crate::rom_start::FirmwareRomStart>,
     boot_patch: BTreeMap<String, crate::boot_patch::FirmwareBootPatch>,
     boot_roms: BTreeMap<String, crate::boot_rom::BootRom>,
+    nand_boot_roms: BTreeMap<String, crate::nand_boot_rom::NandBootRom>,
     restart: BTreeMap<String, fujimod_catalog_restart::FirmwareRestart>,
-    memory_reservations: BTreeMap<String, fujimod_catalog_memory_reservations::FirmwareMemoryReservations>,
+    memory_reservations:
+        BTreeMap<String, fujimod_catalog_memory_reservations::FirmwareMemoryReservations>,
     card_files: BTreeMap<String, fujimod_catalog_card::FirmwareCard>,
+    sd_boot_v2: BTreeMap<String, fujimod_catalog_sd_boot_v2::FirmwareSdBootV2>,
     settings: BTreeMap<String, fujimod_catalog_settings::FirmwareSettings>,
     flash: BTreeMap<String, crate::capture::FirmwareFlash>,
     state: BTreeMap<String, crate::capture::FirmwareState>,
+    workflows: BTreeMap<String, fujimod_catalog_workflows::WorkflowDefinition>,
 }
 
 impl ReferenceCatalog {
@@ -2615,8 +3844,12 @@ impl ReferenceCatalog {
             )?
             .releases;
         }
-        for (path, bytes) in read_json_files(&root.join("soc"))? {
-            let value: Soc = decode(&bytes, &path)?;
+        for (path, bytes) in read_json_files(&root.join("ip"))? {
+            let value: crate::ip::Ip = decode(&bytes, &path)?;
+            value.validate(&value.id)?;
+            insert_unique(&mut catalog.ips, value.id.clone(), value, &path)?;
+        }
+        for (path, value) in read_socs(root)? {
             value.validate(&value.id)?;
             insert_unique(&mut catalog.socs, value.id.clone(), value, &path)?;
         }
@@ -2629,11 +3862,16 @@ impl ReferenceCatalog {
             catalog.insert_document(ReferenceKind::of_body_file(&path)?, &bytes, &path)?;
         }
         for (path, bytes) in read_json_files(&root.join("boot-roms"))? {
-            catalog.insert_document(ReferenceKind::BootRom, &bytes, &path)?;
+            catalog.insert_document(ReferenceKind::of_boot_rom_file(&path)?, &bytes, &path)?;
         }
         for (path, bytes) in read_json_files(&root.join("firmware"))? {
+            // Hand-authored locator inputs are not catalog documents.
+            if path.file_name().and_then(|name| name.to_str()) == Some("osd-anchors.json") {
+                continue;
+            }
             catalog.insert_document(ReferenceKind::of_firmware_file(&path)?, &bytes, &path)?;
         }
+        catalog.apply_control_links()?;
         catalog.validate_references()?;
         Ok(catalog)
     }
@@ -2644,21 +3882,70 @@ impl ReferenceCatalog {
             firmware_versions: crate::firmware_versions::FirmwareVersions::bundled()?.releases,
             ..Self::default()
         };
-        for (kind, path, bytes) in bundled_documents() {
+        #[cfg(target_arch = "wasm32")]
+        let mut packed = {
+            let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/bundled_catalog.zst"));
+            zrip::FrameDecoder::new(bytes.as_slice())
+        };
+        #[cfg(target_arch = "wasm32")]
+        let mut document = Vec::new();
+        let mut soc_documents: Vec<(PathBuf, Soc)> = Vec::new();
+        let mut block_rows: BTreeMap<String, Vec<SocBlock>> = BTreeMap::new();
+        for &(kind, path, source) in BUNDLED_CATALOG {
+            #[cfg(target_arch = "wasm32")]
+            let bytes = {
+                use std::io::Read;
+                document.resize(source, 0);
+                packed.read_exact(&mut document).map_err(|error| {
+                    format!("cannot decompress bundled catalog record {path}: {error}")
+                })?;
+                document.as_slice()
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let bytes = source.as_bytes();
             match kind {
-                ReferenceKind::Soc => {
-                    let value: Soc = decode(bytes.as_bytes(), Path::new(path))?;
+                ReferenceKind::Ip => {
+                    let value: crate::ip::Ip = decode(bytes, Path::new(path))?;
                     value.validate(&value.id)?;
-                    insert_unique(&mut catalog.socs, value.id.clone(), value, Path::new(path))?;
+                    insert_unique(&mut catalog.ips, value.id.clone(), value, Path::new(path))?;
+                }
+                ReferenceKind::Soc => {
+                    let value: Soc = decode(bytes, Path::new(path))?;
+                    if !value.blocks.is_empty() {
+                        return Err(format!(
+                            "{}: processor document declares blocks inline",
+                            path
+                        ));
+                    }
+                    soc_documents.push((PathBuf::from(path), value));
+                }
+                ReferenceKind::SocBlock => {
+                    let block_path = Path::new(path);
+                    let (soc_id, file_id) = block_path_ids(block_path)?;
+                    let record: SocBlockRecord = decode(bytes, block_path)?;
+                    record.validate(&file_id)?;
+                    block_rows.entry(soc_id).or_default().push(record.block);
                 }
                 ReferenceKind::Part => {
-                    let value: Part = decode(bytes.as_bytes(), Path::new(path))?;
+                    let value: Part = decode(bytes, Path::new(path))?;
                     value.validate(&value.id)?;
                     insert_unique(&mut catalog.parts, value.id.clone(), value, Path::new(path))?;
                 }
-                kind => catalog.insert_document(kind, bytes.as_bytes(), Path::new(path))?,
+                kind => catalog.insert_document(kind, bytes, Path::new(path))?,
             }
         }
+        for (path, mut value) in soc_documents {
+            let rows = block_rows.remove(&value.id).unwrap_or_default();
+            value.blocks = ordered_blocks(&value.id, rows)?;
+            value.validate(&value.id)?;
+            insert_unique(&mut catalog.socs, value.id.clone(), value, &path)?;
+        }
+        if let Some((soc_id, _)) = block_rows.into_iter().next() {
+            return Err(format!(
+                "soc/{soc_id}/blocks: block file outside its processor"
+            ));
+        }
+        catalog.apply_control_links()?;
         catalog.validate_references()?;
         Ok(catalog)
     }
@@ -2701,6 +3988,8 @@ impl ReferenceCatalog {
             control_ids: self.control_ids.get(&firmware.id).cloned(),
             first_start: self.first_start.get(&firmware.id).cloned(),
             ui_scene_names: self.ui_scene_names.get(&firmware.id).cloned(),
+            rec_readiness: self.rec_readiness.get(&firmware.id).cloned(),
+            application_startup: self.application_startup.get(&firmware.id).cloned(),
             ui_setting_names: self.ui_setting_names.get(&firmware.id).cloned(),
             ui_event_codes: self.ui_event_codes.get(&firmware.id).cloned(),
             bulk: self.bulk.get(&firmware.id).cloned(),
@@ -2731,6 +4020,11 @@ impl ReferenceCatalog {
         self.socs.get(id)
     }
 
+    /// Return a reusable block design by its stable identity.
+    pub fn ip(&self, id: &str) -> Option<&crate::ip::Ip> {
+        self.ips.get(id)
+    }
+
     /// Return a resolved body by its stable identity.
     pub fn body(&self, id: &str) -> Option<&Body> {
         self.bodies.get(id)
@@ -2757,18 +4051,37 @@ impl ReferenceCatalog {
     }
 
     /// Named stock event category codes, when located for this firmware.
-    pub fn ui_event_codes(&self, firmware_id: &str) -> Option<&crate::ui_event_codes::UiEventCodes> {
+    pub fn ui_event_codes(
+        &self,
+        firmware_id: &str,
+    ) -> Option<&crate::ui_event_codes::UiEventCodes> {
         self.ui_event_codes.get(firmware_id)
     }
 
     /// Exact stock scene names for a firmware, when its routine was located.
-    pub fn ui_scene_names(&self, firmware_id: &str) -> Option<&crate::ui_scene_names::UiSceneNames> {
+    pub fn ui_scene_names(
+        &self,
+        firmware_id: &str,
+    ) -> Option<&crate::ui_scene_names::UiSceneNames> {
         self.ui_scene_names.get(firmware_id)
     }
 
     /// Exact stock setting names for a firmware, when its routine was located.
-    pub fn ui_setting_names(&self, firmware_id: &str) -> Option<&crate::ui_setting_names::UiSettingNames> {
+    pub fn ui_setting_names(
+        &self,
+        firmware_id: &str,
+    ) -> Option<&crate::ui_setting_names::UiSettingNames> {
         self.ui_setting_names.get(firmware_id)
+    }
+
+    /// Located OSD scene, sprite, and selector records for a firmware.
+    pub fn osd_items(&self, firmware_id: &str) -> Option<&crate::osd_items::OsdItems> {
+        self.osd_items.get(firmware_id)
+    }
+
+    /// Return the generated stock artwork palette and place colors for a firmware release.
+    pub fn stock_artwork_colors(&self, firmware_id: &str) -> Option<&serde_json::Value> {
+        self.stock_artwork_colors.get(firmware_id)
     }
 
     /// Return the bulk profile for a firmware release.
@@ -2801,6 +4114,11 @@ impl ReferenceCatalog {
         self.nand_boot.get(firmware_id)
     }
 
+    /// ROM start facts for a firmware release.
+    pub fn rom_start(&self, firmware_id: &str) -> Option<&crate::rom_start::FirmwareRomStart> {
+        self.rom_start.get(firmware_id)
+    }
+
     /// Located boot-patch facts, independent of a body or execution profile.
     pub fn boot_patch_profiles(
         &self,
@@ -2816,6 +4134,11 @@ impl ReferenceCatalog {
     /// Located boot-ROM card facts, keyed by the ROM's SHA-256.
     pub fn boot_rom(&self, sha256: &str) -> Option<&crate::boot_rom::BootRom> {
         self.boot_roms.get(sha256)
+    }
+
+    /// Located NAND boot facts of one boot ROM image, keyed by its SHA-256.
+    pub fn nand_boot_rom(&self, sha256: &str) -> Option<&crate::nand_boot_rom::NandBootRom> {
+        self.nand_boot_roms.get(sha256)
     }
 
     /// Located restart profiles, independent of a body or execution profile.
@@ -2839,6 +4162,22 @@ impl ReferenceCatalog {
         self.card_files.get(firmware_id)
     }
 
+    /// Return the XP5 SD boot v2 facts for a firmware release.
+    pub fn sd_boot_v2(
+        &self,
+        firmware_id: &str,
+    ) -> Option<&fujimod_catalog_sd_boot_v2::FirmwareSdBootV2> {
+        self.sd_boot_v2.get(firmware_id)
+    }
+
+    /// Optional located service setup and debug-persistence contract.
+    pub fn workflow(
+        &self,
+        firmware_id: &str,
+    ) -> Option<&fujimod_catalog_workflows::WorkflowDefinition> {
+        self.workflows.get(firmware_id)
+    }
+
     fn insert_document(
         &mut self,
         kind: ReferenceKind,
@@ -2846,20 +4185,74 @@ impl ReferenceCatalog {
         path: &Path,
     ) -> Result<(), String> {
         match kind {
+            ReferenceKind::SocBlock => Err(format!(
+                "{} is a block record beside its processor",
+                path.display()
+            )),
+            ReferenceKind::Ip => {
+                let value: crate::ip::Ip = decode(bytes, path)?;
+                value.validate(&value.id)?;
+                insert_unique(&mut self.ips, value.id.clone(), value, path)
+            }
             ReferenceKind::UiEventCodes => {
                 let value: crate::ui_event_codes::UiEventCodes = decode(bytes, path)?;
                 value.validate()?;
-                insert_unique(&mut self.ui_event_codes, value.firmware_id.clone(), value, path)
+                insert_unique(
+                    &mut self.ui_event_codes,
+                    value.firmware_id.clone(),
+                    value,
+                    path,
+                )
+            }
+            ReferenceKind::ApplicationStartup => {
+                let value: crate::application_startup::ApplicationStartup = decode(bytes, path)?;
+                value.validate()?;
+                insert_unique(
+                    &mut self.application_startup,
+                    value.firmware_id.clone(),
+                    value,
+                    path,
+                )
+            }
+            ReferenceKind::RecReadiness => {
+                let value: crate::rec_readiness::RecReadiness = decode(bytes, path)?;
+                value.validate()?;
+                insert_unique(
+                    &mut self.rec_readiness,
+                    value.firmware_id.clone(),
+                    value,
+                    path,
+                )
             }
             ReferenceKind::UiSceneNames => {
                 let value: crate::ui_scene_names::UiSceneNames = decode(bytes, path)?;
                 value.validate()?;
-                insert_unique(&mut self.ui_scene_names, value.firmware_id.clone(), value, path)
+                insert_unique(
+                    &mut self.ui_scene_names,
+                    value.firmware_id.clone(),
+                    value,
+                    path,
+                )
             }
             ReferenceKind::UiSettingNames => {
                 let value: crate::ui_setting_names::UiSettingNames = decode(bytes, path)?;
                 value.validate()?;
-                insert_unique(&mut self.ui_setting_names, value.firmware_id.clone(), value, path)
+                insert_unique(
+                    &mut self.ui_setting_names,
+                    value.firmware_id.clone(),
+                    value,
+                    path,
+                )
+            }
+            ReferenceKind::OsdItems => {
+                let value: crate::osd_items::OsdItems = decode(bytes, path)?;
+                value.validate()?;
+                insert_unique(&mut self.osd_items, value.firmware_id.clone(), value, path)
+            }
+            ReferenceKind::StockArtworkColors => {
+                let value: serde_json::Value = decode(bytes, path)?;
+                let firmware_id = document_string(&value, "firmware_id", path)?;
+                insert_unique(&mut self.stock_artwork_colors, firmware_id, value, path)
             }
             ReferenceKind::FirstStart => {
                 let value: crate::first_start::FirstStartMenu = decode(bytes, path)?;
@@ -2901,6 +4294,11 @@ impl ReferenceCatalog {
                 value.validate()?;
                 insert_unique(&mut self.nand_boot, value.firmware_id.clone(), value, path)
             }
+            ReferenceKind::RomStart => {
+                let value: crate::rom_start::FirmwareRomStart = decode(bytes, path)?;
+                value.validate()?;
+                insert_unique(&mut self.rom_start, value.firmware_id.clone(), value, path)
+            }
             ReferenceKind::BootPatch => {
                 let value: crate::boot_patch::FirmwareBootPatch = decode(bytes, path)?;
                 value.validate()?;
@@ -2910,6 +4308,16 @@ impl ReferenceCatalog {
                 let value: crate::boot_rom::BootRom = decode(bytes, path)?;
                 value.validate()?;
                 insert_unique(&mut self.boot_roms, value.sha256.clone(), value, path)
+            }
+            ReferenceKind::NandBootRom => {
+                let value: crate::nand_boot_rom::NandBootRom = decode(bytes, path)?;
+                value.validate()?;
+                insert_unique(
+                    &mut self.nand_boot_roms,
+                    value.rom_sha256.clone(),
+                    value,
+                    path,
+                )
             }
             ReferenceKind::Restart => {
                 let value: fujimod_catalog_restart::FirmwareRestart = decode(bytes, path)?;
@@ -2927,10 +4335,23 @@ impl ReferenceCatalog {
                     path,
                 )
             }
+            ReferenceKind::SdBootV2 => {
+                let value: fujimod_catalog_sd_boot_v2::FirmwareSdBootV2 = decode(bytes, path)?;
+                value.validate()?;
+                insert_unique(&mut self.sd_boot_v2, value.firmware_id.clone(), value, path)
+            }
             ReferenceKind::CardFiles => {
                 let value: fujimod_catalog_card::FirmwareCard = decode(bytes, path)?;
                 value.validate()?;
                 insert_unique(&mut self.card_files, value.firmware_id.clone(), value, path)
+            }
+            ReferenceKind::Workflow => {
+                let text = std::str::from_utf8(bytes)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                let value = fujimod_catalog_workflows::WorkflowDefinition::from_document_json(text)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                let firmware_id = value.identity().id().to_owned();
+                insert_unique(&mut self.workflows, firmware_id, value, path)
             }
             ReferenceKind::Body => {
                 let value: Body = decode(bytes, path)?;
@@ -2952,6 +4373,11 @@ impl ReferenceCatalog {
                 let firmware_id = document_string(&value, "firmware_id", path)?;
                 insert_unique(&mut self.control_ids, firmware_id, value, path)
             }
+            ReferenceKind::ControlLinks => {
+                let value: serde_json::Value = decode(bytes, path)?;
+                let firmware_id = document_string(&value, "firmware_id", path)?;
+                insert_unique(&mut self.control_links, firmware_id, value, path)
+            }
             ReferenceKind::Soc | ReferenceKind::Part => Err(format!(
                 "{} is not a body or firmware document",
                 path.display()
@@ -2959,35 +4385,152 @@ impl ReferenceCatalog {
         }
     }
 
+    /// Join each hand-authored input link to its generated located input. A
+    /// link fills an electrical interpretation the generator left unset and
+    /// corrects a claim; it never repeats a generated fact.
+    fn apply_control_links(&mut self) -> Result<(), String> {
+        for (firmware_id, links) in std::mem::take(&mut self.control_links) {
+            apply_control_links(&mut self.control_ids, &firmware_id, &links)?;
+        }
+        Ok(())
+    }
+
     fn validate_controls(&self) -> Result<(), String> {
         for (firmware_id, events) in &self.ui_event_codes {
-            let update = self.firmwares.get(firmware_id)
-                .and_then(|firmware| firmware.update.as_ref().map(|update| update.sha256.as_str()))
-                .or_else(|| self.firmware_versions.iter()
-                    .find(|release| &release.firmware_id == firmware_id)
-                    .map(|release| release.update_sha256.as_str()));
+            let update = self
+                .firmwares
+                .get(firmware_id)
+                .and_then(|firmware| {
+                    firmware
+                        .update
+                        .as_ref()
+                        .map(|update| update.sha256.as_str())
+                })
+                .or_else(|| {
+                    self.firmware_versions
+                        .iter()
+                        .find(|release| &release.firmware_id == firmware_id)
+                        .map(|release| release.update_sha256.as_str())
+                });
             if update != Some(events.firmware_sha256.as_str()) {
-                return Err(format!("event codes differ from update identity {firmware_id}"));
+                return Err(format!(
+                    "event codes differ from update identity {firmware_id}"
+                ));
             }
         }
         for (firmware_id, scenes) in &self.ui_scene_names {
-            let update = self.firmwares.get(firmware_id)
-                .and_then(|firmware| firmware.update.as_ref().map(|update| update.sha256.as_str()))
-                .or_else(|| self.firmware_versions.iter()
-                    .find(|release| &release.firmware_id == firmware_id)
-                    .map(|release| release.update_sha256.as_str()));
+            let update = self
+                .firmwares
+                .get(firmware_id)
+                .and_then(|firmware| {
+                    firmware
+                        .update
+                        .as_ref()
+                        .map(|update| update.sha256.as_str())
+                })
+                .or_else(|| {
+                    self.firmware_versions
+                        .iter()
+                        .find(|release| &release.firmware_id == firmware_id)
+                        .map(|release| release.update_sha256.as_str())
+                });
             if update != Some(scenes.firmware_sha256.as_str()) {
-                return Err(format!("scene names differ from update identity {firmware_id}"));
+                return Err(format!(
+                    "scene names differ from update identity {firmware_id}"
+                ));
+            }
+        }
+        for (firmware_id, startup) in &self.application_startup {
+            let update = self
+                .firmwares
+                .get(firmware_id)
+                .and_then(|firmware| firmware.update.as_ref())
+                .map(|update| update.sha256.as_str());
+            if update != Some(startup.firmware_sha256.as_str()) {
+                return Err(format!(
+                    "application startup differs from update identity {firmware_id}"
+                ));
+            }
+        }
+        for (firmware_id, readiness) in &self.rec_readiness {
+            let update = self
+                .firmwares
+                .get(firmware_id)
+                .and_then(|firmware| firmware.update.as_ref())
+                .map(|update| update.sha256.as_str());
+            if update != Some(readiness.firmware_sha256.as_str()) {
+                return Err(format!(
+                    "REC readiness differs from update identity {firmware_id}"
+                ));
             }
         }
         for (firmware_id, settings) in &self.ui_setting_names {
-            let update = self.firmwares.get(firmware_id)
-                .and_then(|firmware| firmware.update.as_ref().map(|update| update.sha256.as_str()))
-                .or_else(|| self.firmware_versions.iter()
-                    .find(|release| &release.firmware_id == firmware_id)
-                    .map(|release| release.update_sha256.as_str()));
+            let update = self
+                .firmwares
+                .get(firmware_id)
+                .and_then(|firmware| {
+                    firmware
+                        .update
+                        .as_ref()
+                        .map(|update| update.sha256.as_str())
+                })
+                .or_else(|| {
+                    self.firmware_versions
+                        .iter()
+                        .find(|release| &release.firmware_id == firmware_id)
+                        .map(|release| release.update_sha256.as_str())
+                });
             if update != Some(settings.firmware_sha256.as_str()) {
-                return Err(format!("setting names differ from update identity {firmware_id}"));
+                return Err(format!(
+                    "setting names differ from update identity {firmware_id}"
+                ));
+            }
+        }
+        for (firmware_id, osd_items) in &self.osd_items {
+            let update = self
+                .firmwares
+                .get(firmware_id)
+                .and_then(|firmware| {
+                    firmware
+                        .update
+                        .as_ref()
+                        .map(|update| update.sha256.as_str())
+                })
+                .or_else(|| {
+                    self.firmware_versions
+                        .iter()
+                        .find(|release| &release.firmware_id == firmware_id)
+                        .map(|release| release.update_sha256.as_str())
+                });
+            if update != Some(osd_items.firmware_sha256.as_str()) {
+                return Err(format!(
+                    "OSD items differ from update identity {firmware_id}"
+                ));
+            }
+        }
+        for (firmware_id, colors) in &self.stock_artwork_colors {
+            let update = self
+                .firmwares
+                .get(firmware_id)
+                .and_then(|firmware| {
+                    firmware
+                        .update
+                        .as_ref()
+                        .map(|update| update.sha256.as_str())
+                })
+                .or_else(|| {
+                    self.firmware_versions
+                        .iter()
+                        .find(|release| &release.firmware_id == firmware_id)
+                        .map(|release| release.update_sha256.as_str())
+                });
+            let sha256 = colors
+                .get("firmware_sha256")
+                .and_then(serde_json::Value::as_str);
+            if update != sha256 {
+                return Err(format!(
+                    "stock artwork colors differ from update identity {firmware_id}"
+                ));
             }
         }
         for firmware_id in self.first_start.keys() {
@@ -3051,6 +4594,65 @@ impl ReferenceCatalog {
                 ));
             }
         }
+        for (firmware_id, facts) in &self.sd_boot_v2 {
+            let firmware = self.firmwares.get(firmware_id).ok_or_else(|| {
+                format!("SD boot v2 facts refer to missing firmware {firmware_id}")
+            })?;
+            if let Some(update) = &firmware.update
+                && update.sha256 != facts.update_sha256
+            {
+                return Err(format!(
+                    "SD boot v2 facts for {firmware_id} name update {} instead of {}",
+                    facts.update_sha256, update.sha256
+                ));
+            }
+        }
+        for (firmware_id, facts) in &self.rom_start {
+            let firmware = self.firmwares.get(firmware_id).ok_or_else(|| {
+                format!("ROM start facts refer to missing firmware {firmware_id}")
+            })?;
+            if let Some(update) = &firmware.update
+                && update.sha256 != facts.update_sha256
+            {
+                return Err(format!(
+                    "ROM start facts for {firmware_id} name update {} instead of {}",
+                    facts.update_sha256, update.sha256
+                ));
+            }
+            let soc = self
+                .bodies
+                .get(&firmware.body_id)
+                .and_then(|body| self.socs.get(&body.soc_id));
+            let Some(block) = soc.and_then(|soc| {
+                soc.blocks
+                    .iter()
+                    .find(|block| block.id == facts.boot_strap.block_id)
+            }) else {
+                return Err(format!(
+                    "ROM start facts for {firmware_id} name missing block {} of its processor",
+                    facts.boot_strap.block_id
+                ));
+            };
+            if block.kind != SocBlockKind::AddressWindow {
+                return Err(format!(
+                    "ROM start facts for {firmware_id} name block {} of kind {:?}",
+                    block.id, block.kind
+                ));
+            }
+        }
+        for record in self.nand_boot_roms.values() {
+            let known = self.socs.values().any(|soc| {
+                soc.blocks
+                    .iter()
+                    .any(|block| block.id == record.controller_block_id)
+            });
+            if !known {
+                return Err(format!(
+                    "NAND boot record {} names missing controller block {}",
+                    record.id, record.controller_block_id
+                ));
+            }
+        }
         for (body_id, controls) in &self.physical_controls {
             let needs_body = controls
                 .get("controls")
@@ -3107,6 +4709,19 @@ impl ReferenceCatalog {
                 ));
             }
         }
+        for (firmware_id, workflow) in &self.workflows {
+            let firmware = self.firmwares.get(firmware_id).ok_or_else(|| {
+                format!("service workflow refers to missing firmware {firmware_id}")
+            })?;
+            let update = firmware.update.as_ref().ok_or_else(|| {
+                format!("service workflow firmware {firmware_id} has no update identity")
+            })?;
+            if workflow.identity().digest().hex() != update.sha256 {
+                return Err(format!(
+                    "service workflow identity differs from firmware {firmware_id}"
+                ));
+            }
+        }
         for release in &self.firmware_versions {
             if let Some(firmware) = self.firmwares.get(&release.firmware_id)
                 && (release.version != firmware.version
@@ -3137,6 +4752,46 @@ impl ReferenceCatalog {
                     "restart identity differs from firmware version map for {}",
                     release.firmware_id
                 ));
+            }
+        }
+        for soc in self.socs.values() {
+            let block_ids: BTreeSet<_> = soc.blocks.iter().map(|block| block.id.as_str()).collect();
+            for block in &soc.blocks {
+                if let Some(ip_id) = &block.ip {
+                    let ip = self.ips.get(ip_id).ok_or_else(|| {
+                        format!(
+                            "SoC {} block {} refers to missing IP {ip_id}",
+                            soc.id, block.id
+                        )
+                    })?;
+                    if !block.registers.is_empty() && !ip.registers.is_empty() {
+                        return Err(format!(
+                            "SoC {} block {} declares a register layout its IP already owns",
+                            soc.id, block.id
+                        ));
+                    }
+                    if let Some(device) = &ip.device
+                        && !device.allowed_for(block.kind)
+                    {
+                        return Err(format!(
+                            "SoC {} block {} IP device model is not allowed by its kind",
+                            soc.id, block.id
+                        ));
+                    }
+                }
+            }
+            for region in &soc.memory_regions {
+                for consumer in &region.consumers {
+                    if !self.ips.contains_key(consumer)
+                        && !block_ids.contains(consumer.as_str())
+                        && !self.parts.contains_key(consumer)
+                    {
+                        return Err(format!(
+                            "SoC {} region {} refers to missing consumer {consumer}",
+                            soc.id, region.id
+                        ));
+                    }
+                }
             }
         }
         self.validate_controls()?;
@@ -3288,6 +4943,63 @@ impl ReferenceCatalog {
                 }
             }
             let soc = &self.socs[&body.soc_id];
+            let mut connected = BTreeSet::new();
+            if let Some(hardware) = &body.hardware {
+                for attachment in &hardware.serial_attachments {
+                    connected.insert(attachment.controller_id.as_str());
+                }
+            }
+            for chip in &body.control_bus_chips {
+                connected.insert(chip.controller_id.as_str());
+            }
+            if let Some(bus) = body
+                .sensor
+                .as_ref()
+                .and_then(|sensor| sensor.control_bus.as_ref())
+            {
+                connected.insert(bus.controller_id.as_str());
+            }
+            for controller in [
+                body.lens
+                    .as_ref()
+                    .map(|lens| lens.route.controller_id.as_str()),
+                body.display
+                    .as_ref()
+                    .and_then(|display| display.route.as_ref())
+                    .map(|route| route.controller_id.as_str()),
+                body.microcontroller
+                    .as_ref()
+                    .map(|mcu| mcu.controller_id.as_str()),
+                body.power_control
+                    .as_ref()
+                    .map(|power| power.controller_id.as_str()),
+                body.card_slot
+                    .as_ref()
+                    .and_then(|slot| slot.controller_id.as_deref()),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                connected.insert(controller);
+            }
+            for wiring in &body.wiring {
+                connected.insert(wiring.source_id.as_str());
+                connected.insert(wiring.target_id.as_str());
+            }
+            for id in &body.absent_blocks {
+                if !soc.blocks.iter().any(|block| block.id == *id) {
+                    return Err(format!(
+                        "body {} absent block {id} is not a SoC block",
+                        body.id
+                    ));
+                }
+                if connected.contains(id.as_str()) {
+                    return Err(format!(
+                        "body {} lists connected block {id} as absent",
+                        body.id
+                    ));
+                }
+            }
             let block_kind = |id: &str, expected: SocBlockKind, role: &str| {
                 let block = soc
                     .blocks
@@ -3310,6 +5022,20 @@ impl ReferenceCatalog {
                         &attachment.controller_id,
                         SocBlockKind::SerialController,
                         "serial attachment",
+                    )?;
+                }
+                if let Some(mount) = &hardware.xp4_lens_mount {
+                    block_kind(
+                        &mount.controller_id,
+                        SocBlockKind::SerialController,
+                        "XP4 lens mount",
+                    )?;
+                }
+                for slot in &hardware.card_slots {
+                    block_kind(
+                        &slot.controller_id,
+                        SocBlockKind::SdCardController,
+                        "card slot",
                     )?;
                 }
             }
@@ -3437,6 +5163,19 @@ impl ReferenceCatalog {
                         ConnectionSignal::Interrupt { controller_id, .. } => {
                             (controller_id, Some(SocBlockKind::InterruptController))
                         }
+                        ConnectionSignal::CountdownTimer {
+                            block_id,
+                            channel,
+                            rest_phase,
+                        } => {
+                            if *channel > 15 || *rest_phase > 3 {
+                                return Err(format!(
+                                    "body {} connection {} has an invalid countdown timer channel",
+                                    body.id, connection.id
+                                ));
+                            }
+                            (block_id, Some(SocBlockKind::Timer))
+                        }
                         ConnectionSignal::SerialStatus {
                             block_id,
                             register,
@@ -3450,7 +5189,9 @@ impl ReferenceCatalog {
                             }
                             (block_id, Some(SocBlockKind::SerialController))
                         }
-                        ConnectionSignal::Gpio { .. } | ConnectionSignal::Adc { .. } => continue,
+                        ConnectionSignal::Gpio { .. }
+                        | ConnectionSignal::Adc { .. }
+                        | ConnectionSignal::LensApertureRing => continue,
                     };
                     let block = soc
                         .blocks
@@ -3539,6 +5280,72 @@ fn document_string(value: &serde_json::Value, field: &str, path: &Path) -> Resul
         .ok_or_else(|| format!("{}: missing string field {field}", path.display()))
 }
 
+/// Apply one firmware's `control-links.json` to its generated control IDs.
+fn apply_control_links(
+    control_ids: &mut BTreeMap<String, serde_json::Value>,
+    firmware_id: &str,
+    links: &serde_json::Value,
+) -> Result<(), String> {
+    use serde_json::Value;
+    let document = links.get("id").and_then(Value::as_str).unwrap_or("unknown");
+    let inputs = control_ids
+        .get_mut(firmware_id)
+        .and_then(|ids| ids.get_mut("inputs"))
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| {
+            format!("control links {document} refer to firmware {firmware_id}, which has no generated control IDs")
+        })?;
+    let links = links
+        .get("inputs")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("control links {document} have no inputs"))?;
+    let mut linked = BTreeSet::new();
+    for link in links {
+        let id = link
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("control links {document} have an input without an id"))?;
+        if !linked.insert(id) {
+            return Err(format!("control links {document} link input {id} twice"));
+        }
+        let input = inputs
+            .iter_mut()
+            .find(|input| input.get("id").and_then(Value::as_str) == Some(id))
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| {
+                format!("control links {document} name input {id}, which the generated control IDs do not locate")
+            })?;
+        let mut changed = false;
+        if let Some(electrical) = link.get("electrical") {
+            if input
+                .get("electrical")
+                .is_some_and(|value| !value.is_null())
+            {
+                return Err(format!(
+                    "control links {document} set input {id}'s electrical interpretation, which the generated control IDs already set"
+                ));
+            }
+            input.insert("electrical".into(), electrical.clone());
+            changed = true;
+        }
+        if let Some(target) = link.get("target") {
+            if input.get("target") == Some(target) {
+                return Err(format!(
+                    "control links {document} claim input {id} as the generated control IDs already do"
+                ));
+            }
+            input.insert("target".into(), target.clone());
+            changed = true;
+        }
+        if !changed {
+            return Err(format!(
+                "control links {document} link nothing to input {id}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn contains_input_binding(value: &serde_json::Value) -> bool {
     match value {
         serde_json::Value::Object(object) => {
@@ -3550,6 +5357,158 @@ fn contains_input_binding(value: &serde_json::Value) -> bool {
         serde_json::Value::Array(items) => items.iter().any(contains_input_binding),
         _ => false,
     }
+}
+
+/// Read every processor document and join the block files beside it.
+fn read_socs(root: &Path) -> Result<Vec<(PathBuf, Soc)>, String> {
+    let directory = root.join("soc");
+    if !directory.exists() {
+        return Ok(Vec::new());
+    }
+    let entries = fs::read_dir(&directory)
+        .map_err(|error| format!("could not list {}: {error}", directory.display()))?;
+    let mut result = Vec::new();
+    for entry in entries {
+        let path = entry
+            .map_err(|error| format!("could not read {}: {error}", directory.display()))?
+            .path();
+        if path.is_dir() {
+            let Some(soc_id) = path.file_name().and_then(|name| name.to_str()) else {
+                return Err(format!(
+                    "{}: processor directory has no identity",
+                    path.display()
+                ));
+            };
+            let soc_path = path.join("soc.json");
+            if !soc_path.is_file() {
+                return Err(format!(
+                    "{}: block file outside its processor",
+                    path.display()
+                ));
+            }
+            let mut value: Soc = decode(
+                &fs::read(&soc_path)
+                    .map_err(|error| format!("could not read {}: {error}", soc_path.display()))?,
+                &soc_path,
+            )?;
+            if value.id != soc_id {
+                return Err(format!(
+                    "{}: processor identity {} differs from its directory",
+                    soc_path.display(),
+                    value.id
+                ));
+            }
+            if !value.blocks.is_empty() {
+                return Err(format!(
+                    "{}: processor document declares blocks inline",
+                    soc_path.display()
+                ));
+            }
+            let blocks = path.join("blocks");
+            if blocks.is_dir() {
+                value.blocks = read_block_files(&blocks, soc_id)?;
+            } else if blocks.exists() {
+                return Err(format!("{}: blocks is not a directory", blocks.display()));
+            }
+            result.push((soc_path, value));
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
+            return Err(format!(
+                "{}: block file outside its processor",
+                path.display()
+            ));
+        }
+    }
+    result.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(result)
+}
+
+/// Read one processor's block files, ordered by base address then identity.
+fn read_block_files(directory: &Path, soc_id: &str) -> Result<Vec<SocBlock>, String> {
+    let entries = fs::read_dir(directory)
+        .map_err(|error| format!("could not list {}: {error}", directory.display()))?;
+    let mut blocks = Vec::new();
+    for entry in entries {
+        let path = entry
+            .map_err(|error| format!("could not read {}: {error}", directory.display()))?
+            .path();
+        if path.is_dir() {
+            return Err(format!(
+                "{}: block file outside its processor",
+                path.display()
+            ));
+        }
+        if !path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
+            continue;
+        }
+        let Some(file_id) = path.file_stem().and_then(|name| name.to_str()) else {
+            return Err(format!("{}: block file has no identity", path.display()));
+        };
+        let record: SocBlockRecord = decode(
+            &fs::read(&path)
+                .map_err(|error| format!("could not read {}: {error}", path.display()))?,
+            &path,
+        )?;
+        record.validate(file_id)?;
+        blocks.push(record.block);
+    }
+    ordered_blocks(soc_id, blocks)
+}
+
+/// Order blocks by base address then identity, refusing repeated identities.
+fn ordered_blocks(soc_id: &str, mut blocks: Vec<SocBlock>) -> Result<Vec<SocBlock>, String> {
+    blocks.sort_by(|left, right| {
+        left.base
+            .cmp(&right.base)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    let mut ids = BTreeSet::new();
+    for block in &blocks {
+        if !ids.insert(block.id.clone()) {
+            return Err(format!(
+                "soc/{soc_id}/blocks: duplicate block identity {}",
+                block.id
+            ));
+        }
+    }
+    Ok(blocks)
+}
+
+/// The processor and file identities a bundled block path names.
+fn block_path_ids(path: &Path) -> Result<(String, String), String> {
+    let parts: Vec<&str> = path.iter().filter_map(|part| part.to_str()).collect();
+    let Some(index) = parts.iter().rposition(|part| *part == "soc") else {
+        return Err(format!(
+            "{}: block file outside its processor",
+            path.display()
+        ));
+    };
+    let (Some(soc_id), Some(&"blocks"), Some(file)) = (
+        parts.get(index + 1),
+        parts.get(index + 2),
+        parts.get(index + 3),
+    ) else {
+        return Err(format!(
+            "{}: block file outside its processor",
+            path.display()
+        ));
+    };
+    if parts.len() != index + 4 {
+        return Err(format!(
+            "{}: block file outside its processor",
+            path.display()
+        ));
+    }
+    let file_id = Path::new(file)
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| format!("{}: block file has no identity", path.display()))?;
+    Ok(((*soc_id).to_owned(), file_id.to_owned()))
 }
 
 fn read_json_files(directory: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
@@ -3582,27 +5541,38 @@ fn read_json_files(directory: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, String> 
 
 #[derive(Clone, Copy, Debug)]
 enum ReferenceKind {
+    Ip,
     Soc,
+    SocBlock,
     Part,
     Body,
     Firmware,
     PhysicalControls,
     ControlIds,
+    ControlLinks,
     FirstStart,
     UiSceneNames,
+    RecReadiness,
+    ApplicationStartup,
     UiSettingNames,
     UiEventCodes,
+    OsdItems,
+    StockArtworkColors,
     Bulk,
     Execution,
     NandBoot,
+    RomStart,
     BootPatch,
     BootRom,
+    NandBootRom,
     CardFiles,
+    SdBootV2,
     Restart,
     MemoryReservations,
     Settings,
     Flash,
     State,
+    Workflow,
 }
 
 impl ReferenceKind {
@@ -3614,24 +5584,40 @@ impl ReferenceKind {
         }
     }
 
+    fn of_boot_rom_file(path: &Path) -> Result<Self, String> {
+        match path.file_name().and_then(|name| name.to_str()) {
+            Some(name) if name.ends_with(".nand-boot.generated.json") => Ok(Self::NandBootRom),
+            Some(name) if name.ends_with(".generated.json") => Ok(Self::BootRom),
+            _ => Err(format!("{} is not a boot ROM document", path.display())),
+        }
+    }
+
     fn of_firmware_file(path: &Path) -> Result<Self, String> {
         match path.file_name().and_then(|name| name.to_str()) {
             Some("firmware.json") => Ok(Self::Firmware),
             Some("control-ids.generated.json") => Ok(Self::ControlIds),
+            Some("control-links.json") => Ok(Self::ControlLinks),
             Some("first-start.generated.json") => Ok(Self::FirstStart),
             Some("ui-scene-names.generated.json") => Ok(Self::UiSceneNames),
+            Some("rec-readiness.generated.json") => Ok(Self::RecReadiness),
+            Some("application-startup.generated.json") => Ok(Self::ApplicationStartup),
             Some("ui-setting-names.generated.json") => Ok(Self::UiSettingNames),
             Some("ui-event-codes.generated.json") => Ok(Self::UiEventCodes),
+            Some("osd-items.generated.json") => Ok(Self::OsdItems),
+            Some("stock-artwork-colors.generated.json") => Ok(Self::StockArtworkColors),
             Some("bulk.generated.json") => Ok(Self::Bulk),
             Some("execution.generated.json") => Ok(Self::Execution),
             Some("sd-boot-v2-autostart.generated.json") => Ok(Self::NandBoot),
+            Some("rom-start.generated.json") => Ok(Self::RomStart),
             Some("boot-patch.generated.json") => Ok(Self::BootPatch),
             Some("card-files.generated.json") => Ok(Self::CardFiles),
+            Some("sd-boot-v2.generated.json") => Ok(Self::SdBootV2),
             Some("restart.generated.json") => Ok(Self::Restart),
             Some("memory-reservations.generated.json") => Ok(Self::MemoryReservations),
             Some("settings.generated.json") => Ok(Self::Settings),
             Some("flash.generated.json") => Ok(Self::Flash),
             Some("state.generated.json") => Ok(Self::State),
+            Some("service-workflow.generated.json") => Ok(Self::Workflow),
             _ => Err(format!("{} is not a firmware document", path.display())),
         }
     }
@@ -3639,13 +5625,8 @@ impl ReferenceKind {
 
 include!(concat!(env!("OUT_DIR"), "/bundled_catalog.rs"));
 
-fn bundled_documents() -> impl Iterator<Item = (ReferenceKind, &'static str, &'static str)> {
-    BUNDLED_CATALOG.iter().copied()
-}
-
 #[cfg(test)]
 mod tests;
-
 
 #[cfg(test)]
 mod ui_scene_names_tests {
@@ -3664,14 +5645,28 @@ mod ui_scene_names_tests {
         });
         let bytes = serde_json::to_vec(&value).unwrap();
         let path = Path::new("ui-scene-names.generated.json");
-        catalog.insert_document(ReferenceKind::of_firmware_file(path).unwrap(), &bytes, path).unwrap();
-        assert_eq!(catalog.ui_scene_names("example-100").unwrap().ui_scene_names["UILIB_SUB_SCR_EXAMPLE"], 7);
+        catalog
+            .insert_document(ReferenceKind::of_firmware_file(path).unwrap(), &bytes, path)
+            .unwrap();
+        assert_eq!(
+            catalog
+                .ui_scene_names("example-100")
+                .unwrap()
+                .ui_scene_names["UILIB_SUB_SCR_EXAMPLE"],
+            7
+        );
         assert!(catalog.validate_controls().is_err());
-        catalog.firmware_versions.push(crate::firmware_versions::FirmwareVersion {
-            firmware_id: "example-100".into(), product: "EXAMPLE".into(), version: "1.00".into(),
-            internal_version: "1.00".into(), update_sha256: "a".repeat(64),
-            download_url: "https://example.com/firmware".into(), boot_rom: None,
-        });
+        catalog
+            .firmware_versions
+            .push(crate::firmware_versions::FirmwareVersion {
+                firmware_id: "example-100".into(),
+                product: "EXAMPLE".into(),
+                version: "1.00".into(),
+                internal_version: "1.00".into(),
+                update_sha256: "a".repeat(64),
+                download_url: "https://example.com/firmware".into(),
+                boot_rom: None,
+            });
         catalog.validate_controls().unwrap();
         catalog.firmware_versions[0].update_sha256 = "b".repeat(64);
         assert!(catalog.validate_controls().is_err());
@@ -3685,7 +5680,10 @@ mod ui_setting_names_tests {
     #[test]
     fn bundles_named_setting_ids() {
         let catalog = ReferenceCatalog::bundled().unwrap();
-        let names = &catalog.ui_setting_names("x70-110").unwrap().ui_setting_names;
+        let names = &catalog
+            .ui_setting_names("x70-110")
+            .unwrap()
+            .ui_setting_names;
         assert_eq!(names["UI_SETP_NONE"], 0);
         assert_eq!(names["UI_SETP_COLOR_SPACE"], 41);
         assert_eq!(names["UI_SETP_PLAY_ERASE"], 820);
@@ -3705,14 +5703,28 @@ mod ui_setting_names_tests {
         });
         let bytes = serde_json::to_vec(&value).unwrap();
         let path = Path::new("ui-setting-names.generated.json");
-        catalog.insert_document(ReferenceKind::of_firmware_file(path).unwrap(), &bytes, path).unwrap();
-        assert_eq!(catalog.ui_setting_names("example-100").unwrap().ui_setting_names["UI_SETP_COLOR_SPACE"], 41);
+        catalog
+            .insert_document(ReferenceKind::of_firmware_file(path).unwrap(), &bytes, path)
+            .unwrap();
+        assert_eq!(
+            catalog
+                .ui_setting_names("example-100")
+                .unwrap()
+                .ui_setting_names["UI_SETP_COLOR_SPACE"],
+            41
+        );
         assert!(catalog.validate_controls().is_err());
-        catalog.firmware_versions.push(crate::firmware_versions::FirmwareVersion {
-            firmware_id: "example-100".into(), product: "EXAMPLE".into(), version: "1.00".into(),
-            internal_version: "1.00".into(), update_sha256: "a".repeat(64),
-            download_url: "https://example.com/firmware".into(), boot_rom: None,
-        });
+        catalog
+            .firmware_versions
+            .push(crate::firmware_versions::FirmwareVersion {
+                firmware_id: "example-100".into(),
+                product: "EXAMPLE".into(),
+                version: "1.00".into(),
+                internal_version: "1.00".into(),
+                update_sha256: "a".repeat(64),
+                download_url: "https://example.com/firmware".into(),
+                boot_rom: None,
+            });
         catalog.validate_controls().unwrap();
         catalog.firmware_versions[0].update_sha256 = "b".repeat(64);
         assert!(catalog.validate_controls().is_err());
@@ -3747,16 +5759,399 @@ mod ui_event_codes_tests {
         });
         let bytes = serde_json::to_vec(&value).unwrap();
         let path = Path::new("ui-event-codes.generated.json");
-        catalog.insert_document(ReferenceKind::of_firmware_file(path).unwrap(), &bytes, path).unwrap();
-        assert_eq!(catalog.ui_event_codes("example-100").unwrap().ui_event_codes["UI_EVTID_EXAMPLE"], 34406400);
+        catalog
+            .insert_document(ReferenceKind::of_firmware_file(path).unwrap(), &bytes, path)
+            .unwrap();
+        assert_eq!(
+            catalog
+                .ui_event_codes("example-100")
+                .unwrap()
+                .ui_event_codes["UI_EVTID_EXAMPLE"],
+            34406400
+        );
         assert!(catalog.validate_controls().is_err());
-        catalog.firmware_versions.push(crate::firmware_versions::FirmwareVersion {
-            firmware_id: "example-100".into(), product: "EXAMPLE".into(), version: "1.00".into(),
-            internal_version: "1.00".into(), update_sha256: "a".repeat(64),
-            download_url: "https://example.com/firmware".into(), boot_rom: None,
-        });
+        catalog
+            .firmware_versions
+            .push(crate::firmware_versions::FirmwareVersion {
+                firmware_id: "example-100".into(),
+                product: "EXAMPLE".into(),
+                version: "1.00".into(),
+                internal_version: "1.00".into(),
+                update_sha256: "a".repeat(64),
+                download_url: "https://example.com/firmware".into(),
+                boot_rom: None,
+            });
         catalog.validate_controls().unwrap();
         catalog.firmware_versions[0].update_sha256 = "b".repeat(64);
         assert!(catalog.validate_controls().is_err());
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use crate::ip::{
+        BlockRegister, IP_SCHEMA_URI, RegisterAccess, RegisterField, RegisterFieldValue,
+    };
+    use crate::provenance::{Evidence, EvidenceAddress, EvidenceKind, EvidenceSpace};
+
+    fn block(id: &str, base: u64, size: u64) -> SocBlock {
+        SocBlock {
+            id: id.into(),
+            ip: None,
+            base,
+            size,
+            kind: SocBlockKind::AddressWindow,
+            parent_block_id: None,
+            processor_core_id: None,
+            clock_id: None,
+            domain: None,
+            views: vec![],
+            interrupts: vec![],
+            device: None,
+            registers: vec![],
+            evidence: vec![],
+        }
+    }
+
+    fn soc(blocks: Vec<SocBlock>, regions: Vec<MemoryRegion>) -> Soc {
+        Soc {
+            schema_uri: SOC_SCHEMA_URI.into(),
+            schema: 1,
+            id: "test-soc".into(),
+            architecture: ProcessorArchitecture::Arm32,
+            processors: vec![ProcessorCore {
+                id: "core0".into(),
+                model: ProcessorModel::CortexR5f,
+                released: Some(true),
+                registers: vec![],
+                clock_id: None,
+                mprofile: None,
+                rprofile: None,
+                aprofile: None,
+                evidence: vec![],
+            }],
+            memory_regions: regions,
+            blocks,
+            clocks: vec![],
+            hardware: None,
+            mappings: vec![],
+            dma_mappings: vec![],
+            decoders: vec![],
+            reset: SocReset {
+                release: None,
+                coprocessor_writes: vec![],
+            },
+        }
+    }
+
+    fn register(name: &str, offset: u64, width_bytes: u8) -> BlockRegister {
+        BlockRegister {
+            name: name.into(),
+            offset,
+            width_bytes,
+            reset: None,
+            write_mask: None,
+            access: RegisterAccess::ReadWrite,
+            fields: vec![],
+            reads: None,
+        }
+    }
+
+    fn stand_in() -> Evidence {
+        Evidence {
+            kind: EvidenceKind::StandIn,
+            firmware_ids: vec![],
+            addresses: vec![],
+        }
+    }
+
+    #[test]
+    fn located_blocks_cannot_share_a_base() {
+        let mut first = block("first", 0x1000, 0x100);
+        first.evidence = vec![stand_in()];
+        let mut second = block("second", 0x1000, 0x100);
+        second.evidence = vec![stand_in()];
+        let error = soc(vec![first, second], vec![])
+            .validate("test-soc")
+            .unwrap_err();
+        assert!(error.contains("share base 0x1000"), "{error}");
+
+        // A legacy fallback without evidence may sit at a located block's base.
+        let mut located = block("located", 0x1000, 0x100);
+        located.evidence = vec![stand_in()];
+        let fallback = block("peripheral-window-00001000", 0x1000, 0x1000);
+        soc(vec![located, fallback], vec![])
+            .validate("test-soc")
+            .unwrap();
+    }
+
+    #[test]
+    fn block_registers_must_fit_their_window_and_not_overlap() {
+        let mut candidate = block("control", 0x1000, 0x100);
+        candidate.evidence = vec![stand_in()];
+        candidate.registers = vec![register("control", 0, 4)];
+        soc(vec![candidate], vec![]).validate("test-soc").unwrap();
+
+        let mut candidate = block("control", 0x1000, 0x100);
+        candidate.evidence = vec![stand_in()];
+        candidate.registers = vec![register("control", 0x100, 4)];
+        assert!(soc(vec![candidate], vec![]).validate("test-soc").is_err());
+
+        let mut candidate = block("control", 0x1000, 0x100);
+        candidate.evidence = vec![stand_in()];
+        candidate.registers = vec![register("control", 0, 4), register("status", 0, 4)];
+        assert!(soc(vec![candidate], vec![]).validate("test-soc").is_err());
+
+        let mut candidate = block("control", 0x1000, 0x100);
+        candidate.evidence = vec![stand_in()];
+        let mut first = register("control", 0, 4);
+        first.fields = vec![RegisterField {
+            name: "start".into(),
+            bit: 0,
+            width_bits: 2,
+            values: vec![RegisterFieldValue {
+                name: "run".into(),
+                value: 1,
+            }],
+        }];
+        candidate.registers = vec![first];
+        soc(vec![candidate], vec![]).validate("test-soc").unwrap();
+
+        let mut candidate = block("control", 0x1000, 0x100);
+        candidate.evidence = vec![stand_in()];
+        let mut first = register("control", 0, 4);
+        first.fields = vec![
+            RegisterField {
+                name: "start".into(),
+                bit: 0,
+                width_bits: 2,
+                values: vec![],
+            },
+            RegisterField {
+                name: "stop".into(),
+                bit: 1,
+                width_bits: 1,
+                values: vec![],
+            },
+        ];
+        candidate.registers = vec![first];
+        assert!(soc(vec![candidate], vec![]).validate("test-soc").is_err());
+
+        let mut candidate = block("control", 0x1000, 0x100);
+        candidate.registers = vec![register("control", 0, 4)];
+        assert!(soc(vec![candidate], vec![]).validate("test-soc").is_err());
+    }
+
+    #[test]
+    fn nested_blocks_name_a_containing_parent() {
+        let mut parent = block("controller", 0x1000, 0x1000);
+        let mut child = block("channel", 0x1100, 0x10);
+        child.parent_block_id = Some("controller".into());
+        soc(vec![parent.clone(), child], vec![])
+            .validate("test-soc")
+            .unwrap();
+
+        let mut child = block("channel", 0x3000, 0x10);
+        child.parent_block_id = Some("controller".into());
+        assert!(
+            soc(vec![parent.clone(), child], vec![])
+                .validate("test-soc")
+                .is_err()
+        );
+
+        let mut child = block("channel", 0x1100, 0x10);
+        child.parent_block_id = Some("missing".into());
+        assert!(
+            soc(vec![parent.clone(), child], vec![])
+                .validate("test-soc")
+                .is_err()
+        );
+
+        parent.parent_block_id = Some("channel".into());
+        let mut child = block("channel", 0x1100, 0x10);
+        child.parent_block_id = Some("controller".into());
+        assert!(
+            soc(vec![parent, child], vec![])
+                .validate("test-soc")
+                .is_err()
+        );
+
+        let parent = block("controller", 0x1000, 0x1000);
+        let mut first = block("first", 0x1100, 0x20);
+        first.parent_block_id = Some("controller".into());
+        let mut second = block("second", 0x1110, 0x20);
+        second.parent_block_id = Some("controller".into());
+        assert!(
+            soc(vec![parent, first, second], vec![])
+                .validate("test-soc")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn evidence_is_typed_and_only_stand_ins_allow_overrides() {
+        let evidence = Evidence {
+            kind: EvidenceKind::Located,
+            firmware_ids: vec!["example-100".into()],
+            addresses: vec![EvidenceAddress {
+                firmware_id: "example-100".into(),
+                address: 0x1000,
+                space: EvidenceSpace::Code,
+            }],
+        };
+        evidence.validate().unwrap();
+        assert!(
+            Evidence {
+                kind: EvidenceKind::Located,
+                firmware_ids: vec![],
+                addresses: vec![],
+            }
+            .validate()
+            .is_err()
+        );
+
+        let mut candidate = block("control", 0x1000, 0x100);
+        assert!(candidate.require_stand_in_override("device").is_err());
+        candidate.evidence = vec![evidence];
+        assert!(candidate.require_stand_in_override("device").is_err());
+        candidate.evidence = vec![stand_in()];
+        candidate.require_stand_in_override("device").unwrap();
+    }
+
+    #[test]
+    fn block_ip_and_region_consumers_resolve_in_the_catalog() {
+        let mut catalog = ReferenceCatalog::default();
+        let ip = crate::ip::Ip {
+            schema_uri: IP_SCHEMA_URI.into(),
+            schema: 1,
+            id: "shared".into(),
+            device: None,
+            registers: vec![register("control", 0, 4)],
+            parameters: vec!["channels".into()],
+            evidence: vec![stand_in()],
+        };
+        ip.validate("shared").unwrap();
+        catalog.ips.insert("shared".into(), ip);
+
+        let mut candidate = block("control", 0x1000, 0x100);
+        candidate.ip = Some("shared".into());
+        candidate.evidence = vec![stand_in()];
+        candidate.registers = vec![register("status", 4, 4)];
+        catalog
+            .socs
+            .insert("test-soc".into(), soc(vec![candidate], vec![]));
+        assert!(catalog.validate_references().is_err());
+
+        let mut candidate = block("control", 0x1000, 0x100);
+        candidate.ip = Some("shared".into());
+        let region = MemoryRegion {
+            id: "sram".into(),
+            base: 0x2000_0000,
+            size: RegionSize::Bytes { bytes: 0x1000 },
+            kind: MemoryKind::Sram,
+            power_on_ram_fill: None,
+            consumers: vec!["shared".into()],
+        };
+        catalog.socs.insert(
+            "test-soc".into(),
+            soc(vec![candidate], vec![region.clone()]),
+        );
+        catalog.validate_references().unwrap();
+
+        let mut missing = region;
+        missing.consumers = vec!["missing".into()];
+        catalog
+            .socs
+            .insert("test-soc".into(), soc(vec![], vec![missing]));
+        assert!(catalog.validate_references().is_err());
+    }
+
+    #[test]
+    fn absent_blocks_must_exist_and_stay_unconnected() {
+        let mut catalog = ReferenceCatalog::default();
+        catalog.socs.insert(
+            "test-soc".into(),
+            soc(vec![block("gpio", 0x1000, 0x100)], vec![]),
+        );
+        let body = |absent_blocks: Vec<&str>, wiring: Vec<BodyWiring>| Body {
+            schema_uri: BODY_SCHEMA_URI.into(),
+            schema: 1,
+            id: "test-body".into(),
+            soc_id: "test-soc".into(),
+            dram_bytes: Some(0x1000),
+            power_on_ram_fill: None,
+            hardware: None,
+            ram_regions: vec![],
+            nand: None,
+            sensor: None,
+            lens: None,
+            display: None,
+            microcontroller: None,
+            power_control: None,
+            power_supply: None,
+            card_slot: None,
+            storage_slots: Vec::new(),
+            durable_media: Vec::new(),
+            control_bus_chips: vec![],
+            connections: vec![],
+            parts: vec![],
+            absent_blocks: absent_blocks.into_iter().map(str::to_owned).collect(),
+            wiring,
+        };
+
+        let mut candidate = body(vec!["gpio"], vec![]);
+        candidate.validate("test-body").unwrap();
+        catalog.bodies.insert("test-body".into(), candidate.clone());
+        catalog.validate_references().unwrap();
+
+        candidate = body(vec!["missing"], vec![]);
+        catalog.bodies.insert("test-body".into(), candidate);
+        assert!(catalog.validate_references().is_err());
+
+        catalog.bodies.insert(
+            "test-body".into(),
+            body(
+                vec!["gpio"],
+                vec![BodyWiring {
+                    source_id: "gpio".into(),
+                    target_id: "gpio".into(),
+                    signal: WireSignal::Gpio,
+                    address: None,
+                }],
+            ),
+        );
+        assert!(catalog.validate_references().is_err());
+    }
+}
+
+#[cfg(test)]
+mod osd_items_tests {
+    use super::*;
+
+    #[test]
+    fn bundles_x70_scene_sprites_and_disp_custom_selectors() {
+        let catalog = ReferenceCatalog::bundled().unwrap();
+        let osd_items = catalog.osd_items("x70-110").unwrap();
+        assert_eq!(osd_items.source.row_bytes, 28);
+        assert_eq!(osd_items.source.row_count, 508);
+        assert_eq!(osd_items.source.canvas_packet_bytes, 92);
+        assert_eq!(osd_items.scene_variants.len(), 40);
+        assert_eq!(osd_items.sprite_records.len(), 6_190);
+        assert_eq!(osd_items.disp_custom_selectors.len(), 24);
+    }
+}
+
+#[cfg(test)]
+mod stock_artwork_colors_tests {
+    use super::*;
+
+    #[test]
+    fn bundles_x70_palette_and_artwork_places() {
+        let catalog = ReferenceCatalog::bundled().unwrap();
+        let colors = catalog.stock_artwork_colors("x70-110").unwrap();
+        assert_eq!(colors["palette"].as_array().unwrap().len(), 170);
+        assert_eq!(colors["places"].as_array().unwrap().len(), 3);
+        assert_eq!(colors["places"][0]["name"], "q_tile_value");
     }
 }

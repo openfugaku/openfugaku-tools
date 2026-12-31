@@ -49,6 +49,7 @@ pub struct SessionState {
     pub input_queue: Option<QueueState>,
     pub card: CardState,
     pub powered_on: bool,
+    pub powered_off: bool,
 }
 /// Portable committed storage of an owned camera.
 #[derive(Serialize, Tsify)]
@@ -130,7 +131,7 @@ pub struct DeviceStates {
 #[tsify(hashmap_as_object, missing_as_null)]
 pub struct UsbStatus {
     pub connected: bool,
-    pub endpoint: fujimod_emulator_parts_io::usb_endpoint::BusStatus,
+    pub endpoint: fujimod_emulator_parts_usb::usb_endpoint::BusStatus,
 }
 /// Touch phases accepted by `touch`.
 #[derive(Clone, Copy, Deserialize, Tsify)]

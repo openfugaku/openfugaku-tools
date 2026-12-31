@@ -1,6 +1,8 @@
 use super::*;
+use fujimod_catalog_configuration::RunEngine;
 mod portable;
 mod ram_option;
+mod switch_wake;
 use fujimod_emulator::board::{
     bus::{Bus, Mode},
     factory,
@@ -15,7 +17,42 @@ fn card_session() -> Session {
 fn card_session_with_epoch(epoch: Option<(u64, Vec<u64>)>) -> Session {
     card_session_with_power(epoch, None)
 }
-fn card_session_with_power(epoch: Option<(u64, Vec<u64>)>, power: Option<std::sync::Arc<std::sync::Mutex<fujimod_emulator_devices::exr2::wake_alarm::WakeAlarm>>>) -> Session {
+fn card_session_with_power(
+    epoch: Option<(u64, Vec<u64>)>,
+    power: Option<
+        std::sync::Arc<std::sync::Mutex<fujimod_emulator_devices::exr2::wake_alarm::WakeAlarm>>,
+    >,
+) -> Session {
+    card_session_with_power_and_alias(epoch, power, false)
+}
+fn card_session_with_power_and_alias(
+    epoch: Option<(u64, Vec<u64>)>,
+    power: Option<
+        std::sync::Arc<std::sync::Mutex<fujimod_emulator_devices::exr2::wake_alarm::WakeAlarm>>,
+    >,
+    alias: bool,
+) -> Session {
+    card_session_with_power_alias_and_fill(epoch, power, alias, None)
+}
+fn card_session_with_power_alias_and_fill(
+    epoch: Option<(u64, Vec<u64>)>,
+    power: Option<
+        std::sync::Arc<std::sync::Mutex<fujimod_emulator_devices::exr2::wake_alarm::WakeAlarm>>,
+    >,
+    alias: bool,
+    fill: Option<u8>,
+) -> Session {
+    card_session_with_media(epoch, power, alias, fill, None)
+}
+fn card_session_with_media(
+    epoch: Option<(u64, Vec<u64>)>,
+    power: Option<
+        std::sync::Arc<std::sync::Mutex<fujimod_emulator_devices::exr2::wake_alarm::WakeAlarm>>,
+    >,
+    alias: bool,
+    fill: Option<u8>,
+    nand: Option<fujimod_emulator_devices::parts::nand::Nand>,
+) -> Session {
     let contacts = fujimod_emulator_devices::parts::card_contacts::Contacts::new(true, false);
     let card = fat::format(
         &format(),
@@ -31,8 +68,18 @@ fn card_session_with_power(epoch: Option<(u64, Vec<u64>)>, power: Option<std::sy
             rca: 0x1234,
             ram_bytes: 0x1000,
             initialization_fault: sdhc::InitializationFault::None,
+            latency: None,
             high_speed: false,
             ram_banks: vec![],
+            dram_alias: true,
+            address_high: None,
+            speed_dividers: None,
+            capabilities_1: None,
+            initialized_by_boot_rom: false,
+            supply: None,
+            write_busy_ticks: 0,
+            retained_registers: vec![],
+            write_protect_pin: false,
         },
         sdhc::Wiring {
             card,
@@ -65,12 +112,27 @@ fn card_session_with_power(epoch: Option<(u64, Vec<u64>)>, power: Option<std::sy
     let pads = gpio.pads();
     let gpio_id = bus.register(0xfff89000, 0x480, Box::new(gpio)).unwrap();
     let mut resources = Resources::default();
-    resources.wires.insert("usb_cable".into(), fujimod_emulator_exr2_resources::Wire::logic_level(false));
-    resources.users.insert("usb_cable".into(), Default::default());
+    resources.wires.insert(
+        "usb_cable".into(),
+        fujimod_emulator_exr2_resources::Wire::logic_level(false),
+    );
+    resources
+        .users
+        .insert("usb_cable".into(), Default::default());
     if let Some(power) = power {
         use fujimod_emulator_devices::exr2::clock;
-        let clocks = clock::Clocks::new(clock::Options { output_settle_ticks: 2, reset_ready: true }, ()).unwrap();
-        clocks.output().attach_power(power).unwrap();
+        let clocks = clock::Clocks::new(
+            clock::Options {
+                output_settle_ticks: 2,
+                reset_ready: true,
+            },
+            (),
+        )
+        .unwrap();
+        clocks.output().attach_power(power.clone()).unwrap();
+        resources
+            .register_power_supply("clocks".into(), power)
+            .unwrap();
         resources.clocks.insert("clocks".into(), clocks.output());
         bus.register(clock::BASE, 0x100, Box::new(clocks)).unwrap();
     }
@@ -91,26 +153,75 @@ fn card_session_with_power(epoch: Option<(u64, Vec<u64>)>, power: Option<std::sy
         "mappings":[{"core":0,"address":0,"physical":0,"size":4096,"permissions":7}],
         "peripherals":[],"decoders":[],"instructions_per_tick":[24,1]
     })).unwrap();
-    if resources.clocks.contains_key("clocks") {
-        graph.peripherals.push(factory::Peripheral { core: 0, address: 0xfff88000, physical: 0xfff88000, size: 0x100 });
+    if alias {
+        graph.ram.push(factory::Ram {
+            base: 0x20000,
+            size: 4096,
+        });
+        graph.ram.push(factory::Ram {
+            base: 0x21000,
+            size: 4096,
+        });
+        graph.mappings.push(factory::MemoryMap {
+            core: 0,
+            address: 0x30000,
+            physical: 0x20000,
+            size: 4096,
+            permissions: 7,
+        });
+        graph.mappings.push(factory::MemoryMap {
+            core: 0,
+            address: 0x31000,
+            physical: 0x21000,
+            size: 4096,
+            permissions: 7,
+        });
     }
-    let mut options = factory::Options::new(factory::Engine::Unicorn)
-        .with_translation_cache_size_bytes(1 << 20);
+    if resources.clocks.contains_key("clocks") {
+        graph.peripherals.push(factory::Peripheral {
+            core: 0,
+            address: 0xfff88000,
+            physical: 0xfff88000,
+            size: 0x100,
+        });
+    }
+    let mut options =
+        factory::Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1 << 20);
+    if let Some(byte) = fill {
+        options = options.with_ram_fill(byte);
+    }
     if let Some((tick, counts)) = epoch {
         options = options.with_epoch(tick, counts);
     }
-    let board = graph
-        .build(options, bus, None)
+    let mut nodes = BTreeMap::from([("sd".into(), id), ("adc".into(), adc)]);
+    if let Some(medium) = nand {
+        use fujimod_emulator_exr2_storage::nand::{NandController, Options};
+        let base = 0xfff52000;
+        let device = NandController::new(
+            Options {
+                base,
+                erase_ticks: 10,
+            },
+            medium,
+        )
         .unwrap();
+        nodes.insert(
+            "nand".into(),
+            bus.register(base, 0x1000, Box::new(device)).unwrap(),
+        );
+    }
+    let board = graph.build(options, bus, None).unwrap();
     Session {
         definition: serde_json::json!({"fixture":"card-session"}),
         board,
         controls: None,
         contact_driver: None,
+        initial_positions: Default::default(),
         resources,
-        nodes: BTreeMap::from([("sd".into(), id), ("adc".into(), adc)]),
+        nodes,
         contacts: BTreeMap::from([("sd".into(), contacts)]),
         power_cycle: None,
+        window_action: None,
         recording_frames: Default::default(),
     }
 }
@@ -122,8 +233,182 @@ fn format() -> fat::Options {
         sectors_per_cluster: 64,
         label: "TEST".into(),
         read_only_files: Vec::new(),
+        filesystem: fat::Filesystem::Fat32,
     }
 }
+
+fn lens_session() -> Session {
+    use fujimod_emulator_devices::exr2::{gpio, irq};
+    use fujimod_emulator_devices::graph::Mapping;
+    use fujimod_emulator_devices::parts::pins::Pin;
+    use fujimod_emulator_exr2_serial::{serial_dma, x_mount_connector};
+    use fujimod_emulator_parts_lens::x_mount;
+
+    let pad = |port, pin, mux| x_mount_connector::Pad {
+        pin: Pin { port, pin },
+        mux,
+    };
+    let mut levels = [0; 16];
+    levels[0] = 0x80;
+    let gpio = gpio::Gpio::new(
+        gpio::Options {
+            input_levels: levels,
+            output_levels: Vec::new(),
+            high_port_input_levels: None,
+        },
+        gpio::Wiring { irqs: Vec::new() },
+    )
+    .unwrap();
+    let inputs = irq::Inputs::default();
+    let lens = x_mount_connector::XMountLens::new(
+        serial_dma::Options {
+            serial_base: 0x5000,
+            dma_base: 0x4000,
+            routing_base: Some(0x8000),
+            channels: [2, 3],
+            transmit_request: 9,
+            receive_request: 8,
+            frame_ticks: 64,
+            irq_targets: vec![],
+            completion: Default::default(),
+            uart: None,
+        },
+        Some((
+            {
+                let mut spec = x_mount::Spec::preset("xf18-55").unwrap();
+                spec.identification = (0..128).collect();
+                spec.extended = None;
+                spec.catalogs.clear();
+                spec.link.status = 0x80;
+                spec.link.detail_status = 0x14;
+                spec.link.focus_ring = 0xffff;
+                spec.link.replies.clear();
+                spec.link.operation_families.clear();
+                spec
+            },
+            x_mount::Timing {
+                startup_ticks: 100,
+                busy_ticks: 0,
+                operation_ticks: 0,
+            },
+        )),
+        x_mount_connector::Options {
+            supplies: [pad(2, 14, 0), pad(2, 15, 0)],
+            reset: Some(pad(2, 12, 0)),
+            ready: pad(0, 7, 1),
+            ready_line: 15,
+            clock: pad(13, 8, 1),
+            transmit: pad(13, 2, 1),
+            receive: pad(13, 5, 1),
+            contacts: vec![],
+        },
+        gpio.pads(),
+        vec![(0, inputs)],
+    )
+    .unwrap();
+    let mappings: Vec<Mapping> = lens
+        .windows()
+        .iter()
+        .map(|&(base, end)| Mapping {
+            base,
+            size: end - base,
+        })
+        .collect();
+    let mut bus = Bus::new(Mode::Strict);
+    let lens_id = bus.register_windows(mappings, Box::new(lens)).unwrap();
+    let graph: factory::Graph = serde_json::from_value(serde_json::json!({
+        "processors":[{"model":"cortex-r5f","registers":[],"released":true,"mprofile":null,"rprofile":{"cp14_identity":21930,"tcm":{"btcm":{"bytes":4096,"reset":1879048193},"atcm":{"bytes":8192,"reset":4294934529u32}}}}],
+        "ram":[{"base":0,"size":4096}],"dma_mappings":[{"address":0,"physical":0,"size":4096,"permissions":3}],
+        "mappings":[{"core":0,"address":0,"physical":0,"size":4096,"permissions":7}],
+        "peripherals":[],"decoders":[],"instructions_per_tick":[24,1]
+    }))
+    .unwrap();
+    let board = graph
+        .build(
+            factory::Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1 << 20),
+            bus,
+            None,
+        )
+        .unwrap();
+    Session {
+        definition: serde_json::json!({
+            "devices": {"nodes": [{"name": "lens", "model": {"kind": "x-mount-lens"}}]},
+            "execution": {"mappings": [], "ram": [{"base": 0, "size": 0x1000}]}
+        }),
+        board,
+        controls: None,
+        contact_driver: None,
+        initial_positions: Default::default(),
+        resources: Resources::default(),
+        nodes: BTreeMap::from([("lens".into(), lens_id)]),
+        contacts: BTreeMap::new(),
+        power_cycle: None,
+        window_action: None,
+        recording_frames: Default::default(),
+    }
+}
+
+#[test]
+fn a_lens_node_named_twice_is_one_zoom_ring() {
+    // EXR II folds the X-mount lens's node into the DMA controller's, so
+    // every DMA channel's name leads to the one node with the ring.
+    let mut session = lens_session();
+    let lens = session.nodes["lens"];
+    session.nodes.insert("sd_dma".into(), lens);
+    session.set_lens_zoom_step(0).unwrap();
+    assert_eq!(session.lens_zoom_step().unwrap(), 0);
+}
+
+#[test]
+fn moving_the_aperture_ring_control_sets_the_mounted_lens_ring() {
+    use fujimod_emulator_devices::capability::LensApertureRing;
+    use fujimod_emulator_devices::parts::switch_panel::{Case, Circuit, Control, Signal, Spec};
+    let mut session = lens_session();
+    let case = |position: &str, value| Case {
+        positions: vec![position.into()],
+        signals: vec![Signal::LensApertureRing {
+            node: "lens".into(),
+            value,
+        }],
+    };
+    session
+        .configure_controls(Spec {
+            controls: vec![Control {
+                id: "aperture_ring".into(),
+                label: "Aperture ring".into(),
+                kind: "ring".into(),
+                positions: vec!["A".into(), "2.8".into()],
+                initial: "A".into(),
+                unavailable: None,
+            }],
+            circuits: vec![Circuit {
+                controls: vec!["aperture_ring".into()],
+                cases: vec![case("A", 0), case("2.8", 28)],
+            }],
+        })
+        .unwrap();
+    let ring = |session: &Session| {
+        session
+            .board
+            .inspect_capability::<dyn LensApertureRing, _>(session.node("lens").unwrap(), |ring| {
+                ring.aperture_ring()
+            })
+            .unwrap()
+    };
+    assert_eq!(ring(&session), 0);
+    session.set_position("aperture_ring", "2.8").unwrap();
+    assert_eq!(ring(&session), 1);
+    let saved = session.checkpoint(None).unwrap();
+    session.set_position("aperture_ring", "A").unwrap();
+    assert_eq!(ring(&session), 0);
+    session.restore(&saved).unwrap();
+    assert_eq!(ring(&session), 1);
+    assert_eq!(
+        session.control_state().unwrap().positions["aperture_ring"],
+        "2.8"
+    );
+}
+
 #[test]
 fn card_observations_revision_retention_and_format_are_shared_session_operations() {
     let mut session = card_session();
@@ -209,7 +494,9 @@ fn scene_rgb_prepares_only_the_next_sensor_exposure() {
     let input = Arc::new(Mutex::new(SensorFrames::new(
         Frame::new(1, 1, FramePixels::Rgb24(vec![1, 2, 3].into())).unwrap(),
     )));
-    fujimod_emulator_exr2_images::images_mut(&mut session.resources).unwrap().sensors
+    fujimod_emulator_exr2_images::images_mut(&mut session.resources)
+        .unwrap()
+        .sensors
         .insert("sensor".into(), input.clone());
     let saved = session.checkpoint(None).unwrap();
     let mut history = super::history::History::new(2, 128 << 20).unwrap();
@@ -324,6 +611,90 @@ fn physical_controls_validate_every_target_and_change_only_external_electrical_i
     session.set_position("menu", "released").unwrap();
     assert_eq!(session.board.now(), before);
     assert_eq!(session.board.instruction_counts(), vec![0]);
+}
+
+#[test]
+fn initial_control_positions_survive_the_panel_a_loader_boot_replaces() {
+    use fujimod_emulator_devices::parts::switch_panel::{Case, Circuit, Control, Signal, Spec};
+    let mut session = card_session();
+    let analog = |channel, value| {
+        vec![Signal::Analog {
+            node: "adc".into(),
+            channel,
+            value,
+        }]
+    };
+    // The provisional panel omits a calibrated dial the firmware's panel adds.
+    let spec = |include_dial: bool| {
+        let mut controls = vec![Control {
+            id: "menu".into(),
+            label: "MENU/OK".into(),
+            kind: "button".into(),
+            positions: vec!["released".into(), "pressed".into()],
+            initial: "released".into(),
+            unavailable: None,
+        }];
+        let mut circuits = vec![Circuit {
+            controls: vec!["menu".into()],
+            cases: vec![
+                Case {
+                    positions: vec!["released".into()],
+                    signals: analog(8, 1023),
+                },
+                Case {
+                    positions: vec!["pressed".into()],
+                    signals: analog(8, 21),
+                },
+            ],
+        }];
+        if include_dial {
+            controls.push(Control {
+                id: "exposure_compensation_dial".into(),
+                label: "Exposure compensation".into(),
+                kind: "dial".into(),
+                positions: vec!["0".into(), "5".into()],
+                initial: "0".into(),
+                unavailable: None,
+            });
+            circuits.push(Circuit {
+                controls: vec!["exposure_compensation_dial".into()],
+                cases: vec![
+                    Case {
+                        positions: vec!["0".into()],
+                        signals: analog(9, 0),
+                    },
+                    Case {
+                        positions: vec!["5".into()],
+                        signals: analog(9, 5),
+                    },
+                ],
+            });
+        }
+        Spec { controls, circuits }
+    };
+    session.configure_controls(spec(false)).unwrap();
+    session
+        .set_initial_control_positions(std::collections::BTreeMap::from([
+            ("menu".into(), "pressed".into()),
+            ("exposure_compensation_dial".into(), "5".into()),
+        ]))
+        .unwrap();
+    assert_eq!(
+        session.control_state().unwrap().positions["menu"],
+        "pressed"
+    );
+    // A loader start's provisional panel is replaced once the firmware loads.
+    session.controls = None;
+    session.contact_driver = None;
+    session.configure_controls(spec(true)).unwrap();
+    assert_eq!(
+        session.control_state().unwrap().positions["menu"],
+        "pressed"
+    );
+    assert_eq!(
+        session.control_state().unwrap().positions["exposure_compensation_dial"],
+        "5"
+    );
 }
 
 #[test]
@@ -599,7 +970,9 @@ fn sensor_raw16_replaces_the_current_frame_without_changing_the_latched_frame() 
     let sensor = Arc::new(Mutex::new(SensorFrames::new(
         Frame::new(2, 1, FramePixels::Raw16(vec![1, 2])).unwrap(),
     )));
-    fujimod_emulator_exr2_images::images_mut(&mut session.resources).unwrap().sensors
+    fujimod_emulator_exr2_images::images_mut(&mut session.resources)
+        .unwrap()
+        .sensors
         .insert("sensor".into(), sensor.clone());
     session
         .sensor_raw16("sensor", 3, 1, &[3, 0, 4, 0, 5, 0])
@@ -618,7 +991,9 @@ fn sensor_radiance_is_retained_by_serialized_input_history_and_undo() {
     let sensor = Arc::new(Mutex::new(SensorFrames::new(
         Frame::new(1, 1, FramePixels::Rgb24(vec![1, 2, 3].into())).unwrap(),
     )));
-    fujimod_emulator_exr2_images::images_mut(&mut session.resources).unwrap().sensors
+    fujimod_emulator_exr2_images::images_mut(&mut session.resources)
+        .unwrap()
+        .sensors
         .insert("sensor".into(), sensor.clone());
     let initial = sensor.lock().unwrap().fingerprint();
     let mut history = History::new(2, 128 << 20).unwrap();
@@ -814,7 +1189,9 @@ fn automatic_history_admits_one_oversized_input_and_expires_its_old_prefix() {
     let sensor = Arc::new(Mutex::new(SensorFrames::new(
         Frame::new(1, 1, FramePixels::Rgb24(vec![1, 2, 3].into())).unwrap(),
     )));
-    fujimod_emulator_exr2_images::images_mut(&mut session.resources).unwrap().sensors
+    fujimod_emulator_exr2_images::images_mut(&mut session.resources)
+        .unwrap()
+        .sensors
         .insert("sensor".into(), sensor.clone());
     // A tiny retention budget cannot reject a supported external input. As
     // with keyframes, retain one oversized item and expire it on the next mark.
@@ -849,7 +1226,9 @@ fn raf_history_and_replay_share_the_installed_frame_and_checkpoint_counts() {
     let input = Arc::new(Mutex::new(SensorFrames::new(
         Frame::new(1, 1, FramePixels::Rgb24(vec![0; 3].into())).unwrap(),
     )));
-    fujimod_emulator_exr2_images::images_mut(&mut session.resources).unwrap().sensors
+    fujimod_emulator_exr2_images::images_mut(&mut session.resources)
+        .unwrap()
+        .sensors
         .insert("sensor".into(), input.clone());
     let saved = session.checkpoint(None).unwrap();
     let frame: Arc<Frame> = Arc::new(

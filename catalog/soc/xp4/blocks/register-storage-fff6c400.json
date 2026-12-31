@@ -1,0 +1,12 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "register-storage-fff6c400",
+  "base": 4294362112,
+  "size": 3072,
+  "kind": "address-window",
+  "device": {
+    "model": "register_storage",
+    "basis": "Imaging command words with no modeled behavior. The board removes words owned by the sensor command block when it builds that block."
+  }
+}

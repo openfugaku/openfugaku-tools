@@ -24,8 +24,9 @@
 //!   poller reads the count as a signed position. A channel declared as a
 //!   command dial's counter counts that dial's quadrature edges in this
 //!   configuration while running: one count per Gray-code edge, up for the
-//!   increasing direction. The edge count per physical detent and the counting
-//!   direction are not measured. Any other edge field on a dial channel refuses.
+//!   increasing direction unless the dial's wiring declares that its increase
+//!   step counts down. The edge count per physical detent is not measured. Any
+//!   other edge field on a dial channel refuses.
 //!
 //! A running channel counts board ticks: it expires `count + 1` ticks after it
 //! is started or loaded and then every `reload + 1` ticks. The kernel converts
@@ -36,14 +37,21 @@
 //! acknowledges the timer itself. That the line is an edge is inferred from
 //! the missing acknowledge (the kernel's interrupt rows for these lines use
 //! mode 3), not measured.
+//!
+//! An expiry whose pulse would leave the interrupt controller as it is (a
+//! level-configured line that is not pending, or an edge already pending) is
+//! no deadline: the channel counts on and its count reads exactly as before,
+//! and the board's report of the next guest access to the controller arms the
+//! expiry again once a pulse would change it. The bank's lines are its own, so
+//! only that access can change the answer.
 use crate::interval_timers::Counter;
 use fujimod_emulator_devices::parts::encoder_input::{EncoderInput, EncoderQueue};
 use fujimod_emulator_devices::{Cx, Device};
 use parking_lot::Mutex;
-use std::collections::VecDeque;
-use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::VecDeque;
+use std::sync::Arc;
 
 pub const CHANNELS: usize = 16;
 const CONTROL: u64 = 0x10;
@@ -66,12 +74,15 @@ pub struct DialWiring {
     pub channel: usize,
     pub phase_ticks: u64,
     pub rest_phase: u8,
+    /// The dial's increasing Gray-code order counts the channel down.
+    pub increase_counts_down: bool,
 }
 
 struct Dial {
     channel: usize,
     input: EncoderInput,
     phase: u8,
+    increase_counts_down: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -87,6 +98,10 @@ pub struct CountdownTimers {
     lines: [Option<u32>; CHANNELS],
     channels: [Channel; CHANNELS],
     dials: Vec<Dial>,
+    /// Interrupting channels whose pulse the controller last called a no-op.
+    /// Their expiries since then pulse nothing; not checkpointed, so a
+    /// restored bank pulses its next expiry and asks again.
+    quiet: [bool; CHANNELS],
 }
 
 impl CountdownTimers {
@@ -106,7 +121,11 @@ impl CountdownTimers {
         let dials = dials
             .iter()
             .map(|d| {
-                if d.channel >= CHANNELS || wired[d.channel] || d.phase_ticks == 0 || d.rest_phase > 3 {
+                if d.channel >= CHANNELS
+                    || wired[d.channel]
+                    || d.phase_ticks == 0
+                    || d.rest_phase > 3
+                {
                     return Err("Invalid XP4 countdown timer dial".to_string());
                 }
                 wired[d.channel] = true;
@@ -121,6 +140,7 @@ impl CountdownTimers {
                         rest_phase: d.rest_phase,
                     },
                     phase: d.rest_phase,
+                    increase_counts_down: d.increase_counts_down,
                 })
             })
             .collect::<Result<_, _>>()?;
@@ -129,11 +149,15 @@ impl CountdownTimers {
             lines,
             channels: Default::default(),
             dials,
+            quiet: [false; CHANNELS],
         })
     }
     /// The edge queue of the dial wired to `channel`, filled by the session.
     pub fn dial_input(&self, channel: usize) -> Option<EncoderInput> {
-        self.dials.iter().find(|d| d.channel == channel).map(|d| d.input.clone())
+        self.dials
+            .iter()
+            .find(|d| d.channel == channel)
+            .map(|d| d.input.clone())
     }
     /// Apply the dial edges due by now to their channels' counts.
     fn turn(&mut self, now: u64) {
@@ -149,6 +173,11 @@ impl CountdownTimers {
                     3 => u32::MAX,
                     _ => 0,
                 };
+                let step = if dial.increase_counts_down {
+                    step.wrapping_neg()
+                } else {
+                    step
+                };
                 let c = &mut self.channels[dial.channel];
                 if c.counter.enabled && external_count(c.control) {
                     c.counter.value = c.counter.value.wrapping_add(step);
@@ -162,29 +191,86 @@ impl CountdownTimers {
     pub fn windows(&self) -> [(u64, u64); 2] {
         [
             (self.base, self.base + CONTROL + 4 * CHANNELS as u64),
-            (self.base + COUNTERS, self.base + COUNTERS + 0x10 * CHANNELS as u64),
+            (
+                self.base + COUNTERS,
+                self.base + COUNTERS + 0x10 * CHANNELS as u64,
+            ),
         ]
     }
     fn interrupting(&self, n: usize) -> bool {
         self.lines[n].is_some() && decoded(self.channels[n].control)
     }
-    /// Expire the channels due by now and pulse the lines of those that interrupt.
+    /// Expire the channels due by now and pulse the lines of those that
+    /// interrupt, unless the pulse was a no-op.
     fn expire(&mut self, cx: &mut Cx<'_>) {
         let now = cx.now();
         self.turn(now);
         for n in 0..CHANNELS {
-            if self.channels[n].counter.expire(now)
-                && self.interrupting(n)
-                && let Some(line) = self.lines[n]
-            {
+            let fired = self.channels[n].counter.expire(now);
+            let Some(line) = self.lines[n].filter(|_| self.interrupting(n)) else {
+                self.quiet[n] = false;
+                continue;
+            };
+            if fired && !self.quiet[n] {
                 cx.set_irq(line, true);
                 cx.set_irq(line, false);
             }
+            self.quiet[n] = cx.irq_drive_is_quiet(line);
         }
     }
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedTimers {
+    base: u64,
+    lines: [Option<u32>; CHANNELS],
+    channels: [Channel; CHANNELS],
+    dials: Vec<SavedDial>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedDial {
+    channel: usize,
+    phase: u8,
+    final_phase: u8,
+    events: VecDeque<(u64, u8)>,
+}
+
+impl CountdownTimers {
+    fn validate_state(&self, saved: &SavedTimers) -> Result<(), String> {
+        if saved.base != self.base
+            || saved.lines != self.lines
+            || saved.dials.len() != self.dials.len()
+            || saved.channels.iter().any(|channel| {
+                (channel.counter.enabled && decoded(channel.control))
+                    != channel.counter.next.is_some()
+            })
+            || saved.dials.iter().zip(&self.dials).any(|(saved, live)| {
+                saved.channel != live.channel
+                    || saved.phase > 3
+                    || saved.final_phase > 3
+                    || saved.events.len() > 4096
+                    || saved.events.iter().any(|(_, phase)| *phase > 3)
+                    || saved
+                        .events
+                        .iter()
+                        .zip(saved.events.iter().skip(1))
+                        .any(|(a, b)| a.0 >= b.0)
+                    || saved.events.back().map_or(saved.phase, |(_, phase)| *phase)
+                        != saved.final_phase
+            })
+        {
+            return Err("Invalid XP4 countdown timer checkpoint".into());
+        }
+        Ok(())
+    }
+}
+
 impl Device for CountdownTimers {
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         "xp4-countdown-timers"
     }
@@ -272,6 +358,9 @@ impl Device for CountdownTimers {
             }
             _ => cx.unmodeled(),
         }
+        for n in 0..CHANNELS {
+            self.quiet[n] &= self.interrupting(n);
+        }
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         self.expire(cx);
@@ -279,12 +368,82 @@ impl Device for CountdownTimers {
     fn event(&mut self, cx: &mut Cx<'_>, _token: u64) {
         self.expire(cx);
     }
-    fn next_deadline(&self, _now: u64) -> Option<u64> {
+    fn observes_interrupt_controller(&self) -> bool {
+        self.lines.iter().any(Option::is_some)
+    }
+    fn interrupt_controller_accessed(&mut self, now: u64, quiet: &dyn Fn(u32) -> bool) -> bool {
+        let mut changed = false;
+        for n in 0..CHANNELS {
+            let Some(line) = self.lines[n].filter(|_| self.interrupting(n)) else {
+                continue;
+            };
+            let quiet = quiet(line);
+            if quiet != self.quiet[n] {
+                if self.quiet[n] {
+                    // The expiries before this access pulsed nothing.
+                    self.channels[n].counter.expire(now);
+                }
+                self.quiet[n] = quiet;
+                changed = true;
+            }
+        }
+        changed
+    }
+    fn next_deadline(&self, now: u64) -> Option<u64> {
+        // A restored channel may hold an expiry its no-op pulses passed: due at once.
         (0..CHANNELS)
-            .filter(|&n| self.interrupting(n))
-            .filter_map(|n| self.channels[n].counter.next)
-            .chain(self.dials.iter().filter_map(|d| d.input.events.lock().events.front().map(|e| e.0)))
+            .filter(|&n| self.interrupting(n) && !self.quiet[n])
+            .filter_map(|n| self.channels[n].counter.next.map(|at| at.max(now)))
+            .chain(
+                self.dials
+                    .iter()
+                    .filter_map(|d| d.input.events.lock().events.front().map(|e| e.0)),
+            )
             .min()
+    }
+    fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+        let state = SavedTimers {
+            base: self.base,
+            lines: self.lines,
+            channels: self.channels.clone(),
+            dials: self
+                .dials
+                .iter()
+                .map(|dial| {
+                    let input = dial.input.events.lock();
+                    SavedDial {
+                        channel: dial.channel,
+                        phase: dial.phase,
+                        final_phase: input.final_phase,
+                        events: input.events.clone(),
+                    }
+                })
+                .collect(),
+        };
+        fujimod_emulator_devices::checkpoint::Checkpoint::encode(self.name(), &state)
+    }
+    fn validate_checkpoint(
+        &self,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        self.validate_state(&data.decode(self.name())?)
+    }
+    fn restore_checkpoint(
+        &mut self,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        let saved: SavedTimers = data.decode(self.name())?;
+        self.validate_state(&saved)?;
+        self.channels = saved.channels;
+        self.quiet = [false; CHANNELS];
+        for (dial, saved) in self.dials.iter_mut().zip(saved.dials) {
+            dial.phase = saved.phase;
+            *dial.input.events.lock() = EncoderQueue {
+                events: saved.events,
+                final_phase: saved.final_phase,
+            };
+        }
+        Ok(())
     }
     fn save(&self) -> Value {
         let dials: Vec<_> = self
@@ -314,7 +473,10 @@ impl Device for CountdownTimers {
             serde_json::from_value(value.get("dials").cloned().ok_or_else(invalid)?)
                 .map_err(|_| invalid())?;
         if dials.len() != self.dials.len()
-            || dials.iter().zip(&self.dials).any(|(saved, d)| saved.0 != d.channel || saved.1 > 3)
+            || dials
+                .iter()
+                .zip(&self.dials)
+                .any(|(saved, d)| saved.0 != d.channel || saved.1 > 3)
         {
             return Err(invalid());
         }
@@ -325,6 +487,7 @@ impl Device for CountdownTimers {
             queue.events = events;
         }
         self.channels = channels;
+        self.quiet = [false; CHANNELS];
         Ok(())
     }
 }
@@ -338,6 +501,8 @@ mod tests {
     struct Lines {
         now: u64,
         edges: Vec<(u32, bool)>,
+        /// Lines whose pulse the controller would ignore.
+        quiet: Vec<u32>,
     }
     impl Host for Lines {
         fn now(&self) -> u64 {
@@ -346,6 +511,9 @@ mod tests {
         fn schedule(&mut self, _: usize, _: u64, _: u64) {}
         fn set_irq(&mut self, line: u32, level: bool) {
             self.edges.push((line, level));
+        }
+        fn irq_drive_is_quiet(&self, line: u32) -> bool {
+            self.quiet.contains(&line)
         }
         fn raise_irq(&mut self, _: usize, _: u32) -> Result<(), String> {
             Ok(())
@@ -375,7 +543,10 @@ mod tests {
     #[test]
     fn a_callback_channel_pulses_its_line_once_per_period_until_stopped() {
         let mut t = CountdownTimers::new(BASE, &[(6, 47)], &[]).unwrap();
-        let mut host = Lines { now: 1000, ..Default::default() };
+        let mut host = Lines {
+            now: 1000,
+            ..Default::default()
+        };
         write(&mut t, &mut host, 0x28, 0x10000);
         write(&mut t, &mut host, 0x160, 270000);
         write(&mut t, &mut host, 0x164, 269999);
@@ -401,7 +572,99 @@ mod tests {
         let mut resumed = CountdownTimers::new(BASE, &[(6, 47)], &[]).unwrap();
         resumed.restore(&saved).unwrap();
         assert_eq!(resumed.next_deadline(host.now), Some(host.now + 270000));
-        assert!(CountdownTimers::new(BASE, &[(6, 48)], &[]).unwrap().restore(&saved).is_err());
+        assert!(
+            CountdownTimers::new(BASE, &[(6, 48)], &[])
+                .unwrap()
+                .restore(&saved)
+                .is_err()
+        );
+    }
+
+    /// Channel 7 of the stock boot: reload 49 on a line nothing listens to.
+    #[test]
+    fn a_channel_whose_pulse_is_a_no_op_waits_for_the_controller_and_counts_exactly() {
+        let start = |t: &mut CountdownTimers, host: &mut Lines| {
+            write(t, host, 0x2c, 0x19000);
+            write(t, host, 0x170, 49);
+            write(t, host, 0x174, 49);
+            write(t, host, 0, 0x10001 << 7);
+        };
+        // The eager bank takes every deadline; the lazy one sees a no-op pulse.
+        let mut eager = CountdownTimers::new(BASE, &[(7, 48)], &[]).unwrap();
+        let mut lazy = CountdownTimers::new(BASE, &[(7, 48)], &[]).unwrap();
+        let mut loud = Lines {
+            now: 1000,
+            ..Default::default()
+        };
+        let mut host = Lines {
+            now: 1000,
+            quiet: vec![48],
+            ..Default::default()
+        };
+        start(&mut eager, &mut loud);
+        start(&mut lazy, &mut host);
+        assert!(lazy.observes_interrupt_controller());
+        assert!(
+            !CountdownTimers::new(BASE, &[], &[])
+                .unwrap()
+                .observes_interrupt_controller()
+        );
+        assert_eq!(eager.next_deadline(1000), Some(1050));
+        assert_eq!(lazy.next_deadline(1000), None);
+        let run_to = |eager: &mut CountdownTimers, loud: &mut Lines, end: u64| {
+            while let Some(at) = eager.next_deadline(loud.now).filter(|&at| at <= end) {
+                loud.now = at;
+                eager.advance(&mut Cx::new(loud, 0, 0, 0));
+            }
+            loud.now = end;
+        };
+        for tick in [1003, 1049, 1050, 1051, 1377, 2000, 2049] {
+            run_to(&mut eager, &mut loud, tick);
+            host.now = tick;
+            assert_eq!(
+                read(&mut lazy, &mut host, 0x170),
+                read(&mut eager, &mut loud, 0x170)
+            );
+            assert_eq!(lazy.next_deadline(tick), None);
+        }
+        assert_eq!(loud.edges.len(), 2 * 20);
+        assert!(host.edges.is_empty());
+        // A controller change mid-period arms the next expiry, at the eager tick.
+        run_to(&mut eager, &mut loud, 2120);
+        host.quiet.clear();
+        assert!(lazy.interrupt_controller_accessed(2120, &|_| false));
+        assert!(!lazy.interrupt_controller_accessed(2120, &|_| false));
+        assert_eq!(lazy.next_deadline(2120), Some(2150));
+        assert_eq!(eager.next_deadline(2120), Some(2150));
+        run_to(&mut eager, &mut loud, 2150);
+        host.now = 2150;
+        lazy.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        assert_eq!(host.edges, vec![(48, true), (48, false)]);
+        assert_eq!(lazy.next_deadline(2150), Some(2200));
+        // Quiet again, then loud at an expiry tick: that expiry was the old state's.
+        assert!(lazy.interrupt_controller_accessed(2160, &|line| line == 48));
+        assert_eq!(lazy.next_deadline(2160), None);
+        run_to(&mut eager, &mut loud, 2200);
+        assert!(lazy.interrupt_controller_accessed(2200, &|_| false));
+        assert_eq!(lazy.next_deadline(2200), Some(2250));
+        assert_eq!(host.edges.len(), 2);
+        // A checkpoint keeps the missed expiry; the restored bank pulses it at once.
+        assert!(lazy.interrupt_controller_accessed(2210, &|line| line == 48));
+        let saved = lazy.checkpoint().unwrap();
+        let mut resumed = CountdownTimers::new(BASE, &[(7, 48)], &[]).unwrap();
+        resumed.restore_checkpoint(&saved).unwrap();
+        assert_eq!(resumed.checkpoint().unwrap().state(), saved.state());
+        assert_eq!(resumed.next_deadline(2390), Some(2390));
+        run_to(&mut eager, &mut loud, 2390);
+        host.now = 2390;
+        host.quiet = vec![48];
+        resumed.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        assert_eq!(host.edges.len(), 4);
+        assert_eq!(resumed.next_deadline(2390), None);
+        assert_eq!(
+            read(&mut resumed, &mut host, 0x170),
+            read(&mut eager, &mut loud, 0x170)
+        );
     }
 
     #[test]
@@ -426,11 +689,19 @@ mod tests {
     /// The X-T3 rear dial reader: channel 2, control 0x100d, count 0x8000_0000.
     #[test]
     fn a_dial_channel_counts_quadrature_edges_while_running_in_the_external_count_configuration() {
-        let dial = DialWiring { channel: 2, phase_ticks: 10, rest_phase: 0 };
+        let dial = DialWiring {
+            channel: 2,
+            phase_ticks: 10,
+            rest_phase: 0,
+            increase_counts_down: false,
+        };
         let mut t = CountdownTimers::new(BASE, &[(2, 43)], &[dial]).unwrap();
         let input = t.dial_input(2).unwrap();
         assert!(t.dial_input(4).is_none());
-        let mut host = Lines { now: 100, ..Default::default() };
+        let mut host = Lines {
+            now: 100,
+            ..Default::default()
+        };
         // Edges before the reader configures the channel move the pads but count nothing.
         input.queue_edges(100, 1).unwrap();
         assert_eq!(t.next_deadline(100), Some(110));
@@ -449,9 +720,17 @@ mod tests {
         assert_eq!(read(&mut t, &mut host, 0x120), 0x8000_0003);
         input.queue_edges(140, -2).unwrap();
         let saved = t.save();
-        let mut resumed =
-            CountdownTimers::new(BASE, &[(2, 43)], &[DialWiring { channel: 2, phase_ticks: 10, rest_phase: 0 }])
-                .unwrap();
+        let mut resumed = CountdownTimers::new(
+            BASE,
+            &[(2, 43)],
+            &[DialWiring {
+                channel: 2,
+                phase_ticks: 10,
+                rest_phase: 0,
+                increase_counts_down: false,
+            }],
+        )
+        .unwrap();
         resumed.restore(&saved).unwrap();
         assert_eq!(resumed.next_deadline(140), Some(150));
         host.now = 160;
@@ -467,9 +746,89 @@ mod tests {
         let mut cx = Cx::new(&mut host, 0, 0, 0);
         resumed.write(&mut cx, BASE + 0x18, 4, 0x1005);
         assert!(cx.refusal().is_some());
-        assert!(CountdownTimers::new(BASE, &[], &[DialWiring { channel: 16, phase_ticks: 1, rest_phase: 0 }]).is_err());
-        assert!(CountdownTimers::new(BASE, &[], &[DialWiring { channel: 2, phase_ticks: 0, rest_phase: 0 }]).is_err());
-        assert!(CountdownTimers::new(BASE, &[(2, 43)], &[]).unwrap().restore(&saved).is_err());
+        assert!(
+            CountdownTimers::new(
+                BASE,
+                &[],
+                &[DialWiring {
+                    channel: 16,
+                    phase_ticks: 1,
+                    rest_phase: 0,
+                    increase_counts_down: false
+                }]
+            )
+            .is_err()
+        );
+        assert!(
+            CountdownTimers::new(
+                BASE,
+                &[],
+                &[DialWiring {
+                    channel: 2,
+                    phase_ticks: 0,
+                    rest_phase: 0,
+                    increase_counts_down: false
+                }]
+            )
+            .is_err()
+        );
+        assert!(
+            CountdownTimers::new(BASE, &[(2, 43)], &[])
+                .unwrap()
+                .restore(&saved)
+                .is_err()
+        );
+    }
+
+    /// The X-T3 front dial reader: channel 4. The same Gray-code edges that
+    /// count a rear dial up count a dial whose increase step counts down the
+    /// other way; the count reads back as the reader polls it.
+    #[test]
+    fn a_dial_whose_increase_counts_down_moves_its_count_the_other_way() {
+        let mut t = CountdownTimers::new(
+            BASE,
+            &[(4, 45)],
+            &[DialWiring {
+                channel: 4,
+                phase_ticks: 10,
+                rest_phase: 0,
+                increase_counts_down: true,
+            }],
+        )
+        .unwrap();
+        let input = t.dial_input(4).unwrap();
+        let mut host = Lines {
+            now: 100,
+            ..Default::default()
+        };
+        write(&mut t, &mut host, 0x20, 0x100d);
+        write(&mut t, &mut host, 0x140, 0x8000_0000);
+        write(&mut t, &mut host, 0x144, 0x8000_0000);
+        write(&mut t, &mut host, 0, 0x100010);
+        input.queue_edges(100, 1).unwrap();
+        host.now = 110;
+        assert_eq!(read(&mut t, &mut host, 0x140), 0x7fff_ffff);
+        input.queue_edges(110, -3).unwrap();
+        host.now = 140;
+        assert_eq!(read(&mut t, &mut host, 0x140), 0x8000_0002);
+        // The direction is wiring, not state: a restored bank built from the
+        // same wiring keeps counting down for the increase step.
+        let saved = t.save();
+        let mut resumed = CountdownTimers::new(
+            BASE,
+            &[(4, 45)],
+            &[DialWiring {
+                channel: 4,
+                phase_ticks: 10,
+                rest_phase: 0,
+                increase_counts_down: true,
+            }],
+        )
+        .unwrap();
+        resumed.restore(&saved).unwrap();
+        resumed.dial_input(4).unwrap().queue_edges(140, 2).unwrap();
+        host.now = 160;
+        assert_eq!(read(&mut resumed, &mut host, 0x140), 0x8000_0000);
     }
 
     #[test]

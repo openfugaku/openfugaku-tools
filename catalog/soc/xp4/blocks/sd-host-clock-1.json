@@ -1,0 +1,13 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "sd-host-clock-1",
+  "base": 4294730284,
+  "size": 2,
+  "kind": "clock-controller",
+  "device": {
+    "model": "sd_host_clock",
+    "settle_ticks": 8,
+    "basis": "Clock-gate halfword of an SD interface with no declared card. The stock driver writes it at page +0x22c for the second and fourth interfaces and polls it until it reads stable; 8 ticks is a declared stand-in."
+  }
+}

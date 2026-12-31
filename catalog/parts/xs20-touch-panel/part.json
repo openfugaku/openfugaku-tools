@@ -1,0 +1,14 @@
+{
+  "$schema": "https://fujimod.com/schemas/part.schema.json",
+  "schema": 1,
+  "id": "xs20-touch-panel",
+  "model": {
+    "kind": "peripheral",
+    "interface": {
+      "kind": "hid-touch-panel",
+      "width": 960,
+      "height": 640,
+      "rotated": true
+    }
+  }
+}

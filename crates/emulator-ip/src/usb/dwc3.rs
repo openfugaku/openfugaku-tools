@@ -4,6 +4,7 @@
 //! https://github.com/torvalds/linux/blob/v6.12/drivers/usb/dwc3/core.h
 //! Only registers, hardware TRBs, DMA buffers, bus transactions and guest time
 //! drive this model. PHY transport and firmware protocols are separate devices.
+use fujimod_emulator_devices::capability::{UsbHostWait, UsbPort};
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -95,6 +96,14 @@ struct State {
     next_order: u64,
     pending: Vec<Pending>,
     replies: BTreeMap<u64, Reply>,
+    /// The latest [`UsbPort`] transaction on each physical endpoint. A NAK
+    /// on it parks it in `parked`; the next guest command on that endpoint
+    /// sends it again, so a waiting port needs no inputs and no timer.
+    #[serde(default)]
+    host: BTreeMap<usize, u64>,
+    /// NAKed port transactions by physical endpoint: (setup, OUT bytes).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    parked: BTreeMap<usize, (bool, Option<Vec<u8>>)>,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -137,6 +146,8 @@ impl Dwc3 {
                 next_order: 1,
                 pending: vec![],
                 replies: BTreeMap::new(),
+                host: BTreeMap::new(),
+                parked: BTreeMap::new(),
             },
         })
     }
@@ -347,7 +358,10 @@ impl Dwc3 {
             return Ok(Reply::Nak);
         }
         let kind = w[3] >> 4 & 63;
-        if !(1..=5).contains(&kind) || w[3] & 4 != 0 || w[3] & 2 == 0 || (kind == 2) != setup {
+        // Bulk OUT may be chained (CHN set, LST clear): the bus data continues in the
+        // next TRB in memory, and only the last one completes the transfer.
+        let chained = ep >= 2 && out.is_some() && w[3] & 6 == 4;
+        if !(1..=5).contains(&kind) || !chained && w[3] & 6 != 2 || (kind == 2) != setup {
             return Err("Unsupported DWC3 TRB type, chain or setup phase".into());
         }
         if (kind == 1) != (ep >= 2)
@@ -366,6 +380,9 @@ impl Dwc3 {
             .ok_or("DWC3 TRB cursor exceeds its transfer length")?;
         let maximum = u32::from(endpoint.max_packet);
         let events = endpoint.events;
+        if chained && !(w[2] & 0xffffff).is_multiple_of(maximum.max(1)) {
+            return Err("DWC3 chained OUT TRB must cover whole packets".into());
+        }
         // An OUT data TRB covers whole packets (databook: OUT transfer sizes
         // are multiples of MaxPacketSize), so it may exceed wLength.
         let expected = u32::from(self.state.control.remaining);
@@ -424,9 +441,18 @@ impl Dwc3 {
         } else if matches!(kind, 3 | 4) {
             self.state.control = Control::default();
         }
+        if chained && short {
+            return Err("Unsupported short packet inside a chained DWC3 transfer".into());
+        }
         if complete {
             cx.ram_write(trb + 8, &((w[2] & !0xffffff) | left).to_le_bytes())?;
             cx.ram_write(trb + 12, &(w[3] & !1).to_le_bytes())?;
+        }
+        if complete && chained {
+            self.state.endpoints[ep].trb =
+                Some(trb.checked_add(16).ok_or("DWC3 TRB address overflow")?);
+            self.state.endpoints[ep].cursor = 0;
+        } else if complete {
             self.state.endpoints[ep].trb = None;
             self.state.endpoints[ep].cursor = 0;
             let status = (if short { 2 } else { 0 })
@@ -493,10 +519,28 @@ impl Dwc3 {
                     ep,
                     value,
                     parameters,
-                } => self.command(cx, ep, value, parameters)?,
+                } => {
+                    self.command(cx, ep, value, parameters)?;
+                    if let Some((setup, out)) = self.state.parked.remove(&ep) {
+                        match self.transaction(cx.now(), ep, setup, out.clone()) {
+                            Ok(next) => {
+                                self.state.host.insert(ep, next);
+                            }
+                            // Queue full: stay parked until the next command.
+                            Err(_) => {
+                                self.state.parked.insert(ep, (setup, out));
+                            }
+                        }
+                    }
+                }
                 Operation::Transaction { id, ep, setup, out } => {
+                    let again = out.clone();
                     let reply = self.transfer(cx, ep, setup, out)?;
-                    self.state.replies.insert(id, reply);
+                    if reply == Reply::Nak && self.state.host.get(&ep) == Some(&id) {
+                        self.state.parked.insert(ep, (setup, again));
+                    } else {
+                        self.state.replies.insert(id, reply);
+                    }
                 }
             }
         }
@@ -533,8 +577,17 @@ impl Dwc3 {
     }
 }
 impl Device for Dwc3 {
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         "dwc3"
+    }
+    fn usb_port(&self) -> Option<&(dyn UsbPort + 'static)> {
+        Some(self)
+    }
+    fn usb_port_mut(&mut self) -> Option<&mut (dyn UsbPort + 'static)> {
+        Some(self)
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         let Some(offset) = self.offset(address, size) else {
@@ -826,6 +879,14 @@ impl Dwc3 {
             }
         }
         if saved.config != self.config
+            || state.parked.keys().any(|ep| !state.host.contains_key(ep))
+            || state.host.iter().any(|(&ep, &id)| {
+                ep >= 32
+                    || !state.parked.contains_key(&ep)
+                    && !state.replies.contains_key(&id)
+                        && !state.pending.iter().any(|p| matches!(p.operation,
+                            Operation::Transaction { id: t, .. } if t == id))
+            })
             || saved.state.pending.len() + saved.state.replies.len() > 128
             || saved.state.next_order == 0
             || saved
@@ -877,6 +938,142 @@ impl Dwc3 {
             return Err("Invalid DWC3 checkpoint or changed physical wiring".into());
         }
         Ok(())
+    }
+}
+
+/// The physical endpoint of a USB endpoint address: OUT even, IN odd.
+fn physical(endpoint: u8) -> Result<usize, String> {
+    if endpoint & 0x70 != 0 {
+        return Err(format!("Invalid USB endpoint {endpoint:#04x}"));
+    }
+    Ok(usize::from(endpoint & 15) * 2 + usize::from(endpoint >> 7))
+}
+impl Dwc3 {
+    /// The finished reply of the port's transaction on `ep`, if any.
+    fn host_reply(&self, ep: usize) -> Result<Option<&Reply>, String> {
+        match self
+            .state
+            .host
+            .get(&ep)
+            .and_then(|id| self.state.replies.get(id))
+        {
+            Some(Reply::Stall) => Err(format!("USB physical endpoint {ep} stalled")),
+            reply => Ok(reply),
+        }
+    }
+    /// Start a port transaction on `ep`, releasing its previous reply.
+    fn host_start(
+        &mut self,
+        now: u64,
+        ep: usize,
+        setup: bool,
+        out: Option<Vec<u8>>,
+    ) -> Result<(), String> {
+        if let Some(id) = self.state.host.remove(&ep)
+            && self.state.parked.remove(&ep).is_none()
+            && self.state.replies.remove(&id).is_none()
+        {
+            return Err(format!(
+                "USB physical endpoint {ep} has a transaction in flight"
+            ));
+        }
+        let id = self.transaction(now, ep, setup, out)?;
+        self.state.host.insert(ep, id);
+        Ok(())
+    }
+}
+impl UsbPort for Dwc3 {
+    fn cable_connected(&self) -> bool {
+        self.state.connected
+    }
+    fn bus_status(&self) -> Result<serde_json::Value, String> {
+        Ok(serde_json::json!({
+            "running": self.state.running,
+            "host": self.state.host.iter().map(|(ep, id)| (ep.to_string(), serde_json::json!({
+                "id": id, "reply": self.state.replies.get(id),
+            }))).collect::<serde_json::Map<_, _>>(),
+        }))
+    }
+    fn host_reset(&mut self, cx: &mut Cx<'_>) -> Result<(), String> {
+        let ids = std::mem::take(&mut self.state.host);
+        self.state.parked.clear();
+        for id in ids.values() {
+            self.state.replies.remove(id);
+        }
+        self.state.pending.retain(|p| {
+            !matches!(p.operation, Operation::Transaction { id, .. } if ids.values().any(|&i| i == id))
+        });
+        self.bus_reset(cx.now())
+    }
+    fn host_setup(&mut self, cx: &mut Cx<'_>, packet: &[u8]) -> Result<(), String> {
+        self.host_start(cx.now(), 0, true, Some(packet.to_vec()))
+    }
+    fn host_out(&mut self, cx: &mut Cx<'_>, endpoint: u8, packet: &[u8]) -> Result<(), String> {
+        self.host_start(
+            cx.now(),
+            physical(endpoint & 0x7f)?,
+            false,
+            Some(packet.to_vec()),
+        )
+    }
+    fn host_in(&mut self, _cx: &mut Cx<'_>, endpoint: u8, size: usize) -> Result<Vec<u8>, String> {
+        let ep = physical(endpoint | 0x80)?;
+        let Some(Reply::Data(data)) = self.host_reply(ep)? else {
+            return Err(format!("USB IN endpoint {endpoint:#04x} holds no packet"));
+        };
+        if data.len() > size {
+            return Err(format!(
+                "USB IN packet of {} bytes exceeds {size}",
+                data.len()
+            ));
+        }
+        let data = data.clone();
+        let id = self
+            .state
+            .host
+            .remove(&ep)
+            .ok_or("USB IN transaction vanished")?;
+        self.consume_reply(id)?;
+        Ok(data)
+    }
+    fn host_in_token(&mut self, cx: &mut Cx<'_>, endpoint: u8) -> Result<(), String> {
+        self.host_start(cx.now(), physical(endpoint | 0x80)?, false, None)
+    }
+    fn host_ready(&self, wait: UsbHostWait) -> Result<bool, String> {
+        let acked = |ep| Ok::<_, String>(matches!(self.host_reply(ep)?, Some(Reply::Ack)));
+        Ok(match wait {
+            UsbHostWait::Enabled => self.state.running && self.state.connected,
+            UsbHostWait::Idle => {
+                for &ep in self.state.host.keys() {
+                    if self.host_reply(ep)?.is_none() {
+                        return Ok(false);
+                    }
+                }
+                !self.state.pending.iter().any(|p| {
+                    matches!(
+                        p.operation,
+                        Operation::Transaction { .. } | Operation::BusReset | Operation::Link(_)
+                    )
+                })
+            }
+            UsbHostWait::SetupTaken | UsbHostWait::ControlOutTaken(_) => acked(0)?,
+            UsbHostWait::OutTaken(endpoint) => {
+                let ep = physical(endpoint & 0x7f)?;
+                !self.state.host.contains_key(&ep) || acked(ep)?
+            }
+            UsbHostWait::InPacket(endpoint) => {
+                matches!(
+                    self.host_reply(physical(endpoint | 0x80)?)?,
+                    Some(Reply::Data(_))
+                )
+            }
+        })
+    }
+    fn host_in_wants_token(&self, endpoint: u8) -> Result<bool, String> {
+        Ok(!self.state.host.contains_key(&physical(endpoint | 0x80)?))
+    }
+    fn packet_bytes(&self) -> Result<usize, String> {
+        Ok(if self.config.speed == 4 { 1024 } else { 512 })
     }
 }
 

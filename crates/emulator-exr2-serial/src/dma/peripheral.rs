@@ -18,6 +18,8 @@ use std::collections::BTreeMap;
 const CHANNELS: usize = 8;
 const TX: u32 = 0x03200168;
 const RX: u32 = 0x02100160;
+/// Byte transmit to a UART data register (the loader's power-controller upload).
+const UART_TX: u32 = 0x00222428;
 
 /// Electrical sense of a channel's completion output.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,7 +58,7 @@ struct Channel {
 impl Channel {
     fn direction(&self) -> Result<Direction, String> {
         match self.registers[11] & !7 {
-            TX => Ok(Direction::Transmit),
+            TX | UART_TX => Ok(Direction::Transmit),
             RX => Ok(Direction::Receive),
             _ => Err("EXR II DMA peripheral mode is unmodeled".into()),
         }
@@ -319,7 +321,10 @@ impl Device for PeripheralChannels {
             ),
         )
     }
-    fn validate_checkpoint(&self, saved: &fujimod_emulator_devices::checkpoint::Checkpoint) -> Result<(), String> {
+    fn validate_checkpoint(
+        &self,
+        saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
         let (wiring, channels, routing): (Value, [Channel; CHANNELS], Routing) =
             saved.decode(self.name())?;
         if wiring != self.wiring() || !saved.children().is_empty() || !saved.blobs().is_empty() {
@@ -327,7 +332,10 @@ impl Device for PeripheralChannels {
         }
         self.validate_state(&channels, &routing)
     }
-    fn restore_checkpoint(&mut self, saved: &fujimod_emulator_devices::checkpoint::Checkpoint) -> Result<(), String> {
+    fn restore_checkpoint(
+        &mut self,
+        saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
         let (_, channels, routing): (Value, [Channel; CHANNELS], Routing) =
             saved.decode(self.name())?;

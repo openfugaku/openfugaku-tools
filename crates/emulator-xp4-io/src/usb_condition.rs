@@ -1,7 +1,11 @@
 //! X-Processor 4 USB condition register: bit 0 reports the USB cable present.
-//! The stock service entry and the boot's USB task both read it
-//! (`FUN_01d8a330`/`FUN_01d8a34c`/`FUN_011655a8` read `0xfff4a300`). It is a
-//! board strap, not a writable register.
+//! It is a board strap, not a writable register, and the DWC3 driver's only
+//! cable source: the X-T3's `0x01d8a330`/`0x01d8a34c` and `0x011655a8` and
+//! the X-T30's `0x01d184bc`/`0x01d184d8` and `0x01150f24` all read
+//! `0xfff4a300`. The X-T30 usbcont cable action `0x01ea3af4` additionally runs
+//! the power-controller port detection `0x01ea3954`, which writes register 20
+//! = `0xb00`, reads register 21 and proceeds only when `(value & 0xfd) == 1`,
+//! so its emulated attach also needs a declared register 21.
 use fujimod_emulator_devices::{Cx, Device};
 use serde_json::Value;
 use std::sync::{
@@ -29,6 +33,9 @@ impl UsbCondition {
     }
 }
 impl Device for UsbCondition {
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         "xp4-usb-condition"
     }
@@ -44,6 +51,31 @@ impl Device for UsbCondition {
         if address != self.base || size != 4 {
             cx.unmodeled();
         }
+    }
+    fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+        fujimod_emulator_devices::checkpoint::Checkpoint::encode(
+            self.name(),
+            &(self.base, self.present.load(Ordering::SeqCst)),
+        )
+    }
+    fn validate_checkpoint(
+        &self,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        let (base, _): (u64, bool) = data.decode(self.name())?;
+        if base != self.base {
+            return Err("Invalid XP4 USB condition checkpoint".into());
+        }
+        Ok(())
+    }
+    fn restore_checkpoint(
+        &mut self,
+        data: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
+        self.validate_checkpoint(data)?;
+        let (_, present): (u64, bool) = data.decode(self.name())?;
+        self.present.store(present, Ordering::SeqCst);
+        Ok(())
     }
     fn save(&self) -> Value {
         serde_json::json!({ "base": self.base, "present": self.present.load(Ordering::SeqCst) })
@@ -92,9 +124,15 @@ mod tests {
     fn reports_presence_and_refuses_other_words() {
         let mut absent = UsbCondition::new(0xfff4a300, false).unwrap();
         let mut host = NoOp;
-        assert_eq!(absent.read(&mut Cx::new(&mut host, 0, 0, 0), 0xfff4a300, 4), 0);
+        assert_eq!(
+            absent.read(&mut Cx::new(&mut host, 0, 0, 0), 0xfff4a300, 4),
+            0
+        );
         let mut present = UsbCondition::new(0xfff4a300, true).unwrap();
-        assert_eq!(present.read(&mut Cx::new(&mut host, 0, 0, 0), 0xfff4a300, 4), 1);
+        assert_eq!(
+            present.read(&mut Cx::new(&mut host, 0, 0, 0), 0xfff4a300, 4),
+            1
+        );
         let mut cx = Cx::new(&mut host, 0, 0, 0);
         present.read(&mut cx, 0xfff4a304, 4);
         assert!(cx.refusal().is_some());

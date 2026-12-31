@@ -64,11 +64,16 @@ fn image() -> RuntimeImage {
 struct Memory {
     ram: BTreeMap<u64, u8>,
     events: Vec<String>,
+    read_addresses: Vec<u64>,
     fail: Option<&'static str>,
     image: Option<RuntimeImage>,
     replay: bool,
     /// Resources TEARDOWN cannot stop yet, one fewer per TEARDOWN.
     busy: u32,
+    /// TEARDOWNs that answer with what they wait for before running finis.
+    draining: u32,
+    /// TEARDOWN answers idle without running finis.
+    skips_finis: bool,
     finis_done: u32,
     inits_done: u32,
 }
@@ -118,6 +123,7 @@ impl Body for Memory {
     fn read_many(&mut self, ranges: Vec<Range>) -> Pending<'_, Vec<Vec<u8>>> {
         Box::pin(async move {
             self.event("read_many")?;
+            self.read_addresses.extend(ranges.iter().map(|r| r.address));
             Ok(ranges
                 .into_iter()
                 .map(|r| self.get(r.address, r.size as usize))
@@ -175,9 +181,15 @@ impl Body for Memory {
                 self.inits_done = 1;
                 self.put(state + u64::from(c.inits_done_offset), &1u32.to_le_bytes());
             }
+            let mut waiting = 0;
             if Some(op) == c.operations.teardown {
-                self.finis_done = 1;
-                self.busy = self.busy.saturating_sub(1);
+                if self.draining != 0 {
+                    waiting = self.draining;
+                    self.draining -= 1;
+                } else if !self.skips_finis {
+                    self.finis_done = 1;
+                    self.busy = self.busy.saturating_sub(1);
+                }
             }
             let holding = |want: fn(&HookWord) -> u32| {
                 image
@@ -194,7 +206,7 @@ impl Body for Memory {
                 if op == c.operations.init {
                     c.init_count
                 } else {
-                    0
+                    waiting
                 },
                 words_new,
                 words_old,
@@ -282,10 +294,15 @@ fn control_batches_reads_and_writes_into_few_body_waits() {
                 "synchronize",
                 "control",
                 "read_many",
-                "synchronize",
-                "read_many"
+                "synchronize"
             ]
         );
+        assert!(!body.read_addresses.contains(&0x3000));
+        body.put(0x3000, &42u32.to_le_bytes());
+        assert!(matches!(
+            installer.status(&mut body, 14).await,
+            Err(Error::Invalid("device hook counts differ"))
+        ));
     });
 }
 #[test]
@@ -587,6 +604,52 @@ fn teardown_until_idle_then_release_frees() {
     });
 }
 #[test]
+fn teardown_repeats_while_the_body_waits_to_run_its_finis() {
+    block_on(async {
+        let mut installer = Installer::plan(image()).unwrap();
+        let mut body = Memory {
+            draining: 2,
+            ..Memory::default()
+        };
+        installer
+            .install(&mut body, Placement::Relocate, 11)
+            .await
+            .unwrap();
+        installer.rollback(&mut body, 12).await.unwrap();
+        // Two answers name what the body still waits for, finis not yet run.
+        let first = installer.teardown(&mut body, 13).await.unwrap();
+        assert_eq!((first.result, first.finis_done), (2, Some(0)));
+        let error = installer.release(&mut body, 14).await.unwrap_err();
+        assert!(error.to_string().contains("TEARDOWN"), "{error}");
+        let second = installer.teardown(&mut body, 15).await.unwrap();
+        assert_eq!((second.result, second.finis_done), (1, Some(0)));
+        let third = installer.teardown(&mut body, 16).await.unwrap();
+        assert_eq!(
+            (third.result, third.finis_done, third.live),
+            (0, Some(1), Some(0))
+        );
+        installer.release(&mut body, 17).await.unwrap();
+        assert!(installer.lease.as_ref().unwrap().freed);
+    });
+}
+#[test]
+fn teardown_that_holds_nothing_must_have_run_its_finis() {
+    block_on(async {
+        let mut installer = Installer::plan(image()).unwrap();
+        let mut body = Memory {
+            skips_finis: true,
+            ..Memory::default()
+        };
+        installer
+            .install(&mut body, Placement::Relocate, 11)
+            .await
+            .unwrap();
+        installer.rollback(&mut body, 12).await.unwrap();
+        let error = installer.teardown(&mut body, 13).await.unwrap_err();
+        assert!(error.to_string().contains("did not complete"), "{error}");
+    });
+}
+#[test]
 fn release_refuses_live_hooks_and_images_without_teardown() {
     block_on(async {
         let mut installer = Installer::plan(image()).unwrap();
@@ -611,5 +674,72 @@ fn release_refuses_live_hooks_and_images_without_teardown() {
             .await
             .unwrap();
         assert!(installer.teardown(&mut body, 12).await.is_err());
+    });
+}
+
+#[test]
+fn crc32_matches_zlib() {
+    assert_eq!(crc32(b""), 0);
+    assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+}
+#[test]
+fn upload_checksum_refuses_a_corrupt_transfer() {
+    struct Corrupting(Memory);
+    impl Body for Corrupting {
+        fn allocate(&mut self, s: u64, a: u64) -> Pending<'_, u64> {
+            self.0.allocate(s, a)
+        }
+        fn free(&mut self, b: u64) -> Pending<'_, ()> {
+            self.0.free(b)
+        }
+        fn read(&mut self, r: Range) -> Pending<'_, Vec<u8>> {
+            self.0.read(r)
+        }
+        fn write(&mut self, a: u64, mut b: Vec<u8>) -> Pending<'_, ()> {
+            b[100] ^= 1;
+            self.0.write(a, b)
+        }
+        fn synchronize(&mut self, r: Range) -> Pending<'_, ()> {
+            self.0.synchronize(r)
+        }
+        fn protect(&mut self, r: Range) -> Pending<'_, ()> {
+            self.0.protect(r)
+        }
+        fn control(&mut self, e: u64, o: u32) -> Pending<'_, ()> {
+            self.0.control(e, o)
+        }
+    }
+    block_on(async {
+        let mut installer = Installer::plan(image()).unwrap();
+        let mut body = Corrupting(Memory::default());
+        let error = installer
+            .prepare(&mut body, Placement::Relocate)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("checksum differs"), "{error}");
+        assert!(installer.lease.unwrap().freed);
+    });
+}
+#[test]
+fn control_checks_the_lease_cookie_not_the_code_bytes() {
+    block_on(async {
+        let mut installer = Installer::plan(image()).unwrap();
+        let mut body = Memory::default();
+        installer
+            .install(&mut body, Placement::Relocate, 11)
+            .await
+            .unwrap();
+        // A changed code byte is the upload checksum's concern, not each call's.
+        let base = installer.image.link_base;
+        let byte = body.get(base + 60, 1)[0];
+        body.put(base + 60, &[byte ^ 0xff]);
+        installer.status(&mut body, 12).await.unwrap();
+        // A lost cookie refuses the call before anything is written.
+        let state = base + u64::from(installer.image.control.state_offset);
+        body.put(state, &[0; 4]);
+        body.events.clear();
+        let error = installer.status(&mut body, 13).await.unwrap_err();
+        assert!(error.to_string().contains("ownership lost"), "{error}");
+        assert_eq!(body.events, ["read_many"]);
     });
 }

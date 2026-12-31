@@ -16,8 +16,8 @@ use fujimod_emulator_session::card::{CardState, CardTree};
 use jit::{JitSelection, JitStatistics};
 use lifecycle::BootInput;
 use results::{
-    CardFile, Checkpoint, DeviceStates, DeviceWorkers, ErrorReport, InputLog, Point,
-    Preview, Profile, SavedMedia, SessionSnapshot, SessionState, TouchPhase, UsbStatus,
+    CardFile, Checkpoint, DeviceStates, DeviceWorkers, ErrorReport, InputLog, Point, Preview,
+    Profile, SavedMedia, SessionSnapshot, SessionState, TouchPhase, UsbStatus,
 };
 use serde::{Deserialize, Serialize};
 pub use session::Session;
@@ -133,6 +133,9 @@ pub fn memory_bytes() -> f64 {
 #[wasm_bindgen]
 #[derive(Clone, Copy)]
 pub struct Status {
+    /// Whether the modeled power controller is supplying the board.
+    #[wasm_bindgen(readonly, js_name = supplyOn)]
+    pub supply_on: bool,
     #[wasm_bindgen(readonly)]
     pub ticks: u64,
     #[wasm_bindgen(readonly)]
@@ -222,6 +225,24 @@ where
 pub struct Camera {
     session: Session,
 }
+/// The picture a browser names: `bars`, `none`, or a BMP's bytes.
+fn browser_picture(
+    picture: Option<&str>,
+    bmp: Option<Vec<u8>>,
+) -> Result<fujimod_emulator_session::ScenePicture, String> {
+    use fujimod_emulator_session::ScenePicture;
+    match (picture, bmp) {
+        (None, Some(bytes)) => Ok(ScenePicture::BmpBytes(bytes)),
+        (Some(spec), None) => match ScenePicture::parse(spec) {
+            picture @ (ScenePicture::Flat | ScenePicture::Bars) => Ok(picture),
+            _ => Err(format!(
+                "a browser picture is bars, none or a BMP's bytes, not {spec}"
+            )),
+        },
+        _ => Err("give a picture or the bytes of a BMP, not both".into()),
+    }
+}
+
 impl Camera {
     fn new(session: Result<Session, String>) -> Result<Self, Failure> {
         Ok(Self {
@@ -285,9 +306,6 @@ impl Camera {
         settings: Option<Vec<u8>>,
         camera: Option<Vec<u8>>,
     ) -> Result<Camera, Failure> {
-        if boot_rom.is_empty() {
-            return Err(Failure::host("prepared session requires a boot ROM"));
-        }
         Self::new(Session::create_prepared(
             request.as_bytes(),
             update,
@@ -324,10 +342,6 @@ impl Camera {
             guest: true,
         })
     }
-    /// Queue a physical key edge at guest tick `at` (resolved bodies).
-    pub fn input(&mut self, key: &str, pressed: bool, at: u64) -> Result<(), Failure> {
-        self.with(|s| s.input(key, pressed, at))
-    }
     pub fn status(&self) -> Status {
         self.session.status()
     }
@@ -339,6 +353,41 @@ impl Camera {
     #[wasm_bindgen(js_name = setScene)]
     pub fn set_scene(&mut self, width: u32, height: u32, rgb: Vec<u8>) -> Result<(), Failure> {
         self.with(|s| s.set_scene(Some((width, height, rgb))))
+    }
+    /// Show a picture on the camera from its next frame, statistics sample or encode
+    /// on: `picture` is `bars` or `none` (the flat stand-in), or `bmp` gives the bytes of an
+    /// uncompressed 24- or 32-bit BMP. A browser reads no host path or live source. An
+    /// unreadable BMP is refused and the picture stays as it was. Separate from
+    /// [`Camera::set_scene`], the EXR II analytic scene.
+    #[wasm_bindgen(js_name = setScenePicture)]
+    pub fn set_scene_picture(
+        &mut self,
+        picture: Option<String>,
+        bmp: Option<Vec<u8>>,
+    ) -> Result<(), Failure> {
+        self.with(|s| {
+            s.core
+                .set_scene_picture(&browser_picture(picture.as_deref(), bmp)?)
+        })
+    }
+    /// Make the picture `stops` brighter than the sensor model's reference (0: the
+    /// reference) from the next frame on. Refused unless finite and within ±30 stops.
+    #[wasm_bindgen(js_name = setSceneEv)]
+    pub fn set_scene_ev(&mut self, stops: f64) -> Result<(), Failure> {
+        self.with(|s| s.core.set_scene_stops(stops))
+    }
+    /// Put the picture in focus at `focus` from the next frame on: `N` lens units or `N%` of
+    /// the lens travel; omitted or `none`, in focus at every lens position.
+    #[wasm_bindgen(js_name = setSceneFocus)]
+    pub fn set_scene_focus(&mut self, focus: Option<String>) -> Result<(), Failure> {
+        self.with(|s| {
+            let focus = match focus.as_deref().map(str::trim) {
+                None | Some("none") => None,
+                Some(text) => Some(fujimod_emulator_session::SceneFocus::parse(text)?),
+            };
+            s.core.set_scene_focus(focus);
+            Ok(())
+        })
     }
     /// Restore the analytic scene.
     #[wasm_bindgen(js_name = clearScene)]
@@ -565,5 +614,27 @@ impl Camera {
         self.with_progress(progress, |s| s.boot_to_rec(limit))?
             .into_ts()
             .map_err(Failure::host)
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::browser_picture;
+    use fujimod_emulator_session::ScenePicture;
+
+    /// A browser names bars, the flat stand-in or a BMP's bytes; it reads no host path or
+    /// live source.
+    #[test]
+    fn a_browser_picture_is_bars_none_or_bmp_bytes() {
+        assert_eq!(browser_picture(Some("bars"), None), Ok(ScenePicture::Bars));
+        assert_eq!(browser_picture(Some("none"), None), Ok(ScenePicture::Flat));
+        assert_eq!(
+            browser_picture(None, Some(vec![1, 2])),
+            Ok(ScenePicture::BmpBytes(vec![1, 2]))
+        );
+        assert!(browser_picture(Some("card.bmp"), None).is_err());
+        assert!(browser_picture(Some("video:lavfi:testsrc2"), None).is_err());
+        assert!(browser_picture(Some("bars"), Some(vec![1])).is_err());
+        assert!(browser_picture(None, None).is_err());
     }
 }

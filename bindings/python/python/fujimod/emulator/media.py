@@ -16,6 +16,7 @@ def format_card(
     label: str = "CAMERA",
     read_only: Iterable[str] = (),
     max_dirty_sectors: int = 1 << 21,
+    filesystem: str = "fat32",
 ) -> _native.CardMedium:
     options = json.dumps(
         dict(
@@ -25,6 +26,7 @@ def format_card(
             sectors_per_cluster=sectors_per_cluster,
             label=label,
             read_only_files=list(read_only),
+            filesystem=filesystem,
         )
     )
     return _native.CardMedium.formatted(options, list(files))
@@ -62,7 +64,9 @@ def load_card_image(
     )
 
 
-def write_card_image(medium: _native.CardMedium, path: str | Path) -> dict[str, int | str]:
+def write_card_image(
+    medium: _native.CardMedium, path: str | Path
+) -> dict[str, int | str]:
     """Write a medium as a raw image of its full capacity, leaving unwritten sectors as holes.
 
     The file is created exclusively, so an existing image is never replaced.

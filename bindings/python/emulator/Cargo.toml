@@ -13,7 +13,11 @@ test = false
 doctest = false
 
 [dependencies]
+fujimod-catalog.workspace = true
+fujimod-catalog-wiring.workspace = true
+fujimod-catalog-configuration.workspace = true
 fujimod-framebuffer.workspace = true
+fujimod-emulator-controls.workspace = true
 fujimod-emulator-session.workspace = true
 fujimod-emulator-xpp.workspace = true
 fujimod-emulator-ip.workspace = true
@@ -21,6 +25,10 @@ fujimod-emulator-xp5-board.workspace = true
 fujimod-emulator-exr2-resources.workspace = true
 fujimod-python-base = { path = "../base" }
 fujimod-emulator.workspace = true
+fujimod-emulator-boot.workspace = true
+fujimod-emulator-xp4-board.workspace = true
+fujimod-camera.workspace = true
+fujimod-emulator-camera.workspace = true
 fujimod-emulator-cpu.workspace = true
 fujimod-emulator-devices.workspace = true
 fujimod-emulator-storage.workspace = true

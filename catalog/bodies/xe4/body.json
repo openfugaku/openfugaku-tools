@@ -3,7 +3,435 @@
   "schema": 1,
   "id": "xe4",
   "soc_id": "xp4",
-  "control_bus_chips": [],
+  "hardware": {
+    "board": {
+      "block_overrides": [
+        {
+          "block_id": "block-fff5a000",
+          "device": {
+            "model": "register_block",
+            "idle_bits": [],
+            "basis": "X-E4 2.01 copies three 256-word display parameter banks on this page in 0x021c1e18, via 0x021c1644. This virtual page retains the last written words; physical reset values and display side effects are not modeled.",
+            "order": 1000
+          }
+        },
+        {
+          "block_id": "block-fff5b000",
+          "device": {
+            "model": "register_block",
+            "idle_bits": [],
+            "basis": "X-E4 2.01 copies three 256-word display parameter banks on this page in 0x021c1e18, via 0x021c1644. This virtual page retains the last written words; physical reset values and display side effects are not modeled.",
+            "order": 1001
+          }
+        }
+      ],
+      "dram_basis": "Installed capacity not stated: the firmware uses 2 GiB, of which 1 GiB is measured. A running X-E4 2.01 in service mode had normal memory mapped for the processors from 0x0 to 0x40000000; the eleven stock code ranges the bulk facts hash (0x01187c4c..0x0206c808) read differently 512 MiB higher, and every sample from 0x10000000 to 0x40000000 held data, so that 1 GiB is distinct, unaliased DRAM. The mapping is not the capacity: the firmware's DRAM power control maps four 512 MiB areas (0x0, 0x20000000, 0x40000000 and 0x60000000, listed at 0x0156cc90) for the processors by power mode. Each client's mode selects a mask from 0x0156ca4c (modes 0 and 3 all four areas, mode 2 the first two, mode 1 the first); 0x011e229c switches a client's mode, mapping areas at 0x011e21ac and unmapping them at 0x011e2444. The shooting client's setter at 0x0216f1e8 takes its mode from per-state tables at 0x0252e490 and 0x0252e5d0, selects mode 3 in many states, and reports a failed switch as \"memcSetDramPower-Error\". The memory plan places buffers in all four areas, up to 0x80000000 (the firmware record's dram_address_space)."
+    },
+    "reset_inputs": {
+      "adc_input": {
+        "basis": "Declared virtual ADC startup samples used by the Discovery run; physical idle samples are not measured.",
+        "samples": [
+          2048,
+          2048,
+          4095,
+          4095,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          2048,
+          2048
+        ]
+      },
+      "execution_clock": {
+        "basis": "Estimated, not measured, for each core: a Cortex-A7 at roughly 1.2 GHz against the 54 MHz device tick gives about 22 instructions per tick at one instruction per cycle; the boots run 6, a quarter of that. At 24 per core the X-T3 5.11 boot reads the pointer at 0x18181ec before another core sets it (at 0x33bd548) and halts in the exception reporter; at 6 it reaches the first-start language menu.",
+        "instructions_per_tick": [
+          6,
+          1
+        ]
+      },
+      "gpio_input": {
+        "basis": "Declared virtual GPIO startup levels, not measured. Port 0 bits 0 and 1 (shutter S1 and S2, the combined scanner rows 4 and 5), bit 13 (front command dial press, CMD_PUSH, row 69) and bit 14 (Fn, FUNCTION, row 62), and port 7 bits 5 (AEL/AFL, AEAF_LOCK, row 67), 6 (playback, K_PLAY, row 63), 7 (DRIVE/DELETE, DRIVE, row 68) and 8 (Q, K_Q, row 70) rest high: the X-E4 2.01 control IDs read every one of them active low, so a low resting level reads those keys as held from power-on, and a press of a held key changes nothing. The X-T3 and X-S10 declare their button pads high for the same reason. Port 0 bit 11 (row 0, event 50, active low) stays low: its key has no name and the X-S10 reads the same pad as lens detect, and the emulated X-E4 runs with a lens mounted.",
+        "levels": [
+          24587,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          480,
+          0,
+          0,
+          20,
+          6,
+          0,
+          0,
+          0,
+          3
+        ]
+      },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Virtual SDHC card and slot follow X-T3 Discovery; physical X-E4 behavior is unmeasured.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294721536
+        }
+      ],
+      "kernel_unit": "kernel",
+      "loader_handoff": {
+        "address": 65644,
+        "basis": "Original X-E4 loader output observed with declared Discovery inputs. The startup also declares 0xff70f03c reset zero via the XP4 control-request model; zero and 0x400 produced equivalent observed REC workflows, and the physical reset value is unknown.",
+        "fill": 0,
+        "size": 1488,
+        "words": [
+          {
+            "name": "Observed word at +0x000",
+            "offset": 0,
+            "value": 8
+          },
+          {
+            "name": "Observed word at +0x028",
+            "offset": 40,
+            "value": 20
+          },
+          {
+            "name": "Observed word at +0x02c",
+            "offset": 44,
+            "value": 6
+          },
+          {
+            "name": "Observed word at +0x03c",
+            "offset": 60,
+            "value": 3
+          },
+          {
+            "name": "Observed word at +0x040",
+            "offset": 64,
+            "value": 16777216
+          },
+          {
+            "name": "Observed word at +0x044",
+            "offset": 68,
+            "value": 76
+          },
+          {
+            "name": "Observed word at +0x048",
+            "offset": 72,
+            "value": 285212672
+          },
+          {
+            "name": "Observed word at +0x04c",
+            "offset": 76,
+            "value": 300599
+          },
+          {
+            "name": "Observed word at +0x050",
+            "offset": 80,
+            "value": 16777728
+          },
+          {
+            "name": "Observed word at +0x054",
+            "offset": 84,
+            "value": 301326
+          },
+          {
+            "name": "Observed word at +0x058",
+            "offset": 88,
+            "value": 285213184
+          },
+          {
+            "name": "Observed word at +0x05c",
+            "offset": 92,
+            "value": 809266
+          },
+          {
+            "name": "Observed word at +0x060",
+            "offset": 96,
+            "value": 1398031684
+          },
+          {
+            "name": "Observed word at +0x0c0",
+            "offset": 192,
+            "value": 16777984
+          },
+          {
+            "name": "Observed word at +0x0c4",
+            "offset": 196,
+            "value": 3910
+          },
+          {
+            "name": "Observed word at +0x0c8",
+            "offset": 200,
+            "value": 16778240
+          },
+          {
+            "name": "Observed word at +0x0cc",
+            "offset": 204,
+            "value": 351226
+          },
+          {
+            "name": "Observed word at +0x0d0",
+            "offset": 208,
+            "value": 285213696
+          },
+          {
+            "name": "Observed word at +0x0d4",
+            "offset": 212,
+            "value": 354498
+          },
+          {
+            "name": "Observed word at +0x0d8",
+            "offset": 216,
+            "value": 285213440
+          },
+          {
+            "name": "Observed word at +0x0dc",
+            "offset": 220,
+            "value": 354886
+          },
+          {
+            "name": "Observed word at +0x0e0",
+            "offset": 224,
+            "value": 1398031684
+          },
+          {
+            "name": "Observed word at +0x140",
+            "offset": 320,
+            "value": 4
+          },
+          {
+            "name": "Observed word at +0x1c4",
+            "offset": 452,
+            "value": 98304
+          },
+          {
+            "name": "Observed word at +0x5bc",
+            "offset": 1468,
+            "value": 1
+          },
+          {
+            "name": "Observed word at +0x5c0",
+            "offset": 1472,
+            "value": 62
+          },
+          {
+            "name": "Observed word at +0x5c8",
+            "offset": 1480,
+            "value": 261
+          },
+          {
+            "name": "Observed word at +0x5cc",
+            "offset": 1484,
+            "value": 32
+          }
+        ],
+        "section_table": true
+      },
+      "processed_frame_input": {
+        "basis": "Declared virtual X-E4 MOVDC frame input.",
+        "frame_period_ticks": 1000000,
+        "luma": 81
+      },
+      "sensor_input": {
+        "basis": "Declared virtual X-E4 sensor and statistics scene, with native statistics defaults made explicit.",
+        "frame_active_ticks": 10000,
+        "frame_period_ticks": 4000000,
+        "statistics_scene": {
+          "black_level": 1024,
+          "luma": 4096,
+          "name": "diagnostic-flat-linear-statistics",
+          "samples_per_cell": 1024,
+          "signal_shift": 2
+        }
+      },
+      "serial_flash": {
+        "basis": "JEDEC ID 20 bb 20 was observed on an X-E4 and identifies a 64 MiB NOR array; erase and page geometry and timing are declared virtual inputs.",
+        "contents": "registered-update",
+        "geometry": {
+          "basis": "JEDEC ID 20 bb 20 was observed on an X-E4 and identifies a 64 MiB NOR array; erase and page geometry and timing are declared virtual inputs.",
+          "erase_bytes": 65536,
+          "erase_ticks": 4096,
+          "page_bytes": 256,
+          "page_ticks": 512
+        },
+        "jedec_id": 2145056
+      },
+      "xp4_kb_engine": {
+        "basis": "Declared from the X-E4 2.01 driver of the page at 0xfffba000, whose trace tags are KB_ and whose task is 0x60233b0: it waits for status bits 8 and 24, latches a start through control bit 31, and takes its completion on line 139, the request-table row the handler at 0x020495e8 registers (it acknowledges through word +0x48). The register words read back their last write. What the engine computes, and the run time (the filter engine's 2 ms stand-in), are not measured.",
+        "base": 4294680576,
+        "irq": 139,
+        "run_ticks": 108000
+      },
+      "gpio_interrupts": {
+        "basis": "Declared from the X-T4 2.12 connector: the X-E4 stock firmware is not known to register pad 15.1, so the X-T4's lens-ready ready-high interrupt is declared here. GIC 166 is asserted while the ready pad is high; the mount declares GIC 182 for the ready-low route. The X-E4 pads and GIC lines are not measured; the only X-E4 evidence is a stock boot with the X-T4 connector wiring injected, where the connector powers, reads one identification record and serves lens traffic with both routes.",
+        "routes": [
+          {
+            "port": 15,
+            "pin": 1,
+            "line": 166,
+            "active_high": true
+          }
+        ]
+      },
+      "spi_inputs": {
+        "1": {
+          "basis": "Declared virtual X-E4 startup inputs; physical SPI levels and power-controller register values are not measured.",
+          "level": "low",
+          "power_checksum_registers": {
+            "alarm": {
+              "basis": "The stock power-off with a wake deadline writes register 25 = 0, stores the countdown in seconds in register 37, then writes register 25 = 1 before cutting power; without a deadline it writes neither. The physical alarm, its countdown and the wake are not measured.",
+              "enable": 25,
+              "seconds": 37
+            },
+            "basis": "Declared virtual X-E4 startup inputs; physical SPI levels and power-controller register values are not measured. Register 16 is declared 4 as in the X-T3 virtual cold-boot input and a successful X-E4 loader run; the physical X-E4 value is unmeasured. Register 18 is virtual volatile storage for the observed loader write 0x0097, without a physical power effect. Register 17 is virtual volatile storage for the flags word the stock power-off writes after register 18 = 0x0097 and before it cuts power; its physical effect is not measured. Registers 42–45 initialize to zero as observed with declared virtual inputs. The firmware tests register 25 bits 0x30 for USB power status. This virtual input declares 0x10 continuously, including when a virtual host attaches; the physical register value is unmeasured. Register 25 writes control the declared wake alarm.",
+            "chip_select": {
+              "active_high": true,
+              "pin": 5,
+              "port": 12
+            },
+            "disable_writes": [],
+            "inputs": {
+              "0": 64511,
+              "14": 0,
+              "16": 4,
+              "2": 0,
+              "25": 16,
+              "29": 65535,
+              "3": 520,
+              "30": 65535,
+              "34": 0,
+              "35": 0,
+              "36": 41472,
+              "37": 0,
+              "38": 0,
+              "4": 640,
+              "42": 0,
+              "43": 0,
+              "44": 0,
+              "45": 0
+            },
+            "retained_registers": [
+              2,
+              14,
+              17,
+              18,
+              29,
+              30,
+              36,
+              37,
+              38,
+              42,
+              43,
+              44,
+              45
+            ]
+          }
+        },
+        "2": {
+          "basis": "Declared virtual X-E4 startup inputs; physical SPI levels and power-controller register values are not measured.",
+          "level": "low"
+        },
+        "3": {
+          "basis": "Declared virtual X-E4 startup inputs; physical SPI levels and power-controller register values are not measured.",
+          "level": "low"
+        },
+        "4": {
+          "basis": "Declared virtual X-E4 startup inputs; physical SPI levels and power-controller register values are not measured.",
+          "level": "low"
+        },
+        "5": {
+          "basis": "Declared virtual X-E4 startup inputs; physical SPI levels and power-controller register values are not measured.",
+          "level": "low"
+        }
+      },
+      "usb_cable": {
+        "basis": "The X-E4 VBUS pin is not known. Bank 15 pin 15 is a declared virtual cable input following the X-T3 Discovery profile. The initial GPIO level is low and the USB controller starts disconnected; a later virtual host may negotiate high speed.",
+        "vbus_bank": 15,
+        "vbus_pin": 15,
+        "speed": "high"
+      },
+      "usb_phy_input": {
+        "basis": "Virtual zeroed USB PHY parallel input and register bytes following the X-T3 Discovery profile; X-E4 PHY inputs are not measured.",
+        "parallel": 0,
+        "registers": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "temperature_input": {
+        "basis": "Declared virtual ambient temperature of 25 C used by the Discovery run; physical temperature is not measured.",
+        "millicelsius": 25000
+      }
+    },
+    "xp4_lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "xe4-lens-detect",
+      "sense_connection_ids": [
+        "xe4-lens-sense-0",
+        "xe4-lens-sense-1",
+        "xe4-lens-sense-2",
+        "xe4-lens-sense-3"
+      ],
+      "supply_connection_ids": [
+        "xe4-lens-supply-0",
+        "xe4-lens-supply-1"
+      ],
+      "ready_connection_id": "xe4-lens-ready",
+      "lens_part_id": "xf16-80-lens",
+      "mounted": true,
+      "miso_high": true,
+      "supply_data_only": true
+    }
+  },
+  "storage_slots": [
+    {
+      "id": "sd_card",
+      "basis": "X-E4 specifications: one SD card slot (UHS-I)."
+    }
+  ],
   "connections": [
     {
       "id": "controls-gpio-0-11",
@@ -59,8 +487,7 @@
       "signals": [
         {
           "kind": "adc",
-          "channel": 7,
-          "threshold": null
+          "channel": 7
         }
       ]
     },
@@ -70,8 +497,7 @@
       "signals": [
         {
           "kind": "adc",
-          "channel": 6,
-          "threshold": null
+          "channel": 6
         }
       ]
     },
@@ -81,8 +507,7 @@
       "signals": [
         {
           "kind": "adc",
-          "channel": 2,
-          "threshold": null
+          "channel": 2
         }
       ]
     },
@@ -116,8 +541,7 @@
       "signals": [
         {
           "kind": "adc",
-          "channel": 3,
-          "threshold": null
+          "channel": 3
         }
       ]
     },
@@ -168,35 +592,150 @@
           "active_level": false
         }
       ]
-    }
-  ],
-  "parts": [],
-  "wiring": [],
-  "hardware": {
-    "profiles": {
-      "xe4-201-handoff": {
-        "dram_basis": "Declared virtual 512 MiB address-space bound used for the Discovery run; physical DRAM size is unknown.",
-        "register_maps": {
-          "register_blocks": [
-            {
-              "base": 4294287360,
-              "size": 4096,
-              "idle_bits": [],
-              "basis": "X-E4 2.01 copies three 256-word display parameter banks on this page in 0x021c1e18, via 0x021c1644. This virtual page retains the last written words; physical reset values and display side effects are not modeled."
-            },
-            {
-              "base": 4294291456,
-              "size": 4096,
-              "idle_bits": [],
-              "basis": "X-E4 2.01 copies three 256-word display parameter banks on this page in 0x021c1e18, via 0x021c1644. This virtual page retains the last written words; physical reset values and display side effects are not modeled."
-            }
-          ]
+    },
+    {
+      "id": "xe4-usb",
+      "kind": "usb",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 15,
+          "active_level": true
         }
+      ],
+      "evidence": {
+        "kind": "stand-in"
       }
     },
-    "serial_attachments": [],
-    "gpio_feedback": [],
-    "keypad_samples": {},
-    "thermal_connection_ids": []
-  }
+    {
+      "id": "xe4-lens-detect",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xe4-lens-supply-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 12,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xe4-lens-supply-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 13,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xe4-lens-sense-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 0,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xe4-lens-sense-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xe4-lens-sense-2",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 2,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xe4-lens-sense-3",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 0,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xe4-lens-ready",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 1,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 182
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    }
+  ],
+  "parts": [
+    "xt3-image-sensor",
+    "xf16-80-lens"
+  ]
 }

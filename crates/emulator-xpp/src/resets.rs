@@ -7,7 +7,11 @@
 //! rewrites power and clock words by read-modify-write, which relies on the
 //! cleared UHS-II settings. 0xc65a04/0xc65e58 set and clear +0x14 bit 22
 //! around the UHS-II attempt; 0xc621d0/0xc620b8 set and clear pad bits in
-//! +0x70 and +0x88. The section 6 USB start-up 0x15274f0 sets +0x100 bit 5,
+//! +0x70 and +0x88. X-Pro2 5.11 SD pad drive selection at 0xb22dc4..0xb22e6c
+//! updates the low 12 bits of +0x8c for channel 1, as the neighboring channel 0
+//! branch updates fields in +0x70. The drive settings are retained control
+//! words. Electrical effects and physical reset values are unmeasured.
+//! The section 6 USB start-up 0x15274f0 sets +0x100 bit 5,
 //! clears +0x118 bit 13 and +0x110 bit 2, then drives +0x10c bit 0 low and
 //! high again before it programs the DWC3. What those bits gate is not
 //! modeled.
@@ -17,7 +21,8 @@
 //! writes tuning fields from configuration bytes to +0x21c..+0x224, then
 //! polls +0x208 bit 7 for link up before it programs the PCIe controller. The
 //! words read back their last write, so the link never comes up: no PCIe
-//! endpoint is modeled and the driver takes its timeout path.
+//! endpoint is modeled and the driver takes its timeout path. GFX 50R 3.11
+//! 0xa9c44c runs the same wait and takes its link-down return.
 //!
 //! +0x08 holds the polarity of the sixteen external interrupt lines: bit n
 //! set inverts line n (0xc694d4). Line n is interrupt 151 + n (0xc5cfd4 maps
@@ -36,9 +41,9 @@ use std::sync::{Arc, Mutex};
 
 /// Register window size in bytes.
 pub const WINDOW: u64 = 0x1000;
-const WORDS: [u64; 21] = [
-    0x08, 0x14, 0x1c, 0x20, 0x6c, 0x70, 0x88, 0x9c, 0x100, 0x10c, 0x110, 0x118, 0x11c, 0x200,
-    0x204, 0x208, 0x218, 0x21c, 0x220, 0x224, 0x228,
+const WORDS: [u64; 26] = [
+    0x08, 0x14, 0x1c, 0x20, 0x24, 0x6c, 0x70, 0x88, 0x8c, 0x9c, 0xc4, 0xcc, 0x100, 0x10c, 0x110,
+    0x118, 0x11c, 0x200, 0x204, 0x208, 0x218, 0x21c, 0x220, 0x224, 0x228, 0x2c4,
 ];
 /// X-T2 4.41 (USB 3.0) start-up 0x157d41c also sets +0x11c bit 10 and drives a
 /// request/acknowledge PHY register port: +0x110 bits 25:10 carry a 16-bit
@@ -49,7 +54,9 @@ const WORDS: [u64; 21] = [
 /// bits 15:0. The driver polls the acknowledge 50 times without a timeout and
 /// never branches on a PHY value; registers start at zero and the acknowledge
 /// follows at once (a model choice). The X-T20 2.11 start-up never sets these
-/// strobes or reads +0x120.
+/// strobes or reads +0x120. GFX 50R 3.11 0x186c5c4..0x186c710 runs the same
+/// port and waits without a timeout for the acknowledge to rise after each
+/// strobe and to fall after it drops the strobe.
 const PHY_PORT: u64 = 0x110;
 const PHY_STATUS: u64 = 0x120;
 const PHY_ADDRESS_STROBE: u32 = 1 << 8;
@@ -59,6 +66,11 @@ const PHY_WRITE: u32 = 1 << 27;
 const PHY_STROBES: u32 = PHY_ADDRESS_STROBE | PHY_DATA_STROBE | PHY_READ | PHY_WRITE;
 const PHY_ACK: u32 = 1 << 16;
 const PHY_PAYLOAD_SHIFT: u32 = 10;
+// X100F 2.12 handler 0x152c020 pulses this active-low reset through
+// 0x152c7fc after the 0xfffe0000 job. There is no in-block status clear.
+const WINDOW_RESETS: u64 = 0x24;
+const WINDOW_RESET: u32 = 1 << 12;
+pub(crate) const WINDOW_IRQ: u32 = 145;
 const SD_RESETS: u64 = 0x1c;
 const SD_CHANNELS: usize = 3;
 const SD_FIRST_BIT: u32 = 18;
@@ -127,7 +139,8 @@ impl ExternalLines {
         self.0.lock().unwrap().polarity = polarity;
         self.update(cx);
     }
-    fn levels(&self) -> u32 {
+    /// Asserted lines, bit n for line n.
+    pub(crate) fn levels(&self) -> u32 {
         self.0.lock().unwrap().levels
     }
     fn restore(&self, polarity: u32, levels: u32) {
@@ -285,6 +298,12 @@ impl Device for Gates {
             let old = self.words.get(&offset).copied().unwrap_or(0);
             self.phy.port(old, value);
         }
+        if offset == WINDOW_RESETS
+            && value & WINDOW_RESET == 0
+            && self.words.get(&offset).copied().unwrap_or(0) & WINDOW_RESET != 0
+        {
+            cx.set_irq(WINDOW_IRQ, false);
+        }
         if offset == SD_RESETS {
             let old = self.words.get(&offset).copied().unwrap_or(0);
             for (channel, line) in self.sd.iter().enumerate() {
@@ -396,6 +415,73 @@ mod tests {
     }
 
     #[test]
+    fn reset_gate_words_found_by_the_strict_boot_read_back_their_last_write() {
+        let mut gates = Gates::new(BASE).unwrap();
+        let mut h = TestHost::new();
+        // Reads of +0xc4 after a write of 0x1001 stopped the strict boot.
+        // The register is only read back; the gate it controls is not modeled.
+        for (offset, value) in [
+            (0x24, 0x1000),
+            (0xc4, 0x1001),
+            (0xcc, 0x1ceb180),
+            (0x2c4, 0x20),
+        ] {
+            write(&mut gates, &mut h, BASE + offset, value);
+            let mut cx = h.cx();
+            assert_eq!(gates.read(&mut cx, BASE + offset, 4), u64::from(value));
+            assert!(!cx.is_unmodeled());
+        }
+        let saved = gates.save();
+        let mut other = Gates::new(BASE).unwrap();
+        other.restore(&saved).unwrap();
+        assert_eq!(read(&mut other, &mut h, BASE + 0xc4), 0x1001);
+        // Other offsets in the window stay unmapped.
+        let mut cx = h.cx();
+        gates.read(&mut cx, BASE + 0xc8, 4);
+        assert!(cx.is_unmodeled());
+    }
+
+    #[test]
+    fn channel_one_pad_drive_retains_the_full_word_without_affecting_other_controls() {
+        let mut gates = Gates::new(BASE).unwrap();
+        let mut h = TestHost::new();
+        let pad = BASE + 0x8c;
+        assert_eq!(read(&mut gates, &mut h, pad), 0);
+        write(&mut gates, &mut h, BASE + 0x70, 0x19000);
+        write(&mut gates, &mut h, BASE + 0x88, 0x40);
+        write(&mut gates, &mut h, BASE + 0x1c, 1 << 19);
+        write(&mut gates, &mut h, pad, 0xa5a5_5000);
+        // The X-Pro2 driver reads the word, changes its six 2-bit drive fields
+        // and writes back the same address.
+        let original = u32::try_from(read(&mut gates, &mut h, pad)).unwrap();
+        write(&mut gates, &mut h, pad, (original & !0xfff) | 0x6a9);
+        let checkpoint = gates.checkpoint().unwrap();
+        let mut restored = Gates::new(BASE).unwrap();
+        restored.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(read(&mut restored, &mut h, pad), 0xa5a5_56a9);
+        assert_eq!(read(&mut restored, &mut h, BASE + 0x70), 0x19000);
+        assert_eq!(read(&mut restored, &mut h, BASE + 0x88), 0x40);
+        assert_eq!(read(&mut restored, &mut h, BASE + 0x1c), 1 << 19);
+        assert_eq!(restored.sd_reset(1).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn channel_one_pad_drive_requires_a_word_and_does_not_map_the_next_offset() {
+        let mut gates = Gates::new(BASE).unwrap();
+        let mut h = TestHost::new();
+        let pad = BASE + 0x8c;
+        for (address, size) in [(pad, 1), (pad, 2), (pad + 4, 4)] {
+            let mut cx = h.cx();
+            gates.read(&mut cx, address, size);
+            assert!(cx.is_unmodeled());
+            let mut cx = h.cx();
+            gates.write(&mut cx, address, size, 1);
+            assert!(cx.is_unmodeled());
+        }
+        assert_eq!(read(&mut gates, &mut h, pad), 0);
+    }
+
+    #[test]
     fn pcie_phy_words_read_back_and_the_link_never_comes_up() {
         let mut gates = Gates::new(BASE).unwrap();
         let mut h = TestHost::new();
@@ -449,6 +535,32 @@ mod tests {
         let mut cx = h.cx();
         gates.write(&mut cx, BASE + 0x120, 4, 1);
         assert!(cx.is_unmodeled());
+    }
+
+    #[test]
+    fn usb3_phy_port_follows_the_gfx50r_handshake() {
+        let mut gates = Gates::new(BASE).unwrap();
+        let mut h = TestHost::new();
+        let ack = |g: &mut Gates, h: &mut TestHost| read(g, h, BASE + 0x120) >> 16 & 1;
+        // 0x186c5d4/0x186c5e0: payload 0x1006, then bit 8; 0x186c5f0 waits for 1.
+        write(&mut gates, &mut h, BASE + 0x110, 0x401800);
+        write(&mut gates, &mut h, BASE + 0x110, 0x401900);
+        assert_eq!(ack(&mut gates, &mut h), 1);
+        // 0x186c620 clears the payload; 0x186c634 masks with 0xfc0002ff, which
+        // drops bit 8; 0x186c640 waits for 0.
+        write(&mut gates, &mut h, BASE + 0x110, 0x100);
+        assert_eq!(ack(&mut gates, &mut h), 1);
+        write(&mut gates, &mut h, BASE + 0x110, 0);
+        assert_eq!(ack(&mut gates, &mut h), 0);
+        // 0x186c668 sets bit 26 and waits for 1; 0x186c6ac clears it and waits for 0.
+        write(&mut gates, &mut h, BASE + 0x110, 1 << 26);
+        assert_eq!(ack(&mut gates, &mut h), 1);
+        write(&mut gates, &mut h, BASE + 0x110, 0);
+        assert_eq!(ack(&mut gates, &mut h), 0);
+        // 0x186c6f8: the next address phase raises bit 8 again.
+        write(&mut gates, &mut h, BASE + 0x110, 0x401800);
+        write(&mut gates, &mut h, BASE + 0x110, 0x401900);
+        assert_eq!(ack(&mut gates, &mut h), 1);
     }
 
     #[test]

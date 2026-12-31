@@ -1,0 +1,27 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "gic-distributor",
+  "base": 4194304000,
+  "size": 65536,
+  "kind": "interrupt-controller",
+  "device": {
+    "model": "gic_v3",
+    "redistributor_block_id": "gic-redistributor",
+    "redistributor_stride": 131072,
+    "lines": 512
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "x100vi-131",
+        "xe5-112",
+        "xh2-530",
+        "xh2s-730",
+        "xm5-130",
+        "xt5-431"
+      ]
+    }
+  ]
+}

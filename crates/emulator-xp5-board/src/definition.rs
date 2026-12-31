@@ -1,15 +1,10 @@
 //! Caller-described XP5 graphs shared by language bindings.
 use crate::{board, boot, session::Inputs};
+use fujimod_catalog_configuration::RunEngine;
 use fujimod_emulator::board::{InterruptMap, InterruptRegisters, aprofile, bus::Mode, factory};
 use fujimod_emulator_cpu::{Model, arm64};
 use fujimod_emulator_devices::graph::DeviceWindow;
 use fujimod_emulator_ip_arm::gicv3::Gic;
-use fujimod_emulator_parts_controls::{
-    absent::AbsentControls,
-    key_input::ControlsOptions,
-    ladder_keys,
-    resistor_keys,
-};
 use fujimod_emulator_xp5_display::display;
 use fujimod_emulator_xp5_io::mailbox;
 use fujimod_emulator_xp5_storage::{flash_storage, nand_storage};
@@ -44,14 +39,9 @@ pub enum Definition {
     Xp5 {
         boot_entry: Entry,
         windows: Vec<DeviceWindow>,
-        /// GPIO shutter and dial pads plus ADC-sampled keys (X100VI-style).
+        /// The body's physical controls; without them inputs are refused.
         #[serde(default)]
-        controls: Option<resistor_keys::Options>,
-        /// Keys read as ADC ladder bands or power-controller register ladders.
-        /// At most one of `controls` and `ladder_keys` may be declared; with
-        /// neither the body has no key model and key edges are refused.
-        #[serde(default)]
-        ladder_keys: Option<ladder_keys::Options>,
+        controls: Option<fujimod_emulator_session::inputs::Panel>,
         storage: Option<String>,
         #[serde(default)]
         sd: Vec<board::sd::MediaInputs>,
@@ -79,11 +69,14 @@ pub struct Display {
     base: u64,
     period_ns: Option<u64>,
     raw_formats: [Option<String>; 4],
+    #[serde(default)]
+    converted_osd: display::ConvertedOsd,
 }
 impl Display {
     fn config(self) -> Result<(u64, display::Config), String> {
         let mut config = display::Config {
             period_ns: self.period_ns,
+            converted_osd: self.converted_osd,
             ..Default::default()
         };
         for (format, source) in config.raw_formats.iter_mut().zip(self.raw_formats) {
@@ -124,12 +117,15 @@ pub struct Interrupts {
     distributor: u64,
     redistributor: u64,
     stride: u64,
+    /// The implemented Security states; one unless declared as two.
+    #[serde(default)]
+    security_states: fujimod_emulator_devices::gic::SecurityStates,
     initial: Vec<InterruptWrite>,
 }
 impl Interrupts {
     fn open(self) -> Result<InterruptMap, String> {
         let cores = self.affinities.len();
-        let mut gic = Gic::new(self.affinities, self.lines)?;
+        let mut gic = Gic::new(self.affinities, self.lines, self.security_states)?;
         for write in self.initial {
             match write {
                 InterruptWrite::Distributor {
@@ -179,15 +175,20 @@ impl Definition {
         self,
         graph: factory::Graph,
         assets: &BTreeMap<String, Vec<u8>>,
-        engine: factory::Engine,
+        engine: RunEngine,
         mode: Mode,
         definition: serde_json::Value,
     ) -> Result<(fujimod_emulator_session::Session, Inputs), String> {
+        let execution_options = definition
+            .get("execution_options")
+            .map(|value| serde_json::from_value::<factory::ExecutionOptions>(value.clone()))
+            .transpose()
+            .map_err(|error| error.to_string())?
+            .unwrap_or_default();
         let Self::Xp5 {
             boot_entry: _,
             windows,
             controls,
-            ladder_keys,
             storage,
             sd,
             companion,
@@ -204,14 +205,6 @@ impl Definition {
             return Err("XP5 companion must name a declared M-profile processor".into());
         }
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
-        let controls = match (controls, ladder_keys) {
-            (Some(_), Some(_)) => {
-                return Err("XP5 definition declares both resistor keys and ladder keys".into());
-            }
-            (Some(options), None) => Some(ControlsOptions::ResistorKeys(options)),
-            (None, Some(options)) => Some(ControlsOptions::LadderKeys(options)),
-            (None, None) => None,
-        };
         let medium = storage_medium(&windows);
         let storage = storage
             .map(|name| {
@@ -229,10 +222,15 @@ impl Definition {
             .transpose()?;
         let resources = board::Resources {
             sd: board::sd::resolve(sd, assets)?,
-            // Replaced by the declared key model when the devices are assembled.
-            controls: Arc::new(AbsentControls),
+            counting_dial: None,
+            adc_samples: None,
             pins,
             storage,
+            serial_hold: None,
+            film_lut: Default::default(),
+            card_raw_calibration: None,
+            alarm_controller: None,
+            power_resource: None,
             clocks: fujimod_emulator_devices::xp5::panel_clocks::Clocks::new(),
             companion: companion.map(|c| board::Companion {
                 pins: mailbox::Pins {
@@ -249,20 +247,31 @@ impl Definition {
                 .into_iter()
                 .map(Display::config)
                 .collect::<Result<_, _>>()?,
+            pwm: Default::default(),
+            power: None,
         };
-        boot::open(boot::OpenOptions {
+        let (mut session, inputs) = boot::open(boot::OpenOptions {
             definition,
             mode,
             processors: graph,
             windows,
-            controls,
+            imaging_view: None,
+            dials: Default::default(),
             resources,
             engine,
+            execution_policy: fujimod_emulator_cpu::ExecutionPolicy::Exact,
+            execution_options,
             interrupts: interrupts.map(Interrupts::open).transpose()?,
             aprofile,
             images: vec![],
             scene: None,
-        })
+            windows_as: None,
+            epoch: None,
+        })?;
+        if let Some(panel) = controls {
+            session.install_panel(panel)?;
+        }
+        Ok((session, inputs))
     }
 }
 
@@ -271,24 +280,35 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    // Synthetic fixture: one button that pulls GPIO 0.2 low while pressed.
+    fn panel() -> serde_json::Value {
+        let gpio = |high: bool| json!({"kind":"gpio","node":"0xff90b000","pin":{"port":0,"pin":2},"high":high});
+        json!({
+            "wiring":{
+                "controls":[{"id":"menu_ok_button","label":"MENU/OK","kind":"button",
+                    "positions":["released","pressed"],"initial":"released","unavailable":null}],
+                "circuits":[{"controls":["menu_ok_button"],"cases":[
+                    {"positions":["released"],"signals":[gpio(true)]},
+                    {"positions":["pressed"],"signals":[gpio(false)]}]}]},
+            "confirmation":{"poll_ticks":1,"max_phase_ticks":1000,
+                "catalog":[{"id":"menu_ok_button","label":"MENU/OK","kind":"button","supported":true}],
+                "actuators":[{"id":"menu_ok_button","momentary":true,"states":[
+                    {"position":"released","ready":[],"expected":[],"hold_ticks":1},
+                    {"position":"pressed","ready":[],"expected":[],"hold_ticks":1}]}]}})
+    }
+
     fn specification() -> serde_json::Value {
         json!({"kind":"xp5","boot_entry":"rom",
             "windows":[{"kind":"gpio","base":0xff90b000u64,"size":0x1000,"options":{}}],
-            "controls":{
-                "layout":{"shutter_half":{"port":0,"pin":0},"shutter_full":{"port":0,"pin":1},
-                    "rear_dial":[{"port":1,"pin":0},{"port":1,"pin":1}],
-                    "front_dial":[{"port":2,"pin":0},{"port":2,"pin":1}]},
-                "initial_levels":[
-                {"pin":{"port":0,"pin":0},"high":true}, {"pin":{"port":0,"pin":1},"high":true},
-                {"pin":{"port":1,"pin":0},"high":false}, {"pin":{"port":1,"pin":1},"high":false},
-                {"pin":{"port":2,"pin":0},"high":false}, {"pin":{"port":2,"pin":1},"high":false}],"samples":{"menu":100,"back":200,"menu_back":150,
-                    "up":300,"down":400,"left":500,"right":600},
-                "detent_return_ns":100,"shutter_half_delay_ns":100},
+            "controls":panel(),
             "storage":null,"companion":null,"displays":[],"interrupts":null,"aprofile":[]})
     }
     fn graph() -> factory::Graph {
+        graph_at(0x3cd)
+    }
+    fn graph_at(pstate: u64) -> factory::Graph {
         serde_json::from_value(json!({"processors":[{"model":"armv8a","released":true,
-            "registers":[["Pc",0x10000],["Pstate",0x3cd],
+            "registers":[["Pc",0x10000],["Pstate",pstate],
                 [{"Arm64System":{"op0":3,"op1":6,"crn":1,"crm":1,"op2":0}},0x401],
                 [{"Arm64System":{"op0":3,"op1":4,"crn":1,"crm":1,"op2":0}},0x80000000u64],
                 [{"X":1},0x11000]],"mprofile":null,"rprofile":null}],
@@ -299,6 +319,98 @@ mod tests {
             "decoders":[],"instructions_per_tick":[1,1]})).unwrap()
     }
 
+    fn open_with_execution_options(
+        options: serde_json::Value,
+    ) -> Result<fujimod_emulator_session::Session, String> {
+        open_graph_with_execution_options(graph(), options)
+    }
+
+    fn open_graph_with_execution_options(
+        graph: factory::Graph,
+        options: serde_json::Value,
+    ) -> Result<fujimod_emulator_session::Session, String> {
+        let spec = specification();
+        let definition: Definition = serde_json::from_value(spec.clone()).unwrap();
+        let (session, _) = definition.open(
+            graph,
+            &BTreeMap::new(),
+            RunEngine::Unicorn,
+            Mode::Strict,
+            json!({"devices": spec, "execution_options": options}),
+        )?;
+        Ok(session)
+    }
+
+    #[test]
+    fn keep_device_records_requires_a_boolean() {
+        for bad in [
+            json!(null),
+            json!(0),
+            json!(1),
+            json!("false"),
+            json!([]),
+            json!({}),
+        ] {
+            let error = open_with_execution_options(json!({"keep_device_records": bad}))
+                .err()
+                .unwrap();
+            assert!(
+                error.contains("keep_device_records") && error.contains("boolean"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn execution_options_control_device_records_and_snapshot_import() {
+        // Durable ARMv8-A state covers EL0 and EL1, so these boards start at EL1h.
+        let open = |options| open_graph_with_execution_options(graph_at(0x3c5), options).unwrap();
+        let kept = open(json!({}));
+        let discarded = open(json!({"keep_device_records": false}));
+        assert!(kept.board.device_records().is_ok());
+        assert_eq!(
+            discarded.board.device_records().unwrap_err(),
+            "this board was created with keep_device_records = false: device records are not kept"
+        );
+        let state = discarded.board.complete_state().unwrap();
+        assert_eq!(state.to_json()["records"], "not_kept");
+
+        for (source, receiver) in [(&kept, &discarded), (&discarded, &kept)] {
+            let bytes = source.checkpoint(None).unwrap().export().unwrap();
+            let error = receiver.import_snapshot(&bytes).err().unwrap();
+            assert!(error.contains("keep_device_records"), "{error}");
+        }
+    }
+
+    #[test]
+    fn execution_options_survive_definition_reopening() {
+        for poll_loops in [false, true] {
+            let session = open_with_execution_options(json!({
+                "unicorn_workers": false, "poll_loops": poll_loops
+            }))
+            .unwrap();
+            assert_eq!(session.board.poll_loops(), poll_loops);
+            let declared = session.definition.clone();
+            drop(session);
+            let definition: Definition =
+                serde_json::from_value(declared["devices"].clone()).unwrap();
+            let (reopened, _) = definition
+                .open(
+                    graph(),
+                    &BTreeMap::new(),
+                    RunEngine::Unicorn,
+                    Mode::Strict,
+                    declared.clone(),
+                )
+                .unwrap();
+            assert_eq!(reopened.board.poll_loops(), poll_loops);
+            assert_eq!(
+                reopened.definition["execution_options"],
+                declared["execution_options"]
+            );
+        }
+    }
+
     #[test]
     fn declared_xp5_graph_runs_at_el3_and_drives_physical_inputs() {
         let value = specification();
@@ -307,7 +419,7 @@ mod tests {
             .open(
                 graph(),
                 &BTreeMap::new(),
-                factory::Engine::Unicorn,
+                RunEngine::Unicorn,
                 Mode::Strict,
                 value,
             )
@@ -318,8 +430,12 @@ mod tests {
             .collect();
         session.board.write_physical(0x10000, &code).unwrap();
         inputs.gpio(&mut session, 0, 7, true).unwrap();
-        inputs
-            .key(&mut session, 0, crate::session::Key::Back, true)
+        assert!(
+            inputs.gpio_level(0, 2).unwrap(),
+            "released button idles high"
+        );
+        session
+            .contact_input("menu_ok_button", None, false)
             .unwrap();
         assert_eq!(
             session
@@ -337,46 +453,34 @@ mod tests {
         assert!(!inputs.gpio_level(0, 7).unwrap());
     }
 
-    fn open(value: serde_json::Value) -> Result<(fujimod_emulator_session::Session, Inputs), String> {
-        let definition: Definition = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        definition.open(graph(), &BTreeMap::new(), factory::Engine::Unicorn, Mode::Strict, value)
-    }
-
-    // Synthetic ladder fixture: the band and sample are test inputs.
-    fn ladder_keys() -> serde_json::Value {
-        json!({"ladders":[{"wire":{"kind":"adc","channel":1},"levels":4096,
-            "rungs":[{"key":"Left","band_low":100,"band_high":200,"sample":150,"basis":"test fixture"}]}]})
+    fn open(
+        value: serde_json::Value,
+    ) -> Result<(fujimod_emulator_session::Session, Inputs), String> {
+        let definition: Definition =
+            serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        definition.open(
+            graph(),
+            &BTreeMap::new(),
+            RunEngine::Unicorn,
+            Mode::Strict,
+            value,
+        )
     }
 
     #[test]
-    fn a_body_declares_exactly_one_key_model_and_undeclared_keys_are_refused() {
-        // Resistor keys: unchanged shape.
-        let (mut session, inputs) = open(specification()).unwrap();
-        assert!(inputs.key(&mut session, 0, crate::session::Key::Back, true).is_ok());
-
-        // Ladder keys replace the resistor-key model.
-        let mut ladder = specification();
-        ladder.as_object_mut().unwrap().remove("controls");
-        ladder["ladder_keys"] = ladder_keys();
-        let (mut session, inputs) = open(ladder.clone()).unwrap();
-        inputs.key(&mut session, 0, crate::session::Key::Left, true).unwrap();
-        for key in [crate::session::Key::Back, crate::session::Key::ShutterHalf] {
-            let error = inputs.key(&mut session, 0, key, true).unwrap_err();
-            assert!(error.contains("no declared ladder rung"), "{error}");
-        }
-
-        // Neither declared: no key model, every edge is refused.
-        let mut none = ladder.clone();
-        none.as_object_mut().unwrap().remove("ladder_keys");
+    fn a_body_without_declared_controls_refuses_inputs() {
+        let mut none = specification();
+        none.as_object_mut().unwrap().remove("controls");
         let (mut session, inputs) = open(none).unwrap();
-        let error = inputs.key(&mut session, 0, crate::session::Key::Left, true).unwrap_err();
-        assert!(error.contains("no physical key model"), "{error}");
-
-        // Both declared: ambiguous, so the definition does not open.
-        let mut both = ladder;
-        both["controls"] = specification()["controls"].clone();
-        let error = open(both).err().unwrap();
-        assert!(error.contains("both resistor keys and ladder keys"), "{error}");
+        let error = inputs
+            .key(&mut session, 0, crate::session::Key::Menu, true)
+            .unwrap_err();
+        assert!(error.contains("no physical controls"), "{error}");
+        assert!(
+            session
+                .contact_input("menu_ok_button", None, false)
+                .is_err()
+        );
     }
 
     #[test]
@@ -389,7 +493,7 @@ mod tests {
                 .open(
                     graph(),
                     &BTreeMap::new(),
-                    factory::Engine::Unicorn,
+                    RunEngine::Unicorn,
                     Mode::Strict,
                     value
                 )
@@ -406,7 +510,7 @@ mod tests {
                 .open(
                     graph(),
                     &BTreeMap::new(),
-                    factory::Engine::Unicorn,
+                    RunEngine::Unicorn,
                     Mode::Strict,
                     value
                 )

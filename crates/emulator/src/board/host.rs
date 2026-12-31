@@ -22,7 +22,33 @@ impl Board {
     pub fn device_states(&self, kind: &str) -> Result<serde_json::Value, String> {
         let state = self.state.try_borrow().map_err(|_| "board is executing")?;
         self.track_device_kind(kind, &state.bus);
-        Ok(serde_json::json!(state.bus.device_states(kind)))
+        let mut states = state.bus.device_states(kind);
+        if let Some(domain) = &state.domain {
+            states.extend(domain.device_states(kind)?);
+        }
+        Ok(serde_json::json!(states))
+    }
+
+    /// Every record devices have published, oldest first, each as its name
+    /// and its fields in order. Refuses when the board discards records.
+    pub fn device_records(&self) -> Result<serde_json::Value, String> {
+        let state = self.state.try_borrow().map_err(|_| "board is executing")?;
+        let records = state.records.as_ref().ok_or(
+            "this board was created with keep_device_records = false: device records are not kept",
+        )?;
+        Ok(serde_json::Value::Array(
+            records
+                .iter()
+                .map(|record| {
+                    let mut row = serde_json::Map::new();
+                    row.insert("name".into(), serde_json::json!(record.name));
+                    for (key, value) in record.fields.iter() {
+                        row.insert(key.to_string(), plain(value));
+                    }
+                    serde_json::Value::Object(row)
+                })
+                .collect(),
+        ))
     }
 
     /// Saved GIC state, for diagnostics.
@@ -35,10 +61,29 @@ impl Board {
             .unwrap_or(serde_json::Value::Null))
     }
 
+    /// The interrupt each core's GIC CPU interface would signal now; empty without a GIC.
+    pub fn gic_eligible(&self, cores: usize) -> Result<Vec<Option<usize>>, String> {
+        let state = self.state.try_borrow().map_err(|_| "board is executing")?;
+        match state.interrupts.as_ref() {
+            Some(i) => (0..cores).map(|core| i.gic.eligible(core)).collect(),
+            None => Ok(Vec::new()),
+        }
+    }
+
     pub fn device_state_values(&self, kind: &str) -> Result<serde_json::Value, String> {
         let state = self.state.try_borrow().map_err(|_| "board is executing")?;
         self.track_device_kind(kind, &state.bus);
         Ok(serde_json::json!(state.bus.device_state_values(kind)?))
+    }
+
+    /// Guest accesses to configured but unclocked peripheral windows.
+    pub fn clock_faults(&self) -> Result<Vec<serde_json::Value>, String> {
+        let state = self.state.try_borrow().map_err(|_| "board is executing")?;
+        let mut faults = state.bus.clock_faults();
+        if let Some(domain) = &state.domain {
+            faults.extend(domain.clock_faults()?);
+        }
+        Ok(faults)
     }
 
     /// The current execution failure without observing devices.
@@ -82,14 +127,33 @@ impl Board {
         self.execution_observation(false)
     }
 
+    /// Execution and bus diagnostics for periodic status reporting.
+    /// Keep the same device observation dependencies as a full board report.
+    pub fn status_observation(&self) -> Result<serde_json::Value, String> {
+        let mut observation = self.execution_observation(false)?;
+        let state = self.state.try_borrow().map_err(|_| "board is executing")?;
+        self.track_all_devices(&state.bus);
+        observation["bus"] = state.bus.observation();
+        observation["discovery_callee_stubs"] = self.discovery_callee_stubs();
+        Ok(observation)
+    }
+
     pub fn inspect_device<T: Device, R>(
         &self,
         id: usize,
         observe: impl FnOnce(&T) -> Result<R, String>,
     ) -> Result<R, String> {
+        let slot = self.device_slot(id)?;
         let state = self.state.try_borrow().map_err(|_| "board is executing")?;
         self.track_device_read(id);
-        observe(state.bus.device::<T>(id)?)
+        match slot.domain {
+            None => observe(state.bus.device::<T>(slot.device)?),
+            Some(_) => state
+                .domain
+                .as_ref()
+                .ok_or("device belongs to an absent domain")?
+                .with_device::<T, Result<R, String>>(slot.device, observe)?,
+        }
     }
 
     /// A device capability while processors are stopped.
@@ -98,10 +162,44 @@ impl Board {
         id: usize,
         observe: impl FnOnce(&C) -> Result<R, String>,
     ) -> Result<R, String> {
+        self.with_capability(id, true, observe)
+    }
+
+    /// Only a host lens change can alter the stop list between runs. Read the
+    /// current mount each time without watching traffic on its controller.
+    pub fn aperture_ring_stops(&self, id: usize) -> Result<Option<Vec<u16>>, String> {
+        use fujimod_emulator_devices::capability::LensApertureRing;
+        self.with_capability::<dyn LensApertureRing, _>(id, false, |ring| {
+            Ok(ring.aperture_ring_stops())
+        })
+    }
+
+    fn with_capability<C: fujimod_emulator_devices::capability::Capability + ?Sized, R>(
+        &self,
+        id: usize,
+        track: bool,
+        observe: impl FnOnce(&C) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let slot = self.device_slot(id)?;
         let state = self.state.try_borrow().map_err(|_| "board is executing")?;
-        self.track_device_read(id);
-        let device = state.bus.device_dyn(id)?;
-        observe(C::of(device).ok_or_else(|| missing_capability::<C>(device))?)
+        if track {
+            self.track_device_read(id);
+        }
+        match slot.domain {
+            None => {
+                let device = state.bus.device_dyn(slot.device)?;
+                let message = missing_capability::<C>(device);
+                observe(C::of(device).ok_or(message)?)
+            }
+            Some(_) => state
+                .domain
+                .as_ref()
+                .ok_or("device belongs to an absent domain")?
+                .with_device_dyn(slot.device, |device| {
+                    let message = missing_capability::<C>(device);
+                    observe(C::of(device).ok_or(message)?)
+                })?,
+        }
     }
 
     pub fn edit_capability<C: fujimod_emulator_devices::capability::Capability + ?Sized, R>(
@@ -109,14 +207,25 @@ impl Board {
         id: usize,
         edit: impl FnOnce(&mut C) -> Result<R, String>,
     ) -> Result<R, String> {
+        let slot = self.device_slot(id)?;
         let result = {
             let mut state = self
                 .state
                 .try_borrow_mut()
                 .map_err(|_| "board is executing")?;
-            let device = state.bus.device_dyn_mut(id)?;
-            let message = missing_capability::<C>(device);
-            edit(C::of_mut(device).ok_or(message)?)
+            match slot.domain {
+                None => {
+                    let device = state.bus.device_dyn_mut(slot.device)?;
+                    let message = missing_capability::<C>(device);
+                    edit(C::of_mut(device).ok_or(message)?)
+                }
+                Some(_) => state.with_domain_host(&self.cpus, |_host, domain| {
+                    domain.with_device_dyn_mut(slot.device, |device| {
+                        let message = missing_capability::<C>(device);
+                        edit(C::of_mut(device).ok_or(message)?)
+                    })
+                })?,
+            }
         };
         self.inputs_changed(id)?;
         result
@@ -128,22 +237,35 @@ impl Board {
         id: usize,
         input: impl FnOnce(&mut C, &mut fujimod_emulator_devices::Cx<'_>) -> Result<R, String>,
     ) -> Result<R, String> {
+        let slot = self.device_slot(id)?;
         let result = {
             let mut state = self
                 .state
                 .try_borrow_mut()
                 .map_err(|_| "board is executing")?;
-            state.with_host(&self.cpus, |bus, host| {
-                let device = bus.device_dyn_mut(id)?;
-                let message = missing_capability::<C>(device);
-                let capability = C::of_mut(device).ok_or(message)?;
-                let mut cx = fujimod_emulator_devices::Cx::new(host, usize::MAX, 0, id);
-                let result = input(capability, &mut cx);
-                Ok(match cx.take_refusal() {
-                    Some(error) => Err(error),
-                    None => result,
-                })
-            })
+            match slot.domain {
+                None => state.with_host(&self.cpus, |bus, host| {
+                    Ok(apply_capability_input::<C, R>(
+                        slot.device,
+                        bus.bus_view(slot.device),
+                        bus.device_dyn_mut(slot.device)?,
+                        host,
+                        input,
+                    ))
+                }),
+                Some(_) => state.with_domain_host(&self.cpus, |host, domain| {
+                    domain.with_side_capability(slot.device, host, |device, host| {
+                        // `Bus::from_graph` refuses a domain device with a bus view.
+                        Ok(apply_capability_input::<C, R>(
+                            slot.device,
+                            None,
+                            device,
+                            host,
+                            input,
+                        ))
+                    })
+                }),
+            }
         }
         .and_then(|result| result);
         let refresh = self.inputs_changed(id);
@@ -152,9 +274,17 @@ impl Board {
 
     /// A device's diagnostic state while processors are stopped.
     pub fn device_save(&self, id: usize) -> Result<serde_json::Value, String> {
+        let slot = self.device_slot(id)?;
         let state = self.state.try_borrow().map_err(|_| "board is executing")?;
         self.track_device_read(id);
-        Ok(state.bus.device_dyn(id)?.save())
+        match slot.domain {
+            None => Ok(state.bus.device_dyn(slot.device)?.save()),
+            Some(_) => state
+                .domain
+                .as_ref()
+                .ok_or("device belongs to an absent domain")?
+                .with_device_dyn(slot.device, |device| device.save()),
+        }
     }
 
     pub fn edit_device<T: Device, R>(
@@ -162,12 +292,18 @@ impl Board {
         id: usize,
         edit: impl FnOnce(&mut T) -> Result<R, String>,
     ) -> Result<R, String> {
+        let slot = self.device_slot(id)?;
         let result = {
             let mut state = self
                 .state
                 .try_borrow_mut()
                 .map_err(|_| "board is executing")?;
-            edit(state.bus.device_mut::<T>(id)?)
+            match slot.domain {
+                None => edit(state.bus.device_mut::<T>(slot.device)?),
+                Some(_) => state.with_domain_host(&self.cpus, |_host, domain| {
+                    domain.with_device_mut::<T, R>(slot.device, edit)
+                }),
+            }
         };
         // Even a refused edit may have changed an input. Re-read only this
         // device and its declared dependents before execution resumes.
@@ -181,26 +317,82 @@ impl Board {
         id: usize,
         input: impl FnOnce(&mut T, &mut fujimod_emulator_devices::Cx<'_>) -> Result<R, String>,
     ) -> Result<R, String> {
+        let slot = self.device_slot(id)?;
         let result = {
             let mut state = self
                 .state
                 .try_borrow_mut()
                 .map_err(|_| "board is executing")?;
-            state.with_host(&self.cpus, |bus, host| {
-                let device = bus.device_mut::<T>(id)?;
-                let mut cx = fujimod_emulator_devices::Cx::new(host, usize::MAX, 0, id);
-                let result = input(device, &mut cx);
-                // Return the operation's refusal inside the host result so
-                // already emitted IRQ effects still wake their controllers.
-                Ok(match cx.take_refusal() {
-                    Some(error) => Err(error),
-                    None => result,
-                })
-            })
+            match slot.domain {
+                None => state.with_host(&self.cpus, |bus, host| {
+                    Ok(apply_device_input::<T, R>(
+                        slot.device,
+                        bus.bus_view(slot.device),
+                        bus.device_mut::<T>(slot.device)?,
+                        host,
+                        input,
+                    ))
+                }),
+                Some(_) => state.with_domain_host(&self.cpus, |host, domain| {
+                    domain.with_side_device_inputs::<T, _>(slot.device, host, |device, host| {
+                        // `Bus::from_graph` refuses a domain device with a bus view.
+                        Ok(apply_device_input::<T, R>(
+                            slot.device,
+                            None,
+                            device,
+                            host,
+                            input,
+                        ))
+                    })
+                }),
+            }
         }
         .and_then(|result| result);
         let refresh = self.inputs_changed(id);
         result.and_then(|value| refresh.map(|()| value))
+    }
+}
+
+/// Run one external capability input against a device and the host that
+/// carries its guest time, DMA and IRQ wires. `id` is the device's number on
+/// its own bus: events the input schedules are delivered by that number.
+fn apply_capability_input<C: fujimod_emulator_devices::capability::Capability + ?Sized, R>(
+    id: usize,
+    bus_view: Option<fujimod_emulator_devices::BusView>,
+    device: &mut dyn Device,
+    host: &mut dyn fujimod_emulator_devices::Host,
+    input: impl FnOnce(&mut C, &mut fujimod_emulator_devices::Cx<'_>) -> Result<R, String>,
+) -> Result<R, String> {
+    let message = missing_capability::<C>(device);
+    let capability = C::of_mut(device).ok_or(message)?;
+    let mut cx = fujimod_emulator_devices::Cx::new(host, usize::MAX, 0, id).with_bus_view(bus_view);
+    let result = input(capability, &mut cx);
+    if !cx.take_posted_writes().is_empty() {
+        cx.fail("an external device input cannot issue bus-master MMIO writes");
+    }
+    match cx.take_refusal() {
+        Some(error) => Err(error),
+        None => result,
+    }
+}
+
+/// Run one external device input against a device and its host. `id` is the
+/// device's number on its own bus, as for `apply_capability_input`.
+fn apply_device_input<T: Device, R>(
+    id: usize,
+    bus_view: Option<fujimod_emulator_devices::BusView>,
+    device: &mut T,
+    host: &mut dyn fujimod_emulator_devices::Host,
+    input: impl FnOnce(&mut T, &mut fujimod_emulator_devices::Cx<'_>) -> Result<R, String>,
+) -> Result<R, String> {
+    let mut cx = fujimod_emulator_devices::Cx::new(host, usize::MAX, 0, id).with_bus_view(bus_view);
+    let result = input(device, &mut cx);
+    if !cx.take_posted_writes().is_empty() {
+        cx.fail("an external device input cannot issue bus-master MMIO writes");
+    }
+    match cx.take_refusal() {
+        Some(error) => Err(error),
+        None => result,
     }
 }
 
@@ -210,4 +402,226 @@ fn missing_capability<C: ?Sized>(device: &dyn Device) -> String {
         device.name(),
         std::any::type_name::<C>()
     )
+}
+
+/// A record value as plain JSON: integers, strings, lists and objects.
+fn plain(value: &fujimod_emulator_devices::Value) -> serde_json::Value {
+    use fujimod_emulator_devices::Value;
+    use serde_json::json;
+    match value {
+        Value::None => serde_json::Value::Null,
+        Value::Int(v) => i64::try_from(*v)
+            .map(|v| json!(v))
+            .or_else(|_| u64::try_from(*v).map(|v| json!(v)))
+            .unwrap_or_else(|_| json!(v.to_string())),
+        Value::Float(v) => json!(v),
+        Value::Bool(v) => json!(v),
+        Value::Str(v) => json!(v),
+        Value::Static(v) => json!(v),
+        Value::Hex(v) => json!(format!("{v:#x}")),
+        Value::List(v) | Value::Tuple(v) => v.iter().map(plain).collect(),
+        Value::Bytes(v) => json!(v),
+        Value::Dict(v) => serde_json::Value::Object(
+            v.iter()
+                .map(|(k, v)| match k {
+                    Value::Str(k) => (k.clone(), plain(v)),
+                    Value::Static(k) => (k.to_string(), plain(v)),
+                    k => (plain(k).to_string(), plain(v)),
+                })
+                .collect(),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Board, bus, domain, memory};
+    use fujimod_emulator_cpu::timeline::{Ratio, Target};
+    use fujimod_emulator_cpu::{Cpu, Model};
+    use fujimod_emulator_cpu_unicorn::Library;
+    use fujimod_emulator_devices::capability::ProximityInput;
+    use fujimod_emulator_devices::{Cx, Device};
+
+    struct DomainProbe;
+    impl Device for DomainProbe {
+        fn name(&self) -> &'static str {
+            "domain-probe"
+        }
+        fn read(&mut self, _: &mut fujimod_emulator_devices::Cx<'_>, _: u64, _: u8) -> u64 {
+            0
+        }
+        fn write(&mut self, _: &mut fujimod_emulator_devices::Cx<'_>, _: u64, _: u8, _: u64) {}
+        fn diagnostic_state(&self) -> serde_json::Value {
+            serde_json::json!({"ok": true})
+        }
+    }
+
+    fn cpu() -> Box<dyn Cpu> {
+        let raw = Library::linked()
+            .unwrap()
+            .open(Model::CortexR5F, 4 << 20)
+            .unwrap();
+        Box::new(
+            fujimod_emulator_cpu_unicorn::rprofile::core::Core::new(
+                raw,
+                fujimod_emulator_cpu_unicorn::rprofile::core::Options::default(),
+                fujimod_emulator_cpu_unicorn::rprofile::core::Wiring {
+                    memory: Default::default(),
+                },
+            )
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn device_states_includes_device_domain() {
+        let mut local = bus::Bus::new(bus::Mode::Strict);
+        let device = local
+            .register(0x8000_0000, 0x1000, Box::new(DomainProbe))
+            .unwrap();
+        let (shared, seed, slots) = domain::seed(
+            "m4",
+            bus::GraphBuses {
+                shared: bus::Bus::new(bus::Mode::Strict),
+                domains: [("m4".into(), local)].into(),
+                slots: vec![bus::DeviceSlot {
+                    domain: Some("m4".into()),
+                    device,
+                }],
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+        let mut board = Board::new(
+            vec![cpu()],
+            shared,
+            Ratio::new(1, 1).unwrap(),
+            None,
+            vec![true],
+            memory::Memory::default(),
+        )
+        .unwrap();
+        board.attach_domain(seed.unwrap(), slots, 0).unwrap();
+        assert_eq!(
+            board.device_states("domain-probe").unwrap(),
+            serde_json::json!([{"ok": true}])
+        );
+    }
+
+    /// Schedules its token when an external sample arrives.
+    struct InputProbe;
+    impl Device for InputProbe {
+        fn name(&self) -> &'static str {
+            "input-probe"
+        }
+        fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+            0
+        }
+        fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {}
+        fn proximity_input(&self) -> Option<&(dyn ProximityInput + 'static)> {
+            Some(self)
+        }
+        fn proximity_input_mut(&mut self) -> Option<&mut (dyn ProximityInput + 'static)> {
+            Some(self)
+        }
+    }
+    impl ProximityInput for InputProbe {
+        fn admit_sample(&self, _: u8, _: u16) -> Result<(), String> {
+            Ok(())
+        }
+        fn set_sample(&mut self, cx: &mut Cx<'_>, _: u8, sample: u16) -> Result<(), String> {
+            cx.schedule(cx.now() + 1, u64::from(sample));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn discarded_publications_release_their_fields_immediately() {
+        use fujimod_emulator_devices::{Record, Value};
+        let mut bus = bus::Bus::new(bus::Mode::Strict);
+        let id = bus
+            .register(0x9000_0000, 0x1000, Box::new(InputProbe))
+            .unwrap();
+        let mut board = Board::new_with_device_records(
+            vec![cpu()],
+            bus,
+            Ratio::new(1, 1).unwrap(),
+            None,
+            vec![true],
+            memory::Memory::default(),
+            false,
+        )
+        .unwrap();
+        let record = Record::new("sample", [("value", Value::Int(7))]);
+        board
+            .device_input::<InputProbe, _>(id, |_, cx| {
+                cx.record(record.clone());
+                assert_eq!(std::sync::Arc::strong_count(&record.fields), 1);
+                Ok(())
+            })
+            .unwrap();
+        assert!(board.state.borrow().records.is_none());
+    }
+
+    /// Board-wide and bus-local numbers differ once a board has two buses. An
+    /// event scheduled by an input must come back to the device that took it.
+    #[test]
+    fn events_scheduled_by_an_input_return_to_the_device_on_its_own_bus() {
+        let mut local = bus::Bus::new(bus::Mode::Strict);
+        let in_domain = local
+            .register(0x8000_0000, 0x1000, Box::new(DomainProbe))
+            .unwrap();
+        let mut main = bus::Bus::new(bus::Mode::Strict);
+        let on_main = main
+            .register(0x9000_0000, 0x1000, Box::new(InputProbe))
+            .unwrap();
+        let slot = |domain: Option<&str>, device| bus::DeviceSlot {
+            domain: domain.map(String::from),
+            device,
+        };
+        let (shared, seed, slots) = domain::seed(
+            "m4",
+            bus::GraphBuses {
+                shared: main,
+                domains: [("m4".into(), local)].into(),
+                slots: vec![slot(Some("m4"), in_domain), slot(None, on_main)],
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+        let mut board = Board::new(
+            vec![cpu()],
+            shared,
+            Ratio::new(1, 1).unwrap(),
+            None,
+            vec![true],
+            memory::Memory::default(),
+        )
+        .unwrap();
+        board.attach_domain(seed.unwrap(), slots, 0).unwrap();
+
+        let id = 1;
+        assert_ne!(id, on_main, "the two numbers must differ in this board");
+        board
+            .capability_input::<dyn ProximityInput, _>(id, |input, cx| input.set_sample(cx, 0, 7))
+            .unwrap();
+        board
+            .device_input::<InputProbe, _>(id, |input, cx| input.set_sample(cx, 0, 8))
+            .unwrap();
+        let events = board
+            .state
+            .borrow()
+            .timeline
+            .device_events_through(u64::MAX);
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| (event.target, event.token))
+                .collect::<Vec<_>>(),
+            [
+                (Target::DeviceEvent(on_main), 7),
+                (Target::DeviceEvent(on_main), 8)
+            ]
+        );
+    }
 }

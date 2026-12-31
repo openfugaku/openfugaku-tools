@@ -28,6 +28,9 @@ impl KeyedIoGroup {
     }
 }
 impl Device for KeyedIoGroup {
+    fn future_deadline_is_stable(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         "keyed-io-group-control"
     }
@@ -82,6 +85,7 @@ impl Device for KeyedIoGroup {
             _ => cx.unmodeled(),
         }
     }
+    crate::checkpoint_fields!(state: State);
     fn save(&self) -> Value {
         serde_json::to_value(&self.state).unwrap()
     }

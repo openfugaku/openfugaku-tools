@@ -1,13 +1,12 @@
 //! Host FAT access to the very medium owned by the native SD controller.
 use super::Session;
 use fujimod_emulator_devices::capability::CardSlot;
-use fujimod_emulator_devices::parts::sd_card::faults::{DataFault, DataFaultEvent};
 use fujimod_emulator_devices::parts::sd_card::Card;
+use fujimod_emulator_devices::parts::sd_card::faults::{DataFault, DataFaultEvent};
 use fujimod_emulator_storage::fat;
 
 /// SD card contacts and host controller state.
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
-#[derive(tsify::Tsify)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, tsify::Tsify)]
 #[tsify(hashmap_as_object, missing_as_null)]
 pub struct CardState {
     pub supported: bool,
@@ -35,13 +34,32 @@ impl CardState {
     }
 }
 /// Card state with the FAT tree of one revision.
-#[derive(Clone, Debug, serde::Serialize)]
-#[derive(tsify::Tsify)]
+#[derive(Clone, Debug, serde::Serialize, tsify::Tsify)]
 #[tsify(hashmap_as_object, missing_as_null)]
 pub struct CardTree {
     #[serde(flatten)]
     pub state: CardState,
     pub entries: Vec<fat::CardEntry>,
+}
+
+/// Prepare a replacement medium before changing the host controller.
+pub fn merge_files(medium: Card, files: &[(String, Vec<u8>)]) -> Result<Card, String> {
+    if files.is_empty() {
+        Ok(medium)
+    } else {
+        fat::merge(&medium, files)
+    }
+}
+
+/// Whether the medium's root folder holds a file of this name. An unformatted
+/// card holds none.
+pub fn holds_root_file(medium: &Card, name: &str) -> bool {
+    fat::Reader::new(medium)
+        .and_then(|reader| reader.tree())
+        .is_ok_and(|root| {
+            root.iter()
+                .any(|entry| entry.name.eq_ignore_ascii_case(name))
+        })
 }
 
 impl Session {
@@ -64,7 +82,9 @@ impl Session {
     /// Declare a data CRC failure on the card's data lines for later transfers.
     pub fn card_data_fault(&mut self, name: &str, fault: DataFault) -> Result<(), String> {
         self.board
-            .edit_capability::<dyn CardSlot, _>(self.node(name)?, |host| host.inject_data_fault(fault))
+            .edit_capability::<dyn CardSlot, _>(self.node(name)?, |host| {
+                host.inject_data_fault(fault)
+            })
     }
     pub fn card_clear_data_faults(&mut self, name: &str) -> Result<(), String> {
         self.board
@@ -73,7 +93,9 @@ impl Session {
     pub fn card_tree(&self, name: &str, revision: Option<u64>) -> Result<CardTree, String> {
         let entries = self
             .board
-            .inspect_capability::<dyn CardSlot, _>(self.node(name)?, |host| fat::Reader::new(host.readable_card(revision)?)?.tree())?;
+            .inspect_capability::<dyn CardSlot, _>(self.node(name)?, |host| {
+                fat::Reader::new(host.readable_card(revision)?)?.tree()
+            })?;
         Ok(CardTree {
             state: self.card_state(name)?,
             entries,
@@ -87,12 +109,33 @@ impl Session {
         max_bytes: usize,
     ) -> Result<Vec<u8>, String> {
         if !(1..=fat::MAX_BYTES).contains(&max_bytes) {
-            return Err("card reads require a bound of 1..64 MiB".into());
+            return Err("card reads require a bound of 1..96 MiB".into());
         }
         let bytes = self
             .board
             .inspect_capability::<dyn CardSlot, _>(self.node(name)?, |host| {
                 fat::Reader::new(host.readable_card(revision)?)?.read(path, max_bytes)
+            })?;
+        fujimod_perf::add_bytes(fujimod_perf::ByteCounter::CardFileRead, bytes.len() as u64);
+        Ok(bytes)
+    }
+    /// `length` bytes of a card file from byte `offset`; the file itself may
+    /// be larger than a whole-file read allows.
+    pub fn card_read_range(
+        &self,
+        name: &str,
+        path: &str,
+        revision: Option<u64>,
+        offset: u64,
+        length: usize,
+    ) -> Result<Vec<u8>, String> {
+        if !(1..=fat::MAX_BYTES).contains(&length) {
+            return Err("card reads require a bound of 1..96 MiB".into());
+        }
+        let bytes = self
+            .board
+            .inspect_capability::<dyn CardSlot, _>(self.node(name)?, |host| {
+                fat::Reader::new(host.readable_card(revision)?)?.read_range(path, offset, length)
             })?;
         fujimod_perf::add_bytes(fujimod_perf::ByteCounter::CardFileRead, bytes.len() as u64);
         Ok(bytes)
@@ -139,18 +182,34 @@ impl Session {
         // Preflight activity, presence, geometry and all files before replacing
         // media. Guest formatting still happens exclusively via sector writes.
         let id = self.node(name)?;
-        self.board.inspect_capability::<dyn CardSlot, _>(id, |host| {
-            if host.busy() {
-                return Err("SD medium is busy".into());
-            }
-            if host.card().sectors() != options.sectors {
-                return Err("formatted card capacity differs".into());
-            }
-            Ok(())
-        })?;
+        self.board
+            .inspect_capability::<dyn CardSlot, _>(id, |host| {
+                if host.busy() {
+                    return Err("SD medium is busy".into());
+                }
+                if host.card().sectors() != options.sectors {
+                    return Err("formatted card capacity differs".into());
+                }
+                Ok(())
+            })?;
         let card = fat::format(options, files)?;
         self.board
             .edit_capability::<dyn CardSlot, _>(id, |host| host.replace_card(card).map(|_| ()))
+    }
+    /// Replace the medium with an explicit image, optionally adding files in one revision.
+    pub fn install_card_files(
+        &mut self,
+        name: &str,
+        medium: Option<Card>,
+        files: &[(String, Vec<u8>)],
+    ) -> Result<(), String> {
+        let medium = match medium {
+            Some(medium) => medium,
+            None => self.card_medium(name)?,
+        };
+        let medium = merge_files(medium, files)?;
+        self.insert_card(name, medium, true, false)?;
+        Ok(())
     }
     pub fn card_medium(&self, name: &str) -> Result<Card, String> {
         self.board
@@ -161,7 +220,9 @@ impl Session {
             return Err("initial card revision requires an unexecuted board".into());
         }
         self.board
-            .edit_capability::<dyn CardSlot, _>(self.node(name)?, |host| host.initialize_revision(revision))
+            .edit_capability::<dyn CardSlot, _>(self.node(name)?, |host| {
+                host.initialize_revision(revision)
+            })
     }
     pub fn retain_card(
         &mut self,
@@ -191,5 +252,32 @@ impl Session {
             .edit_capability::<dyn CardSlot, _>(self.node(name)?, |host| host.replace_card(card))?;
         self.card_contacts(name, present, protected)?;
         Ok(old)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_root_file_is_found_by_name_in_the_root_folder_only() {
+        let options = fat::Options {
+            sectors: 8_388_608,
+            max_dirty_sectors: 131_072,
+            partition_start: 2_048,
+            sectors_per_cluster: 64,
+            label: "TEST".into(),
+            read_only_files: Vec::new(),
+            filesystem: Default::default(),
+        };
+        let blank = Card::new(fujimod_emulator_devices::parts::sd_card::Options {
+            sectors: options.sectors,
+            max_dirty_sectors: options.max_dirty_sectors,
+        })
+        .unwrap();
+        assert!(!holds_root_file(&blank, "ffinit.bin"));
+        let format = |name: &str| fat::format(&options, &[(name.to_owned(), vec![1u8])]).unwrap();
+        assert!(holds_root_file(&format("FFINIT.BIN"), "ffinit.bin"));
+        assert!(!holds_root_file(&format("BACKUP/FFINIT.BIN"), "ffinit.bin"));
     }
 }

@@ -42,6 +42,18 @@ pub struct Clock {
     pub source: ClockSource,
     pub secondary: bool,
     pub companion_secondary: bool,
+    /// With a sensor frame clock, a phase gate that turns on while the
+    /// sensor has sync starts a frame: its phase edge is raised at once,
+    /// comparators arm against that start and the next edge follows one
+    /// frame period later.
+    #[serde(default)]
+    pub gate_start_edges: bool,
+    /// With a sensor frame clock, times a RAW transfer by the sensor's lines
+    /// instead of `raw_dma_ticks`: it ends this many lines after the last line
+    /// of its input window, counted from the edge that starts the frame. A
+    /// one-shot output bank then also waits for the window's last line.
+    #[serde(default)]
+    pub raw_delay_lines: Option<u32>,
 }
 
 #[derive(Clone, Deserialize)]

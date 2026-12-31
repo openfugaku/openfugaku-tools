@@ -1,0 +1,165 @@
+{
+  "$schema": "https://fujimod.com/schemas/body.schema.json",
+  "schema": 1,
+  "id": "gfx100ii",
+  "soc_id": "xp5",
+  "dram_bytes": 3221225472,
+  "hardware": {
+    "board": {
+      "block_overrides": [
+        {
+          "block_id": "gpio",
+          "device": {
+            "model": "xp5_gpio",
+            "pad_model": "data-latch",
+            "basis": "GFX 100 II 2.51 stock reset-stage code at 0x28e8 constructs pin 0x90004 and passes zero to 0x72a0. The GPIO helper writes mask 0x00100000 to port 9 data at 0xff907240 through 0x7e7c. The stock power-cut function at 0x14754e8 instead passes one for this pin at 0x1475588, through the same masked-data semantics at 0x147615c. Thus the shared X-S20 active-high hold assumption on GPIO 9.4 is not established for GFX and falsely cuts supply during stock initialization. Keep the GPIO register and pad model without inheriting that unverified supply connection, as the X-T50 body does; no GFX supply polarity or alternate power-controller binding is claimed."
+          }
+        }
+      ],
+      "dram_basis": "The stock bus-drain selector (0x15c7540 in firmware 2.50, 0x15c7548 in firmware 2.51) ends the first memory region at 0xc0000000 and names two further bus ports at 0x1c0000000 and 0x2c0000000, so installed capacity is larger and unmeasured.",
+      "limits": [
+        "GPIO 9.4's physical role and the GFX power-controller supply binding are unverified. Removing the inherited X-S20 latch assumption does not establish GFX power-off, wake or power-cycle behavior.",
+        "SPI2 power-controller wiring is stock-code evidence: reset descriptor 0xfd38 and application descriptor 0x1a13e08 name controller 2, GPIO 11.6, active high, and 8-bit words. Reset routines 0x3a84/0x3c50 implement the register-read/write frames with complemented byte-sum checksum; 0x3b00 waits on register 0 ready bit 15 and reads register 0x10, then 0x2a28 writes register 0x11. This uses the same protocol and physical select as the X-H2 power-controller model. Register reset values, part number and timings are not GFX camera measurements."
+      ]
+    },
+    "inputs": {
+      "kind": "xp5",
+      "ticks_per_second": 1000000000,
+      "blocks": [
+        {
+          "kind": "adc",
+          "block_id": "adc",
+          "samples": [
+            2713,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095
+          ]
+        },
+        {
+          "kind": "flash",
+          "block_id": "flash-aperture",
+          "part_id": "gfx100ii-serial-nor",
+          "source": "firmware_update",
+          "erased_tail": 255,
+          "seeds": []
+        }
+      ],
+      "parts": [
+        {
+          "kind": "clock",
+          "part_id": "power-controller",
+          "seconds": 0,
+          "valid": false
+        }
+      ],
+      "timings": []
+    },
+    "bus_byte_times": [
+      {
+        "block_id": "i2c1",
+        "ticks": 25000
+      },
+      {
+        "block_id": "i2c2",
+        "ticks": 25000
+      }
+    ],
+    "polled_serial_blocks": [
+      "spi2"
+    ],
+    "serial_attachments": [
+      {
+        "part_id": "power-controller",
+        "controller_id": "spi2",
+        "connection_id": "power-controller-spi2-bus",
+        "select_connection_id": "power-controller-spi2-select"
+      }
+    ],
+    "bus_drain": [
+      {
+        "address": 3221225472,
+        "processor_ids": [
+          "core0",
+          "core1",
+          "core2",
+          "core3"
+        ],
+        "basis": "The stock firmware drains the bus with a discarded read of the end of its first memory region: selector 0x15c7540 (firmware 2.50; 0x15c7548 in 2.51) reads 0xc0000000 for addresses from 0xc0000000 to 0x1bfffffff, where GFX100RF reads 0xa8000000 and X-H2S 0x80000000."
+      },
+      {
+        "address": 7516192768,
+        "processor_ids": [
+          "core0",
+          "core1",
+          "core2",
+          "core3"
+        ],
+        "basis": "The stock firmware drains the second bus port with a discarded read at 0x1c0000000; selector 0x15c7540 (firmware 2.50; 0x15c7548 in 2.51) uses it for addresses from 0x1c0000000 to 0x2bfffffff."
+      },
+      {
+        "address": 11811160064,
+        "processor_ids": [
+          "core0",
+          "core1",
+          "core2",
+          "core3"
+        ],
+        "basis": "The stock firmware drains the third bus port with a discarded read at 0x2c0000000; selector 0x15c7540 (firmware 2.50; 0x15c7548 in 2.51) uses it for addresses from 0x2c0000000 to 0x3bfffffff."
+      }
+    ]
+  },
+  "storage_slots": [
+    {
+      "id": "cfexpress_card",
+      "label": "1",
+      "basis": "GFX100 II specifications: a CFexpress Type B slot (1) and an SD card slot (2, UHS-II)."
+    },
+    {
+      "id": "sd_card",
+      "label": "2",
+      "basis": "GFX100 II specifications: a CFexpress Type B slot (1) and an SD card slot (2, UHS-II)."
+    }
+  ],
+  "connections": [
+    {
+      "id": "power-controller-spi2-bus",
+      "kind": "power-control"
+    },
+    {
+      "id": "power-controller-spi2-select",
+      "kind": "power-control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 6,
+          "active_level": true
+        }
+      ]
+    }
+  ],
+  "parts": [
+    "power-controller",
+    "gfx100ii-serial-nor",
+    "gfx100ii-image-sensor"
+  ],
+  "wiring": [
+    {
+      "source_id": "flash",
+      "target_id": "gfx100ii-serial-nor",
+      "signal": "storage"
+    }
+  ]
+}

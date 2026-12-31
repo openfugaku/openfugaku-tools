@@ -7,12 +7,17 @@ import type { LayoutEditor } from './layout-editor';
 import type { PhysicalControls } from 'fujimod';
 import type { JSX } from '@solidjs/web';
 import { KeyFace, ShutterFace, ControlFace, PositionsFace } from './control-faces';
-import { marking, type Marking } from './control-part';
+import { panelMarking } from './control-part';
 
 type ShutterStage = 'half' | 'full';
 import { PowerComboKeys } from './power-combo';
 import type { DetentSound } from '../feedback/detent-sound';
 import { DetentFeedback } from '../feedback/detent';
+
+/** How long a pointer rests on a dial before its press goes down. */
+const DIAL_HOLD_MS = 250;
+/** Pointer travel, in CSS pixels, from which a gesture on a dial is a drag. */
+const DIAL_DRAG_PX = 4;
 
 /** Input protocol and gesture lifetime; Solid owns the panel's rendered state. */
 export class ControlSession {
@@ -35,11 +40,16 @@ export class ControlSession {
   ready = false;
   powered = true;
   powerID?: string;
+  get modeledPowerOn() {
+    const id = this.powerID;
+    const position = id === undefined ? undefined : this.inputs.get(id)?.power_on_position;
+    return id !== undefined && position !== undefined ? { id, position } : undefined;
+  }
   active: string[] = [];
   glowing = false;
   stopShutter?: (release?: boolean) => void;
   stopRotation?: () => void;
-  rotation?: { dial: HTMLElement; fraction: number; center?: number };
+  rotation?: { dial: HTMLElement; fraction: number; center?: number; held?: boolean };
   private pulseQueue: Promise<unknown> = Promise.resolve();
   private shutterQueue: Promise<unknown> = Promise.resolve();
   constructor(
@@ -80,12 +90,13 @@ export class ControlSession {
     this.detentSounds = data.detentSounds ?? {};
     this.ready = true;
     this.inputs = new Map(inputs.map((input) => [input.id, input]));
+    this.powerID = inputs.find((input) => input.power_on_position !== undefined)?.id;
     for (const input of inputs)
       if (input.positions?.length)
         this.positions.set(input.id, initial[input.id] ?? input.initial ?? input.positions[0].id);
     const visit = (nodes: ControlNode[]) => {
       for (const node of nodes) {
-        if (node.operation === 'power') {
+        if (node.operation === 'power' && !this.powerID) {
           this.powerID = node.id;
           if (node.id) this.positions.set(node.id, this.powered ? 'ON' : 'OFF');
         }
@@ -141,11 +152,12 @@ export class ControlSession {
     return Math.max(-index, Math.min(positions.length - 1 - index, fraction));
   }
   position(id: string, value: string) {
+    const wake = !this.powered && id === this.powerID && this.modeledPowerOn?.position === value;
     if (
       !this.ready ||
       (!this.powered && id !== this.powerID) ||
       (id !== this.powerID && !this.inputs.get(id)?.supported) ||
-      this.positions.get(id) === value
+      (!wake && this.positions.get(id) === value)
     )
       return;
     this.positions.set(id, value);
@@ -153,18 +165,19 @@ export class ControlSession {
     this.renders.get(id)?.();
     this.feedback([id]);
     const engine = this.engine!;
-    if (id === this.powerID) {
+    const hostPower = id === this.powerID && !this.modeledPowerOn;
+    if (hostPower) {
       this.powered = value === 'ON';
       if (this.powered) this.ready = false;
       this.availability();
     }
     void (
-      id === this.powerID
+      hostPower
         ? engine.setPosition(id, value).then(() => engine.power(value === 'ON'))
         : engine.setPosition(id, value)
     )
       .then(() => {
-        if (this.engine === engine && id === this.powerID && value === 'ON') {
+        if (this.engine === engine && hostPower && value === 'ON') {
           this.ready = true;
           this.availability();
         }
@@ -207,6 +220,13 @@ export class ControlSession {
       if (this.engine === engine && this.ready) this.error(error);
     });
     return task;
+  }
+  /** Whether a relative dial also has a press, under its own id or as `<id>.press`. */
+  pressable(id: string) {
+    const input = this.inputs.get(id);
+    return (
+      !!input?.relative && (input.kind === 'button' || !!this.inputs.get(`${id}.press`)?.supported)
+    );
   }
   press(id: string, pointer: number | string, stage?: string) {
     if (
@@ -252,7 +272,7 @@ export class ControlSession {
     event.preventDefault();
     dial.setPointerCapture(event.pointerId);
     const values = dial.querySelector<HTMLElement>('.vals')!;
-    const ticks = dial.classList.contains('ticks');
+    const relative = !!this.inputs.get(id)!.relative;
     const initialTicks = parseFloat(values.style.backgroundPositionX) || 0;
     const centers = Array.from(values.children, (value) => {
       const label = value as HTMLElement;
@@ -271,10 +291,26 @@ export class ControlSession {
     let previous = event.clientX;
     let remainder = 0;
     let tickPosition = initialTicks;
+    let travelled = 0;
+    let holdTimer: ReturnType<typeof setTimeout> | undefined;
+    const holdWhenStill = () => {
+      clearTimeout(holdTimer);
+      if (travelled >= DIAL_DRAG_PX || !this.pressable(id)) return;
+      holdTimer = setTimeout(() => {
+        rotation.held = true;
+        this.press(id, event.pointerId);
+      }, DIAL_HOLD_MS);
+    };
+    holdWhenStill();
     const move = (next: PointerEvent) => {
-      if (next.pointerId !== event.pointerId) return;
+      // A dial that is held down does not turn until it is let go.
+      if (next.pointerId !== event.pointerId || rotation.held) return;
       const delta = next.clientX - previous;
       previous = next.clientX;
+      if (delta) {
+        travelled += Math.abs(delta);
+        holdWhenStill();
+      }
       if (rotation.center !== undefined) {
         // Measure travel in CSS pixels, using the actual, uneven label spacing.
         const center = Math.max(centers[0], Math.min(centers.at(-1)!, rotation.center - delta));
@@ -297,7 +333,7 @@ export class ControlSession {
             ? 0
             : distance / Math.abs(neighbor - centers[index]);
       } else {
-        remainder += delta * (ticks ? 1 : -1);
+        remainder += delta * (relative ? 1 : -1);
         const steps = Math.trunc(remainder / 16);
         remainder -= steps * 16;
         for (let n = 0; n < Math.abs(steps); n++) {
@@ -309,23 +345,33 @@ export class ControlSession {
         rotation.fraction = this.clampFraction(id, remainder / 16);
       }
       this.changed();
-      if (ticks) values.style.backgroundPositionX = `${tickPosition + remainder}px`;
+      if (relative) values.style.backgroundPositionX = `${tickPosition + remainder}px`;
       else this.renders.get(id)?.();
     };
     const end = (up: PointerEvent) => {
-      if (up.pointerId === event.pointerId) cleanup();
+      if (up.pointerId === event.pointerId) cleanup(up.type === 'pointerup');
     };
-    const cleanup = () => {
+    const cleanup = (tap = false) => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
       dial.removeEventListener('lostpointercapture', end);
+      clearTimeout(holdTimer);
+      if (rotation.held) this.release(event.pointerId);
       this.rotation = undefined;
+      // A click without travel presses a dial that has a press. It turns a
+      // positional dial one step, so a tap moves it the way one detent would;
+      // dragging still sets any position.
+      if (tap && travelled < DIAL_DRAG_PX && !rotation.held) {
+        if (this.pressable(id)) {
+          if (!this.disabled(id)) void this.pulse(id);
+        } else if (!relative && this.step(id, 1)) this.detent.step(this.detentSounds[id]);
+      }
       this.changed();
-      values.style.transition = ticks
+      values.style.transition = relative
         ? 'background-position-x 140ms ease-out'
         : 'transform 140ms ease-out';
-      if (ticks) values.style.backgroundPositionX = `${tickPosition}px`;
+      if (relative) values.style.backgroundPositionX = `${tickPosition}px`;
       else this.renders.get(id)?.();
       if (dial.hasPointerCapture(event.pointerId)) dial.releasePointerCapture(event.pointerId);
       this.stopRotation = undefined;
@@ -341,16 +387,17 @@ export class ControlSession {
   }
   disable() {
     this.ready = false;
-    this.holds.clear();
+    // A held dial lets go of its contact here, which needs its entry in `holds`.
     this.stopRotation?.();
+    this.holds.clear();
     this.stopShutter?.();
     this.feedback([]);
     this.availability();
   }
   resume() {
     this.ready = true;
-    this.powered = true;
-    if (this.powerID) {
+    if (!this.modeledPowerOn) this.powered = true;
+    if (this.powerID && !this.modeledPowerOn) {
       this.positions.set(this.powerID, 'ON');
       this.changed();
       this.renders.get(this.powerID)?.();
@@ -359,7 +406,7 @@ export class ControlSession {
   }
   setPowered(on: boolean) {
     this.powered = on;
-    if (this.powerID) this.positions.set(this.powerID, on ? 'ON' : 'OFF');
+    if (!on && this.rotation?.held) this.stopRotation?.();
     this.changed();
   }
   synchronize(positions: Record<string, string>) {
@@ -368,7 +415,8 @@ export class ControlSession {
       this.changed();
       this.renders.get(id)?.();
     }
-    if (this.powerID && positions[this.powerID]) this.powered = positions[this.powerID] === 'ON';
+    if (!this.modeledPowerOn && this.powerID && positions[this.powerID])
+      this.powered = positions[this.powerID] === 'ON';
     this.availability();
   }
   replacePanel(data: DevicePanel) {
@@ -377,11 +425,13 @@ export class ControlSession {
     this.changed();
   }
   private syncPanel() {
-    this.powerID = undefined;
+    this.powerID = [...this.inputs.values()].find(
+      (input) => input.power_on_position !== undefined,
+    )?.id;
     this.detentSounds = this.data?.detentSounds ?? {};
     const visit = (nodes: ControlNode[]) => {
       for (const node of nodes) {
-        if (node.operation === 'power' && node.id) {
+        if (node.operation === 'power' && node.id && !this.powerID) {
           this.powerID = node.id;
           this.positions.set(node.id, this.powered ? 'ON' : 'OFF');
         }
@@ -411,28 +461,6 @@ export class ControlSession {
     this.renders.clear();
     this.engine = undefined;
   }
-}
-
-function nodeMarking(
-  node: Pick<ControlNode, 'face' | 'icon' | 'variant'> & { caption?: string },
-): Marking {
-  const icon = node.variant === 'record' ? 'record' : node.icon;
-  return {
-    ...(node.face ? { face: node.face } : {}),
-    ...(icon ? { icon } : {}),
-    ...(node.caption ? { shortName: node.caption } : {}),
-  };
-}
-
-function panelMarking(
-  session: ControlSession,
-  id: string,
-  node: Pick<ControlNode, 'face' | 'icon' | 'variant' | 'caption'>,
-): Marking {
-  // A device panel's explicit face or icon wins; otherwise the catalog marks the control.
-  if (node.face?.length || node.icon) return nodeMarking(node);
-  const control = session.physicalControls?.controls[id.split('.')[0]!];
-  return control ? marking(control) : nodeMarking(node);
 }
 
 function Key(props: {
@@ -475,7 +503,10 @@ function Key(props: {
         when={props.region}
         fallback={
           <KeyFace
-            part={{ kind: 'key', marking: panelMarking(props.session, props.id, props.node) }}
+            part={{
+              kind: 'key',
+              marking: panelMarking(props.session.physicalControls, props.id, props.node),
+            }}
             size="panel"
             hint={props.node.hint}
             held={
@@ -633,7 +664,17 @@ function Dial(props: { session: ControlSession; id: string; node: ControlNode })
       aria-valuemin="0"
       aria-valuemax={Math.max(0, positions.length - 1)}
       aria-valuetext={selected() ?? ''}
+      onContextMenu={(event) => {
+        // A long touch would otherwise open the menu and cancel the hold.
+        if (props.session.pressable(props.id)) event.preventDefault();
+      }}
       onKeyDown={(event) => {
+        if ([' ', 'Enter'].includes(event.key) && props.session.pressable(props.id)) {
+          event.preventDefault();
+          if (!event.repeat && !props.session.disabled(props.id))
+            void props.session.pulse(props.id);
+          return;
+        }
         if (!['ArrowLeft', 'ArrowDown', 'ArrowRight', 'ArrowUp'].includes(event.key)) return;
         event.preventDefault();
         props.session.detent.beginGesture(event);
@@ -644,7 +685,7 @@ function Dial(props: { session: ControlSession; id: string; node: ControlNode })
       <PositionsFace
         part={{
           kind: 'positions',
-          marking: panelMarking(props.session, props.id, props.node),
+          marking: panelMarking(props.session.physicalControls, props.id, props.node),
           position: selected(),
         }}
         size="panel"
@@ -705,7 +746,7 @@ function Node(props: {
         <hr />
       </Match>
       <Match when={props.node.kind === 'space'}>
-        <div class="sp" />
+        <div class={`sp ${props.node.className ?? ''}`} />
       </Match>
       <Match
         when={
@@ -715,7 +756,7 @@ function Node(props: {
         }
       >
         <div
-          class="control-cluster"
+          class={`control-cluster ${props.node.className ?? ''}`}
           data-layout-path={layoutPath()}
           data-layout-selected={selected()}
         >
@@ -746,7 +787,7 @@ function Node(props: {
                         ? 'rocker'
                         : 'command',
                   marking: panelMarking(
-                    props.session,
+                    props.session.physicalControls,
                     props.node.kind === 'dpad'
                       ? (props.node.bindings?.center ?? props.node.bindings?.up ?? '')
                       : (props.node.bindings?.left ?? ''),
@@ -823,7 +864,7 @@ function Node(props: {
               <PositionsFace
                 part={{
                   kind: 'positions',
-                  marking: panelMarking(props.session, id(), props.node),
+                  marking: panelMarking(props.session.physicalControls, id(), props.node),
                   position: props.session.read().positions.get(id()),
                 }}
                 size="panel"
@@ -831,11 +872,14 @@ function Node(props: {
                   id: p.id,
                   label: props.node.labels?.[p.id] ?? p.label,
                 }))}
-                renderKey={(position, className, content) => (
+                renderKey={(position, _className, content) => (
                   <button
                     type="button"
                     data-value={position}
-                    class={[className, props.session.classes(id())]}
+                    class={[
+                      props.session.classes(id()),
+                      { on: props.session.read().positions.get(id()) === position },
+                    ]}
                     aria-pressed={
                       props.session.read().positions.get(id()) === position ? 'true' : 'false'
                     }

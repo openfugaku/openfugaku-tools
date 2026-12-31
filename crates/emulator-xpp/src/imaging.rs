@@ -9,7 +9,12 @@
 //! a frame whose first byte is 0: the only writer of +0x210 (0xc35254 from
 //! 0x16b76fc) always passes 8, and the section-6 table builder (0x17f67f4)
 //! fills the block with eight register frames (0x1d..0x24 in REC) or with
-//! five start-up frames followed by zero frames. The imaging-side chip
+//! five start-up frames followed by zero frames. The GFX 50R 3.11
+//! driver (0x1a13e6c write, 0x1a13f80 read) uses byte addresses instead:
+//! `0x02`/`0x03 register value` and `0x82`/`0x83 register`; leaving SETUP
+//! for REC writes registers and reads them back until they match (0x1b57d70).
+//! A `0x82` read takes a byte-address register once one was written there.
+//! The imaging-side chip
 //! is a register file per channel and select: a read returns the last value
 //! written there; the start-up writes a register and reads it back until it
 //! matches. What the chip does with the values is not modeled. Commands
@@ -40,17 +45,16 @@
 //! 4072 lines, stride 0x3020 = 6160 samples, 0x147da100): the virtual scene's
 //! first frame over the whole raster, linear sRGB through a declared X-Trans
 //! response. sRGB black reads [`BLACK`], white [`WHITE`]; no optical or
-//! spectral calibration is claimed. The tile phase at the buffer origin is
+//! spectral calibration is claimed. The X-Trans site at the buffer origin is
+//! the body's declared tile phase ([`Control::with_sensor_frame`]).
 //! A caller may supply a host RGB image ([`Control::with_sensor_image`]):
 //! the read-out then writes that image, scaled to the whole raster
 //! bilinearly, through the same response and tile phase in place of
 //! the virtual scene. The image is caller-owned (a local picture), not a
-//! catalog input.
-//!
-//! [`TILE_PHASE`] (line, sample): the 2.11 RAF writer stores 4032 lines of
-//! 6160 samples from buffer + 0x723c0, 38 lines down and 128 samples back
-//! (checked on an emulated RAF: the scene's edges move by exactly that), so
-//! this phase gives the file the standard X-Trans pattern its header names.
+//! catalog input. Without one, a board that shows a picture (the camera's
+//! `picture`, [`fujimod_emulator_imaging::frame::scene_of`]) has the
+//! read-out write that picture, at the brightness the board declares for it
+//! (`picture_ev`), in place of the virtual scene.
 //!
 //! +0x000 bit 0 is a run bit that reads set: 0xc33ec8 clears it and waits
 //! for it to read set again (stopped). Other words read back their last
@@ -60,6 +64,7 @@ use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 /// Register window size in bytes.
 pub const WINDOW: u64 = 0x1000;
@@ -92,9 +97,26 @@ pub const SENSOR_PROFILE: &str = "xpp-declared-virtual-scene-linear-srgb-xtrans-
 pub const BLACK: u16 = 1024;
 /// Declared sample of sRGB white.
 pub const WHITE: u16 = 16383;
-/// X-Trans tile (line, sample) at the readout buffer origin.
-pub const TILE_PHASE: (u64, u64) = (4, 2);
 use crate::development::XTRANS;
+
+/// The raster programmed at the sensor DMA port, shared with its consumer.
+#[derive(Default)]
+pub(crate) struct ReadoutGeometry {
+    destination: u64,
+    stride: u64,
+    lines: u64,
+}
+
+impl ReadoutGeometry {
+    pub(crate) fn contains(&self, address: u64, stride: u64) -> bool {
+        stride == self.stride
+            && address
+                .checked_sub(self.destination)
+                .is_some_and(|offset| offset < self.stride * self.lines)
+    }
+}
+
+pub(crate) type ReadoutPort = Arc<Mutex<ReadoutGeometry>>;
 
 /// A sensor readout unit: its channel offset, level interrupt and the ticks
 /// a readout takes. With a frame period the readout begins at the first frame
@@ -110,6 +132,8 @@ pub struct Readout {
     pub frame_period: Option<u64>,
 }
 const READ: u8 = 0x82;
+const BYTE_WRITES: [u8; 2] = [0x02, 0x03];
+const BYTE_READ: u8 = 0x83;
 
 /// One register-bus frame the guest sent, recorded only by an opt-in log
 /// ([`Control::with_write_log`]). `sequence` counts every recorded frame; the
@@ -135,6 +159,8 @@ struct State {
     /// (select, register) -> value.
     chip: Vec<((u8, u16), u8)>,
     received: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    byte_chip: Vec<((u8, u8), u8)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     readout_due: Option<u64>,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -148,14 +174,20 @@ pub struct Control {
     words: BTreeMap<u64, u32>,
     chip: BTreeMap<(u8, u16), u8>,
     received: u8,
+    /// (select, byte register) -> value, for the GFX 50R frames.
+    byte_chip: BTreeMap<(u8, u8), u8>,
     readout: Option<Readout>,
     readout_due: Option<u64>,
     readout_status: u32,
-    /// The readout writes the declared sensor frame.
-    sensor_frame: bool,
+    /// The readout writes the declared sensor frame, with this X-Trans site
+    /// (line, sample) at its buffer origin.
+    sensor_frame: Option<(u64, u64)>,
+    readout_port: Option<ReadoutPort>,
     /// Host RGB image (width, height, rows of red, green and blue bytes)
     /// written instead of the virtual scene.
     sensor_image: Option<(u64, u64, std::sync::Arc<[u8]>)>,
+    /// How the board's picture becomes the camera's light, when it does.
+    daylight: Option<Arc<crate::picture::Daylight>>,
     /// Opt-in register-bus frame log (see [`FrameRecord`]).
     write_log: Option<Vec<FrameRecord>>,
     write_log_sequence: u64,
@@ -179,11 +211,14 @@ impl Control {
             words: BTreeMap::new(),
             chip: BTreeMap::new(),
             received: 0,
+            byte_chip: BTreeMap::new(),
             readout: None,
             readout_due: None,
             readout_status: 0,
-            sensor_frame: false,
+            sensor_frame: None,
+            readout_port: None,
             sensor_image: None,
+            daylight: None,
             write_log: None,
             write_log_sequence: 0,
             integration: None,
@@ -201,13 +236,42 @@ impl Control {
         self.readout = Some(readout);
         Ok(self)
     }
-    /// The readout writes the declared sensor frame named by `profile`.
-    pub fn with_sensor_frame(mut self, profile: &str) -> Result<Self, String> {
+    /// The readout writes the declared sensor frame named by `profile`, with
+    /// X-Trans site `tile_phase` (line, sample) at its buffer origin.
+    pub fn with_sensor_frame(
+        mut self,
+        profile: &str,
+        tile_phase: (u8, u8),
+    ) -> Result<Self, String> {
         if self.readout.is_none() || profile != SENSOR_PROFILE {
             return Err(format!("unknown X-Processor Pro sensor frame {profile}"));
         }
-        self.sensor_frame = true;
+        if tile_phase.0 >= 6 || tile_phase.1 >= 6 {
+            return Err("Invalid X-Trans tile phase".into());
+        }
+        self.sensor_frame = Some((u64::from(tile_phase.0), u64::from(tile_phase.1)));
         Ok(self)
+    }
+    pub(crate) fn with_readout_port(mut self, port: ReadoutPort) -> Self {
+        self.readout_port = Some(port);
+        self.publish_readout_geometry();
+        self
+    }
+    /// The line count is the low half of its register. A cropped readout also
+    /// sets the upper half, whose meaning is not modeled.
+    fn readout_lines(&self, readout: Readout) -> u64 {
+        u64::from(self.word(readout.offset + READOUT_LINES) & 0xffff)
+    }
+    fn publish_readout_geometry(&self) {
+        if let (Some(port), Some(readout)) = (&self.readout_port, self.readout) {
+            let word = |offset| u64::from(self.word(readout.offset + offset));
+            let geometry = ReadoutGeometry {
+                destination: word(READOUT_DESTINATION),
+                stride: word(READOUT_STRIDE),
+                lines: self.readout_lines(readout),
+            };
+            *port.lock().unwrap() = geometry;
+        }
     }
     /// The declared sensor frame takes its picture from a host RGB image of
     /// `width` x `height` pixels instead of the virtual scene.
@@ -217,7 +281,7 @@ impl Control {
         height: u64,
         rgb: Vec<u8>,
     ) -> Result<Self, String> {
-        if !self.sensor_frame
+        if self.sensor_frame.is_none()
             || !(1..=16384).contains(&width)
             || !(1..=16384).contains(&height)
             || width * height * 3 != rgb.len() as u64
@@ -225,6 +289,18 @@ impl Control {
             return Err("Invalid X-Processor Pro sensor host image".into());
         }
         self.sensor_image = Some((width, height, rgb.into()));
+        Ok(self)
+    }
+    /// The board's picture is a daylight photo the read-out writes as the
+    /// camera's light ([`crate::picture`]).
+    pub fn with_picture_daylight(
+        mut self,
+        daylight: Arc<crate::picture::Daylight>,
+    ) -> Result<Self, String> {
+        if self.sensor_frame.is_none() {
+            return Err("A picture daylight conversion needs a sensor frame".into());
+        }
+        self.daylight = Some(daylight);
         Ok(self)
     }
     /// Record every register-bus frame (diagnostic only; off by default and
@@ -262,19 +338,22 @@ impl Control {
         });
     }
     /// Lines of the declared sensor frame into the programmed buffer.
-    fn write_frame(&self, cx: &mut Cx<'_>, r: Readout) {
-        let lines = u64::from(self.word(r.offset + READOUT_LINES));
+    fn write_frame(&self, cx: &mut Cx<'_>, r: Readout, tile_phase: (u64, u64)) {
+        let lines = self.readout_lines(r);
         let stride = u64::from(self.word(r.offset + READOUT_STRIDE));
         let destination = u64::from(self.word(r.offset + READOUT_DESTINATION));
         if !(6..=8192).contains(&lines) || !(12..=0x8000).contains(&stride) || stride & 1 != 0 {
             return cx.fail("Unsupported sensor readout geometry");
         }
         let width = stride / 2;
-        let scene = fujimod_virtual_scene::Scene {
-            width,
-            height: lines,
-            frame: 0,
+        // A caller's host image comes first, then the board's picture, then
+        // the declared scene.
+        let picture = match self.sensor_image {
+            Some(_) => None,
+            None => crate::picture::board_picture(cx),
         };
+        // The board's picture is as bright as it declares.
+        let luminance = picture.as_ref().map_or(1., |(_, luminance)| *luminance);
         let response: Vec<u16> = (0..=255u8)
             .map(|v| {
                 let srgb = f64::from(v) / 255.;
@@ -283,20 +362,57 @@ impl Control {
                 } else {
                     ((srgb + 0.055) / 1.055).powf(2.4)
                 };
-                BLACK + (linear * f64::from(WHITE - BLACK)).round() as u16
+                BLACK + ((linear * luminance).min(1.) * f64::from(WHITE - BLACK)).round() as u16
             })
             .collect();
         let mut line = vec![0; stride as usize];
-        for y in 0..lines {
-            let sites = &XTRANS[((y + TILE_PHASE.0) % 6) as usize];
+        let sample = |y: u64, line: &mut [u8], rgb: &dyn Fn(u64) -> [u8; 3]| {
+            let sites = &XTRANS[((y + tile_phase.0) % 6) as usize];
             for (x, sample) in line.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                let color = sites[(x + TILE_PHASE.1 as usize) % 6] as usize;
-                let rgb = match &self.sensor_image {
-                    Some((w, h, image)) => bilinear(image, *w, *h, x as u64, y, width, lines),
-                    None => fujimod_virtual_scene::rgb(scene, x as u64, y),
-                };
-                sample.copy_from_slice(&response[usize::from(rgb[color])].to_le_bytes());
+                let color = sites[(x + tile_phase.1 as usize) % 6] as usize;
+                sample.copy_from_slice(&response[usize::from(rgb(x as u64)[color])].to_le_bytes());
             }
+        };
+        if let Some((picture, _)) = picture {
+            let mut converted = Vec::new();
+            let written = fujimod_emulator_imaging::frame::render_rgb_lines(
+                &picture,
+                width as usize,
+                lines as usize,
+                |y, row| {
+                    let y = y as u64;
+                    let row = match &self.daylight {
+                        Some(daylight) => {
+                            converted.clear();
+                            converted.extend_from_slice(row);
+                            daylight.convert_row(&mut converted);
+                            &converted[..]
+                        }
+                        None => row,
+                    };
+                    sample(y, &mut line, &|x| {
+                        let i = x as usize * 3;
+                        [row[i], row[i + 1], row[i + 2]]
+                    });
+                    cx.ram_write(destination + y * stride, &line)
+                        .map_err(|_| "Sensor readout buffer outside RAM".to_owned())
+                },
+            );
+            if let Err(error) = written {
+                cx.fail(error);
+            }
+            return;
+        }
+        let scene = fujimod_virtual_scene::Scene {
+            width,
+            height: lines,
+            frame: 0,
+        };
+        for y in 0..lines {
+            sample(y, &mut line, &|x| match &self.sensor_image {
+                Some((w, h, image)) => bilinear(image, *w, *h, x, y, width, lines),
+                None => fujimod_virtual_scene::rgb(scene, x, y),
+            });
             if cx.ram_write(destination + y * stride, &line).is_err() {
                 return cx.fail("Sensor readout buffer outside RAM");
             }
@@ -320,23 +436,37 @@ impl Control {
                     self.chip.insert(key(frame), frame[3]);
                     self.log(cx, select, true, key(frame).1, frame[3]);
                 }
+                READ if self.byte_chip.contains_key(&(select, frame[1])) => {
+                    self.received = self.byte_chip[&(select, frame[1])];
+                }
                 READ => {
                     self.received = self.chip.get(&key(frame)).copied().unwrap_or(0);
                     self.log(cx, select, false, key(frame).1, self.received);
+                }
+                op if BYTE_WRITES.contains(&op) => {
+                    self.byte_chip.insert((select, frame[1]), frame[2]);
+                }
+                BYTE_READ => {
+                    self.received = self
+                        .byte_chip
+                        .get(&(select, frame[1]))
+                        .copied()
+                        .unwrap_or(0);
                 }
                 _ => return cx.unsupported("Unrecognized imaging bus frame"),
             }
         }
         self.publish_integration();
     }
-    /// The declared integration pair as one value (0 until both bytes were
-    /// written), shared with the statistics engine.
+    /// The declared integration pair as one value
+    /// ([`crate::statistics::UNPUBLISHED`] until both bytes were written),
+    /// shared with the statistics engine.
     fn publish_integration(&self) {
         if let Some(i) = &self.integration {
             let byte = |register| self.chip.get(&(i.select, register)).copied();
             let value = match (byte(i.low), byte(i.high)) {
                 (Some(low), Some(high)) => u32::from(high) << 8 | u32::from(low),
-                _ => 0,
+                _ => crate::statistics::UNPUBLISHED,
             };
             i.value.store(value, std::sync::atomic::Ordering::Relaxed);
         }
@@ -430,13 +560,21 @@ impl Device for Control {
         } else {
             self.words.insert(offset, value);
         }
+        if self.readout.is_some_and(|r| {
+            matches!(
+                offset.checked_sub(r.offset),
+                Some(READOUT_DESTINATION | READOUT_STRIDE | READOUT_LINES)
+            )
+        }) {
+            self.publish_readout_geometry();
+        }
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
         let Some(r) = self.readout else { return };
         if self.readout_due.is_some_and(|at| at <= cx.now()) {
             self.readout_due = None;
-            if self.sensor_frame {
-                self.write_frame(cx, r);
+            if let Some(tile_phase) = self.sensor_frame {
+                self.write_frame(cx, r, tile_phase);
             }
             self.readout_status |= READOUT_DONE;
             if self.word(r.offset + READOUT_ENABLE) & 1 != 0 {
@@ -495,6 +633,7 @@ impl Control {
             words: self.words.clone(),
             chip: self.chip.iter().map(|(k, v)| (*k, *v)).collect(),
             received: self.received,
+            byte_chip: self.byte_chip.iter().map(|(k, v)| (*k, *v)).collect(),
             readout_due: self.readout_due,
             readout_status: self.readout_status,
         }
@@ -505,6 +644,10 @@ impl Control {
             .iter()
             .any(|(o, v)| o & 3 != 0 || *o >= WINDOW || *v == 0)
             || state.chip.iter().any(|((select, _), _)| *select > 0x1f)
+            || state
+                .byte_chip
+                .iter()
+                .any(|((select, _), _)| *select > 0x1f)
             || self.readout.is_none() && (state.readout_due.is_some() || state.readout_status != 0)
             || state.readout_status & !READOUT_DONE != 0
         {
@@ -516,9 +659,11 @@ impl Control {
         self.words = state.words;
         self.chip = state.chip.into_iter().collect();
         self.received = state.received;
+        self.byte_chip = state.byte_chip.into_iter().collect();
         self.readout_due = state.readout_due;
         self.readout_status = state.readout_status;
         self.publish_integration();
+        self.publish_readout_geometry();
     }
 }
 
@@ -605,7 +750,10 @@ mod tests {
                 value: value.clone(),
             })
             .unwrap();
-        assert_eq!(value.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            value.load(Ordering::Relaxed),
+            crate::statistics::UNPUBLISHED
+        );
         let mut h = TestHost::new();
         let channel = BASE + 0x200;
         let frame = |register: u8, byte: u8| [WRITE, 0, register, byte, 0, 0, 0, 0];
@@ -621,7 +769,10 @@ mod tests {
         assert_eq!(control.chip.get(&(4, 0x01)), Some(&0x21));
         assert_eq!(control.chip.get(&(4, 0x03)), Some(&0x00));
         assert_eq!(control.chip.get(&(4, 0x1d)), None);
-        assert_eq!(value.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            value.load(Ordering::Relaxed),
+            crate::statistics::UNPUBLISHED
+        );
         // An exposure block: eight frames, the pair 0x1d/0x1e among them.
         let block = [
             frame(0x1d, 0x1e),
@@ -742,6 +893,49 @@ mod tests {
     }
 
     #[test]
+    fn the_readout_port_tracks_programmed_geometry_through_restore() {
+        let unit = Readout {
+            offset: 0xc0,
+            irq: 98,
+            ticks: 10,
+            frame_period: None,
+        };
+        let port = ReadoutPort::default();
+        let mut control = Control::new(BASE)
+            .unwrap()
+            .with_readout(unit)
+            .unwrap()
+            .with_readout_port(port.clone());
+        let mut host = TestHost::new();
+        let address = BASE + unit.offset;
+        write(&mut control, &mut host, address + READOUT_LINES, 12);
+        write(&mut control, &mut host, address + READOUT_STRIDE, 32);
+        write(
+            &mut control,
+            &mut host,
+            address + READOUT_DESTINATION,
+            0x1000,
+        );
+        assert!(port.lock().unwrap().contains(0x1020, 32));
+        assert!(!port.lock().unwrap().contains(0x1020, 16));
+        assert!(!port.lock().unwrap().contains(0x1180, 32));
+        let saved = control.save();
+        write(
+            &mut control,
+            &mut host,
+            address + READOUT_DESTINATION,
+            0x2000,
+        );
+        assert!(!port.lock().unwrap().contains(0x1020, 32));
+        control.restore(&saved).unwrap();
+        assert!(port.lock().unwrap().contains(0x1020, 32));
+        // The upper half of the line register is not part of the count.
+        write(&mut control, &mut host, address + READOUT_LINES, 0x94_000c);
+        assert!(!port.lock().unwrap().contains(0x1180, 32));
+        assert!(port.lock().unwrap().contains(0x1020, 32));
+    }
+
+    #[test]
     fn a_readout_on_frames_begins_at_the_next_frame() {
         let readout = Readout {
             offset: 0xc0,
@@ -788,12 +982,13 @@ mod tests {
         assert!(
             Control::new(BASE)
                 .unwrap()
-                .with_sensor_frame(SENSOR_PROFILE)
+                .with_sensor_frame(SENSOR_PROFILE, (2, 0))
                 .is_err()
         );
         let control = || Control::new(BASE).unwrap().with_readout(readout).unwrap();
-        assert!(control().with_sensor_frame("other").is_err());
-        let mut control = control().with_sensor_frame(SENSOR_PROFILE).unwrap();
+        assert!(control().with_sensor_frame("other", (2, 0)).is_err());
+        assert!(control().with_sensor_frame(SENSOR_PROFILE, (6, 0)).is_err());
+        let mut control = control().with_sensor_frame(SENSOR_PROFILE, (2, 0)).unwrap();
         let mut h = TestHost::new();
         let unit = BASE + 0xc0;
         // Six lines of eight samples at 0x1000.
@@ -810,15 +1005,48 @@ mod tests {
                 h.ram[0x1001 + 16 * y + 2 * x],
             ])
         };
-        // One bar per sample on the first line, X-Trans row 4 from site 2
-        // (B G G R G G B G):
+        // One bar per sample on the first line, X-Trans row 2 from site 0
+        // (G G B G G R G G):
         // white, yellow, cyan, green, magenta, red, blue, black.
         let row: Vec<u16> = (0..8).map(|x| sample(0, x)).collect();
         assert_eq!(
             row,
-            [WHITE, WHITE, WHITE, BLACK, BLACK, BLACK, WHITE, BLACK]
+            [WHITE, WHITE, WHITE, WHITE, BLACK, WHITE, BLACK, BLACK]
         );
         assert_eq!(h.ram[0x1000 + 16 * 6], 0);
+    }
+
+    #[test]
+    fn cropped_sensor_dma_uses_only_the_low_line_count_and_preserves_readback() {
+        // X100F 2.12 AF-S programs 0x009402f3. Use the same upper field
+        // and a small stride so the full transfer fits the test RAM.
+        let unit = BASE + 0xc0;
+        let mut h = TestHost::new();
+        let mut control = Control::new(BASE)
+            .unwrap()
+            .with_readout(Readout {
+                offset: 0xc0,
+                irq: 98,
+                ticks: 10,
+                frame_period: None,
+            })
+            .unwrap()
+            .with_sensor_frame(SENSOR_PROFILE, (2, 0))
+            .unwrap();
+        let end = 0x1000 + 755 * 16;
+        h.ram[end..end + 16].fill(0xa5);
+        write(&mut control, &mut h, unit + READOUT_LINES, 0x0094_02f3);
+        write(&mut control, &mut h, unit + READOUT_DESTINATION, 0x1000);
+        write(&mut control, &mut h, unit + READOUT_STRIDE, 16);
+        write(&mut control, &mut h, unit, 1);
+        advance(&mut control, &mut h, 10);
+        assert_eq!(
+            read(&mut control, &mut h, unit + READOUT_LINES),
+            0x0094_02f3
+        );
+        assert_eq!(read(&mut control, &mut h, unit + READOUT_STATUS), 1);
+        assert_ne!(h.ram[end - 16..end], [0; 16]);
+        assert_eq!(h.ram[end..end + 16], [0xa5; 16]);
     }
 
     #[test]
@@ -837,7 +1065,7 @@ mod tests {
             .flatten()
             .collect::<Vec<u8>>();
         assert!(control().with_sensor_image(8, 1, image.clone()).is_err());
-        let framed = || control().with_sensor_frame(SENSOR_PROFILE).unwrap();
+        let framed = || control().with_sensor_frame(SENSOR_PROFILE, (2, 0)).unwrap();
         assert!(framed().with_sensor_image(8, 2, image.clone()).is_err());
         let mut control = framed().with_sensor_image(8, 1, image).unwrap();
         let mut h = TestHost::new();
@@ -847,14 +1075,93 @@ mod tests {
         write(&mut control, &mut h, unit + 0x10, 16);
         write(&mut control, &mut h, unit, 1);
         advance(&mut control, &mut h, 10);
+        // The second line, X-Trans row 3 from site 0.
         let row: Vec<u16> = (0..8)
-            .map(|x| u16::from_le_bytes([h.ram[0x1000 + 2 * x], h.ram[0x1001 + 2 * x]]))
+            .map(|x| u16::from_le_bytes([h.ram[0x1010 + 2 * x], h.ram[0x1011 + 2 * x]]))
             .collect();
-        // Sites B G G R | G G B G: the red half lights its R site, the blue
-        // half its B site.
+        // Sites B R G R | B G B R: the red half lights its R sites, the blue
+        // half its B sites.
         assert_eq!(
             row,
-            [BLACK, BLACK, BLACK, WHITE, BLACK, BLACK, WHITE, BLACK]
+            [BLACK, WHITE, BLACK, WHITE, WHITE, BLACK, WHITE, BLACK]
+        );
+    }
+
+    #[test]
+    fn a_board_picture_replaces_the_scene_at_its_declared_brightness() {
+        use fujimod_emulator_imaging::frame::{HostScene, Scene};
+        let readout = Readout {
+            offset: 0xc0,
+            irq: 98,
+            ticks: 10,
+            frame_period: None,
+        };
+        let framed = || {
+            Control::new(BASE)
+                .unwrap()
+                .with_readout(readout)
+                .unwrap()
+                .with_sensor_frame(SENSOR_PROFILE, (4, 2))
+                .unwrap()
+        };
+        // Four red pixels, then four mid-grey (sRGB 188, linear 0.5).
+        let rgb = [[255, 0, 0]; 4]
+            .into_iter()
+            .chain([[188, 188, 188]; 4])
+            .flatten()
+            .collect::<Vec<u8>>();
+        let picture = HostScene::new(Some(Scene::Picture {
+            width: 8,
+            height: 1,
+            rgb: rgb.clone(),
+        }));
+        let row = |control: &mut Control, scene: &HostScene| {
+            let mut h = TestHost::new();
+            h.scene = Some(scene.slot());
+            let unit = BASE + 0xc0;
+            write(control, &mut h, unit + 0x08, 6);
+            write(control, &mut h, unit + 0x0c, 0x1000);
+            write(control, &mut h, unit + 0x10, 16);
+            write(control, &mut h, unit, 1);
+            advance(control, &mut h, 10);
+            (0..8)
+                .map(|x| u16::from_le_bytes([h.ram[0x1000 + 2 * x], h.ram[0x1001 + 2 * x]]))
+                .collect::<Vec<u16>>()
+        };
+        // Sites B G G R | G G B G: the red half lights its R site; the grey
+        // half reads half of the range at each site.
+        let half = BLACK + (WHITE - BLACK) / 2;
+        let near = |a: &[u16], b: &[u16]| a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 100);
+        let shown = row(&mut framed(), &picture);
+        assert!(
+            near(
+                &shown,
+                &[BLACK, BLACK, BLACK, WHITE, half, half, half, half]
+            ),
+            "{shown:?}"
+        );
+        // One stop brighter, the grey reaches white; the red stays white.
+        picture.set_stops(1.).unwrap();
+        let brighter = row(&mut framed(), &picture);
+        assert!(
+            near(
+                &brighter,
+                &[BLACK, BLACK, BLACK, WHITE, WHITE, WHITE, WHITE, WHITE]
+            ),
+            "{brighter:?}"
+        );
+        // A caller's host image comes first.
+        let image = [[0, 0, 255]; 8].into_iter().flatten().collect::<Vec<u8>>();
+        let mut hosted = framed().with_sensor_image(8, 1, image).unwrap();
+        assert_eq!(
+            row(&mut hosted, &picture),
+            [WHITE, BLACK, BLACK, BLACK, BLACK, BLACK, WHITE, BLACK]
+        );
+        // A board showing no picture keeps the declared scene.
+        let declared = row(&mut framed(), &HostScene::new(None));
+        assert_eq!(
+            declared,
+            [WHITE, WHITE, WHITE, BLACK, BLACK, BLACK, WHITE, BLACK]
         );
     }
 }

@@ -2,9 +2,10 @@
 //! physical address the processor used, so stores through any MMU alias of a
 //! watched range are recorded and stores outside it are not.
 use super::bus::{Bus, Mode};
-use super::factory::{Engine, Graph, MemoryMap, Options, Processor, Ram};
+use super::factory::{Graph, MemoryMap, Options, Processor, Ram};
 use super::memory::BusMapping;
 use super::*;
+use fujimod_catalog_configuration::{RunCpuBackend, RunEngine};
 use fujimod_emulator_cpu::{Model, Register, arm, timeline::Ratio};
 
 const CODE: u64 = 0x1000;
@@ -15,9 +16,11 @@ const WATCH: (u64, u64) = (PAGE, PAGE + 4);
 fn a7_graph() -> Graph {
     Graph {
         processors: vec![Processor {
+            cpu_backend: Default::default(),
             model: Model::CortexA7,
             registers: vec![(Register::Pc, CODE), (Register::Pstate, 0xd3)],
             released: true,
+            parked_until_sgi: false,
             mprofile: None,
             rprofile: None,
         }],
@@ -40,9 +43,15 @@ fn a7_graph() -> Graph {
 }
 
 fn a7_board() -> Board {
-    let mut board = a7_graph()
+    a7_board_on(RunCpuBackend::Unicorn)
+}
+
+fn a7_board_on(backend: RunCpuBackend) -> Board {
+    let mut graph = a7_graph();
+    graph.processors[0].cpu_backend = backend;
+    let mut board = graph
         .build(
-            Options::new(Engine::Unicorn).with_translation_cache_size_bytes(1 << 20),
+            Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1 << 20),
             Bus::new(Mode::Strict),
             None,
         )
@@ -74,6 +83,7 @@ fn words(board: &Board, address: u64, code: &[u32]) {
 }
 
 fn cp15(cpu: &dyn Cpu, crn: u32, crm: u32, opc2: u32, value: u64) {
+    // `secure: 0` reaches the copy the guest uses.
     cpu.coprocessor(
         arm::Coprocessor {
             cp: 15,
@@ -200,13 +210,166 @@ fn instruction_points_observe_large_set_at_first_middle_and_last() {
 }
 
 #[test]
-fn instruction_points_reject_values_beyond_bound_and_odd_addresses() {
+fn instruction_points_reject_values_beyond_bound() {
     let board = a7_board();
     let too_many = (0..=observation::MAX_INSTRUCTION_POINTS)
         .map(|index| CODE + index as u64 * 4)
         .collect();
     assert!(board.instruction_points_begin(0, too_many).is_err());
-    assert!(board.instruction_points_begin(0, vec![CODE + 1]).is_err());
+}
+
+#[test]
+fn instruction_points_take_thumb_entries_in_interworking_form() {
+    let mut board = a7_board();
+    // Thumb: nop; nop; b .; nop at CODE.
+    words(&board, CODE, &[0xbf00_bf00, 0xbf00_e7fe]);
+    let mut points = board
+        .instruction_points_begin(0, vec![CODE + 1, CODE + 2])
+        .unwrap();
+    let cpsr = Register::Arm32(arm::Register::Cpsr);
+    // Bit 0 of a PC write enters Thumb state.
+    board.write_register(0, Register::Pc, CODE + 1).unwrap();
+    board.run_for_instructions(8, 1).unwrap();
+    assert_eq!(points.event(), Some(CODE + 1));
+    assert_eq!(board.read_register(0, Register::Pc).unwrap(), CODE);
+    assert_ne!(
+        board.read_register(0, cpsr).unwrap() & 0x20,
+        0,
+        "stopped in Thumb state"
+    );
+    points.resume(CODE, CODE + 1);
+    board.run_for_instructions(8, 1).unwrap();
+    assert_eq!(board.read_register(0, Register::Pc).unwrap(), CODE + 2);
+    // A point requested without bit 0 reports its even address.
+    assert_eq!(points.event(), Some(CODE + 2));
+    board.instruction_points_end(0, &mut points).unwrap();
+}
+
+/// A host PC write is an interworking branch on both engines: bit 0 selects
+/// the state and is not part of the address. An observer that sends a core
+/// from ARM code into a Thumb function and back relies on it.
+#[test]
+fn host_pc_write_selects_the_state_from_bit_0_on_both_engines() {
+    const ARM: u64 = CODE + 0x100;
+    let cpsr = Register::Arm32(arm::Register::Cpsr);
+    let mut seen = vec![];
+    for backend in [RunCpuBackend::Unicorn, RunCpuBackend::Dynarmic] {
+        if backend == RunCpuBackend::Dynarmic && !super::factory::dynarmic_available() {
+            continue;
+        }
+        let mut board = a7_board_on(backend);
+        // Thumb at CODE: adds r0, #1; adds r0, #1; bx lr; nop.
+        words(&board, CODE, &[0x3001_3001, 0xbf00_4770]);
+        // ARM at ARM: add r1, r1, #1; add r1, r1, #1; b .
+        words(&board, ARM, &[0xe281_1001, 0xe281_1001, 0xeaff_fffe]);
+        let mut points = board
+            .instruction_points_begin(0, vec![ARM + 4, CODE + 2])
+            .unwrap();
+        let mut state = vec![];
+        let mut note = |board: &Board| {
+            state.push((
+                board.read_register(0, Register::Pc).unwrap(),
+                board.read_register(0, cpsr).unwrap(),
+                board.read_register(0, arm::CORE[0]).unwrap(),
+                board.read_register(0, arm::CORE[1]).unwrap(),
+                board.instruction_counts(),
+            ));
+        };
+        board.write_register(0, Register::Pc, ARM).unwrap();
+        board.run_for_instructions(8, 1).unwrap();
+        assert_eq!(points.event(), Some(ARM + 4), "{backend:?}");
+        note(&board);
+        // The observer calls the Thumb function, to return to the stopped
+        // ARM instruction.
+        board.write_register(0, arm::CORE[14], ARM + 4).unwrap();
+        board.write_register(0, Register::Pc, CODE + 1).unwrap();
+        note(&board);
+        assert_eq!(
+            board.read_register(0, Register::Pc).unwrap(),
+            CODE,
+            "{backend:?}"
+        );
+        assert_ne!(
+            board.read_register(0, cpsr).unwrap() & 0x20,
+            0,
+            "{backend:?}: Thumb state after an odd PC write"
+        );
+        points.resume(board.read_register(0, Register::Pc).unwrap(), ARM + 4);
+        board.run_for_instructions(8, 1).unwrap();
+        assert_eq!(points.event(), Some(CODE + 2), "{backend:?}");
+        note(&board);
+        points.resume(CODE + 2, CODE + 2);
+        board.run_for_instructions(8, 1).unwrap();
+        // Back at the ARM instruction, in ARM state, through the guest's bx.
+        assert_eq!(points.event(), Some(ARM + 4), "{backend:?}");
+        note(&board);
+        assert_eq!(board.read_register(0, arm::CORE[0]).unwrap(), 2);
+        // An even PC write leaves Thumb state.
+        board.write_register(0, Register::Pc, CODE + 1).unwrap();
+        board.write_register(0, Register::Pc, ARM + 8).unwrap();
+        note(&board);
+        assert_eq!(
+            board.read_register(0, cpsr).unwrap() & 0x20,
+            0,
+            "{backend:?}: ARM state after an even PC write"
+        );
+        // The same through the ARM name of the register.
+        board.write_register(0, arm::PC, CODE + 1).unwrap();
+        note(&board);
+        assert_ne!(board.read_register(0, cpsr).unwrap() & 0x20, 0);
+        board.write_register(0, arm::PC, ARM + 8).unwrap();
+        points.resume(ARM + 8, ARM + 4);
+        board.run_for_instructions(3, 1).unwrap();
+        note(&board);
+        board.instruction_points_end(0, &mut points).unwrap();
+        seen.push(state);
+    }
+    assert_eq!(
+        seen.len(),
+        1 + usize::from(super::factory::dynarmic_available())
+    );
+    if let [unicorn, dynarmic] = &seen[..] {
+        assert_eq!(unicorn, dynarmic);
+    }
+}
+
+#[test]
+fn r5f_host_pc_writes_select_the_instruction_set_from_bit_0_on_both_engines() {
+    const THUMB: u64 = 0x10000;
+    const ARM: u64 = 0x10100;
+    let exercise = |backend| {
+        let mut board = r5f_board_on(backend);
+        board.write_register(0, arm::CPSR, 0xd3).unwrap();
+        words(&board, THUMB, &[0xe7fe_3001]); // Thumb: adds r0, #1; b .
+        words(&board, ARM, &[0xe281_1001, 0xeaff_fffe]); // ARM: add r1, r1, #1; b .
+        let state = |board: &Board| {
+            let regs = arm::CORE.map(|r| board.read_register(0, r).unwrap());
+            (regs, board.read_register(0, arm::CPSR).unwrap())
+        };
+        let mut seen = vec![];
+        for (pc, count) in [(Register::Pc, 1), (arm::PC, 2)] {
+            board.write_register(0, pc, THUMB | 1).unwrap();
+            let (regs, cpsr) = state(&board);
+            assert_eq!((regs[15], cpsr), (THUMB, 0xf3), "{backend:?} {pc:?}");
+            run(&mut board, 1);
+            let (regs, cpsr) = state(&board);
+            assert_eq!((regs[0], regs[15], cpsr), (count, THUMB + 2, 0xf3));
+            seen.push((regs, cpsr));
+
+            board.write_register(0, pc, ARM).unwrap();
+            let (regs, cpsr) = state(&board);
+            assert_eq!((regs[15], cpsr), (ARM, 0xd3), "{backend:?} {pc:?}");
+            run(&mut board, 1);
+            let (regs, cpsr) = state(&board);
+            assert_eq!((regs[1], regs[15], cpsr), (count, ARM + 4, 0xd3));
+            seen.push((regs, cpsr));
+        }
+        seen
+    };
+    let reference = exercise(RunCpuBackend::Unicorn);
+    if super::factory::dynarmic_available() {
+        assert_eq!(exercise(RunCpuBackend::Dynarmic), reference);
+    }
 }
 
 #[test]
@@ -255,9 +418,16 @@ fn memory_watch_samples_per_core_ram_at_each_read() {
     code.extend(store_at(0x2000, 0x22, 0));
     code.extend([0xe300_0000, 0xe340_0010, 0xe590_1000, 0xeaff_fffe]);
     words(&board, CODE, &code);
-    let mut watch = board.memory_watch_begin_with_samples(
-        vec![WATCH], 8, board.mappings().to_vec(), vec![0x2000], vec![], None,
-    ).unwrap();
+    let mut watch = board
+        .memory_watch_begin_with_samples(
+            vec![WATCH],
+            8,
+            board.mappings().to_vec(),
+            vec![0x2000],
+            vec![],
+            None,
+        )
+        .unwrap();
     run(&mut board, code.len() as u64 - 1);
     let rows = records(&watch);
     assert_eq!(rows.len(), 2, "{rows:?}");
@@ -273,13 +443,27 @@ fn memory_watch_captures_bounded_pointer_chain_at_read() {
     words(&board, 0x2000, &[0x2100]);
     words(&board, 0x2108, &[0x2200]);
     words(&board, 0x2208, &[0x3300]);
-    words(&board, CODE, &[0xe300_0000, 0xe340_0010, 0xe590_1000, 0xeaff_fffe]);
-    let mut watch = board.memory_watch_begin_with_samples(
-        vec![WATCH], 8, board.mappings().to_vec(), vec![0x2000], vec![8, 8], Some((0x2000, 0x3000)),
-    ).unwrap();
+    words(
+        &board,
+        CODE,
+        &[0xe300_0000, 0xe340_0010, 0xe590_1000, 0xeaff_fffe],
+    );
+    let mut watch = board
+        .memory_watch_begin_with_samples(
+            vec![WATCH],
+            8,
+            board.mappings().to_vec(),
+            vec![0x2000],
+            vec![8, 8],
+            Some((0x2000, 0x3000)),
+        )
+        .unwrap();
     run(&mut board, 3);
     let rows = records(&watch);
-    assert_eq!(rows[0]["sample_path"], serde_json::json!([0x2100, 0x2200, 0x3300]));
+    assert_eq!(
+        rows[0]["sample_path"],
+        serde_json::json!([0x2100, 0x2200, 0x3300])
+    );
     board.memory_watch_end(&mut watch).unwrap();
 }
 
@@ -316,7 +500,9 @@ fn a7_watch_skips_accesses_from_excluded_program_counters() {
 #[test]
 fn memory_watch_detects_the_loss_of_its_board() {
     let board = a7_board();
-    let watch = board.memory_watch_begin(vec![WATCH], 8, board.mappings().to_vec()).unwrap();
+    let watch = board
+        .memory_watch_begin(vec![WATCH], 8, board.mappings().to_vec())
+        .unwrap();
     assert!(watch.is_live());
     drop(board);
     assert!(!watch.is_live());
@@ -357,7 +543,7 @@ fn a7_watch_records_a_board_alias_window_with_the_canonical_physical_address() {
     });
     let mut board = graph
         .build(
-            Options::new(Engine::Unicorn).with_translation_cache_size_bytes(1 << 20),
+            Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1 << 20),
             Bus::new(Mode::Strict),
             None,
         )
@@ -477,18 +663,27 @@ fn a7_watch_is_observation_only() {
     run(&mut watched, 12);
     assert_eq!(records(&watch).len(), 2);
     watched.memory_watch_end(&mut watch).unwrap();
-    assert_eq!(plain.complete_state().unwrap(), watched.complete_state().unwrap());
+    assert_eq!(
+        plain.complete_state().unwrap(),
+        watched.complete_state().unwrap()
+    );
     assert_eq!(plain.instruction_counts(), watched.instruction_counts());
 }
 
 // The R-profile path is unchanged: an identity-mapped store is recorded with
 // the same fields as before.
 fn r5f_board() -> Board {
+    r5f_board_on(Default::default())
+}
+
+fn r5f_board_on(cpu_backend: RunCpuBackend) -> Board {
     Graph {
         processors: vec![Processor {
+            cpu_backend,
             model: Model::CortexR5F,
             registers: vec![(Register::Pc, 0x10000)],
             released: true,
+            parked_until_sgi: false,
             mprofile: None,
             rprofile: Some(Default::default()),
         }],
@@ -509,7 +704,7 @@ fn r5f_board() -> Board {
         instructions_per_tick: Ratio::new(1, 1).unwrap(),
     }
     .build(
-        Options::new(Engine::Unicorn).with_translation_cache_size_bytes(1 << 20),
+        Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1 << 20),
         Bus::new(Mode::Strict),
         None,
     )
@@ -542,26 +737,43 @@ fn r_profile_watch_samples_task_context_at_instruction_execution() {
     words(&board, 0x10000, &[0xe1a0_0000, 0xeaff_fffe]);
     words(&board, 0x10100, &[0x10200]);
     words(&board, 0x10208, &[0x10300]);
-    let mut watch = board.memory_watch_begin_with_samples(
-        vec![(0x10000, 0x10004)], 8, board.mappings().to_vec(),
-        vec![0x10100], vec![8], Some((0x10000, 0x14000)),
-    ).unwrap();
+    let mut watch = board
+        .memory_watch_begin_with_samples(
+            vec![(0x10000, 0x10004)],
+            8,
+            board.mappings().to_vec(),
+            vec![0x10100],
+            vec![8],
+            Some((0x10000, 0x14000)),
+        )
+        .unwrap();
     run(&mut board, 1);
     let rows = records(&watch);
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["source"], "cpu-fetch");
     assert_eq!(rows[0]["pc"], 0x10000);
-    assert_eq!(rows[0]["sample_path"], serde_json::json!([0x10200, 0x10300]));
+    assert_eq!(
+        rows[0]["sample_path"],
+        serde_json::json!([0x10200, 0x10300])
+    );
     board.memory_watch_end(&mut watch).unwrap();
 }
 
 #[test]
 fn many_watch_ranges_keep_exact_filtering_after_backend_grouping() {
     let mut board = r5f_board();
-    words(&board, 0x10000, &[0xe3a0_1011, 0xe580_1000, 0xe580_1004, 0xeaff_fffe]);
+    words(
+        &board,
+        0x10000,
+        &[0xe3a0_1011, 0xe580_1000, 0xe580_1004, 0xeaff_fffe],
+    );
     board.write_register(0, arm::CORE[0], 0x10080).unwrap();
-    let ranges = (0..300).map(|i| (0x10080 + i * 16, 0x10084 + i * 16)).collect();
-    let mut watch = board.memory_watch_begin(ranges, 8, board.mappings().to_vec()).unwrap();
+    let ranges = (0..300)
+        .map(|i| (0x10080 + i * 16, 0x10084 + i * 16))
+        .collect();
+    let mut watch = board
+        .memory_watch_begin(ranges, 8, board.mappings().to_vec())
+        .unwrap();
     run(&mut board, 3);
     let rows = records(&watch);
     assert_eq!(rows.len(), 1, "{rows:?}");
@@ -577,7 +789,7 @@ fn watch_refuses_processors_it_cannot_observe() {
     graph.processors[0].registers = vec![(Register::Pstate, 0x3c5)];
     let board = graph
         .build(
-            Options::new(Engine::Unicorn).with_translation_cache_size_bytes(1 << 20),
+            Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1 << 20),
             Bus::new(Mode::Strict),
             None,
         )
@@ -587,6 +799,170 @@ fn watch_refuses_processors_it_cannot_observe() {
         .err()
         .expect("an unobservable processor must be refused");
     assert!(error.contains("R5F or A7"), "{error}");
+}
+
+#[test]
+fn a53_write_watch_ignores_read_spin_and_bounds_matching_stores() {
+    let mut graph = a7_graph();
+    graph.processors[0].model = Model::ArmV8A;
+    graph.processors[0].registers = vec![(Register::Pc, CODE), (Register::Pstate, 0x3c5)];
+    graph.processors.push(Processor {
+        cpu_backend: Default::default(),
+        model: Model::CortexM4,
+        registers: vec![],
+        released: false,
+        parked_until_sgi: false,
+        mprofile: Some(super::mprofile::Config {
+            clock_hz: 600_000_000,
+            board_ticks_per_second: 1_000_000_000,
+            vector_base: 0,
+        }),
+        rprofile: None,
+    });
+    graph.mappings.push(MemoryMap {
+        core: 1,
+        address: 0,
+        physical: OTHER,
+        size: 0x1000,
+        permissions: 7,
+    });
+    let mut board = graph
+        .build(
+            Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1 << 20),
+            Bus::new(Mode::Strict),
+            None,
+        )
+        .unwrap();
+    board.write_register(0, Register::X(1), PAGE).unwrap();
+    board.write_register(0, Register::X(2), 0x1234).unwrap();
+
+    // Forty loads exceed the watch limit, but only the following store is observed.
+    let mut read_spin = vec![0xb940_0020; 40]; // ldr w0, [x1]
+    read_spin.push(0xb900_0022); // str w2, [x1]
+    words(&board, CODE, &read_spin);
+    let mut watch = board
+        .memory_write_watch_begin(vec![(PAGE, PAGE + 16)], 32, board.mappings().to_vec())
+        .unwrap();
+    run(&mut board, read_spin.len() as u64);
+    let first = records(&watch);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(first[0]["source"], "cpu-write");
+    assert_eq!(first[0]["physical"], PAGE);
+    assert_eq!(first[0]["address"], PAGE);
+    assert_eq!(first[0]["size"], 4);
+    assert_eq!(first[0]["value"], 0x1234);
+    assert_eq!(first[0]["byte_order"], "little");
+    assert_eq!(first[0]["before"], serde_json::json!([0, 0, 0, 0]));
+    assert_eq!(first[0]["core"], 0);
+    assert_eq!(first[0]["pc"], CODE + 40 * 4);
+    assert_ne!(first[0]["before"], serde_json::Value::Null);
+    assert_ne!(first[0]["tick"], serde_json::Value::Null);
+    assert!(watch.records.borrow().state()["violation"].is_null());
+
+    // The same observer stores 32 records and marks overflow on the next match.
+    let stores = vec![0xb900_0022; 33]; // str w2, [x1]
+    words(&board, CODE + 0x200, &stores);
+    board.write_register(0, Register::Pc, CODE + 0x200).unwrap();
+    run(&mut board, stores.len() as u64);
+    assert_eq!(records(&watch).len(), 32);
+    assert!(!watch.records.borrow().state()["violation"].is_null());
+    board.memory_watch_end(&mut watch).unwrap();
+}
+
+#[cfg(feature = "dynarmic")]
+#[test]
+fn a7_write_watch_records_the_same_stores_on_both_engines() {
+    let outcome = |backend| {
+        let mut board = a7_board_on(backend);
+        words(
+            &board,
+            CODE,
+            &[
+                0xe190_1f9f, // ldrex r1, [r0]
+                0xe281_1001, // add r1, r1, #1
+                0xe180_2f91, // strex r2, r1, [r0]
+                0xe5c3_1000, // strb r1, [r3]
+                0xe583_1008, // str r1, [r3, #8]
+                0xe580_1010, // str r1, [r0, #16]
+                0xe8a4_0022, // stmia r4!, {r1, r5}
+                0xeaff_fff7, // b CODE
+            ],
+        );
+        for (register, value) in [(0, PAGE), (3, PAGE + 0x20), (4, PAGE + 0x100), (5, 0x55)] {
+            board.write_register(0, arm::CORE[register], value).unwrap();
+        }
+        // Run once without a watch, so the page is written directly.
+        run(&mut board, 80);
+        let mut watch = board
+            .memory_write_watch_begin(
+                vec![
+                    (PAGE, PAGE + 4),
+                    (PAGE + 0x28, PAGE + 0x2c),
+                    (PAGE + 0x15c, PAGE + 0x160),
+                ],
+                256,
+                board.mappings().to_vec(),
+            )
+            .unwrap();
+        run(&mut board, 80);
+        let rows = records(&watch);
+        assert!(watch.records.borrow().state()["violation"].is_null());
+        board.memory_watch_end(&mut watch).unwrap();
+        run(&mut board, 80);
+        let mut ram = vec![0; 0x200];
+        board.read_physical(PAGE, &mut ram).unwrap();
+        let registers: Vec<_> = arm::CORE
+            .iter()
+            .map(|&register| scalar(board.cpu(0).unwrap(), register).unwrap())
+            .collect();
+        (
+            rows,
+            ram,
+            registers,
+            board.now(),
+            board.instruction_counts(),
+        )
+    };
+    let reference = outcome(RunCpuBackend::Unicorn);
+    // Ten stores to the second range and one to the third. The board completes
+    // the exclusive stores to the first itself, and a watch records none.
+    assert_eq!(reference.0.len(), 11, "{:?}", reference.0);
+    assert_eq!(outcome(RunCpuBackend::Dynarmic), reference);
+}
+
+#[test]
+fn a_profile_write_watch_records_stores_but_no_fetches_from_a_watched_range() {
+    // mov r1, #0x11; str r1, [r0]: the code itself lies inside the watched range.
+    let mut board = a7_board();
+    words(&board, CODE, &[0xe3a0_1011, 0xe580_1000]);
+    board.write_register(0, arm::CORE[0], CODE + 0x80).unwrap();
+    let mut watch = board
+        .memory_write_watch_begin(vec![(CODE, CODE + 0x100)], 8, board.mappings().to_vec())
+        .unwrap();
+    run(&mut board, 2);
+    let rows = records(&watch);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["source"], "cpu-write");
+    assert_eq!(rows[0]["physical"], CODE + 0x80);
+    assert_eq!(rows[0]["value"], 0x11);
+    board.memory_watch_end(&mut watch).unwrap();
+
+    // The read watch still records both fetches before the store.
+    board.write_register(0, Register::Pc, CODE).unwrap();
+    let mut watch = board
+        .memory_watch_begin(vec![(CODE, CODE + 0x100)], 8, board.mappings().to_vec())
+        .unwrap();
+    run(&mut board, 2);
+    let sources: Vec<_> = records(&watch)
+        .iter()
+        .map(|row| row["source"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        sources,
+        ["cpu-fetch", "cpu-fetch", "cpu-write"],
+        "{sources:?}"
+    );
+    board.memory_watch_end(&mut watch).unwrap();
 }
 
 #[test]
@@ -601,17 +977,29 @@ fn range_digest_reports_the_hash_and_the_nonzero_page_runs_of_bus_memory() {
     expected[0x1000..0x1003].copy_from_slice(&[1, 2, 3]);
     expected[0x4000] = 0xff;
     expected[0x5fff] = 7;
-    let hex: String = Sha256::digest(&expected).iter().map(|b| format!("{b:02x}")).collect();
+    let hex: String = Sha256::digest(&expected)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     assert_eq!(digest["sha256"], hex);
     assert_eq!(digest["nonzero_pages_4k"], 3);
-    assert_eq!(digest["nonzero_runs"], serde_json::json!([[0x2000, 0x3000], [0x5000, 0x7000]]));
+    assert_eq!(
+        digest["nonzero_runs"],
+        serde_json::json!([[0x2000, 0x3000], [0x5000, 0x7000]])
+    );
     assert_eq!(digest["nonzero_runs_not_listed"], 0);
     // All zero reads as no pages; the digest is of the whole range.
     let zero = board.range_digest(0x100000, 0x4000);
-    assert_eq!((&zero["nonzero_pages_4k"], &zero["nonzero_runs"]), (&0.into(), &serde_json::json!([])));
+    assert_eq!(
+        (&zero["nonzero_pages_4k"], &zero["nonzero_runs"]),
+        (&0.into(), &serde_json::json!([]))
+    );
     // A range without complete backing reports the error and no hash.
     let missing = board.range_digest(0x3ff000, 0x2000);
-    assert!(missing.get("error").is_some() && missing.get("sha256").is_none(), "{missing}");
+    assert!(
+        missing.get("error").is_some() && missing.get("sha256").is_none(),
+        "{missing}"
+    );
 }
 
 /// Measurement, not a test: `cargo test -p fujimod-emulator --lib
@@ -689,11 +1077,15 @@ fn a7_watch_cost_measurement() {
 
 #[test]
 fn fresh_epoch_preserves_host_time_and_instruction_totals() {
-    let mut board = a7_graph().build(
-        Options::new(Engine::Unicorn).with_translation_cache_size_bytes(1 << 20)
-            .with_epoch(9000, vec![321]),
-        Bus::new(Mode::Strict), None,
-    ).unwrap();
+    let mut board = a7_graph()
+        .build(
+            Options::new(RunEngine::Unicorn)
+                .with_translation_cache_size_bytes(1 << 20)
+                .with_epoch(9000, vec![321]),
+            Bus::new(Mode::Strict),
+            None,
+        )
+        .unwrap();
     assert_eq!(board.now(), 9000);
     assert_eq!(board.instruction_counts(), [321]);
     assert!(board.epoch_is_unexecuted());
@@ -706,21 +1098,88 @@ fn fresh_epoch_preserves_host_time_and_instruction_totals() {
     board.restore_keyframe(&initial).unwrap();
     assert!(board.epoch_is_unexecuted());
     assert_eq!(board.instruction_counts(), [321]);
-    assert!(a7_graph().build(
-        Options::new(Engine::Unicorn).with_translation_cache_size_bytes(1 << 20)
-            .with_epoch(9000, vec![1, 2]),
-        Bus::new(Mode::Strict), None,
-    ).is_err());
+    assert!(
+        a7_graph()
+            .build(
+                Options::new(RunEngine::Unicorn)
+                    .with_translation_cache_size_bytes(1 << 20)
+                    .with_epoch(9000, vec![1, 2]),
+                Bus::new(Mode::Strict),
+                None,
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn a_fresh_epoch_installs_its_processor_controllers_before_it_executes() {
+    let mut graph = a7_graph();
+    graph.processors[0].model = Model::ArmV8A;
+    graph.processors[0].registers = vec![(Register::Pc, CODE), (Register::Pstate, 0x3c5)];
+    graph.processors.push(Processor {
+        cpu_backend: Default::default(),
+        model: Model::CortexM4,
+        registers: vec![],
+        released: false,
+        parked_until_sgi: false,
+        mprofile: Some(super::mprofile::Config {
+            clock_hz: 600_000_000,
+            board_ticks_per_second: 1_000_000_000,
+            vector_base: 0,
+        }),
+        rprofile: None,
+    });
+    graph.mappings.push(MemoryMap {
+        core: 1,
+        address: 0,
+        physical: OTHER,
+        size: 0x1000,
+        permissions: 7,
+    });
+    // The previous epoch's counters are nonzero; the new epoch has not executed.
+    let mut board = graph
+        .build(
+            Options::new(RunEngine::Unicorn)
+                .with_translation_cache_size_bytes(1 << 20)
+                .with_epoch(9000, vec![321, 7]),
+            Bus::new(Mode::Strict),
+            None,
+        )
+        .unwrap();
+    assert_eq!(board.instruction_counts(), [321, 7]);
+    assert!(board.epoch_is_unexecuted());
+    let config = super::mprofile::Config {
+        clock_hz: 600_000_000,
+        board_ticks_per_second: 1_000_000_000,
+        vector_base: 0,
+    };
+    // Installed once by the build; a second install is refused for that
+    // reason, not because the old epoch executed.
+    let error = board.configure_mprofile(1, config, vec![]).unwrap_err();
+    assert!(error.contains("already installed"), "{error}");
+    words(&board, CODE, &[0xd503201f, 0x1400_0000]); // nop; b .
+    run(&mut board, 4);
+    assert!(!board.epoch_is_unexecuted());
+    let error = board.configure_mprofile(1, config, vec![]).unwrap_err();
+    assert!(error.contains("after execution"), "{error}");
 }
 
 #[test]
 fn supply_off_deadline_stops_execution_and_only_power_time_can_advance() {
-    struct SupplyOff { due: Option<u64> }
+    struct SupplyOff {
+        due: Option<u64>,
+    }
     impl fujimod_emulator_devices::Device for SupplyOff {
-        fn name(&self) -> &'static str { "test-supply" }
-        fn read(&mut self, _: &mut fujimod_emulator_devices::Cx<'_>, _: u64, _: u8) -> u64 { 0 }
+        fn name(&self) -> &'static str {
+            "test-supply"
+        }
+        fn read(&mut self, _: &mut fujimod_emulator_devices::Cx<'_>, _: u64, _: u8) -> u64 {
+            0
+        }
         fn write(&mut self, _: &mut fujimod_emulator_devices::Cx<'_>, _: u64, _: u8, _: u64) {}
-        fn next_deadline(&self, _: u64) -> Option<u64> { self.due }
+        fn next_deadline(&self, _: u64) -> Option<u64> {
+            self.due
+        }
         fn advance(&mut self, cx: &mut fujimod_emulator_devices::Cx<'_>) {
             if self.due.is_some_and(|due| due <= cx.now()) {
                 self.due = None;
@@ -730,21 +1189,32 @@ fn supply_off_deadline_stops_execution_and_only_power_time_can_advance() {
     }
     struct LateDma;
     impl fujimod_emulator_devices::Device for LateDma {
-        fn name(&self) -> &'static str { "test-late-dma" }
-        fn read(&mut self, _: &mut fujimod_emulator_devices::Cx<'_>, _: u64, _: u8) -> u64 { 0 }
+        fn name(&self) -> &'static str {
+            "test-late-dma"
+        }
+        fn read(&mut self, _: &mut fujimod_emulator_devices::Cx<'_>, _: u64, _: u8) -> u64 {
+            0
+        }
         fn write(&mut self, _: &mut fujimod_emulator_devices::Cx<'_>, _: u64, _: u8, _: u64) {}
-        fn next_deadline(&self, _: u64) -> Option<u64> { Some(12) }
+        fn next_deadline(&self, _: u64) -> Option<u64> {
+            Some(12)
+        }
         fn advance(&mut self, cx: &mut fujimod_emulator_devices::Cx<'_>) {
-            if cx.now() >= 12 { cx.ram_write(0x2000, &[0x7f]).unwrap(); }
+            if cx.now() >= 12 {
+                cx.ram_write(0x2000, &[0x7f]).unwrap();
+            }
         }
     }
     let mut bus = Bus::new(Mode::Strict);
     bus.attach(Box::new(SupplyOff { due: Some(8) }));
     bus.attach(Box::new(LateDma));
-    let mut board = a7_graph().build(
-        Options::new(Engine::Unicorn).with_translation_cache_size_bytes(1 << 20),
-        bus, None,
-    ).unwrap();
+    let mut board = a7_graph()
+        .build(
+            Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1 << 20),
+            bus,
+            None,
+        )
+        .unwrap();
     words(&board, CODE, &[0xeafffffe]);
     assert!(board.advance_unpowered(1).is_err());
     board.run_for_instructions(100, 2).unwrap();
@@ -765,16 +1235,37 @@ fn supply_off_deadline_stops_execution_and_only_power_time_can_advance() {
 
 #[test]
 fn connected_clock_removes_power_at_the_guest_hold_deadline() {
-    use fujimod_emulator_devices::exr2::{clock, wake_alarm::{Supply, WakeAlarm}};
+    use fujimod_emulator_devices::exr2::{clock, wake_alarm::WakeAlarm};
+    use fujimod_emulator_devices::power_supply::Supply;
     use std::sync::{Arc, Mutex};
-    let power = Arc::new(Mutex::new(WakeAlarm::new(12_000_000, clock::POWER_HOLD_RELEASE_LIMIT_TICKS).unwrap()));
-    let clocks = clock::Clocks::new(clock::Options { output_settle_ticks: 2, reset_ready: true }, ()).unwrap();
+    let power = Arc::new(Mutex::new(
+        WakeAlarm::new(12_000_000, clock::POWER_HOLD_RELEASE_LIMIT_TICKS).unwrap(),
+    ));
+    let clocks = clock::Clocks::new(
+        clock::Options {
+            output_settle_ticks: 2,
+            reset_ready: true,
+        },
+        (),
+    )
+    .unwrap();
     clocks.output().attach_power(power.clone()).unwrap();
     let mut bus = Bus::new(Mode::Strict);
     bus.register(clock::BASE, 0x100, Box::new(clocks)).unwrap();
     let mut graph = a7_graph();
-    graph.peripherals.push(super::factory::Peripheral { core: 0, address: clock::BASE, physical: clock::BASE, size: 0x100 });
-    let mut board = graph.build(Options::new(Engine::Unicorn).with_translation_cache_size_bytes(1 << 20), bus, None).unwrap();
+    graph.peripherals.push(super::factory::Peripheral {
+        core: 0,
+        address: clock::BASE,
+        physical: clock::BASE,
+        size: 0x100,
+    });
+    let mut board = graph
+        .build(
+            Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1 << 20),
+            bus,
+            None,
+        )
+        .unwrap();
     let mut code = store_at(clock::BASE as u32 + 0x84, 0, 0).to_vec();
     code.push(0xeafffffe);
     words(&board, CODE, &code);
@@ -782,4 +1273,29 @@ fn connected_clock_removes_power_at_the_guest_hold_deadline() {
     assert!(board.is_powered_off());
     assert_eq!(power.lock().unwrap().supply(), Supply::Off);
     assert!(board.now() >= clock::POWER_HOLD_RELEASE_LIMIT_TICKS);
+}
+
+#[test]
+fn pc_trace_skipping_records_the_tail_of_execution() {
+    let mut board = a7_board();
+    assert_eq!(board.execution_policy(), ExecutionPolicy::Exact);
+    // Four nops then a self-branch, so execution stays inside the code we wrote.
+    words(
+        &board,
+        CODE,
+        &[0xe1a00000, 0xe1a00000, 0xe1a00000, 0xe1a00000, 0xeafffffc],
+    );
+    let trace = board.trace_pcs_skipping(2, 3).unwrap();
+    run(&mut board, 8);
+    let entries = trace.take();
+    assert_eq!(
+        entries
+            .entries
+            .iter()
+            .map(|entry| entry.pc)
+            .collect::<Vec<_>>(),
+        vec![CODE + 12, CODE + 16]
+    );
+    assert_eq!(entries.omitted, 3);
+    assert!(board.trace_pcs_skipping(0, 0).is_err());
 }

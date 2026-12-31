@@ -1,5 +1,18 @@
-use super::*;
-use crate::{durable::Document, test_support::library};
+use crate::{
+    durable::{Document, decode, encode},
+    test_support::library,
+    *,
+};
+
+fn put32(cpu: &Core, register: Register, value: u32) -> Result<(), String> {
+    cpu.write_register(register, &value.to_le_bytes())
+}
+fn put64(cpu: &Core, register: Register, value: u64) -> Result<(), String> {
+    cpu.write_register(register, &value.to_le_bytes())
+}
+fn system(encoding: u16) -> Register {
+    Register::Arm64System(arm::SystemRegister::from_encoding(encoding))
+}
 
 fn processor(library: &Library) -> Core {
     let cpu = library.open(Model::ArmV8A, 1 << 20).unwrap();
@@ -46,14 +59,14 @@ fn registers_simd_and_system_state_resume_in_a_fresh_engine() {
         put32(&cpu, Register::Fpcr, 0x01400000).unwrap();
         put32(&cpu, Register::Fpsr, 0x10).unwrap();
         for (encoding, value) in [
-            (0xc600, 0x2000),      // VBAR_EL1
-            (0xc681, 7),           // CONTEXTIDR_EL1
-            (0xc684, 0x5678),      // TPIDR_EL1
-            (0xc290, 0x96000004),  // ESR_EL1
-            (0xc300, 0xdead0000),  // FAR_EL1
-            (0xc208, 0x1f00),      // SP_EL0
-            (0xe208, 0x1e00),      // SP_EL1
-            (0xde82, 0x1234),      // TPIDR_EL0
+            (0xc600, 0x2000),     // VBAR_EL1
+            (0xc681, 7),          // CONTEXTIDR_EL1
+            (0xc684, 0x5678),     // TPIDR_EL1
+            (0xc290, 0x96000004), // ESR_EL1
+            (0xc300, 0xdead0000), // FAR_EL1
+            (0xc208, 0x1f00),     // SP_EL0
+            (0xe208, 0x1e00),     // SP_EL1
+            (0xde82, 0x1234),     // TPIDR_EL0
         ] {
             put64(&cpu, system(encoding), value).unwrap();
         }
@@ -79,14 +92,12 @@ fn invalid_architecture_fails_import_without_changing_the_receiver() {
     put32(&cpu, Register::Pstate, 0x3c5).unwrap();
     let original = state(&cpu);
     for corrupt in 0..3 {
-        let mut document: Document<Architecture> = decode(&original).unwrap();
-        let Architecture::ArmV8A(saved) = &mut document.architecture else {
-            unreachable!()
-        };
+        let mut document: Document<serde_json::Value> = decode(&original).unwrap();
+        let saved = &mut document.architecture["armv8a"]["core"];
         match corrupt {
             0 => document.schema = 2,
-            1 => saved.midr ^= 1,
-            _ => saved.pstate |= 0x2,
+            1 => saved["midr"] = (saved["midr"].as_u64().unwrap() ^ 1).into(),
+            _ => saved["pstate"] = (saved["pstate"].as_u64().unwrap() | 2).into(),
         }
         assert!(cpu.import_snapshot(&encode(&document).unwrap()).is_err());
         assert_eq!(state(&cpu), original);
@@ -109,15 +120,64 @@ fn exception_levels_above_el1_refuse_capture_and_import() {
     let cpu = processor(&library);
     put32(&cpu, Register::Pstate, 0x3c5).unwrap();
     let original = state(&cpu);
-    let mut document: Document<Architecture> = decode(&original).unwrap();
+    let mut document: Document<serde_json::Value> = decode(&original).unwrap();
     for pstate in [0x3c8, 0x3cc, 0x3cd] {
-        {
-            let Architecture::ArmV8A(saved) = &mut document.architecture else {
-                unreachable!()
-            };
-            saved.pstate = pstate;
-        }
+        document.architecture["armv8a"]["core"]["pstate"] = pstate.into();
         let bytes = encode(&document).unwrap();
         assert!(cpu.import_snapshot(&bytes).is_err());
     }
+}
+
+#[test]
+fn native_checkpoint_keeps_the_monitor_for_a_later_smc() {
+    let library = library();
+    let source = processor(&library);
+    put32(&source, Register::Pstate, 0x3cd).unwrap();
+    put64(&source, Register::Sp, 0x1f00).unwrap();
+    put64(&source, system(0xf208), 0x1e00).unwrap();
+    put64(&source, system(0xf600), 0x1000).unwrap();
+    put64(&source, system(0xf682), 0x1234).unwrap();
+    put64(&source, system(0xc005), 2).unwrap();
+    put64(&source, system(0xe005), 0x80000007).unwrap();
+    put64(&source, system(0xf088), 0x401).unwrap();
+    put64(&source, system(0xe088), 1 << 31).unwrap();
+    put32(&source, Register::Pstate, 0x3c5).unwrap();
+    put64(&source, Register::Sp, 0x1800).unwrap();
+    // SPSR_IRQ must not alias the EL3 stack when switching modes or restoring.
+    put64(&source, system(0xe218), 0x13).unwrap();
+    assert_eq!(scalar(&source, Register::SpEl3), 0x1f00);
+    let saved = state(&source);
+    let target = processor(&library);
+    put64(&target, system(0xc005), 2).unwrap();
+    target
+        .restore(&*target.import_snapshot(&saved).unwrap())
+        .unwrap();
+    assert_eq!(scalar(&target, system(0xf208)), 0x1e00);
+    assert_eq!(scalar(&target, Register::SpEl3), 0x1f00);
+    arm64::enter_smc(&target, 0x1004, 1).unwrap();
+    assert_eq!(scalar(&target, Register::Pc), 0x1400);
+    assert_eq!(scalar(&target, Register::Sp), 0x1f00);
+    assert_eq!(scalar(&target, system(0xf682)), 0x1234);
+    assert_eq!(scalar(&target, system(0xe005)), 0x80000007);
+    assert_eq!(scalar(&target, system(0xc005)), 0x80000002);
+    // The guest executes ERET using restored SCR_EL3 and HCR_EL2.
+    target
+        .write_memory(0x1400, &0xd69f03e0u32.to_le_bytes())
+        .unwrap();
+    run(&target, 1);
+    assert_eq!(scalar(&target, Register::Pc), 0x1004);
+    assert_eq!(scalar(&target, Register::Sp), 0x1800);
+    assert_eq!(scalar(&target, Register::Pstate), 0x3c5);
+    // Nonsecure EL1 sees its saved virtual affinity after ERET.
+    target
+        .write_memory(0x1004, &0xd53800a1u32.to_le_bytes())
+        .unwrap();
+    run(&target, 1);
+    assert_eq!(scalar(&target, Register::X(1)), 0x80000007);
+}
+
+fn scalar(cpu: &Core, register: Register) -> u64 {
+    let mut bytes = [0; 8];
+    cpu.read_register(register, &mut bytes).unwrap();
+    u64::from_le_bytes(bytes)
 }

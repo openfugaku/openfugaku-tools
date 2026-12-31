@@ -8,11 +8,11 @@ mod three_byte_clock;
 pub use three_byte_clock::ThreeByteClock;
 pub mod bridge;
 mod mechanics;
+pub use banked_clock::BankedClock;
 use fujimod_emulator_devices::exr2::pulse::{PulsePins, Pwm};
 use fujimod_emulator_devices::parts::pins::Pins;
-use fujimod_emulator_parts_io::spi::{Endpoint, Shift};
 use fujimod_emulator_devices::{Cx, bus::InterruptLine};
-pub use banked_clock::BankedClock;
+use fujimod_emulator_parts_io::spi::{Endpoint, Shift};
 use mechanics::Mechanics;
 pub use mechanics::{CounterOutput, EncoderOptions, MotorOptions, Side, TravelBoundary, Vane};
 use serde::{Deserialize, Serialize};
@@ -72,6 +72,17 @@ struct Zoom {
     level: bool,
     home_level: Option<bool>,
 }
+/// A built-in ND filter on a lens-unit output register (X100T: mixed-width 0xD400,
+/// insert coil bit 7, remove coil bit 8, idle 0x054). While it is in, the aperture wire
+/// (f-number squared) is scaled by `factor` (3 EV: 8), via the shared transmission wire
+/// the iris publisher also applies.
+#[derive(Clone, Copy, Debug)]
+pub struct NdOptions {
+    pub register: u16,
+    pub insert_mask: u16,
+    pub remove_mask: u16,
+    pub factor: f64,
+}
 pub struct LensUnit {
     protocol: Protocol,
     registers: [u16; 128],
@@ -80,8 +91,20 @@ pub struct LensUnit {
     mechanics: Mechanics,
     zoom: Option<Zoom>,
     position: Option<fujimod_emulator_devices::parts::optics::Position>,
-    aperture: Option<(fujimod_emulator_devices::parts::optics::ApertureHandle, Vec<(i64, f64)>)>,
-    focus: Option<(fujimod_emulator_devices::parts::optics::FocusHandle, i64, f64)>,
+    aperture: Option<(
+        fujimod_emulator_devices::parts::optics::ApertureHandle,
+        Vec<(i64, f64)>,
+    )>,
+    focus: Option<(
+        fujimod_emulator_devices::parts::optics::FocusHandle,
+        i64,
+        f64,
+    )>,
+    nd: Option<(
+        NdOptions,
+        fujimod_emulator_devices::parts::optics::ApertureHandle,
+        fujimod_emulator_devices::parts::optics::ApertureHandle,
+    )>,
 }
 impl LensUnit {
     pub fn new(options: Options, wiring: Wiring) -> Result<Self, String> {
@@ -149,6 +172,7 @@ impl LensUnit {
             position: wiring.position,
             aperture: None,
             focus: None,
+            nd: None,
         })
     }
     /// Explicit board initialization, before CPU release. It drives no IRQ
@@ -181,6 +205,49 @@ impl LensUnit {
         }
         self.aperture = Some((output, positions));
         self.publish_optics()
+    }
+    pub fn attach_nd(
+        &mut self,
+        options: NdOptions,
+        aperture: fujimod_emulator_devices::parts::optics::ApertureHandle,
+        transmission: fujimod_emulator_devices::parts::optics::ApertureHandle,
+    ) -> Result<(), String> {
+        if !options.factor.is_finite()
+            || options.factor < 1.
+            || options.insert_mask == 0
+            || options.remove_mask == 0
+            || options.insert_mask & options.remove_mask != 0
+        {
+            return Err("ND filter requires distinct coil bits and a finite factor >= 1".into());
+        }
+        self.nd = Some((options, aperture, transmission));
+        Ok(())
+    }
+    /// A write to the ND output register: an insert or remove coil pulse moves the
+    /// filter; the transmission and the current aperture follow.
+    fn nd_write(&mut self, register: u16, data: u16) -> Result<(), String> {
+        let Some((options, aperture, transmission)) = &self.nd else {
+            return Ok(());
+        };
+        if register != options.register {
+            return Ok(());
+        }
+        let target = if data & options.insert_mask != 0 && data & options.remove_mask == 0 {
+            options.factor
+        } else if data & options.remove_mask != 0 && data & options.insert_mask == 0 {
+            1.
+        } else {
+            return Ok(());
+        };
+        let mut t = transmission
+            .lock()
+            .map_err(|_| "ND transmission poisoned")?;
+        if *t != target {
+            let mut a = aperture.lock().map_err(|_| "iris transmission poisoned")?;
+            *a = *a / *t * target;
+            *t = target;
+        }
+        Ok(())
     }
     pub fn attach_focus(
         &mut self,
@@ -349,6 +416,7 @@ impl LensUnit {
                 self.mechanics.stop(axis);
             }
         }
+        self.nd_write((address as u16) << 9, data)?;
         self.registers[address] = data;
         Ok(())
     }
@@ -512,7 +580,10 @@ impl Endpoint for LensUnit {
         )?
         .with_children(vec![self.mechanics.checkpoint()?]))
     }
-    fn validate_checkpoint(&self, saved: &fujimod_emulator_devices::checkpoint::Checkpoint) -> Result<(), String> {
+    fn validate_checkpoint(
+        &self,
+        saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
         let (protocol, r, _, n, _, focus, iris, position): (
             Protocol,
             Vec<u16>,
@@ -539,7 +610,10 @@ impl Endpoint for LensUnit {
         }
         self.mechanics.validate_checkpoint(&saved.children()[0])
     }
-    fn restore_checkpoint(&mut self, saved: &fujimod_emulator_devices::checkpoint::Checkpoint) -> Result<(), String> {
+    fn restore_checkpoint(
+        &mut self,
+        saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
+    ) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
         let (protocol, r, frame, length, zoom, _, _, _): (
             Protocol,

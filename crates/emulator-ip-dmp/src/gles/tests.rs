@@ -6,10 +6,54 @@ fn engine_renderer_selection_defaults_to_gpu_and_supports_overrides() {
     assert_eq!(host_gpu_mode_for(false, false), (true, false));
     assert_eq!(host_gpu_mode_for(true, false), (false, false));
     assert_eq!(host_gpu_mode_for(true, true), (true, true));
+
+    assert!(!host_gpu_enabled_for_device(
+        true,
+        false,
+        wgpu::DeviceType::Cpu
+    ));
+    assert!(host_gpu_enabled_for_device(
+        true,
+        true,
+        wgpu::DeviceType::Cpu
+    ));
+    assert!(host_gpu_enabled_for_device(
+        true,
+        false,
+        wgpu::DeviceType::DiscreteGpu
+    ));
+    assert!(host_gpu_enabled_for_device(
+        true,
+        false,
+        wgpu::DeviceType::IntegratedGpu
+    ));
+    assert!(!host_gpu_enabled_for_device(
+        false,
+        false,
+        wgpu::DeviceType::DiscreteGpu
+    ));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn has_hardware_gpu(test_name: &str) -> bool {
+    match fujimod_emulator_gpu::context() {
+        Ok(gpu) if gpu.adapter_device_type() == wgpu::DeviceType::Cpu => {
+            eprintln!("skipping {test_name}: the wgpu adapter is software");
+            false
+        }
+        Ok(_) => true,
+        Err(error) if error.starts_with("host GPU adapter:") => {
+            eprintln!("skipping {test_name}: no host GPU adapter is available: {error}");
+            false
+        }
+        Err(error) => panic!("host GPU adapter initialization failed: {error}"),
+    }
 }
 
 const TEST_SHADER_PROGRAM: [u32; 3] = [0x4c000000, 0x4c201000, 0x88000000];
 const TEST_SHADER_DESCRIPTOR: u32 = 0x8d86c36f;
+/// The color target address `setup` programs through 0x31d.
+const COLOR_TARGET: u64 = 0x10000;
 
 fn pair(words: &mut Vec<u32>, index: u16, value: u32) {
     words.extend([value, 0xf0000 | index as u32]);
@@ -45,17 +89,30 @@ fn upload(words: &mut Vec<u32>, index: u16, data: &[u32], increment: bool) {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn triangle_list(registers: &[(u16, u32)]) -> Vec<u32> {
+    colored_triangle_list(
+        registers,
+        [
+            [-0.83, -0.71, -0.5, 1.],
+            [0.72, -0.65, -0.5, 1.],
+            [-0.13, 0.91, -0.5, 1.],
+        ],
+        [0.75, 0.25, 0.5, 0.5],
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn colored_triangle_list(
+    registers: &[(u16, u32)],
+    positions: [[f32; 4]; 3],
+    color: [f32; 4],
+) -> Vec<u32> {
     let mut words = setup();
     for &(register, value) in registers {
         pair(&mut words, register, value);
     }
-    for position in [
-        [-0.83, -0.71, -0.5, 1.],
-        [0.72, -0.65, -0.5, 1.],
-        [-0.13, 0.91, -0.5, 1.],
-    ] {
+    for position in positions {
         upload(&mut words, 0x433, &packed(position), true);
-        upload(&mut words, 0x433, &packed([0.75, 0.25, 0.5, 0.5]), true);
+        upload(&mut words, 0x433, &packed(color), true);
     }
     words
 }
@@ -64,6 +121,20 @@ fn triangle_list(registers: &[(u16, u32)]) -> Vec<u32> {
 fn assert_host_gpu_matches_cpu(
     words: &[u32],
     read: impl Fn(u64, usize) -> Vec<u8>,
+) -> Option<Snapshots> {
+    assert_host_gpu_matches_cpu_tolerating(words, read, |_| true)
+}
+
+/// Vulkan §36.1 only requires basic blend operations to have "a precision and
+/// dynamic range no lower than that used to represent destination components",
+/// so an RGBA8 driver may round each blend term to eight bits and land one byte
+/// away from the CPU equations. `tolerate` names the snapshots whose blended
+/// channels may differ by one; every other byte and every count stays exact.
+#[cfg(not(target_arch = "wasm32"))]
+fn assert_host_gpu_matches_cpu_tolerating(
+    words: &[u32],
+    read: impl Fn(u64, usize) -> Vec<u8>,
+    tolerate: impl Fn(u64) -> bool + Copy,
 ) -> Option<Snapshots> {
     let mut cpu = Engine::default();
     let expected = cpu
@@ -80,15 +151,18 @@ fn assert_host_gpu_matches_cpu(
         }
         Err(error) => panic!("DMP host render path failed: {error}"),
     };
-    if actual != expected {
-        panic!("{}", super::gpu_draw::snapshot_mismatch(&actual, &expected));
+    if let Some(difference) = super::gpu_draw::snapshot_mismatch(&actual, &expected, tolerate) {
+        panic!("{difference}");
     }
     assert_eq!(gpu.workload(), cpu.workload());
     if std::env::var("FUJIMOD_DMP_VERIFY_GPU").is_ok_and(|value| value == "1") {
         let verified = Engine::default()
             .execute_host_gpu_verified(words, &mut |address, length| Ok(read(address, length)))
             .unwrap_or_else(|error| panic!("DMP host GPU verification failed: {error}"));
-        assert_eq!(verified, expected);
+        if let Some(difference) = super::gpu_draw::snapshot_mismatch(&verified, &expected, tolerate)
+        {
+            panic!("{difference}");
+        }
     }
     Some(actual)
 }
@@ -109,7 +183,7 @@ fn setup() -> Vec<u32> {
         (0x24e, 0x3f0000),
         (0x267, 0x001f001f),
         (0x31e, 0x00200020),
-        (0x31d, 0x10000),
+        (0x31d, COLOR_TARGET as u32),
         (0x307, 0xf00),
         (0x300, 0x100),
         (0x301, 0x01010000),
@@ -284,6 +358,21 @@ fn host_gpu_and_cpu_produce_identical_pixels_and_preserve_constant_alpha() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn host_gpu_matches_offset_viewport_smaller_than_target() {
+    // The RGBA mask uses native blending; RGB-only uses the packed fragment path.
+    for color_mask in [0xf00, 0x700] {
+        let words = triangle_list(&[
+            (0x241, 0x428000),    // half-width 12: viewport width 24 in a 32-pixel target
+            (0x243, 0x420000),    // half-height 8: viewport height 16
+            (0x268, 4 << 16 | 2), // viewport origin (2, 4)
+            (0x307, color_mask),
+        ]);
+        assert_host_gpu_matches_cpu(&words, |_, length| vec![0; length]);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn host_render_path_matches_cpu_snapshots_and_written_ranges() {
     let mut words = setup();
     for position in [
@@ -298,18 +387,12 @@ fn host_render_path_matches_cpu_snapshots_and_written_ranges() {
     let expected = cpu
         .execute_cpu(&words, &mut |_, length| Ok(vec![0; length]))
         .unwrap();
-    let actual = match Engine::default()
+    if !has_hardware_gpu("host_render_path_matches_cpu_snapshots_and_written_ranges") {
+        return;
+    }
+    let actual = Engine::default()
         .execute_host_gpu(&words, &mut |_, length| Ok(vec![0; length]))
-    {
-        Ok(actual) => actual,
-        Err(error) if error.starts_with("host GPU adapter:") => {
-            eprintln!(
-                "skipping DMP host render test because no host GPU adapter is available: {error}"
-            );
-            return;
-        }
-        Err(error) => panic!("DMP host render path failed: {error}"),
-    };
+        .unwrap_or_else(|error| panic!("DMP host render path failed: {error}"));
     assert_eq!(actual, expected);
 }
 
@@ -373,18 +456,14 @@ fn host_render_to_texture_with_linear_minification_matches_cpu_within_one_list()
     let expected = cpu
         .execute_cpu(&words, &mut |_, length| Ok(vec![0; length]))
         .unwrap();
-    let actual = match Engine::default()
+    if !has_hardware_gpu(
+        "host_render_to_texture_with_linear_minification_matches_cpu_within_one_list",
+    ) {
+        return;
+    }
+    let actual = Engine::default()
         .execute_host_gpu(&words, &mut |_, length| Ok(vec![0; length]))
-    {
-        Ok(actual) => actual,
-        Err(error) if error.starts_with("host GPU adapter:") => {
-            eprintln!(
-                "skipping DMP host render-to-texture test because no host GPU adapter is available: {error}"
-            );
-            return;
-        }
-        Err(error) => panic!("DMP host render-to-texture path failed: {error}"),
-    };
+        .unwrap_or_else(|error| panic!("DMP host render-to-texture path failed: {error}"));
     assert_eq!(actual, expected);
     let source = &actual
         .iter()
@@ -514,7 +593,15 @@ fn host_render_path_matches_dmp_fragment_state_regressions() {
         (0x306, 2 << 8),
         (0x307, 0x1f11),
     ]);
-    if assert_host_gpu_matches_cpu(&depth_stencil_words, |_, length| vec![0; length]).is_none() {}
+    // Depth and stencil are compared exactly; only the color target may carry
+    // the one byte Vulkan §36.1 blending allows.
+    if assert_host_gpu_matches_cpu_tolerating(
+        &depth_stencil_words,
+        |_, length| vec![0; length],
+        |address| address == COLOR_TARGET,
+    )
+    .is_none()
+    {}
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -605,13 +692,14 @@ fn cpu_scan_conversion_matches_integer_reference_at_shared_edges_and_subpixels()
             }
         }
         // The setup list enables blending, so every covered sample is blended.
+        let workload = engine.workload();
         assert_eq!(
-            engine.workload(),
-            Workload {
-                draws: 1,
-                filled_pixels: 0,
-                blended_pixels: written
-            },
+            (
+                workload.draws,
+                workload.filled_pixels,
+                workload.blended_pixels
+            ),
+            (1, 0, written),
             "seed {seed}"
         );
         #[cfg(not(target_arch = "wasm32"))]
@@ -653,11 +741,30 @@ fn workload_counts_draw_calls_and_scissored_fragments_by_blend_state() {
         Workload {
             draws: 2,
             filled_pixels: 16 * 20,
-            blended_pixels: 64
+            blended_pixels: 64,
+            textured_pixels: 0,
+            vertices: 8,
+            target_changes: 0,
         }
     );
     #[cfg(not(target_arch = "wasm32"))]
     assert_host_gpu_matches_cpu(&words, |_, length| vec![0; length]);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn target_changes_require_a_previous_draw_and_persist_across_lists() {
+    let mut engine = Engine::default();
+    let a = COLOR_TARGET as u32;
+    let b = a + 0x10000;
+    for (target, expected) in [(a, 0), (a, 0), (b, 1), (b, 0), (a, 1)] {
+        engine
+            .execute_cpu(&triangle_list(&[(0x31d, target)]), &mut |_, length| {
+                Ok(vec![0; length])
+            })
+            .unwrap();
+        assert_eq!(engine.workload().target_changes, expected);
+    }
 }
 
 fn edge(a: [i64; 2], b: [i64; 2], p: [i64; 2]) -> i64 {
@@ -721,18 +828,13 @@ fn checkpoint_between_vertices_retains_uploaded_program_and_primitive_assembly()
         .execute_cpu(&last, &mut |_, n| Ok(vec![0; n]))
         .unwrap();
     #[cfg(not(target_arch = "wasm32"))]
-    {
+    if has_hardware_gpu(
+        "checkpoint_between_vertices_retains_uploaded_program_and_primitive_assembly",
+    ) {
         let mut gpu_restored = restored.clone();
-        let actual = match gpu_restored.execute_host_gpu(&last, &mut |_, n| Ok(vec![0; n])) {
-            Ok(actual) => actual,
-            Err(error) if error.starts_with("host GPU adapter:") => {
-                eprintln!(
-                    "skipping checkpointed DMP render parity because no host GPU adapter is available: {error}"
-                );
-                return;
-            }
-            Err(error) => panic!("checkpointed DMP host render path failed: {error}"),
-        };
+        let actual = gpu_restored
+            .execute_host_gpu(&last, &mut |_, n| Ok(vec![0; n]))
+            .unwrap_or_else(|error| panic!("checkpointed DMP host render path failed: {error}"));
         assert_eq!(actual, expected);
     }
     assert_eq!(
@@ -840,7 +942,12 @@ fn ordered_draw_uploads_preserve_overlapping_byte_masks_and_depth_transitions() 
             (0x301, 0x77100000),
         ]));
     }
-    let _ = assert_host_gpu_matches_cpu(&words, |_, length| vec![0x60; length]);
+    // The depth target at address zero stays exact; only color blends round.
+    let _ = assert_host_gpu_matches_cpu_tolerating(
+        &words,
+        |_, length| vec![0x60; length],
+        |address| address == COLOR_TARGET,
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -855,6 +962,45 @@ fn native_source_over_batches_preserve_order_around_masked_draws() {
         ]));
     }
     let _ = assert_host_gpu_matches_cpu(&words, |_, length| vec![0x60; length]);
+}
+
+/// Fractional source colors over a non-uniform destination put every blend
+/// term away from a byte boundary, so a driver that blends at destination
+/// precision (Vulkan §36.1) lands one byte from the CPU equations. The list
+/// must stay within that one byte everywhere.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn native_source_over_matches_cpu_for_fractional_colors_and_destinations() {
+    let mut seed = 0x9e37_79b9u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / 16_777_216.
+    };
+    let mut words = Vec::new();
+    for _ in 0..12 {
+        let color = [next(), next(), next(), 0.05 + 0.9 * next()];
+        words.extend(colored_triangle_list(
+            &[(0x300, 0x100), (0x301, 0x71760000), (0x307, 0xf00)],
+            [
+                [-0.83, -0.71, -0.5, 1.],
+                [0.72, -0.65, -0.5, 1.],
+                [-0.13, 0.91, -0.5, 1.],
+            ],
+            color,
+        ));
+    }
+    let read = |address: u64, length: usize| {
+        let mut bytes = Vec::with_capacity(length);
+        for offset in 0..length {
+            let mut state = address
+                .wrapping_add(offset as u64)
+                .wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            state ^= state >> 29;
+            bytes.push((state >> 32) as u8);
+        }
+        bytes
+    };
+    let _ = assert_host_gpu_matches_cpu(&words, read);
 }
 
 /// Stock XPP fragment-state snapshot controls (X-T20 2.11 0xda81f8 and

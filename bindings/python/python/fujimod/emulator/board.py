@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import sys
@@ -9,15 +10,19 @@ import weakref
 from collections.abc import Buffer, Mapping, Sequence
 from dataclasses import dataclass
 from os import PathLike, fspath
-from typing import Literal, Protocol, Self, TypedDict, TypeGuard, cast
+from pathlib import Path
+from typing import Literal, Protocol, Self, TypedDict, TypeGuard, cast, get_args
 
 from fujimod._native import emulator as _native
-from .. import perf as _perf
 
+from .. import perf as _perf
 from .definition import Definition, Xp4Definition
 from .processor import Processor
 
-BootStatus = Literal["rec", "instruction-limit", "stopped"]
+BootStatus = Literal[
+    "rec", "running", "instruction-limit", "time-limit", "powered-off", "stopped"
+]
+_BOOT_STATUSES = frozenset(get_args(BootStatus))
 ExecutionPolicy = Literal["exact", "interactive"]
 
 
@@ -62,7 +67,9 @@ def _json_object(value: object) -> dict[str, object]:
 class BoardState(dict[str, object]):
     """Diagnostic board state with direct complete-state equality."""
 
-    def __init__(self, diagnostic: dict[str, object], native: _native.emulator.BoardState) -> None:
+    def __init__(
+        self, diagnostic: dict[str, object], native: _native.BoardState
+    ) -> None:
         super().__init__(diagnostic)
         self._native = native
         self._complete: dict[str, object] | None = None
@@ -77,8 +84,8 @@ class BoardState(dict[str, object]):
             self._load_complete()
         return super().__getitem__(key)
 
-    def get(self, key: str, default: object = None) -> object:
-        if key not in self:
+    def get(self, key: object, default: object = None) -> object:
+        if not isinstance(key, str) or key not in self:
             self._load_complete()
         return super().get(key, default)
 
@@ -102,8 +109,8 @@ class BoardState(dict[str, object]):
 def _boot_report(value: object) -> BootReport:
     report = _json_object(value)
     status = report.get("status")
-    if status not in ("rec", "instruction-limit", "stopped"):
-        raise RuntimeError("Native boot report has an unknown status")
+    if status not in _BOOT_STATUSES:
+        raise RuntimeError(f"Native boot report has an unknown status: {status!r}")
     failure = report.get("failure")
     if failure is not None and not isinstance(failure, str):
         raise RuntimeError("Native boot report failure must be text or None")
@@ -182,6 +189,13 @@ class Board:
                 raise ValueError("engine must be 'unicorn' or 'hypervisor'")
             if definition.mode not in ("strict", "discovery"):
                 raise ValueError("mode must be 'strict' or 'discovery'")
+            if definition.translation_cache_size_bytes is not None and (
+                type(definition.translation_cache_size_bytes) is not int
+                or not (1 << 20) <= definition.translation_cache_size_bytes < (1 << 32)
+            ):
+                raise ValueError(
+                    "translation_cache_size_bytes must be an integer between 1 MiB and 4 GiB"
+                )
         if isinstance(definition, Xp4Definition):
             if any(image.core is not None for image, _ in images):
                 raise ValueError("XP4 input images require physical addresses")
@@ -211,6 +225,7 @@ class Board:
                 execution_mode=definition.mode,
                 continue_refusals=definition.continue_refusals,
                 engine=definition.engine,
+                translation_cache_size_bytes=definition.translation_cache_size_bytes,
             )
         try:
             for image, data in images:
@@ -223,6 +238,28 @@ class Board:
             raise
         self._adopt_native(self._native, self.quantum, boot_capable=False)
 
+    @staticmethod
+    def _data_cache_ranges(
+        data_cache_checked: Sequence[Mapping[str, int]],
+    ) -> list[dict[str, int]]:
+        if isinstance(data_cache_checked, (str, bytes)) or not isinstance(
+            data_cache_checked, Sequence
+        ):
+            raise TypeError("data_cache_checked must be a sequence of ranges")
+        ranges: list[dict[str, int]] = []
+        for item in data_cache_checked:
+            if (
+                not isinstance(item, Mapping)
+                or set(item) != {"address", "size"}
+                or any(type(value) is not int or value < 0 for value in item.values())
+                or item["size"] < 1
+            ):
+                raise TypeError(
+                    "data_cache_checked ranges map address and size to integers, size >= 1"
+                )
+            ranges.append({"address": item["address"], "size": item["size"]})
+        return ranges
+
     @classmethod
     def from_inputs(
         cls,
@@ -230,14 +267,31 @@ class Board:
         configuration_id: str,
         overlays: Sequence[str] = (),
         update: str | PathLike[str],
-        boot_rom: str | PathLike[str],
+        boot_rom: str | PathLike[str] | None = None,
+        card_image: str | PathLike[str] | None = None,
+        card_files: Mapping[str, str | PathLike[str]] | None = None,
+        second_card_image: str | PathLike[str] | None = None,
+        second_card_files: Mapping[str, str | PathLike[str]] | None = None,
+        scene: str | PathLike[str] | None = None,
         nand: str | PathLike[str] | None = None,
         settings: str | PathLike[str] | None = None,
         clock_seconds_2000: int | None = None,
         preferred_languages: Sequence[str] = (),
         camera: str | PathLike[str] | None = None,
         access_point: Mapping[str, object] | None = None,
+        phone: Mapping[str, object] | None = None,
         capability_reply: Sequence[int] | None = None,
+        data_cache_checked: Sequence[Mapping[str, int]] = (),
+        camera_settings: Mapping[str, str] | None = None,
+        flash_seeds: Sequence[tuple[int, str | PathLike[str]]] = (),
+        execution_policy: Literal["exact", "interactive"] | None = None,
+        engine: str | None = None,
+        cpu_backend: Literal["unicorn", "dynarmic"] | None = None,
+        manifest: str | PathLike[str] | None = None,
+        application_plan: str | PathLike[str] | None = None,
+        discovery: bool = False,
+        quantum: int | None = None,
+        instruction_rate: tuple[int, int] | None = None,
     ) -> Self:
         """Boot a catalog runtime from files selected by the caller.
 
@@ -248,7 +302,14 @@ class Board:
         ``overlays`` selects named catalog overlays in order. Each overlay
         must apply to the selected run configuration.
 
-        ``update`` and ``boot_rom`` are required files. ``nand`` and
+        ``update`` is required. ROM starts require ``boot_rom``. XP4 and
+        X-Processor Pro runs accept startup files through ``application_plan``.
+        ``card_image`` and ``card_files`` supply explicit SD card media.
+        ``second_card_image`` and ``second_card_files`` supply the card in SD
+        slot 2 of an XP5 loader start on a body with two slots.
+        ``scene`` loads the selected board's scene document.
+        ``cpu_backend`` overrides the selected Cortex-A7 or Cortex-R5F engine.
+        ``nand`` and
         ``settings`` supply optional persistent storage inputs. No file path
         is inferred from the selected configuration.
 
@@ -268,9 +329,32 @@ class Board:
         loopback port and optional NTP server. Absence leaves the endpoint
         without an RF peer.
 
+        ``phone`` is a virtual phone (its station ``address``) that joins the
+        access point the camera serves, as a phone joins it for a companion
+        app. Absence leaves no phone.
+
         ``capability_reply`` is an explicit 20-byte MT5931 capability body,
         needed before stock Wi-Fi initialization accepts command 0x80. It is a
         declared fixture, not a recovered chip reply.
+
+        ``data_cache_checked`` lists physical RAM ranges (``address`` and
+        ``size``) of an EXR II run whose accesses each processor's data-cache
+        model follows, as ``open_camera`` takes them. An access that meets
+        another processor's dirty line, or its own stale one, stops the run.
+        It needs the Unicorn backend, which such a run selects by default.
+
+        ``flash_seeds`` supplies nonoverlapping (byte offset, path) ranges for XP5
+        flash. File bytes override the installed image and any user profile records.
+
+        ``execution_policy`` is the CPU policy an XP5 board opens with. Its
+        scheduler windows, and so whether its A53 cores run on Hypervisor or
+        Dynarmic A64, are chosen at opening; ``set_execution_policy`` later
+        does not change them.
+
+        ``camera_settings`` names the settings of the user profile an XP5
+        loader start boots with, such as ``{"setup": "done", "language":
+        "en"}``. The profile is built from the update file and the firmware's
+        catalog settings layout; absence boots the flash as installed.
         """
         configuration_id = cls._identifier(configuration_id, "configuration_id")
         if isinstance(overlays, (str, bytes)) or not isinstance(overlays, Sequence):
@@ -281,7 +365,32 @@ class Board:
         if len(selected_overlays) != len(set(selected_overlays)):
             raise ValueError("overlays must contain unique catalog identities")
         update = cls._input_path(update, "update")
-        boot_rom = cls._input_path(boot_rom, "boot_rom")
+        boot_rom = None if boot_rom is None else cls._input_path(boot_rom, "boot_rom")
+        card_image = (
+            None if card_image is None else cls._input_path(card_image, "card_image")
+        )
+        scene = None if scene is None else cls._input_path(scene, "scene")
+        if card_files is not None and not isinstance(card_files, Mapping):
+            raise TypeError("card_files must map SD card file names to paths")
+        selected_files = [
+            (name, cls._input_path(path, "SD card file"))
+            for name, path in (card_files or {}).items()
+        ]
+        if any(type(name) is not str or not name for name, _ in selected_files):
+            raise TypeError("card_files keys must be nonempty strings")
+        if second_card_image is not None:
+            second_card_image = cls._input_path(second_card_image, "second_card_image")
+        if second_card_files is not None and not isinstance(second_card_files, Mapping):
+            raise TypeError("second_card_files must map SD card file names to paths")
+        selected_second_files = [
+            (name, cls._input_path(path, "SD card file"))
+            for name, path in (second_card_files or {}).items()
+        ]
+        if any(type(name) is not str or not name for name, _ in selected_second_files):
+            raise TypeError("second_card_files keys must be nonempty strings")
+        manifest = None if manifest is None else cls._input_path(manifest, "manifest")
+        if application_plan is not None:
+            application_plan = cls._input_path(application_plan, "application_plan")
         nand = None if nand is None else cls._input_path(nand, "nand")
         settings = None if settings is None else cls._input_path(settings, "settings")
         camera = None if camera is None else fspath(camera)
@@ -290,6 +399,11 @@ class Board:
             if not isinstance(access_point, Mapping):
                 raise TypeError("access_point must be a mapping or None")
             access_point_text = json.dumps(dict(access_point))
+        phone_text = None
+        if phone is not None:
+            if not isinstance(phone, Mapping):
+                raise TypeError("phone must be a mapping or None")
+            phone_text = json.dumps(dict(phone))
         capability = None
         if capability_reply is not None:
             if isinstance(capability_reply, (str, bytes)):
@@ -297,7 +411,9 @@ class Board:
             capability = bytes(capability_reply)
             if len(capability) != 20:
                 raise ValueError("capability_reply must contain 20 bytes")
-        if isinstance(preferred_languages, (str, bytes)) or not isinstance(preferred_languages, Sequence):
+        if isinstance(preferred_languages, (str, bytes)) or not isinstance(
+            preferred_languages, Sequence
+        ):
             raise TypeError("preferred_languages must be a sequence of BCP 47 tags")
         if any(not isinstance(tag, str) for tag in preferred_languages):
             raise TypeError("preferred_languages must contain strings")
@@ -306,18 +422,48 @@ class Board:
                 raise TypeError("clock_seconds_2000 must be a non-bool integer or None")
             if not 0 <= clock_seconds_2000 <= 0xFFFFFFFF:
                 raise ValueError("clock_seconds_2000 must be in 0..=0xFFFFFFFF")
+        if camera_settings is not None and not isinstance(camera_settings, Mapping):
+            raise TypeError("camera_settings must map setting names to value names")
+        selected_settings = dict(camera_settings or {})
+        if any(
+            type(key) is not str or type(value) is not str or not key or not value
+            for key, value in selected_settings.items()
+        ):
+            raise TypeError(
+                "camera_settings must map nonempty strings to nonempty strings"
+            )
         native = _native.Board.from_inputs(
             configuration_id=configuration_id,
-            overlays=selected_overlays,
+            overlays=overlays,
             update=update,
             boot_rom=boot_rom,
+            card_image=card_image,
+            card_files=selected_files,
+            second_card_image=second_card_image,
+            second_card_files=selected_second_files,
+            scene=scene,
             nand=nand,
             settings=settings,
             clock_seconds_2000=clock_seconds_2000,
             preferred_languages=list(preferred_languages),
             camera=camera,
             access_point=access_point_text,
+            phone=phone_text,
             capability_reply=capability,
+            data_cache_checked=[
+                (item["address"], item["address"] + item["size"])
+                for item in cls._data_cache_ranges(data_cache_checked)
+            ],
+            camera_settings=selected_settings,
+            flash_seeds=list(flash_seeds),
+            execution_policy=execution_policy,
+            engine=engine,
+            cpu_backend=cpu_backend,
+            manifest=manifest,
+            application_plan=application_plan,
+            discovery=discovery,
+            quantum=quantum,
+            instruction_rate=instruction_rate,
         )
         quantum = native.boot_quantum
         if type(quantum) is not int or quantum < 1:
@@ -330,6 +476,275 @@ class Board:
             native.close()
             raise
         return instance
+
+    @classmethod
+    def open_camera(
+        cls,
+        *,
+        body: str,
+        firmware: str | None = None,
+        settings: Mapping[str, str] | None = None,
+        sd_card: Mapping[str, object] | None = None,
+        sd_card_2: Mapping[str, object] | None = None,
+        cfexpress_card: Mapping[str, object] | None = None,
+        date: str | None = None,
+        scene: str | PathLike[str] | None = None,
+        picture: str | PathLike[str] | None = None,
+        picture_ev: float | None = None,
+        picture_focus: str | None = None,
+        access_point: Mapping[str, object] | None = None,
+        phone: Mapping[str, object] | None = None,
+        lens: str | PathLike[str] | None = None,
+        engine: Literal["unicorn", "hypervisor"] | None = None,
+        execution_policy: ExecutionPolicy | None = None,
+        boot: Literal["stock", "sd-card", "autostart"] | None = None,
+        hold: str | None = None,
+        loader_image: Mapping[str, object] | None = None,
+        flash_image: str | PathLike[str] | None = None,
+        nand_image: str | PathLike[str] | None = None,
+        firmware_files: Mapping[str, object] | None = None,
+        application_plan: str | PathLike[str] | None = None,
+        face_result_profile: Literal["empty", "box64x20", "box172x120"] | None = None,
+        audio_input_profile: Literal["declared-silent-stereo-pcm48000"] | None = None,
+        raw_readback_ticks: int | None = None,
+        image_work_data_ticks: int | None = None,
+        data_cache_checked: Sequence[Mapping[str, int]] = (),
+        data_cache_timing: bool = False,
+        overlays: Sequence[str] = (),
+        run_to_rec: bool | None = None,
+        boot_cache: bool | None = None,
+        snapshot: str | PathLike[str] | None = None,
+    ) -> Self:
+        """Open a camera through the shared builder.
+
+        The arguments are the camera description the MCP server's
+        `camera_open` and the command line's `--camera` take, under the same
+        names (`catalog/schemas/emulator-camera.generated.schema.json`).
+        `body` is a catalog body such as `xh2s`; `firmware` is a version such
+        as `7.30`, a firmware identity, or `none`, and the body's newest
+        firmware when omitted. The firmware's files come from its source
+        record under FUJIMOD_FIRMWARE_LIBRARY, or the current directory when
+        that is unset, unless `firmware_files` names `update` and `boot_rom`.
+        `settings` names camera settings such as `{"language": "en"}`.
+        `picture` is what the camera sees: `bars`, `none`, a `video:` or
+        `fifo:` source, or the path of an uncompressed 24- or 32-bit BMP; the
+        flat stand-in when omitted (`set_scene_picture` changes it later).
+        `picture_ev` is its brightness in stops relative to the sensor model's
+        reference, and `picture_focus` the lens position at which it is in
+        focus (`N` lens units or `N%` of the travel); `set_scene_ev` and
+        `set_scene_focus` change them later.
+        `access_point` configures the virtual network of a modeled MT5931
+        Wi-Fi endpoint, and `phone` a virtual phone that joins the network that
+        endpoint serves, using the same mappings as `from_inputs`.
+        `lens` is the path of a lens description for an EXR II body's
+        X-mount, whose mount is empty when it is omitted, or of a catalog
+        X-mount lens part for an XP5 body, which replaces the body's own lens.
+        Each card (`sd_card`, `sd_card_2`, `cfexpress_card`) is a mapping of
+        `present`, `write_protected` and one of `files` (card path to
+        `{"source": path}` or `{"bytes": data}`), `directory` or `image`,
+        plus the rare `layout`, `transfer_ticks` and `initialization_fault`.
+        `boot` is `stock`, `sd-card` or `autostart`; `hold`, `loader_image`
+        (`{"path": ..., "sha256": ...}`) and `flash_image` open the emulator
+        layer with a stock boot. With `run_to_rec` false, or for a firmware
+        that declares no REC readiness facts or an X-Processor 5 firmware whose
+        user profile is not located, the board is returned before its first
+        instruction with the boot controls held: run it and call
+        `release_holds` to finish the boot. `snapshot` restores a checkpoint
+        file instead of booting. `data_cache_checked` lists physical RAM
+        ranges (`{"address": ..., "size": ...}`) the processors' data-cache
+        model follows, so a stale or dirty line read through the uncached
+        alias is refused; it is slow, uses the Unicorn backend and never the
+        boot cache, and applies to EXR II bodies. `data_cache_timing` charges
+        each processor's data-cache fills and write-backs to its virtual time
+        at the cycles the body's catalog record declares
+        (`data_cache_profiles` shows where they happened); it has the same
+        costs and limits. Relative paths resolve from the current directory.
+        """
+        request: dict[str, object] = {"body": cls._identifier(body, "body")}
+        if firmware is not None:
+            request["firmware"] = cls._identifier(firmware, "firmware")
+        if settings is not None:
+            if not isinstance(settings, Mapping) or any(
+                type(key) is not str or type(value) is not str or not key or not value
+                for key, value in settings.items()
+            ):
+                raise TypeError(
+                    "settings must map nonempty setting names to nonempty value names"
+                )
+            request["settings"] = dict(settings)
+        if access_point is not None:
+            if not isinstance(access_point, Mapping):
+                raise TypeError("access_point must be a mapping")
+            request["access_point"] = dict(access_point)
+        if phone is not None:
+            if not isinstance(phone, Mapping):
+                raise TypeError("phone must be a mapping")
+            request["phone"] = dict(phone)
+        for slot, card in (
+            ("sd_card", sd_card),
+            ("sd_card_2", sd_card_2),
+            ("cfexpress_card", cfexpress_card),
+        ):
+            if card is not None:
+                request[slot] = cls._card(card, slot)
+        for name, path in (
+            ("scene", scene),
+            ("flash_image", flash_image),
+            ("nand_image", nand_image),
+            ("application_plan", application_plan),
+            ("snapshot", snapshot),
+        ):
+            if path is not None:
+                request[name] = cls._input_path(path, name)
+        for name, text in (
+            ("date", date),
+            ("engine", engine),
+            ("execution_policy", execution_policy),
+            ("boot", boot),
+            ("hold", hold),
+            ("face_result_profile", face_result_profile),
+            ("audio_input_profile", audio_input_profile),
+        ):
+            if text is not None:
+                if type(text) is not str:
+                    raise TypeError(f"{name} must be a string")
+                request[name] = text
+        if picture is not None:
+            if isinstance(picture, str):
+                request["picture"] = picture
+            elif isinstance(picture, PathLike):
+                request["picture"] = cls._input_path(picture, "picture")
+            else:
+                raise TypeError("picture must be a string or a path")
+        if picture_ev is not None:
+            if type(picture_ev) not in (int, float) or not math.isfinite(picture_ev):
+                raise TypeError("picture_ev must be a finite number of stops")
+            request["picture_ev"] = float(picture_ev)
+        if picture_focus is not None:
+            if type(picture_focus) is not str:
+                raise TypeError("picture_focus must be a string")
+            request["picture_focus"] = picture_focus
+        if lens is not None:
+            request["lens"] = cls._input_path(lens, "lens")
+        if loader_image is not None:
+            if not isinstance(loader_image, Mapping) or set(loader_image) != {
+                "path",
+                "sha256",
+            }:
+                raise TypeError("loader_image must map path and sha256")
+            request["loader_image"] = {
+                "path": cls._input_path(
+                    cast("str | PathLike[str]", loader_image["path"]), "loader_image"
+                ),
+                "sha256": loader_image["sha256"],
+            }
+        if firmware_files is not None:
+            if not isinstance(firmware_files, Mapping) or not set(firmware_files) <= {
+                "update",
+                "boot_rom",
+            }:
+                raise TypeError("firmware_files must map update and boot_rom")
+            request["firmware_files"] = {
+                key: cls._input_path(cast("str | PathLike[str]", value), key)
+                for key, value in firmware_files.items()
+            }
+        ranges = cls._data_cache_ranges(data_cache_checked)
+        if ranges:
+            request["data_cache_checked"] = ranges
+        if type(data_cache_timing) is not bool:
+            raise TypeError("data_cache_timing must be a bool")
+        if data_cache_timing:
+            request["data_cache_timing"] = True
+        if isinstance(overlays, (str, bytes)) or not isinstance(overlays, Sequence):
+            raise TypeError("overlays must be a sequence of catalog overlay IDs")
+        if any(type(overlay) is not str or not overlay for overlay in overlays):
+            raise TypeError("overlays must be nonempty strings")
+        if overlays:
+            request["overlays"] = list(overlays)
+        for name, flag in (("run_to_rec", run_to_rec), ("boot_cache", boot_cache)):
+            if flag is not None:
+                if type(flag) is not bool:
+                    raise TypeError(f"{name} must be a bool")
+                request[name] = flag
+        for name, ticks in (
+            ("raw_readback_ticks", raw_readback_ticks),
+            ("image_work_data_ticks", image_work_data_ticks),
+        ):
+            if ticks is not None:
+                if type(ticks) is not int or ticks < 1:
+                    raise TypeError(f"{name} must be a positive int")
+                request[name] = ticks
+        native = _native.Board.open_camera(json.dumps(request))
+        quantum = native.boot_quantum
+        if type(quantum) is not int or quantum < 1:
+            native.close()
+            raise RuntimeError("Native builder returned an invalid board quantum")
+        instance = cls.__new__(cls)
+        try:
+            instance._adopt_native(native, quantum, boot_capable=False)
+        except BaseException:
+            native.close()
+            raise
+        return instance
+
+    def status(self) -> BootReport:
+        """Return the builder's observation of the running session.
+
+        The status is `rec` at the recording interface, `running` before
+        then and `stopped` after a failure.
+        """
+        self._ensure_open()
+        return _boot_report(json.loads(self._native.status()))
+
+    def run_report(self) -> dict[str, object]:
+        """Read board timing, observed boot milestones, and device costs."""
+        self._ensure_open()
+        return _json_object(json.loads(self._native.run_report()))
+
+    def release_holds(self) -> None:
+        """Release the boot controls held by a `run_to_rec=False` open.
+
+        The held controls go back to their neutral positions and the controls
+        the running firmware loads are connected. Calling this on a board
+        opened at REC does nothing.
+        """
+        self._ensure_open()
+        self._native.release_holds()
+
+    def power_on(
+        self,
+        *,
+        hold_controls: bool = False,
+        fresh_card: bool = False,
+        run_to_rec: bool = True,
+    ) -> None:
+        """Power the camera off and on again with its internal flash and SD card.
+
+        The new session starts from the media the camera last had, so changes
+        the firmware made to internal flash or the card survive. With
+        `hold_controls` the catalog's SD-boot controls are held at power-on and
+        the boot runs from the card; otherwise the firmware starts from
+        internal flash with nothing held. `fresh_card` puts the boot source's
+        files on a new card instead of keeping the one the camera had. With
+        `run_to_rec` false the board stops before its first instruction with
+        the boot holds applied; call `release_holds` after running it.
+        """
+        self._ensure_open()
+        if type(hold_controls) is not bool:
+            raise TypeError("hold_controls must be a bool")
+        if type(fresh_card) is not bool:
+            raise TypeError("fresh_card must be a bool")
+        if type(run_to_rec) is not bool:
+            raise TypeError("run_to_rec must be a bool")
+        self._native.power_on(
+            hold_controls=hold_controls,
+            fresh_card=fresh_card,
+            run_to_rec=run_to_rec,
+        )
+        quantum = self._native.boot_quantum
+        if type(quantum) is not int or quantum < 1:
+            raise RuntimeError("Native builder returned an invalid board quantum")
+        self.quantum = quantum
 
     def _adopt_native(
         self, native: _native.Board, quantum: int, *, boot_capable: bool
@@ -360,6 +775,46 @@ class Board:
         ):
             raise ValueError(f"{name} must be a bounded identifier")
         return value
+
+    @staticmethod
+    def _card(card: Mapping[str, object], slot: str) -> dict[str, object]:
+        if not isinstance(card, Mapping):
+            raise TypeError(f"{slot} must be a mapping")
+        selected = dict(card)
+        files = selected.get("files")
+        if files is not None:
+            if not isinstance(files, Mapping):
+                raise TypeError(f"{slot} files must map card paths to file entries")
+            entries: dict[str, object] = {}
+            for name, entry in files.items():
+                if type(name) is not str or not name:
+                    raise TypeError(f"{slot} files keys must be nonempty card paths")
+                if not isinstance(entry, Mapping) or len(entry) != 1:
+                    raise TypeError(
+                        f"{slot} file {name} must be {{'source': path}} or {{'bytes': data}}"
+                    )
+                if "bytes" in entry:
+                    data = entry["bytes"]
+                    if not isinstance(data, (bytes, bytearray, memoryview)):
+                        raise TypeError(f"{slot} file {name} bytes must be bytes")
+                    entries[name] = {"bytes": base64.b64encode(bytes(data)).decode()}
+                elif "source" in entry:
+                    entries[name] = {
+                        "source": Board._input_path(
+                            cast("str | PathLike[str]", entry["source"]), name
+                        )
+                    }
+                else:
+                    raise TypeError(
+                        f"{slot} file {name} must be {{'source': path}} or {{'bytes': data}}"
+                    )
+            selected["files"] = entries
+        for name in ("directory", "image"):
+            if selected.get(name) is not None:
+                selected[name] = Board._input_path(
+                    cast("str | PathLike[str]", selected[name]), f"{slot} {name}"
+                )
+        return selected
 
     @staticmethod
     def _input_path(value: str | PathLike[str], name: str) -> str:
@@ -413,6 +868,29 @@ class Board:
         self._native.set_execution_policy(policy)
 
     @property
+    def handoff_spin_us(self) -> int:
+        """Microseconds the board's threads spin for each other before blocking."""
+        self._ensure_open()
+        return self._native.handoff_spin_us()
+
+    def set_handoff_spin_us(self, microseconds: int) -> None:
+        """Set how long the board's threads spin for each other's answer.
+
+        A board that runs processors on worker threads hands work between
+        threads many times per guest millisecond. A waiting thread spins for
+        this long before it blocks: longer answers sooner and occupies a host
+        core, zero blocks at once. A host that runs several boards on few cores
+        wants it short. It decides only how threads wait, so results do not
+        depend on it, and it may change while the board runs.
+        """
+        self._ensure_open()
+        if type(microseconds) is not int:
+            raise TypeError("handoff spin must be a whole number of microseconds")
+        if not 0 <= microseconds <= 1_000_000:
+            raise ValueError("handoff spin must be 0 to 1000000 microseconds")
+        self._native.set_handoff_spin_us(microseconds)
+
+    @property
     def native(self) -> _native.Board:
         self._ensure_open()
         return self._native
@@ -431,6 +909,26 @@ class Board:
     def quiescent(self) -> bool:
         self._ensure_open()
         return self._native.quiescent
+
+    def data_cache_profiles(self) -> list[dict[str, object] | None]:
+        """Each processor's data-cache profile since it started or the last
+        `reset_data_cache_profiles`: accesses, fills, write-backs, the
+        instruction entries they cost, and fills and write-backs per granule
+        of physical memory. `None` for a processor whose data cache is not
+        timed (open the camera with `data_cache_timing=True`)."""
+        self._ensure_open()
+        profiles = json.loads(self._native.data_cache_profiles())
+        if not isinstance(profiles, list):
+            raise TypeError("Native data-cache profiles must be a JSON array")
+        return [
+            None if profile is None else _json_object(profile) for profile in profiles
+        ]
+
+    def reset_data_cache_profiles(self) -> None:
+        """Start every processor's data-cache profile again, for example
+        before the work to measure. Execution and the caches are unchanged."""
+        self._ensure_open()
+        self._native.reset_data_cache_profiles()
 
     @property
     def failure(self) -> dict[str, object] | None:
@@ -538,10 +1036,14 @@ class Board:
             raise ValueError("at most 4096 physical memory ranges are supported")
         checked: list[tuple[int, int]] = []
         for row in ranges:
-            if not isinstance(row, Sequence) or isinstance(
-                row, (str, bytes, bytearray)
-            ) or len(row) != 2:
-                raise TypeError("each physical memory range must be an (address, size) pair")
+            if (
+                not isinstance(row, Sequence)
+                or isinstance(row, (str, bytes, bytearray))
+                or len(row) != 2
+            ):
+                raise TypeError(
+                    "each physical memory range must be an (address, size) pair"
+                )
             address, size = row
             self._validate_range(address, size)
             checked.append((address, size))
@@ -558,7 +1060,8 @@ class Board:
         """Return the current diagnostic and complete modeled state."""
         self._ensure_open()
         return BoardState(
-            _json_object(json.loads(self._native.state())), self._native.complete_state()
+            _json_object(json.loads(self._native.state())),
+            self._native.complete_state(),
         )
 
     def complete_state_json(self) -> dict[str, object]:
@@ -614,6 +1117,29 @@ def make_board(
     return Board(definition, assets)
 
 
+def xp4_byte_i2c_definition(
+    soc: Mapping[str, object], board: Mapping[str, object]
+) -> list[dict[str, object]]:
+    """An XP4 definition's ``byte_i2c`` controllers, as FujiMod's XP4 catalog builds them.
+
+    ``soc`` is the processor record (its ``blocks``) and ``board`` the body's board with its
+    ``block_overrides`` and ``byte_i2c_inputs``; both are JSON values. A body declares its
+    ``byte_i2c_inputs`` with the inputs it powers on with (the configuration preset's
+    ``power_on_inputs``, else the hardware's ``reset_inputs``), not in ``hardware.board``: merge
+    those inputs into the board first, or a bare ``hardware.board`` quietly gives an empty list.
+    The list is empty when the board declares no byte I2C inputs. A bus whose ``byte-i2c-<bus>`` block is missing or is no
+    byte I2C controller, a bus with both a touch chip and register chips, or a register declared
+    twice raises ``NativeError``; the board refuses a register bus without one to eight valid
+    chips at distinct addresses when it is built.
+    """
+    result = json.loads(
+        _native.xp4_byte_i2c_definition(json.dumps(soc), json.dumps(board))
+    )
+    if not isinstance(result, list):
+        raise TypeError("Native JSON result must be a list")
+    return [_json_object(row) for row in result]
+
+
 class NativeBoardOwner(Protocol):
     """Any board object that owns one native emulator board."""
 
@@ -646,7 +1172,9 @@ class Session:
     def xp5_gpio_input(self, port: int, pin: int, high: bool) -> None:
         """Drive a physical input pad on an XP5 board."""
         if type(port) is not int or type(pin) is not int or type(high) is not bool:
-            raise TypeError("XP5 GPIO input needs an integer port/pin and boolean level")
+            raise TypeError(
+                "XP5 GPIO input needs an integer port/pin and boolean level"
+            )
         self._native_board().xp5_gpio_input(port, pin, high)
 
     def xp5_gpio_level(self, port: int, pin: int) -> bool:
@@ -655,13 +1183,73 @@ class Session:
             raise TypeError("XP5 GPIO input needs an integer port and pin")
         return self._native_board().xp5_gpio_level(port, pin)
 
+    def power_controller_registers(self) -> dict[int, int]:
+        """The XP5 power controller's registers by index, as last written.
+
+        Readable while the supply is off. A board whose catalog declares no wake
+        alarm does not power cycle and raises.
+        """
+        return self._native_board().xp5_power_controller_registers()
+
+    def power_supply(self) -> str:
+        """The XP5 supply: "on", "off" (waiting for the wake alarm) or "wake".
+
+        A run reaching the wake time rebuilds the board in place with fresh
+        processors, the retained power controller registers, flash and SD
+        cards. The physical inputs (`xp5_gpio_input`, `xp5_key`, ...) follow
+        the rebuilt board; nothing the host held about the old one stays valid.
+        """
+        return self._native_board().xp5_power_supply()
+
     def xp5_key(self, at_ns: int, key: str, pressed: bool) -> None:
         """Queue a declared key-model edge at an absolute guest nanosecond."""
-        if type(at_ns) is not int or not 0 <= at_ns < 1 << 64 or type(pressed) is not bool:
-            raise TypeError("XP5 key edge needs an unsigned time and boolean pressed state")
+        if (
+            type(at_ns) is not int
+            or not 0 <= at_ns < 1 << 64
+            or type(pressed) is not bool
+        ):
+            raise TypeError(
+                "XP5 key edge needs an unsigned time and boolean pressed state"
+            )
         if not isinstance(key, str) or not key:
             raise TypeError("XP5 key must have a name")
         self._native_board().xp5_key(at_ns, key, pressed)
+
+    def xp5_install_mod(
+        self, build: str | PathLike[str], firmware_id: str, firmware_sha256: str
+    ) -> dict[str, object]:
+        """Install a built emulator mod between run slices and return the loader's report.
+
+        The build is a `manifest.json` or the directory holding one, built for the firmware
+        the caller names; every hook site's stock word is checked in guest RAM. Before the
+        load-ready word holds its value nothing is written. The hook words are attached all or
+        none; a refused attach leaves the payload in its reservations.
+        """
+        if not isinstance(firmware_id, str) or not firmware_id:
+            raise TypeError("XP5 mod install needs a firmware id")
+        if not isinstance(firmware_sha256, str) or len(firmware_sha256) != 64:
+            raise TypeError("XP5 mod install needs the firmware's SHA-256")
+        return cast(
+            "dict[str, object]",
+            json.loads(
+                self._native_board().xp5_install_mod(
+                    fspath(build), firmware_id, firmware_sha256
+                )
+            ),
+        )
+
+    def xp5_set_position(self, at_ns: int, dial: str, position: str) -> None:
+        """Queue a latched dial or switch position at an absolute guest nanosecond."""
+        if type(at_ns) is not int or not 0 <= at_ns < 1 << 64:
+            raise TypeError("XP5 position change needs an unsigned time")
+        if (
+            not isinstance(dial, str)
+            or not dial
+            or not isinstance(position, str)
+            or not position
+        ):
+            raise TypeError("XP5 position change needs a dial name and a position name")
+        self._native_board().xp5_set_position(at_ns, dial, position)
 
     def set_adc_samples(self, node: str, samples: Sequence[int]) -> None:
         """Replace the ADC channels with unsigned 16-bit sample values."""
@@ -689,12 +1277,15 @@ class Session:
         if len(values) != 3:
             raise ValueError("gravity must contain three components")
         if any(
-            isinstance(value, bool) or not isinstance(value, (int, float))
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
             or not math.isfinite(value)
             for value in values
         ):
             raise ValueError("gravity components must be finite numbers")
-        self._native_board().set_gravity_g(self._node(node), [float(value) for value in values])
+        self._native_board().set_gravity_g(
+            self._node(node), [float(value) for value in values]
+        )
 
     def input_graph(self) -> dict[str, object]:
         """Return input-capable nodes and their checked graph mappings."""
@@ -709,6 +1300,22 @@ class Session:
     def inputs_changed(self, node: str) -> None:
         """Notify a device after a caller-owned external input changes."""
         self._native_board().inputs_changed(self._node(node))
+
+    def byte_i2c_register_input(
+        self, name: str, address: int, register: int, value: int
+    ) -> None:
+        """Change a declared register of the register-file chip at seven-bit
+        `address` on the X-Processor 4 byte I2C bus node `name`, as the chip's
+        own sensing would; firmware sees it only through its normal I2C
+        transactions."""
+        if type(register) is not int or not 0 <= register <= 0xFFFF:
+            raise ValueError("register must be an unsigned 16-bit integer")
+        self._native_board().byte_i2c_register_input(
+            self._node(name),
+            self._byte(address, "address"),
+            register,
+            self._byte(value, "value"),
+        )
 
     def gpio_input(self, name: str, port: int, pin: int, high: bool) -> None:
         """Drive one externally owned GPIO input pad."""
@@ -736,6 +1343,27 @@ class Session:
         )
         return _json_object(json.loads(state))
 
+    def detach_lens(self) -> None:
+        """Take the lens off the body's mount while the body runs."""
+        self._native_board().detach_lens()
+
+    def attach_lens(self, part: str | PathLike[str]) -> None:
+        """Fit the catalog X-mount lens part at `part` (its folder or part.json) on the
+        empty mount."""
+        path = Path(part)
+        if path.is_dir():
+            path = path / "part.json"
+        self._native_board().attach_lens(path.read_text())
+
+    def lens_zoom_step(self) -> int:
+        """Return the mounted lens's zoom step, 0 at the short end."""
+        return self._native_board().lens_zoom_step()
+
+    def set_lens_zoom_step(self, step: int) -> None:
+        """Turn the mounted lens's zoom ring to `step` of its zoom table, 0 at the
+        short end, while the body runs. A prime has only step 0."""
+        self._native_board().set_lens_zoom_step(step)
+
     def controls_connected(self) -> bool:
         """Return whether physical-control inputs are configured."""
         return self._native_board().controls_connected()
@@ -743,6 +1371,20 @@ class Session:
     def control_state(self) -> dict[str, object]:
         """Return available controls, current positions and queued transitions."""
         return _json_object(json.loads(self._native_board().control_state()))
+
+    def contact_driver_spec(self) -> dict[str, object]:
+        """Return the installed contact driver's exact specification."""
+        return _json_object(json.loads(self._native_board().contact_driver_spec()))
+
+    def control_wiring(self) -> dict[str, object]:
+        """Return the installed switch panel's wiring and initial positions."""
+        return _json_object(json.loads(self._native_board().control_wiring()))
+
+    def card_state(self, node: str) -> dict[str, object]:
+        """Return the modeled SD card's contacts, capacity and faults."""
+        return _json_object(
+            json.loads(self._native_board().card_state(self._node(node)))
+        )
 
     def set_position(self, control_id: str, position: str) -> None:
         """Set a named physical control to one of its declared positions."""
@@ -812,9 +1454,7 @@ class Session:
         """Return a PNG screenshot for a catalog runtime after it has a frame."""
         return self._native_board().screenshot()
 
-    def set_image_rgb(
-        self, name: str, width: int, height: int, rgb: Buffer
-    ) -> None:
+    def set_image_rgb(self, name: str, width: int, height: int, rgb: Buffer) -> None:
         """Replace a named external RGB image without advancing guest time."""
         if type(width) is not int or not 1 <= width <= sys.maxsize:
             raise ValueError("width must be a positive host-sized integer")
@@ -835,7 +1475,9 @@ class Session:
             raise ValueError("height must be a positive host-sized integer")
         payload = bytes(raw16)
         if len(payload) != width * height * 2:
-            raise ValueError("RAW input must contain exactly width * height U16 samples")
+            raise ValueError(
+                "RAW input must contain exactly width * height U16 samples"
+            )
         self._native_board().sensor_raw16(self._node(name), width, height, payload)
 
     def frame_state(self, node: str) -> dict[str, object]:

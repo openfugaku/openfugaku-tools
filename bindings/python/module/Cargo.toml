@@ -15,25 +15,31 @@ test = false
 doctest = false
 
 [features]
-default = ["emulator"]
+default = ["dynarmic"]
+dynarmic = ["emulator", "fujimod-emulator-boot/dynarmic"]
 emulator = [
-    "dep:fujimod-emulator-exr2-board",
-    "dep:fujimod-python-base",
-    "dep:fujimod-emulator-boot",
-    "dep:fujimod-emulator-session",
-    "dep:serde_json",
-    "dep:fujimod-python-emulator",
-    "dep:fujimod-python-graphics",
-    "dep:fujimod-python-host-image",
-    "dep:fujimod-python-xp4",
-    "fujimod-python-remote/emulator",
+  "dep:fujimod-emulator-exr2-board",
+  "dep:fujimod-python-base",
+  "dep:fujimod-emulator-boot",
+  "dep:fujimod-emulator-cpu",
+  "dep:fujimod-emulator-session",
+  "dep:serde_json",
+  "dep:fujimod-python-emulator",
+  "dep:fujimod-python-graphics",
+  "dep:fujimod-python-host-image",
+  "dep:fujimod-python-xp4",
+  "fujimod-python-remote/emulator",
 ]
 
 [dependencies]
+fujimod-catalog-resolution.workspace = true
+fujimod-catalog-configuration.workspace = true
+fujimod-emulator.workspace = true
 fujimod-emulator-models.workspace = true
 fujimod-python-catalog = { path = "../catalog" }
 fujimod-python-base = { path = "../base", optional = true }
-fujimod-emulator-boot = { workspace = true, optional = true }
+fujimod-emulator-boot = { workspace = true, optional = true, features = ["xp5-startup"] }
+fujimod-emulator-cpu = { workspace = true, optional = true }
 fujimod-emulator-session = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 fujimod-python-emulator = { path = "../emulator", optional = true }

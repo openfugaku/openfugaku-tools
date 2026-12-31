@@ -12,7 +12,7 @@ pub struct Image {
 pub enum Profile {
     Exr2 { ram_bytes: u64 },
     Xpp,
-    Xp4 { picture: bool, video: bool },
+    Xp4(fujimod_framebuffer_xp4::Layouts),
     Xp5,
 }
 impl Profile {
@@ -48,19 +48,28 @@ impl Profile {
                     fujimod_framebuffer_xp4::REGISTER_BYTES as u64,
                 ) =>
             {
-                use fujimod_catalog::soc::BlockHardware;
-                let b = soc.hardware.as_ref()?.blocks.get("lcdc1")?;
-                let BlockHardware::Display {
+                use fujimod_catalog::soc::BlockDevice;
+                let b = soc
+                    .blocks
+                    .iter()
+                    .find(|block| block.id == "lcdc1")?
+                    .device
+                    .as_ref()?;
+                let BlockDevice::Display {
                     picture_layout,
                     video_layout,
+                    overlay_layout,
+                    ..
                 } = b
                 else {
                     return None;
                 };
-                Some(Self::Xp4 {
-                    picture: picture_layout.is_some(),
-                    video: video_layout.is_some(),
-                })
+                use fujimod_framebuffer_xp4::{Layouts, Overlay, Picture, Video};
+                Some(Self::Xp4(Layouts {
+                    picture: picture_layout.as_ref().map(|_| Picture::Abgr8888Straight),
+                    overlay: overlay_layout.as_ref().map(|_| Overlay::YyCbCr422),
+                    video: video_layout.as_ref().map(|_| Video::YyCbCr422),
+                }))
             }
             "xp5"
                 if block(
@@ -81,7 +90,7 @@ impl Profile {
     pub fn outputs(&self) -> Vec<u32> {
         match self {
             Self::Xpp => vec![1],
-            Self::Xp4 { .. } => vec![1],
+            Self::Xp4(_) => vec![1],
             _ => vec![0, 1],
         }
     }
@@ -92,7 +101,7 @@ impl Profile {
         Ok(match self {
             Self::Exr2 { .. } => fujimod_framebuffer_exr2::register_ranges(output as usize)?,
             Self::Xpp => fujimod_framebuffer_xpp::register_ranges(output as usize)?,
-            Self::Xp4 { .. } => vec![(
+            Self::Xp4(_) => vec![(
                 fujimod_framebuffer_xp4::BASES[output as usize],
                 fujimod_framebuffer_xp4::REGISTER_BYTES,
             )],
@@ -260,7 +269,7 @@ impl Profile {
                     emit("frame.bmp".into(), w, h, rgba)?;
                 }
                 use fujimod_framebuffer_xpp::{
-                    CONTROL, Decoder, LAYER_ENABLE, OSD_ENABLE, VIDEO_ENABLE,
+                    CONTROL, Decoder, OSD_ENABLE, VIDEO_ENABLE, WINDOW_ENABLE,
                 };
                 // The video plane alone, then each enabled OSD layer alone.
                 let decoder = Decoder { words };
@@ -271,30 +280,30 @@ impl Profile {
                         .video_shown()
                         .then_some((CONTROL, 0, control | VIDEO_ENABLE, 0));
                 let shown = decoder.layers_shown();
-                let layers = (0..4)
-                    .filter(|bit| shown & (1 << bit) != 0)
-                    .map(|bit| (LAYER_ENABLE, bit, control | OSD_ENABLE, 1 << bit));
+                let map = words.get(&WINDOW_ENABLE).copied().unwrap_or(0) & !0xffff;
+                let layers = (0..4).filter(|bit| shown & (1 << bit) != 0).map(|bit| {
+                    (
+                        WINDOW_ENABLE,
+                        bit,
+                        control | OSD_ENABLE,
+                        map | 1 << (4 * bit),
+                    )
+                });
                 for (r, bit, control, enable) in video.into_iter().chain(layers) {
                     let mut layer = words.clone();
                     layer.insert(CONTROL, control);
-                    layer.insert(LAYER_ENABLE, enable);
+                    layer.insert(WINDOW_ENABLE, enable);
                     if let Ok(Some((w, h, rgba, _))) = compose(&layer, read) {
                         emit(format!("layer/{r:x}.{bit}.bmp"), w, h, rgba)?;
                     }
                 }
             }
-            Self::Xp4 { picture, video } => {
+            Self::Xp4(layouts) => {
                 let mut regs = vec![0; fujimod_framebuffer_xp4::REGISTER_BYTES / 4];
                 for (&o, &v) in words {
                     regs[o as usize / 4] = v;
                 }
-                let decode = |r: &[u32]| {
-                    fujimod_framebuffer_xp4::decode(
-                        r,
-                        picture.then_some(fujimod_framebuffer_xp4::Picture::Abgr8888Straight),
-                        video.then_some(fujimod_framebuffer_xp4::Video::YyCbCr422),
-                    )
-                };
+                let decode = |r: &[u32]| fujimod_framebuffer_xp4::decode(r, *layouts);
                 if let Ok(Some(out)) = decode(&regs) {
                     emit(
                         "frame.bmp".into(),
@@ -303,7 +312,7 @@ impl Profile {
                         out.render(&mut *read)?,
                     )?;
                 }
-                for bit in [4, 12] {
+                for bit in [4, 8, 12] {
                     let mut r = regs.clone();
                     r[2] &= 1 << bit;
                     if r[2] == 0 {
@@ -335,6 +344,7 @@ impl Profile {
                         bank: output as usize,
                         regs: r,
                         formats: [Encoding::Unresolved; 4],
+                        converted_osd: Default::default(),
                     }
                     .planes(&mut *read)?;
                     let width = r[0x14 / 4] & 0x3fff;
@@ -399,10 +409,11 @@ mod tests {
     }
     #[test]
     fn changing_registers_have_a_bounded_retry_and_disabled_outputs_have_no_frame() {
-        let p = Profile::Xp4 {
-            picture: true,
-            video: true,
-        };
+        let p = Profile::Xp4(fujimod_framebuffer_xp4::Layouts {
+            picture: Some(fujimod_framebuffer_xp4::Picture::Abgr8888Straight),
+            overlay: Some(fujimod_framebuffer_xp4::Overlay::YyCbCr422),
+            video: Some(fujimod_framebuffer_xp4::Video::YyCbCr422),
+        });
         let mut count = 0;
         let result = p.capture(1, |_, n| {
             count += 1;
@@ -426,7 +437,10 @@ mod capture_tests {
             (0x14, 0x10000),
             (0x2c, 0x10000),
             (0x30, 0x1000),
-            (0x200, 0x10),
+            // Stock group mode, window 0 enabled, and a window map whose
+            // slot 0 names window 4, which isn't modeled.
+            (0x200, 1),
+            (0x20c, 0x0004_0001),
         ]
         .into_iter()
         .collect();
@@ -463,6 +477,7 @@ mod capture_tests {
             }
         });
         assert_eq!(result.unwrap_err(), "completion unknown");
-        assert_eq!(reads, 3);
+        // Three register ranges, then the first pixel read.
+        assert_eq!(reads, 4);
     }
 }

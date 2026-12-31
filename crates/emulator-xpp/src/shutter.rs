@@ -167,6 +167,12 @@ impl Device for Shutter {
             self.state.due = at.checked_add(self.timing.step);
         }
     }
+    fn future_deadline_is_stable(&self) -> bool {
+        // The next poll, step and release are stored ticks. Only `advance`
+        // at or after the earliest of them moves one; the motor pins are
+        // sampled there, not when they change.
+        true
+    }
     fn next_deadline(&self, _now: u64) -> Option<u64> {
         [Some(self.state.poll_at), self.state.due, self.state.release]
             .into_iter()
@@ -249,6 +255,62 @@ mod tests {
         write(&mut gpio, &mut h, GPIO + 0x4c, 0x3_0001);
         advance(&mut shutter, &mut h, 61);
         assert_eq!((sensors(&pins), shutter.state.steps), ((true, true), 2));
+    }
+
+    #[test]
+    fn a_future_deadline_holds_until_the_shutter_reaches_it() {
+        let pins = Pins::new([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 << 2, 0, 0, 0, 0, 0]);
+        let mut gpio = Gpio::new(GPIO, pins.clone()).unwrap();
+        let mut shutter = Shutter::new(
+            Wiring {
+                mode: (1, 3),
+                motor: (0, 1),
+                sensors: vec![(0, 3), (10, 2)],
+                line: 3,
+            },
+            Timing { step: 30, poll: 7 },
+            vec![vec![false, true], vec![false, false], vec![true, true]],
+            pins,
+        )
+        .unwrap();
+        assert!(shutter.future_deadline_is_stable());
+        let mut h = TestHost::new();
+        // Idle, driven, stepping with the line asserted, braked, driven
+        // again: at every tick before its deadline the shutter answers with
+        // the same deadline whatever tick it is asked at, and advancing it
+        // there changes nothing. The motor pins change between two polls.
+        let (mut reached, mut held) = (0, 0);
+        let mut kept = shutter.next_deadline(0);
+        for now in 0..400u64 {
+            h.now = now;
+            match now {
+                10 => write(&mut gpio, &mut h, GPIO + 0x4c, 0x3_0001),
+                101 => write(&mut gpio, &mut h, GPIO + 0x4c, 0x3_0000),
+                201 => write(&mut gpio, &mut h, GPIO + 0x4c, 0x3_0001),
+                _ => (),
+            }
+            // A GPIO write need not invalidate the shutter's answer.
+            assert_eq!(kept, shutter.next_deadline(now), "at {now}");
+            let deadline = kept.unwrap();
+            if deadline <= now {
+                advance(&mut shutter, &mut h, now);
+                kept = shutter.next_deadline(now);
+                assert!(kept.unwrap() > now);
+                reached += 1;
+                continue;
+            }
+            for asked in [0, now, deadline - 1, deadline, u64::MAX] {
+                assert_eq!(shutter.next_deadline(asked), Some(deadline), "at {now}");
+            }
+            let before = shutter.save();
+            advance(&mut shutter, &mut h, now);
+            assert_eq!(shutter.save(), before, "at {now}");
+            assert_eq!(shutter.next_deadline(now), Some(deadline), "at {now}");
+            held += 1;
+        }
+        // Every poll, and the steps and releases between polls.
+        assert!(reached > 400 / 7 && held > 300, "{reached} {held}");
+        assert!(shutter.state.steps >= 4);
     }
 
     #[test]

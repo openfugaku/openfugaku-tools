@@ -8,12 +8,13 @@ use fujimod_catalog::reference::{
     ConnectionSignal, ControlBusChip, LensProtocol, Part, PartModel, ResolvedSelection,
     SensorRadiometry, SocBlock, SocBlockKind,
 };
+use fujimod_catalog::soc::BlockDevice;
+use fujimod_catalog_configuration::DEFAULT_CLOCK_SECONDS_2000;
 use fujimod_catalog_configuration::{
     Exr2RunInputs, Exr2RunScene, RunBrowserCamera, RunConfiguration, RunPurpose, RunStart,
 };
-use fujimod_emulator_exr2_plan::{BootEntry, Model, Node, Plan, WireKind};
 use fujimod_emulator_devices::{graph::Mapping as DeviceMapping, parts::pins::Pin};
-use fujimod_catalog_configuration::DEFAULT_CLOCK_SECONDS_2000;
+use fujimod_emulator_exr2_plan::{BootEntry, Model, Node, Plan, WireKind};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,16 +41,16 @@ fn model_recipe(name: &str) -> Result<Value, String> {
         "jpeg_decoder" => serde_json::from_str::<Value>("{\"kind\":\"jpeg-decoder\",\"options\":{\"completion_ticks\":1000,\"reset_ticks\":2},\"irq\":{\"core\":0,\"line\":0}}").map_err(|e| e.to_string())?,
         "sd_clocks" => serde_json::from_str::<Value>("{\"kind\":\"sdhci-clocks\",\"words\":[[4294246444,2]]}").map_err(|e| e.to_string())?,
         "adc" => serde_json::from_str::<Value>("{\"kind\":\"adc\",\"options\":{\"conversion_ticks\":4,\"samples\":[0,0,1023,63,534,640,0,825,1023,60,0,0]}}").map_err(|e| e.to_string())?,
-        "statistics" => serde_json::from_str::<Value>("{\"kind\":\"statistics\",\"options\":{\"clock\":{\"kind\":\"fixed\",\"ticks\":400000},\"ack_ticks\":2,\"stop_ticks\":2,\"histogram\":true,\"external_statistics\":false},\"routes\":\"imaging_routes\",\"frames\":\"live_statistics\",\"images\":\"live_image\"}").map_err(|e| e.to_string())?,
-        "image_output_0" => serde_json::from_str::<Value>("{\"kind\":\"output-channel\",\"options\":{\"stop_ticks\":2,\"clock\":{\"kind\":\"fixed\",\"ticks\":400000},\"geometry\":\"skip_incomplete\"},\"base\":4293992448,\"irq\":44,\"channel\":0,\"channels\":\"image_outputs\",\"routes\":\"imaging_routes\",\"frames\":\"live_image\",\"memory_outputs\":\"memory_outputs\"}").map_err(|e| e.to_string())?,
-        "image_output_1" => serde_json::from_str::<Value>("{\"kind\":\"output-channel\",\"options\":{\"stop_ticks\":2,\"clock\":{\"kind\":\"fixed\",\"ticks\":400000},\"geometry\":\"skip_incomplete\"},\"base\":4293996544,\"irq\":45,\"channel\":1,\"channels\":\"image_outputs\",\"routes\":\"imaging_routes\",\"frames\":\"live_image\",\"memory_outputs\":\"memory_outputs\"}").map_err(|e| e.to_string())?,
+        "statistics" => serde_json::from_str::<Value>("{\"kind\":\"statistics\",\"options\":{\"clock\":{\"kind\":\"fixed\",\"ticks\":400000},\"ack_ticks\":2,\"stop_ticks\":2,\"histogram\":true,\"external_statistics\":false,\"diagnostic_reads\":true},\"routes\":\"imaging_routes\",\"frames\":\"live_statistics\",\"images\":\"live_image\"}").map_err(|e| e.to_string())?,
+        "image_output_0" => serde_json::from_str::<Value>("{\"kind\":\"output-channel\",\"options\":{\"stop_ticks\":2,\"clock\":{\"kind\":\"fixed\",\"ticks\":400000},\"geometry\":\"skip_incomplete\",\"diagnostic_reads\":true},\"base\":4293992448,\"irq\":44,\"channel\":0,\"channels\":\"image_outputs\",\"routes\":\"imaging_routes\",\"frames\":\"live_image\",\"memory_outputs\":\"memory_outputs\"}").map_err(|e| e.to_string())?,
+        "image_output_1" => serde_json::from_str::<Value>("{\"kind\":\"output-channel\",\"options\":{\"stop_ticks\":2,\"clock\":{\"kind\":\"fixed\",\"ticks\":400000},\"geometry\":\"skip_incomplete\",\"diagnostic_reads\":true},\"base\":4293996544,\"irq\":45,\"channel\":1,\"channels\":\"image_outputs\",\"routes\":\"imaging_routes\",\"frames\":\"live_image\",\"memory_outputs\":\"memory_outputs\"}").map_err(|e| e.to_string())?,
         "face_detector" => serde_json::from_str::<Value>("{\"kind\":\"face-detector\",\"options\":{\"mode\":\"retained_words\"}}").map_err(|e| e.to_string())?,
         // One PDAF extraction block completes in 1,800 ticks (0.15 ms at 12 MHz),
         // the median block interval of a stock X70 AF-S performance trace. It is
         // independent of the sensor frame period.
         "phase_detection" => serde_json::from_str::<Value>("{\"kind\":\"phase-detection\",\"options\":{\"arithmetic\":\"aperture_sad\",\"data_ticks\":1800,\"stop_ticks\":2},\"routes\":\"imaging_routes\"}").map_err(|e| e.to_string())?,
         "live_frames" => serde_json::from_str::<Value>("{\"kind\":\"external-frames\",\"activity\":{\"gpio\":\"serial_gpio\",\"selection\":{\"pin\":{\"port\":0,\"pin\":2},\"high\":false}},\"options\":{\"period_ticks\":400000},\"images\":\"live_image\",\"statistics\":\"live_statistics\"}").map_err(|e| e.to_string())?,
-        "sdio" => serde_json::from_str::<Value>("{\"kind\":\"sdio-host\",\"options\":{\"transfer_ticks\":100,\"clock_ticks\":2,\"rca\":4660,\"ram_bytes\":536870912},\"module\":{\"protocol\":\"mt5931\",\"firmware_bytes\":136640,\"mt5931\":{\"mac_address\":[2,0,0,0,0,1]}},\"irq\":{\"Core\":{\"core\":0,\"line\":79}}}").map_err(|e| e.to_string())?,
+        "sdio" => serde_json::from_str::<Value>("{\"kind\":\"sdio-host\",\"options\":{\"transfer_ticks\":100,\"clock_ticks\":2,\"rca\":4660,\"ram_bytes\":536870912},\"module\":{\"protocol\":\"mt5931\",\"firmware_bytes\":136640,\"mt5931\":{\"capability_reply\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"mac_address\":[2,0,0,0,0,1]}},\"irq\":{\"Core\":{\"core\":0,\"line\":79}}}").map_err(|e| e.to_string())?,
         "nand" => serde_json::from_str::<Value>("{\"kind\":\"nand\",\"options\":{\"erase_ticks\":64},\"medium\":\"nand\"}").map_err(|e| e.to_string())?,
         "lz" => serde_json::from_str::<Value>("{\"kind\":\"lz\",\"options\":{\"resize\":\"declared_packed_pyramid\",\"resize_ticks\":400000},\"base\":4294193152,\"controllers\":[\"irq0\",\"irq1\"]}").map_err(|e| e.to_string())?,
         "memory_dma" => serde_json::from_str::<Value>("{\"kind\":\"memory-dma\",\"options\":{},\"base\":4293926912,\"routes\":\"imaging_routes\"}").map_err(|e| e.to_string())?,
@@ -77,9 +78,9 @@ fn model_recipe(name: &str) -> Result<Value, String> {
         // Software-profile copies (eglCopyBuffers of a full 720x480 RGBA8 frame to
         // a display buffer) cost one tick per 25 bytes: 4.61 ms, inside the 3.6 to
         // 5.7 ms range measured on hardware.
-        "graphics" => serde_json::from_str::<Value>("{\"kind\":\"vector-gpu\",\"options\":{\"ram_bytes\":536870912,\"max_fill_bytes\":67108864,\"max_copy_bytes\":67108864,\"max_clear_bytes\":67108864,\"bytes_per_tick\":16,\"copy_bytes_per_tick\":25,\"gles_base_ticks\":2544,\"gles_draw_ticks\":312,\"gles_filled_pixel_microticks\":158400,\"gles_blended_pixel_microticks\":114000,\"max_command_capture_bytes\":524288,\"copy_profile\":\"vg-32bpp-untile-unrotated\",\"clear_profile\":\"declared-vg-ui-primitives-unmeasured\"},\"controllers\":[\"irq0\",\"irq1\"]}").map_err(|e| e.to_string())?,
+        "graphics" => serde_json::from_str::<Value>("{\"kind\":\"vector-gpu\",\"options\":{\"ram_bytes\":536870912,\"max_fill_bytes\":67108864,\"max_copy_bytes\":67108864,\"max_clear_bytes\":67108864,\"bytes_per_tick\":16,\"copy_bytes_per_tick\":61,\"gles_base_ticks\":340,\"gles_draw_ticks\":23,\"gles_filled_pixel_microticks\":158400,\"gles_blended_pixel_microticks\":121153,\"max_command_capture_bytes\":524288,\"copy_profile\":\"vg-32bpp-untile-unrotated\",\"clear_profile\":\"declared-vg-ui-primitives-unmeasured\"},\"controllers\":[\"irq0\",\"irq1\"]}").map_err(|e| e.to_string())?,
         "scanout" => serde_json::from_str::<Value>("{\"kind\":\"scanout\",\"options\":{\"ram_bytes\":536870912,\"packing\":\"yycbcr\",\"matrix\":\"bt601-full\",\"graphics_profile\":\"mode1-abgr8888-straight\",\"backdrop_profile\":\"declared-black-canvas-unmeasured\",\"rectangle_profile\":\"exr2-signed-ycbcr-rectangle-overlay-unmeasured\",\"max_pixels\":8847360,\"reset_ticks\":2}}").map_err(|e| e.to_string())?,
-        "display_timing" => serde_json::from_str::<Value>("{\"kind\":\"display-timing\",\"options\":{\"mode\":\"configured_clocked\",\"frame_ticks\":400000,\"stop_ticks\":2,\"output_hold\":true},\"clock\":\"clocks\",\"controllers\":[\"irq0\",\"irq1\"]}").map_err(|e| e.to_string())?,
+        "display_timing" => serde_json::from_str::<Value>("{\"kind\":\"display-timing\",\"options\":{\"mode\":\"configured_clocked\",\"frame_ticks\":400000,\"stop_ticks\":2},\"clock\":\"clocks\",\"controllers\":[\"irq0\",\"irq1\"]}").map_err(|e| e.to_string())?,
         "display_formatter" => serde_json::from_str::<Value>("{\"kind\":\"formatter\",\"options\":{\"latch_delay\":2}}").map_err(|e| e.to_string())?,
         "image_transfer" => json!({"kind":"image-transfer", "irq":{"core":0,"line":73}}),
         "avc_codec" => json!({"kind":"avc-codec", "options":{"backend":"software"}, "irq":{"core":0,"line":75}}),
@@ -471,7 +472,6 @@ fn implementation_wires() -> BTreeMap<String, WireKind> {
         ("lens_aperture".into(), WireKind::Aperture),
         ("lens_focus".into(), WireKind::Focus),
         ("usb_cable".into(), WireKind::LogicLevel(false)),
-        ("display_output_hold".into(), WireKind::LogicLevel(false)),
         ("imaging_routes".into(), WireKind::IrqRoutes),
         ("image_outputs".into(), WireKind::OutputChannels),
         ("memory_outputs".into(), WireKind::MemoryOutputs),
@@ -537,33 +537,41 @@ fn irq(
     source_block: &str,
     output_id: &str,
 ) -> Result<Value, String> {
-    let mut routes = selection.soc.interrupts.iter().filter(|route| {
-        route.source_block == source_block && route.output_id.as_deref() == Some(output_id)
-    });
-    let route = routes.next().ok_or_else(|| {
+    let block = block(selection, source_block)?;
+    let mut interrupts = block
+        .interrupts
+        .iter()
+        .filter(|interrupt| interrupt.output == output_id);
+    let interrupt = interrupts.next().ok_or_else(|| {
         format!(
             "SoC {} has no {source_block} interrupt output {output_id}",
             selection.soc.id
         )
     })?;
-    if routes.next().is_some() {
+    if interrupts.next().is_some() {
         return Err(format!(
             "SoC {} has ambiguous {source_block} interrupt output {output_id}",
             selection.soc.id
         ));
     }
+    let route_core = interrupt.core.as_ref().ok_or_else(|| {
+        format!(
+            "SoC {} {source_block} interrupt output {output_id} has no fixed core",
+            selection.soc.id
+        )
+    })?;
     let core = selection
         .soc
         .processors
         .iter()
-        .position(|processor| processor.id == route.core)
+        .position(|processor| processor.id == *route_core)
         .ok_or_else(|| {
             format!(
                 "interrupt output {output_id} targets absent core {}",
-                route.core
+                route_core
             )
         })?;
-    Ok(json!({"Core":{"core":core,"line":route.line}}))
+    Ok(json!({"Core":{"core":core,"line":interrupt.line}}))
 }
 
 fn apply_interrupts(
@@ -679,7 +687,7 @@ fn apply_interrupts(
         "sd" => recipe["irq"] = irq(selection, "sdhci-card-0", "host")?,
         "companion" => {
             recipe["options"]["irq"] =
-                json!(irq(selection, "companion-fe80", "processing")?["Core"]["line"]);
+                json!(irq(selection, "peripheral-window-fe318000", "processing")?["Core"]["line"]);
         }
         "image_input" => {
             recipe["phase_irqs"] = json!([
@@ -1113,7 +1121,7 @@ fn apply_body_facts(
                 "gpio":"serial_gpio",
                 "endpoint":{"kind":"registers","options":{
                     "registers":[[*status,0]],"readable":true,
-                    "status_registers":[*status],"clock":null}}
+                    "status_registers":[*status]}}
             }));
             if lens.route.endpoint_id != lens.part_id {
                 return Err("X70 lens route endpoint differs from installed part".into());
@@ -1787,6 +1795,167 @@ fn gpio_levels(
     Ok((levels, output_values))
 }
 
+/// The body's board.
+fn board(selection: &ResolvedSelection) -> Option<&fujimod_catalog::profiles::BodyBoard> {
+    selection.body.hardware.as_ref()?.board.as_ref()
+}
+
+/// The USB controller's endpoint engine: the body's declared endpoint layout
+/// with the SoC's controller interrupt lines, as `options.endpoints` and the
+/// model's `endpoints` wiring. The engine is hardware, present whether or not
+/// a cable is attached; the cable is the separate `usb_cable` wire. None when
+/// the body declares no endpoint layout or the SoC no USB interrupt lines.
+pub(super) fn usb_endpoints(
+    selection: &ResolvedSelection,
+    body: &fujimod_catalog::profiles::BodyBoard,
+) -> Result<Option<(Value, Value)>, String> {
+    /// The largest single endpoint DMA the controller model accepts.
+    const DMA_LIMIT: u32 = 1 << 20;
+    let layout = body
+        .controllers
+        .as_ref()
+        .and_then(|controllers| controllers.usb.as_ref());
+    let registers = usb_interrupt_lines(&selection.soc);
+    let (Some(layout), Some((irq, dma_irq))) = (layout, registers) else {
+        return Ok(None);
+    };
+    let pairs = |rows: &[Vec<u64>]| -> Result<Vec<(u8, u32)>, String> {
+        rows.iter()
+            .map(|row| match row.as_slice() {
+                [address, port] => Ok((
+                    u8::try_from(*address).map_err(|e| e.to_string())?,
+                    u32::try_from(*port).map_err(|e| e.to_string())?,
+                )),
+                _ => Err("USB endpoint rows are address and port pairs".into()),
+            })
+            .collect()
+    };
+    let ram_bytes = selection.body.dram_bytes.ok_or_else(|| {
+        format!(
+            "body {} USB endpoints need the installed DRAM size",
+            selection.body.id
+        )
+    })?;
+    Ok(Some((
+        json!({
+            "transfer_ticks": layout.transfer_ticks,
+            "packet_bytes": layout.packet_bytes,
+            "dma_limit": DMA_LIMIT,
+            "out_endpoints": pairs(&layout.out_endpoints)?,
+            "in_endpoints": pairs(&layout.in_endpoints)?,
+        }),
+        json!({
+            "irq": {"Core": {"core": 0, "line": irq}},
+            "dma_irq": {"Core": {"core": 0, "line": dma_irq}},
+            "ram_bytes": ram_bytes,
+        }),
+    )))
+}
+
+/// The body's USB endpoint engine on its controller node.
+fn apply_usb_endpoints(
+    recipe: &mut Value,
+    name: &str,
+    selection: &ResolvedSelection,
+    body: &fujimod_catalog::profiles::BodyBoard,
+) -> Result<(), String> {
+    if name == "usb"
+        && let Some((options, wiring)) = usb_endpoints(selection, body)?
+    {
+        recipe["options"]["endpoints"] = options;
+        recipe["endpoints"] = wiring;
+    }
+    Ok(())
+}
+
+/// The secondary bus follows the USB cable: the stock disconnected replies
+/// while it is unplugged, the body's declared replies while it is connected.
+fn apply_cable_usb(
+    recipe: &mut Value,
+    name: &str,
+    body: &fujimod_catalog::profiles::BodyBoard,
+) -> Result<(), String> {
+    if name != "control_bus1" {
+        return Ok(());
+    }
+    let controllers = body.controllers.as_ref();
+    let Some(bus) = controllers.and_then(|controllers| controllers.control_bus1.as_ref()) else {
+        return Ok(());
+    };
+    let replies = &bus.replies;
+    let prefixes = replies
+        .pwic_read_prefixes
+        .iter()
+        .map(|(register, hex)| {
+            let bytes = (0..hex.len())
+                .step_by(2)
+                .map(|at| {
+                    hex.get(at..at + 2)
+                        .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+                        .ok_or_else(|| format!("PWIC read prefix {hex} is not hex bytes"))
+                })
+                .collect::<Result<Vec<u8>, String>>()?;
+            Ok(json!([register, bytes]))
+        })
+        .collect::<Result<Vec<Value>, String>>()?;
+    recipe["options"]["transfer_ticks"] = json!(bus.transfer_ticks);
+    recipe["options"]["parts"]["connected"] = Value::Null;
+    let mut parts = recipe["options"]["parts"].clone();
+    parts
+        .as_object_mut()
+        .ok_or("secondary bus parts are not an object")?
+        .remove("kind");
+    parts["register_address"] = json!(replies.register_address);
+    parts["pwic_address"] = json!(replies.pwic_address);
+    parts["register_modes"] = json!(replies.register_modes);
+    parts["pwic_modes"] = json!(replies.pwic_modes);
+    parts["register_values"] = json!(replies.register_values);
+    parts["register_masks"] = json!(replies.register_write_masks);
+    parts["pwic_values"] = json!(replies.pwic_values);
+    parts["pwic_masks"] = json!(replies.pwic_write_masks);
+    parts["pwic_read_prefixes"] = json!(prefixes);
+    recipe["options"]["cable_connected"] = json!({"profile": bus.profile, "parts": parts});
+    Ok(())
+}
+
+/// The display an HDMI cable connects: the standard 1080p60 monitor
+/// (`configurations/emulator/assets/synthetic-hdmi-1080p60.edid`), unplugged
+/// at power-on. A sink that declares its own EDID keeps it.
+pub(super) fn hdmi_display(options: &mut Value) -> Result<(), String> {
+    const DISPLAY: &str = "synthetic-hdmi-1080p60";
+    if options
+        .get("edid")
+        .and_then(Value::as_array)
+        .is_some_and(|edid| !edid.is_empty())
+    {
+        return Ok(());
+    }
+    let edid = fujimod_catalog_configuration::bundled_asset(DISPLAY)
+        .ok_or_else(|| format!("the {DISPLAY} display EDID is not bundled"))?;
+    options["edid"] = json!(edid);
+    if options.get("connected").is_none() {
+        options["connected"] = json!(false);
+    }
+    Ok(())
+}
+
+/// The SoC's USB core interrupt lines: the endpoint engine's `device` output
+/// and the DMA controller's `host` output.
+fn usb_interrupt_lines(soc: &fujimod_catalog::reference::Soc) -> Option<(u32, u32)> {
+    let block = soc
+        .blocks
+        .iter()
+        .find(|block| matches!(block.device, Some(BlockDevice::Usb { .. })))?;
+    let line = |output: &str| {
+        block
+            .interrupts
+            .iter()
+            .find(|item| item.output == output)
+            .map(|item| item.line)
+    };
+    Some((line("device")?, line("host")?))
+}
+
 fn apply_run_inputs(
     recipe: &mut Value,
     name: &str,
@@ -1832,14 +2001,8 @@ fn apply_run_inputs(
             // X70 implementation policy in this module.
         }
         "control_bus1" => {
-            // The secondary charge state and the USB cable wire come from the
-            // same run input, so a connected cable selects the declared
-            // connected secondary profile. The disconnected stock profile stays
-            // in place otherwise.
-            if inputs.usb.connected {
-                recipe["options"]["profile"] = json!("declared-bus1-register-replies-unmeasured");
-                recipe["options"]["parts"]["connected"] = json!(true);
-            }
+            // The secondary charge state follows the USB cable wire; the body
+            // declares the connected replies (apply_cable_usb).
         }
         "live_frames" => {
             let s1 = inputs
@@ -2004,42 +2167,11 @@ fn apply_run_inputs(
     Ok(())
 }
 
-fn scene(selection: &ResolvedSelection, scene: &Exr2RunScene) -> Result<Value, String> {
-    let nand = selection.body.nand.ok_or("X70 body has no NAND geometry")?;
-    let image = &scene.images.live_image;
-    let statistics = scene
-        .statistics
-        .live_statistics
-        .iter()
-        .map(|span| json!({"destination":span.destination,"offset":span.offset,"asset":span.asset}))
-        .collect::<Vec<_>>();
-    Ok(json!({
-        "images": { "live_image": {
-            "width": image.width,
-            "height": image.height,
-            "stride": image.stride,
-            "asset": image.asset,
-        }},
-        "statistics": { "live_statistics": statistics },
-        "nands": { "nand": {
-            "kind": "raw",
-            "options": {
-                "bytes": nand.bytes,
-                "page_bytes": nand.page_bytes,
-                "pages_per_block": nand.pages_per_block,
-                "spare_bytes": nand.spare_bytes,
-            },
-            "base": "nand_base",
-            "overlays": [],
-            "spare": [],
-        }},
-    }))
-}
-
 /// Build the closed EXR II plan from a resolved X70 identity and its run inputs.
 pub(super) fn assemble(
     selection: &ResolvedSelection,
     configuration: &RunConfiguration,
+    start: RunStart,
     dram_address_space_limit_bytes: u64,
     inputs: &Exr2RunInputs,
     scene_input: &Exr2RunScene,
@@ -2047,9 +2179,8 @@ pub(super) fn assemble(
     if selection.soc.id != "exr2"
         || selection.body.id != "x70"
         || selection.firmware.id != "x70-110"
-        || configuration.id != "x70-110-rec"
         || configuration.purpose != RunPurpose::RomBoot
-        || configuration.start != RunStart::Rom
+        || start != RunStart::Rom
     {
         return Err(
             "X70 native boot implementation does not support this selected identity".into(),
@@ -2066,6 +2197,11 @@ pub(super) fn assemble(
         .preset
         .as_ref()
         .is_some_and(|p| p.factory_options.audio_input_profile.is_some());
+    let timing_profile = configuration
+        .preset
+        .as_ref()
+        .and_then(|p| p.factory_options.timing_profile.as_ref());
+    let mut timed_kinds = std::collections::BTreeSet::new();
     for rule in rules {
         let mut recipe = match (rule.name, browser) {
             ("sd", Some(browser)) => {
@@ -2110,6 +2246,24 @@ pub(super) fn assemble(
             };
             recipe["options"]["backend"] = json!(selected);
         }
+        // An external face result profile replaces the passive detector bank
+        // with explicitly supplied results, as the host factory's scene does.
+        if rule.name == "face_detector"
+            && let Some(profile) = configuration
+                .preset
+                .as_ref()
+                .and_then(|p| p.factory_options.face_result_profile.as_ref())
+        {
+            recipe = json!({
+                "kind": "face-results",
+                "profile": profile,
+                "routes": "imaging_routes",
+            });
+        }
+        // The bank's declared readout clock. Run inputs below retime its
+        // continuous live-view frames; a still's one-shot readout keeps this.
+        let declared_output_clock = matches!(rule.name, "image_output_0" | "image_output_1")
+            .then(|| recipe["options"]["clock"].clone());
         apply_soc_blocks(&mut recipe, rule, selection)?;
         apply_body_facts(
             &mut recipe,
@@ -2132,6 +2286,21 @@ pub(super) fn assemble(
             scene_input,
             browser.is_some(),
         )?;
+        if rule.name == "display_timing"
+            && let Some(ticks) = configuration
+                .preset
+                .as_ref()
+                .and_then(|p| p.factory_options.display_frame_ticks)
+        {
+            recipe["options"]["frame_ticks"] = json!(ticks);
+        }
+        if rule.name == "hdmisink" {
+            hdmi_display(&mut recipe["options"])?;
+        }
+        if let Some(body) = board(selection) {
+            apply_usb_endpoints(&mut recipe, rule.name, selection, body)?;
+            apply_cable_usb(&mut recipe, rule.name, body)?;
+        }
         if rule.name == "statistics"
             && let Some(ticks) = configuration
                 .preset
@@ -2147,6 +2316,17 @@ pub(super) fn assemble(
                 .and_then(|p| p.factory_options.image_work_data_ticks)
         {
             recipe["options"]["clock"]["ticks"] = json!(ticks);
+        }
+        if let Some(declared) = declared_output_clock
+            && recipe["options"]["clock"] != declared
+        {
+            recipe["options"]["still_clock"] = declared;
+        }
+        if let Some(profile) = timing_profile {
+            profile.apply(&mut recipe)?;
+            if let Some(kind) = recipe["kind"].as_str() {
+                timed_kinds.insert(kind.to_owned());
+            }
         }
         let model: Model = serde_json::from_value(recipe.clone())
             .map_err(|error| format!("X70 node {}: {error}", rule.name))?;
@@ -2183,6 +2363,16 @@ pub(super) fn assemble(
             "model": recipe,
         }));
     }
+    if let Some(profile) = timing_profile
+        && let Some(kind) = profile
+            .devices
+            .keys()
+            .find(|kind| !timed_kinds.contains(*kind))
+    {
+        return Err(format!(
+            "timing profile names model {kind}, which this board does not have"
+        ));
+    }
     let mut wires = implementation_wires();
     wires.insert(
         "usb_cable".into(),
@@ -2208,7 +2398,6 @@ pub(super) fn assemble(
             "lens_aperture":"aperture",
             "lens_focus":"focus",
             "usb_cable":{"logic-level":inputs.usb.connected},
-            "display_output_hold":{"logic-level":false},
             "imaging_routes":"irq-routes",
             "image_outputs":"output-channels",
             "memory_outputs":"memory-outputs",
@@ -2223,7 +2412,7 @@ pub(super) fn assemble(
         plan_value["wires"]["sensor_frame_period"] = json!("frame-period");
         plan_value["wires"]["sensor_statistics_grid"] = json!("image-grid");
     }
-    let mut scene_value = scene(selection, scene_input)?;
+    let mut scene_value = super::exr2::scene(selection, scene_input)?;
     if let Some(browser) = browser {
         scene_value["files"] = json!({"virtual_card_files": {}});
         let frames = &browser.sensor.frames;

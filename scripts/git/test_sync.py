@@ -3,7 +3,16 @@ from pathlib import Path
 
 import pytest
 from commit import Failure, Repository
-from sync import follows_superproject, load_conflicts, resolve, sync
+from sync import (
+    diff_entries,
+    follows_superproject,
+    load_conflicts,
+    moved_pins,
+    rebase,
+    rebase_and_report,
+    resolve,
+    sync,
+)
 
 
 def run(*arguments: str, cwd: Path) -> str:
@@ -39,7 +48,9 @@ def push(other: Path, files: dict[str, str | None]) -> str:
         if content is None:
             run("git", "rm", "-q", name, cwd=other)
         else:
-            (other / name).write_text(content)
+            target = other / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
             run("git", "add", name, cwd=other)
     run("git", "commit", "-qm", "upstream", cwd=other)
     run("git", "push", "-q", "origin", "main", cwd=other)
@@ -189,3 +200,232 @@ def test_a_pinned_submodule_follows_the_new_pin_unless_it_holds_work(
     sync(Repository(shared))
     assert run("git", "rev-parse", "HEAD", cwd=shared / "lib").strip() == pins[1]
     assert (shared / "lib" / "v.txt").read_text() == "local work"
+
+
+def topic(shared: Path, name: str = "someone/topic") -> str:
+    run("git", "switch", "-q", "-c", name, cwd=shared)
+    return name
+
+
+def test_onto_rebases_a_topic_carries_edits_and_pushes(
+    repos: tuple[Path, Path, Path],
+) -> None:
+    remote, shared, other = repos
+    name = topic(shared)
+    (shared / "b.txt").write_text("mine\n")
+    run("git", "commit", "-qam", "mine", cwd=shared)
+    run("git", "push", "-q", "origin", name, cwd=shared)
+    (shared / "a.txt").write_text("ONE\ntwo\nthree\nfour\nfive\n")
+    main = push(other, {"a.txt": "one\ntwo\nthree\nfour\nFIVE\n"})
+    rebased = rebase(Repository(shared), "main")
+    assert rebased.replayed == 1 and rebased.pushed
+    assert run("git", "rev-parse", name, cwd=remote).strip() == rebased.head
+    assert run("git", "rev-parse", "HEAD^", cwd=shared).strip() == main
+    assert run("git", "log", "-1", "--format=%s", cwd=shared).strip() == "mine"
+    assert (shared / "a.txt").read_text() == "ONE\ntwo\nthree\nfour\nFIVE\n"
+    assert run("git", "status", "--porcelain", cwd=shared) == " M a.txt\n"
+
+
+def test_onto_pushes_a_new_topic_and_stops_on_a_conflict(
+    repos: tuple[Path, Path, Path],
+) -> None:
+    remote, shared, other = repos
+    name = topic(shared)
+    (shared / "b.txt").write_text("mine\n")
+    run("git", "commit", "-qam", "mine", cwd=shared)
+    rebased = rebase(Repository(shared), "main")
+    assert rebased.pushed and rebased.replayed == 0
+    assert run("git", "rev-parse", name, cwd=remote).strip() == rebased.head
+    push(other, {"b.txt": "theirs\n"})
+    with pytest.raises(Failure, match="does not apply"):
+        rebase(Repository(shared), "main")
+    assert run("git", "rev-parse", "HEAD", cwd=shared).strip() == rebased.head
+    assert (shared / "b.txt").read_text() == "mine\n"
+
+
+def test_onto_refuses_the_base_branch(repos: tuple[Path, Path, Path]) -> None:
+    _, shared, _ = repos
+    with pytest.raises(Failure, match="base branch"):
+        rebase(Repository(shared), "main")
+
+
+def test_onto_drops_commits_of_a_stacked_base_that_landed_by_rebase(
+    repos: tuple[Path, Path, Path],
+) -> None:
+    remote, shared, other = repos
+    run("git", "switch", "-q", "-c", "someone/base", cwd=shared)
+    (shared / "b.txt").write_text("base\n")
+    run("git", "commit", "-qam", "base change", cwd=shared)
+    run("git", "switch", "-q", "-c", "someone/stacked", cwd=shared)
+    (shared / "gone.txt").write_text("stacked\n")
+    run("git", "commit", "-qam", "stacked change", cwd=shared)
+    # The base lands on main by rebase: same change, new commit, after other work.
+    push(other, {"a.txt": "one\ntwo\nthree\nfour\nFIVE\n"})
+    push(other, {"b.txt": "base\n"})
+    rebased = rebase(Repository(shared), "main")
+    assert (rebased.replayed, rebased.dropped) == (1, 1)
+    assert run("git", "log", "--format=%s", "origin/main..HEAD", cwd=shared).split(
+        "\n"
+    )[0] == ("stacked change")
+    assert (
+        run("git", "rev-list", "--count", "origin/main..HEAD", cwd=shared).strip()
+        == "1"
+    )
+    assert (
+        run("git", "rev-parse", "someone/stacked", cwd=remote).strip() == rebased.head
+    )
+
+
+def land(shared: Path, other: Path) -> tuple[str, str]:
+    """Push a topic whose one commit then lands on main by rebase, after other work."""
+    name = topic(shared)
+    (shared / "b.txt").write_text("mine\n")
+    run("git", "commit", "-qam", "mine", cwd=shared)
+    run("git", "push", "-q", "origin", name, cwd=shared)
+    push(other, {"a.txt": "one\ntwo\nthree\nfour\nFIVE\n"})
+    return name, push(other, {"b.txt": "mine\n"})
+
+
+def test_onto_does_not_bring_back_a_merged_branch_origin_deleted(
+    repos: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    remote, shared, other = repos
+    name, main = land(shared, other)
+    run("git", "push", "-q", "origin", f":{name}", cwd=other)
+    before = run("git", "for-each-ref", cwd=remote)
+    for dropped in (1, 0):
+        rebased = rebase_and_report(Repository(shared), "main")
+        assert (rebased.pushed, rebased.landed) == (False, True)
+        assert (rebased.head, rebased.dropped) == (main, dropped)
+        assert "so it was not pushed" in capsys.readouterr().out
+        assert run("git", "for-each-ref", cwd=remote) == before
+    # The next commit of its own is pushed.
+    (shared / "b.txt").write_text("more\n")
+    run("git", "commit", "-qam", "more", cwd=shared)
+    rebased = rebase(Repository(shared), "main")
+    assert (rebased.pushed, rebased.landed) == (True, False)
+    assert run("git", "rev-parse", name, cwd=remote).strip() == rebased.head
+
+
+def test_onto_moves_a_landed_branch_origin_still_has(
+    repos: tuple[Path, Path, Path],
+) -> None:
+    remote, shared, other = repos
+    name, main = land(shared, other)
+    rebased = rebase(Repository(shared), "main")
+    assert (rebased.pushed, rebased.landed, rebased.head) == (True, False, main)
+    assert run("git", "rev-parse", name, cwd=remote).strip() == main
+    # Origin's copy followed, so the branch can go on.
+    assert not rebase(Repository(shared), "main").pushed
+
+
+def test_onto_drops_a_landed_base_series_that_rewrote_its_own_lines(
+    repos: tuple[Path, Path, Path],
+) -> None:
+    remote, shared, other = repos
+    run("git", "switch", "-q", "-c", "someone/base", cwd=shared)
+    for content in ("first\n", "second\n"):
+        (shared / "b.txt").write_text(content)
+        run("git", "commit", "-qam", f"base {content.strip()}", cwd=shared)
+    run("git", "switch", "-q", "-c", "someone/stacked", cwd=shared)
+    (shared / "gone.txt").write_text("stacked\n")
+    run("git", "add", "gone.txt", cwd=shared)
+    run("git", "commit", "-qm", "stacked change", cwd=shared)
+    # The series lands by rebase. Replaying its first commit onto the second's
+    # result would conflict; the patch is already upstream, so it is dropped.
+    push(other, {"a.txt": "one\ntwo\nthree\nfour\nFIVE\n"})
+    push(other, {"b.txt": "first\n"})
+    push(other, {"b.txt": "second\n"})
+    rebased = rebase(Repository(shared), "main")
+    assert (rebased.replayed, rebased.dropped) == (1, 2)
+    assert run(
+        "git", "log", "--format=%s", "origin/main..HEAD", cwd=shared
+    ).strip() == ("stacked change")
+    assert (
+        run("git", "rev-parse", "someone/stacked", cwd=remote).strip() == rebased.head
+    )
+
+
+def test_onto_leaves_behind_the_old_commits_of_a_rewritten_base(
+    repos: tuple[Path, Path, Path],
+) -> None:
+    remote, shared, other = repos
+    run("git", "switch", "-q", "-c", "someone/base", cwd=shared)
+    (shared / "b.txt").write_text("base\n")
+    run("git", "commit", "-qam", "base change", cwd=shared)
+    run("git", "push", "-q", "origin", "someone/base", cwd=shared)
+    run("git", "switch", "-q", "-c", "someone/stacked", cwd=shared)
+    (shared / "gone.txt").write_text("stacked\n")
+    run("git", "commit", "-qam", "stacked change", cwd=shared)
+    # The base is rebased elsewhere and its change rewritten, so the old
+    # commit's patch is no longer on it; replaying it would conflict.
+    run("git", "fetch", "-q", "origin", cwd=other)
+    run("git", "switch", "-q", "-c", "someone/base", "origin/main", cwd=other)
+    (other / "b.txt").write_text("base, rewritten\n")
+    run("git", "commit", "-qam", "base change", cwd=other)
+    run("git", "push", "-q", "-f", "origin", "someone/base", cwd=other)
+    rebased = rebase(Repository(shared), "someone/base")
+    assert (rebased.replayed, rebased.dropped) == (1, 1)
+    assert run(
+        "git", "log", "--format=%s", "origin/someone/base..HEAD", cwd=shared
+    ).strip() == ("stacked change")
+    assert (shared / "b.txt").read_text() == "base, rewritten\n"
+    assert (
+        run("git", "rev-parse", "someone/stacked", cwd=remote).strip() == rebased.head
+    )
+
+
+def test_diff_entries_reports_added_modified_deleted_and_spaced_paths(
+    repos: tuple[Path, Path, Path],
+) -> None:
+    _, shared, other = repos
+    base = run("git", "rev-parse", "HEAD", cwd=other).strip()
+    head = push(
+        other,
+        {
+            "a.txt": "changed\n",
+            "gone.txt": None,
+            "dir with space/added file.txt": "new\n",
+        },
+    )
+    run("git", "fetch", "-q", "origin", cwd=shared)
+    entries = diff_entries(Repository(shared), base, head)
+    assert set(entries) == {"a.txt", "gone.txt", "dir with space/added file.txt"}
+    assert entries["a.txt"][0] is not None and entries["a.txt"][1] is not None
+    assert entries["a.txt"][0][0] == "100644" and entries["a.txt"][1][0] == "100644"
+    assert entries["a.txt"][0][1] != entries["a.txt"][1][1]
+    assert entries["gone.txt"][0] is not None and entries["gone.txt"][1] is None
+    assert (
+        entries["dir with space/added file.txt"][0] is None
+        and entries["dir with space/added file.txt"][1] is not None
+    )
+
+
+def test_moved_pins_uses_one_diff_tree_call_regardless_of_file_count(
+    repos: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, shared, _ = repos
+    base = run("git", "rev-parse", "HEAD", cwd=shared).strip()
+    for i in range(25):
+        (shared / f"file_{i}.txt").write_text(f"{i}\n")
+    run("git", "add", ".", cwd=shared)
+    run("git", "commit", "-qm", "many files", cwd=shared)
+    head = run("git", "rev-parse", "HEAD", cwd=shared).strip()
+
+    repository = Repository(shared)
+    calls: list[tuple[str, ...]] = []
+    original_git = repository.git
+
+    def counting_git(
+        *arguments: str,
+        env: dict[str, str] | None = None,
+        input: str | None = None,
+        check: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append(arguments)
+        return original_git(*arguments, env=env, input=input, check=check)
+
+    monkeypatch.setattr(repository, "git", counting_git)
+    assert moved_pins(repository, head, base, {}) == {}
+    assert len(calls) == 1
+    assert calls[0][0] == "diff-tree"

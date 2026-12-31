@@ -1,13 +1,23 @@
 //! XP5 GPIO pin state that the controller, its drivers and its inputs share.
-use crate::parts::pins::{DriveInput, Pin};
+use crate::parts::pins::{DriveInput, LowHistory, OutputLowHistory, Pin};
+use arc_swap::ArcSwap;
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
+use std::{
+    ops::{Deref, DerefMut},
+    sync::{Arc, LockResult, Mutex, MutexGuard, PoisonError},
+};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Port {
     pub registers: [u32; 9],
     pub input: u16,
     pub output_rising_edges: [u64; 16],
+    /// Time the output-data latch last fell, while the pin is still low.
+    #[serde(default)]
+    pub output_low_since: [Option<u64>; 16],
+    /// Duration of the most recently completed low interval of the latch.
+    #[serde(default)]
+    pub output_last_low_ticks: [u64; 16],
 }
 /// How the pad-sampling word (+0x14) is formed from a port's registers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,11 +41,70 @@ pub struct Pins {
     pub focus_pulses: u64,
 }
 /// The GPIO pin state that the controller, its drivers and its inputs share.
-pub struct PinBank(Mutex<Pins>);
-impl std::ops::Deref for PinBank {
-    type Target = Mutex<Pins>;
-    fn deref(&self) -> &Mutex<Pins> {
-        &self.0
+pub struct PinBank {
+    state: Mutex<Pins>,
+    registers: ArcSwap<PinRegisters>,
+}
+/// A GPIO access reads a single coherent publication, even if a pin driver
+/// updates the latch or input levels concurrently.
+pub struct PinRegisters {
+    pub ports: [[u32; 9]; 20],
+    samples: [u32; 20],
+    pub global: u16,
+    pub special: u32,
+}
+impl PinRegisters {
+    fn from_pins(pins: &Pins) -> Self {
+        Self {
+            ports: std::array::from_fn(|port| pins.ports[port].registers),
+            samples: std::array::from_fn(|port| pins.word(port)),
+            global: pins.global,
+            special: pins.special,
+        }
+    }
+    pub fn word(&self, port: usize) -> u32 {
+        self.samples[port]
+    }
+}
+pub struct PinGuard<'a> {
+    state: MutexGuard<'a, Pins>,
+    registers: &'a ArcSwap<PinRegisters>,
+    modified: bool,
+}
+impl Deref for PinGuard<'_> {
+    type Target = Pins;
+    fn deref(&self) -> &Pins {
+        &self.state
+    }
+}
+impl DerefMut for PinGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Pins {
+        self.modified = true;
+        &mut self.state
+    }
+}
+impl Drop for PinGuard<'_> {
+    fn drop(&mut self) {
+        if self.modified {
+            self.registers
+                .store(Arc::new(PinRegisters::from_pins(&self.state)));
+        }
+    }
+}
+impl PinBank {
+    pub fn lock(&self) -> LockResult<PinGuard<'_>> {
+        let wrap = |state| PinGuard {
+            state,
+            registers: &self.registers,
+            modified: false,
+        };
+        self.state
+            .lock()
+            .map(wrap)
+            .map_err(|error| PoisonError::new(wrap(error.into_inner())))
+    }
+    pub fn read_registers<T>(&self, read: impl FnOnce(&PinRegisters) -> T) -> T {
+        read(&self.registers.load())
     }
 }
 pub type SharedPins = Arc<PinBank>;
@@ -44,6 +113,17 @@ impl DriveInput for PinBank {
         self.lock()
             .unwrap()
             .set_input(usize::from(pin.port), usize::from(pin.pin), high);
+    }
+}
+impl OutputLowHistory for PinBank {
+    fn low_history(&self, pin: Pin) -> LowHistory {
+        let pins = self.lock().unwrap();
+        let port = &pins.ports[usize::from(pin.port)];
+        let pin = usize::from(pin.pin);
+        LowHistory {
+            rising_edges: port.output_rising_edges[pin],
+            last_low_ticks: port.output_last_low_ticks[pin],
+        }
     }
 }
 impl Default for Pins {
@@ -65,7 +145,11 @@ impl Default for Pins {
 }
 impl Pins {
     pub fn shared() -> SharedPins {
-        Arc::new(PinBank(Mutex::new(Self::default())))
+        let pins = Self::default();
+        Arc::new(PinBank {
+            registers: ArcSwap::from_pointee(PinRegisters::from_pins(&pins)),
+            state: Mutex::new(pins),
+        })
     }
     pub fn set_input(&mut self, port: usize, pin: usize, high: bool) {
         let bit = 1u16 << pin;

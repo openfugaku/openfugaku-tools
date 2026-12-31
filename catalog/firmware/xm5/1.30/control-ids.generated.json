@@ -1694,7 +1694,8 @@
       "event": 51,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "connection",
+        "connection_id": "lens-detect"
       },
       "scanner": {
         "index": 0,
@@ -1732,7 +1733,8 @@
       "event": 15,
       "debug_key": "CARD",
       "target": {
-        "kind": "unclaimed"
+        "kind": "connection",
+        "connection_id": "sd-card-detect"
       },
       "scanner": {
         "index": 2,
@@ -2036,7 +2038,8 @@
       "event": 7,
       "debug_key": "S1",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_button"
       },
       "scanner": {
         "index": 18,
@@ -2055,7 +2058,8 @@
       "event": 8,
       "debug_key": "S2",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_button"
       },
       "scanner": {
         "index": 19,
@@ -2074,7 +2078,8 @@
       "event": 20540,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 20,
@@ -2093,7 +2098,8 @@
       "event": 20551,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 21,
@@ -2112,7 +2118,8 @@
       "event": 20550,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 22,
@@ -2131,7 +2138,8 @@
       "event": 20549,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 23,
@@ -2150,7 +2158,8 @@
       "event": 20548,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 24,
@@ -2169,7 +2178,8 @@
       "event": 20547,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 25,
@@ -2188,7 +2198,8 @@
       "event": 20546,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 26,
@@ -2207,7 +2218,8 @@
       "event": 20545,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 27,
@@ -2226,7 +2238,8 @@
       "event": 20544,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 28,
@@ -2245,7 +2258,8 @@
       "event": 20543,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 29,
@@ -2264,7 +2278,8 @@
       "event": 20542,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 30,
@@ -2283,7 +2298,8 @@
       "event": 20541,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 31,
@@ -2530,7 +2546,8 @@
       "event": 98,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "movie_recording_button"
       },
       "scanner": {
         "index": 44,
@@ -2549,7 +2566,8 @@
       "event": 44,
       "debug_key": "K_Q",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "quick_menu_button"
       },
       "scanner": {
         "index": 45,
@@ -2568,7 +2586,8 @@
       "event": 69,
       "debug_key": "CMD2_PUSH",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "front_command_dial"
       },
       "scanner": {
         "index": 46,
@@ -2587,7 +2606,8 @@
       "event": 18,
       "debug_key": "DRIVE",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "drive_delete_button"
       },
       "scanner": {
         "index": 47,
@@ -2606,7 +2626,8 @@
       "event": 10,
       "debug_key": "K_PLAY",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "playback_button"
       },
       "scanner": {
         "index": 48,
@@ -2625,7 +2646,8 @@
       "event": 8231,
       "debug_key": "AEAF_LOCK",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "ael_afl_button"
       },
       "scanner": {
         "index": 49,
@@ -2644,7 +2666,8 @@
       "event": 68,
       "debug_key": "8DIR_PUSH",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick"
       },
       "scanner": {
         "index": 50,
@@ -2663,7 +2686,8 @@
       "event": 64,
       "debug_key": "8DIR_D",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.down"
       },
       "scanner": {
         "index": 51,
@@ -2682,7 +2706,8 @@
       "event": 66,
       "debug_key": "8DIR_L",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.left"
       },
       "scanner": {
         "index": 52,
@@ -2720,7 +2745,8 @@
       "event": 62,
       "debug_key": "8DIR_R",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.right"
       },
       "scanner": {
         "index": 54,
@@ -2758,7 +2784,8 @@
       "event": 60,
       "debug_key": "8DIR_U",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick.up"
       },
       "scanner": {
         "index": 56,
@@ -2815,7 +2842,8 @@
       "event": 1,
       "debug_key": "EXE_M",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "menu_ok_button"
       },
       "scanner": {
         "index": 59,
@@ -2834,7 +2862,8 @@
       "event": 9,
       "debug_key": "DISP_B",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "disp_back_bluetooth_button"
       },
       "scanner": {
         "index": 60,

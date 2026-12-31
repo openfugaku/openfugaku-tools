@@ -1,0 +1,24 @@
+{
+  "$schema": "https://fujimod.com/schemas/control-links.schema.json",
+  "schema": 1,
+  "id": "x100vi-131-control-links",
+  "firmware_id": "x100vi-131",
+  "inputs": [
+    {
+      "id": "row-99",
+      "target": {
+        "kind": "control",
+        "control_id": "fn1_button"
+      },
+      "basis": "The firmware's debug key for this row is FUNCTION. In the emulator, the ADC 4 band its callback 0x14dcf58 accepts turns face detection on, the default the manual gives for Fn1 (page 319)."
+    },
+    {
+      "id": "row-111",
+      "target": {
+        "kind": "control",
+        "control_id": "fn2_button"
+      },
+      "basis": "The firmware's debug key for this row is FUNCTION2. In the emulator, the ADC 9 band its callback 0x14dc9fc accepts opens the control ring setting, the default the manual gives for Fn2 (page 320)."
+    }
+  ]
+}

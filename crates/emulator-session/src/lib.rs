@@ -13,35 +13,121 @@ pub mod state;
 #[cfg(test)]
 mod tests;
 pub mod usb;
+pub mod usb_host;
 
 use fujimod_emulator::board::Board;
+use fujimod_emulator_devices::capability::{HdmiOutput, SerialBackupPower, SerialStatus};
 use fujimod_emulator_devices::parts::card_contacts::Contacts;
 use fujimod_emulator_exr2_resources::{Resources, SensorFrame};
 use std::collections::BTreeMap;
-use fujimod_emulator_devices::capability::{HdmiOutput, SerialStatus};
 
 pub use state::SessionState;
+
+/// Hosted synchronization whose scheduling interval is measured in guest ticks.
+pub struct WindowAction {
+    pub interval: std::num::NonZeroU64,
+    pub synchronize: Box<dyn FnMut(&Board) -> Result<(), String>>,
+}
 
 pub struct Session {
     pub definition: serde_json::Value,
     pub board: Board,
     pub controls: Option<fujimod_emulator_devices::parts::switch_panel::SwitchPanel>,
     pub contact_driver: Option<contact_driver::Driver>,
+    /// Positions the host set before the panel was installed. A loader
+    /// start's provisional panel is replaced at REC; the caller's positions
+    /// are reapplied to the panel the running firmware loads.
+    pub initial_positions: BTreeMap<String, String>,
     pub resources: Resources,
     pub nodes: BTreeMap<String, usize>,
     pub contacts: BTreeMap<String, Contacts>,
     pub power_cycle: Option<power_cycle::PowerCycle>,
+    pub window_action: Option<WindowAction>,
     /// Host rendering memo; excluded from checkpoints, fingerprints and modeled state.
     pub recording_frames: std::cell::RefCell<
         BTreeMap<
             (String, usize, bool),
             fujimod_recording::cache::CaptureCache<
+                serde_json::Value,
                 Option<std::sync::Arc<fujimod_framebuffer::frame::Frame>>,
             >,
         >,
     >,
 }
+/// Where a camera's picture is in focus ([`Session::set_scene_focus`]).
+pub use fujimod_emulator_imaging::focus::SceneFocus;
+/// The picture a host names for a camera ([`Session::set_scene_picture`]).
+pub use fujimod_emulator_imaging::frame::ScenePicture;
+
+/// One change to what a camera sees ([`Session::change_scene`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SceneChange {
+    /// Show this picture.
+    Picture(ScenePicture),
+    /// Make the picture this many stops brighter than the reference.
+    Stops(f64),
+    /// Put the picture in focus at this lens position (`None`: everywhere).
+    Focus(Option<SceneFocus>),
+}
+
+impl SceneChange {
+    /// The change in a few words, for diagnostics.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Picture(picture) => format!("picture {}", picture.describe()),
+            Self::Stops(stops) => format!("picture brightness {stops:+} stops"),
+            Self::Focus(None) => "picture in focus everywhere".into(),
+            Self::Focus(Some(focus)) => format!("picture in focus at {focus:?}"),
+        }
+    }
+}
+
 impl Session {
+    /// The board's host scene: the picture its imaging models present. A board
+    /// without one is given one showing the flat stand-in, which it showed
+    /// already.
+    pub fn host_scene(&mut self) -> fujimod_emulator_imaging::frame::HostScene {
+        use fujimod_emulator_imaging::frame::HostScene;
+        if let Some(slot) = self.board.host_scene()
+            && let Some(scene) = HostScene::from_slot(&slot)
+        {
+            return scene.clone();
+        }
+        let scene = HostScene::default();
+        self.board.install_host_scene(scene.slot());
+        scene
+    }
+    /// Show `picture` from the next frame, statistics sample or encode on. A BMP
+    /// that cannot be read is refused and the picture stays as it was.
+    pub fn set_scene_picture(
+        &mut self,
+        picture: &fujimod_emulator_imaging::frame::ScenePicture,
+    ) -> Result<(), String> {
+        let scene = picture.scene("scene picture")?;
+        self.host_scene().set(scene);
+        Ok(())
+    }
+    /// Make the picture `stops` brighter than the sensor model's reference from the next
+    /// frame, statistics sample or encode on. Refused unless finite and within ±30 stops.
+    pub fn set_scene_stops(&mut self, stops: f64) -> Result<(), String> {
+        self.host_scene().set_stops(stops)
+    }
+    /// Put the picture in focus at `focus` from the next frame on (`None`: at every lens
+    /// position).
+    pub fn set_scene_focus(&mut self, focus: Option<SceneFocus>) {
+        self.host_scene().set_focus(focus);
+    }
+    /// Apply one change to what the camera sees.
+    pub fn change_scene(&mut self, change: &SceneChange) -> Result<(), String> {
+        match change {
+            SceneChange::Picture(picture) => self.set_scene_picture(picture),
+            SceneChange::Stops(stops) => self.set_scene_stops(*stops),
+            SceneChange::Focus(focus) => {
+                self.set_scene_focus(*focus);
+                Ok(())
+            }
+        }
+    }
     pub fn logic_input(&mut self, name: &str, high: bool) -> Result<(), String> {
         let level = self.resources.logic_level(name)?;
         let users = self.resources.wire_users(name)?;
@@ -71,13 +157,10 @@ impl Session {
                 },
             )?;
         self.board
-            .capability_input::<dyn HdmiOutput, _>(
-                transmitter_id,
-                |device, cx| {
-                    device.set_connected(cx, connected);
-                    Ok(())
-                },
-            )
+            .capability_input::<dyn HdmiOutput, _>(transmitter_id, |device, cx| {
+                device.set_connected(cx, connected);
+                Ok(())
+            })
     }
     pub fn configure_frames(
         &mut self,
@@ -101,9 +184,11 @@ impl Session {
     }
     /// Observe the latched sensor exposure and its live frame index.
     pub fn frame_exposure(&self, name: &str) -> Result<Option<(u64, f64, f64)>, String> {
-        self.board.inspect_capability::<dyn fujimod_emulator_devices::capability::FrameSource, _>(
-            self.node(name)?, |frames| frames.frame_exposure(),
-        )
+        self.board
+            .inspect_capability::<dyn fujimod_emulator_devices::capability::FrameSource, _>(
+                self.node(name)?,
+                |frames| frames.frame_exposure(),
+            )
     }
     /// Pure diagnostic sampling of the immutable physical frame before ISP
     /// digital gain, color processing or display encoding. `name` is a frame source.
@@ -127,13 +212,27 @@ impl Session {
         name: &str,
         route: usize,
         register: u8,
-        value: u8,
+        value: u16,
     ) -> Result<(), String> {
         self.board
-            .edit_capability::<dyn SerialStatus, _>(
-                self.node(name)?,
-                |serial| serial.status_input(route, register, value),
-            )
+            .edit_capability::<dyn SerialStatus, _>(self.node(name)?, |serial| {
+                serial.status_input(route, register, value)
+            })
+    }
+    /// Remove backup power from a serial route on an unexecuted board.
+    pub fn serial_backup_power_lost(&mut self, name: &str, route: usize) -> Result<(), String> {
+        if self
+            .board
+            .instruction_counts()
+            .into_iter()
+            .any(|count| count != 0)
+        {
+            return Err("backup power loss requires a board before its first instruction".into());
+        }
+        self.board
+            .capability_input::<dyn SerialBackupPower, _>(self.node(name)?, |power, cx| {
+                power.backup_power_lost(route, cx.now())
+            })
     }
     pub fn node(&self, name: &str) -> Result<usize, String> {
         self.nodes
@@ -166,17 +265,20 @@ impl Session {
             .pads(name)?
             .pad_state(fujimod_emulator_devices::parts::pins::Pin { port, pin })
     }
+    /// Turn a dial by whole Gray-code cycles of four edges.
     pub fn rotate(&mut self, name: &str, cycles: i32) -> Result<(), String> {
-        self.resources
-            .encoder(name)?
-            .queue_cycles(self.board.now(), cycles)?;
-        self.board.inputs_changed(self.node(name)?)
+        let edges = cycles
+            .checked_mul(4)
+            .ok_or("encoder cycle request exceeds the signal queue bound")?;
+        self.rotate_edges(name, edges)
     }
     pub fn rotate_edges(&mut self, name: &str, edges: i32) -> Result<(), String> {
-        self.resources
-            .encoder(name)?
-            .queue_edges(self.board.now(), edges)?;
-        self.board.inputs_changed(self.node(name)?)
+        let now = self.board.now();
+        self.board
+            .edit_capability::<dyn fujimod_emulator_devices::capability::RotaryInput, _>(
+                self.node(name)?,
+                |dial| dial.queue_edges(now, edges),
+            )
     }
     fn image_inputs_changed(&mut self, name: &str) -> Result<(), String> {
         for user in self.resources.image_users(name)? {

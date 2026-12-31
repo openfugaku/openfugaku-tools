@@ -1,15 +1,16 @@
+import { releaseStatus } from '../bodies/availability';
 import { render } from '@solidjs/web';
 import { flush } from 'solid-js';
 import { afterEach, expect, test } from 'vite-plus/test';
 import {
   byModel,
+  outcomeLabel,
   phases,
   started,
-  withOverrides,
   type FirmwareProgress,
   type TrackId,
 } from './camera-progress';
-import { CameraTable, type Owner } from './cameras';
+import { CameraTable } from './cameras';
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
@@ -20,15 +21,12 @@ const TRACKS: {
   id: TrackId;
   phase: 'research' | 'emulator' | 'camera' | 'mods' | 'sd-card';
   title: string;
-  weight: number;
-  cells?: boolean;
   steps: [string, string, string][];
 }[] = [
   {
     id: 'static',
     phase: 'research',
     title: 'Static analysis',
-    weight: 10,
     steps: [
       ['research', 'Update file registered', 'research'],
       ['analysis', 'Facts located', 'analysis'],
@@ -39,8 +37,6 @@ const TRACKS: {
     id: 'emulator',
     phase: 'emulator',
     title: 'Emulator',
-    weight: 35,
-    cells: true,
     steps: [
       ['rec', 'Boot', 'rec'],
       ['menu', 'Menus', 'menu'],
@@ -58,7 +54,6 @@ const TRACKS: {
     id: 'camera',
     phase: 'camera',
     title: 'Camera',
-    weight: 20,
     steps: [
       ['camera-identity', 'Identified', 'camera-identity'],
       ['camera-snapshot', 'State dumped', 'camera-snapshot'],
@@ -70,7 +65,6 @@ const TRACKS: {
     id: 'fujimod',
     phase: 'mods',
     title: 'FujiMod',
-    weight: 25,
     steps: [
       ['mod-target', 'Mod target', 'mod-target'],
       ['mod-build', 'Built', 'mod-build'],
@@ -80,7 +74,6 @@ const TRACKS: {
     id: 'sd',
     phase: 'sd-card',
     title: 'SD card and install',
-    weight: 10,
     steps: [
       [
         'boot-rom-loads-sd-card-on-camera',
@@ -103,6 +96,7 @@ function step(id: string, label: string, stage: string, result: 'pass' | 'fail' 
     result,
     passed: result === 'pass' ? 1 : 0,
     total: 1,
+    milestone: true,
   };
 }
 function progress(
@@ -121,8 +115,6 @@ function progress(
       id: track.id,
       title: track.title,
       phase: track.phase,
-      weight: track.weight,
-      cells: track.cells ?? false,
       stages: [],
       steps: [
         ...track.steps.map(([id, label, stage]) =>
@@ -151,138 +143,99 @@ function result(document: FirmwareProgress, id: string, value: 'stale' | 'fail')
 function table(
   columns: Parameters<typeof CameraTable>[0]['columns'],
   documents: FirmwareProgress[],
-  owners: Owner[] = [],
+  nextRelease: string[] = [],
+  downloadable?: ReadonlySet<string>,
 ) {
   const host = document.createElement('div');
   document.body.append(host);
   dispose = render(
-    () => <CameraTable columns={columns} progress={byModel(documents)} owners={owners} />,
+    () => (
+      <CameraTable
+        columns={columns}
+        progress={byModel(documents)}
+        nextRelease={new Set(nextRelease)}
+        downloadable={downloadable}
+      />
+    ),
     host,
   );
   flush();
   return host;
 }
 
-test('each phase fills by its steps and names its value', () => {
-  const document = progress(
-    'X-E2S',
-    ['research', 'rec', 'camera-identity', 'mod-target', 'mod-build'],
-    {
-      a: 'pass',
-      b: 'fail',
-      c: 'fail',
-      d: 'fail',
-    },
-  );
+test('each graph track reserves space for all of its tagged milestones', () => {
+  const document = progress('X-E2S', [
+    'research',
+    'rec',
+    'camera-identity',
+    'mod-target',
+    'mod-build',
+  ]);
   const analysis = document.tracks[0]!.steps.find((step) => step.id === 'analysis')!;
-  analysis.result = 'not-run';
-  analysis.passed = 1;
-  analysis.total = 2;
-  analysis.detail = '1 of 2 facts';
   const boot = document.tracks[0]!.steps.find((step) => step.id === 'boot-rom')!;
-  boot.result = 'pass';
-  boot.passed = 1;
-  boot.total = 1;
-  boot.detail = 'X70 dump';
-  const list = phases(document);
-  expect(list.map((phase) => [phase.id, phase.fraction, phase.value])).toEqual([
-    ['research', (1 + 0.5 + 1) / 3, '2 of 3'],
-    ['emulator', 1 / 6, '1 of 6'],
-    ['camera', 1 / 4, '1 of 4'],
-    ['mods', 3 / 6, '3 of 6'],
-    ['sd-card', 0, 'Not yet'],
-  ]);
-  expect(list[0]?.steps.map((step) => [step.label, step.fraction, step.detail])).toEqual([
-    ['Update file registered', 1, undefined],
-    ['Facts located', 1 / 2, '1 of 2 facts'],
-    ['Boot ROM', 1, 'X70 dump'],
-  ]);
-});
-
-test('the emulator draws one cell per feature the body has, partial ones by their share', () => {
-  const document = progress('X-T4', ['rec']);
-  const emulator = document.tracks[1]!.steps;
-  const feature = (id: string) => emulator.find((step) => step.id === 'stock/' + id)!;
-  Object.assign(feature('film-simulations'), {
-    result: 'partial',
-    passed: 9,
-    total: 11,
-    detail: '9 of 11',
-  });
-  Object.assign(feature('ibis'), { result: 'pass', passed: 1, total: 1 });
-  Object.assign(feature('sd'), { result: 'stale', passed: 0, total: 1 });
-  const cellsPhase = phases(document)[1]!;
-  expect(cellsPhase.cells).toBe(true);
-  expect(cellsPhase.steps.map((step) => [step.label, step.fraction, step.detail])).toEqual([
-    ['Boot', 1, undefined],
-    ['Menus', 0, undefined],
-    ['Film simulations', 9 / 11, '9 of 11'],
-    ['IBIS', 1, undefined],
-    ['SD', 0, undefined],
-    ['Updater', 0, undefined],
-  ]);
-  const host = table([[{ name: 'X-Processor 4', years: '', models: ['X-T4'] }]], [document]);
-  const cells = [...host.querySelectorAll<HTMLElement>('.phase:nth-child(2) .cell')];
-  expect(cells.map((cell) => cell.style.getPropertyValue('--p'))).toEqual([
-    '100%',
-    '0%',
-    `${(9 / 11) * 100}%`,
-    '100%',
-    '0%',
-    '0%',
-  ]);
-  expect(host.querySelector('.phase:nth-child(2) li.partial .step-detail')?.textContent).toBe(
-    '9 of 11',
-  );
-  expect(host.querySelector('.progress-heading')?.textContent).toBe('X-T41.00');
-});
-
-test('stale and failing stages do not count', () => {
-  const document = progress('X-T10', ['rec']);
+  Object.assign(analysis, { result: 'partial', passed: 99, total: 100, detail: '99 of 100 facts' });
+  Object.assign(boot, { result: 'pass', milestone: false });
   result(document, 'menu', 'stale');
-  result(document, 'research', 'fail');
-  const [research, emulator] = phases(document);
-  expect([research?.fraction, emulator?.fraction]).toEqual([0, 1 / 6]);
-});
-
-/** Mark stages inapplicable the way the generator does: the stage says so and writes no steps. */
-function inapplicable(document: FirmwareProgress, stages: string[]) {
-  for (const track of document.tracks) {
-    track.stages.push(
-      ...stages
-        .filter((stage) => track.steps.some((step) => step.stage === stage))
-        .map((stage) => ({ id: stage, title: stage, result: 'inapplicable' as const })),
-    );
-    track.steps = track.steps.filter((step) => !stages.includes(step.stage));
-  }
-}
-
-test('steps of inapplicable stages are not written, so their track can still be done', () => {
-  const document = progress('X-E4', ['boot-rom-loads-sd-card-on-camera', 'camera-identity']);
-  inapplicable(document, ['sd-boot-v1-fujimod-boots-on-camera', 'camera-menu']);
-  expect(document.tracks[4]!.stages).toEqual([
-    {
-      id: 'sd-boot-v1-fujimod-boots-on-camera',
-      title: 'sd-boot-v1-fujimod-boots-on-camera',
-      result: 'inapplicable',
-    },
+  result(document, 'sd-boot-v1-fujimod-boots-on-camera', 'fail');
+  const groups = phases(document);
+  expect(groups.map((group) => [group.id, group.passed, group.steps.length])).toEqual([
+    ['research', 1, 2],
+    ['emulator', 1, 6],
+    ['camera', 1, 4],
+    ['mods', 2, 2],
+    ['sd-card', 0, 2],
   ]);
-  const [, , camera, , sd] = phases(document);
-  expect([camera?.fraction, camera?.value, camera?.steps.length]).toEqual([1 / 3, '1 of 3', 3]);
-  expect([sd?.fraction, sd?.value, sd?.steps.length]).toEqual([1, 'Done', 1]);
+  const host = table([[{ name: 'EXR Processor II', years: '', models: ['X-E2S'] }]], [document]);
+  const bar = host.querySelector('[role="progressbar"]');
+  expect(bar?.getAttribute('aria-valuenow')).toBe('5');
+  expect(bar?.getAttribute('aria-valuemax')).toBe('16');
+  const segments = [...host.querySelectorAll<HTMLElement>('.track-group')];
+  expect(segments.map((segment) => segment.style.getPropertyValue('--outcomes'))).toEqual([
+    '2',
+    '6',
+    '4',
+    '2',
+    '2',
+  ]);
+  expect(
+    segments.map((segment) => Number.parseFloat(segment.style.getPropertyValue('--p'))),
+  ).toEqual([50, (1 / 6) * 100, 25, 100, 0]);
 });
 
-test('a track whose every stage is inapplicable is not applicable', () => {
-  const document = progress('X-E4', []);
-  inapplicable(document, ['research', 'analysis']);
-  const [research] = phases(document);
-  expect([research?.fraction, research?.value, research?.steps]).toEqual([1, 'Not applicable', []]);
+test('stale outcomes display their last passing credit without a freshness label', () => {
+  const document = progress('X70', ['rec']);
+  const [first, second] = document.tracks[0]!.steps;
+  Object.assign(first!, { result: 'stale', passed: 1, total: 1 });
+  Object.assign(second!, { result: 'stale', passed: 0, total: 1 });
+  const host = table([[{ name: 'EXR Processor II', years: '', models: ['X70'] }]], [document]);
+  expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('2');
+  const rows = [...host.querySelectorAll('.tip-group li')].slice(0, 2);
+  expect(rows.map((row) => row.classList.contains('todo'))).toEqual([false, true]);
+  expect(rows.map((row) => row.querySelector('.step-detail')?.textContent)).toEqual([
+    'Passed',
+    'Failed',
+  ]);
+  expect(host.querySelector('.tip')?.textContent).not.toMatch(/stale|previously/i);
+});
+
+test('a body in the next release keeps the engineering count as recorded', () => {
+  const camera = progress('X70', ['rec']);
+  const host = table(
+    [[{ name: 'EXR Processor II', years: '', models: ['X70'] }]],
+    [camera],
+    [camera.firmware_id],
+  );
+  const bar = host.querySelector('[role="progressbar"]');
+  expect(bar?.getAttribute('aria-label')).toBe('X70 progress, in the next release');
+  expect(bar?.getAttribute('aria-valuenow')).toBe('1');
 });
 
 test('a model is started once any stage, stock feature or mod passes', () => {
   const partial = progress('X30', []);
   const film = partial.tracks[1]!.steps.find((step) => step.id === 'stock/film-simulations')!;
   Object.assign(film, { result: 'partial', passed: 1, total: 2, detail: '1 of 2' });
+  expect(started(partial)).toBe(true);
+  Object.assign(film, { result: 'stale' });
   expect(started(partial)).toBe(true);
   Object.assign(film, { result: 'fail', passed: 0, total: 1, detail: undefined });
   expect(started(partial)).toBe(false);
@@ -319,8 +272,15 @@ test('started models draw a bar; the others are listed as not started', () => {
   expect([...host.querySelectorAll('.progress-row .name')].map((row) => row.textContent)).toEqual([
     'X70',
   ]);
-  expect(host.querySelector('.rest')?.textContent).toBe('Not startedX30 · X20');
-  expect(host.querySelectorAll('.progress-row .phase')).toHaveLength(5);
+  expect(host.querySelector('.rest b')?.textContent).toBe('Not started');
+  expect([...host.querySelectorAll('.rest span')].map((row) => row.textContent)).toEqual([
+    'X30',
+    'X20',
+  ]);
+  expect([...host.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual(
+    ['X70', 'X30', 'X20'].map((model) => expect.stringContaining('/' + model + '.generated.svg')),
+  );
+  expect(host.querySelectorAll('.progress-row .progress-bar')).toHaveLength(1);
 });
 
 test('one tip is open at a time, whether tapped, hovered or focused', () => {
@@ -329,9 +289,9 @@ test('one tip is open at a time, whether tapped, hovered or focused', () => {
     [progress('X70', ['research']), progress('X30', ['research'])],
   );
   const [a, b] = [...host.querySelectorAll<HTMLElement>('.bar')].map((bar) =>
-    bar.querySelector<HTMLElement>('.phase:nth-child(2)')!,
+    bar.querySelector<HTMLElement>('.progress-bar')!,
   );
-  const open = () => [...host.querySelectorAll('.phase.open')];
+  const open = () => [...host.querySelectorAll('.progress-bar.open')];
   const tap = (element: Element) => {
     element.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
     element.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -379,10 +339,9 @@ test('the camera popover asks an owner for help until every camera step passes',
     ],
   );
   const help = [...host.querySelectorAll('.bar')].map(
-    (bar) => bar.querySelector('.phase:nth-child(3) .help')?.textContent,
+    (bar) => bar.querySelector('.help')?.textContent,
   );
   expect(help).toEqual(['Have an X-E2? Help test it', 'Help test on your X-E2S', undefined]);
-  expect(host.querySelector('.phase:nth-child(3) .tip-value')?.textContent).toBe('Needs an owner');
 });
 
 test('a started model missing from the generation list appears under Other cameras', () => {
@@ -395,7 +354,8 @@ test('a started model missing from the generation list appears under Other camer
   expect(host.querySelector('.progress-row .name')?.textContent).toBe('X-A2');
 });
 
-test('bodies a contributor owns are outlined and the camera popover names the owners', () => {
+test('bodies in the next release are outlined and the legend names the outline', () => {
+  const shipping = progress('X70', ['research']);
   const host = table(
     [
       [
@@ -406,52 +366,69 @@ test('bodies a contributor owns are outlined and the camera popover names the ow
         },
       ],
     ],
-    [progress('X70', ['research']), progress('X30', ['research'])],
-    [
-      { name: 'One', github: 'one', bodies: ['X70', 'X100V'] },
-      { name: 'Two', github: 'two', bodies: ['X70'] },
-    ],
+    [shipping, progress('X30', ['research'])],
+    [shipping.firmware_id],
   );
   const rows = [...host.querySelectorAll('.progress-row')].map((row) => [
     row.querySelector('.name')?.textContent,
-    row.classList.contains('owned'),
+    row.classList.contains('next-release'),
   ]);
   expect(rows).toEqual([
     ['X70', true],
     ['X30', false],
   ]);
-  expect([...host.querySelectorAll('.rest .owned')].map((name) => name.textContent)).toEqual([
+  expect([...host.querySelectorAll('.rest span')].map((row) => row.textContent)).toEqual([
     'X100V',
+    'X20',
   ]);
-  expect(host.querySelector('.rest')?.textContent).toBe('Not startedX100V · X20');
-  expect(host.querySelector('.legend .owned')?.textContent).toBe('Owned by a contributor');
-  const [owned, unowned] = [...host.querySelectorAll('.bar .phase:nth-child(3)')];
-  expect(owned?.querySelector('.tip-value')?.textContent).toBe('Not yet');
-  expect(
-    [...(owned?.querySelectorAll('.owners a') ?? [])].map((link) => [
-      link.textContent,
-      link.getAttribute('href'),
-    ]),
-  ).toEqual([
-    ['@one', 'https://github.com/one'],
-    ['@two', 'https://github.com/two'],
-  ]);
-  expect(owned?.querySelector('.help')?.textContent).toBe('Have an X70? Help test it');
-  expect(unowned?.querySelector('.tip-value')?.textContent).toBe('Needs an owner');
-  expect(unowned?.querySelector('.owners')).toBeNull();
+  expect(host.querySelector('.legend .next-release')?.textContent).toBe('Next release');
+  expect(host.querySelector('.progress-heading')?.textContent).toBe('X701.00');
+  const [bar] = [...host.querySelectorAll('.bar .progress-bar')];
+  expect(bar?.querySelector('.help')?.textContent).toBe('Have an X70? Help test it');
 });
 
-test('a complete override publishes every phase and step as done', () => {
-  const [document] = withOverrides(
-    [progress('X70', ['research'], { a: 'pass', b: 'fail' })],
-    [{ firmware_id: 'x70-100', complete: true }],
+test('a newly reported model can show progress before it has a drawing', () => {
+  const host = table([], [progress('Future model', ['research'])]);
+  expect(host.querySelector('.progress-row .name')?.textContent).toBe('Future model');
+  expect(host.querySelector('.progress-row img')).toBeNull();
+  expect(host.querySelector('[role=progressbar]')).not.toBeNull();
+});
+
+test('public results retain recorded grades when inputs need refreshing', () => {
+  for (const [passed, total, expected] of [
+    [0, 1, 'Failed'],
+    [1, 1, 'Passed'],
+    [3, 4, 'Partial'],
+    [51, 51, 'Passed'],
+  ] as const) {
+    expect(outcomeLabel({ result: 'stale', passed, total })).toBe(expected);
+  }
+  expect(outcomeLabel({ result: 'stale', passed: 2, total: 11, detail: '2 of 11' })).toBe(
+    '2 of 11',
   );
-  const list = phases(document!);
-  expect(list.every((phase) => phase.fraction === 1)).toBe(true);
-  expect(list.every((phase) => phase.steps.every((step) => step.fraction === 1))).toBe(true);
-  expect(list.map((phase) => phase.value)).toEqual(['Done', 'Done', 'Done', '2 of 2', 'Done']);
-  expect(started(document!)).toBe(true);
-  expect(() => withOverrides([], [{ firmware_id: 'x70-100', complete: true }])).toThrow(
-    'unknown firmware',
+  expect(outcomeLabel({ result: 'not-run' })).toBe('Not run');
+});
+
+test('available downloads take priority over plans, independently of progress', () => {
+  const models = ['X70', 'X-E2', 'X-T5'];
+  const docs = models.map((m) => progress(m, ['research']));
+  const host = table(
+    [[{ name: 'Cameras', years: '', models }]],
+    docs,
+    docs.slice(0, 2).map((d) => d.firmware_id),
+    new Set(['X70']),
   );
+  expect([...host.querySelectorAll('.camera-status')].map((el) => el.textContent)).toEqual([
+    'Download available',
+    'Release planned',
+    'Work in progress',
+  ]);
+  expect(host.querySelector('.next-release .name')?.textContent).toBe('X-E2');
+});
+
+test('a body without recorded development has its own status', () => {
+  expect(releaseStatus(false, false)).toBe('Not started');
+  expect(releaseStatus(false, false, progress('X30', []))).toBe('Not started');
+  expect(releaseStatus(false, true)).toBe('Release planned');
+  expect(releaseStatus(true, true)).toBe('Download available');
 });

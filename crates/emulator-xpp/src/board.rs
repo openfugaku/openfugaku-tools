@@ -1,9 +1,10 @@
 //! X-Processor Pro topology on the shared native execution graph.
 //! The caller supplies checked wiring, assets, and physical contact inputs.
 use crate::{
-    adc, blocks, boot, clocks, display, dram, encoder, face, flash, h264, i2c, imaging, keys,
-    lens, power, resets, sd, serial, shutter, statistics, sync, timer, touch_xt20,
+    adc, blocks, boot, clocks, display, dram, encoder, face, flash, h264, i2c, imaging, keys, lens,
+    power, pulse_pads, resets, sd, serial, shutter, statistics, stepper, sync, timer, touch_xt20,
 };
+use fujimod_catalog_configuration::{RegisterJobCompletion, RunEngine};
 use fujimod_emulator::board::{
     self, Board, InterruptMap, InterruptRegisters,
     bus::{Bus, Mode},
@@ -40,10 +41,32 @@ pub struct Gic {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
+    /// Retain the board's device publication history for host inspection (default true).
+    #[serde(
+        default = "factory::default_keep_device_records",
+        deserialize_with = "factory::deserialize_keep_device_records"
+    )]
+    pub keep_device_records: bool,
     pub kind: Kind,
     pub cpus: Vec<board::armv7a::Config>,
     pub gic: Gic,
     pub nodes: Vec<Node>,
+    /// The board's picture is a daylight photo the models read as the
+    /// camera's light ([`crate::picture`]).
+    #[serde(default)]
+    pub picture_daylight: Option<PictureDaylight>,
+}
+/// A daylight photo's conversion to the camera's light, and the wall
+/// radiance in camera space the zone statistics measure it against.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PictureDaylight {
+    /// CIE XYZ to camera (R, G, B), row by row, in ten-thousandths.
+    pub color_matrix: [i32; 9],
+    /// Light of a white surface's green sites on the sensor's 16383 scale.
+    pub white: u16,
+    /// The declared wall's light per site in camera space.
+    pub radiance: [u16; 3],
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,9 +83,7 @@ pub struct Nor {
     #[serde(default)]
     pub array: Option<flash::Array>,
 }
-/// A serial port's peer: none, an idle receive line (nothing attached), a
-/// register file (the X-T20 sub-CPU) or a byte-frame device with 16-bit
-/// registers (the battery gauge).
+/// The serial port's wired peers or idle receive line.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Peer {
@@ -74,10 +95,90 @@ pub enum Peer {
         registers: Vec<(u8, u8)>,
         #[serde(default)]
         clock: Option<serial::Clock>,
+        /// Byte-frame registers when a battery gauge shares the controller.
+        #[serde(default)]
+        frames: Option<Vec<(u8, u16)>>,
     },
     Frames {
         registers: Vec<(u8, u16)>,
+        /// GPIO output that selects this peer while it answers.
+        #[serde(default)]
+        select: Option<FrameSelect>,
+        /// Bytes per frame when not the default three (the X-H1 gauge sends four).
+        #[serde(default)]
+        frame_bytes: Option<u8>,
     },
+}
+/// GPIO output pad that selects a byte-frame serial peer.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrameSelect {
+    pub port: usize,
+    pub pin: usize,
+    pub active_high: bool,
+}
+
+/// Construct the serial peer with its configured clock and chip select.
+fn serial_port(
+    base: u64,
+    peer: Peer,
+    pins: Option<fujimod_emulator_ip::socionext::gpio::SharedPins>,
+) -> Result<serial::DiscoveryPort, String> {
+    let mut clock = None;
+    let mut frame_select = None;
+    let peer = match peer {
+        Peer::None => serial::Peer::None,
+        Peer::Idle => serial::Peer::Idle,
+        Peer::Registers {
+            registers,
+            clock: c,
+            frames,
+        } => {
+            clock = c;
+            let mut values = vec![0; serial::PEER_REGISTERS];
+            for (register, value) in registers {
+                *values
+                    .get_mut(usize::from(register))
+                    .ok_or("X-Processor Pro serial peer register out of range")? = value;
+            }
+            match frames {
+                Some(frames) => serial::Peer::RegistersAndFrames {
+                    registers: values,
+                    frames: frames.into_iter().collect(),
+                },
+                None => serial::Peer::Registers(values),
+            }
+        }
+        Peer::Frames {
+            registers,
+            select,
+            frame_bytes,
+        } => {
+            frame_select = select;
+            let registers = registers.into_iter().collect();
+            match frame_bytes {
+                None => serial::Peer::Frames(registers),
+                Some(bytes) => serial::Peer::FramesOf {
+                    registers,
+                    bytes: usize::from(bytes),
+                },
+            }
+        }
+    };
+    let mut port = serial::DiscoveryPort::attached(base, peer)?;
+    if let Some(select) = frame_select {
+        port = port.with_select(
+            pins.ok_or("The serial select follows the GPIO bank")?,
+            select.port,
+            0,
+            select.pin,
+            select.active_high,
+        )?;
+    }
+    if let Some(clock) = clock {
+        port = port.with_clock(clock)?;
+    }
+    Ok(port)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -129,11 +230,13 @@ pub struct HostImage {
 #[serde(deny_unknown_fields)]
 pub struct BlockJob {
     pub start: (u64, u32),
-    /// Absent: `stop` names the bit a write clears to acknowledge.
+    /// A write to this bit acknowledges a status interrupt.
     #[serde(default)]
     pub status: Option<(u64, u32)>,
     #[serde(default)]
     pub stop: Option<(u64, u32)>,
+    #[serde(default)]
+    pub completion: Option<RegisterJobCompletion>,
     pub irq: u32,
     pub ticks: u64,
 }
@@ -154,6 +257,10 @@ pub enum BlockWork {
         /// are the still development's, the color unit's the rest.
         #[serde(default)]
         tone: Option<u64>,
+        /// Base of the still YCbCr unit's register block: its chroma pair and
+        /// luma bands are the still development's, in place of the color unit's.
+        #[serde(default)]
+        ycbcr: Option<u64>,
         /// Reference (R, G, B) gains at which the declared scene renders neutral.
         #[serde(default)]
         white_balance: Option<[u32; 3]>,
@@ -171,6 +278,21 @@ pub struct BlockCommand {
     pub mask: u32,
     pub state: u32,
 }
+/// Port input levels at reset, one 16-pin bitmap per port.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GpioOptions {
+    pub input_levels: [u16; 16],
+}
+
+/// Idle 10-bit samples per channel and the conversion time.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdcOptions {
+    pub samples: Vec<u16>,
+    pub conversion_ticks: u64,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 // Deserialized once per board description, so the variant size difference costs nothing.
@@ -178,7 +300,7 @@ pub struct BlockCommand {
 pub enum Model {
     Gpio {
         base: u64,
-        inputs: [u16; 16],
+        options: GpioOptions,
     },
     /// A command dial on declared GPIO pads, its phases emitted at declared
     /// edge times. The X-Processor Pro board has no pulse unit, so a counter
@@ -204,9 +326,32 @@ pub enum Model {
         #[serde(default)]
         reset_channel: Option<usize>,
     },
+    Sdio {
+        options: sd::Options,
+        module: Value,
+        irq: u32,
+        #[serde(default)]
+        reset_channel: Option<usize>,
+    },
     Timer {
         base: u64,
         routes: Vec<(usize, usize)>,
+        /// Channels counting a stepper motor's encoder, with their edge rule.
+        #[serde(default)]
+        inputs: Vec<(usize, timer::InputRule)>,
+        /// Channels whose pulse output reaches a pad.
+        #[serde(default)]
+        outputs: Vec<usize>,
+    },
+    /// GPIO pads following timer pulse outputs: channel, bank, pin, line.
+    /// Follows the timer, GPIO and reset-gate nodes.
+    PulsePads {
+        outputs: Vec<(usize, usize, usize, usize)>,
+    },
+    /// A disabled capture bank with no active transmit or capture engine.
+    InputCapture {
+        base: u64,
+        channels: u8,
     },
     SerialConfiguration {
         base: u64,
@@ -218,8 +363,7 @@ pub enum Model {
     },
     Adc {
         base: u64,
-        samples: Vec<u16>,
-        conversion_ticks: u64,
+        options: AdcOptions,
     },
     /// The reset/gate bank. SD channels and the lens take its lines, so it
     /// precedes them.
@@ -325,10 +469,16 @@ pub enum Model {
         set_bits: Vec<(u64, u32)>,
         clear_bits: Vec<(u64, u32)>,
         scanout: Option<(usize, u64)>,
+        /// Page bases inside the window that the display timing banks own.
+        #[serde(default)]
+        holes: Vec<u64>,
     },
     DisplayFrames {
         irqs: Vec<u32>,
         period_ticks: u64,
+        /// Two timing banks and the stop delay; the IRQs are then three per bank.
+        #[serde(default)]
+        timing: Option<([u64; 2], u64)>,
     },
     /// The imaging control page, less the frame interrupt words that a
     /// frame-sync node at `hole` owns.
@@ -341,6 +491,10 @@ pub enum Model {
         /// Profile of the declared sensor frame the readout writes.
         #[serde(default)]
         sensor_frame: Option<String>,
+        /// X-Trans site (line, sample) the sensor frame has at the readout
+        /// buffer origin; required with a sensor frame.
+        #[serde(default)]
+        tile_phase: Option<(u8, u8)>,
         /// Caller-owned host RGB image the sensor frame writes instead of
         /// the virtual scene.
         #[serde(default)]
@@ -359,6 +513,8 @@ pub enum Model {
         interrupts: u64,
         frame_lines: Vec<(usize, u32)>,
         period_ticks: u64,
+        #[serde(default)]
+        reads_set_after_clear: bool,
     },
     /// X-mount lens on its serial port; follows the GPIO and reset-gate nodes.
     Lens {
@@ -374,6 +530,19 @@ pub enum Model {
         drive_ticks: u64,
         poll_ticks: u64,
     },
+    /// In-body stabilizer controller on a second serial port. It shares the
+    /// lens's word-frame and read-session link, but has no information page
+    /// or contact levels and its ready pad belongs to another interrupt line.
+    Stabilizer {
+        port: u64,
+        replies: Vec<(u32, u16)>,
+        power: (usize, usize, usize),
+        ready: (usize, usize),
+        line: usize,
+        ready_ticks: u64,
+        release_ticks: u64,
+        poll_ticks: u64,
+    },
     /// LZ decompressor (no OSD plane codec, as on the XP4 board).
     Decompressor {
         base: u64,
@@ -383,6 +552,21 @@ pub enum Model {
     Renderer {
         base: u64,
         irq: u32,
+    },
+    /// Stepper-motor driver on its serial port; follows the GPIO and reset-gate nodes.
+    Stepper {
+        port: u64,
+        step_ticks: u64,
+        motors: Vec<StepperMotor>,
+        /// Chip-select bits of the driver when it shares its port.
+        #[serde(default)]
+        select: Option<u32>,
+        /// The port's other peer, behind the chip select.
+        #[serde(default)]
+        peer: Option<Peer>,
+        /// A motor's two-phase encoder; follows the timer node.
+        #[serde(default)]
+        encoder: Option<StepperEncoder>,
     },
     /// Shutter motor and sensors on the GPIO banks; follows the GPIO node.
     Shutter {
@@ -408,6 +592,10 @@ pub enum Model {
         bytes_per_tick: u64,
         transfer_ticks: u64,
         nor: Vec<Nor>,
+        /// The body's declared input-capture bank, whose transmit port joins
+        /// this PL330's destinations. Absent keeps the bank page unmapped.
+        #[serde(default)]
+        capture: Option<crate::capture::Options>,
     },
 }
 pub struct Built {
@@ -416,6 +604,86 @@ pub struct Built {
     pub inputs: Vec<(String, Level, usize)>,
     pub contacts: BTreeMap<String, fujimod_emulator_devices::parts::card_contacts::Contacts>,
     pub encoders: BTreeMap<String, fujimod_emulator_devices::parts::encoder_input::EncoderInput>,
+}
+impl Built {
+    /// Adopt the planned device nodes and control wires in the shared session.
+    pub fn into_session(
+        self,
+        mut definition: Value,
+    ) -> Result<fujimod_emulator_session::Session, String> {
+        use fujimod_emulator_exr2_resources::{Resources, Wire};
+        // Preserve the original session definition and save bytes for the default.
+        if let Some(devices) = definition.get_mut("devices").and_then(Value::as_object_mut)
+            && devices.get("keep_device_records") == Some(&Value::Bool(true))
+        {
+            devices.remove("keep_device_records");
+        }
+        let mut resources = Resources::default();
+        resources.encoders = self.encoders;
+        for (name, level, node) in self.inputs {
+            if resources
+                .wires
+                .insert(name.clone(), Wire::LogicLevel(level))
+                .is_some()
+            {
+                return Err("repeated X-Processor Pro physical input".into());
+            }
+            resources.users.entry(name).or_default().insert(node);
+        }
+        Ok(fujimod_emulator_session::Session {
+            definition,
+            board: self.board,
+            controls: None,
+            contact_driver: None,
+            initial_positions: Default::default(),
+            resources,
+            nodes: self.nodes,
+            contacts: self.contacts,
+            power_cycle: None,
+            window_action: None,
+            recording_frames: Default::default(),
+        })
+    }
+}
+
+/// The display output window less the 4 KiB pages another node owns.
+fn output_windows(base: u64, size: u64, mut holes: Vec<u64>) -> Result<Vec<Mapping>, String> {
+    holes.sort_unstable();
+    let mut windows = Vec::new();
+    let mut at = base;
+    for hole in holes {
+        if hole & 0xfff != 0 || hole < at || hole + 0x1000 > base + size {
+            return Err("Invalid display output hole".into());
+        }
+        if hole > at {
+            windows.push(Mapping {
+                base: at,
+                size: hole - at,
+            });
+        }
+        at = hole + 0x1000;
+    }
+    if at < base + size {
+        windows.push(Mapping {
+            base: at,
+            size: base + size - at,
+        });
+    }
+    Ok(windows)
+}
+/// Drive a named application GPIO bank through its modeled external pins.
+pub fn gpio_input(
+    session: &mut fujimod_emulator_session::Session,
+    port: u8,
+    pin: u8,
+    high: bool,
+) -> Result<(), String> {
+    session.board.edit_device(
+        session.node("gpio")?,
+        |gpio: &mut fujimod_emulator_ip::socionext::gpio::Gpio| {
+            gpio.set_input(usize::from(port), usize::from(pin), high)
+        },
+    )
 }
 struct Source(Arc<flash::Aperture>);
 impl pl330::Source for Source {
@@ -431,6 +699,27 @@ impl pl330::Source for Source {
     fn write(&self, address: u64, bytes: &[u8]) -> Result<(), String> {
         self.0.store(address, bytes)
     }
+}
+/// One motor of a stepper-motor driver node.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepperMotor {
+    command: u16,
+    #[serde(default)]
+    step_counter: Option<(usize, u64)>,
+    #[serde(default)]
+    busy: Option<(usize, usize, usize)>,
+    #[serde(default)]
+    sensor: Option<(usize, usize, usize, u64)>,
+    #[serde(default)]
+    home: Option<(usize, usize, usize, i64, i64)>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepperEncoder {
+    motor: usize,
+    phases: [(usize, usize); 2],
+    steps_per_edge: u64,
 }
 struct Timers {
     base: u64,
@@ -456,6 +745,18 @@ impl Timers {
 impl Device for Timers {
     fn name(&self) -> &'static str {
         "xpp-timers"
+    }
+    fn read_without_advance(&self, address: u64, size: u8, now: u64) -> Option<u64> {
+        let offset = address.checked_sub(self.base)?;
+        if size != 4
+            || offset < 0x100
+            || offset & 0xf != 0
+            || self.scheduled.is_none_or(|at| now >= at)
+        {
+            return None;
+        }
+        let channel = usize::try_from((offset - 0x100) / 0x10).ok()?;
+        self.model.count_at(channel, now).map(u64::from)
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         self.advance(cx);
@@ -487,7 +788,13 @@ impl Device for Timers {
         self.schedule(cx);
     }
     fn advance(&mut self, cx: &mut Cx<'_>) {
-        for irq in self.model.tick(cx.now()) {
+        let now = cx.now();
+        // The queued event is at or before every running channel's expiry.
+        // A counter can be read many times while waiting for that event.
+        if self.scheduled.is_some_and(|at| now < at) {
+            return;
+        }
+        for irq in self.model.tick(now) {
             cx.set_irq(irq as u32, true);
             cx.set_irq(irq as u32, false);
         }
@@ -539,7 +846,9 @@ impl Device for Timers {
         saved: &fujimod_emulator_devices::checkpoint::Checkpoint,
     ) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
-        (self.model, self.scheduled) = saved.decode(self.name())?;
+        let (model, scheduled) = saved.decode(self.name())?;
+        self.model.adopt(model)?;
+        self.scheduled = scheduled;
         Ok(())
     }
     fn fingerprint(&self) -> Result<Value, String> {
@@ -566,6 +875,18 @@ pub fn build(
     spec: Spec,
     assets: &BTreeMap<String, Vec<u8>>,
     mode: Mode,
+    engine: RunEngine,
+) -> Result<Built, String> {
+    build_at_epoch(graph, spec, assets, mode, engine, None)
+}
+
+pub fn build_at_epoch(
+    graph: factory::Graph,
+    spec: Spec,
+    assets: &BTreeMap<String, Vec<u8>>,
+    mode: Mode,
+    engine: RunEngine,
+    epoch: Option<(u64, Vec<u64>)>,
 ) -> Result<Built, String> {
     let cores = graph.processors.len();
     if spec.cpus.len() != cores
@@ -583,14 +904,31 @@ pub fn build(
     // reset/gate lines for SD and the lens, the lens link for the PL330.
     let mut pins = None;
     let mut gates: Option<(Vec<resets::ResetPulses>, resets::ExternalLines)> = None;
-    let lens_link = spec
+    // The tick timer's encoder-input connection, for a stepper's encoder.
+    let mut counter_inputs = None;
+    // The tick timer's pulse outputs, for pads that follow them.
+    let mut pulse_outputs = None;
+    // Both lens-style ports need a PL330 source for their transmit and
+    // receive registers; each port owns its own link state.
+    let lens_links = spec
+        .nodes
+        .iter()
+        .filter_map(|n| match n.model {
+            Model::Lens { port, .. } | Model::Stabilizer { port, .. } => Some(port),
+            _ => None,
+        })
+        .map(|port| Ok((port, lens::LensLink::new(port)?)))
+        .collect::<Result<BTreeMap<u64, _>, String>>()?;
+    // The statistics engine follows the focus position the lens port's link
+    // carries, not the stabilizer's.
+    let lens_position = spec
         .nodes
         .iter()
         .find_map(|n| match n.model {
-            Model::Lens { port, .. } => Some(lens::LensLink::new(port)),
+            Model::Lens { port, .. } => lens_links.get(&port),
             _ => None,
         })
-        .transpose()?;
+        .map(|link| link.position.clone());
     // The audio block's words are also a read-only PL330 source, so the movie
     // channel's DMALDP from 0xfff1b020 reads zeros instead of refusing.
     let audio_words = spec
@@ -598,8 +936,8 @@ pub fn build(
         .iter()
         .any(|n| matches!(&n.model, Model::RegisterBlock { base, .. } if *base == AUDIO_SOURCE.0))
         .then(blocks::Published::default);
-    // The color unit and the still tone unit a development engine reads,
-    // published by their blocks.
+    // The color unit, the still tone unit and the still YCbCr unit a
+    // development engine reads, published by their blocks.
     let color = spec.nodes.iter().find_map(|n| match &n.model {
         Model::RegisterBlock {
             work:
@@ -607,6 +945,7 @@ pub fn build(
                     color: Some(base),
                     white_balance,
                     tone,
+                    ycbcr,
                     ..
                 }),
             ..
@@ -615,6 +954,8 @@ pub fn build(
             blocks::Published::default(),
             *white_balance,
             *tone,
+            blocks::Published::default(),
+            *ycbcr,
             blocks::Published::default(),
         )),
         _ => None,
@@ -629,6 +970,14 @@ pub fn build(
         } => image.film.as_ref().map(|film| film.linear_rgb),
         _ => None,
     });
+    let daylight = spec
+        .picture_daylight
+        .map(|d| crate::picture::Daylight::new(d.color_matrix, d.white).map(std::sync::Arc::new))
+        .transpose()?;
+    // Without a declared picture, the zone sums follow the board's picture,
+    // measured against the wall's camera-space radiance for a daylight photo
+    // and against the film's light otherwise.
+    let board_radiance = spec.picture_daylight.map(|d| d.radiance).or(film_radiance);
     let mut zone_source = None;
     for node in &spec.nodes {
         if let Model::ImagingControl {
@@ -641,7 +990,8 @@ pub fn build(
         }
     }
     // The imaging chip's integration value, shared with the statistics engine.
-    let integration_value = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let integration_value =
+        std::sync::Arc::new(std::sync::atomic::AtomicU32::new(statistics::UNPUBLISHED));
     let integration_declared = spec.nodes.iter().any(|n| {
         matches!(
             n.model,
@@ -651,6 +1001,29 @@ pub fn build(
             }
         )
     });
+    let media_development = spec.nodes.iter().any(|node| {
+        matches!(&node.model, Model::RegisterBlock {
+            work: Some(BlockWork::Develop { profile, .. }), ..
+        } if profile == crate::development::FILM_MEDIA_PROFILE)
+    });
+    let readout_port = if media_development {
+        let readouts = spec.nodes.iter().filter(|node| {
+            matches!(
+                &node.model,
+                Model::ImagingControl {
+                    readout: Some(_),
+                    sensor_frame: Some(_),
+                    ..
+                }
+            )
+        });
+        if readouts.count() != 1 {
+            return Err("Media development needs one sensor DMA port".into());
+        }
+        Some(imaging::ReadoutPort::default())
+    } else {
+        None
+    };
     // The statistics scene-light scale (`statistics::Engine::set_scene_light`),
     // shared with the live-view film that draws the same light.
     let scene_light =
@@ -665,12 +1038,22 @@ pub fn build(
     });
     let mut color_published = false;
     let mut tone_published = false;
+    let mut ycbcr_published = false;
+    let ring_prime = spec
+        .nodes
+        .iter()
+        .any(|n| matches!(&n.model, Model::Lens {page,..} if lens::ring_prime(page)));
     for node in spec.nodes {
         if nodes.contains_key(&node.name) {
             return Err("Repeated X-Processor Pro node".into());
         }
         let id = match node.model {
-            Model::Gpio { base, inputs } => {
+            Model::Gpio {
+                base,
+                options: GpioOptions {
+                    input_levels: inputs,
+                },
+            } => {
                 if pins.is_some() {
                     return Err("Repeated X-Processor Pro GPIO bank".into());
                 }
@@ -737,6 +1120,13 @@ pub fn build(
                     options,
                     contacts.iter().map(|(_, l)| l.clone()).collect(),
                 )?;
+                if gates.is_some() {
+                    return Err("Repeated X-Processor Pro reset/gate bank".into());
+                }
+                let lines = (0..3)
+                    .map(|channel| model.sd_reset(channel))
+                    .collect::<Result<Vec<_>, _>>()?;
+                gates = Some((lines, model.external_lines()));
                 let id = devices.register_windows(windows, Box::new(model))?;
                 for (name, level) in contacts {
                     inputs.push((name, level, id));
@@ -783,53 +1173,78 @@ pub fn build(
                 }
                 devices.register(base, 0x1000, Box::new(model))?
             }
-            Model::Timer { base, routes } => devices.register(
+            Model::Sdio {
+                options,
+                module,
+                irq,
+                reset_channel,
+            } => {
+                let base = options.base;
+                let mut model = sd::Controller::new_sdio(
+                    options,
+                    module,
+                    fujimod_emulator_devices::bus::InterruptLine::Shared(irq),
+                )?;
+                if let Some(channel) = reset_channel {
+                    let (lines, _) = gates
+                        .as_ref()
+                        .ok_or("X-Processor Pro SDIO reset line before its reset gates")?;
+                    model = model.with_reset(
+                        lines
+                            .get(channel)
+                            .cloned()
+                            .ok_or("Invalid X-Processor Pro SDIO reset channel")?,
+                    );
+                }
+                devices.register(base, 0x1000, Box::new(model))?
+            }
+            Model::Timer {
                 base,
-                timer::WINDOW.into(),
-                Box::new(Timers {
+                routes,
+                inputs,
+                outputs,
+            } => {
+                let model = timer::TickTimers::new(&routes)?
+                    .with_inputs(&inputs)?
+                    .with_outputs(&outputs)?;
+                if !inputs.is_empty() {
+                    counter_inputs = Some(model.counter_inputs());
+                }
+                let published = (!outputs.is_empty()).then(|| model.pulse_outputs());
+                let id = devices.register(
                     base,
-                    model: timer::TickTimers::new(&routes)?,
-                    scheduled: None,
-                }),
-            )?,
+                    timer::WINDOW.into(),
+                    Box::new(Timers {
+                        base,
+                        model,
+                        scheduled: None,
+                    }),
+                )?;
+                if let Some(published) = published {
+                    pulse_outputs = Some((published, id));
+                }
+                id
+            }
+            Model::InputCapture { base, channels } => {
+                use fujimod_emulator_ip::socionext::input_capture::{Bank, WINDOW};
+                devices.register(base, WINDOW, Box::new(Bank::new(base, channels)?))?
+            }
             Model::SerialConfiguration { base } => devices.register(
                 base,
                 serial::REGISTERS,
                 Box::new(serial::ConfigurationPort::new(base)?),
             )?,
             Model::SerialPort { base, peer } => {
-                let mut clock = None;
-                let peer = match peer {
-                    Peer::None => serial::Peer::None,
-                    Peer::Idle => serial::Peer::Idle,
-                    Peer::Registers {
-                        registers,
-                        clock: c,
-                    } => {
-                        clock = c;
-                        let mut values = vec![0; serial::PEER_REGISTERS];
-                        for (register, value) in registers {
-                            *values
-                                .get_mut(usize::from(register))
-                                .ok_or("X-Processor Pro serial peer register out of range")? =
-                                value;
-                        }
-                        serial::Peer::Registers(values)
-                    }
-                    Peer::Frames { registers } => {
-                        serial::Peer::Frames(registers.into_iter().collect())
-                    }
-                };
-                let mut port = serial::DiscoveryPort::attached(base, peer)?;
-                if let Some(clock) = clock {
-                    port = port.with_clock(clock)?;
-                }
+                let port = serial_port(base, peer, pins.clone())?;
                 devices.register(base, serial::REGISTERS, Box::new(port))?
             }
             Model::Adc {
                 base,
-                samples,
-                conversion_ticks,
+                options:
+                    AdcOptions {
+                        samples,
+                        conversion_ticks,
+                    },
             } => devices.register(
                 base,
                 adc::WINDOW,
@@ -870,16 +1285,22 @@ pub fn build(
                     model = model.with_published(words.clone());
                 }
                 if let Some(j) = job {
-                    model = model.with_job(blocks::Job {
-                        start: j.start,
-                        status: j.status,
-                        stop: j.stop,
-                        irq: j.irq,
-                        ticks: j.ticks,
-                    })?;
+                    model = model.with_job_completion(
+                        blocks::Job {
+                            start: j.start,
+                            status: j.status,
+                            stop: j.stop,
+                            irq: j.irq,
+                            ticks: j.ticks,
+                        },
+                        j.completion,
+                    )?;
                 }
                 if base == blocks::MOVIE_OUTPUT_BASE {
                     model = model.with_movie_output(blocks::MOVIE_OUTPUT)?;
+                }
+                if base == blocks::MERGE_BASE {
+                    model = model.with_merge()?;
                 }
                 if let Some(work) = work {
                     let film = color.is_some();
@@ -897,24 +1318,39 @@ pub fn build(
                     } else {
                         crate::development::PROFILE
                     };
-                    if profile != expected {
+                    let media = reads_color && profile == crate::development::FILM_MEDIA_PROFILE;
+                    if profile != expected && !media {
                         return Err(format!("unknown still development profile {profile}"));
                     }
                     model = model.with_work(law)?;
+                    if media && matches!(law, blocks::Work::Develop { .. }) {
+                        model = model.with_readout_port(
+                            readout_port
+                                .clone()
+                                .ok_or("Media development needs one sensor DMA port")?,
+                        );
+                    }
                     if let (
                         blocks::Work::Develop { .. },
-                        Some((_, words, reference, tone, tone_words)),
+                        Some((_, words, reference, tone, tone_words, ycbcr, ycbcr_words)),
                     ) = (law, &color)
                     {
                         let reference = reference
                             .ok_or("a still color unit needs a reference white balance")?;
                         model = model.with_color(words.clone(), reference)?;
+                        if let Some(daylight) = &daylight {
+                            model = model.with_picture_daylight(daylight.clone())?;
+                        }
                         if tone.is_some() {
                             model = model.with_tone(tone_words.clone())?;
                         }
+                        if ycbcr.is_some() {
+                            model = model.with_ycbcr(ycbcr_words.clone())?;
+                        }
                     }
                 }
-                if let Some((unit, words, _, tone, tone_words)) = color.as_ref() {
+                if let Some((unit, words, _, tone, tone_words, ycbcr, ycbcr_words)) = color.as_ref()
+                {
                     if *unit == base {
                         model = model.with_published(words.clone());
                         color_published = true;
@@ -922,6 +1358,10 @@ pub fn build(
                     if *tone == Some(base) {
                         model = model.with_published(tone_words.clone());
                         tone_published = true;
+                    }
+                    if *ycbcr == Some(base) {
+                        model = model.with_published(ycbcr_words.clone());
+                        ycbcr_published = true;
                     }
                 }
                 if let Some(image) = live_view_image {
@@ -948,6 +1388,9 @@ pub fn build(
                                 model = model.with_film_scene_light(statistics::SceneLight {
                                     value: scene_light.clone(),
                                 })?;
+                                if let Some(daylight) = &daylight {
+                                    model = model.with_picture_daylight(daylight.clone())?;
+                                }
                                 match film.picture {
                                     Some(picture) => model.with_film_picture(
                                         picture.width,
@@ -1007,6 +1450,9 @@ pub fn build(
                 exposure_reference,
             } => {
                 let mut model = statistics::Engine::new(base, irq, period_ticks)?;
+                if ring_prime {
+                    model.position = lens_position.clone();
+                }
                 if let Some(scene) = scene {
                     model = model.with_scene(scene);
                     if let Some((width, height, rgb, radiance)) = &zone_source {
@@ -1017,6 +1463,8 @@ pub fn build(
                             sums: scene,
                             radiance: *radiance,
                         })?;
+                    } else if let Some(radiance) = board_radiance {
+                        model = model.with_board_picture(radiance, daylight.clone())?;
                     }
                     model = model.with_scene_light(statistics::SceneLight {
                         value: scene_light.clone(),
@@ -1143,7 +1591,11 @@ pub fn build(
                     )?),
                 )?
             }
-            Model::Xt20TouchI2c { options, parts, touch } => {
+            Model::Xt20TouchI2c {
+                options,
+                parts,
+                touch,
+            } => {
                 let base = options.base;
                 devices.register(
                     base,
@@ -1162,6 +1614,7 @@ pub fn build(
                 set_bits,
                 clear_bits,
                 scanout,
+                holes,
             } => {
                 let output = display::Output::new(
                     base,
@@ -1174,16 +1627,53 @@ pub fn build(
                     Some(ticks) => output.with_handshake(ticks)?,
                     None => output,
                 };
-                devices.register(base, size, Box::new(output))?
+                devices.register_windows(output_windows(base, size, holes)?, Box::new(output))?
             }
-            Model::DisplayFrames { irqs, period_ticks } => {
-                devices.attach(Box::new(display::FrameClock::new(irqs, period_ticks)?))
+            Model::DisplayFrames {
+                irqs,
+                period_ticks,
+                timing: None,
+            } => devices.attach(Box::new(display::FrameClock::new(irqs, period_ticks)?)),
+            Model::DisplayFrames {
+                irqs,
+                period_ticks,
+                timing: Some((bases, stop_ticks)),
+            } => {
+                let routes: Vec<u8> = irqs
+                    .iter()
+                    .map(|&n| u8::try_from(n).map_err(|_| "Display phase IRQ exceeds 255"))
+                    .collect::<Result<_, _>>()?;
+                let routes: [[u8; 3]; 2] = routes
+                    .chunks(3)
+                    .map(|r| {
+                        r.try_into()
+                            .map_err(|_| "Display needs three IRQs per bank")
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+                    .try_into()
+                    .map_err(|_| "Display needs two timing banks")?;
+                let model = fujimod_emulator_xp4_display::timing::XppTiming::new(
+                    bases,
+                    routes,
+                    period_ticks,
+                    stop_ticks,
+                )?;
+                let mappings = model
+                    .windows()
+                    .into_iter()
+                    .map(|(lo, hi)| Mapping {
+                        base: lo,
+                        size: hi - lo,
+                    })
+                    .collect();
+                devices.register_windows(mappings, Box::new(model))?
             }
             Model::ImagingControl {
                 base,
                 hole,
                 readout,
                 sensor_frame,
+                tile_phase,
                 sensor_image,
                 write_log,
                 integration,
@@ -1211,10 +1701,17 @@ pub fn build(
                         if let Some(r) = readout {
                             control = control.with_readout(r)?;
                         }
-                        let control = match sensor_frame {
-                            Some(profile) => control.with_sensor_frame(&profile)?,
-                            None => control,
-                        };
+                        if let Some(profile) = sensor_frame {
+                            let tile_phase =
+                                tile_phase.ok_or("A sensor frame needs its X-Trans tile phase")?;
+                            control = control.with_sensor_frame(&profile, tile_phase)?;
+                            if let Some(daylight) = &daylight {
+                                control = control.with_picture_daylight(daylight.clone())?;
+                            }
+                            if let Some(port) = &readout_port {
+                                control = control.with_readout_port(port.clone());
+                            }
+                        }
                         let control = match sensor_image {
                             Some(image) => control.with_sensor_image(
                                 image.width,
@@ -1247,6 +1744,7 @@ pub fn build(
                 interrupts,
                 frame_lines,
                 period_ticks,
+                reads_set_after_clear,
             } => devices.register_windows(
                 vec![
                     Mapping {
@@ -1258,12 +1756,10 @@ pub fn build(
                         size: sync::INTERRUPT_WINDOW,
                     },
                 ],
-                Box::new(sync::Generator::new(
-                    base,
-                    interrupts,
-                    frame_lines,
-                    period_ticks,
-                )?),
+                Box::new(
+                    sync::Generator::new(base, interrupts, frame_lines, period_ticks)?
+                        .with_reads_set_after_clear(reads_set_after_clear),
+                ),
             )?,
             Model::Lens {
                 port,
@@ -1280,7 +1776,7 @@ pub fn build(
             } => {
                 let (_, lines) = gates.as_ref().ok_or("The lens follows the reset gates")?;
                 let model = lens::LensPort::new(
-                    lens_link.as_ref().ok_or("Missing lens link")?,
+                    lens_links.get(&port).ok_or("Missing lens link")?,
                     lens::Profile {
                         page,
                         replies: replies.into_iter().collect(),
@@ -1303,6 +1799,144 @@ pub fn build(
                 )?;
                 devices.register(port, serial::REGISTERS, Box::new(model))?
             }
+            Model::Stabilizer {
+                port,
+                replies,
+                power,
+                ready,
+                line,
+                ready_ticks,
+                release_ticks,
+                poll_ticks,
+            } => {
+                let (_, lines) = gates
+                    .as_ref()
+                    .ok_or("The stabilizer follows the reset gates")?;
+                let model = lens::LensPort::new(
+                    lens_links.get(&port).ok_or("Missing stabilizer link")?,
+                    lens::Profile {
+                        // A read session answers header 0xffff (no pages), so
+                        // the information page is never used.
+                        page: vec![0],
+                        replies: replies.into_iter().collect(),
+                    },
+                    lens::Timing {
+                        ready: ready_ticks,
+                        release: release_ticks,
+                        drive: ready_ticks,
+                        poll: poll_ticks,
+                    },
+                    lens::Wiring {
+                        base: port,
+                        power,
+                        ready,
+                        line,
+                        contacts: Vec::new(),
+                    },
+                    pins.clone().ok_or("The stabilizer follows the GPIO bank")?,
+                    lines.clone(),
+                )?;
+                devices.register(port, serial::REGISTERS, Box::new(model))?
+            }
+            Model::Stepper {
+                port,
+                step_ticks,
+                motors,
+                select,
+                peer,
+                encoder,
+            } => {
+                let (_, lines) = gates
+                    .as_ref()
+                    .ok_or("The stepper driver follows the reset gates")?;
+                let pad =
+                    |(bank, pin, line): (usize, usize, usize)| stepper::Pad { bank, pin, line };
+                let mut model = stepper::StepperPort::new(
+                    stepper::Wiring {
+                        base: port,
+                        motors: motors
+                            .iter()
+                            .map(|m| stepper::Motor {
+                                command: m.command,
+                                busy: m.busy.map(pad),
+                                sensor: m.sensor.map(|(b, p, l, n)| (pad((b, p, l)), n)),
+                                home: m.home.map(|(b, p, l, rise, fall)| crate::stepper::Home {
+                                    pad: pad((b, p, l)),
+                                    rise,
+                                    fall,
+                                }),
+                            })
+                            .collect(),
+                    },
+                    stepper::Timing { step: step_ticks },
+                    pins.clone()
+                        .ok_or("The stepper driver follows the GPIO bank")?,
+                    lines.clone(),
+                )?;
+                for (index, motor) in motors.iter().enumerate() {
+                    if let Some((channel, steps_per_pulse)) = motor.step_counter {
+                        model = model.with_step_counter(
+                            index,
+                            channel,
+                            steps_per_pulse,
+                            counter_inputs
+                                .clone()
+                                .ok_or("The step counter needs a timer input")?,
+                        )?;
+                    }
+                }
+                let model = match encoder {
+                    Some(e) => model.with_encoder(
+                        e.motor,
+                        stepper::Encoder {
+                            phases: e.phases,
+                            steps_per_edge: e.steps_per_edge,
+                        },
+                        counter_inputs
+                            .clone()
+                            .ok_or("The stepper encoder follows the timer's encoder inputs")?,
+                    )?,
+                    None => model,
+                };
+                let model = match (select, peer) {
+                    (Some(select), peer) => model.sharing(
+                        serial_port(port, peer.unwrap_or(Peer::None), pins.clone())?,
+                        select,
+                    )?,
+                    (None, None) => model,
+                    (None, Some(_)) => {
+                        return Err(
+                            "A stepper driver shares its port only behind a chip select".into()
+                        );
+                    }
+                };
+                devices.register(port, serial::REGISTERS, Box::new(model))?
+            }
+            Model::PulsePads { outputs } => {
+                let (timer_outputs, timer) = pulse_outputs
+                    .clone()
+                    .ok_or("Timer pulse pads follow the timer's pulse outputs")?;
+                let (_, lines) = gates
+                    .as_ref()
+                    .ok_or("Timer pulse pads follow the reset gates")?;
+                let model = pulse_pads::PulsePads::new(
+                    outputs
+                        .into_iter()
+                        .map(|(channel, bank, pin, line)| {
+                            (channel, stepper::Pad { bank, pin, line })
+                        })
+                        .collect(),
+                    timer_outputs.clone(),
+                    pins.clone()
+                        .ok_or("Timer pulse pads follow the GPIO bank")?,
+                    lines.clone(),
+                )?;
+                // The pads read the timer's schedule, so a timer access
+                // refreshes their deadline.
+                let id = devices.attach(Box::new(model));
+                devices.depend_on(id, vec![timer])?;
+                id
+            }
             Model::Decompressor { base, irq } => devices.register(
                 base,
                 0x6c,
@@ -1313,13 +1947,16 @@ pub fn build(
                     None,
                 )),
             )?,
+            // An X-T20 2.11's OSD planes hold the renderer's RGBA8 words
+            // unchanged (memory bytes A,B,G,R, straight alpha; camera read
+            // 2026-12-03). The packed 16-bit formats keep their rotation.
             Model::Renderer { base, irq } => devices.register(
                 base,
                 0x3000,
                 Box::new(fujimod_emulator_ip_dmp::smaph::Renderer::new(
                     base,
                     irq,
-                    fujimod_emulator_ip_dmp::smaph::PixmapReadback::RotatesChannels,
+                    fujimod_emulator_ip_dmp::smaph::PixmapReadback::PreservesRgba8Words,
                 )?),
             )?,
             Model::Shutter {
@@ -1356,6 +1993,7 @@ pub fn build(
                 bytes_per_tick,
                 transfer_ticks,
                 nor,
+                capture,
             } => {
                 let bytes = assets
                     .get(&asset)
@@ -1410,10 +2048,21 @@ pub fn build(
                     )?));
                 }
                 sources.extend(
-                    lens_link
-                        .iter()
+                    lens_links
+                        .values()
                         .map(|link| Arc::new(link.clone()) as Arc<dyn pl330::Source>),
                 );
+                let capture_node = if let Some(declared) = &capture {
+                    let (bank, port) = crate::capture::Channel2::new(declared)?;
+                    sources.push(port);
+                    Some(devices.register(
+                        declared.base,
+                        crate::capture::Channel2::WINDOW,
+                        Box::new(bank),
+                    )?)
+                } else {
+                    None
+                };
                 let engine = pl330::Pl330::new(
                     dma,
                     irq_routes,
@@ -1423,7 +2072,10 @@ pub fn build(
                         bytes_per_tick,
                     },
                 )?;
-                devices.register(dma, 0x1000, Box::new(engine))?;
+                let dma_node = devices.register(dma, 0x1000, Box::new(engine))?;
+                if let Some(capture_node) = capture_node {
+                    devices.depend_on(capture_node, vec![dma_node])?;
+                }
                 id
             }
         };
@@ -1435,6 +2087,9 @@ pub fn build(
     if color.as_ref().is_some_and(|c| c.3.is_some()) && !tone_published {
         return Err("the still tone unit must be a register block".into());
     }
+    if color.as_ref().is_some_and(|c| c.5.is_some()) && !ycbcr_published {
+        return Err("the still YCbCr unit must be a register block".into());
+    }
     let interrupts = InterruptMap {
         gic: Box::new(gicv2::Gic::new(cores, spec.gic.lines)),
         cores,
@@ -1443,9 +2098,14 @@ pub fn build(
             cpu_interface: spec.gic.cpu_interface,
         },
     };
+    let mut options =
+        factory::Options::new(engine).with_keep_device_records(spec.keep_device_records);
+    if let Some((tick, instructions)) = epoch {
+        options = options.with_epoch(tick, instructions);
+    }
     let mut board = graph.build(
-        factory::Options::new(factory::Engine::Unicorn),
-        Bus::from_graph(mode, devices)?,
+        options,
+        Bus::from_graph(mode, devices)?.shared,
         Some(interrupts),
     )?;
     for (core, config) in spec.cpus.into_iter().enumerate() {
@@ -1483,16 +2143,117 @@ mod tests {
     fn graph() -> factory::Graph {
         graph_at(0)
     }
-    fn build_nodes(nodes: Value) -> Result<Built, String> {
-        let spec = serde_json::from_value(json!({
+    fn device_spec(nodes: Value) -> Value {
+        json!({
             "kind": "xpp",
             "cpus": [{"mpidr": 0x80000000_u32, "configuration_base": 0xffff0000_u32,
                       "cycles_per_tick": 64}],
             "gic": {"distributor": 0xffff1000_u64, "cpu_interface": 0xffff2000_u64, "lines": 512},
             "nodes": nodes
-        }))
-        .map_err(|e| e.to_string())?;
-        build(graph(), spec, &BTreeMap::new(), Mode::Strict)
+        })
+    }
+    fn build_nodes(nodes: Value) -> Result<Built, String> {
+        build_spec(device_spec(nodes))
+    }
+    fn build_spec(devices: Value) -> Result<Built, String> {
+        build(
+            graph(),
+            serde_json::from_value(devices).map_err(|e| e.to_string())?,
+            &BTreeMap::new(),
+            Mode::Strict,
+            RunEngine::Unicorn,
+        )
+    }
+
+    #[test]
+    fn keep_device_records_requires_a_boolean() {
+        for bad in [
+            json!(null),
+            json!(0),
+            json!(1),
+            json!("false"),
+            json!([]),
+            json!({}),
+        ] {
+            let mut devices = device_spec(json!([]));
+            devices["keep_device_records"] = bad;
+            let error = serde_json::from_value::<Spec>(devices)
+                .err()
+                .unwrap()
+                .to_string();
+            assert!(
+                error.contains("keep_device_records") && error.contains("boolean"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn record_retention_is_checked_separately_from_the_device_graph() {
+        let open = |keep: Option<bool>| {
+            let mut devices = device_spec(json!([]));
+            if let Some(keep) = keep {
+                devices["keep_device_records"] = keep.into();
+            }
+            build_spec(devices.clone())
+                .unwrap()
+                .into_session(json!({"devices": devices}))
+                .unwrap()
+        };
+        let mut default = open(None);
+        let mut explicit = open(Some(true));
+        let mut discarded = open(Some(false));
+        assert!(default.board.device_records().is_ok());
+        let error = discarded.board.device_records().unwrap_err();
+        assert!(error.contains("keep_device_records"), "{error}");
+        let original = default.checkpoint(None).unwrap().export().unwrap();
+        let kept = explicit.checkpoint(None).unwrap().export().unwrap();
+        assert_eq!(original, kept);
+        let saved = default.import_snapshot(&kept).unwrap();
+        default.restore(&saved).unwrap();
+        let saved = explicit.import_snapshot(&original).unwrap();
+        explicit.restore(&saved).unwrap();
+
+        let point = discarded.checkpoint(None).unwrap();
+        let bytes = point.export().unwrap();
+        for error in [
+            default.restore(&point).unwrap_err(),
+            default.import_snapshot(&bytes).err().unwrap(),
+            discarded.import_snapshot(&original).err().unwrap(),
+        ] {
+            assert!(error.contains("keep_device_records"), "{error}");
+        }
+        let saved = discarded.import_snapshot(&bytes).unwrap();
+        discarded.restore(&saved).unwrap();
+        assert!(discarded.board.device_records().is_err());
+    }
+
+    #[test]
+    fn an_attached_power_hold_stops_the_shared_board() {
+        use fujimod_emulator_devices::{
+            Device,
+            power_supply::{PowerSupply, Supply},
+        };
+        let mut built = build_nodes(json!([
+            {"name": "power", "model": {"kind": "power", "base": 0xfff10000_u64}}
+        ]))
+        .unwrap();
+        let node = built.nodes["power"];
+        let supply = built
+            .board
+            .edit_device::<power::Control, _>(node, |part| part.connect_supply())
+            .unwrap();
+        assert_eq!(supply.lock().unwrap().supply(), Supply::On);
+        built
+            .board
+            .device_input::<power::Control, _>(node, |part, cx| {
+                part.write(cx, 0xfff10004, 4, 0);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(supply.lock().unwrap().supply(), Supply::Off);
+        assert!(built.board.is_powered_off());
+        assert_eq!(built.board.instruction_counts(), [0]);
     }
 
     #[test]
@@ -1515,7 +2276,14 @@ mod tests {
         }))
         .unwrap();
         let assets = BTreeMap::from([("flash".to_string(), vec![0xff; 0x1000])]);
-        let mut built = build(graph_at(0x200), spec, &assets, Mode::Strict).unwrap();
+        let mut built = build(
+            graph_at(0x200),
+            spec,
+            &assets,
+            Mode::Strict,
+            RunEngine::Unicorn,
+        )
+        .unwrap();
         // CPU stores: audio +0x20 = 0x11223344, then DMAGO channel 0 with the
         // program at 0x100, then spin.
         let stub: [u8; 0x60] = [
@@ -1543,6 +2311,82 @@ mod tests {
     }
 
     #[test]
+    fn the_scheduler_completes_channel_two_after_pl330_dma() {
+        const DMA: u32 = 0xfff1_8000;
+        const CHANNEL_TWO_IRQ: usize = 90;
+        let spec = serde_json::from_value(json!({
+            "kind": "xpp",
+            "cpus": [{"mpidr": 0x80000000_u32, "configuration_base": 0xffff0000_u32,
+                      "cycles_per_tick": 64}],
+            "gic": {"distributor": 0xffff1000_u64, "cpu_interface": 0xffff2000_u64, "lines": 512},
+            "nodes": [{"name": "flash", "model": {
+                "kind": "flash", "controller": 0xfff14000_u64, "aperture": 0xf0000000_u64,
+                "size": 0x1000, "asset": "flash", "irq": 35, "dma": DMA,
+                "irq_routes": [207], "setup_ticks": 1, "bytes_per_tick": 1,
+                "transfer_ticks": 1, "nor": [],
+                "capture": {"base": 0xfff2f000_u64, "channel": 2,
+                            "irq": CHANNEL_TWO_IRQ, "completion_ticks": 145}
+            }}]
+        }))
+        .unwrap();
+        let assets = BTreeMap::from([("flash".to_string(), vec![0xff; 0x1000])]);
+        let mut built = build(
+            graph_at(0x200),
+            spec,
+            &assets,
+            Mode::Strict,
+            RunEngine::Unicorn,
+        )
+        .unwrap();
+        // Write the PL330 request and DMAGO registers, then spin without accessing Channel 2.
+        // Each store loads the two literals and branches over them.
+        let stores = [
+            (DMA + 0x20, 2),
+            (DMA + 0xd0c, 0x100),
+            (DMA + 0xd08, 0xa2_0000),
+            (DMA + 0xd04, 0),
+        ];
+        let stub: Vec<_> = stores
+            .into_iter()
+            .flat_map(|(address, value)| {
+                [
+                    0xe59f_0008,
+                    0xe59f_1008,
+                    0xe580_1000,
+                    0xea00_0001,
+                    address,
+                    value,
+                ]
+            })
+            .chain([0xeaff_fffe])
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        let program = crate::capture::tests::program(2);
+        built.board.write_physical(0x100, &program).unwrap();
+        built.board.write_physical(0x200, &stub).unwrap();
+        built
+            .board
+            .write_physical(0x1000, &[1, 2, 3, 4, 5, 6, 7, 8])
+            .unwrap();
+
+        built.board.run_until(100, 1).unwrap();
+        assert_eq!(
+            built.board.gic_state().unwrap()["pending"][0][CHANNEL_TWO_IRQ],
+            json!(false)
+        );
+
+        built.board.run_until(350, 1).unwrap();
+        assert_eq!(
+            built.board.gic_state().unwrap()["pending"][0][CHANNEL_TWO_IRQ],
+            json!(true),
+            "capture completion must raise IRQ without a guest access to Channel 2"
+        );
+        let state = built.board.device_states("xpro2-channel-2").unwrap();
+        let channel_two_status = (2 * 0x20 + 0xc).to_string();
+        assert_eq!(state[0]["registers"][channel_two_status], json!(1));
+    }
+
+    #[test]
     fn strict_board_encodes_an_h264_frame_and_routes_line_110() {
         // The X-T20 movie block at 0xfff5c000; line 110 is row 0x31 of 0xed4720.
         let spec = serde_json::from_value(json!({
@@ -1559,7 +2403,14 @@ mod tests {
             ]
         }))
         .unwrap();
-        let mut built = build(graph_at(0x200), spec, &BTreeMap::new(), Mode::Strict).unwrap();
+        let mut built = build(
+            graph_at(0x200),
+            spec,
+            &BTreeMap::new(),
+            Mode::Strict,
+            RunEngine::Unicorn,
+        )
+        .unwrap();
         let id = built.nodes["h264"];
         let registers = built.nodes["movie-registers"];
         let mut packed = Vec::with_capacity(16 * 16 * 2);
@@ -1664,8 +2515,8 @@ mod tests {
         // with a 10-tick edge period so the timeline stays short.
         let built = build_nodes(json!([
             {"name": "gpio", "model": {"kind": "gpio", "base": 0xfff10000_u64,
-                                       "inputs": [0, 4, 0, 0, 0, 0, 0, 0,
-                                                  0, 0, 0, 0, 0, 0, 0, 0]}},
+                                       "options": {"input_levels": [0, 4, 0, 0, 0, 0, 0, 0,
+                                                  0, 0, 0, 0, 0, 0, 0, 0]}}},
             {"name": "dial", "model": {"kind": "encoder", "options": {
                 "pins": [{"port": 1, "pin": 2}, {"port": 1, "pin": 3}],
                 "phase_ticks": 10, "rest_phase": 2}, "counter": null}}
@@ -1706,7 +2557,7 @@ mod tests {
         // X-T20 2.11 values: the idle serial channel 3, the statistics scene
         // and one measured buffer, live-view output unit 1 and the S1/S2 lines.
         let gpio = json!({"name": "gpio", "model": {"kind": "gpio", "base": 0xfff10000_u64,
-                                                    "inputs": ([0_u16; 16])}});
+                                                    "options": {"input_levels": ([0_u16; 16])}}});
         let gates = json!({"name": "resets", "model": {"kind": "reset-gates",
                                                        "base": 0xfff0a000_u64}});
         let keys = json!({"name": "keys", "model": {"kind": "key-lines",
@@ -1762,6 +2613,35 @@ mod tests {
     }
 
     #[test]
+    fn countdown_read_without_advance_matches_mmio_until_expiry() {
+        use fujimod_emulator_devices::test_host::{TestHost, write};
+        let base = 0xfff30000;
+        let mut timers = Timers {
+            base,
+            model: timer::TickTimers::new(&[(0, 48)]).unwrap(),
+            scheduled: None,
+        };
+        let mut host = TestHost::new();
+        let count = base + 0x100;
+        assert_eq!(timers.read_without_advance(count, 4, 0), None);
+        write(&mut timers, &mut host, count, 40);
+        write(&mut timers, &mut host, base, 0xfffe_0001);
+        let expiry = timers.scheduled.unwrap();
+        let before = timers.checkpoint().unwrap();
+        for now in [0, expiry / 2, expiry - 1] {
+            host.now = now;
+            assert_eq!(
+                timers.read_without_advance(count, 4, now),
+                Some(timers.read(&mut host.cx(), count, 4))
+            );
+        }
+        assert_eq!(timers.checkpoint().unwrap().state(), before.state());
+        assert_eq!(timers.read_without_advance(count + 4, 4, 0), None);
+        assert_eq!(timers.read_without_advance(count, 2, 0), None);
+        assert_eq!(timers.read_without_advance(count, 4, expiry), None);
+    }
+
+    #[test]
     fn timer_checkpoint_keeps_the_event_cache_that_matches_the_board_timeline() {
         use fujimod_emulator_devices::test_host::{TestHost, assert_exact_restore, write};
         let base = 0xfff30000;
@@ -1798,5 +2678,16 @@ mod tests {
             scheduled: None,
         };
         assert!(miswired.restore_checkpoint(&saved).is_err());
+    }
+
+    #[test]
+    fn display_output_windows_leave_timing_pages_to_their_owner() {
+        let base = 0xfff6_4000;
+        let windows = output_windows(base, 0x3000, vec![0xfff6_5000]).unwrap();
+        let spans: Vec<_> = windows.iter().map(|w| (w.base, w.size)).collect();
+        assert_eq!(spans, [(base, 0x1000), (0xfff6_6000, 0x1000)]);
+        assert_eq!(output_windows(base, 0x3000, vec![]).unwrap().len(), 1);
+        assert!(output_windows(base, 0x3000, vec![0xfff6_5800]).is_err());
+        assert!(output_windows(base, 0x3000, vec![0xfff6_7000]).is_err());
     }
 }

@@ -1,7 +1,7 @@
 //! Common device dispatch, discovery ledger and causal wakeups.
 use fujimod_emulator_devices::bus::{FastReadValue, FastReadWord, HostRequest};
-use fujimod_emulator_devices::graph::{Mapping, validate_mappings};
-use fujimod_emulator_devices::{Cx, Device, Host};
+use fujimod_emulator_devices::graph::{ClockGate, Mapping, Node, validate_mappings};
+use fujimod_emulator_devices::{BusView, Cx, Device, Host};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,11 +24,194 @@ enum Publication {
     Generation(u64),
     State(Value),
 }
+/// A declared node's deadline as last asked, with the change stamp and the
+/// tick it was asked at.
+#[derive(Clone, Copy)]
+struct Asked {
+    stamp: u64,
+    at: u64,
+    deadline: Option<u64>,
+}
+/// Host-only: the deadlines of nodes whose board declares what alone can
+/// change them (`DeviceGraph::deadline_inputs`). Each change to a node
+/// stamps it; a node's last answer holds while none of its inputs (itself
+/// included) changed after it was asked and the clock has not reached it.
+///
+/// When the bus's owner keeps the deadlines the refresh reports
+/// (`owner_keeps_deadlines`), a declared node is steady while its last
+/// answer holds, lies in the future and is the deadline its owner has. A wake
+/// pass need not ask a steady node, and a refresh would report it unchanged.
+struct KnownDeadlines {
+    inputs: Vec<Option<Box<[usize]>>>,
+    /// The declared nodes whose inputs include each node.
+    observers: Vec<Vec<usize>>,
+    changes: Vec<u64>,
+    clock: u64,
+    asked: Vec<Option<Asked>>,
+    owner_keeps: bool,
+    steady: Vec<bool>,
+    /// Counts the calls that may have ended a node's steadiness.
+    ended: u64,
+    /// No steady answer is at or before this tick.
+    steady_until: u64,
+    /// No steady answer was asked after this tick.
+    steady_since: u64,
+}
+impl Default for KnownDeadlines {
+    fn default() -> Self {
+        Self {
+            inputs: vec![],
+            observers: vec![],
+            changes: vec![],
+            clock: 0,
+            asked: vec![],
+            owner_keeps: false,
+            steady: vec![],
+            ended: 0,
+            steady_until: u64::MAX,
+            steady_since: 0,
+        }
+    }
+}
+impl KnownDeadlines {
+    fn push(&mut self) {
+        self.inputs.push(None);
+        self.observers.push(vec![]);
+        self.changes.push(0);
+        self.asked.push(None);
+        self.steady.push(false);
+    }
+    #[inline]
+    fn changed(&mut self, id: usize) {
+        self.clock += 1;
+        self.changes[id] = self.clock;
+        self.ended += 1;
+        for &observer in &self.observers[id] {
+            self.steady[observer] = false;
+        }
+    }
+    fn forget(&mut self) {
+        self.asked.fill(None);
+        self.ended += 1;
+        self.steady.fill(false);
+        self.steady_until = u64::MAX;
+        self.steady_since = 0;
+    }
+    /// Whether every steady node's answer holds at `now`. A node whose
+    /// answer the clock has reached is steady no longer.
+    fn steady_holds(&mut self, now: u64) -> bool {
+        if !self.owner_keeps || self.steady_since > now {
+            return false;
+        }
+        if self.steady_until <= now {
+            self.ended += 1;
+            self.steady_until = u64::MAX;
+            for id in 0..self.steady.len() {
+                if !self.steady[id] {
+                    continue;
+                }
+                match self.asked[id].and_then(|asked| asked.deadline) {
+                    Some(at) if at <= now => self.steady[id] = false,
+                    Some(at) => self.steady_until = self.steady_until.min(at),
+                    None => (),
+                }
+            }
+        }
+        true
+    }
+    /// Whether every steady node's answer holds at `now`, without ending the
+    /// steadiness of a node the clock has reached (`steady_holds` does that,
+    /// and counts it): then this is false and callers ask each node.
+    #[inline]
+    fn steady_at(&self, now: u64) -> bool {
+        self.owner_keeps && self.steady_since <= now && now < self.steady_until
+    }
+    /// What `next` returns for `id` at a tick `steady_at` accepted, when the
+    /// node is steady: `Some` of its last answer, which `next` would return
+    /// without asking the model or changing anything. A steady node was
+    /// asked at or before `steady_since`, its answer is absent or at or
+    /// after `steady_until`, and none of its inputs changed since (`changed`
+    /// ends the steadiness of every observer).
+    #[inline]
+    fn steady_answer(&self, steady: bool, id: usize) -> Option<Option<u64>> {
+        if steady && self.steady[id] {
+            Some(self.asked[id].and_then(|asked| asked.deadline))
+        } else {
+            None
+        }
+    }
+    /// The owner now has `deadline` for `id`, which the refresh asked or
+    /// reused at `now`: the node is steady if that is its current answer.
+    fn keep(&mut self, id: usize, now: u64, deadline: Option<u64>) {
+        if !self.owner_keeps {
+            return;
+        }
+        let (Some(inputs), Some(asked)) = (&self.inputs[id], self.asked[id]) else {
+            return;
+        };
+        self.steady[id] = asked.deadline == deadline
+            && asked.at <= now
+            && deadline.is_none_or(|at| at > now)
+            && inputs
+                .iter()
+                .all(|&input| self.changes[input] <= asked.stamp);
+        if !self.steady[id] {
+            return;
+        }
+        self.steady_until = self.steady_until.min(deadline.unwrap_or(u64::MAX));
+        self.steady_since = self.steady_since.max(asked.at);
+    }
+    #[inline]
+    fn next(&mut self, device: &dyn Device, id: usize, now: u64) -> Option<u64> {
+        let Some(inputs) = &self.inputs[id] else {
+            return device.next_deadline(now);
+        };
+        if let Some(asked) = self.asked[id]
+            && asked.at <= now
+            && asked.deadline.is_none_or(|at| at > now)
+            && inputs
+                .iter()
+                .all(|&input| self.changes[input] <= asked.stamp)
+        {
+            debug_assert_eq!(
+                asked.deadline,
+                device.next_deadline(now),
+                "stale deadline for node {id} at {now}"
+            );
+            return asked.deadline;
+        }
+        let deadline = device.next_deadline(now);
+        // A new answer is steady only once the owner keeps it (`keep`).
+        self.ended += 1;
+        self.steady[id] = false;
+        self.asked[id] = Some(Asked {
+            stamp: self.clock,
+            at: now,
+            deadline,
+        });
+        deadline
+    }
+}
 struct Window {
     mappings: Vec<Mapping>,
+    #[cfg(target_os = "emscripten")]
     device: Box<dyn Device>,
+    #[cfg(not(target_os = "emscripten"))]
+    device: super::parallel_bus::DeviceSlot,
+    access_cost: super::run_report::AccessCost,
     native_dependencies: Vec<usize>,
+    clock_gates: Vec<ClockGate>,
+    bus_view: Option<BusView>,
 }
+impl Window {
+    fn clock_gate(&self, address: u64) -> Option<&ClockGate> {
+        self.clock_gates.iter().find(|gate| {
+            (gate.mapping.base..gate.mapping.base + gate.mapping.size).contains(&address)
+        })
+    }
+}
+
+const UNCLOCKED_MMIO: &str = "unclocked-mmio";
 
 /// One device's complete typed state and its bus wiring.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +219,7 @@ pub struct DeviceState {
     pub kind: String,
     pub mappings: Vec<Mapping>,
     pub native_dependencies: Vec<usize>,
+    pub clock_gates: Vec<ClockGate>,
     pub checkpoint: fujimod_emulator_devices::checkpoint::Checkpoint,
 }
 
@@ -117,15 +301,32 @@ struct Transactions {
     omitted: u64,
     ranges: Option<Vec<TransactionRange>>,
 }
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ProjectedRead {
+    pub value: u64,
+    pub device: usize,
+    pub valid_before: u64,
+    pub model_validity: Option<fujimod_emulator_devices::bus::ReadValidity>,
+}
+
 pub struct Bus {
     transactions: Option<Transactions>,
-    continuation: Option<std::rc::Rc<std::cell::RefCell<super::continuation::Stops>>>,
+    /// The owner's passive watch over the devices on this bus. Shared rather
+    /// than thread-affine so a domain bus can move with its devices to the
+    /// processor thread that services them.
+    continuation: Option<std::sync::Arc<std::sync::Mutex<super::continuation::Stops>>>,
     windows: Vec<Window>,
+    measure_accesses: bool,
+    /// Offset into the profiler's device names for this graph bus.
+    perf_offset: usize,
     // Sparse 1 MiB groups of 4 KiB pages. Several independent register blocks
     // can occupy one page; only that page's candidates participate in dispatch.
     pages: BTreeMap<u64, Box<[Vec<usize>; 256]>>,
     dependents: Vec<Vec<usize>>,
     mode: Mode,
+    // CPU discovery is a construction policy. A later MMIO-only transition
+    // must never relax architectural register handling or allow callee stubs.
+    pub(super) cpu_discovery: bool,
     continue_refusals: bool,
     // One ledger for unsupported accesses and deliberately skipped refusals.
     unknown: BTreeMap<Site, Unknown>,
@@ -138,13 +339,61 @@ pub struct Bus {
     wake_queue: Vec<usize>,
     visited: Vec<u64>,
     wake_generation: u64,
+    // Host-only: the deadline each dependent had when the latest wake pass
+    // checked it, stamped with that pass's generation, and the pass and tick
+    // whose checks still hold. A pass holds while it advanced no device and
+    // no device changed after it, so the refresh that follows reuses these
+    // values instead of asking every touched model again.
+    pass_deadlines: Vec<(u64, Option<u64>)>,
+    pass: Option<(u64, u64)>,
+    known: KnownDeadlines,
+    // Host-only: a quiet wake pass (its source, and `KnownDeadlines::ended`
+    // when it finished) whose marks are not in `touched` and `dirty` yet. It
+    // marked every dependent it visited, in their order; `marks` and
+    // `mark_deferred` add them. Of those, it asked only `deferred_asked`.
+    deferred: Option<(usize, u64)>,
+    deferred_asked: Vec<usize>,
+    /// Devices whose change also wakes a dependent on another bus.
+    external_sources: BTreeSet<usize>,
+    external_wakes: BTreeSet<usize>,
+    /// Devices told about guest accesses to the interrupt controller.
+    interrupt_observers: Vec<usize>,
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+
+/// The shared bus and the buses of the device domains the graph selects.
+///
+/// A domain bus owns only its own devices and keeps the local ids its devices
+/// use for native dependencies. Links to devices in another bus become
+/// cross-domain links at the domain service boundary.
+pub struct GraphBuses {
+    pub shared: Bus,
+    pub domains: BTreeMap<String, Bus>,
+    /// Global device id to the bus and local id that owns it.
+    pub slots: Vec<DeviceSlot>,
+    /// Native dependencies whose source and dependent live on different buses.
+    pub links: Vec<BusLink>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceSlot {
+    /// `None` selects the shared bus; a name selects that domain bus.
+    pub domain: Option<String>,
+    pub device: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BusLink {
+    pub source: DeviceSlot,
+    pub dependent: DeviceSlot,
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Checkpoint {
     #[serde(skip)]
     devices: Vec<fujimod_emulator_devices::checkpoint::Checkpoint>,
     windows: Vec<(Vec<Mapping>, Vec<usize>)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    clock_gates: BTreeMap<usize, Vec<ClockGate>>,
     mode: Mode,
     continue_refusals: bool,
     transactions: Option<Transactions>,
@@ -170,21 +419,23 @@ impl Bus {
         if !self.pending_pcs.is_empty() {
             return Err("keyframe requires completed discovery PC recording".into());
         }
-        let devices = self
-            .windows
-            .iter()
-            .enumerate()
-            .map(|(id, node)| {
-                let mut state = node
-                    .device
-                    .checkpoint()
-                    .map_err(|e| format!("device {id} ({}): {e}", node.device.name()))?;
-                if let Some(old) = previous.and_then(|p| p.devices.get(id)) {
-                    state.share_unchanged(old);
+        let mut devices = Vec::with_capacity(self.windows.len());
+        let (touched, dirty) = self.marks();
+        let mut errors = Vec::new();
+        for (id, node) in self.windows.iter().enumerate() {
+            match node.device.checkpoint() {
+                Ok(mut state) => {
+                    if let Some(old) = previous.and_then(|saved| saved.devices.get(id)) {
+                        state.share_unchanged(old);
+                    }
+                    devices.push(state);
                 }
-                Ok(state)
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+                Err(error) => errors.push(format!("device {id} ({}): {error}", node.device.name())),
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors.join("; "));
+        }
         Ok(Checkpoint {
             devices,
             windows: self
@@ -192,14 +443,21 @@ impl Bus {
                 .iter()
                 .map(|w| (w.mappings.clone(), w.native_dependencies.clone()))
                 .collect(),
+            clock_gates: self
+                .windows
+                .iter()
+                .enumerate()
+                .filter(|(_, w)| !w.clock_gates.is_empty())
+                .map(|(id, w)| (id, w.clock_gates.clone()))
+                .collect(),
             mode: self.mode,
             continue_refusals: self.continue_refusals,
             transactions: self.transactions.clone(),
             unknown: self.unknown.clone(),
             shadow: self.shadow.clone(),
             skipped_deadlines: self.skipped_deadlines.clone(),
-            touched: self.touched.clone(),
-            dirty: self.dirty.clone(),
+            touched,
+            dirty,
             wake_queue: self.wake_queue.clone(),
             visited: self.visited.clone(),
             wake_generation: self.wake_generation,
@@ -210,13 +468,19 @@ impl Bus {
             return Err("keyframe execution mode differs".into());
         }
         if self.windows.len() != saved.devices.len()
-            || self
-                .windows
-                .iter()
-                .zip(&saved.windows)
-                .any(|(node, (maps, deps))| {
-                    &node.mappings != maps || &node.native_dependencies != deps
-                })
+            || self.windows.iter().zip(&saved.windows).enumerate().any(
+                |(id, (node, (maps, deps)))| {
+                    &node.mappings != maps
+                        || &node.native_dependencies != deps
+                        || node.clock_gates.as_slice()
+                            != saved
+                                .clock_gates
+                                .get(&id)
+                                .map(Vec::as_slice)
+                                .unwrap_or_default()
+                },
+            )
+            || saved.clock_gates.keys().any(|&id| id >= self.windows.len())
         {
             return Err("keyframe device graph differs".into());
         }
@@ -239,6 +503,9 @@ impl Bus {
         self.shadow.clone_from(&saved.shadow);
         self.skipped_deadlines.clone_from(&saved.skipped_deadlines);
         self.pending_pcs.clear();
+        self.pass = None;
+        self.known.forget();
+        self.deferred = None;
         self.touched.clone_from(&saved.touched);
         self.dirty.clone_from(&saved.dirty);
         self.wake_queue.clone_from(&saved.wake_queue);
@@ -262,6 +529,7 @@ impl Bus {
                     kind: node.device.name().to_owned(),
                     mappings: node.mappings.clone(),
                     native_dependencies: node.native_dependencies.clone(),
+                    clock_gates: node.clock_gates.clone(),
                     checkpoint: node
                         .device
                         .checkpoint()
@@ -269,19 +537,7 @@ impl Bus {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let mut frontier = self
-            .unknown
-            .iter()
-            .map(|(site, r)| {
-                json!({
-                    "first":r.first,"count":r.count,"tick":r.tick,"pcs":r.pcs,"model":r.model,
-                    "kind":site.kind,"device":site.device,"phase":site.phase,"cpu":site.cpu,
-                    "pc":site.pc,"address":site.address,"size":site.size,"write":site.write,
-                    "value":site.value,"message":site.message,
-                })
-            })
-            .collect::<Vec<_>>();
-        frontier.sort_by_key(|r| r["first"].as_u64().unwrap());
+        let (touched, dirty) = self.marks();
         Ok(State {
             mode: self.mode,
             unmodeled: self
@@ -296,10 +552,10 @@ impl Bus {
                 .collect(),
             discovery_shadow: json!(self.shadow.iter().collect::<Vec<_>>()),
             continue_refusals: self.continue_refusals,
-            frontier: Value::Array(frontier),
+            frontier: Value::Array(self.frontier(None)),
             skipped_deadlines: self.skipped_deadlines.clone(),
-            touched: self.touched.clone(),
-            dirty: self.dirty.clone(),
+            touched,
+            dirty,
             wake_queue: self.wake_queue.clone(),
             devices,
         })
@@ -316,14 +572,14 @@ impl Bus {
     }
     pub(super) fn continuation(
         &mut self,
-        stops: Option<std::rc::Rc<std::cell::RefCell<super::continuation::Stops>>>,
+        stops: Option<std::sync::Arc<std::sync::Mutex<super::continuation::Stops>>>,
     ) {
         self.continuation = stops;
     }
     fn publication_before(&self, id: usize) -> Option<Publication> {
         self.continuation
             .as_ref()
-            .filter(|s| s.borrow().devices.contains(&id))
+            .filter(|s| super::continuation::lock(s).devices.contains(&id))
             .map(|_| {
                 let device = &self.windows[id].device;
                 match device.publication_generation() {
@@ -336,11 +592,13 @@ impl Bus {
         if let Some(before) = before {
             let device = &self.windows[id].device;
             let changed = match before {
-                Publication::Generation(generation) => device.publication_generation() != Some(generation),
+                Publication::Generation(generation) => {
+                    device.publication_generation() != Some(generation)
+                }
                 Publication::State(state) => device.save() != state,
             };
             if changed && let Some(stops) = &self.continuation {
-                stops.borrow_mut().device(id);
+                super::continuation::lock(stops).device(id);
             }
         }
     }
@@ -349,6 +607,41 @@ impl Bus {
             .iter()
             .filter(|node| node.device.name() == kind)
             .map(|node| node.device.diagnostic_state())
+            .collect()
+    }
+
+    /// Each device's first mapping base and model name, in bus order.
+    pub fn device_inventory(&self) -> Vec<(Option<u64>, &'static str)> {
+        self.windows
+            .iter()
+            .map(|node| {
+                (
+                    node.mappings.first().map(|mapping| mapping.base),
+                    node.device.name(),
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn device_costs(&self, domain: Option<&str>) -> Vec<super::run_report::DeviceCost> {
+        self.windows
+            .iter()
+            .enumerate()
+            .filter_map(|(id, window)| {
+                let costs = window.access_cost;
+                #[cfg(not(target_os = "emscripten"))]
+                let costs = {
+                    let mut costs = costs;
+                    costs.merge(window.device.worker_access_cost());
+                    costs
+                };
+                costs.report(
+                    id,
+                    domain,
+                    window.device.name(),
+                    window.mappings.first().map(|mapping| mapping.base),
+                )
+            })
             .collect()
     }
 
@@ -384,9 +677,17 @@ impl Bus {
         Ok(&*self.windows.get(id).ok_or("no such device")?.device)
     }
     pub fn device_dyn_mut(&mut self, id: usize) -> Result<&mut dyn Device, String> {
+        self.pass = None;
+        self.known.forget();
         Ok(&mut *self.windows.get_mut(id).ok_or("no such device")?.device)
     }
+    /// The device's own view of the bus for its DMA, if it has one.
+    pub(super) fn bus_view(&self, id: usize) -> Option<BusView> {
+        self.windows.get(id).and_then(|window| window.bus_view)
+    }
     pub fn device_mut<T: Device>(&mut self, id: usize) -> Result<&mut T, String> {
+        self.pass = None;
+        self.known.forget();
         let node = self.windows.get_mut(id).ok_or("no such device")?;
         let any: &mut dyn std::any::Any = &mut *node.device;
         any.downcast_mut()
@@ -395,22 +696,148 @@ impl Bus {
     pub fn from_graph(
         mode: Mode,
         graph: fujimod_emulator_devices::graph::DeviceGraph,
+    ) -> Result<GraphBuses, String> {
+        Self::partition_graph(mode, graph, true)
+    }
+    /// Build one bus from every node, ignoring the graph's domain declarations.
+    ///
+    /// Boards that keep their declared domains call from_graph and hand the
+    /// split buses to a domain service.
+    pub fn from_graph_one_bus(
+        mode: Mode,
+        graph: fujimod_emulator_devices::graph::DeviceGraph,
     ) -> Result<Self, String> {
-        let mut bus = Self::new(mode);
-        let mut dependencies = Vec::new();
-        for node in graph.nodes {
-            let id = bus.register_windows(node.mappings, node.device)?;
-            dependencies.push((id, node.native_dependencies));
-        }
-        for (device, sources) in dependencies {
-            bus.native_dependencies(device, sources)?;
-        }
-        let names = bus
-            .windows
+        Ok(Self::partition_graph(mode, graph, false)?.shared)
+    }
+    fn partition_graph(
+        mode: Mode,
+        graph: fujimod_emulator_devices::graph::DeviceGraph,
+        split: bool,
+    ) -> Result<GraphBuses, String> {
+        let native_dependencies = graph
+            .nodes
             .iter()
-            .map(|window| window.device.name())
+            .map(|node| node.native_dependencies.clone())
             .collect::<Vec<_>>();
+        let mut nodes = graph.nodes.into_iter().map(Some).collect::<Vec<_>>();
+        let mut groups = BTreeMap::<Option<String>, Vec<usize>>::new();
+        let mut slots = vec![None; nodes.len()];
+        for (index, node) in nodes.iter().enumerate() {
+            let domain = node.as_ref().expect("graph node").domain.clone();
+            groups
+                .entry(domain.filter(|_| split))
+                .or_default()
+                .push(index);
+        }
+        let node_domains = nodes
+            .iter()
+            .map(|node| {
+                node.as_ref()
+                    .expect("graph node")
+                    .domain
+                    .clone()
+                    .filter(|_| split)
+            })
+            .collect::<Vec<_>>();
+        let mut names = Vec::new();
+        let shared = Self::from_nodes(
+            mode,
+            &mut nodes,
+            groups.remove(&None).unwrap_or_default(),
+            &mut names,
+            None,
+            &mut slots,
+        )?;
+        let mut domains = BTreeMap::new();
+        for (domain, indices) in groups {
+            let domain = domain.ok_or("graph node without a domain")?;
+            // A domain applies host inputs without its bus, so a view would be lost there.
+            if indices
+                .iter()
+                .any(|&index| nodes[index].as_ref().is_some_and(|n| n.bus_view.is_some()))
+            {
+                return Err("a device domain cannot hold a device with a bus view".into());
+            }
+            let bus = Self::from_nodes(
+                mode,
+                &mut nodes,
+                indices,
+                &mut names,
+                Some(domain.clone()),
+                &mut slots,
+            )?;
+            // The board reports interrupt-controller accesses to the shared bus only.
+            if !bus.interrupt_observers.is_empty() {
+                return Err("a device domain cannot observe the interrupt controller".into());
+            }
+            domains.insert(domain, bus);
+        }
+        let slots = slots
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or("graph node belongs to no bus")?;
+        let mut links = Vec::new();
+        for (index, dependencies) in native_dependencies.into_iter().enumerate() {
+            for source in dependencies {
+                if node_domains[source] != node_domains[index] {
+                    links.push(BusLink {
+                        source: slots[source].clone(),
+                        dependent: slots[index].clone(),
+                    });
+                }
+            }
+        }
         fujimod_perf::register_devices(&names);
+        Ok(GraphBuses {
+            shared,
+            domains,
+            slots,
+            links,
+        })
+    }
+    fn from_nodes(
+        mode: Mode,
+        nodes: &mut [Option<Node>],
+        indices: Vec<usize>,
+        names: &mut Vec<&'static str>,
+        domain: Option<String>,
+        slots: &mut [Option<DeviceSlot>],
+    ) -> Result<Self, String> {
+        let mut dependencies = vec![Vec::new(); nodes.len()];
+        let mut bus = Self::new(mode);
+        bus.perf_offset = names.len();
+        let mut local = vec![None; nodes.len()];
+        let mut deadline_inputs = vec![None; nodes.len()];
+        for &index in &indices {
+            let node = nodes[index].take().expect("graph node belongs to one bus");
+            names.push(node.device.name());
+            dependencies[index] = node.native_dependencies;
+            deadline_inputs[index] = node.deadline_inputs;
+            let device = bus.register_windows(node.mappings, node.device)?;
+            bus.windows[device].clock_gates = node.clock_gates;
+            bus.windows[device].bus_view = node.bus_view;
+            local[index] = Some(device);
+            slots[index] = Some(DeviceSlot {
+                domain: domain.clone(),
+                device,
+            });
+        }
+        for &index in &indices {
+            let sources = dependencies[index]
+                .iter()
+                .filter_map(|&source| local.get(source).copied().flatten())
+                .collect::<Vec<_>>();
+            bus.native_dependencies(local[index].expect("registered graph node"), sources)?;
+            // Inputs on another bus change there: keep asking such a node.
+            if let Some(inputs) = deadline_inputs[index].take()
+                && let Some(sources) = inputs
+                    .iter()
+                    .map(|&source| local.get(source).copied().flatten())
+                    .collect::<Option<Vec<_>>>()
+            {
+                bus.deadline_inputs(local[index].expect("registered graph node"), sources)?;
+            }
+        }
         Ok(bus)
     }
     pub fn new(mode: Mode) -> Self {
@@ -418,9 +845,12 @@ impl Bus {
             transactions: None,
             continuation: None,
             windows: vec![],
+            measure_accesses: std::env::var("FUJIMOD_DEVICE_COSTS").ok().as_deref() != Some("0"),
+            perf_offset: 0,
             pages: BTreeMap::new(),
             dependents: vec![],
             mode,
+            cpu_discovery: mode == Mode::Discovery,
             continue_refusals: false,
             pending_pcs: vec![],
             skipped_deadlines: BTreeMap::new(),
@@ -431,7 +861,18 @@ impl Bus {
             wake_queue: vec![],
             visited: vec![],
             wake_generation: 0,
+            pass_deadlines: vec![],
+            pass: None,
+            known: KnownDeadlines::default(),
+            deferred: None,
+            deferred_asked: vec![],
+            external_sources: BTreeSet::new(),
+            external_wakes: BTreeSet::new(),
+            interrupt_observers: vec![],
         }
+    }
+    fn perf_device_id(&self, local: usize) -> u16 {
+        u16::try_from(self.perf_offset + local).unwrap_or(u16::MAX)
     }
     pub fn inputs_changed(&mut self, device: usize) -> Result<(), String> {
         if device >= self.len() {
@@ -440,8 +881,95 @@ impl Bus {
         self.touch(device);
         Ok(())
     }
+    /// Mark devices whose changes must wake an explicit dependent in another bus.
+    pub fn external_sources(&mut self, sources: impl IntoIterator<Item = usize>) {
+        self.external_sources.extend(sources);
+    }
+    /// Tell the observing devices that a guest access to the interrupt
+    /// controller completed at `now`; returns whether a deadline may have
+    /// changed. Only the observers are touched: nothing else saw a change.
+    pub(super) fn interrupt_controller_accessed(
+        &mut self,
+        now: u64,
+        quiet: &dyn Fn(u32) -> bool,
+    ) -> bool {
+        let mut changed = false;
+        for index in 0..self.interrupt_observers.len() {
+            let id = self.interrupt_observers[index];
+            if self.windows[id]
+                .device
+                .interrupt_controller_accessed(now, quiet)
+            {
+                self.touch(id);
+                changed = true;
+            }
+        }
+        changed
+    }
+    pub(super) fn has_external_wakes(&self) -> bool {
+        !self.external_wakes.is_empty()
+    }
+    /// Sources changed since the last drain, for cross-domain relaying.
+    pub fn take_external_wakes(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.external_wakes)
+            .into_iter()
+            .collect()
+    }
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+    /// Whether device `id` owns the whole access.
+    pub fn window_contains(&self, id: usize, address: u64, size: u8) -> bool {
+        self.window_contains_range(id, address, u64::from(size))
+    }
+    fn window_contains_range(&self, id: usize, address: u64, bytes: u64) -> bool {
+        self.windows.get(id).is_some_and(|window| {
+            window.mappings.iter().any(|mapping| {
+                address >= mapping.base
+                    && address
+                        .checked_add(bytes)
+                        .is_some_and(|end| end <= mapping.base + mapping.size)
+            })
+        })
+    }
+    /// Whether any device owns this whole access.
+    pub fn contains(&self, address: u64, size: u8) -> bool {
+        self.contains_range(address, usize::from(size))
+    }
+    /// Whether any device owns the whole byte range.
+    pub fn contains_range(&self, address: u64, bytes: usize) -> bool {
+        let Ok(bytes) = u64::try_from(bytes) else {
+            return false;
+        };
+        self.pages.get(&(address >> 20)).is_some_and(|pages| {
+            pages[((address >> 12) & 255) as usize]
+                .iter()
+                .copied()
+                .any(|id| self.window_contains_range(id, address, bytes))
+        })
+    }
+    /// Every device mapping's half-open physical extent, sorted.
+    pub(super) fn declared_ranges(&self) -> Vec<(u64, u64)> {
+        let mut ranges = self
+            .windows
+            .iter()
+            .flat_map(|window| window.mappings.iter())
+            .filter_map(|mapping| {
+                mapping
+                    .base
+                    .checked_add(mapping.size)
+                    .map(|end| (mapping.base, end))
+            })
+            .collect::<Vec<_>>();
+        ranges.sort_unstable();
+        ranges
+    }
+    pub(super) fn enable_mmio_discovery(&mut self) -> Result<(), String> {
+        if self.mode != Mode::Strict {
+            return Err("MMIO discovery requires a strict starting point".into());
+        }
+        self.mode = Mode::Discovery;
+        self.continue_refusals(true)
     }
     pub fn continue_refusals(&mut self, enabled: bool) -> Result<(), String> {
         if enabled && self.mode != Mode::Discovery {
@@ -458,7 +986,9 @@ impl Bus {
             model: model.map(Into::into),
             ..Unknown::default()
         });
-        if row.count == 0 {
+        // A clock fault already has the issuing PC, including when a
+        // processor domain cannot observe peer PCs.
+        if row.count == 0 && site.kind != UNCLOCKED_MMIO {
             self.pending_pcs.push(site.clone());
         }
         row.count += 1;
@@ -508,10 +1038,9 @@ impl Bus {
         }
         Ok(())
     }
-    fn deadline(&self, id: usize, now: u64) -> Option<u64> {
-        self.windows[id]
-            .device
-            .next_deadline(now)
+    fn deadline(&mut self, id: usize, now: u64) -> Option<u64> {
+        self.known
+            .next(&*self.windows[id].device, id, now)
             .filter(|at| *at > now || self.skipped_deadlines.get(&id) != Some(at))
     }
     pub fn len(&self) -> usize {
@@ -526,24 +1055,98 @@ impl Bus {
             && self
                 .continuation
                 .as_ref()
-                .is_none_or(|stops| stops.borrow().devices.is_empty())
+                .is_none_or(|stops| super::continuation::lock(stops).devices.is_empty())
     }
+    #[cfg(not(target_os = "emscripten"))]
+    pub(super) fn worker_routes(&self, base: u64, bytes: usize) -> Vec<super::parallel_bus::Route> {
+        let end = base.saturating_add(bytes as u64);
+        self.windows
+            .iter()
+            .enumerate()
+            .flat_map(|(id, node)| {
+                node.mappings
+                    .iter()
+                    .filter(move |mapping| mapping.base < end && base < mapping.base + mapping.size)
+                    .map(move |mapping| super::parallel_bus::Route {
+                        mapping: *mapping,
+                        id,
+                        target: node.device.worker.clone(),
+                        bus_view: node.bus_view,
+                    })
+            })
+            .collect()
+    }
+
+    /// Keep the whole bus on the board when a clock gate is registered.
+    /// Clock writes and gated accesses then share ordinary dispatch and its
+    /// fault ledger. Worker ports can only serve devices they have borrowed.
+    #[cfg(not(target_os = "emscripten"))]
+    #[must_use]
+    pub(super) fn try_lend_worker_devices(&mut self) -> bool {
+        if self.windows.iter().any(|node| !node.clock_gates.is_empty()) {
+            return false;
+        }
+        self.known.forget();
+        for node in self
+            .windows
+            .iter_mut()
+            .filter(|node| !node.mappings.is_empty())
+        {
+            node.device.lend();
+        }
+        true
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
+    pub(super) fn recover_worker_devices(&mut self) -> Vec<usize> {
+        let mut sources = Vec::new();
+        for id in 0..self.windows.len() {
+            let node = &mut self.windows[id];
+            if !node.mappings.is_empty() && node.device.recover() {
+                self.touch(id);
+                if !self.dependents[id].is_empty() {
+                    sources.push(id);
+                }
+                for index in 0..self.dependents[id].len() {
+                    self.touch(self.dependents[id][index]);
+                }
+            }
+        }
+        self.known.forget();
+        sources
+    }
+
     /// Published reads that fall inside this CPU's physical MMIO mapping.
     /// Device declarations are relative to their registered windows; return
     /// offsets relative to the requested mapping for the CPU backend.
     pub(super) fn fast_reads(&self, physical_base: u64, bytes: usize) -> Vec<(u64, FastReadValue)> {
+        self.fast_reads_for(physical_base, bytes, false)
+    }
+    pub(super) fn fast_reads_for(
+        &self,
+        physical_base: u64,
+        bytes: usize,
+        windowed: bool,
+    ) -> Vec<(u64, FastReadValue)> {
         let Some(physical_end) = physical_base.checked_add(bytes as u64) else {
             return Vec::new();
         };
         let mut reads = Vec::new();
         for node in &self.windows {
             for mapping in &node.mappings {
+                // Published reads bypass ordinary dispatch and its fault ledger.
+                if node.clock_gate(mapping.base).is_some() {
+                    continue;
+                }
                 let Some(mapping_end) = mapping.base.checked_add(mapping.size) else {
                     continue;
                 };
-                for FastReadWord { offset, value } in
+                let published = if windowed {
+                    node.device.windowed_fast_reads(mapping.base, mapping.size)
+                } else {
                     node.device.fast_reads(mapping.base, mapping.size)
-                {
+                };
+                for FastReadWord { offset, value } in published {
                     let Some(address) = mapping.base.checked_add(offset) else {
                         continue;
                     };
@@ -563,6 +1166,39 @@ impl Bus {
             }
         }
         reads.sort_by_key(|(offset, _)| *offset);
+        reads
+    }
+    /// Every published read on this bus, with its absolute physical address.
+    pub(super) fn declared_fast_reads(&self) -> Vec<(u64, FastReadValue)> {
+        let mut reads = Vec::new();
+        for node in &self.windows {
+            for mapping in &node.mappings {
+                if node.clock_gate(mapping.base).is_some() {
+                    continue;
+                }
+                let Some(mapping_end) = mapping.base.checked_add(mapping.size) else {
+                    continue;
+                };
+                for FastReadWord { offset, value } in
+                    node.device.fast_reads(mapping.base, mapping.size)
+                {
+                    let width = value.width();
+                    let (Some(address), Some(end)) = (
+                        mapping.base.checked_add(offset),
+                        mapping
+                            .base
+                            .checked_add(offset)
+                            .and_then(|a| a.checked_add(width)),
+                    ) else {
+                        continue;
+                    };
+                    if offset.is_multiple_of(width) && end <= mapping_end {
+                        reads.push((address, value));
+                    }
+                }
+            }
+        }
+        reads.sort_by_key(|(address, _)| *address);
         reads
     }
     pub fn register(
@@ -588,6 +1224,9 @@ impl Bus {
     }
     fn insert(&mut self, mappings: Vec<Mapping>, device: Box<dyn Device>) -> usize {
         let id = self.windows.len();
+        if device.observes_interrupt_controller() {
+            self.interrupt_observers.push(id);
+        }
         for m in &mappings {
             for page in m.base >> 12..=(m.base + m.size - 1) >> 12 {
                 let candidates = &mut self
@@ -602,26 +1241,80 @@ impl Bus {
         }
         self.windows.push(Window {
             mappings,
+            #[cfg(target_os = "emscripten")]
             device,
+            #[cfg(not(target_os = "emscripten"))]
+            device: super::parallel_bus::DeviceSlot::new(device, self.measure_accesses),
+            access_cost: Default::default(),
             native_dependencies: vec![],
+            clock_gates: vec![],
+            bus_view: None,
         });
         self.dependents.push(vec![]);
         self.dirty.push(false);
         self.visited.push(0);
+        self.pass_deadlines.push((0, None));
+        self.known.push();
         // Each node enters these buffers at most once per refresh/wakeup.
         // Reserve during construction, never in guest-driven device dispatch.
         self.touched
             .reserve(self.windows.len() - self.touched.len());
         self.wake_queue
             .reserve(self.windows.len() - self.wake_queue.len());
+        self.deferred_asked
+            .reserve(self.windows.len() - self.deferred_asked.len());
         self.touch(id);
         id
     }
+    /// Mark a node whose model may have changed for the next refresh.
     fn touch(&mut self, id: usize) {
+        self.touch_local(id);
+        self.mark_external(id);
+    }
+    /// `touch` without owing models on other buses a wake.
+    fn touch_local(&mut self, id: usize) {
+        self.mark_deferred();
+        self.pass = None;
+        self.known.changed(id);
+        self.mark_local(id);
+    }
+    /// Refresh this node's deadline without waking models on other buses.
+    fn mark_local(&mut self, id: usize) {
         if !self.dirty[id] {
             self.dirty[id] = true;
             self.touched.push(id);
         }
+    }
+    #[inline]
+    fn mark_external(&mut self, id: usize) {
+        if !self.external_sources.is_empty() && self.external_sources.contains(&id) {
+            self.external_wakes.insert(id);
+        }
+    }
+    /// Add the marks of a deferred wake pass, as the pass would have.
+    fn mark_deferred(&mut self) {
+        self.deferred_asked.clear();
+        if let Some((source, _)) = self.deferred.take() {
+            for index in 0..self.dependents[source].len() {
+                let id = self.dependents[source][index];
+                if id != source {
+                    self.mark_local(id);
+                }
+            }
+        }
+    }
+    /// `touched` and `dirty` with the marks of a deferred wake pass.
+    fn marks(&self) -> (Vec<usize>, Vec<bool>) {
+        let (mut touched, mut dirty) = (self.touched.clone(), self.dirty.clone());
+        if let Some((source, _)) = self.deferred {
+            for &id in &self.dependents[source] {
+                if id != source && !dirty[id] {
+                    dirty[id] = true;
+                    touched.push(id);
+                }
+            }
+        }
+        (touched, dirty)
     }
     /// A native model consumes state changed by these causing models. A
     /// guest access or due effect on a source checks the dependent's deadline.
@@ -645,6 +1338,37 @@ impl Bus {
         }
         self.windows[device].native_dependencies = sources;
         Ok(())
+    }
+    /// Only `device`'s own changes and those of `sources` change its
+    /// deadline (see `DeviceGraph::deadline_inputs`), so a wake pass or
+    /// refresh may reuse the deadline it last asked for until one changes.
+    pub fn deadline_inputs(&mut self, device: usize, sources: Vec<usize>) -> Result<(), String> {
+        if device >= self.len()
+            || sources.iter().any(|&s| s >= self.len() || s == device)
+            || sources.iter().copied().collect::<BTreeSet<_>>().len() != sources.len()
+        {
+            return Err("invalid device deadline inputs".into());
+        }
+        for &input in std::iter::once(&device).chain(&sources) {
+            self.known.observers[input].push(device);
+        }
+        self.known.inputs[device] = Some(std::iter::once(device).chain(sources).collect());
+        self.known.asked[device] = None;
+        self.known.ended += 1;
+        self.known.steady[device] = false;
+        Ok(())
+    }
+    /// The owner of this bus keeps the deadlines `changed_deadlines` reports
+    /// and changes one otherwise only when it fires (`event` touches that
+    /// node) or through `owner_cleared_deadlines`. A refresh then leaves out
+    /// a node whose deadline it would report unchanged.
+    pub(super) fn owner_keeps_deadlines(&mut self) {
+        self.known.owner_keeps = true;
+    }
+    /// The owner dropped the deadlines it kept.
+    pub(super) fn owner_cleared_deadlines(&mut self) {
+        self.known.ended += 1;
+        self.known.steady.fill(false);
     }
     fn outcome(cx: &mut Cx<'_>) -> Result<bool, String> {
         if cx.is_unmodeled() {
@@ -749,6 +1473,200 @@ impl Bus {
         }
         result
     }
+    /// The register supplied the value at the settled bus tick. Its ordinary
+    /// access would still wake dependent devices and refresh their deadlines.
+    pub(super) fn finish_published_read(
+        &mut self,
+        host: &mut dyn Host,
+        address: u64,
+        size: u8,
+    ) -> Result<(), String> {
+        let source = self
+            .window_at(address, size)
+            .ok_or("published MMIO mapping disappeared")?;
+        let sample = self.windows[source]
+            .access_cost
+            .begin(self.measure_accesses);
+        self.touch(source);
+        self.windows[source].access_cost.end(sample);
+        self.wake_dependents(host, source)
+    }
+    pub(super) fn project_read(
+        &mut self,
+        address: u64,
+        size: u8,
+        at: u64,
+        deadlines: &[Option<u64>],
+    ) -> Option<ProjectedRead> {
+        self.mark_deferred();
+        if !matches!(size, 1 | 2 | 4 | 8) || !self.loop_window() || !self.touched.is_empty() {
+            return None;
+        }
+        let device = self.window_at(address, size)?;
+        let node = &self.windows[device];
+        if node.clock_gate(address).is_some() {
+            return None;
+        }
+        let value = node.device.read_without_advance(address, size, at)?;
+        // The ordinary read would wake each direct dependent. The proposed
+        // read can do that cheaply only when none is due and its published
+        // deadline would not change at this precise tick.
+        let device_limit = self.windows[device]
+            .device
+            .projected_value_until(address, size);
+        let mut valid_before = device_limit.map_or(at, |validity| {
+            validity
+                .before
+                .min(validity.countdown_expiry.unwrap_or(u64::MAX))
+        });
+        // Host-only: a steady dependent would answer with the deadline it
+        // was last asked for (`KnownDeadlines::steady_answer`), so the many
+        // dependents of an XP4 model are not each asked again on every read.
+        let steady = self.known.steady_at(at);
+        for index in 0..self.dependents[device].len() {
+            let dependent = self.dependents[device][index];
+            let (deadline, kept) = match self.known.steady_answer(steady, dependent) {
+                Some(kept) => {
+                    debug_assert_eq!(kept, self.deadline(dependent, at));
+                    (kept, true)
+                }
+                None => (self.deadline(dependent, at), false),
+            };
+            if deadline != deadlines[dependent] || deadline.is_some_and(|due| due <= at) {
+                return None;
+            }
+            // Every deadline that reaches here is after `at`, so a validity
+            // that ends at `at` stays there whatever the dependent answers:
+            // an unstable one sets it to `at`, a stable one keeps the smaller.
+            if valid_before == at {
+                continue;
+            }
+            // A steady dependent's deadline is stable by its declaration
+            // (`deadline_inputs`): until one of its inputs changes, a read
+            // at any later tick before that deadline is given the same
+            // kept answer. Only the others are asked.
+            if !kept && !self.windows[dependent].device.future_deadline_is_stable() {
+                valid_before = at;
+            } else if let Some(deadline) = deadline {
+                valid_before = valid_before.min(deadline);
+            }
+        }
+        self.remember_quiet_reads(device, 1);
+        let mask = u64::MAX >> (64 - u32::from(size) * 8);
+        Some(ProjectedRead {
+            value: value & mask,
+            device,
+            valid_before,
+            model_validity: device_limit,
+        })
+    }
+    /// Whether repeated reads of this register in a poll loop may be left
+    /// out (`Device::poll_stable`). Never while accesses are logged or outside
+    /// strict mode.
+    pub fn poll_stable(&self, address: u64, size: u8) -> bool {
+        self.transactions.is_none()
+            && self.mode == Mode::Strict
+            && self.window_at(address, size).is_some_and(|id| {
+                let node = &self.windows[id];
+                node.clock_gate(address).is_none() && node.device.poll_stable(address, size)
+            })
+    }
+    /// The value a read of this register returns at `now`, and the first tick
+    /// at which it may return another one, when the model answers without
+    /// changing any state (`Device::read_without_advance`). Until that tick
+    /// only an access to the model or an event of the timeline can change it.
+    /// None also when a read could do more than return the value: its wake
+    /// pass asks a dependent whose deadline moves with the clock.
+    pub fn settled_read(&self, address: u64, size: u8, now: u64) -> Option<(u64, u64)> {
+        if self.transactions.is_some()
+            || self.mode != Mode::Strict
+            || !matches!(size, 1 | 2 | 4 | 8)
+        {
+            return None;
+        }
+        let device = self.window_at(address, size)?;
+        let node = &self.windows[device];
+        if node.clock_gate(address).is_some()
+            || !self.dependents[device]
+                .iter()
+                .all(|&id| self.windows[id].device.future_deadline_is_stable())
+        {
+            return None;
+        }
+        let validity = node.device.projected_value_until(address, size)?;
+        if validity.countdown_expiry.is_some() || validity.before <= now {
+            return None;
+        }
+        let value = node.device.read_without_advance(address, size, now)?;
+        Some((
+            value & (u64::MAX >> (64 - u32::from(size) * 8)),
+            validity.before,
+        ))
+    }
+    /// The model that answers an access, as `dispatch` finds it.
+    /// The device whose window answers every read of the 4 KiB page at
+    /// `page` and offers it for execution (`ExecuteInPlace`), with its epoch.
+    pub fn execute_in_place(&self, page: u64) -> Option<(usize, u64)> {
+        let id = self.window_at(page, 4)?;
+        if self.windows[id].clock_gate(page).is_some() {
+            return None;
+        }
+        self.windows[id]
+            .mappings
+            .iter()
+            .any(|m| page >= m.base && page + 0x1000 <= m.base + m.size)
+            .then_some(())?;
+        Some((id, self.execute_in_place_epoch(id)?))
+    }
+    /// The current epoch of an execute-in-place device.
+    pub fn execute_in_place_epoch(&self, id: usize) -> Option<u64> {
+        Some(self.windows.get(id)?.device.execute_in_place()?.epoch())
+    }
+    fn window_at(&self, address: u64, size: u8) -> Option<usize> {
+        let end = address.checked_add(size as u64)?;
+        self.pages.get(&(address >> 20)).and_then(|pages| {
+            pages[((address >> 12) & 255) as usize]
+                .iter()
+                .copied()
+                .find(|&id| {
+                    self.windows[id]
+                        .mappings
+                        .iter()
+                        .any(|m| address >= m.base && end <= m.base + m.size)
+                })
+        })
+    }
+    /// A poll loop fast-forward left `count` reads of a `poll_stable`
+    /// register out. Each would have run a wake pass that finds no dependent
+    /// due and marks the model and its dependents with a new generation.
+    /// Keep those marks as the reads would have left them, so a checkpoint
+    /// taken afterwards holds the same bytes.
+    pub fn left_out_reads(&mut self, address: u64, size: u8, count: u64) {
+        let Some(source) = self.window_at(address, size) else {
+            return;
+        };
+        self.remember_quiet_reads(source, count);
+    }
+    pub(super) fn remember_quiet_reads(&mut self, source: usize, count: u64) {
+        if count == 0 || self.dependents[source].is_empty() {
+            return;
+        }
+        self.mark_deferred();
+        self.wake_queue.clear();
+        let (generation, wrapped) = self.wake_generation.overflowing_add(count);
+        self.wake_generation = generation;
+        if wrapped || generation == 0 {
+            // The pass that wraps clears every mark and starts again at one.
+            self.visited.fill(0);
+            self.pass_deadlines.fill((0, None));
+            self.wake_generation = generation.wrapping_add(1);
+        }
+        self.visited[source] = self.wake_generation;
+        for index in 0..self.dependents[source].len() {
+            let id = self.dependents[source][index];
+            self.visited[id] = self.wake_generation;
+        }
+    }
     fn dispatch(
         &mut self,
         host: &mut dyn Host,
@@ -779,13 +1697,66 @@ impl Bus {
                     })
                 })
         });
+        let sample = index.and_then(|id| self.windows[id].access_cost.begin(self.measure_accesses));
+        if let Some(id) = index
+            && let Some(gate) = self.windows[id].clock_gate(address)
+            && !self.windows[id]
+                .device
+                .mmio_clock_ready(gate.mapping.base, host.now())
+        {
+            let stall = gate.stall;
+            let model = self.windows[id].device.name();
+            let message = format!("{} is unclocked", gate.block);
+            self.windows[id].access_cost.end(sample);
+            self.record_frontier(
+                host.now(),
+                Site {
+                    kind: UNCLOCKED_MMIO.into(),
+                    device: Some(id),
+                    phase: if value.is_some() { "write" } else { "read" }.into(),
+                    cpu: Some(cpu),
+                    pc,
+                    address: Some(address),
+                    size: Some(size),
+                    write: Some(value.is_some()),
+                    value: value.map(|value| value & mask),
+                    message: message.clone(),
+                },
+                Some(model),
+            );
+            return if stall {
+                Err(format!(
+                    "{message}: CPU{cpu} stalled at PC={pc:#x} accessing {address:#x}"
+                ))
+            } else {
+                Ok(0)
+            };
+        }
         let mut supported = false;
         let mut reason = None;
         let mut continuation = None;
+        let mut posted = Vec::new();
         if let Some(id) = index {
+            if self.mode == Mode::Strict
+                && value.is_none()
+                && let Some(result) =
+                    self.windows[id]
+                        .device
+                        .read_without_advance(address, size, host.now())
+            {
+                let started = fujimod_perf::device(
+                    self.perf_device_id(id),
+                    self.windows[id].device.name(),
+                    fujimod_perf::DevicePhase::AdvanceRead,
+                );
+                drop(started);
+                self.windows[id].access_cost.end(sample);
+                self.wake_dependents(host, id)?;
+                return Ok(result & mask);
+            }
             let publication = self.publication_before(id);
             let started = fujimod_perf::device(
-                u16::try_from(id).unwrap_or(u16::MAX),
+                self.perf_device_id(id),
                 self.windows[id].device.name(),
                 if value.is_some() {
                     fujimod_perf::DevicePhase::AdvanceWrite
@@ -794,10 +1765,11 @@ impl Bus {
                 },
             );
             self.touch(id);
+            let bus_view = self.windows[id].bus_view;
             let device = &mut self.windows[id].device;
             let mut phase = "advance";
             let outcome = (|| {
-                let mut cx = Cx::new(host, cpu, pc, id);
+                let mut cx = Cx::new(host, cpu, pc, id).with_bus_view(bus_view);
                 device.advance(&mut cx);
                 let mut supported = false;
                 if Self::outcome(&mut cx)? {
@@ -819,12 +1791,16 @@ impl Bus {
                 if !supported {
                     reason = cx.refusal().map(String::from);
                 }
+                posted = cx.take_posted_writes();
                 drop(cx);
                 if !supported && self.mode == Mode::Discovery {
                     phase = "continuation";
-                    let mut cx = Cx::new(host, cpu, pc, id);
+                    let mut cx = Cx::new(host, cpu, pc, id).with_bus_view(bus_view);
                     continuation =
                         device.discovery_access(&mut cx, address, size, value.map(|v| v & mask));
+                    if !cx.take_posted_writes().is_empty() {
+                        cx.fail("a discovery continuation cannot issue bus-master MMIO writes");
+                    }
                     if !Self::outcome(&mut cx)? {
                         reason = Some(format!(
                             "{}; continuation refused: {}",
@@ -837,6 +1813,8 @@ impl Bus {
                 Ok(supported)
             })();
             drop(started);
+            self.windows[id].access_cost.end(sample);
+            self.known.changed(id);
             self.publication_after(id, publication);
             supported = match outcome {
                 Ok(supported) => supported,
@@ -862,6 +1840,9 @@ impl Bus {
             };
             if supported || continuation.is_some() {
                 self.wake_dependents(host, id)?;
+            }
+            if supported {
+                self.perform_posted(host, pc, posted)?;
             }
         }
         if !supported {
@@ -924,7 +1905,7 @@ impl Bus {
             .deadline(device, host.now())
             .is_some_and(|t| t <= host.now());
         let started = fujimod_perf::device(
-            u16::try_from(device).unwrap_or(u16::MAX),
+            self.perf_device_id(device),
             self.windows[device].device.name(),
             if token.is_some() {
                 fujimod_perf::DevicePhase::Event
@@ -933,12 +1914,13 @@ impl Bus {
             },
         );
         let w = &mut self.windows[device];
-        let mut cx = Cx::new(host, usize::MAX, 0, device);
+        let mut cx = Cx::new(host, usize::MAX, 0, device).with_bus_view(w.bus_view);
         if let Some(token) = token {
             w.device.event(&mut cx, token);
         } else if due {
             w.device.advance(&mut cx);
         }
+        let posted = cx.take_posted_writes();
         // Keep the device's stated reason for an unmodeled event or deadline.
         let detail = cx.take_refusal();
         let outcome = if cx.is_unmodeled() {
@@ -948,6 +1930,7 @@ impl Bus {
         };
         drop(cx);
         drop(started);
+        self.known.changed(device);
         self.publication_after(device, publication);
         if outcome != Ok(true) {
             self.skip_refusal(
@@ -964,21 +1947,42 @@ impl Bus {
                     value: token,
                     message: String::new(),
                 },
-                outcome
-                    .err()
-                    .unwrap_or_else(|| {
-                        format!(
-                            "device event is unmodeled in {} (token {token:?}): {}",
-                            self.windows[device].device.name(),
-                            detail.as_deref().unwrap_or("no reason given")
-                        )
-                    }),
+                outcome.err().unwrap_or_else(|| {
+                    format!(
+                        "device event is unmodeled in {} (token {token:?}): {}",
+                        self.windows[device].device.name(),
+                        detail.as_deref().unwrap_or("no reason given")
+                    )
+                }),
             )?;
             return Ok(());
         }
-        self.wake_dependents(host, device)
+        self.wake_dependents(host, device)?;
+        self.perform_posted(host, 0, posted)
+    }
+    /// Bus-master MMIO writes a device queued with `Cx::post_mmio_write`, performed in
+    /// order as host-side accesses (CPU `usize::MAX`, the causing PC when known).
+    fn perform_posted(
+        &mut self,
+        host: &mut dyn Host,
+        pc: u64,
+        posted: Vec<fujimod_emulator_devices::PostedWrite>,
+    ) -> Result<(), String> {
+        for write in posted {
+            self.access(
+                host,
+                usize::MAX,
+                pc,
+                write.address,
+                write.size,
+                Some(write.value),
+            )?;
+        }
+        Ok(())
     }
     pub fn take_host_requests(&mut self) -> Vec<(usize, HostRequest)> {
+        self.pass = None;
+        self.known.forget();
         self.windows
             .iter_mut()
             .enumerate()
@@ -1007,12 +2011,17 @@ impl Bus {
         }
         let publication = self.publication_before(device);
         self.touch(device);
-        let mut cx = Cx::new(host, usize::MAX, 0, device);
+        let mut cx =
+            Cx::new(host, usize::MAX, 0, device).with_bus_view(self.windows[device].bus_view);
         let result = self.windows[device]
             .device
             .complete_host_request(&mut cx, id, result);
+        if !cx.take_posted_writes().is_empty() {
+            cx.fail("a host request completion cannot issue bus-master MMIO writes");
+        }
         let outcome = Self::outcome(&mut cx);
         drop(cx);
+        self.known.changed(device);
         self.publication_after(device, publication);
         result?;
         match outcome {
@@ -1022,61 +2031,145 @@ impl Bus {
         }
         self.wake_dependents(host, device)
     }
-    fn wake_dependents(&mut self, host: &mut dyn Host, source: usize) -> Result<(), String> {
+    /// A dependent on this bus was woken by a device on another bus.
+    pub(super) fn wake_external_dependent(
+        &mut self,
+        host: &mut dyn Host,
+        device: usize,
+    ) -> Result<(), String> {
+        if device >= self.len() {
+            return Err("external dependency targets absent device".into());
+        }
+        // The wake itself changes nothing here: refresh the dependent's
+        // deadline, but owe the other bus a wake only for an effect it ran.
+        self.touch_local(device);
+        if self
+            .deadline(device, host.now())
+            .is_some_and(|at| at <= host.now())
+            && self.advance_dependency(host, device)?
+        {
+            self.mark_external(device);
+        }
+        self.wake_dependents(host, device)
+    }
+    fn advance_dependency(&mut self, host: &mut dyn Host, id: usize) -> Result<bool, String> {
+        let mut cx = Cx::new(host, usize::MAX, 0, id).with_bus_view(self.windows[id].bus_view);
+        let started = fujimod_perf::device(
+            self.perf_device_id(id),
+            self.windows[id].device.name(),
+            fujimod_perf::DevicePhase::Dependency,
+        );
+        self.windows[id].device.advance(&mut cx);
+        if !cx.take_posted_writes().is_empty() {
+            cx.fail("a dependency wakeup cannot issue bus-master MMIO writes");
+        }
+        let outcome = Self::outcome(&mut cx);
+        drop(cx);
+        drop(started);
+        self.known.changed(id);
+        if outcome != Ok(true) {
+            self.skip_refusal(
+                host.now(),
+                Site {
+                    kind: "".into(),
+                    device: Some(id),
+                    phase: "dependency".into(),
+                    cpu: None,
+                    pc: 0,
+                    address: None,
+                    size: None,
+                    write: None,
+                    value: None,
+                    message: String::new(),
+                },
+                outcome
+                    .err()
+                    .unwrap_or_else(|| "dependent device effect is unmodeled".into()),
+            )?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+    pub(super) fn wake_dependents(
+        &mut self,
+        host: &mut dyn Host,
+        source: usize,
+    ) -> Result<(), String> {
+        if self.dependents[source].is_empty() {
+            return Ok(());
+        }
+        self.mark_deferred();
+        self.pass = None;
         self.wake_queue.clear();
         self.wake_generation = self.wake_generation.wrapping_add(1);
         if self.wake_generation == 0 {
             self.visited.fill(0);
+            self.pass_deadlines.fill((0, None));
             self.wake_generation = 1;
         }
+        let generation = self.wake_generation;
         self.wake_queue.push(source);
-        self.visited[source] = self.wake_generation;
+        self.visited[source] = generation;
+        let start = host.now();
+        // Only advancing a dependent can move the host clock: ask it again
+        // after each advance instead of for every dependent.
+        let mut now = start;
+        let mut quiet = true;
+        // A steady dependent is not due and keeps its deadline. While no
+        // dependent is due, the pass skips steady ones and defers its marks.
+        let first = source;
+        let mut deferred = self.known.steady_holds(start);
         while let Some(source) = self.wake_queue.pop() {
             for index in 0..self.dependents[source].len() {
                 let id = self.dependents[source][index];
-                if self.visited[id] == self.wake_generation {
+                if self.visited[id] == generation {
                     continue;
                 }
-                self.visited[id] = self.wake_generation;
-                self.touch(id);
-                if self
-                    .deadline(id, host.now())
-                    .is_some_and(|t| t <= host.now())
-                {
-                    let mut cx = Cx::new(host, usize::MAX, 0, id);
-                    let started = fujimod_perf::device(
-                        u16::try_from(id).unwrap_or(u16::MAX),
-                        self.windows[id].device.name(),
-                        fujimod_perf::DevicePhase::Dependency,
+                self.visited[id] = generation;
+                if !deferred {
+                    self.mark_local(id);
+                } else if self.known.steady[id] {
+                    debug_assert_eq!(
+                        self.known.asked[id].unwrap().deadline,
+                        self.windows[id].device.next_deadline(now),
+                        "stale steady deadline for node {id} at {now}"
                     );
-                    self.windows[id].device.advance(&mut cx);
-                    let outcome = Self::outcome(&mut cx);
-                    drop(cx);
-                    drop(started);
-                    if outcome != Ok(true) {
-                        self.skip_refusal(
-                            host.now(),
-                            Site {
-                                kind: "".into(),
-                                device: Some(id),
-                                phase: "dependency".into(),
-                                cpu: None,
-                                pc: 0,
-                                address: None,
-                                size: None,
-                                write: None,
-                                value: None,
-                                message: String::new(),
-                            },
-                            outcome
-                                .err()
-                                .unwrap_or_else(|| "dependent device effect is unmodeled".into()),
-                        )?;
+                    continue;
+                } else {
+                    self.deferred_asked.push(id);
+                }
+                let deadline = self.deadline(id, now);
+                if !deadline.is_some_and(|t| t <= now) {
+                    self.pass_deadlines[id] = (generation, deadline);
+                } else {
+                    if deferred {
+                        // Mark the dependents visited so far, in order.
+                        deferred = false;
+                        for visited in 0..=index {
+                            let id = self.dependents[source][visited];
+                            if id != first {
+                                self.mark_local(id);
+                            }
+                        }
+                    }
+                    quiet = false;
+                    let advanced = self.advance_dependency(host, id)?;
+                    now = host.now();
+                    if !advanced {
                         continue;
                     }
+                    self.mark_external(id);
                     self.wake_queue.push(id);
                 }
             }
+        }
+        if deferred {
+            self.deferred = Some((first, self.known.ended));
+        } else {
+            self.deferred_asked.clear();
+        }
+        if quiet && now == start {
+            self.pass = Some((generation, start));
         }
         Ok(())
     }
@@ -1086,25 +2179,87 @@ impl Bus {
     ) -> impl Iterator<Item = (usize, Option<u64>)> + '_ {
         // Stable node order retains deadline insertion order for simultaneous
         // changes, independent of which access first marked a node dirty.
-        self.touched.sort_unstable();
+        if let Some((_, ended)) = self.deferred
+            && !(self.known.steady_holds(now) && self.known.ended == ended)
+        {
+            self.mark_deferred();
+        }
+        if self.deferred.take().is_some() {
+            // A deferred pass marked every dependent it visited. The steady
+            // ones are still steady and would report the deadline their
+            // owner has: refresh the marked nodes and the ones it asked.
+            for &id in &self.deferred_asked {
+                if !self.dirty[id] {
+                    self.touched.push(id);
+                }
+            }
+            self.deferred_asked.clear();
+            self.touched.sort_unstable();
+        } else if self.touched.len() * 4 >= self.dirty.len() {
+            // A wake of many dependents (XP4 boards make every model depend on
+            // every other) marks most nodes: collect the marks in node order
+            // with one pass over the flags instead of sorting them. Each node
+            // is written and kept only when marked, without a branch per flag.
+            let (touched, dirty) = (&mut self.touched, &self.dirty);
+            touched.clear();
+            touched.resize(dirty.len(), 0);
+            let mut marked = 0;
+            for (id, &flag) in dirty.iter().enumerate() {
+                touched[marked] = id;
+                marked += usize::from(flag);
+            }
+            touched.truncate(marked);
+        } else {
+            if self.touched.len() > 1 {
+                self.touched.sort_unstable();
+            }
+        }
+        let pass = self
+            .pass
+            .take()
+            .filter(|&(generation, at)| generation == self.wake_generation && at == now)
+            .map(|(generation, _)| generation);
         let Self {
             touched,
             dirty,
             windows,
             skipped_deadlines,
+            pass_deadlines,
+            known,
+            external_sources,
             ..
         } = self;
         touched.drain(..).map(move |id| {
             dirty[id] = false;
-            let deadline = windows[id]
-                .device
-                .next_deadline(now)
-                .filter(|at| *at > now || skipped_deadlines.get(&id) != Some(at));
+            let mut current = || {
+                known
+                    .next(&*windows[id].device, id, now)
+                    .filter(|at| *at > now || skipped_deadlines.get(&id) != Some(at))
+            };
+            let deadline = match pass {
+                Some(generation) if pass_deadlines[id].0 == generation => {
+                    let checked = pass_deadlines[id].1;
+                    debug_assert_eq!(
+                        checked,
+                        current(),
+                        "wake pass deadline of node {id} went stale"
+                    );
+                    checked
+                }
+                _ => current(),
+            };
+            // A mark of an external source must reach its other bus.
+            if !external_sources.contains(&id) {
+                known.keep(id, now, deadline);
+            }
             (id, deadline)
         })
     }
     pub fn set_scene(&mut self, input: &Value) -> Result<(), String> {
         let mut consumed = false;
+        self.mark_deferred();
+        self.pass = None;
+        self.known.forget();
         for (id, w) in self.windows.iter_mut().enumerate() {
             if w.device.set_scene(input)? {
                 consumed = true;
@@ -1125,12 +2280,38 @@ impl Bus {
             value["state"] = w.device.save();
             value
         }).collect();
-        self.state_with_devices(Value::Array(devices))
+        let mut state = self.observation();
+        state["devices"] = Value::Array(devices);
+        state
     }
-    fn state_with_devices(&self, devices: Value) -> Value {
+    pub(super) fn export_state(
+        &self,
+        sink: &mut dyn fujimod_emulator_devices::state::export::Sink,
+    ) -> Result<Value, String> {
+        let devices = self
+            .windows
+            .iter()
+            .map(|w| {
+                Ok(json!({
+                    "windows": w.mappings, "kind": w.device.name(),
+                    "native_dependencies": w.native_dependencies,
+                    "state": w.device.export_state(sink)?,
+                }))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let mut state = self.observation();
+        state["devices"] = Value::Array(devices);
+        Ok(state)
+    }
+    pub(super) fn clock_faults(&self) -> Vec<Value> {
+        self.frontier(Some(UNCLOCKED_MMIO))
+    }
+
+    fn frontier(&self, kind: Option<&str>) -> Vec<Value> {
         let mut frontier = self
             .unknown
             .iter()
+            .filter(|(site, _)| kind.is_none_or(|kind| site.kind == kind))
             .map(|(site, r)| {
                 json!({
                     "first":r.first,"count":r.count,"tick":r.tick,"pcs":r.pcs,"model":r.model,
@@ -1141,13 +2322,17 @@ impl Bus {
             })
             .collect::<Vec<_>>();
         frontier.sort_by_key(|r| r["first"].as_u64().unwrap());
-        let mut state = json!({"mode":self.mode.name(),
+        frontier
+    }
+
+    pub(super) fn observation(&self) -> Value {
+        json!({"mode":self.mode.name(),
             "unmodeled":self.unknown.iter().filter(|(site,_)|site.kind=="unmodeled-mmio").map(|(site,r)|json!({"address":site.address,"pc":site.pc,"reads":r.reads,"writes":r.writes,"sizes":r.sizes,"cpus":r.cpus,"values":r.values,"values_omitted":r.values_omitted,"reasons":r.reasons})).collect::<Vec<_>>(),"discovery_shadow":self.shadow.iter().collect::<Vec<_>>(),
-            "continue_refusals":self.continue_refusals,"frontier":frontier});
-        state["devices"] = devices;
-        state
+            "continue_refusals":self.continue_refusals,"frontier":self.frontier(None)})
     }
     pub fn finish(&mut self) -> Result<(), String> {
+        self.pass = None;
+        self.known.forget();
         for w in &mut self.windows {
             w.device.finish()?;
         }
@@ -1157,6 +2342,64 @@ impl Bus {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn restored_bus_can_enter_mmio_discovery_only_one_way() {
+        let strict = Bus::new(Mode::Strict).checkpoint(None).unwrap();
+        let mut bus = Bus::new(Mode::Strict);
+        bus.restore_checkpoint(&strict).unwrap();
+        assert!(bus.continue_refusals(true).is_err());
+        bus.enable_mmio_discovery().unwrap();
+        assert_eq!(bus.mode(), Mode::Discovery);
+        assert!(!bus.cpu_discovery);
+        assert!(Bus::new(Mode::Discovery).cpu_discovery);
+        assert!(bus.enable_mmio_discovery().is_err());
+        bus.access(&mut Services, 0, 0x44, 0x1000, 4, None).unwrap();
+        let report = bus.observation();
+        assert_eq!(report["continue_refusals"], true);
+        assert_eq!(report["frontier"][0]["address"], 0x1000);
+        bus.capture_frontier_pcs(&[0x44]);
+        let exploratory = bus.checkpoint(None).unwrap();
+        assert!(bus.restore_checkpoint(&strict).is_err());
+        assert!(
+            Bus::new(Mode::Strict)
+                .restore_checkpoint(&exploratory)
+                .is_err()
+        );
+    }
+    #[test]
+    fn artifact_export_uses_direct_device_buffers_instead_of_legacy_json() {
+        use super::*;
+        use fujimod_emulator_devices::state::export;
+        struct LargeBuffer;
+        impl Device for LargeBuffer {
+            fn name(&self) -> &'static str {
+                "large-buffer"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                panic!("observational export")
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {
+                panic!("observational export")
+            }
+            fn save(&self) -> Value {
+                panic!("must not allocate the legacy JSON buffer")
+            }
+            fn export_state(&self, sink: &mut dyn export::Sink) -> Result<Value, String> {
+                Ok(json!({"bytes":export::bytes(sink, &[0xab; 1024])?}))
+            }
+        }
+        let mut bus = Bus::new(Mode::Strict);
+        bus.register(0x1000, 4, Box::new(LargeBuffer)).unwrap();
+        let before = bus.observation();
+        let mut sink = fujimod_emulator_devices::test_host::state_export::Memory::default();
+        let exported = bus.export_state(&mut sink).unwrap();
+        assert_eq!(sink.0, vec![0xab; 1024]);
+        assert_eq!(
+            sink.expand(exported)["devices"][0]["state"]["bytes"],
+            json!(vec![0xab; 1024])
+        );
+        assert_eq!(bus.observation(), before);
+    }
     #[test]
     fn checkpoints_cannot_reclassify_strict_and_discovery_execution() {
         for (mode, saved_mode) in [
@@ -1202,6 +2445,779 @@ mod tests {
         }
     }
     #[test]
+    fn refresh_after_a_wake_pass_reports_current_deadlines_in_node_order() {
+        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        // Dependents read their deadline from a port they share with the
+        // source, as XP4 models do; the source's writes move it.
+        struct Shared(Arc<AtomicU64>, u64);
+        impl Device for Shared {
+            fn name(&self) -> &'static str {
+                "shared-port"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, value: u64) {
+                self.0.store(value, Relaxed);
+            }
+            fn next_deadline(&self, _: u64) -> Option<u64> {
+                (self.1 != 0).then(|| self.0.load(Relaxed) + self.1)
+            }
+        }
+        let port = Arc::new(AtomicU64::new(100));
+        let mut bus = Bus::new(Mode::Strict);
+        let ids: Vec<usize> = (0..6u64)
+            .map(|n| {
+                bus.register(0x1000 * (n + 1), 4, Box::new(Shared(port.clone(), n)))
+                    .unwrap()
+            })
+            .collect();
+        for &device in &ids {
+            let sources = ids.iter().copied().filter(|&s| s != device).collect();
+            bus.native_dependencies(device, sources).unwrap();
+        }
+        let expect = |port: u64| -> Vec<(usize, Option<u64>)> {
+            ids.iter()
+                .map(|&id| (id, (id != 0).then_some(port + id as u64)))
+                .collect()
+        };
+        let _ = bus.changed_deadlines(7).count();
+        let mut host = Services;
+        // A read wakes every other model; the refresh reports what the pass
+        // found, in node order.
+        bus.access(&mut host, 0, 0, 0x3000, 4, None).unwrap();
+        assert_eq!(bus.changed_deadlines(7).collect::<Vec<_>>(), expect(100));
+        // A write through the source moves every dependent's deadline.
+        bus.access(&mut host, 0, 0, 0x1000, 4, Some(200)).unwrap();
+        assert_eq!(bus.changed_deadlines(7).collect::<Vec<_>>(), expect(200));
+        // A change after the pass (here an input to one model) makes the
+        // refresh ask every touched model again.
+        bus.access(&mut host, 0, 0, 0x2000, 4, None).unwrap();
+        port.store(300, Relaxed);
+        bus.inputs_changed(ids[1]).unwrap();
+        assert_eq!(bus.changed_deadlines(7).collect::<Vec<_>>(), expect(300));
+        // So does a pass at another tick.
+        bus.access(&mut host, 0, 0, 0x2000, 4, None).unwrap();
+        port.store(400, Relaxed);
+        assert_eq!(bus.changed_deadlines(8).collect::<Vec<_>>(), expect(400));
+    }
+    #[test]
+    fn declared_deadline_inputs_reuse_an_answer_until_an_input_changes() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+        // A model's deadline is its own word plus a port that another model
+        // writes; each answer it gives is counted.
+        struct Model {
+            own: u64,
+            port: Option<Arc<AtomicU64>>,
+            writes_port: bool,
+            asked: Arc<AtomicUsize>,
+        }
+        impl Device for Model {
+            fn name(&self) -> &'static str {
+                "model"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, value: u64) {
+                match &self.port {
+                    Some(port) if self.writes_port => port.store(value, Relaxed),
+                    _ => self.own = value,
+                }
+            }
+            fn next_deadline(&self, _: u64) -> Option<u64> {
+                self.asked.fetch_add(1, Relaxed);
+                let port = self.port.as_ref().map_or(0, |port| port.load(Relaxed));
+                (self.own != 0).then_some(self.own + port)
+            }
+        }
+        let port = Arc::new(AtomicU64::new(0));
+        let asked: Vec<_> = (0..4).map(|_| Arc::new(AtomicUsize::new(0))).collect();
+        let model = |n: usize, own, port: Option<&Arc<AtomicU64>>, writes_port| Model {
+            own,
+            port: port.cloned(),
+            writes_port,
+            asked: asked[n].clone(),
+        };
+        let mut bus = Bus::new(Mode::Strict);
+        // 0: own deadline only. 1: own word plus the port 2 writes.
+        // 2: writes the port. 3: undeclared, reads the port.
+        let ids = [
+            bus.register(0x1000, 4, Box::new(model(0, 20, None, false))),
+            bus.register(0x2000, 4, Box::new(model(1, 30, Some(&port), false))),
+            bus.register(0x3000, 4, Box::new(model(2, 0, Some(&port), true))),
+            bus.register(0x4000, 4, Box::new(model(3, 40, Some(&port), false))),
+        ]
+        .map(Result::unwrap);
+        for device in ids {
+            let sources = ids.iter().copied().filter(|&s| s != device).collect();
+            bus.native_dependencies(device, sources).unwrap();
+        }
+        bus.deadline_inputs(ids[0], vec![]).unwrap();
+        bus.deadline_inputs(ids[1], vec![ids[2]]).unwrap();
+        assert!(bus.deadline_inputs(ids[1], vec![ids[1]]).is_err());
+        assert!(bus.deadline_inputs(ids[1], vec![9]).is_err());
+        let _ = bus.changed_deadlines(7).count();
+        // Count asks per access for models 0 and 1. In debug builds a
+        // dependent is asked twice (wake and refresh), even on cache hits.
+        // The source only gets a refresh.
+        let counts = || [asked[0].swap(0, Relaxed), asked[1].swap(0, Relaxed)];
+        counts();
+        let expected = |normal, debug| {
+            if cfg!(debug_assertions) {
+                debug
+            } else {
+                normal
+            }
+        };
+        let access = |bus: &mut Bus, now: u64, address: u64, value: Option<u64>| {
+            bus.access(&mut At(now), 0, 0, address, 4, value).unwrap();
+            bus.changed_deadlines(now).collect::<Vec<_>>()
+        };
+        let deadlines = |own: u64, port: u64| {
+            vec![
+                (0, Some(own)),
+                (1, Some(30 + port)),
+                (2, None),
+                (3, Some(40 + port)),
+            ]
+        };
+        // In debug builds a hit also asks the model. Only a miss replaces
+        // the cached answer, so distinguish them by advancing the clock.
+        let asked_at = |bus: &Bus| [ids[0], ids[1]].map(|id| bus.known.asked[id].unwrap().at);
+        assert_eq!(asked_at(&bus), [7, 7]);
+        // A read of the undeclared model reuses both declared answers.
+        assert_eq!(access(&mut bus, 8, 0x4000, None), deadlines(20, 0));
+        assert_eq!(asked_at(&bus), [7, 7]);
+        assert_eq!(counts(), expected([0, 0], [2, 2]));
+        // Model 2 writes the port: model 1 lists it as an input.
+        assert_eq!(access(&mut bus, 9, 0x3000, Some(5)), deadlines(20, 5));
+        assert_eq!(asked_at(&bus), [7, 9]);
+        assert_eq!(counts(), expected([0, 1], [2, 2]));
+        // A write to model 0 invalidates only its own answer.
+        assert_eq!(access(&mut bus, 10, 0x1000, Some(25)), deadlines(25, 5));
+        assert_eq!(asked_at(&bus), [10, 9]);
+        assert_eq!(counts(), expected([1, 0], [1, 2]));
+        // Once the clock reaches an answer (model 0's 25, not model 1's 35),
+        // that model is asked again.
+        assert_eq!(access(&mut bus, 30, 0x4000, None), deadlines(25, 5));
+        assert_eq!(asked_at(&bus), [30, 9]);
+        let reached = counts();
+        assert!(reached[0] > 0);
+        assert_eq!(reached[1], usize::from(cfg!(debug_assertions)) * 2);
+        // Typed access to a model forgets every answer.
+        bus.device_dyn_mut(ids[3]).unwrap();
+        assert_eq!(access(&mut bus, 31, 0x4000, None), deadlines(25, 5));
+        assert_eq!(asked_at(&bus), [31, 31]);
+        assert_eq!(counts()[1], if cfg!(debug_assertions) { 2 } else { 1 });
+    }
+    #[test]
+    fn steady_deadlines_leave_marks_and_owner_deadlines_as_asking_every_model_does() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+        // The models of `declared_deadline_inputs_reuse_an_answer_until_an_input_changes`.
+        struct Model {
+            own: u64,
+            port: Option<Arc<AtomicU64>>,
+            writes_port: bool,
+            asked: Arc<AtomicUsize>,
+        }
+        impl Device for Model {
+            fn name(&self) -> &'static str {
+                "model"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, value: u64) {
+                match &self.port {
+                    Some(port) if self.writes_port => port.store(value, Relaxed),
+                    _ => self.own = value,
+                }
+            }
+            fn next_deadline(&self, _: u64) -> Option<u64> {
+                self.asked.fetch_add(1, Relaxed);
+                let port = self.port.as_ref().map_or(0, |port| port.load(Relaxed));
+                (self.own != 0).then_some(self.own + port)
+            }
+        }
+        // One bus whose owner keeps the reported deadlines, and one that asks
+        // every model on every pass; the same accesses reach both.
+        // One bus whose owner keeps the reported deadlines, and one that asks
+        // every model on every pass; the same steps reach both.
+        let mut sides = [true, false].map(|keeps| {
+            let port = Arc::new(AtomicU64::new(0));
+            let asked = Arc::new(AtomicUsize::new(0));
+            let model = |own, port: Option<&Arc<AtomicU64>>, writes_port| Model {
+                own,
+                port: port.cloned(),
+                writes_port,
+                asked: asked.clone(),
+            };
+            let mut bus = Bus::new(Mode::Strict);
+            let ids = [
+                bus.register(0x1000, 4, Box::new(model(20, None, false))),
+                bus.register(0x2000, 4, Box::new(model(30, Some(&port), false))),
+                bus.register(0x3000, 4, Box::new(model(0, Some(&port), true))),
+                bus.register(0x4000, 4, Box::new(model(40, Some(&port), false))),
+            ]
+            .map(Result::unwrap);
+            for device in ids {
+                let sources = ids.iter().copied().filter(|&s| s != device).collect();
+                bus.native_dependencies(device, sources).unwrap();
+            }
+            bus.deadline_inputs(ids[0], vec![]).unwrap();
+            bus.deadline_inputs(ids[1], vec![ids[2]]).unwrap();
+            bus.deadline_inputs(ids[2], vec![]).unwrap();
+            if keeps {
+                bus.owner_keeps_deadlines();
+            }
+            (bus, vec![None; 4])
+        });
+        type Step<'a> = &'a dyn Fn(&mut Bus, &mut Vec<Option<u64>>, u64);
+        // Their marks, visits and the changes their owners make must agree.
+        let step = |sides: &mut [(Bus, Vec<Option<u64>>); 2], now: u64, f: Step<'_>| {
+            let mut seen = vec![];
+            for (bus, kept) in sides.iter_mut() {
+                f(bus, kept, now);
+                let marks = (bus.marks(), bus.visited.clone(), bus.wake_generation);
+                let mut changed = vec![];
+                for (id, at) in bus.changed_deadlines(now) {
+                    if kept[id] != at {
+                        kept[id] = at;
+                        changed.push((id, at));
+                    }
+                }
+                seen.push((marks, changed, kept.clone()));
+            }
+            assert_eq!(seen[0], seen[1], "at {now}");
+            seen.remove(0).1
+        };
+        let access = |address: u64, value: Option<u64>| {
+            move |bus: &mut Bus, _: &mut Vec<Option<u64>>, now: u64| {
+                bus.access(&mut At(now), 0, 0, address, 4, value).unwrap();
+            }
+        };
+        assert_eq!(
+            step(&mut sides, 7, &|_, _, _| ()),
+            [(0, Some(20)), (1, Some(30)), (3, Some(40))]
+        );
+        assert_eq!(sides[0].0.known.steady, [true, true, true, false]);
+        assert_eq!(sides[1].0.known.steady, [false; 4]);
+        // A read of the undeclared model: its pass skips every declared one.
+        assert_eq!(step(&mut sides, 7, &access(0x4000, None)), []);
+        // A checkpoint between a pass and its refresh holds the same marks
+        // (`marks`), and a later pass adds its own after them.
+        for (bus, _) in &mut sides {
+            bus.access(&mut At(7), 0, 0, 0x4000, 4, None).unwrap();
+        }
+        assert!(sides[0].0.deferred.is_some());
+        assert_eq!(sides[0].0.marks(), sides[1].0.marks());
+        assert_eq!(step(&mut sides, 7, &|_, _, _| ()), []);
+        // The port changes model 1 and the undeclared model 3.
+        assert_eq!(
+            step(&mut sides, 8, &access(0x3000, Some(5))),
+            [(1, Some(35)), (3, Some(45))]
+        );
+        assert_eq!(
+            step(&mut sides, 9, &access(0x1000, Some(25))),
+            [(0, Some(25))]
+        );
+        // The clock reaches model 0's deadline, which the owner then fires.
+        step(&mut sides, 26, &access(0x4000, None));
+        step(&mut sides, 27, &|bus, kept, now| {
+            kept[0] = None;
+            bus.event(&mut At(now), 0, None).unwrap();
+        });
+        step(&mut sides, 28, &|bus, _, _| {
+            bus.device_dyn_mut(3).unwrap();
+        });
+        step(&mut sides, 29, &access(0x2000, None));
+        assert_eq!(
+            step(&mut sides, 29, &access(0x1000, Some(100))),
+            [(0, Some(100))]
+        );
+        // The owner drops what it kept; the next refresh reports it again.
+        step(&mut sides, 29, &|bus, kept, _| {
+            kept.fill(None);
+            bus.owner_cleared_deadlines();
+        });
+        assert_eq!(
+            step(&mut sides, 30, &access(0x4000, None)),
+            [(0, Some(100)), (1, Some(35)), (3, Some(45))]
+        );
+    }
+    #[test]
+    fn projected_read_reuses_steady_deadlines_as_asking_every_model_does() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+        // The models of `declared_deadline_inputs_reuse_an_answer_until_an_input_changes`,
+        // each readable without advancing.
+        struct Model {
+            own: u64,
+            port: Option<Arc<AtomicU64>>,
+            writes_port: bool,
+            asked: Arc<AtomicUsize>,
+        }
+        impl Device for Model {
+            fn name(&self) -> &'static str {
+                "model"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn read_without_advance(&self, _: u64, _: u8, _: u64) -> Option<u64> {
+                Some(7)
+            }
+            fn projected_value_until(
+                &self,
+                _: u64,
+                _: u8,
+            ) -> Option<fujimod_emulator_devices::bus::ReadValidity> {
+                Some(fujimod_emulator_devices::bus::ReadValidity {
+                    before: 200,
+                    countdown_expiry: None,
+                })
+            }
+            fn future_deadline_is_stable(&self) -> bool {
+                true
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, value: u64) {
+                match &self.port {
+                    Some(port) if self.writes_port => port.store(value, Relaxed),
+                    _ => self.own = value,
+                }
+            }
+            fn next_deadline(&self, _: u64) -> Option<u64> {
+                self.asked.fetch_add(1, Relaxed);
+                let port = self.port.as_ref().map_or(0, |port| port.load(Relaxed));
+                (self.own != 0).then_some(self.own + port)
+            }
+        }
+        // One bus whose owner keeps the reported deadlines, so its projected
+        // reads reuse steady answers, and one that asks through `deadline`
+        // for every dependent; the same steps reach both.
+        let mut sides = [true, false].map(|keeps| {
+            let port = Arc::new(AtomicU64::new(0));
+            let asked = Arc::new(AtomicUsize::new(0));
+            let model = |own, port: Option<&Arc<AtomicU64>>, writes_port| Model {
+                own,
+                port: port.cloned(),
+                writes_port,
+                asked: asked.clone(),
+            };
+            let mut bus = Bus::new(Mode::Strict);
+            let ids = [
+                bus.register(0x1000, 4, Box::new(model(20, None, false))),
+                bus.register(0x2000, 4, Box::new(model(30, Some(&port), false))),
+                bus.register(0x3000, 4, Box::new(model(0, Some(&port), true))),
+                bus.register(0x4000, 4, Box::new(model(40, Some(&port), false))),
+            ]
+            .map(Result::unwrap);
+            for device in ids {
+                let sources = ids.iter().copied().filter(|&s| s != device).collect();
+                bus.native_dependencies(device, sources).unwrap();
+            }
+            bus.deadline_inputs(ids[0], vec![]).unwrap();
+            bus.deadline_inputs(ids[1], vec![ids[2]]).unwrap();
+            bus.deadline_inputs(ids[2], vec![]).unwrap();
+            if keeps {
+                bus.owner_keeps_deadlines();
+            }
+            (bus, vec![None; 4], asked)
+        });
+        type Side = (Bus, Vec<Option<u64>>, Arc<AtomicUsize>);
+        // The owner takes every deadline a refresh reports.
+        let refresh = |sides: &mut [Side; 2], now: u64| {
+            for (bus, kept, _) in sides.iter_mut() {
+                for (id, at) in bus.changed_deadlines(now) {
+                    kept[id] = at;
+                }
+            }
+        };
+        // The read, the marks and the visits must agree; the result is the
+        // read's value, source and validity.
+        let project = |sides: &mut [Side; 2], address: u64, at: u64| {
+            let mut seen = vec![];
+            for (bus, kept, _) in sides.iter_mut() {
+                let read = bus
+                    .project_read(address, 4, at, kept)
+                    .map(|read| (read.value, read.device, read.valid_before));
+                seen.push((read, bus.marks(), bus.visited.clone(), bus.wake_generation));
+            }
+            assert_eq!(seen[0], seen[1], "at {at}");
+            seen.remove(0).0
+        };
+        let access = |sides: &mut [Side; 2], now: u64, address: u64, value: u64| {
+            for (bus, _, _) in sides.iter_mut() {
+                bus.access(&mut At(now), 0, 0, address, 4, Some(value))
+                    .unwrap();
+            }
+        };
+        refresh(&mut sides, 7);
+        assert_eq!(sides[0].1, [Some(20), Some(30), None, Some(40)]);
+        assert_eq!(sides[0].0.known.steady, [true, true, true, false]);
+        assert_eq!(sides[1].0.known.steady, [false; 4]);
+        // A read of model 2 asks undeclared model 3 on both buses.
+        // Only debug checks ask steady models 0 and 1.
+        let before = sides[0].2.load(Relaxed);
+        assert_eq!(project(&mut sides, 0x3000, 8), Some((7, 2, 20)));
+        let check = usize::from(cfg!(debug_assertions));
+        assert_eq!(sides[0].2.load(Relaxed), before + 1 + 2 * check);
+        assert_eq!(project(&mut sides, 0x3000, 19), Some((7, 2, 20)));
+        // The clock reaches model 0's deadline: no answer is reused, the
+        // model is asked, and the read is declined as it is due.
+        assert!(!sides[0].0.known.steady_at(20));
+        assert_eq!(project(&mut sides, 0x3000, 20), None);
+        access(&mut sides, 20, 0x1000, 100);
+        // A touched model declines the read until the refresh.
+        assert_eq!(project(&mut sides, 0x3000, 20), None);
+        refresh(&mut sides, 20);
+        assert_eq!(project(&mut sides, 0x3000, 21), Some((7, 2, 30)));
+        // The port moves models 1 and 3. A refresh whose deadlines the owner
+        // did not take leaves model 1 steady with a deadline its owner does
+        // not have: the read still compares them and declines.
+        access(&mut sides, 21, 0x3000, 5);
+        for (bus, kept, _) in sides.iter_mut() {
+            let changed: Vec<_> = bus.changed_deadlines(21).collect();
+            assert!(changed.contains(&(1, Some(35))) && changed.contains(&(3, Some(45))));
+            assert_eq!(*kept, [Some(100), Some(30), None, Some(40)]);
+        }
+        assert!(sides[0].0.known.steady[1]);
+        assert_eq!(project(&mut sides, 0x3000, 22), None);
+        for (_, kept, _) in sides.iter_mut() {
+            kept[1] = Some(35);
+            kept[3] = Some(45);
+        }
+        assert_eq!(project(&mut sides, 0x3000, 22), Some((7, 2, 35)));
+        assert_eq!(project(&mut sides, 0x1000, 23), Some((7, 0, 35)));
+        // Every answer the read reuses is the one `deadline` gives, without
+        // ending steadiness. Only debug checks ask the model again.
+        let (bus, _, asked) = &mut sides[0];
+        let mut reused = 0;
+        for at in 0..60 {
+            let steady = bus.known.steady_at(at);
+            // From the latest steady answer (asked at 21) to the earliest
+            // deadline a steady node has had since the bound was last
+            // recomputed (model 1's former 30): the bound is conservative.
+            assert_eq!(steady, (21..30).contains(&at), "at {at}");
+            for id in 0..4 {
+                let Some(kept) = bus.known.steady_answer(steady, id) else {
+                    continue;
+                };
+                let state = (
+                    asked.load(Relaxed) + check,
+                    bus.known.steady.clone(),
+                    bus.known.ended,
+                );
+                assert_eq!(kept, bus.deadline(id, at), "node {id} at {at}");
+                assert_eq!(
+                    state,
+                    (
+                        asked.load(Relaxed),
+                        bus.known.steady.clone(),
+                        bus.known.ended
+                    )
+                );
+                reused += 1;
+            }
+        }
+        assert_eq!(reused, 9 * 3);
+        // The owner drops what it kept: nothing is steady, and the read
+        // declines on a deadline its owner no longer has.
+        for (bus, kept, _) in sides.iter_mut() {
+            kept.fill(None);
+            bus.owner_cleared_deadlines();
+        }
+        assert_eq!(project(&mut sides, 0x3000, 24), None);
+        // A typed access forgets every answer. With the deadlines back at
+        // their owner and nothing steady, each model is asked on both buses.
+        for (bus, kept, _) in sides.iter_mut() {
+            bus.device_dyn_mut(3).unwrap();
+            let _ = bus.changed_deadlines(24).count();
+            *kept = vec![Some(100), Some(35), None, Some(45)];
+        }
+        assert_eq!(sides[0].0.known.steady, [false; 4]);
+        assert_eq!(project(&mut sides, 0x3000, 25), Some((7, 2, 35)));
+        assert_eq!(project(&mut sides, 0x3000, 35), None);
+    }
+    #[test]
+    fn projected_read_validity_is_the_same_for_every_mix_of_stable_dependents() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        // A source whose value holds until `limit`, and dependents that say
+        // whether their future deadline is stable.
+        struct Model {
+            limit: Option<u64>,
+            stable: bool,
+            deadline: Option<u64>,
+            asked: Arc<AtomicUsize>,
+        }
+        impl Device for Model {
+            fn name(&self) -> &'static str {
+                "model"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {}
+            fn read_without_advance(&self, _: u64, _: u8, _: u64) -> Option<u64> {
+                Some(7)
+            }
+            fn projected_value_until(
+                &self,
+                _: u64,
+                _: u8,
+            ) -> Option<fujimod_emulator_devices::bus::ReadValidity> {
+                self.limit
+                    .map(|before| fujimod_emulator_devices::bus::ReadValidity {
+                        before,
+                        countdown_expiry: None,
+                    })
+            }
+            fn future_deadline_is_stable(&self) -> bool {
+                self.asked.fetch_add(1, Relaxed);
+                self.stable
+            }
+            fn next_deadline(&self, _: u64) -> Option<u64> {
+                self.deadline
+            }
+        }
+        let at = 10;
+        let deadlines = [Some(40), None, Some(30)];
+        // The source's own limit: none, already past, at the read, between
+        // the read and the deadlines, and after them.
+        for limit in [None, Some(5), Some(10), Some(20), Some(100)] {
+            for mix in 0..8 {
+                let stable = [mix & 1 != 0, mix & 2 != 0, mix & 4 != 0];
+                let asked = Arc::new(AtomicUsize::new(0));
+                let mut bus = Bus::new(Mode::Strict);
+                let source = bus
+                    .register(
+                        0x1000,
+                        4,
+                        Box::new(Model {
+                            limit,
+                            stable: true,
+                            deadline: None,
+                            asked: asked.clone(),
+                        }),
+                    )
+                    .unwrap();
+                let mut kept = vec![None];
+                for index in 0..3 {
+                    let id = bus
+                        .register(
+                            0x2000 + index as u64 * 0x1000,
+                            4,
+                            Box::new(Model {
+                                limit: None,
+                                stable: stable[index],
+                                deadline: deadlines[index],
+                                asked: asked.clone(),
+                            }),
+                        )
+                        .unwrap();
+                    bus.native_dependencies(id, vec![source]).unwrap();
+                    kept.push(deadlines[index]);
+                }
+                let _ = bus.changed_deadlines(0).count();
+                let before = bus.wake_generation;
+                let read = bus.project_read(0x1000, 4, at, &kept).unwrap();
+                // As asking every dependent in order gives it.
+                let mut expected = limit.unwrap_or(at);
+                for index in 0..3 {
+                    if !stable[index] {
+                        expected = at;
+                    } else if let Some(deadline) = deadlines[index] {
+                        expected = expected.min(deadline);
+                    }
+                }
+                assert_eq!(
+                    (read.value, read.device, read.valid_before),
+                    (7, source, expected),
+                    "limit {limit:?}, stable {stable:?}"
+                );
+                assert_eq!(bus.wake_generation, before + 1);
+                assert_eq!(bus.visited, [before + 1; 4]);
+                assert!(bus.touched.is_empty());
+                // No dependent is asked once the validity ends at the read.
+                let first_at = if limit.unwrap_or(at) == at {
+                    0
+                } else {
+                    stable
+                        .iter()
+                        .position(|stable| !stable)
+                        .map_or(3, |i| i + 1)
+                };
+                assert_eq!(asked.load(Relaxed), first_at);
+            }
+        }
+    }
+    #[test]
+    fn projected_read_validity_covers_steady_dependents_and_every_tick_in_it_reads_the_same() {
+        // Dependents that do not call their deadline stable. One declares
+        // what changes its deadline; the bus then knows the answer holds.
+        struct Model(Option<u64>);
+        impl Device for Model {
+            fn name(&self) -> &'static str {
+                "model"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, value: u64) {
+                self.0 = Some(value);
+            }
+            fn read_without_advance(&self, _: u64, _: u8, _: u64) -> Option<u64> {
+                Some(7)
+            }
+            fn projected_value_until(
+                &self,
+                _: u64,
+                _: u8,
+            ) -> Option<fujimod_emulator_devices::bus::ReadValidity> {
+                Some(fujimod_emulator_devices::bus::ReadValidity {
+                    before: 200,
+                    countdown_expiry: None,
+                })
+            }
+            fn next_deadline(&self, _: u64) -> Option<u64> {
+                self.0
+            }
+        }
+        // `declared`: which dependents declare their deadline inputs.
+        // `keeps`: whether the owner keeps deadlines, so they become steady.
+        let build = |declared: [bool; 2], keeps: bool| {
+            let mut bus = Bus::new(Mode::Strict);
+            let source = bus.register(0x1000, 4, Box::new(Model(None))).unwrap();
+            let first = bus.register(0x2000, 4, Box::new(Model(Some(60)))).unwrap();
+            let second = bus.register(0x3000, 4, Box::new(Model(Some(40)))).unwrap();
+            for (id, declared) in [(first, declared[0]), (second, declared[1])] {
+                bus.native_dependencies(id, vec![source]).unwrap();
+                if declared {
+                    bus.deadline_inputs(id, vec![]).unwrap();
+                }
+            }
+            if keeps {
+                bus.owner_keeps_deadlines();
+            }
+            let mut kept = vec![None; 3];
+            for (id, at) in bus.changed_deadlines(5) {
+                kept[id] = at;
+            }
+            assert_eq!(kept, [None, Some(60), Some(40)]);
+            (bus, kept)
+        };
+        let read = |bus: &mut Bus, kept: &[Option<u64>], at: u64| {
+            bus.project_read(0x1000, 4, at, kept)
+                .map(|read| (read.value, read.valid_before))
+        };
+        // Both steady: the validity reaches the earlier deadline.
+        let (mut bus, kept) = build([true, true], true);
+        assert_eq!(bus.known.steady, [false, true, true]);
+        assert_eq!(read(&mut bus, &kept, 10), Some((7, 40)));
+        // One undeclared, so asked and unstable: no validity past the read.
+        for declared in [[true, false], [false, true], [false, false]] {
+            let (mut bus, kept) = build(declared, true);
+            assert_eq!(read(&mut bus, &kept, 10), Some((7, 10)), "{declared:?}");
+        }
+        // Declared but not steady (the owner does not keep deadlines): asked.
+        let (mut bus, kept) = build([true, true], false);
+        assert_eq!(read(&mut bus, &kept, 10), Some((7, 10)));
+        // What the validity promises: a read at every tick inside it gives
+        // the same value, on this bus and on one that asks every model, and
+        // the first tick outside it is declined.
+        let (mut steady, kept) = build([true, true], true);
+        let (mut asking, _) = build([true, true], false);
+        let (_, before) = read(&mut steady, &kept, 10).unwrap();
+        assert_eq!(read(&mut asking, &kept, 10), Some((7, 10)));
+        for at in 10..before {
+            assert_eq!(read(&mut steady, &kept, at).map(|read| read.0), Some(7));
+            assert_eq!(read(&mut asking, &kept, at).map(|read| read.0), Some(7));
+            assert_eq!(steady.marks(), asking.marks());
+            assert_eq!(steady.visited, asking.visited);
+        }
+        assert_eq!(read(&mut steady, &kept, before), None);
+        assert_eq!(read(&mut asking, &kept, before), None);
+        // A change to a steady dependent ends its steadiness: until the
+        // refresh the read is declined, and after it the new deadline bounds
+        // the validity.
+        let (mut bus, mut kept) = build([true, true], true);
+        bus.access(&mut At(12), 0, 0, 0x3000, 4, Some(30)).unwrap();
+        assert_eq!(read(&mut bus, &kept, 13), None);
+        for (id, at) in bus.changed_deadlines(13) {
+            kept[id] = at;
+        }
+        assert_eq!(read(&mut bus, &kept, 14), Some((7, 30)));
+    }
+    /// A host at a chosen tick.
+    struct At(u64);
+    impl Host for At {
+        fn now(&self) -> u64 {
+            self.0
+        }
+        fn schedule(&mut self, _: usize, _: u64, _: u64) {
+            panic!("unexpected schedule")
+        }
+        fn set_irq(&mut self, _: u32, _: bool) {
+            panic!("unexpected IRQ")
+        }
+        fn raise_irq(&mut self, _: usize, _: u32) -> Result<(), String> {
+            panic!("unexpected IRQ")
+        }
+        fn ram_read(&self, _: u64, _: &mut [u8]) -> Result<(), String> {
+            panic!("unexpected DMA")
+        }
+        fn ram_write(&mut self, _: u64, _: &[u8]) -> Result<(), String> {
+            panic!("unexpected DMA")
+        }
+        fn record(&mut self, _: Record) {
+            panic!("unexpected record")
+        }
+    }
+    #[test]
+    fn projected_read_declines_when_it_would_change_a_dependency_deadline() {
+        struct Probe(bool);
+        impl Device for Probe {
+            fn name(&self) -> &'static str {
+                "projected-deadline-probe"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                7
+            }
+            fn read_without_advance(&self, _: u64, _: u8, _: u64) -> Option<u64> {
+                (!self.0).then_some(7)
+            }
+            fn projected_value_until(
+                &self,
+                _: u64,
+                _: u8,
+            ) -> Option<fujimod_emulator_devices::bus::ReadValidity> {
+                (!self.0).then_some(fujimod_emulator_devices::bus::ReadValidity {
+                    before: 200,
+                    countdown_expiry: None,
+                })
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {}
+            fn next_deadline(&self, now: u64) -> Option<u64> {
+                self.0.then_some(100 + now)
+            }
+        }
+
+        let mut bus = Bus::new(Mode::Strict);
+        let source = bus.register(0x1000, 4, Box::new(Probe(false))).unwrap();
+        let dependent = bus.register(0x2000, 4, Box::new(Probe(true))).unwrap();
+        bus.native_dependencies(dependent, vec![source]).unwrap();
+        let _ = bus.changed_deadlines(0).count();
+        let before = bus.wake_generation;
+        let read = bus.project_read(0x1000, 4, 0, &[None, Some(100)]).unwrap();
+        assert_eq!((read.value, read.valid_before), (7, 0));
+        assert_eq!(bus.wake_generation, before + 1);
+        assert_eq!(bus.visited, [before + 1; 2]);
+        assert!(bus.touched.is_empty());
+        assert!(bus.project_read(0x1000, 4, 1, &[None, Some(100)]).is_none());
+        assert_eq!(bus.wake_generation, before + 1);
+        assert!(bus.touched.is_empty());
+    }
+    #[test]
     fn state_capture_uses_complete_device_state_without_building_diagnostic_summaries() {
         struct Complete;
         impl Device for Complete {
@@ -1211,7 +3227,9 @@ mod tests {
             fn save(&self) -> Value {
                 panic!("discarded diagnostic allocation")
             }
-            fn checkpoint(&self) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
+            fn checkpoint(
+                &self,
+            ) -> Result<fujimod_emulator_devices::checkpoint::Checkpoint, String> {
                 fujimod_emulator_devices::checkpoint::Checkpoint::encode(
                     "complete",
                     &json!({"payload":[1,2,3],"pending":7}),
@@ -1258,6 +3276,112 @@ mod tests {
         assert!(bus.state_capture().unwrap_err().contains("incomplete"));
     }
 
+    #[test]
+    fn graph_domains_partition_devices_and_keep_cross_domain_dependencies() {
+        struct Sink;
+        impl Device for Sink {
+            fn name(&self) -> &'static str {
+                "sink"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {}
+        }
+        let mut graph = fujimod_emulator_devices::graph::DeviceGraph::new();
+        let encoder = graph.attach(Box::new(Sink));
+        let gpio = graph.register(0x1000, 0x10, Box::new(Sink)).unwrap();
+        graph.register(0x2000, 0x10, Box::new(Register(7))).unwrap();
+        graph.assign_domain(0x1000, 0x10, "m4").unwrap();
+        graph.depend_on(gpio, vec![encoder]).unwrap();
+        let buses = Bus::from_graph(Mode::Strict, graph).unwrap();
+        assert_eq!(buses.shared.len(), 2);
+        assert_eq!(buses.domains["m4"].len(), 1);
+        assert_eq!(buses.shared.perf_device_id(0), 0);
+        assert_eq!(buses.shared.perf_device_id(1), 1);
+        assert_eq!(buses.domains["m4"].perf_device_id(0), 2);
+        assert_eq!(
+            buses.slots,
+            [
+                DeviceSlot {
+                    domain: None,
+                    device: 0,
+                },
+                DeviceSlot {
+                    domain: Some("m4".into()),
+                    device: 0,
+                },
+                DeviceSlot {
+                    domain: None,
+                    device: 1,
+                },
+            ]
+        );
+        // The encoder's wake of the domain GPIO is a link, not a dropped
+        // dependency, and the shared bus records that it owes the relay.
+        assert_eq!(
+            buses.links,
+            [BusLink {
+                source: DeviceSlot {
+                    domain: None,
+                    device: 0,
+                },
+                dependent: DeviceSlot {
+                    domain: Some("m4".into()),
+                    device: 0,
+                },
+            }]
+        );
+        let (mut shared, seed, slots) = crate::board::domain::seed("m4", buses).unwrap();
+        assert_eq!(slots.len(), 3);
+        let seed = seed.expect("the graph selects the m4 domain");
+        assert_eq!(seed.device_count(), 1);
+        shared.inputs_changed(0).unwrap();
+        assert_eq!(shared.take_external_wakes(), [0]);
+        assert!(shared.contains(0x2000, 4));
+        assert!(!shared.contains(0x1000, 4));
+    }
+
+    #[test]
+    fn a_quiet_cross_domain_wake_does_not_echo_back_across_the_link() {
+        // Two models that consume each other's state across a domain
+        // boundary (an SPI controller and the peer on its lines) wake each
+        // other through the relay. A wake that changes nothing on this bus
+        // must not owe the other bus a wake, or the relay passes the same
+        // wake back and forth until its pass bound on every board turn.
+        struct Peer(bool);
+        impl Device for Peer {
+            fn name(&self) -> &'static str {
+                "peer"
+            }
+            fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+                0
+            }
+            fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, _: u64) {}
+            fn next_deadline(&self, now: u64) -> Option<u64> {
+                self.0.then_some(now)
+            }
+            fn advance(&mut self, _: &mut Cx<'_>) {
+                self.0 = false;
+            }
+        }
+        let mut graph = fujimod_emulator_devices::graph::DeviceGraph::new();
+        let domain = graph.register(0x1000, 0x10, Box::new(Peer(false))).unwrap();
+        let shared = graph.register(0x2000, 0x10, Box::new(Peer(false))).unwrap();
+        graph.assign_domain(0x1000, 0x10, "m4").unwrap();
+        graph.depend_on(domain, vec![shared]).unwrap();
+        graph.depend_on(shared, vec![domain]).unwrap();
+        let buses = Bus::from_graph(Mode::Strict, graph).unwrap();
+        let (mut bus, _seed, _slots) = crate::board::domain::seed("m4", buses).unwrap();
+        bus.take_external_wakes();
+        bus.wake_external_dependent(&mut Services, 0).unwrap();
+        assert!(bus.take_external_wakes().is_empty());
+        // A wake that runs the model's due effect still reaches the other bus.
+        bus.device_mut::<Peer>(0).unwrap().0 = true;
+        bus.wake_external_dependent(&mut Services, 0).unwrap();
+        assert_eq!(bus.take_external_wakes(), [0]);
+    }
+
     struct Register(u64);
     impl Device for Register {
         fn name(&self) -> &'static str {
@@ -1269,6 +3393,84 @@ mod tests {
         fn write(&mut self, _: &mut Cx<'_>, _: u64, _: u8, value: u64) {
             self.0 = value;
         }
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
+    #[test]
+    fn worker_device_loan_keeps_clock_gated_buses_on_the_board() {
+        use fujimod_emulator_devices::graph::DeviceGraph;
+
+        let mut graph = DeviceGraph::new();
+        let gated = graph.register(0x1000, 4, Box::new(Register(7))).unwrap();
+        graph.register(0x2000, 4, Box::new(Register(0))).unwrap();
+        graph
+            .gate_mmio(
+                gated,
+                ClockGate {
+                    block: "test register".into(),
+                    mapping: Mapping {
+                        base: 0x1000,
+                        size: 4,
+                    },
+                    stall: true,
+                },
+            )
+            .unwrap();
+        let mut bus = Bus::from_graph_one_bus(Mode::Strict, graph).unwrap();
+
+        assert!(!bus.try_lend_worker_devices());
+        assert!(
+            bus.windows
+                .iter()
+                .all(|window| window.device.board.is_some())
+        );
+    }
+
+    /// A bus master that, on any write, queues two writes to another window.
+    struct Master;
+    impl Device for Master {
+        fn name(&self) -> &'static str {
+            "master"
+        }
+        fn read(&mut self, _: &mut Cx<'_>, _: u64, _: u8) -> u64 {
+            0
+        }
+        fn write(&mut self, cx: &mut Cx<'_>, _: u64, _: u8, value: u64) {
+            cx.post_mmio_write(0x2000, 4, value);
+            cx.post_mmio_write(0x2000, 4, value + 1);
+        }
+    }
+
+    #[test]
+    fn posted_mmio_writes_reach_their_target_in_order_after_the_access() {
+        let mut bus = Bus::new(Mode::Strict);
+        bus.register(0x1000, 4, Box::new(Master)).unwrap();
+        let target = bus.register(0x2000, 4, Box::new(Register(0))).unwrap();
+        bus.observe_transactions(Some(8));
+        bus.access(&mut Services, 0, 0x40, 0x1000, 4, Some(5))
+            .unwrap();
+        assert_eq!(bus.device::<Register>(target).unwrap().0, 6);
+        let (rows, _) = bus.transactions();
+        let order: Vec<_> = rows.iter().map(|t| (t.cpu, t.address, t.value)).collect();
+        // The nested writes complete before the causing access is logged.
+        assert_eq!(
+            order,
+            [
+                (usize::MAX, 0x2000, 5),
+                (usize::MAX, 0x2000, 6),
+                (0, 0x1000, 5)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_posted_write_to_an_unowned_address_stops_strict_execution() {
+        let mut bus = Bus::new(Mode::Strict);
+        bus.register(0x1000, 4, Box::new(Master)).unwrap();
+        let error = bus
+            .access(&mut Services, 0, 0x40, 0x1000, 4, Some(5))
+            .unwrap_err();
+        assert!(error.contains("0x2000"), "{error}");
     }
 
     struct Transport {
@@ -1388,6 +3590,8 @@ mod tests {
     fn device_dispatch_observations_never_enter_guest_or_device_state() {
         let mut plain = Bus::new(Mode::Strict);
         let mut observed = Bus::new(Mode::Strict);
+        plain.measure_accesses = false;
+        observed.measure_accesses = true;
         for bus in [&mut plain, &mut observed] {
             bus.register(0x1000, 4, Box::new(Register(5))).unwrap();
         }
@@ -1398,6 +3602,19 @@ mod tests {
             );
             assert_eq!(plain.state(), observed.state());
         }
+        observed
+            .finish_published_read(&mut Services, 0x1000, 4)
+            .unwrap();
+        plain
+            .finish_published_read(&mut Services, 0x1000, 4)
+            .unwrap();
+        assert_eq!(plain.state(), observed.state());
+        assert!(plain.device_costs(None).is_empty());
+        let report = observed.device_costs(None);
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].base, Some(0x1000));
+        assert_eq!(report[0].accesses, 4);
+        assert_eq!(report[0].samples, 1);
     }
 
     #[test]
@@ -1552,7 +3769,7 @@ mod tests {
                 Box::new(Register(11)),
             )
             .unwrap();
-        let mut bus = Bus::from_graph(Mode::Strict, graph).unwrap();
+        let mut bus = Bus::from_graph(Mode::Strict, graph).unwrap().shared;
         assert_eq!(bus.len(), 1);
         assert_eq!(bus.pages[&0][1], vec![0]);
         bus.access(&mut Services, 0, 0, 0x1010, 4, Some(22))

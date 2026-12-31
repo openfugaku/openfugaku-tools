@@ -3,12 +3,18 @@ node = "26.12.0"
 pnpm = "12.18.0"
 python = "3.14.8"
 uv = "0.13.1"
+mr-boxington = "2.5.1"
 # The pinned nightly supplies rust-src for the Wasm build and is the one
 # toolchain for native builds, formatting and Clippy.
 rust = [
-  { version = "nightly-2026-10-10", profile = "minimal",
-    components = ["rust-src", "rustfmt", "clippy", "llvm-tools"],
-    targets = ["wasm32-unknown-unknown"] },
+  { version = "nightly-2026-10-10", profile = "minimal", mr_boxington = true, components = [
+    "rust-src",
+    "rustfmt",
+    "clippy",
+    "llvm-tools",
+  ], targets = [
+    "wasm32-unknown-unknown",
+  ] },
 ]
 emsdk = "6.0.13"
 cmake = "4.4.4"
@@ -21,15 +27,24 @@ ninja = "1.13.2"
 "conda:protobuf" = "7.36.2"
 "cargo:cargo-hakari" = "0.9.39"
 "cargo:cargo-sweep" = "0.8.0"
-"cargo:cargo-llvm-cov" = "0.9.1"
+"github:nextest-rs/nextest" = { version = "cargo-nextest-0.9.152", bin = "cargo-nextest" }
+
+[env]
+# Keep Cargo outputs in the workspace and leave native compiler selection to CMake.
+MBX_TARGET_VIEWS = "0"
+MBX_CC = "0"
 
 [tasks.commit]
 description = "Commit chosen paths or hunks to the checked-out branch and push"
 run = "python scripts/git/commit.py"
 
-[tasks.land]
-description = "Land an approved worktree's branch on main as a fast-forward"
-run = "python scripts/git/land.py"
+[tasks.rebase]
+description = "Rebase the topic branch onto its pull request's base (main without one) and push with --force-with-lease"
+run = "python scripts/git/rebase.py"
+
+[tasks.pr-screenshots]
+description = "Publish screenshots for a pull request on the pr-screenshots branch and print their Markdown"
+run = "python scripts/git/pr_screenshots.py"
 
 [tasks.hooks-install]
 description = "Install the worktree guard and LFS Git hooks"
@@ -38,6 +53,10 @@ run = "python scripts/git/install_hooks.py"
 [tasks.web-build]
 dir = "{{config_root}}/apps/web"
 run = "pnpm run build"
+
+[tasks.error-logs]
+description = "Report every recorded website and Worker error, grouped by message"
+run = "node scripts/cloudflare/error-logs.ts"
 
 [tasks.share]
 description = "Publish a local file and print its public share URL"
@@ -64,10 +83,49 @@ dir = "{{config_root}}/apps/web"
 run = "pnpm run preview -- --mode local-preview --port 5190 --strictPort"
 
 [tasks.rust-test]
-run = "cargo test --workspace --all-features --locked"
+run = ["cargo nextest run --workspace --all-features --locked", "mise run rust-doc-test"]
+
+[tasks.rust-doc-test]
+run = "cargo test --doc --workspace --exclude fujimod-emulator-gui-app --all-features --locked"
+
+[tasks.rust-test-archive]
+description = "CI: build the Rust tests once with the ci profile into an archive the shards run"
+run = "mkdir -p target/nextest && cargo nextest archive --cargo-profile ci --workspace --exclude fujimod-emulator-gui-app --all-features --locked --archive-file target/nextest/rust-tests.tar.zst"
+
+[tasks.firmware-fetch]
+description = "Fetch the public X70 and X100T updates into the CI firmware library"
+run = "cargo run --quiet --locked --profile ci -p fujimod-emulator-cli --all-features --bin fujimod-emulator -- firmware fetch --library target/ci-firmware x70-110 x100t-111"
+
+[tasks.emulator-build]
+description = "Build the native emulator (pass --pgo for ThinLTO and PGO)"
+run = "uv run --locked python scripts/emulator_build.py"
+
+[tasks.emulator-pgo-train]
+description = "Train one native emulator profile with local camera firmware"
+run = "uv run --locked python scripts/emulator_build.py train"
+
+[tasks.emulator-gui-build]
+description = "Build the emulator GUI frontend the desktop crate embeds at compile time"
+run = "pnpm --filter @fujimod/emulator-gui run build"
+
+[tasks.rust-desktop-test]
+description = "CI: test the desktop app, which needs the GTK and WebKit headers and its built frontend"
+depends = ["emulator-gui-build"]
+run = "cargo nextest run --cargo-profile ci --profile ci -p fujimod-emulator-gui-app --all-features --locked"
+
+[tasks.rust-test-shard]
+description = "CI: run one shard (N/COUNT) of the archived Rust tests"
+run = "cargo nextest run --profile ci --archive-file target/nextest/rust-tests.tar.zst --workspace-remap . --extract-to . --extract-overwrite --partition hash:{{arg(name='shard')}}"
 
 [tasks.rust-check]
-run = "cargo clippy --workspace --all-targets --all-features -- -D warnings"
+description = "Clippy over the workspace; the desktop crate embeds the built GUI frontend"
+depends = ["emulator-gui-build"]
+run = [
+  "cargo clippy --workspace --all-targets --all-features -- -D warnings",
+  # The browser package builds the boot crate without its native startup feature,
+  # where the optional device crates are not linked. Clippy with every feature cannot see that.
+  "cargo check --package fujimod-emulator-boot --no-default-features",
+]
 
 [tasks.rust-hack]
 description = "Regenerate the workspace-hack crate after dependency changes"
@@ -121,6 +179,14 @@ run = "cargo run --locked -p fujimod-bindgen -- --catalog-types catalog/schemas 
 description = "Check generated Python catalog types against Rust schemas"
 run = "cargo run --locked -p fujimod-bindgen -- --check-catalog-types catalog/schemas bindings/python/python/fujimod/emulator/_catalog_types.py"
 
+[tasks.catalog-format]
+description = "Write hand-authored catalog records in their canonical form"
+run = "cargo run -q --locked -p fujimod-catalog-format --bin catalog-format --"
+
+[tasks.catalog-format-check]
+description = "Fail when a hand-authored catalog record differs from its canonical form"
+run = "cargo run -q --locked -p fujimod-catalog-format --bin catalog-format -- --check"
+
 [tasks.python-build-test]
 run = [
   "uv run --locked python scripts/python_extension.py",
@@ -130,8 +196,16 @@ run = [
 [tasks.python-test]
 run = ["mise run python-build-test", "mise run python-pytest"]
 
+[tasks.python-test-ci]
+description = "CI: run the Python tests against an extension built with the Rust tests' ci profile, whose compiles the shared cache holds"
+run = [
+  "uv run --locked python scripts/python_extension.py --cargo-profile ci",
+  "uv run --locked python -c 'from fujimod.usb import testing'",
+  "mise run python-pytest",
+]
+
 [tasks.python-pytest]
-run = "uv run --locked pytest --cov --cov-report=term-missing --cov-report=xml --cov-report=html --junitxml=target/coverage/python/junit.xml"
+run = "uv run --locked pytest"
 
 [tasks.javascript-lint]
 run = "pnpm run lint"
@@ -145,9 +219,62 @@ run = "pnpm run test:node"
 [tasks.rust-format-check]
 run = "cargo fmt --all -- --check"
 
-[tasks.rust-coverage]
-run = "cargo llvm-cov --workspace --all-features --locked --no-report"
 
-[tasks.web-coverage]
-dir = "{{config_root}}/apps/web"
-run = "pnpm test -- --coverage --coverage.reportOnFailure --coverage.provider=v8 --coverage.reporter=text --coverage.reporter=lcov --coverage.reporter=html --coverage.reporter=json-summary --coverage.reportsDirectory=../../target/coverage/web --coverage.include='src/**/*.{ts,tsx}' --coverage.include='devices/**/*.ts' --coverage.include='scripts/**/*.ts' --coverage.exclude='**/*.test.*' --coverage.exclude='**/*.d.ts' --coverage.exclude='**/*.fixture.*'"
+[tasks.companion-test]
+description = "Check the standalone Crux workspace, loopback receiver and both binding generators"
+dir = "apps/companion/core"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --locked --all-targets --features jvm,facet_typegen -- -D warnings",
+  "cargo test --locked --all-targets --features jvm",
+  "cargo test --locked --lib register_import_and_repeat -- --ignored",
+  "cargo run --locked --features facet_typegen --bin generate -- swift",
+  "cargo run --locked --features facet_typegen --bin generate -- kotlin",
+]
+
+[tasks.companion-test-apple]
+description = "Regenerate Swift bindings, run iOS unit and UI tests, and build macOS"
+run = "python apps/companion/apple/launch.py test"
+
+[tasks.companion-test-android]
+description = "Test JNI and Compose on a running emulator and build the release AAR"
+dir = "apps/companion/android"
+run = """
+set -eu
+: "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK directory}"
+abi=$("$ANDROID_HOME/platform-tools/adb" shell getprop ro.product.cpu.abi | tr -d '\\r')
+set --
+case "$abi" in
+  arm64-v8a) ;;
+  x86_64) rustup target add x86_64-linux-android; set -- -PemulatorX64 ;;
+  *) echo "Start an arm64 or x86_64 Android emulator" >&2; exit 1 ;;
+esac
+rustup target add aarch64-linux-android
+mise exec -- gradle --max-workers=2 "$@" :assembleRelease :testDebugUnitTest :app:connectedDebugAndroidTest
+"""
+
+[tasks.companion-ios]
+description = "Launch Design Studio on an iPhone or iPad simulator"
+run = "python apps/companion/apple/launch.py ios"
+
+[tasks.companion-mac]
+description = "Launch Design Studio on macOS"
+run = "python apps/companion/apple/launch.py mac"
+
+[tasks.companion-android]
+description = "Build and open the Compose Design Studio on an arm64 Android emulator"
+dir = "apps/companion/android"
+run = """
+set -eu
+: "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK directory}"
+rustup target add aarch64-linux-android
+mise exec -- gradle --max-workers=2 :app:assembleDebug
+adb="$ANDROID_HOME/platform-tools/adb"
+if [ -n "${ANDROID_SERIAL:-}" ]; then
+  set -- -s "$ANDROID_SERIAL"
+else
+  set -- -e
+fi
+"$adb" "$@" install -r app/build/outputs/apk/debug/app-debug.apk
+"$adb" "$@" shell am start -W -n com.fujimod.studio/.MainActivity
+"""

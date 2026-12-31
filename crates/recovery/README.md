@@ -3,7 +3,8 @@
 `fujimod-recovery` constructs SD startup files from an official update supplied
 by the caller. It checks the complete DAT identity, decoded source hashes,
 initialized mappings, BSS, expected old words, header policy, and file names.
-The official DAT is included unchanged at its required card-root name.
+Full recovery archives include the official DAT unchanged at the updater's
+required card-root name.
 
 ## Starting from an SD card
 
@@ -23,7 +24,7 @@ SD boot has two purposes: recover a camera after a bad firmware flash by
 booting the card and flashing new firmware, and dual-boot another operating
 system that loads and saves settings normally.
 
-A card holds the files the boot ROM requires plus one OS image. The OS image
+A full-system card holds its processor's startup files and initialized OS image. The OS image
 is everything the firmware update installs, unpacked with overlays applied.
 The first stage loads it into RAM and runs it. Wherever the stock firmware
 would read bytes the update installed into internal storage, it reads them
@@ -33,12 +34,13 @@ card, so that DAT can be any firmware the updater flashes.
 
 File names follow the Fujifilm service manuals' SD_BOOT packages:
 
-| Processor | Files | Roles |
-| --- | --- | --- |
-| EXR, EXR Pro | `ffsys.bin`, `ffboot.bin`, `ffuser.bin` | ROM settings header; small loader (the ROM reads only 16 bits of its length); OS image |
-| EXR II, X-Processor Pro | `ffsys.bin`, `ffboot.bin` | ROM settings header; OS image |
-| X-Processor 4 | `ffinit.bin`, `ffboot.bin` | ROM-run first stage that sets up DRAM; OS image |
-| X-Processor 5 | `marble_init.bin`, `ffboot.bin` | ROM-run first stage that sets up DRAM; OS image |
+| Processor               | Files                                                    | Roles                                                                                  |
+| ----------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| EXR, EXR Pro            | `ffsys.bin`, `ffboot.bin`, `ffuser.bin`                  | ROM settings header; small loader (the ROM reads only 16 bits of its length); OS image |
+| EXR II, X-Processor Pro | `ffsys.bin`, `ffboot.bin`                                | ROM settings header; OS image                                                          |
+| X-T1 5.52 (EXR II)      | `ffsys.bin`, `ffboot.bin`, `ffmain.bin`                  | ROM settings header; retrying first stage; OS image                                    |
+| X-Processor 4           | `ffinit.bin`, `ffboot.bin`, and `ffdata.bin` when needed | ROM-run first stage, OS image, and optional separately read firmware data              |
+| X-Processor 5           | `marble_init.bin`, `ffboot.bin`                          | ROM-run first stage that sets up DRAM; OS image                                        |
 
 Booting with zeroed or scrambled internal storage is out of scope.
 
@@ -81,11 +83,15 @@ always load the recipe's bank and font, so the card's interface uses that
 language. The stock indexed reader and per-camera storage calls retain their
 original code.
 
-X-T1 5.52 cards light the green status LED at entry to the SD-loaded image,
-before the stock loader starts. Checked GPIO defaults and endpoint-call hooks
-keep it enabled until stock system initialization reports completion in the
-normal or update mode. The marker then turns green off and releases control
-to the stock LED driver. ROM loading precedes this marker.
+The X-T1 5.52 card has booted a real camera, wired to its Wi-Fi connector. The
+[X-T1 SD boot recovery guide](X-T1-WIFI-FPC-SD.md) has the pinout, wiring and
+steps. This card differs from the other EXR II cards in three ways. It reads at
+11.8 MHz, because the stock header selects 47.3 MHz and the ROM never switches the
+card to high speed. It reports the power switch as the start reason, because the
+firmware powers off after a battery insertion, which is how an SD boot starts.
+And its `ffboot.bin` is a small loader that reads the image from `ffmain.bin`,
+retries failed blocks and checks the CRC-32
+([source](loaders/xt1-first-stage)).
 
 XP4 recovery cards (`Recipe::build`) contain `ffinit.bin`, one full RAM image
 in `ffboot.bin` and the update file. This is the layout that has booted X-S10,
@@ -116,6 +122,14 @@ and per-camera data use
 the stock NOR reader and its locks/controller initialization. Program and erase
 paths retain their stock code. This design recovers executable modifications;
 it depends on the installed demand resources matching the selected firmware.
+
+The X-Processor Pro `sd-boot-v1-startup` command uses the recipe's initial
+DDR header by default. Use
+`fujimod-sd-card sd-boot-v1-startup FIRMWARE DAT NEW_DIRECTORY --dram-header alternate`
+to explicitly select the alternate header from an update with a checked
+dual-header copy helper. The packager validates both headers and checks the
+initial header against the recipe before selecting the alternate for
+`ffsys.bin`. This option changes only offline construction of that file.
 
 No runtime ROM file I/O, custom SD/FAT implementation, appended update namespace,
 or second source mirror is installed. The stock boot ROM loads the resident
@@ -161,6 +175,34 @@ no filesystem, USB, camera, or network access.
 
 The native CLI exposes `list`, `build FIRMWARE DAT NEW_DIRECTORY`, and
 `sd-boot-v1-startup FIRMWARE DAT NEW_DIRECTORY`, and `sd-boot-v1-stage-one FIRMWARE DAT NEW_DIRECTORY`.
+For an XP5 transport check, `sd-boot-v1-read-check FIRMWARE DAT NEW_DIRECTORY` builds
+the same card image as `sd-boot-v1-startup` but makes its first stage stop after the
+complete `ffboot.bin` read and CRC32 match. The status lamp starts green, changes to
+orange when the card entry prelude hands off to stock setup, and turns steady
+red after the read and CRC32 match. It does not release the other cores or
+execute the loaded image, so red identifies successful card transport
+independently of image handoff. If the lamp remains green or orange, inspect
+the earlier prelude, initial card mount, stock setup and card-read stages.
+`sd-boot-v1-card-init-check FIRMWARE DAT NEW_DIRECTORY` stops with a steady red lamp
+after the initial card mount, before stock setup. `sd-boot-v1-setup-check FIRMWARE DAT
+NEW_DIRECTORY` stops with steady red after stock setup returns, before the
+second card initialization and `ffboot.bin` read. Orange without red in the
+setup check does not distinguish the first card mount from stock setup.
+Neither diagnostic executes the loaded image.
+`sd-boot-v1-card-error-check FIRMWARE DAT NEW_DIRECTORY` also stops after the initial
+card mount. It shows steady red on success, or repeatedly blinks the red lamp
+for the failed step: two blinks for board setup, four for card initialization,
+and five for the FAT32 mount. Host setup gives six blinks for invalid
+arguments, seven for a clock timeout, or eight for a handshake timeout. A
+single blink means the first-stage request or card configuration was rejected
+before setup.
+For XP5 `sd-boot-v1-startup`, `sd-boot-v1-card-init-check`, `sd-boot-v1-card-error-check`,
+`sd-boot-v1-setup-check`, `sd-boot-v1-read-check` and `sd-boot-v1-card-read-check`,
+`--prepare-installed-flash` runs the
+checked installed-flash controller initialization and timing scan before
+continuing stock setup. It changes only that entry-source choice; the SD image
+and its CRC remain the same. Use it when the stock setup needs that installed
+flash state, and keep its dependency on readable installed flash explicit.
 
 `rescue-baseline FIRMWARE DAT NEW_DIRECTORY` reconstructs the original XP4 cold
 pair before firmware-reader redirection. `Recipe::build_rescue_baseline` exposes
@@ -173,6 +215,97 @@ the storage namespace to the OS file. It defaults to zero success hold. The
 optional runtime binding initializes the card and serves checked descriptor
 reads from that namespace; it uses the card’s retained training data and
 does not initialize the serial NOR controller.
+
+A recipe that carries a card-resident setup (X100VI 1.31) also builds a full-image startup on the
+default card loader, with the installed flash attached and no unit storage image:
+`sd-boot-v1-startup FIRMWARE DAT NEW_DIRECTORY --prepare-installed-flash` (and the diagnostic checks
+with the same option) writes `marble_init.bin`, `ffboot.bin` and the unchanged update, which the
+camera never reads at startup and which belongs in no card directory. The prelude sets up and scans
+the installed flash as stage one does, and the card-resident setup tables, namespace and unit cache
+are not used. The image keeps the preloaded selector and takes the recipe's `internal_flash_ram_edits`
+(each old word checked, covered by the CRC the loader checks); `--ram-patches` adds checked changes
+on top. This loader holds and gates no core while it reads; after the CRC matches it wakes the parked
+cores 1 to 3 with Group 0 SGI 0, the cores whose interrupt frames the card-resident setup names and
+which must be three redistributors one `0x20000` stride apart. The same file set is built without the
+unit storage image by `sd-boot-v1-ram-startup`, whose loader instead holds and gates the cores and
+can continue from the installed flash after a failed load.
+
+A recipe whose body does not boot the preloaded reset stage names a **stock-selector startup**
+(`xp5.stock_selector`, `xp5::StockSelector`), and `sd-boot-v1-startup` and `Recipe::build_startup`
+then build that one (X-T5 4.31). The installed flash stays attached and the image keeps the
+update's own selector word (1), so the stock reset stage loads its section table and sections
+from the flash as on a flash boot. The loader is the default card loader; the prelude sets up
+and scans the installed flash as in stage one, and the card start's setup tables are not put in
+SRAM. The loader keeps the card host as the boot ROM left it after reading the loader from this
+card: none of the recipe's board operations run. They are the stock driver's bring-up of a slot it
+finds unconfigured, and on a body with a UHS-II slot they also enable the slot's UHS-II interface,
+which the stock driver turns off again before its first command on the UHS-I host and the loader
+does not. A recipe's `transfer_clock_divider` replaces the loader's SD clock divider 1 for the card
+read (the packager changes the one `mov w1, #0x101` of the loader's clock control write and refuses
+a loader without exactly that write). The loader holds, gates and wakes no core. Under selector 1 the reset stage's
+secondary-core entry returns at once and the core goes on into the stage's own work, so the stage
+wakes the parked cores itself when it is ready; a wake at the hand-off (what the internal-flash
+build below does for the preloaded selector) ran them beside core 0 too early in the emulator.
+The packager first checks the image against the stock reset image as for every startup, then
+zeroes the recipe's `cleared` extents (whole words after the reset stage, inside the image,
+overlapping neither each other nor an edit), applies its `ram_edits` (each old word checked, none
+on the selector) and puts the stock selector back; the CRC the loader checks covers the result.
+For X-T5 4.31 the one edit sends the reset stage's decode of section 4 to scratch DRAM, so the
+card's copy of section 4 stays and runs; the cleared extents are the erased tail of the reset
+stage's flash region, the controller payload cache and the overlays; and the divider is 4, the
+stock driver's step for a default-speed card. The `ffboot.bin` this builds is byte for byte the
+image that booted an X-T5 body from an SD card (SHA-256 `4aa12ffc...85cb7aa1`). That card's loader
+was hand-made: it ran no board operations, read at divider 4, set up the flash at entry and woke no
+core. An earlier build of this startup, which ran the recipe's board operations and read at
+divider 1, left an X-T5 body black with the same image; which of the two it was is not separated.
+The `marble_init.bin` this builder writes has run in the emulator only. On a GFX100 II 2.50 body,
+`sd-boot-v1-startup gfx100ii-250` builds the same stock-selector startup (one edit at `0x31ec`,
+divider 4, controller payload cache and overlays cleared; unpatched `marble_init.bin`
+`c9f917e6...4271541b`, `ffboot.bin` `4c067665...37699df1`), and cards built from this recipe
+(including with `--ram-patches`) started the camera from its SD card slot (slot 2) while leaving
+internal flash stock. On a GFX100S II 1.22 body, `sd-boot-v1-startup gfx100sii-122` builds the same
+stock-selector startup with `stock_stack` at `0x1b600..0x1f600`, three scratch-DRAM decode edits
+(`0x3000`, `0x3080`, and `0x158e148`), divider 4, and controller payload cache and overlays cleared
+(unpatched `marble_init.bin` `43fd7eb4...114f0c5f`, `ffboot.bin` `d5c4710b...ee268294`; with
+`--speed-loader --speed-options lz4,sdma`: `marble_init.bin` `ffb2a0de...bffd5130`, `ffboot.bin`
+`613ef0d9...7492ff94`), and cards built with `--speed-loader --speed-options lz4,sdma` (including
+with `--ram-patches`) booted a physical body from SD slot 1 (`0xff9b0000`) while leaving internal
+flash stock.
+
+The X100VI 1.31 recipe names a stock-selector startup beside its card-resident setup. `sd-boot-v1-startup
+x100vi-131` builds it without a unit storage image; with `--prepare-installed-flash` it builds the
+flash-attached startup as before, and `sd-boot-v1-sd-card-startup` keeps the card-resident setup. Its
+reset stage decodes section 6 in a shared routine as on the GFX100RF 1.14 (edit at `0x2dbc`), and
+the running firmware decodes section 7 itself on core 1 about 0.5 s after the hand-off (`0x156a7b8`,
+edit at `0x156a834`) and section 8 (overlays) at `0x156a9a8` (edit at `0x156aaac`, sole caller
+`0x15adad8`): all three go to scratch DRAM so the SD card's copies, and any `--ram-overlay` edit in
+them, stay. Only the controller payload cache is cleared; the reset stage has no erased tail. The
+loader keeps its own divider 1. Keeping the 1.31 overlays in RAM prevents a cross-version post-shot
+Playback hang on factory X100VI 1.32 bodies where internal 1.32 overlays otherwise jump into
+`+4`-shifted section-7 targets. A pure stock `sd-boot-v1-startup x100vi-131 --speed-loader
+--speed-options lz4,hs,sdma` SD card (`marble_init.bin` `ff2c85fd...35bac136`, `ffboot.bin`
+`288ff29d...d1099108`) booted a physical X100VI 1.32 body to live view and passed post-shot Playback
+(both after save completion and immediately during active save, including Settings -> Playback) without
+hanging.
+
+`--speed-loader` swaps in the speed build of the default card loader (X-H2 SD boot speed). Its
+options stay off unless `--speed-options` names them: `lz4` packs `ffboot.bin` as one LZ4 block per
+stretch between the request's zero runs (`FCZ1` header: magic, segment count, block sizes) and the
+loader unpacks it from scratch DRAM at `0x30000000` and checks the request's CRC-32 over the
+unpacked image; `hs` switches the card to high speed with CMD6 (the emulator does not model CMD6);
+`sdma` (only with `lz4`) reads by SDMA after a PIO self-test. `xp5::speed` documents the block and
+the format; the packer is a greedy LZ4 encoder without dependencies.
+
+The packager places its loader above the stock stack, and the stock stack has to lie above the
+setup that the boot header copies to SRAM: a stack inside the copy is refused. A recipe whose
+body's header copies past its stack declares the stack's extent in the copy (`xp5.stock_stack`,
+`xp5::StockStack`: offset and size). The packager then requires that extent to be the one the
+stock bootstrap loads its stack pointer from (`adr x1, <start>; add x1, x1, #<size>; mov sp, x1`)
+and to hold nothing of the setup that the startup runs or changes (the entry word, the bootstrap,
+the initializer and delay routines, the bank accessor edits); the loader then starts at the end
+of the copy. GFX100RF 1.14 declares one (its header copies 0x20000 bytes and its bootstrap puts
+the 0x4000-byte stack at 0x1b600 of them), and so does X-H2 5.33 (0x12000 bytes, the stack at
+0x8800). A recipe with card-resident setup cannot declare one.
 
 `sd-boot-v1-ram-startup FIRMWARE DAT NEW_DIRECTORY [--fallback-wait-seconds N]` (XP5) writes only
 the two files the boot ROM and the loader read, `marble_init.bin` and `ffboot.bin`, and never the
@@ -223,6 +356,15 @@ them (the stock reset stage wakes them itself), publishes `a64_boot_ready = 2` a
 stock bootstrap, whose gate releases to RAM 0. After an aperture-path restore, what FFBOOT wrote
 above `restore_bytes` stays in DDR unverified; the stock reset stage reloads it.
 
+On an X100VI 1.31 body (#1115), cards this command builds from the X100VI 1.31 update started
+the camera from the SD card. Without the fallback (`marble_init.bin` `30583ff2...50253ed6`,
+`ffboot.bin` `9f6da662...06f86139`) the rear lamp stayed green for about 50 s, then the camera
+came up as it does from its flash. The same card with `ffboot.bin` renamed stayed green with a
+dark screen for more than two minutes, so that body does not restart a halted load, and the
+50 s start ran the card's image. With `--fallback-wait-seconds 10` (`marble_init.bin`
+`18953c40...01b2dcc5`, the same `ffboot.bin`) the green phase lasted 47 s. The fallback itself,
+a failed load restored from the installed flash, has run in the emulator only.
+
 What halts: a bad request or binding (`-100`, `-104`) or frames that are not the cores'
 redistributors (`-105`) halt before anything is held or gated, with the DDR untrained; an
 unexpected exception level or MMU state (`-101`, `-102`) halts with the cores held and no gate;
@@ -230,28 +372,31 @@ every other failure without an armed fallback halts with the cores held and the 
 restore that does not verify (`-106`) halts with the gate still in place. The loader records the status of the fallback and
 the CRCs it measured in the last words of its binding.
 
-`sd-boot-v1-read-only-startup FIRMWARE DAT NEW_DIRECTORY --destination ADDRESS` (XP5) writes the same two
-files, `marble_init.bin` and `ffboot.bin`, and never the update, for a card that only *reads*
-`ffboot.bin`. `ffboot.bin` is the RAM image as the update installs it: the recipe's plan with its
-preloaded-selector edit undone and no RAM edits, so its reset-image prefix is byte for byte the
-stock reset image in the flash (the image is never run). The loader
-(`assets/sd-boot-v1-xp5-read-only-loader.generated.{bin,json}`, the same sources compiled with
-`-DXP5_READ_ONLY_STARTUP`) runs in place of the stock initializer's call: the stock initializer
-runs first and unchanged, then the loader streams the whole file into DRAM at `ADDRESS` (decimal or
-`0x`; `StartupOptions::read_only_destination` in the library), checks its length and CRC-32, reads
-the DRAM back and checks that, quiesces the SD host and returns, and the stock bootstrap goes on from
-the installed flash exactly as on a normal boot. The bootstrap's continuation (`ldr x30,
-=0xf0027110; ret`, into the flash) is not touched, RAM 0 is never written, no core is held or woken
-and nothing read is run. The destination must be 4 KiB aligned with the whole file inside
-`0x24459000..0x3e408000` (the loader refuses a bound outside that and so does the packager). The
-loader takes the CRC-32 of RAM `[0, reset_copy_size)` and the selector word before and after the
-read and **halts** (error `-900`, the lamp alternating red and green for ever) if either changed.
-Any other failure (no file, a length or CRC mismatch, a read error, a read-back mismatch) is
-recorded in the loader's progress words and shown as red lamp blinks, and the stock boot continues.
-The command excludes `--fallback-wait-seconds`, takes no storage image and needs no card-resident
-setup in the recipe.
+`sd-boot-v1-startup` accepts `--ram-overlay FILE` for EXR, EXR Pro and XP5. The XP5-only
+`sd-boot-v1-ram-startup` also accepts it. The JSON overlay describes bytes to add to the RAM
+image before it is packaged, so the loader's length and
+CRC checks cover them (`Recipe::build_startup_with_overlay` and `image::Overlay` are the library
+forms). It lists `regions` (`name`, `address`, `size`, `file`, `sha256`; each file is a basename in
+the description's directory) and `edits` (`address`, `old`, `new`, `what`). A region must lie in
+zero bytes outside every initialized section and every BSS extent of the RAM plan, since the stock
+startup may clear BSS after the image is loaded. An edit must replace the expected word of
+initialized bytes outside the regions. Nothing is written unless every check passes.
+On X100VI 1.31 the zero gap `0xdbd748..0xfa1000` of the RAM plan qualifies, and in a 60 s
+emulator start from the card only the loader writes it (CPU stores; DMA is not watched). A card
+with one region at `0xe20000` and one edit, the `BL` at `0x154e010`, started an X100VI 1.31 body
+(`ffboot.bin` `11a2572f...6b1ef04e`, `marble_init.bin` `838fd85b...ed198e04`): the added code
+turned the rear lamp orange once the screen was drawn and kept running through stills, menus and
+playback (#1115).
 
-`sd-boot-v1-startup`, `sd-boot-v1-ram-startup`, `sd-boot-v1-read-only-startup` and `sd-boot-v1-stage-one` accept `--success-hold-seconds N` (default `0`).
+`sd-boot-v1-startup` also accepts `--ram-patches FILE` (XP5, not together with `--ram-overlay`;
+`Recipe::build_startup_with_ram_patches` and `ram_patch::RamPatches` are the library forms). It
+lists `words` (`address`, `old`, `new`) inside the image and `payloads` (`address`, `file`,
+`sha256`, and `replaces`, the SHA-256 of the stock bytes a payload inside the image replaces);
+each file is relative to the list's directory. A payload past the image's end grows the image
+with zeros, payloads end below 1 GiB, and no two changes overlap. The changes are applied before
+the loader's length and CRC are taken, and nothing is written unless every check passes.
+
+`sd-boot-v1-startup`, `sd-boot-v1-ram-startup` and `sd-boot-v1-stage-one` accept `--success-hold-seconds N` (default `0`).
 After sampling and header operations succeed, a nonzero value holds steady
 green using a counted loop before continuing. Each second requests 2,048 units
 of 1,000,000 four-NOP iterations, allowing up to two billion iterations per
@@ -272,6 +417,17 @@ relocations. The crate loads these inputs with `include_bytes!` and
 inserts the supplied update's setup tables and updates absolute references,
 transfer size, CRC32, workspace and filesystem calls.
 
+`Recipe::bind_sd_card_zero_ranges` gives an XP4 FFINIT up to four DRAM ranges to
+zero before it enters RAM, for card images that leave zero-initialized storage
+off the card. The stage (`assets/sd-boot-v1-xp4-zero-ranges.generated.bin`, 104
+bytes, position-independent) goes into FFINIT's zero gap at file offset 0x3f00,
+after the fast SD card read's reservation. It zeroes each 32-byte-aligned range
+with word stores and then continues at `ffinit_enter_ram`. With the boot ROM's
+read, `ffinit_load`'s call of `ffinit_enter_ram` goes to the stage; with the
+fast read, its continuation word does, so a packed FFBOOT's stage runs first.
+Ranges must lie above the SRAM FFINIT runs in and clear of the payload and the
+64 KiB workspace above it. A card without ranges keeps every FFINIT byte.
+
 XP4 startup recipes can bind firmware reads to an immutable namespace embedded
 in `ffboot.bin`. The supplied update provides those bytes at card construction
 time. Startup reads only `ffinit.bin` and `ffboot.bin`; the update DAT on the
@@ -286,6 +442,9 @@ pre-setup stack bound and the two relocations against stock setup routines. The
 build script turns that layout into constants and the crate loads the image with
 `include_bytes!`. The image contains empty camera-data placeholders; card
 construction needs only the official DAT and the compiled catalog recipes.
+Card construction also lists the RAM image's all-zero 64 KiB runs after its
+first block in the loader request, at most 16 and the longest first; the
+loader fills them instead of reading them, and its CRC32 still covers them.
 
 The EXR compiled SD loader is `assets/sd-boot-v1-exr-loader.generated.bin`; its
 companion `assets/sd-boot-v1-exr-loader.generated.json` gives the startup loader and
@@ -297,6 +456,38 @@ transfer sizes, and CRC32.
 `cargo run -p fujimod-recovery --example locate_rom_sd -- exr UPDATE.DAT`
 emits freshly located startup plans and header facts from the supplied update.
 Use `exrpro` or `xpp` for the other processor families.
+For a type-5 X-Processor Pro update with more than one device payload, pass
+`--device-selector N` after the update path. The locator reports the selected
+payload's offset and size in the original DAT. The startup plan and header
+source offsets are relative to that payload.
+
+`fujimod-sd-card sd-boot-v1-startup FIRMWARE UPDATE.DAT NEW_DIRECTORY --device-selector N`
+builds SD startup files from a selected type-5 XPP payload. The command
+checks the full official update against the catalog, then constructs the SD
+startup from that payload alone. It writes only `ffsys.bin` and
+`ffboot.bin`. Payload selection does not establish on-camera or updater
+compatibility.
+
+## Debug gate card
+
+```sh
+fujimod-sd-card sd-boot-v1-debug-gate FIRMWARE DAT NEW_DIRECTORY
+```
+
+builds the XP5 SD card startup with stock's configuration byte reader replaced
+in RAM, so key `0xF7` reads as 1 and the camera opens its USB debug protocol in
+normal mode. Every other key reads the configuration as stock does. Nothing is
+written to flash: a start without the card is a stock start. A firmware
+declares the reader, the key mapper it calls, the configuration pointer and an
+unused RAM region in
+[`debug-gates.json`](../../catalog/recovery/debug-gates.json); the build checks
+both functions against the update and refuses a firmware that declares nothing.
+The reader must be in code the startup loads from the SD card.
+
+The X-S20 3.30, X100VI 1.31 and X-E5 1.12 declare a gate. The X-S20 and X100VI
+files have started a camera; the X-E5 files have not yet. Start it with the USB
+cable unplugged and connect the cable once the camera is ready: with the mode
+dial on Movie and the cable attached at start, the X-S20 froze.
 
 ## Green LED card
 
@@ -330,6 +521,9 @@ the CPU sleeps. A wake returns directly to WFE; there is no NOP busy wait.
 
 The offline CLI builds the same LED card with
 `cargo run -p fujimod-recovery -- green-led FIRMWARE DAT NEW_DIRECTORY`.
+On an X100VI 1.31 body, the card it builds from the X100VI 1.31 update (`marble_init.bin`
+`eda28ffb...fb5844b0`) lit the rear lamp steady green with the screen dark when the camera was
+switched on with its SD-start hold (#1115).
 
 ## Startup indication
 
@@ -344,14 +538,42 @@ signals remain available.
 The ARM entry preserves registers, flags and the incoming stack. The stock
 loader's green GPIO latch default stays asserted. Application GPIO setup and
 ordinary LED writes then take control without an interrupt, timer or persistent
-LED override. Recipes with completion-controlled startup indication retain that
-handoff instead. Terminal LED cards continue to hold green without booting the
+LED override. On X-T1 5.52, RAM at `0x000f26a0..0x00112694` is the kernel's
+trace ring, cleared at kernel start: only code that runs before the kernel may
+use it. Terminal LED cards continue to hold green without booting the
 system.
 
 ## EXR II release startup
 
-`sd-boot-v2-sd-card FIRMWARE DAT NEW_DIRECTORY` constructs the board's `ffsys.bin`,
-one universal `ffboot.bin`, and `FM_EXR2.BIN`. The first executable loads stage
+## XP5 SD boot v2
+
+`sd-boot-v2 FIRMWARE NEW_DIRECTORY` writes `marble_init.bin` for a start that runs the firmware
+already installed in the camera and patches it in RAM. It reads no update file: `marble_init.bin`
+holds no firmware bytes, and nothing writes internal flash. `FUJIMOD.BIN` carries the stock value of
+each word it changes (4 bytes each) and no other firmware data. A header flag makes the stub show its
+result on the status lamp: three orange blinks when the words are applied, three red blinks when
+they are refused. It takes the body's XP5 setup facts from the
+recovery recipe and the firmware's `sd-boot-v2.generated.json` from the catalog (addresses, sizes,
+stock words and CRC-32 values), and refuses a firmware without both.
+
+Offset zero branches to the loader, which sits above the stock stack and below the boot workspace.
+The loader copies the installed header and setup from serial NOR, checks them, runs them, reads
+`FUJIMOD.BIN` from the SD card and redirects the reset stage's section 4 load to a stub that applies
+checked word edits. A different installed firmware, a missing or damaged `FUJIMOD.BIN` or any
+unexpected word leaves a stock start. The command does not write `FUJIMOD.BIN`.
+
+The compiled loader is `assets/sd-boot-v2-xp5-loader.generated.bin`; its `.json` companion gives the
+offsets the packager binds. The loader starts on the page the recipe's `extension_alignment` gives.
+A recipe whose `card_loader` is `xe5` gets `assets/sd-boot-v2-xp5-xe5-loader.generated.bin`, the
+same sources built for size: the X-E5's setup leaves 30,720 bytes of SRAM, less than the standard
+loader. That build keeps the SD host as the boot ROM left it and reads FAT32 and exFAT. A recipe whose
+`card_loader` is `xm5` is refused: no loader is built for it. This startup has not run on a camera.
+
+`sd-boot-v2-stage1 FIRMWARE DAT NEW_DIRECTORY` builds the board's `ffsys.bin`
+and the universal `ffboot.bin`. For a complete startup set, use
+`sd-boot-v2-sd-card FIRMWARE DAT FM_EXR2.BIN NEW_DIRECTORY`. Supply
+`FM_EXR2.BIN` from the same release as the system files. The JavaScript
+`buildSdBootV2SdCard` function takes its bytes as the third argument. The first executable loads stage
 1 from NAND with the ROM's routines, then calls stage 2 without a firmware
 identity. Stage 2 identifies the installed firmware from the SHA-256 of its
 1 KiB NAND section table and selects the release's stage 3 from the card.

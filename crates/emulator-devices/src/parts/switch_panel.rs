@@ -19,12 +19,30 @@ pub enum Signal {
         channel: usize,
         value: u16,
     },
+    Proximity {
+        node: String,
+        address: u8,
+        sample: u16,
+    },
+    Gravity {
+        node: String,
+        milli_g: [i16; 3],
+    },
     SerialStatus {
         node: String,
         route: usize,
         register: u8,
-        mask: u8,
-        value: u8,
+        mask: u16,
+        value: u16,
+    },
+    LensApertureRing {
+        node: String,
+        value: u16,
+    },
+    /// The zoom step of the lens mounted on `node`, 0 at the short end.
+    LensZoomRing {
+        node: String,
+        step: u8,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +177,15 @@ impl SwitchPanel {
                             }
                             vec![format!("analog:{node}:{channel}")]
                         }
+                        Signal::Proximity { node, address, .. } => {
+                            vec![format!("proximity:{node}:{address}")]
+                        }
+                        Signal::Gravity { node, milli_g } => {
+                            if milli_g.iter().any(|v| !(-2000..=2000).contains(v)) {
+                                return Err("gravity input exceeds ±2000 milli-g".into());
+                            }
+                            vec![format!("gravity:{node}")]
+                        }
                         Signal::SerialStatus {
                             node,
                             route,
@@ -169,10 +196,16 @@ impl SwitchPanel {
                             if *mask == 0 || value & !mask != 0 {
                                 return Err("invalid serial status contact mask".into());
                             }
-                            (0..8)
+                            (0..16)
                                 .filter(|bit| mask >> bit & 1 != 0)
                                 .map(|bit| format!("serial_status:{node}:{route}:{register}:{bit}"))
                                 .collect()
+                        }
+                        Signal::LensApertureRing { node, .. } => {
+                            vec![format!("lens_aperture_ring:{node}")]
+                        }
+                        Signal::LensZoomRing { node, .. } => {
+                            vec![format!("lens_zoom_ring:{node}")]
                         }
                     };
                     for key in keys {
@@ -214,6 +247,30 @@ impl SwitchPanel {
             .map(|c| (c.id.clone(), c.initial.clone()))
             .collect();
         let panel = Self { spec, positions };
+        panel.signals()?;
+        Ok(panel)
+    }
+    /// Start with the current positions of any controls present on this panel.
+    /// Check the combination as a whole, keeping the declared defaults intact.
+    pub fn with_positions(
+        spec: Spec,
+        positions: &BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        let mut panel = Self::new(spec)?;
+        if positions.is_empty() {
+            return Ok(panel);
+        }
+        for control in &panel.spec.controls {
+            if let Some(position) = positions.get(&control.id) {
+                if !control.positions.contains(position) {
+                    return Err(format!(
+                        "initial position {position} is not declared for {}",
+                        control.id
+                    ));
+                }
+                panel.positions.insert(control.id.clone(), position.clone());
+            }
+        }
         panel.signals()?;
         Ok(panel)
     }
@@ -335,7 +392,7 @@ mod tests {
         duplicate.circuits.push(duplicate.circuits[0].clone());
         assert!(SwitchPanel::new(duplicate).is_err());
     }
-    fn status_buttons(masks: [u8; 2]) -> Spec {
+    fn status_buttons(masks: [u16; 2]) -> Spec {
         let names = ["play", "power"];
         Spec {
             controls: names

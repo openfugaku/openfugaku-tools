@@ -1,0 +1,44 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "register-9a4000",
+  "base": 4288299008,
+  "size": 4096,
+  "kind": "display-controller",
+  "device": {
+    "model": "register_block",
+    "idle_bits": [],
+    "reads_back": true,
+    "basis": "output configuration page"
+  },
+  "registers": [
+    {
+      "name": "word-74",
+      "offset": 116,
+      "width_bytes": 4,
+      "access": "read-write",
+      "reads": {
+        "kind": "fixed",
+        "value": 1
+      }
+    },
+    {
+      "name": "word-b0",
+      "offset": 176,
+      "width_bytes": 4,
+      "access": "read-write",
+      "reads": {
+        "kind": "fixed",
+        "value": 2704
+      }
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "xe5-112"
+      ]
+    }
+  ]
+}

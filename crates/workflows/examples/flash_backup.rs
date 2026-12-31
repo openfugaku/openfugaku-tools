@@ -1,7 +1,9 @@
 //! Save a whole-flash backup using a prepared reader artifact and debug access.
-//! flash_backup ARTIFACT OUTPUT_DIRECTORY [--execute [--spare=REQUEST]]
+//! flash_backup ARTIFACT OUTPUT_DIRECTORY [--execute [--spare=REQUEST|--pages=REQUEST]]
 //! Without --execute, validate the artifact offline. --spare reads only the
-//! first 16 spare bytes of the pages a JSON `{reader, offsets}` request names. Live device selection uses
+//! first 16 spare bytes of the pages a JSON `{reader, offsets}` request names.
+//! --pages reads the main bytes of the pages a JSON `{offsets}` request names,
+//! one stock call per page, into pages.bin. Live device selection uses
 //! FUJIMOD_USB_DEVICE (bus-port hex) or FUJIMOD_USB_PROXY_URL.
 use fujimod_catalog::ReferenceCatalog;
 use fujimod_usb::{
@@ -9,7 +11,10 @@ use fujimod_usb::{
     ff80::{SessionState, commands::memory::DebugMemoryLimits},
     trace::{Action, Trace},
 };
-use fujimod_workflows::{Limits, flash};
+use fujimod_workflows::{
+    Limits,
+    flash::{self, Artifact},
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -17,7 +22,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     num::NonZeroU32,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -30,9 +35,8 @@ struct SpareRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Artifact {
-    payload: flash::Payload,
-    image: String,
+struct PagesRequest {
+    offsets: Vec<u64>,
 }
 
 struct Sink {
@@ -124,9 +128,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     futures_lite::future::block_on(run())
 }
 
+/// Transfer bounds for one firmware: 256 bytes, or fewer where its located
+/// service setup answers shorter memory reads.
+fn firmware_limits(
+    firmware_id: &str,
+    write: NonZeroU32,
+) -> Result<Limits, Box<dyn std::error::Error>> {
+    let bytes = NonZeroU32::new(256).unwrap();
+    Ok(Limits {
+        memory: DebugMemoryLimits { read: bytes, write },
+        configuration: bytes,
+    }
+    .for_firmware(ReferenceCatalog::bundled()?.workflow(firmware_id))?)
+}
+
+/// The reader image beside the artifact metadata. Readers that run stock code
+/// alone name none and take no image bytes.
+fn read_image(metadata: &Path, name: Option<&str>) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let Some(name) = name else {
+        return Ok(Vec::new());
+    };
+    if name.contains(['/', '\\']) {
+        return Err("Image must be beside the artifact metadata".into());
+    }
+    let directory = metadata.parent().ok_or("Artifact directory")?;
+    Ok(fs::read(directory.join(name))?)
+}
+
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let mut spare = None;
+    let mut pages = None;
     let diagnostic = match args.get(3).map(String::as_str) {
         None => None,
         Some("--diagnostic=corrected") => Some(flash::NandReadMode::Corrected),
@@ -136,6 +168,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             spare = Some(request);
             None
         }
+        Some(option) if option.starts_with("--pages=") => {
+            let request: PagesRequest = serde_json::from_slice(&fs::read(&option[8..])?)?;
+            pages = Some(request);
+            None
+        }
         _ => return Err("Unknown diagnostic mode".into()),
     };
     if !(args.len() == 2 || (args.len() == 3 || args.len() == 4) && args[2] == "--execute") {
@@ -143,15 +180,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let metadata = PathBuf::from(&args[0]);
     let artifact: Artifact = serde_json::from_slice(&fs::read(&metadata)?)?;
-    if artifact.image.contains(['/', '\\']) {
-        return Err("Image must be beside the artifact metadata".into());
-    }
-    let image = fs::read(
-        metadata
-            .parent()
-            .ok_or("Artifact directory")?
-            .join(&artifact.image),
-    )?;
+    let image = read_image(&metadata, artifact.image.as_deref())?;
     let selected = ReferenceCatalog::bundled()?.resolve_firmware(artifact.payload.firmware_id())?;
     let bulk = selected.bulk.ok_or("Missing bulk facts")?;
     let flash = selected.flash.ok_or("Missing flash facts")?;
@@ -213,6 +242,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         )
         .await;
     }
+    if let Some(request) = pages {
+        return read_pages(
+            &devices[0],
+            interfaces[0],
+            &bulk,
+            &flash,
+            &artifact,
+            &image,
+            &request,
+            &output,
+        )
+        .await;
+    }
     let file = OpenOptions::new()
         .create_new(true)
         .read(true)
@@ -256,13 +298,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or("FUJIMOD_FF80_MEMORY_WRITE must be 1..=256")?,
         Err(_) => NonZeroU32::new(256).unwrap(),
     };
-    let limits = Limits {
-        memory: DebugMemoryLimits {
-            read: NonZeroU32::new(256).unwrap(),
-            write,
-        },
-        configuration: NonZeroU32::new(256).unwrap(),
-    };
+    let limits = firmware_limits(&flash.firmware_id, write)?;
     let mut last = 0;
     let started = Instant::now();
     let mut progress_seconds = Vec::new();
@@ -369,6 +405,7 @@ async fn read_spare(
     request: &SpareRequest,
     output: &std::path::Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let limits = firmware_limits(&flash.firmware_id, NonZeroU32::new(256).unwrap())?;
     let connection = Connection::open(
         device,
         interface,
@@ -386,13 +423,7 @@ async fn read_spare(
         flash,
         &artifact.payload,
         image,
-        Limits {
-            memory: DebugMemoryLimits {
-                read: NonZeroU32::new(256).unwrap(),
-                write: NonZeroU32::new(256).unwrap(),
-            },
-            configuration: NonZeroU32::new(256).unwrap(),
-        },
+        limits,
         &request.reader,
         &request.offsets,
     )
@@ -418,6 +449,68 @@ async fn read_spare(
         "spare_reader": request.reader, "spares": spares,
         "session_close_error": closed.as_ref().err(),
         "operation_error": result.as_ref().err().map(ToString::to_string)});
+    fs::write(
+        output.join("result.json"),
+        serde_json::to_vec_pretty(&report)?,
+    )?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    result?;
+    closed?;
+    Ok(())
+}
+
+async fn read_pages(
+    device: &connection::Device,
+    interface: connection::InterfaceSelection,
+    bulk: &fujimod_catalog_bulk::FirmwareBulk,
+    flash: &fujimod_catalog::capture::FirmwareFlash,
+    artifact: &Artifact,
+    image: &[u8],
+    request: &PagesRequest,
+    output: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let limits = firmware_limits(&flash.firmware_id, NonZeroU32::new(256).unwrap())?;
+    let connection = Connection::open(
+        device,
+        interface,
+        TransferOptions {
+            timeout: Duration::from_secs(10),
+            max_reply_bytes: NonZeroU32::new(8 * 1024 * 1024).unwrap(),
+        },
+    )
+    .await?;
+    connection.set_tool("NAND page read".into());
+    let mut session = connection.begin_session(None).await?;
+    let result = flash::read_pages(
+        &mut session,
+        bulk,
+        flash,
+        &artifact.payload,
+        image,
+        limits,
+        &request.offsets,
+    )
+    .await;
+    let closed = if session.state() == SessionState::Ready {
+        session.close().await.map(|_| ()).map_err(|e| e.to_string())
+    } else {
+        Err("Session completion unknown; close withheld".into())
+    };
+    let mut report = serde_json::json!({"complete": result.is_ok() && closed.is_ok(),
+        "firmware_id": flash.firmware_id, "firmware_sha256": artifact.payload.firmware_sha256(),
+        "offsets": request.offsets.iter().map(|o| format!("{o:#x}")).collect::<Vec<_>>(),
+        "session_close_error": closed.as_ref().err(),
+        "operation_error": result.as_ref().err().map(ToString::to_string)});
+    if let Ok((pages, flagged)) = &result {
+        let data = pages.concat();
+        fs::write(output.join("pages.bin"), &data)?;
+        report["sha256"] = format!("{:x}", Sha256::digest(&data)).into();
+        report["uncorrectable_page_offsets"] = flagged
+            .iter()
+            .map(|o| format!("{o:#x}"))
+            .collect::<Vec<_>>()
+            .into();
+    }
     fs::write(
         output.join("result.json"),
         serde_json::to_vec_pretty(&report)?,
@@ -457,5 +550,26 @@ mod tests {
         );
         drop(sink);
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn only_an_artifact_that_names_an_image_reads_one() {
+        let directory = std::env::temp_dir().join(format!("flash-image-{}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        let metadata = directory.join("reader.json");
+        fs::write(directory.join("reader.bin"), b"code").unwrap();
+        assert!(read_image(&metadata, None).unwrap().is_empty());
+        assert_eq!(read_image(&metadata, Some("reader.bin")).unwrap(), b"code");
+        assert!(read_image(&metadata, Some("absent.bin")).is_err());
+        assert!(read_image(&metadata, Some("../reader.bin")).is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn reads_fit_the_firmware_reply() {
+        let bytes = NonZeroU32::new(256).unwrap();
+        let read = |id| firmware_limits(id, bytes).unwrap().memory.read.get();
+        assert_eq!(read("xt1-552"), 248);
+        assert_eq!(read("x70-110"), 256);
     }
 }

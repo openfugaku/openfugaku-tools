@@ -1,19 +1,22 @@
 //! Transport-owned lifetime and typed resolved inputs for the common runtime.
 //! This is not a second processor/body graph resolver. The EXR II resolver will
 //! supply construction here when it lands; unsupported kinds refuse meanwhile.
+use fujimod_catalog_configuration::RunEngine;
 use fujimod_emulator::board::{
     InterruptMap,
     bus::{Bus, Mode},
     factory,
 };
 use fujimod_emulator_cpu::{Model, Register, arm, timeline::Ratio};
-use fujimod_emulator_devices::{graph::{DeviceGraph, DeviceWindow}, graphics::scanout::Frame, parts::{controls::{Controls, Source}, pins::DriveInput}};
-use fujimod_emulator_parts_controls::key_input::{ControlsOptions, Key, KeyInput};
-use fujimod_framebuffer::raster::PixelOrder;
+use fujimod_emulator_devices::{
+    graph::{DeviceGraph, DeviceWindow},
+    graphics::scanout::Frame,
+};
 use fujimod_emulator_xp5_board::board;
 use fujimod_emulator_xp5_display::display;
+use fujimod_framebuffer::raster::PixelOrder;
 use serde::Deserialize;
-use std::{collections::BTreeMap, rc::Rc, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +45,9 @@ struct Interrupts {
     distributor: u64,
     redistributor: u64,
     stride: u64,
+    /// The implemented Security states; one unless declared as two.
+    #[serde(default)]
+    security_states: fujimod_emulator_devices::gic::SecurityStates,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -87,7 +93,8 @@ enum Body {
     Bare,
     Xp5 {
         windows: Vec<DeviceWindow>,
-        controls: ControlsOptions,
+        #[serde(default)]
+        controls: Option<fujimod_emulator_session::inputs::Panel>,
         displays: Vec<Display>,
     },
 }
@@ -97,6 +104,8 @@ struct Display {
     base: u64,
     period_ns: Option<u64>,
     raw_formats: [Option<String>; 4],
+    #[serde(default)]
+    converted_osd: display::ConvertedOsd,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -146,7 +155,6 @@ pub struct Session {
     pub(super) owner: u32,
     pub(crate) camera: Option<super::camera::Metadata>,
     pub(super) quantum: usize,
-    pub(super) input: Option<(Arc<dyn KeyInput>, usize)>,
     pub frames: BTreeMap<usize, Arc<Frame>>,
     pub(super) history: Option<super::history::History>,
     pub failed: bool,
@@ -166,17 +174,14 @@ impl Session {
         }
         let images = decode(&config.scenario.firmware, firmware)?;
         let mut devices = DeviceGraph::new();
-        let input = match config.body {
-            Body::Bare => None,
+        let (panel, nodes) = match config.body {
+            Body::Bare => (None, BTreeMap::new()),
             Body::Xp5 {
                 windows,
                 controls,
                 displays,
             } => {
                 let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
-                let driver: Arc<dyn DriveInput> = pins.clone();
-                let input = controls.open(driver)?;
-                input.start(Duration::ZERO);
                 let mut scanouts = BTreeMap::new();
                 for d in displays {
                     let mut formats = [None; 4];
@@ -189,6 +194,7 @@ impl Session {
                             display::Config {
                                 period_ns: d.period_ns,
                                 raw_formats: formats,
+                                converted_osd: d.converted_osd,
                             },
                         )
                         .is_some()
@@ -197,13 +203,21 @@ impl Session {
                     }
                 }
                 let mut resources = board::Resources {
-                    controls: input.clone() as Arc<dyn Controls>,
+                    adc_samples: None,
+                    counting_dial: None,
                     pins,
                     clocks: fujimod_emulator_devices::xp5::panel_clocks::Clocks::new(),
                     companion: None,
+                    serial_hold: None,
+                    film_lut: Default::default(),
+                    card_raw_calibration: None,
+                    alarm_controller: None,
+                    power_resource: None,
                     storage: None,
                     sd: BTreeMap::new(),
                     displays: scanouts,
+                    pwm: Default::default(),
+                    power: None,
                 };
                 board::register_all(&mut devices, &windows, &mut resources, &mut |w| {
                     Err(format!("unsupported device {}@{:#x}", w.kind, w.base))
@@ -211,17 +225,11 @@ impl Session {
                 if !resources.displays.is_empty() {
                     return Err("unused display configuration".into());
                 }
-                let source = devices.attach(Box::new(Source::new(input.clone() as Arc<dyn Controls>)));
-                for w in windows
-                    .iter()
-                    .filter(|w| matches!(w.kind.as_str(), "gpio" | "gpio-port3" | "adc"))
-                {
-                    let id = devices.at(w.base)?;
-                    let mut causes = devices.nodes[id].native_dependencies.clone();
-                    causes.push(source);
-                    devices.depend_on(id, causes)?;
+                let mut nodes = BTreeMap::new();
+                for w in &windows {
+                    nodes.insert(format!("{:#x}", w.base), devices.at(w.base)?);
                 }
-                Some((input, source))
+                (controls, nodes)
             }
         };
         let p = config.processor;
@@ -233,6 +241,7 @@ impl Session {
                     gic: Box::new(fujimod_emulator_ip_arm::gicv3::Gic::new(
                         g.affinities,
                         g.lines,
+                        g.security_states,
                     )?),
                     registers: fujimod_emulator::board::InterruptRegisters::GicV3 {
                         distributor: g.distributor,
@@ -255,12 +264,14 @@ impl Session {
                         registers.push((Register::Arm32(arm::Register::R(r)), u64::from(value)));
                     }
                     Ok(factory::Processor {
+                        cpu_backend: Default::default(),
                         model: match c.model {
                             ModelName::CortexR5f => Model::CortexR5F,
                             ModelName::CortexA7 => Model::CortexA7,
                         },
                         registers,
                         released: c.released,
+                        parked_until_sgi: false,
                         mprofile: None,
                         rprofile: c.rprofile,
                     })
@@ -303,8 +314,8 @@ impl Session {
             )?,
         };
         let mut board = graph.build(
-            factory::Options::new(factory::Engine::Unicorn),
-            Bus::from_graph(Mode::Strict, devices)?,
+            factory::Options::new(RunEngine::Unicorn),
+            Bus::from_graph(Mode::Strict, devices)?.shared,
             interrupts,
         )?;
         for image in images {
@@ -318,11 +329,13 @@ impl Session {
                 definition,
                 controls: None,
                 contact_driver: None,
+                initial_positions: Default::default(),
                 board,
                 resources: Default::default(),
-                nodes: Default::default(),
+                nodes,
                 contacts: Default::default(),
                 power_cycle: None,
+                window_action: None,
                 recording_frames: Default::default(),
             },
             owner: next_owner(),
@@ -331,11 +344,13 @@ impl Session {
             powered_on: true,
             generation: 0,
             quantum: config.scenario.quantum,
-            input,
             frames: BTreeMap::new(),
             history: None,
             failed: false,
         };
+        if let Some(panel) = panel {
+            session.core.install_panel(panel)?;
+        }
         session.reset_image = session.core.checkpoint(None).ok().map(Rc::new);
         Ok(session)
     }
@@ -360,11 +375,17 @@ impl Session {
             until: Some(until),
         };
         self.mark_input(&input)?;
+        self.core.board.request_scanouts();
         let result = self.apply_input(input);
         if result.is_err() {
             self.failed = true;
         }
         self.collect_frames();
+        // Supply-off ends this rewind branch. Keyframes cannot represent the
+        // pending cold reconstruction, or belong to its next board owner.
+        if self.core.board.is_powered_off() {
+            self.history = None;
+        }
         result
     }
     pub fn take_host_requests(
@@ -379,20 +400,6 @@ impl Session {
         result: &[u8],
     ) -> Result<(), String> {
         self.core.board.complete_host_request(device, id, result)
-    }
-    pub fn input(&mut self, key: &str, pressed: bool, at: u64) -> Result<(), String> {
-        if self.history.is_some() {
-            return Err("legacy queued keys do not have a shared history input".into());
-        }
-        if at < self.core.board.now() {
-            return Err("input edge precedes current guest time".into());
-        }
-        let (input, source) = self
-            .input
-            .as_ref()
-            .ok_or("board has no physical controls")?;
-        input.enqueue(Duration::from_nanos(at), Key::parse(key)?, pressed)?;
-        self.core.board.inputs_changed(*source)
     }
 }
 
@@ -458,6 +465,23 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn display_format_defaults_and_accepts_premultiplied_abgr() {
+        let mut value =
+            json!({"base": 0, "period_ns": null, "raw_formats": [null, null, null, null]});
+        let default: Display = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(
+            default.converted_osd,
+            display::ConvertedOsd::Bgra8888Straight
+        );
+        value["converted_osd"] = json!("abgr8888_premultiplied");
+        let selected: Display = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            selected.converted_osd,
+            display::ConvertedOsd::Abgr8888Premultiplied
+        );
+    }
+
     const RAM: u64 = 0x10000;
     const ADC: u64 = 0xff90_6000;
     const RESULT: u64 = 0x11000;
@@ -498,16 +522,27 @@ mod tests {
         .into_bytes()
     }
 
-    fn ladder_keys() -> serde_json::Value {
-        json!({"kind":"ladder-keys","ladders":[{"wire":{"kind":"adc","channel":1},"levels":4096,"rungs":[
-            {"key":"Menu","band_low":100,"band_high":200,"sample":150,"basis":"test fixture"},
-            {"key":"StickPush","band_low":300,"band_high":400,"sample":350,"basis":"test fixture"}]}]})
+    /// One button on ADC 1: idle RELEASED, 150 while pressed.
+    fn panel() -> serde_json::Value {
+        let level = |value: u16| json!({"kind":"analog","node":format!("{ADC:#x}"),"channel":1,"value":value});
+        json!({
+            "wiring":{
+                "controls":[{"id":"menu_ok_button","label":"MENU/OK","kind":"button",
+                    "positions":["released","pressed"],"initial":"released","unavailable":null}],
+                "circuits":[{"controls":["menu_ok_button"],"cases":[
+                    {"positions":["released"],"signals":[level(RELEASED)]},
+                    {"positions":["pressed"],"signals":[level(150)]}]}]},
+            "confirmation":{"poll_ticks":1,"max_phase_ticks":1000,
+                "catalog":[{"id":"menu_ok_button","label":"MENU/OK","kind":"button","supported":true}],
+                "actuators":[{"id":"menu_ok_button","momentary":true,"states":[
+                    {"position":"released","ready":[],"expected":[],"hold_ticks":1},
+                    {"position":"pressed","ready":[],"expected":[],"hold_ticks":1}]}]}})
     }
 
     #[test]
     fn decode_preserves_size_mappings_and_format_checks_without_hashing() {
         let program = program();
-        let config: Config = serde_json::from_slice(&config(&program, ladder_keys())).unwrap();
+        let config: Config = serde_json::from_slice(&config(&program, panel())).unwrap();
         let mut firmware = config.scenario.firmware;
         let mut changed = program.clone();
         changed[0] ^= 0xff;
@@ -541,44 +576,28 @@ mod tests {
         let until = session.core.board.now() + 200;
         session.run(until).unwrap();
         let mut bytes = [0; 2];
-        session.core.board.read_memory(0, RESULT, &mut bytes).unwrap();
+        session
+            .core
+            .board
+            .read_memory(0, RESULT, &mut bytes)
+            .unwrap();
         u16::from_le_bytes(bytes)
     }
 
     #[test]
-    fn ladder_key_edges_reach_the_adc_the_guest_reads() {
+    fn panel_presses_reach_the_adc_the_guest_reads() {
         let program = program();
         let mut session = Session::create(
-            &config(&program, ladder_keys()),
+            &config(&program, panel()),
             &program,
             fujimod_emulator_cpu::ExecutionPolicy::Exact,
         )
         .unwrap();
         assert_eq!(sample(&mut session), RELEASED);
-        let now = session.core.board.now();
-        session.input("STICK_PUSH", true, now).unwrap();
-        assert_eq!(sample(&mut session), 350);
-        let now = session.core.board.now();
-        session.input("STICK_PUSH", false, now).unwrap();
-        session.input("MENU", true, now).unwrap();
+        session.press("menu_ok_button".into(), None).unwrap();
         assert_eq!(sample(&mut session), 150);
-        let now = session.core.board.now();
-        let error = session.input("DISP/BACK", true, now).unwrap_err();
-        assert!(error.contains("no declared ladder rung"), "{error}");
-    }
-
-    #[test]
-    fn camera_named_key_models_are_refused() {
-        let program = program();
-        let mut controls = ladder_keys();
-        controls["kind"] = json!("x100vi");
-        let error = Session::create(
-            &config(&program, controls),
-            &program,
-            fujimod_emulator_cpu::ExecutionPolicy::Exact,
-        )
-        .err()
-        .unwrap();
-        assert!(error.contains("unknown variant"), "{error}");
+        session.release("menu_ok_button".into()).unwrap();
+        assert_eq!(sample(&mut session), RELEASED);
+        assert!(session.press("disp_back_button".into(), None).is_err());
     }
 }

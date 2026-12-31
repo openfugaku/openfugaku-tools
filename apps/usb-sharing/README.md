@@ -1,8 +1,7 @@
 # USB sharing Worker
 
 Production rendezvous and temporary Cloudflare TURN credentials for the static
-[web application](../web/README.md). This Worker is available for testing at
-`https://share.fujimod.com`. The website is intentionally unpublished.
+[web application](../web/README.md). The sharing Worker serves `https://share.fujimod.com` for `https://fujimod.com`.
 See the [hosting configuration](../web/DEPLOYMENT.md).
 
 Each share room is a hibernating SQLite Durable Object. It routes opaque,
@@ -13,6 +12,13 @@ TURN credentials. A room cannot reopen after revocation. Browser rooms expire af
 configured TURN credential lifetime, including when TURN is not enabled.
 Persistent rooms outlive their owner's connection until ended or idle; see
 [persistent links](../../crates/usb-proxy/SHARING.md#persistent-links-and-the-native-owner).
+
+## Local preview
+
+`apps/web` starts this Worker with `wrangler dev` on `127.0.0.1:8787` and proxies
+its public routes under the preview's own origin. That server supplies
+`ALLOWED_ORIGINS` and leaves `SHARING_ORIGIN` empty, so share links are
+site-relative. Production sets `SHARING_ORIGIN` in `wrangler.jsonc`.
 
 ## Deploy
 
@@ -33,7 +39,7 @@ until R2 is enabled for the account, because `wrangler.jsonc` binds the private
 [issue-report](ISSUE_REPORTS.md) bucket.
 
 The production endpoint is `wss://share.fujimod.com/usb-proxy/signal`.
-The Cloudflare release workflow passes this public URL to the static build.
+The Web deploy workflow passes this public URL through `FUJIMOD_SIGNAL_URL`.
 Rebuild/release the site after changing it; no secret is included in the app.
 Production builds without a configured service disable Share. Local development and local-preview
 builds continue to use the existing local Rust signaling service by default.
@@ -54,8 +60,16 @@ origin, at most 16 KiB, 30 per minute per IP) and writes it to Workers Logs with
 `console.log`; nothing is stored elsewhere. Observability is enabled in
 `wrangler.jsonc`.
 
-In the dashboard, open Workers & Pages › `fujimod-usb-sharing` › Logs and filter
-on `source = website-client`. Each entry describes one browser, not the Worker:
+Read them with `mise run error-logs` (`--hours N`, `--grep REGEX`, `--json`). It
+reports every error from both Workers' logs (these browser records, and Worker
+exceptions and error-level lines), Worker invocations that failed and HTTP 5xx
+answers to visitors, for up to the last seven days. Errors are grouped by message
+with minified names, asset hashes, IDs and numbers removed, so one failure is one
+group whatever each browser calls it; read the whole list rather than searching
+for one wording. Workers Logs samples long query windows, so the tool reads short
+windows and splits any window that returns fewer events than it holds.
+
+Each entry describes one browser, not the Worker:
 
 - `message`: `[browser 3f2a9c10 · Safari 27.0.1 · iOS 390×844] error on
   /dev-tools/: TypeError: …`. The bracketed ID is the first eight characters of
@@ -142,3 +156,21 @@ live Cloudflare account or cross-network NAT behavior.
 References: [TURN credentials](https://developers.cloudflare.com/realtime/turn/generate-credentials/),
 [WebSocket hibernation](https://developers.cloudflare.com/durable-objects/best-practices/websockets/),
 [TURN pricing](https://developers.cloudflare.com/realtime/sfu/platform/pricing/).
+
+## CORS proxy
+
+`GET /proxy?url=<encoded URL>` streams a user-requested response
+from `fichiers.touslesdrivers.com/<id>/<filename>` (DAT or ZIP files),
+`dl.fujifilm-x.com/support/firmware/` (DAT or ZIP files), or the attachment
+endpoint on `fujifilm-korea.co.kr` (including `www`). URL policy lives in
+`proxy-policy.ts`; add host/path patterns there to allow other sources without
+changing the endpoint or streaming handler. No firmware hash list is required. Korea's attachment
+endpoint also serves other support files.
+
+Only configured website origins may use the route. It rejects redirects, sends
+no browser credentials upstream, and returns only the file body, content type
+and length with CORS and `Cache-Control: no-store`. It uses the existing
+connection rate limiter with a separate proxy key. It does not store files
+or use the Worker cache. The browser remains responsible for identifying and
+validating firmware before use. This transport policy does not grant a firmware
+license or establish fair use.

@@ -2,8 +2,8 @@
 //! Restoring positions does not drive contacts again or emit duplicate edges.
 use super::Session;
 use fujimod_emulator::board::keyframe::Keyframe;
-use fujimod_emulator_exr2_resources::ResourceSnapshot;
 use fujimod_emulator_devices::parts::switch_panel::SwitchPanel;
+use fujimod_emulator_exr2_resources::ResourceSnapshot;
 mod portable;
 
 pub struct Snapshot {
@@ -14,6 +14,7 @@ pub struct Snapshot {
     resources: ResourceSnapshot,
     controls: Option<SwitchPanel>,
     contact_driver: Option<super::contact_driver::Driver>,
+    initial_positions: std::collections::BTreeMap<String, String>,
 }
 impl Snapshot {
     pub fn execution_policy(&self) -> fujimod_emulator_cpu::ExecutionPolicy {
@@ -54,10 +55,20 @@ impl Session {
                 resources,
                 controls: self.controls.clone(),
                 contact_driver: self.contact_driver.clone(),
+                initial_positions: self.initial_positions.clone(),
             })
         })();
         span.guest(start, progress(&self.board));
         result
+    }
+    /// A power cycle replaces the board. Rebind older snapshots through
+    /// the validated portable format only when the original board is gone.
+    pub fn restore_across_boots(&mut self, saved: &Snapshot) -> Result<(), String> {
+        if self.board.owns_keyframe(&saved.board) {
+            return self.restore(saved);
+        }
+        let imported = self.import_checkpoint(&saved.export_checkpoint()?)?;
+        self.restore(&imported)
     }
     pub fn restore(&mut self, saved: &Snapshot) -> Result<(), String> {
         let mut span = fujimod_perf::span(fujimod_perf::SpanKind::Restore);
@@ -68,6 +79,7 @@ impl Session {
             self.resources.restore_checkpoint(&saved.resources)?;
             self.controls = saved.controls.clone();
             self.contact_driver = saved.contact_driver.clone();
+            self.initial_positions = saved.initial_positions.clone();
             self.recording_frames.borrow_mut().clear();
             if let Some(cycle) = &mut self.power_cycle {
                 cycle.clear_retained();

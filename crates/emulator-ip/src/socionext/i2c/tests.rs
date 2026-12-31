@@ -10,6 +10,9 @@ struct File {
     registers: [u8; 4],
     pointer: Option<u8>,
     log: Vec<String>,
+    /// Calls of `update_targets`, and the deadline the next one serves.
+    updates: usize,
+    deadline: Option<u64>,
 }
 impl Bus for File {
     fn start(&mut self, address: u16, read: bool) -> bool {
@@ -39,6 +42,13 @@ impl Bus for File {
     }
     fn stop(&mut self) {
         self.log.push("stop".into());
+    }
+    fn update_targets(&mut self, _: &mut Cx<'_>, _: bool) {
+        self.updates += 1;
+        self.deadline = None;
+    }
+    fn next_deadline(&self, _: u64) -> Option<u64> {
+        self.deadline
     }
     fn save(&self) -> Value {
         serde_json::to_value(self.registers).unwrap()
@@ -136,8 +146,40 @@ fn a_write_then_read_moves_bytes_and_reports_each_byte_status() {
     assert_eq!(get(&mut c, &mut h, BCR), 0x42);
     assert_eq!(
         c.bus().log,
-        ["start 0x1c false", "stop", "start 0x1c false", "start 0x1c true", "stop"]
+        [
+            "start 0x1c false",
+            "stop",
+            "start 0x1c false",
+            "start 0x1c true",
+            "stop"
+        ]
     );
+}
+
+#[test]
+fn targets_update_after_each_data_byte_and_stop_and_at_their_own_deadline() {
+    let mut h = TestHost::new();
+    let mut c = controller();
+    start(&mut c, &mut h, 0x1c << 1 | 1);
+    assert_eq!(c.bus().updates, 0, "an address byte moves no data");
+    put(&mut c, &mut h, BCR, 0x52);
+    complete(&mut c, &mut h);
+    assert_eq!(c.bus().updates, 1, "read byte");
+    put(&mut c, &mut h, BCR, 0x42);
+    assert_eq!(c.bus().updates, 2, "stop");
+    put(&mut c, &mut h, BCR, 0x42);
+    assert_eq!(c.bus().updates, 2, "an idle bus has no transaction to stop");
+
+    // A target's external input comes due without any bus access.
+    assert_eq!(c.next_deadline(h.now), None);
+    c.bus.deadline = Some(h.now + 5);
+    assert_eq!(c.next_deadline(h.now), Some(h.now + 5));
+    let due = h.now + 5;
+    fujimod_emulator_devices::test_host::advance(&mut c, &mut h, due - 1);
+    assert_eq!(c.bus().updates, 2);
+    fujimod_emulator_devices::test_host::advance(&mut c, &mut h, due);
+    assert_eq!(c.bus().updates, 3);
+    assert_eq!(c.next_deadline(h.now), None);
 }
 
 #[test]
@@ -145,7 +187,10 @@ fn an_absent_address_is_not_acknowledged_and_the_error_stop_is_accepted() {
     let mut h = TestHost::new();
     let mut c = controller();
     start(&mut c, &mut h, 0x6a << 1);
-    assert_eq!(get(&mut c, &mut h, BSR), BSR_BB | BSR_TRX | BSR_FBT | BSR_LRB);
+    assert_eq!(
+        get(&mut c, &mut h, BSR),
+        BSR_BB | BSR_TRX | BSR_FBT | BSR_LRB
+    );
     // Data after a NACK is refused; the driver's STOP, unchanged clock rewrite
     // and second STOP are accepted.
     put(&mut c, &mut h, DAR, 0x12);
@@ -166,8 +211,8 @@ fn unmodeled_commands_refuse() {
     assert!(refused(&mut c, &mut h, BCR, 0x52).contains("disabled"));
     put(&mut c, &mut h, CCR, 0x20);
     put(&mut c, &mut h, BCR, 0x52);
-    // Nothing is accepted while the address byte is in flight.
-    assert!(refused(&mut c, &mut h, BCR, 0x40).contains("in flight"));
+    // A second byte command is refused while the address byte is in flight.
+    assert!(refused(&mut c, &mut h, BCR, 0x52).contains("in flight"));
     assert!(refused(&mut c, &mut h, DAR, 1).contains("in flight"));
     assert!(refused(&mut c, &mut h, CCR, 0x2c).contains("changed"));
     complete(&mut c, &mut h);
@@ -182,6 +227,91 @@ fn unmodeled_commands_refuse() {
     let mut cx = h.cx();
     c.read(&mut cx, BASE + BSR, 4);
     assert!(cx.is_unmodeled());
+}
+
+#[test]
+fn stop_cancels_in_flight_bytes_without_late_target_or_interrupt_effects() {
+    // X-T50 1.32's timeout recovery writes BCR=0x40 while a fuel-gauge
+    // byte is pending (0xff925004, LR 0x147af00). MSS=0 is STOP, also used
+    // by Linux's i2c-synquacer driver; it must not finish the canceled byte.
+    for phase in [Phase::Addressing, Phase::Transmitting, Phase::Receiving] {
+        let mut h = TestHost::new();
+        let mut c = controller();
+        match phase {
+            Phase::Addressing => {
+                put(&mut c, &mut h, CCR, 0x2c);
+                put(&mut c, &mut h, DAR, 0x38);
+                put(&mut c, &mut h, BCR, 0x52);
+            }
+            Phase::Transmitting => {
+                start(&mut c, &mut h, 0x38);
+                c.bus.pointer = Some(0);
+                put(&mut c, &mut h, DAR, 0xab);
+                put(&mut c, &mut h, BCR, 0x52);
+            }
+            Phase::Receiving => {
+                start(&mut c, &mut h, 0x39);
+                put(&mut c, &mut h, BCR, 0x52);
+            }
+            _ => unreachable!(),
+        }
+        let old_token = c.state.generation;
+        let pointer = c.bus.pointer;
+        put(&mut c, &mut h, BCR, 0x40);
+        assert_eq!(get(&mut c, &mut h, BSR), 0);
+        assert_eq!(get(&mut c, &mut h, BCR), 0x40);
+        assert_eq!(c.state.phase, Phase::Idle);
+        assert!(!c.line());
+        let stopped = c.bus.log.clone();
+        complete(&mut c, &mut h);
+        assert_eq!(c.bus.log, stopped);
+        assert_eq!(c.bus.pointer, pointer);
+        assert_eq!(c.bus.registers, [0; 4]);
+        assert!(!c.line());
+
+        // A delayed old event cannot consume a new byte, even when that byte
+        // is due. Only the new event may acknowledge its address.
+        put(&mut c, &mut h, DAR, 0x38);
+        put(&mut c, &mut h, BCR, 0x52);
+        h.now += BYTE_NS;
+        c.event(&mut h.cx(), old_token);
+        assert_eq!(c.bus.log, stopped);
+        assert_eq!(get(&mut c, &mut h, BCR) & BCR_INT, 0);
+        assert!(c.state.pending.is_some());
+        c.event(&mut h.cx(), c.state.generation);
+        assert!(c.line());
+        assert_eq!(c.bus.log.last().unwrap(), "start 0x1c false");
+    }
+}
+
+#[test]
+fn idle_control_without_mss_keeps_the_staged_address() {
+    // A driver may stage the address, then write BCR with MSS clear (for
+    // example to set INTE) before the START. Nothing is in flight, so the
+    // write cancels no byte and the START sends the staged address.
+    let mut h = TestHost::new();
+    let mut c = controller();
+    put(&mut c, &mut h, CCR, 0x2c);
+    put(&mut c, &mut h, DAR, 0x1c << 1);
+    put(&mut c, &mut h, BCR, BCR_INTE);
+    put(&mut c, &mut h, BCR, 0x52);
+    complete(&mut c, &mut h);
+    assert_eq!(get(&mut c, &mut h, BSR), BSR_BB | BSR_TRX | BSR_FBT);
+    assert_eq!(c.bus().log, ["start 0x1c false"]);
+
+    // A STOP that cancels an in-flight address byte still leaves nothing
+    // staged: a new START needs a newly written address.
+    put(&mut c, &mut h, BCR, 0x40);
+    put(&mut c, &mut h, DAR, 0x1c << 1);
+    put(&mut c, &mut h, BCR, 0x52);
+    // A checkpoint cannot stage a byte while another is in flight.
+    let mut broken = c.save();
+    broken["controller"]["staged"] = true.into();
+    assert!(c.restore(&broken).is_err());
+    put(&mut c, &mut h, BCR, 0x40);
+    assert!(c.state.pending.is_none());
+    assert!(refused(&mut c, &mut h, BCR, 0x52).contains("staged address"));
+    assert_eq!(c.bus().log, ["start 0x1c false", "stop", "stop"]);
 }
 
 #[test]

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "renderer",
+  "base": 4287873024,
+  "size": 12288,
+  "kind": "display-controller",
+  "device": {
+    "model": "renderer",
+    "basis": "2D/3D renderer"
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "x100vi-131",
+        "xe5-112",
+        "xh2-530",
+        "xh2s-730",
+        "xt5-431"
+      ]
+    }
+  ]
+}

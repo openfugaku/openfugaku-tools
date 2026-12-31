@@ -1,10 +1,10 @@
 //! Passive first-entry witnesses. No execution or device decision consumes them.
 use super::{Board, State};
-use fujimod_emulator_cpu::{Architecture, Cpu, Hook, HookRange, Register, arm};
+use fujimod_emulator_cpu::{Architecture, Cpu, Hook, HookId, HookRange, Register, arm};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     ffi::c_void,
     rc::{Rc, Weak},
@@ -37,15 +37,27 @@ pub(super) fn range_digest(memory: &super::memory::Memory, address: u64, length:
                 pages += 1;
                 open.get_or_insert(start);
             } else if let Some(first) = open.take() {
-                if runs.len() < LISTED { runs.push((first, start)); } else { runs_dropped += 1; }
+                if runs.len() < LISTED {
+                    runs.push((first, start));
+                } else {
+                    runs_dropped += 1;
+                }
             }
         }
         at += n as u64;
     }
     if let Some(first) = open {
-        if runs.len() < LISTED { runs.push((first, end)); } else { runs_dropped += 1; }
+        if runs.len() < LISTED {
+            runs.push((first, end));
+        } else {
+            runs_dropped += 1;
+        }
     }
-    let digest: String = hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    let digest: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     json!({"address":address,"length":length,"sha256":digest,"nonzero_pages_4k":pages,
         "nonzero_runs":runs,"nonzero_runs_not_listed":runs_dropped})
 }
@@ -53,7 +65,9 @@ pub(super) fn range_digest(memory: &super::memory::Memory, address: u64, length:
 /// `FUJIMOD_WATCH_HASH=ADDR:LEN[;ADDR:LEN...]` (decimal or `0x`): the digests of these ranges are
 /// added to a watched PC's first-entry record on core 0, taken at the moment it first reaches it.
 fn watch_hash_ranges() -> Vec<(u64, u64)> {
-    let Ok(spec) = std::env::var("FUJIMOD_WATCH_HASH") else { return vec![] };
+    let Ok(spec) = std::env::var("FUJIMOD_WATCH_HASH") else {
+        return vec![];
+    };
     let number = |text: &str| match text.trim().strip_prefix("0x") {
         Some(hex) => u64::from_str_radix(hex, 16).ok(),
         None => text.trim().parse().ok(),
@@ -66,21 +80,100 @@ fn watch_hash_ranges() -> Vec<(u64, u64)> {
         })
         .collect()
 }
+/// Which entries of its addresses a PC watch records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WatchEntries {
+    /// Each processor's first entry of each address. A hook is removed once
+    /// it has nothing left to record.
+    First,
+    /// Every entry of every processor, in the order they are observed,
+    /// until the board holds 200,000 records (`MAX_ENTRY_RECORDS`). The
+    /// hooks stay installed.
+    Every,
+}
+/// Records a board holds before its watches of every entry stop recording.
+const MAX_ENTRY_RECORDS: usize = 200_000;
 pub(super) struct Watch {
     state: Weak<RefCell<State>>,
     cpus: Weak<Vec<Rc<dyn Cpu>>>,
     entries: Rc<RefCell<Entries>>,
     core: usize,
     addresses: Vec<u64>,
+    /// `WatchEntries::Every`: record every entry (bounded), keyed by a
+    /// sequence number, instead of this processor's first.
+    every_entry: bool,
+    /// Set by each first entry, so the board drops the hooks that have
+    /// nothing left to record (`Board::sync_watch_hooks`).
+    recorded: Rc<Cell<bool>>,
+    /// Single-PC hook handles removed immediately on first entry in parallel
+    /// window mode so tight loops at a watched PC do not trigger thousands of
+    /// redundant worker callback RPCs before the window closes.
+    single_hooks: RefCell<BTreeMap<u64, Rc<Cell<Option<HookId>>>>>,
+}
+/// One CPU hook of a watch. Once every address it covers is recorded it is
+/// removed, so an engine no longer leaves translated code before them; a
+/// keyframe that forgets those entries installs it again.
+pub(super) struct WatchHook {
+    /// The watch in `Board::watches`.
+    watch: usize,
+    /// How many entries of `Board::hooks` come before this witness: their
+    /// count when it was installed, lowered as earlier entries leave
+    /// (`forget_hooks`), so the witness stays in front of every hook
+    /// installed after it.
+    pub(super) position: usize,
+    /// One hook spans the watch's unrecorded addresses (`entered_among`),
+    /// rather than observing a single address (`entered`).
+    span: bool,
+    /// The first and last address the hook covers while installed.
+    range: (u64, u64),
+    pub(super) hook: Rc<Cell<Option<HookId>>>,
+}
+impl WatchHook {
+    pub(super) fn core(&self, watches: &[Box<Watch>]) -> usize {
+        watches[self.watch].core
+    }
+    /// The addresses the installed hook covers.
+    pub(super) fn watched(&self) -> Option<(u64, u64)> {
+        self.hook.get().map(|_| self.range)
+    }
+}
+/// Remove the entries of a board's `hooks` that `remove` picks, and lower
+/// each witness's `position` by the entries removed before it.
+pub(super) fn forget_hooks(
+    hooks: &mut Vec<(usize, HookId)>,
+    witnesses: &mut [WatchHook],
+    mut remove: impl FnMut(usize, HookId) -> bool,
+) {
+    // The index the next entry keeps, which is also the index a removed
+    // entry had among the entries left before it.
+    let mut index = 0;
+    hooks.retain(|&(core, hook)| {
+        if !remove(core, hook) {
+            index += 1;
+            return true;
+        }
+        for witness in witnesses.iter_mut() {
+            if index < witness.position {
+                witness.position -= 1;
+            }
+        }
+        false
+    });
+}
+/// `entered` for a hook that spans every watched address of its processor.
+unsafe fn entered_among(pc: u64, size: u32, data: *mut c_void) {
+    let watch = unsafe { &*data.cast::<Watch>() };
+    // Watched addresses are sorted and unique (`watch_pcs`).
+    if watch.addresses.binary_search(&pc).is_ok() {
+        unsafe { entered(pc, size, data) }
+    }
 }
 unsafe fn entered(pc: u64, _: u32, data: *mut c_void) {
     let watch = unsafe { &*data.cast::<Watch>() };
     let mut entries = watch.entries.borrow_mut();
-    // XT5_WATCH_ALL: record every entry (bounded), keyed by a sequence number.
-    let all = std::env::var_os("XT5_WATCH_ALL").is_some();
-    let key = if all {
+    let key = if watch.every_entry {
         let n = entries.0.len();
-        if n >= 200_000 {
+        if n >= MAX_ENTRY_RECORDS {
             return;
         }
         (watch.core + 16 * (n + 1), pc)
@@ -143,23 +236,17 @@ unsafe fn entered(pc: u64, _: u32, data: *mut c_void) {
         if let Ok(lr) = super::scalar(cpu, Register::X(30)) {
             backtrace.push(lr);
         }
-        let mut fp = super::scalar(cpu, Register::X(29)).unwrap_or(0);
-        for _ in 0..16 {
-            let mut frame = [0u8; 16];
-            if fp == 0 || fp & 7 != 0 || state.memory.read_host(fp, &mut frame).is_err() {
-                break;
-            }
-            let next = u64::from_le_bytes(frame[..8].try_into().unwrap());
-            backtrace.push(u64::from_le_bytes(frame[8..].try_into().unwrap()));
-            if next <= fp {
-                break;
-            }
-            fp = next;
-        }
+        backtrace.extend(super::read_watch::frame_chain(cpu, 16, |address, bytes| {
+            state.memory.read_host(address, bytes).ok()
+        }));
     }
     let sp = super::scalar(cpu, Register::Sp).unwrap_or(0);
     // Digests are taken on core 0's first entry only: they read all of the requested ranges.
-    let ranges = if watch.core == 0 { watch_hash_ranges() } else { vec![] };
+    let ranges = if watch.core == 0 {
+        watch_hash_ranges()
+    } else {
+        vec![]
+    };
     let mut record = json!({"core":watch.core,"pc":pc,
         "instructions":counts,"tick":state.timeline.now().saturating_add(elapsed),
         "arguments":arguments,"argument_bus_memory":argument_memory,"backtrace":backtrace,"sp":sp});
@@ -173,7 +260,23 @@ unsafe fn entered(pc: u64, _: u32, data: *mut c_void) {
         record["digests"] = Value::from(digests);
     }
     entries.0.insert(key, record);
+    drop(entries);
+    drop(state);
+    // A watch of every entry keeps its hooks.
+    if !watch.every_entry {
+        if let Some(cell) = watch.single_hooks.borrow().get(&pc).cloned()
+            && let Some(hook) = cell.take()
+        {
+            let _ = cpus[watch.core].remove_hook(hook);
+            return;
+        }
+        watch.recorded.set(true);
+    }
 }
+/// Total instruction entries `watch_pcs` accepts. An X-T20 mod card's
+/// development check watches about 6,300 hook and function entries.
+pub const MAX_WATCHED_PCS: usize = 16384;
+
 impl Board {
     /// Digest of bus-backed physical memory, as in a watched PC's `digests` (host-side, no guest
     /// access or device effect).
@@ -186,9 +289,11 @@ impl Board {
             .map(|w| (w.core, w.addresses.clone()))
             .collect()
     }
-    /// Observe selected instruction entries once per processor. Host inspection
-    /// never installs a replacement instruction or authorizes device effects.
-    pub fn watch_pcs(&mut self, addresses: &[u64]) -> Result<(), String> {
+    /// Observe selected instruction entries on every processor, at most
+    /// `MAX_WATCHED_PCS` addresses in all: each processor's first entry of
+    /// each address, or every entry (`record`). Host inspection never
+    /// installs a replacement instruction or authorizes device effects.
+    pub fn watch_pcs(&mut self, addresses: &[u64], record: WatchEntries) -> Result<(), String> {
         if addresses.is_empty() {
             return Ok(());
         }
@@ -197,7 +302,7 @@ impl Board {
             .iter()
             .flat_map(|w| w.addresses.iter().copied())
             .collect();
-        if addresses.len() + existing.len() > 4096
+        if addresses.len() + existing.len() > MAX_WATCHED_PCS
             || addresses.iter().any(|p| existing.contains(p))
             || addresses.windows(2).any(|p| p[0] >= p[1])
             || addresses.iter().any(|p| p & 1 != 0)
@@ -206,6 +311,9 @@ impl Board {
                 "PC witnesses require new sorted unique addresses within the total bound".into(),
             );
         }
+        let every_entry = record == WatchEntries::Every;
+        let immediate_remove = self.parallel_window_ticks.is_some() && !every_entry;
+        let position = self.hooks.len();
         for core in 0..self.cpus.len() {
             let watch = Box::new(Watch {
                 state: Rc::downgrade(&self.state),
@@ -213,24 +321,125 @@ impl Board {
                 entries: self.entries.clone(),
                 core,
                 addresses: addresses.to_vec(),
+                every_entry,
+                recorded: self.watch_recorded.clone(),
+                single_hooks: RefCell::new(BTreeMap::new()),
             });
             self.watches.push(watch);
-            let data = (&**self.watches.last().unwrap() as *const Watch)
-                .cast_mut()
-                .cast();
+            let watch = self.watches.len() - 1;
+            if super::observes_every_instruction(&*self.cpus[core]) {
+                // Every entry of this processor already reaches an observer,
+                // and each further hook is one more list entry to pass on
+                // every instruction. One hook over the watched span, which
+                // looks the entry up, observes the same entries as one hook
+                // per address.
+                let range = (addresses[0], addresses[addresses.len() - 1]);
+                let hook = self.install_watch_hook(watch, true, range)?;
+                self.watch_hooks.push(WatchHook {
+                    watch,
+                    position,
+                    span: true,
+                    range,
+                    hook: Rc::new(Cell::new(Some(hook))),
+                });
+                continue;
+            }
             for &pc in addresses {
-                // The boxed context stays at this address until Board drops
-                // its CPU hooks; its CPU/state links are weak and serialized.
-                let hook = unsafe {
-                    self.cpus[core].install_hook(Hook::Instruction {
-                        callback: entered,
-                        data,
-                        range: HookRange::Inclusive { begin: pc, end: pc },
-                    })?
-                };
-                self.hooks.push((core, hook));
+                let hook = self.install_watch_hook(watch, false, (pc, pc))?;
+                let hook_cell = Rc::new(Cell::new(Some(hook)));
+                if immediate_remove {
+                    self.watches[watch]
+                        .single_hooks
+                        .borrow_mut()
+                        .insert(pc, hook_cell.clone());
+                }
+                self.watch_hooks.push(WatchHook {
+                    watch,
+                    position,
+                    span: false,
+                    range: (pc, pc),
+                    hook: hook_cell,
+                });
             }
         }
+        Ok(())
+    }
+    fn install_watch_hook(
+        &self,
+        watch: usize,
+        span: bool,
+        (begin, end): (u64, u64),
+    ) -> Result<HookId, String> {
+        let watch = &self.watches[watch];
+        // The boxed context stays at this address until Board drops its CPU
+        // hooks; its CPU/state links are weak and serialized.
+        let data = (&**watch as *const Watch).cast_mut().cast();
+        unsafe {
+            self.cpus[watch.core].install_hook(Hook::Instruction {
+                callback: if span { entered_among } else { entered },
+                data,
+                range: HookRange::Inclusive { begin, end },
+            })
+        }
+    }
+    /// Fit each watch hook to the addresses its processor has not entered
+    /// yet: remove the hooks with nothing left to record, narrow a spanning
+    /// hook to the unrecorded span, and install again what a restored
+    /// keyframe needs. What the watches record does not change.
+    pub(super) fn sync_watch_hooks(&mut self) -> Result<(), String> {
+        self.watch_recorded.set(false);
+        let entries = self.entries.clone();
+        let entries = entries.borrow();
+        for index in 0..self.watch_hooks.len() {
+            let WatchHook {
+                watch, span, range, ..
+            } = self.watch_hooks[index];
+            let watch_ref = &self.watches[watch];
+            if watch_ref.every_entry {
+                continue;
+            }
+            let core = watch_ref.core;
+            let unrecorded = |pc: &u64| !entries.0.contains_key(&(core, *pc));
+            let wanted = if span {
+                let mut left = watch_ref.addresses.iter().copied().filter(unrecorded);
+                left.next()
+                    .map(|first| (first, left.next_back().unwrap_or(first)))
+            } else {
+                unrecorded(&range.0).then_some(range)
+            };
+            if wanted == self.watch_hooks[index].watched() {
+                continue;
+            }
+            if let Some(hook) = self.watch_hooks[index].hook.take() {
+                self.cpus[core].remove_hook(hook)?;
+            }
+            if let Some(wanted) = wanted {
+                let hook = self.install_watch_hook(watch, span, wanted)?;
+                self.watch_hooks[index].hook.set(Some(hook));
+                self.watch_hooks[index].range = wanted;
+            }
+        }
+        Ok(())
+    }
+    /// Between slices, drop the hooks of watches that recorded their last
+    /// address. A changed hook set makes an engine translate the watched
+    /// code again, so removals that keep arriving wait for a doubling
+    /// instruction interval.
+    pub(super) fn prune_watch_hooks(&mut self) -> Result<(), String> {
+        if self.parallel_window_ticks.is_some() {
+            return self.sync_watch_hooks();
+        }
+        const LONGEST: u64 = 1 << 26;
+        let (at, interval) = self.watch_prune.get();
+        let instructions = self.state.borrow().total_instructions()?;
+        if instructions < at {
+            return Ok(());
+        }
+        self.sync_watch_hooks()?;
+        self.watch_prune.set((
+            instructions.saturating_add(interval),
+            (interval * 2).min(LONGEST),
+        ));
         Ok(())
     }
     pub fn pc_entries(&self) -> Vec<Value> {

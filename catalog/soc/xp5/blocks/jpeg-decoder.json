@@ -1,0 +1,30 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "jpeg-decoder",
+  "base": 4291891200,
+  "size": 4096,
+  "kind": "imaging-controller",
+  "interrupts": [
+    {
+      "output": "irq",
+      "line": 208
+    }
+  ],
+  "device": {
+    "model": "jpeg_codec",
+    "run_ticks": 1000,
+    "direction": "decode",
+    "basis": "jpeg-decoder run"
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "xe5-112",
+        "xs20-330",
+        "xt5-431"
+      ]
+    }
+  ]
+}

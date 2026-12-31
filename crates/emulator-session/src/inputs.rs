@@ -4,7 +4,19 @@ use super::contact_driver::{ControlChoice, ControlInput, QueueState};
 use fujimod_emulator_devices::parts::pins::Pin;
 use fujimod_emulator_devices::parts::switch_panel::{Signal, Spec, SwitchPanel};
 use std::collections::BTreeMap;
-use fujimod_emulator_devices::capability::{AnalogInputs, GravityInput, SerialStatus, TouchPanel};
+
+/// A body's physical controls: switch-panel wiring and the confirmation that
+/// paces inputs through it.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Panel {
+    pub wiring: Spec,
+    pub confirmation: super::contact_driver::Spec,
+}
+use fujimod_emulator_devices::capability::{
+    AnalogInputs, GpioInputs, GravityInput, LensApertureRing, LensMount, LensZoomRing,
+    ProximityInput, SerialStatus, TouchPanel,
+};
 
 /// Host-visible controls and their current positions.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -19,9 +31,69 @@ pub struct ControlState {
 }
 
 impl Session {
+    /// Each board node once. Several names can share a node: EXR II folds
+    /// every DMA channel's node, the X-mount lens's among them, into its
+    /// controller's.
+    fn distinct_nodes(&self) -> std::collections::BTreeSet<usize> {
+        self.nodes.values().copied().collect()
+    }
+    /// The one node whose device is a lens mount.
+    fn lens_mount_node(&self) -> Result<usize, String> {
+        let mut mounts = self.distinct_nodes().into_iter().filter(|&node| {
+            self.board
+                .inspect_capability::<dyn LensMount, _>(node, |_| Ok(()))
+                .is_ok()
+        });
+        let node = mounts.next().ok_or("this body has no lens mount")?;
+        if mounts.next().is_some() {
+            return Err("this body has more than one lens mount".into());
+        }
+        Ok(node)
+    }
+    /// The one node whose device turns a mounted lens's zoom ring.
+    fn lens_zoom_ring_node(&self) -> Result<usize, String> {
+        let mut rings = self.distinct_nodes().into_iter().filter(|&node| {
+            self.board
+                .inspect_capability::<dyn LensZoomRing, _>(node, |_| Ok(()))
+                .is_ok()
+        });
+        let node = rings.next().ok_or("this body has no lens zoom ring")?;
+        if rings.next().is_some() {
+            return Err("this body has more than one lens zoom ring".into());
+        }
+        Ok(node)
+    }
+    /// The mounted lens's zoom step, 0 at the short end.
+    pub fn lens_zoom_step(&self) -> Result<u8, String> {
+        self.board
+            .inspect_capability::<dyn LensZoomRing, _>(self.lens_zoom_ring_node()?, |ring| {
+                ring.zoom_step()
+            })
+    }
+    /// Turn the mounted lens's zoom ring to a step, as a photographer does
+    /// with the body on. A step the lens does not have is refused.
+    pub fn set_lens_zoom_step(&mut self, step: u8) -> Result<(), String> {
+        let node = self.lens_zoom_ring_node()?;
+        self.board
+            .edit_capability::<dyn LensZoomRing, _>(node, |ring| ring.set_zoom_step(step))
+    }
+    /// Take the lens off the body's mount, as a photographer does with the body on.
+    pub fn detach_lens(&mut self) -> Result<(), String> {
+        let node = self.lens_mount_node()?;
+        self.board
+            .edit_capability::<dyn LensMount, _>(node, |mount| mount.detach_lens())
+    }
+    /// Fit the lens a catalog lens part document describes on the empty mount.
+    pub fn attach_lens(&mut self, part: &serde_json::Value) -> Result<(), String> {
+        let node = self.lens_mount_node()?;
+        self.board
+            .edit_capability::<dyn LensMount, _>(node, |mount| mount.attach_lens(part))
+    }
     pub fn adc_samples(&self, node: &str) -> Result<Vec<u16>, String> {
         self.board
-            .inspect_capability::<dyn AnalogInputs, _>(self.node(node)?, |adc| Ok(adc.samples().to_vec()))
+            .inspect_capability::<dyn AnalogInputs, _>(self.node(node)?, |adc| {
+                Ok(adc.samples().to_vec())
+            })
     }
     pub fn set_adc_samples(&mut self, node: &str, samples: &[u16]) -> Result<(), String> {
         if samples.len() != self.adc_samples(node)?.len() {
@@ -47,11 +119,20 @@ impl Session {
                 sensor.set_gravity_g(gravity)
             })
     }
+    /// Install a compiled panel: its wiring and its input confirmation together.
+    pub fn install_panel(&mut self, panel: Panel) -> Result<(), String> {
+        self.configure_controls(panel.wiring)?;
+        if let Err(error) = self.configure_contact_driver(panel.confirmation) {
+            self.controls = None;
+            return Err(error);
+        }
+        Ok(())
+    }
     pub fn configure_controls(&mut self, spec: Spec) -> Result<(), String> {
         if self.controls.is_some() {
             return Err("physical controls are already connected".into());
         }
-        let panel = SwitchPanel::new(spec)?;
+        let panel = SwitchPanel::with_positions(spec, &self.initial_positions)?;
         // Check every compiled position's endpoints, including choices that
         // are not initially selected. No unavailable target can masquerade as
         // a usable control merely because its initial value was harmless.
@@ -62,6 +143,64 @@ impl Session {
         }
         self.apply_signals(&panel.signals()?)?;
         self.controls = Some(panel);
+        Ok(())
+    }
+    /// Positions the host set for named controls, kept across a panel rebuild.
+    ///
+    /// A loader start exposes a provisional panel before the firmware has
+    /// loaded its calibration; REC replaces it. Positions that the current
+    /// panel cannot use stay recorded for the panel the firmware loads.
+    pub fn set_initial_control_positions(
+        &mut self,
+        positions: BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        if let Some(panel) = &self.controls {
+            for (id, position) in &positions {
+                let Some(control) = panel
+                    .spec()
+                    .controls
+                    .iter()
+                    .find(|control| &control.id == id)
+                else {
+                    // A provisional panel can omit a calibrated control that
+                    // the panel the firmware loads declares; keep it for REC.
+                    continue;
+                };
+                if !control
+                    .positions
+                    .iter()
+                    .any(|declared| declared == position)
+                {
+                    return Err(format!("unknown position for {id}"));
+                }
+            }
+        }
+        let unavailable: std::collections::BTreeSet<String> = self
+            .controls
+            .as_ref()
+            .map(|panel| {
+                panel
+                    .spec()
+                    .controls
+                    .iter()
+                    .filter(|control| control.unavailable.is_some())
+                    .map(|control| control.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (id, position) in &positions {
+            let present = self.controls.as_ref().is_some_and(|panel| {
+                panel
+                    .spec()
+                    .controls
+                    .iter()
+                    .any(|control| &control.id == id)
+            });
+            if present && !unavailable.contains(id) {
+                self.set_position(id, position)?;
+            }
+        }
+        self.initial_positions.extend(positions);
         Ok(())
     }
     fn admit_signals(&self, signals: &[Signal]) -> Result<(), String> {
@@ -76,6 +215,23 @@ impl Session {
                         return Err("control targets an absent analog channel".into());
                     }
                 }
+                Signal::Proximity {
+                    node,
+                    address,
+                    sample,
+                } => {
+                    self.board
+                        .inspect_capability::<dyn ProximityInput, _>(self.node(node)?, |input| {
+                            input.admit_sample(*address, *sample)
+                        })?;
+                }
+                Signal::Gravity { node, milli_g } => {
+                    if milli_g.iter().any(|v| !(-2000..=2000).contains(v)) {
+                        return Err("gravity input exceeds ±2000 milli-g".into());
+                    }
+                    self.board
+                        .inspect_capability::<dyn GravityInput, _>(self.node(node)?, |_| Ok(()))?;
+                }
                 Signal::SerialStatus {
                     node,
                     route,
@@ -83,16 +239,29 @@ impl Session {
                     ..
                 } => {
                     self.board
-                        .inspect_capability::<dyn SerialStatus, _>(
-                            self.node(node)?,
-                            |serial| serial.status_value(*route, *register).map(|_| ()),
-                        )?;
+                        .inspect_capability::<dyn SerialStatus, _>(self.node(node)?, |serial| {
+                            serial.status_value(*route, *register).map(|_| ())
+                        })?;
+                }
+                Signal::LensApertureRing { node, .. } => {
+                    self.board.inspect_capability::<dyn LensApertureRing, _>(
+                        self.node(node)?,
+                        |ring| ring.aperture_ring().map(|_| ()),
+                    )?;
+                }
+                Signal::LensZoomRing { node, .. } => {
+                    self.board
+                        .inspect_capability::<dyn LensZoomRing, _>(self.node(node)?, |ring| {
+                            ring.zoom_step().map(|_| ())
+                        })?;
                 }
             }
         }
         for (node, changes) in pins {
-            self.resources.pads(node)?.admit_requests(&changes)?;
-            self.node(node)?;
+            self.board
+                .inspect_capability::<dyn GpioInputs, _>(self.node(node)?, |gpio| {
+                    gpio.admit_inputs(&changes)
+                })?;
         }
         Ok(())
     }
@@ -110,6 +279,23 @@ impl Session {
                     channel,
                     value,
                 } => analog.entry(node).or_default().push((*channel, *value)),
+                Signal::Proximity {
+                    node,
+                    address,
+                    sample,
+                } => {
+                    self.board.capability_input::<dyn ProximityInput, _>(
+                        self.node(node)?,
+                        |input, cx| input.set_sample(cx, *address, *sample),
+                    )?;
+                }
+                Signal::Gravity { node, milli_g } => {
+                    let gravity = milli_g.map(|v| f64::from(v) / 1000.0);
+                    self.board
+                        .edit_capability::<dyn GravityInput, _>(self.node(node)?, |sensor| {
+                            sensor.set_gravity_g(gravity)
+                        })?;
+                }
                 Signal::SerialStatus {
                     node,
                     route,
@@ -118,19 +304,29 @@ impl Session {
                     value,
                 } => {
                     self.board
-                        .edit_capability::<dyn SerialStatus, _>(
-                            self.node(node)?,
-                            |serial| {
-                                let old = serial.status_value(*route, *register)?;
-                                serial.status_input(*route, *register, (old & !mask) | value)
-                            },
-                        )?;
+                        .edit_capability::<dyn SerialStatus, _>(self.node(node)?, |serial| {
+                            serial.status_input_bits(*route, *register, *mask, *value)
+                        })?;
+                }
+                Signal::LensApertureRing { node, value } => {
+                    self.board
+                        .edit_capability::<dyn LensApertureRing, _>(self.node(node)?, |ring| {
+                            ring.set_aperture_ring(*value)
+                        })?;
+                }
+                Signal::LensZoomRing { node, step } => {
+                    self.board
+                        .edit_capability::<dyn LensZoomRing, _>(self.node(node)?, |ring| {
+                            ring.set_zoom_step(*step)
+                        })?;
                 }
             }
         }
         for (node, changes) in pins {
-            self.resources.pads(node)?.request_many(&changes)?;
-            self.board.inputs_changed(self.node(node)?)?;
+            self.board
+                .edit_capability::<dyn GpioInputs, _>(self.node(node)?, |gpio| {
+                    gpio.request_inputs(&changes)
+                })?;
         }
         for (node, changes) in analog {
             self.board
@@ -145,10 +341,14 @@ impl Session {
     }
     pub fn set_position(&mut self, id: &str, position: &str) -> Result<(), String> {
         self.admit_position(id, position)?;
-        self.apply_contact_position(id, position)
+        if self.apply_contact_position(id, position)? {
+            self.advance_power_cycle(Some(self.board.now()))?;
+        }
+        Ok(())
     }
     pub fn admit_position(&self, id: &str, position: &str) -> Result<(), String> {
-        if self.contact_driver.as_ref().is_some_and(|d| d.owns(id)) {
+        let wakes_power = self.powered_off() && self.is_power_switch(id);
+        if !wakes_power && self.contact_driver.as_ref().is_some_and(|d| d.owns(id)) {
             return Err("wait for queued physical transitions before setting this position".into());
         }
         self.controls
@@ -161,22 +361,25 @@ impl Session {
         &mut self,
         id: &str,
         position: &str,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let next = self
             .controls
             .as_ref()
             .ok_or("physical controls are not connected")?
             .transition(id, position)?;
-        self.apply_signals(&next.signals()?)?;
+        if !self.board.is_powered_off() {
+            self.apply_signals(&next.signals()?)?;
+        }
+        let wake = self.forward_power_switch(id, position)?;
         self.controls = Some(next);
-        Ok(())
+        Ok(wake)
     }
     pub fn control_state(&self) -> Result<ControlState, String> {
         let panel = self
             .controls
             .as_ref()
             .ok_or("physical controls are not connected")?;
-        let inputs = self
+        let mut inputs = self
             .contact_driver
             .as_ref()
             .map(|d| d.spec.catalog.clone())
@@ -201,6 +404,7 @@ impl Session {
                                 .collect(),
                         ),
                         initial: Some(c.initial.clone()),
+                        power_on_position: None,
                         relative: None,
                         width: None,
                         height: None,
@@ -208,11 +412,65 @@ impl Session {
                     })
                     .collect()
             });
+        for input in &mut inputs {
+            input.power_on_position = self
+                .power_cycle
+                .as_ref()
+                .and_then(|cycle| cycle.switch_on_position(&input.id))
+                .map(str::to_owned);
+            // Narrow an aperture ring's stops to those the mounted lens actually has.
+            if let Some(positions) = &mut input.positions
+                && let Some(circuit) = panel
+                    .spec()
+                    .circuits
+                    .iter()
+                    .find(|c| c.controls.len() == 1 && c.controls[0] == input.id)
+                && let Some(node_name) = circuit.cases.iter().find_map(|case| {
+                    case.signals.iter().find_map(|signal| match signal {
+                        Signal::LensApertureRing { node, .. } => Some(node.as_str()),
+                        _ => None,
+                    })
+                })
+                && let Ok(node_id) = self.node(node_name)
+                && let Ok(Some(stops)) = self.board.aperture_ring_stops(node_id)
+            {
+                let allowed: std::collections::BTreeSet<&str> = circuit
+                    .cases
+                    .iter()
+                    .filter_map(|case| {
+                        let value = case.signals.iter().find_map(|signal| match signal {
+                            Signal::LensApertureRing { value, .. } => Some(*value),
+                            _ => None,
+                        })?;
+                        (value == 0 || stops.contains(&value)).then_some(case.positions[0].as_str())
+                    })
+                    .collect();
+                positions.retain(|choice| allowed.contains(choice.id.as_str()));
+            }
+        }
         Ok(ControlState {
             inputs,
             positions: panel.positions().clone(),
             input_queue: self.contact_driver.as_ref().map(|d| d.state()),
         })
+    }
+
+    /// The contact driver's installed specification, including the controls it
+    /// confirms and the interfaces it turns or touches.
+    pub fn contact_driver_spec(&self) -> Result<&super::contact_driver::Spec, String> {
+        self.contact_driver
+            .as_ref()
+            .map(|driver| &driver.spec)
+            .ok_or_else(|| "physical input automation is not configured".into())
+    }
+
+    /// The installed switch panel's wiring: every control position's electrical
+    /// levels, as the running session presents them.
+    pub fn control_wiring(&self) -> Result<&Spec, String> {
+        self.controls
+            .as_ref()
+            .map(|panel| panel.spec())
+            .ok_or_else(|| "physical controls are not connected".into())
     }
 }
 
@@ -223,10 +481,9 @@ impl Session {
         script: &[fujimod_emulator_devices::parts::touch_input::ContactInput],
     ) -> Result<(), String> {
         self.board
-            .inspect_capability::<dyn TouchPanel, _>(
-                self.node(node)?,
-                |bus| bus.admit_touch(self.board.now(), script),
-            )
+            .inspect_capability::<dyn TouchPanel, _>(self.node(node)?, |bus| {
+                bus.admit_touch(self.board.now(), script)
+            })
     }
     pub fn touch(
         &mut self,
@@ -235,9 +492,7 @@ impl Session {
     ) -> Result<(), String> {
         let now = self.board.now();
         self.board
-            .edit_capability::<dyn TouchPanel, _>(self.node(node)?, |bus| {
-                bus.touch(now, script)
-            })
+            .edit_capability::<dyn TouchPanel, _>(self.node(node)?, |bus| bus.touch(now, script))
     }
     pub fn rotation(&self, id: &str, steps: i32) -> Result<(String, i32), String> {
         use super::contact_driver::Interface;
@@ -255,10 +510,14 @@ impl Session {
                 })
             })
             .ok_or("physical rotary control is unavailable")?;
-        let edges = steps.checked_mul(edges_per_step).ok_or("rotary step overflow")?;
-        self.resources
-            .encoder(node)?
-            .admit_edges(self.board.now(), edges)?;
+        let edges = steps
+            .checked_mul(edges_per_step)
+            .ok_or("rotary step overflow")?;
+        self.board
+            .inspect_capability::<dyn fujimod_emulator_devices::capability::RotaryInput, _>(
+                self.node(node)?,
+                |dial| dial.admit_edges(self.board.now(), edges),
+            )?;
         Ok((node.clone(), edges))
     }
     pub fn touch_input(
@@ -312,10 +571,9 @@ impl Session {
         if phase == "tap" {
             let period = self
                 .board
-                .inspect_capability::<dyn TouchPanel, _>(
-                    self.node(node)?,
-                    |bus| bus.touch_period(),
-                )?;
+                .inspect_capability::<dyn TouchPanel, _>(self.node(node)?, |bus| {
+                    bus.touch_period()
+                })?;
             event.tick = now.checked_add(period).ok_or("touch deadline overflow")?;
             event.phase = Phase::Up;
             script.push(event);

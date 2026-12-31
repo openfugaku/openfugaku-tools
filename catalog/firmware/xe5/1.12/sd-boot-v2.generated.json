@@ -1,0 +1,110 @@
+{
+  "$schema": "https://fujimod.com/schemas/sd-boot-v2.generated.schema.json",
+  "schema": 1,
+  "id": "xe5-112-sd-boot-v2",
+  "firmware_id": "xe5-112",
+  "update_sha256": "0982ffa51332e148134df378ecd3e485e798eeb4ce91738509bfa0b6629e1e52",
+  "update_offset": 700,
+  "header": {
+    "flash_offset": 0,
+    "size": 2048,
+    "crc32": 3167388780
+  },
+  "setup": {
+    "flash_offset": 2048,
+    "size": 180224,
+    "load_address": 4286578688,
+    "crc32": 2127570618
+  },
+  "initializer_call": {
+    "address": 4286578724,
+    "word": 2483027973
+  },
+  "reset_stage": {
+    "flash_offset": 262144,
+    "size": 102400,
+    "load_address": 0,
+    "crc32": 328514486
+  },
+  "section4_load": {
+    "decode": 12080,
+    "call_site": 10340,
+    "call_word": 2483028403,
+    "padding": {
+      "address": 452,
+      "size": 1596
+    }
+  },
+  "section4": {
+    "load_address": 18616320,
+    "size": 12963840,
+    "flash_offset": 10223616,
+    "flash_size": 8257536
+  },
+  "sections": [
+    {
+      "id": "0",
+      "address": 528384,
+      "size": 123584
+    },
+    {
+      "id": "0 bss",
+      "address": 651968,
+      "size": 4623680
+    },
+    {
+      "id": "3",
+      "address": 6819840,
+      "size": 9091032
+    },
+    {
+      "id": "4",
+      "address": 16388096,
+      "size": 692753
+    },
+    {
+      "id": "6",
+      "address": 18616320,
+      "size": 12963840
+    },
+    {
+      "id": "6 bss",
+      "address": 31580160,
+      "size": 16130048
+    },
+    {
+      "id": "7",
+      "address": 47710208,
+      "size": 23044096
+    },
+    {
+      "id": "7 bss",
+      "address": 70754304,
+      "size": 30502912
+    },
+    {
+      "id": "8 bss",
+      "address": 70754304,
+      "size": 30502912
+    },
+    {
+      "id": "5 bss",
+      "address": 239552,
+      "size": 618176
+    },
+    {
+      "id": "14",
+      "address": 1029701632,
+      "size": 2073600
+    },
+    {
+      "id": "overlays",
+      "address": 101257216,
+      "size": 15835136
+    }
+  ],
+  "resident_region": {
+    "address": 15925248,
+    "size": 65536
+  }
+}

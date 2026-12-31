@@ -1,0 +1,26 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "extended-timer",
+  "base": 4287664128,
+  "size": 4096,
+  "kind": "timer",
+  "domain": "m4",
+  "device": {
+    "model": "xp5_timer_extended",
+    "basis": "extended timer bank feeding input capture"
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "x100vi-131",
+        "xe5-112",
+        "xh2-530",
+        "xh2s-730",
+        "xm5-130",
+        "xt5-431"
+      ]
+    }
+  ]
+}

@@ -4,39 +4,309 @@
   "id": "x100vi",
   "soc_id": "xp5",
   "dram_bytes": 1744830464,
-  "nand": null,
-  "sensor": null,
-  "lens": null,
-  "display": null,
-  "microcontroller": null,
-  "power_control": null,
-  "card_slot": null,
-  "control_bus_chips": [],
+  "hardware": {
+    "board": {
+      "dram_basis": "Declared catalog input.",
+      "limits": []
+    },
+    "inputs": {
+      "kind": "xp5",
+      "ticks_per_second": 1000000000,
+      "blocks": [
+        {
+          "kind": "adc",
+          "block_id": "adc",
+          "samples": [
+            2712,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            2241,
+            4095,
+            4095,
+            2712,
+            4095,
+            4095,
+            4095,
+            4095
+          ]
+        },
+        {
+          "kind": "gpio",
+          "block_id": "gpio",
+          "levels": [],
+          "outputs": [
+            {
+              "port": 12,
+              "levels": 256
+            }
+          ],
+          "pins": [
+            {
+              "port": 11,
+              "pin": 4,
+              "high": false
+            }
+          ],
+          "registers": [
+            {
+              "port": 11,
+              "register": 2,
+              "value": 4096
+            }
+          ]
+        },
+        {
+          "kind": "flash",
+          "block_id": "flash-aperture",
+          "part_id": "x100vi-serial-nor",
+          "source": "firmware_update",
+          "erased_tail": 255,
+          "seeds": [
+            {
+              "offset": 6684919,
+              "value": 3
+            }
+          ],
+          "presented_jedec_id": 2145056
+        }
+      ],
+      "parts": [
+        {
+          "kind": "clock",
+          "part_id": "power-controller",
+          "seconds": 845151906,
+          "valid": true,
+          "registers": [
+            {
+              "register": 0,
+              "value": 33344
+            }
+          ]
+        },
+        {
+          "kind": "idle_level",
+          "part_id": "serial-calibration",
+          "high": false
+        },
+        {
+          "kind": "bis_revision",
+          "part_id": "bis-configuration",
+          "revision": [
+            0,
+            0
+          ],
+          "samples": [
+            0,
+            0
+          ],
+          "block": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "idle_high": false
+        },
+        {
+          "kind": "motion",
+          "part_id": "lsm6ds",
+          "temperature": 0,
+          "angular_rate": [
+            0,
+            0,
+            0
+          ],
+          "acceleration": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "timings": [
+        {
+          "kind": "delay",
+          "block_ids": [
+            "resize"
+          ],
+          "operation": "complete",
+          "ticks": 1000000
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "rifp"
+          ],
+          "operation": "complete",
+          "ticks": 1000000
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "sensor"
+          ],
+          "operation": "command",
+          "ticks": 1000
+        }
+      ]
+    },
+    "bus_byte_times": [
+      {
+        "block_id": "i2c1",
+        "ticks": 90000
+      },
+      {
+        "block_id": "i2c2",
+        "ticks": 90000
+      }
+    ],
+    "polled_serial_blocks": [
+      "spi0"
+    ],
+    "serial_attachments": [
+      {
+        "part_id": "focus-actuator",
+        "controller_id": "spi4",
+        "connection_id": "focus-actuator-bus"
+      },
+      {
+        "part_id": "iris-actuator",
+        "controller_id": "spi5",
+        "connection_id": "iris-actuator-bus"
+      },
+      {
+        "part_id": "audio-serial-output",
+        "controller_id": "spi8",
+        "connection_id": "audio-serial-output-bus"
+      },
+      {
+        "part_id": "imaging-serial-output",
+        "controller_id": "spi3",
+        "connection_id": "imaging-serial-output-bus"
+      },
+      {
+        "part_id": "power-controller",
+        "controller_id": "spi0",
+        "connection_id": "power-controller-bus",
+        "select_connection_id": "power-controller-select",
+        "programming_mode_connection_id": "power-controller-programming-mode",
+        "programming_flash_bytes": 65536
+      },
+      {
+        "part_id": "serial-calibration",
+        "controller_id": "spi0",
+        "connection_id": "serial-calibration-bus",
+        "select_connection_id": "serial-calibration-select"
+      },
+      {
+        "part_id": "bis-configuration",
+        "controller_id": "serial",
+        "connection_id": "bis-configuration-bus",
+        "select_connection_id": "bis-configuration-select"
+      },
+      {
+        "part_id": "lsm6ds",
+        "controller_id": "serial",
+        "connection_id": "lsm6ds-bus",
+        "select_connection_id": "lsm6ds-select"
+      },
+      {
+        "part_id": "x100vi-display-panel",
+        "controller_id": "spi9",
+        "connection_id": "display-bus",
+        "select_connection_id": "display-select"
+      }
+    ],
+    "gpio_feedback": [
+      {
+        "output_connection_id": "feedback-0-output",
+        "input_connection_id": "feedback-0-input"
+      }
+    ],
+    "keypad_samples": {
+      "back": 2227,
+      "down": 3409,
+      "left": 2829,
+      "menu": 3472,
+      "menu_back": 1999,
+      "right": 2068,
+      "up": 1558
+    },
+    "stabilizer": {
+      "part_id": "x100vi-stabilizer-stage",
+      "capture_block_id": "capture0",
+      "capture_channel": 2,
+      "drive_channels": [
+        2,
+        4,
+        0
+      ]
+    },
+    "bus_drain": [
+      {
+        "address": 1744830464,
+        "processor_ids": [
+          "core0",
+          "core1",
+          "core2",
+          "core3"
+        ],
+        "basis": "The stock firmware drains the bus with a discarded read of the first address past its DRAM map, which ends at 0x68000000 (Linux 366 MiB plus shared arenas, from the supplied Linux device tree and the firmware memory map)."
+      }
+    ],
+    "card_slots": [
+      {
+        "controller_id": "sd-host-0",
+        "detect_connection_id": "sd-card-detect"
+      }
+    ]
+  },
+  "ram_regions": [
+    {
+      "id": "dram-0",
+      "base": 0,
+      "bytes": 1073741824,
+      "kind": "dram"
+    },
+    {
+      "id": "dram-1",
+      "base": 1073741824,
+      "bytes": 671088640,
+      "kind": "dram"
+    }
+  ],
+  "storage_slots": [
+    {
+      "id": "sd_card",
+      "basis": "X100VI specifications: one SD card slot (UHS-I)."
+    }
+  ],
   "connections": [
     {
       "id": "focus-actuator-bus",
-      "kind": "lens",
-      "signals": []
+      "kind": "lens"
     },
     {
       "id": "iris-actuator-bus",
-      "kind": "lens",
-      "signals": []
+      "kind": "lens"
     },
     {
       "id": "audio-serial-output-bus",
-      "kind": "control",
-      "signals": []
+      "kind": "control"
     },
     {
       "id": "imaging-serial-output-bus",
-      "kind": "sensor",
-      "signals": []
+      "kind": "sensor"
     },
     {
       "id": "power-controller-bus",
-      "kind": "power-control",
-      "signals": []
+      "kind": "power-control"
     },
     {
       "id": "power-controller-select",
@@ -51,9 +321,33 @@
       ]
     },
     {
+      "id": "power-controller-programming-mode",
+      "kind": "power-control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 8,
+          "pin": 1,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "x100vi-131"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "x100vi-131",
+            "address": 21767036,
+            "space": "code"
+          }
+        ]
+      }
+    },
+    {
       "id": "serial-calibration-bus",
-      "kind": "control",
-      "signals": []
+      "kind": "control"
     },
     {
       "id": "serial-calibration-select",
@@ -69,8 +363,7 @@
     },
     {
       "id": "bis-configuration-bus",
-      "kind": "control",
-      "signals": []
+      "kind": "control"
     },
     {
       "id": "bis-configuration-select",
@@ -86,8 +379,7 @@
     },
     {
       "id": "lsm6ds-bus",
-      "kind": "control",
-      "signals": []
+      "kind": "control"
     },
     {
       "id": "lsm6ds-select",
@@ -188,6 +480,35 @@
           "active_level": true
         }
       ]
+    },
+    {
+      "id": "display-bus",
+      "kind": "display"
+    },
+    {
+      "id": "sd-card-detect",
+      "kind": "sd-card",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 12,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "x100vi-131"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "x100vi-131",
+            "address": 21569656,
+            "space": "code"
+          }
+        ]
+      }
     }
   ],
   "parts": [
@@ -199,7 +520,14 @@
     "serial-calibration",
     "bis-configuration",
     "lsm6ds",
-    "x100vi-serial-nor"
+    "x100vi-serial-nor",
+    "fuel-gauge",
+    "tmd2772",
+    "control-bus-device-66",
+    "control-bus-device-68",
+    "x100vi-display-panel",
+    "x-trans-5-hr-image-sensor",
+    "x100vi-stabilizer-stage"
   ],
   "wiring": [
     {
@@ -251,99 +579,30 @@
       "source_id": "flash",
       "target_id": "x100vi-serial-nor",
       "signal": "storage"
-    }
-  ],
-  "hardware": {
-    "serial_attachments": [
-      {
-        "part_id": "focus-actuator",
-        "controller_id": "spi4",
-        "connection_id": "focus-actuator-bus",
-        "select_connection_id": null
-      },
-      {
-        "part_id": "iris-actuator",
-        "controller_id": "spi5",
-        "connection_id": "iris-actuator-bus",
-        "select_connection_id": null
-      },
-      {
-        "part_id": "audio-serial-output",
-        "controller_id": "spi8",
-        "connection_id": "audio-serial-output-bus",
-        "select_connection_id": null
-      },
-      {
-        "part_id": "imaging-serial-output",
-        "controller_id": "spi3",
-        "connection_id": "imaging-serial-output-bus",
-        "select_connection_id": null
-      },
-      {
-        "part_id": "power-controller",
-        "controller_id": "spi0",
-        "connection_id": "power-controller-bus",
-        "select_connection_id": "power-controller-select"
-      },
-      {
-        "part_id": "serial-calibration",
-        "controller_id": "spi0",
-        "connection_id": "serial-calibration-bus",
-        "select_connection_id": "serial-calibration-select"
-      },
-      {
-        "part_id": "bis-configuration",
-        "controller_id": "serial",
-        "connection_id": "bis-configuration-bus",
-        "select_connection_id": "bis-configuration-select"
-      },
-      {
-        "part_id": "lsm6ds",
-        "controller_id": "serial",
-        "connection_id": "lsm6ds-bus",
-        "select_connection_id": "lsm6ds-select"
-      }
-    ],
-    "gpio_feedback": [
-      {
-        "output_connection_id": "feedback-0-output",
-        "input_connection_id": "feedback-0-input"
-      }
-    ],
-    "keypad_samples": {
-      "menu": 3472,
-      "back": 2227,
-      "menu_back": 1999,
-      "up": 1558,
-      "down": 3409,
-      "left": 2829,
-      "right": 2068
-    },
-    "thermal_connection_ids": [],
-    "bus_drain": {
-      "address": 1744830464,
-      "processor_ids": ["core0", "core1", "core2", "core3"],
-      "basis": "The stock firmware drains the bus with a discarded read of the first address past its DRAM map, which ends at 0x68000000 (Linux 366 MiB plus shared arenas, from the supplied Linux device tree and the firmware memory map)."
-    },
-    "profiles": {
-      "x100vi": {
-        "limits": [],
-        "dram_basis": "Declared catalog input."
-      }
-    }
-  },
-  "ram_regions": [
-    {
-      "id": "dram-0",
-      "base": 0,
-      "bytes": 1073741824,
-      "kind": "dram"
     },
     {
-      "id": "dram-1",
-      "base": 1073741824,
-      "bytes": 671088640,
-      "kind": "dram"
+      "source_id": "i2c1",
+      "target_id": "fuel-gauge",
+      "signal": "serial_data",
+      "address": 54
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "tmd2772",
+      "signal": "serial_data",
+      "address": 57
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "control-bus-device-66",
+      "signal": "serial_data",
+      "address": 102
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "control-bus-device-68",
+      "signal": "serial_data",
+      "address": 104
     }
   ]
 }

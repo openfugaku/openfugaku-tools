@@ -4,24 +4,1285 @@
   "id": "xs10",
   "soc_id": "xp4",
   "dram_bytes": 1073741824,
-  "nand": null,
-  "sensor": null,
-  "lens": null,
-  "display": null,
-  "microcontroller": null,
-  "power_control": null,
-  "card_slot": null,
-  "control_bus_chips": [],
+  "hardware": {
+    "board": {
+      "dram_basis": "Read from a running X-S10 3.11: 0x0..0x40000000 holds distinct, unaliased data, and its live L1 table maps exactly that 1 GiB."
+    },
+    "reset_inputs": {
+      "adc_input": {
+        "ambient_celsius": 25,
+        "basis": "Measured on a real X-S10 3.11 on 2026-12-09: the firmware's ADC sample array at 0x018227d0 (channels 0..11), read with a read-only service capture in service mode, with the mode dial at AUTO and no control held. Channels 0, 10 and 11 feed the analog thermal checks (classifier 0x012a04b8) and drifted by tens of codes between captures (2789/2708/2560 a minute earlier); these are one warm camera's readings, not calibrated temperatures. Channel 5 (MENU/OK below 962, DISP/BACK 962..2393) rests at 4083 and channel 9 (focus stick bands up to 3685) at 4084, above their configuration bands. Channel 6 is the mode dial: 306 at AUTO, 609 at SP, 1205 at the movie position, 3026 at A, 4091 at P.",
+        "samples": [
+          2752,
+          3604,
+          282,
+          25,
+          4085,
+          4083,
+          306,
+          4092,
+          18,
+          4084,
+          2666,
+          2475
+        ],
+        "thermal_channels": [
+          0,
+          10,
+          11
+        ]
+      },
+      "execution_clock": {
+        "basis": "Estimated, not measured, as on the X-T3 and X-E4: a Cortex-A7 at roughly 1.2 GHz against the 54 MHz device tick gives about 22 instructions per tick at one instruction per cycle, and those bodies run 6. At the default one instruction per tick the X-S10 3.11 live-view tasks leave cores 0, 1 and 3 about 10% idle, and the priority-11 usb task, bound to core 0, waits ready for over 200M instructions inside its DWC3 interrupt enable (0x02149820 path), so USB control transfers NAK; at 6 those cores are about 27% idle and USB enumerates and answers ff80 requests.",
+        "instructions_per_tick": [
+          6,
+          1
+        ]
+      },
+      "gpio_input": {
+        "basis": "Declared catalog input, not measured. Port 0 bits 0 and 1 (shutter S1/S2), bit 13 (Q) and bit 14 (Fn), and port 8 bits 5 (DRIVE/delete) and 6 (playback), rest high: their scanner rows read them active low, so a low resting level would read as held keys. For Fn, the stock scanner (0x0122f578, a kind-2 row) sets the row's raw byte when the GPIO level of the row source (0x0000000e, pad 0.14) equals the row's pressed level (0), so the released button must read high. With port 0 at 0x2803 (0.14 low), stock REC read row 30 (physical key 59, KEY_FUNCTION) as held: its stable byte (+0x19 of the row at 0x017b5c14) was 1. The X-T30 declares the same port 8 bits high. Port 8 bits 8 and 9 and port 9 bits 3 and 4 rest high for the same reason: they are kind-2 scanner rows whose pressed level is 0 (rows 21, 29, 20 and 22 of the table at 0x017b5854: physical keys 21 and 58 (KEY_FUNCTION2, event 0x203d) on pads 8.8 and 8.9, physical keys 22 and 20 on pads 9.3 and 9.4), read by the same sampler (0x0122f578), so a low resting level reads those keys as held from power-on. No other device of this body uses these pads. Port 0 bit 11 is the lens-detect pad the X-S10 lens driver (0x01216000..0x0121f000, X-T4 lens pins) reads active low: it rests high, no lens mounted, because the board models no lens and a mounted lens that never answers posts ERR_LENS_TERMINAL_ERROR (0x9039). Port 10 bit 2 is shutter sensor 0x23 (see shutter), high at power-on, which the first shutter check expects. Port 6 bit 4 is the MIC/REMOTE jack detect: control row physical key 29 (KEY_CODE_EXT_MICROPHONE) reads jack detector 0x1b (0x017b5f54: GPIO 0x00060004, a device plugged in when it reads 0), and the stock MIC/REMOTE RELEASE setting (byte +0xb of the settings block at [0x02b3127c], 0 = REMOTE at boot) decides whether that device is a microphone or a remote release (KEY_CODE_REMOTE_S1/S2 rows 0x0122f060 and 0x0122efe0). It rests high, nothing plugged in, as the X-T4 2.12 camera reads it. Low, the camera sees a remote release cable: entering the movie position shows CHECK MIC/REMOTE RELEASE SETTING, later mode dial positions are not processed while it is open, and a stock-lens run starts a still RAW conversion while closing the menu.",
+        "levels": [
+          26627,
+          0,
+          0,
+          0,
+          0,
+          0,
+          16,
+          0,
+          864,
+          24,
+          4,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "sd_cards": [
+        {
+          "card": {
+            "basis": "Declared, not measured: an empty 8 GiB SDHC card with high speed, formatted as one FAT32 partition from sector 8192 with 32 KiB clusters, as on the X-E4 and X-T4. Without a declared card no SD host is built and the X-S10 3.11 REC screen reports a card error. The physical card, its identity and card-detect wiring are not read.",
+            "format": {
+              "filesystem": "fat32",
+              "label": "CAMERA",
+              "partition_start": 8192,
+              "sectors_per_cluster": 64
+            },
+            "high_speed": true,
+            "rca": 1,
+            "sectors": 16777216
+          },
+          "host_base": 4294721536
+        }
+      ],
+      "kernel_unit": "kernel",
+      "loader_handoff": {
+        "address": 10485760,
+        "basis": "Synthetic cold loader input in a free RAM gap; kernel entry bypasses boot ROM. The manufacturer word 0x20 matches the loader handoff copy at 0x82cfc + 0x5cc in RAM read from a running X-S10 3.11; the cold boot reason and every other word stay synthetic.",
+        "fill": 0,
+        "size": 1488,
+        "words": [
+          {
+            "name": "cold boot reason",
+            "offset": 320,
+            "value": 4
+          },
+          {
+            "name": "NOR manufacturer",
+            "offset": 1484,
+            "value": 32
+          }
+        ]
+      },
+      "processed_frame_input": {
+        "basis": "Declared catalog input.",
+        "frame_period_ticks": 900900,
+        "luma": 128
+      },
+      "sensor_input": {
+        "basis": "Declared catalog input. Pad 4.5 (logical pad 8) holds the read-out: in a slow live view the X-S10 3.11 firmware makes it a GPIO output that is high (0x024b7fe8) at each end-of-frame callback (GIC 100, 0x0248417c) and counts frame starts (GIC 101, 0x0247fed4) up to the period in 0x0336fcf1, 11 in the observed slow live view. Near the end of the period it gives the pad back to its function (0x024b801c). The pad's role is inferred from that cycle, not measured.",
+        "frame_active_ticks": 450450,
+        "frame_period_ticks": 900900,
+        "readout_hold": {
+          "pin": 5,
+          "port": 4
+        },
+        "statistics_scene": {
+          "black_level": 1024,
+          "luma": 2048,
+          "name": "functional uniform gray",
+          "samples_per_cell": 1024,
+          "signal_shift": 2
+        }
+      },
+      "serial_flash": {
+        "basis": "64 MiB NOR with manufacturer 0x20, as in the loader handoff of a running X-S10 3.11, whose flash aperture repeats after 64 MiB. The memory-type and capacity bytes (0xbb, 0x20) are unmeasured; the manufacturer is also declared in the loader handoff.",
+        "contents": "registered-update",
+        "geometry": {
+          "basis": "Declared catalog input.",
+          "erase_bytes": 65536,
+          "erase_ticks": 4096,
+          "page_bytes": 256,
+          "page_ticks": 512
+        },
+        "jedec_id": 2145056
+      },
+      "xp4_kb_engine": {
+        "basis": "Declared from the X-S10 3.11 driver of the page at 0xfffba000 (0x0218ee34..0x0218fd80), whose only client is the still step traced as KB_P_S / KB_P_E (0x0225ac58, task 0x60233b0). The client opens the engine (0x0218ee84: clocks, then the latch wait 0x0218f204, which writes control with bit 31 clear and polls until the bit reads set), waits for status bits 8 and 24 of +0x40, loads the descriptor words +0x18, +0x1c and +0x20, starts through control bits 31 and 0, and takes its completion on interrupt source 6, whose row at 0x015abe6c names line 139; the handler 0x0218ee34 acknowledges through word +0x48. This is the register contract of the X-E4 2.01 driver. Emulated X-S10 3.11 (strict SD card run, A at two stops below the still setup, stock Tv -164): the still step opens, starts and stops the engine once, its completion arrives on line 139, and the JPEG is saved with EXIF ExposureTime 3.1 s. Without the engine the same still stops on an unmapped read of +0x000 at 0x0218f210. The run time is the filter engine's 2 ms stand-in, not a measurement.",
+        "base": 4294680576,
+        "irq": 139,
+        "run_ticks": 108000
+      },
+      "xp4_sensor_frame_timing": {
+        "basis": "X-S10 3.11 AF-S half press. For the contrast scan the firmware selects sensor readout 17 (register 0x01 = 0x11; 0x0b in still live view) and writes the timing generator's frame length of 340 lines at +0x194 and its line length of 526 sensor clocks at +0x198: 2.484 ms a frame at 72 MHz. The firmware's own AF frame period [0x029c9914], which 0x024b4c78 takes from the sensor mode and the exposure, is 2498 us (342 lines of 526 clocks). The scan planner 0x0243ca84 divides lens travel times by that period: it skips 9 frames after each scan start (0x029919f4) and drives the lens at 6000 units a second, 15 units a frame. On the stand-in 59.94 Hz frame clock the 9 skipped frames lasted 150 ms: the lens moved about 990 of its 4000 units before the second contrast sample and the samples were 100 units apart, so a scan that began less than 990 units from the peak passed it unseen. With the generator's frame length a scan from 2600 units away ends in focus 1 unit from the scene's position. The shutter line (registers 0x18 low, 0x19 high) is 167 during the scan. Still live view writes 65500 lines of 418 clocks, which is not its frame length, so it and the other readouts keep the stand-in period. The generator words and the registers are the firmware's writes, read in emulation; the 72 MHz clock is the X-T4's declared clock, not measured, and gives a frame 0.6 % shorter than the firmware's figure.",
+        "readout": 17,
+        "shutter_register": 24,
+        "clock_hz": 72000000
+      },
+      "shutter": {
+        "basis": "X-S10 3.11 GPIO source table at 0x0172d7e4 maps shutter sensors 0x22 and 0x23 to bank 0 bit 3 and bank 10 bit 2, input 0x24 to bank 10 bit 8, and motor outputs 0x1d and 0x1e to bank 1 pins 0 and 1, as the X-T30 2.01 table does. The end-of-sequence check 0x0246a404 (adjustment 0x1e45a reads 1 in the emulator) wants 0x22 and 0x23 high and 0x24 low. Mode latch [1, 3], interrupt line 3 and the 48000/1440000 tick timings are the X-T30 declaration's (borrowed from the X-T2), not measured on an X-S10. The positions alternate both sensors low and both high: the X-S10 3.11 boot sequence and a still capture's sequence each turn the motor for 4 steps, and the end check must read both high after each. With the X-T30's three positions [(0,1), (1,1), (0,0)] the boot ended high but the capture ended at (0,1) after 8 more steps, so 0x0246a404 failed, the capture failure callback 0x02204d9c posted ERR_FOCAL_PLANE_SHUTTER_ERROR and REC showed TURN OFF THE CAMERA AND TURN ON AGAIN after every still capture. With two positions a still capture runs 4 steps and posts no error. The intermediate positions are inferred, not measured. Without a shutter the strict boot posts ERR_FOCAL_PLANE_SHUTTER_ERROR (0x9032) from 0x0247db38 and REC shows TURN OFF THE CAMERA AND TURN ON AGAIN; with these inputs no shutter error is posted through the strict boot to the shooting screen (checked to 1.2 billion instructions).",
+        "line": 3,
+        "mode": [
+          1,
+          3
+        ],
+        "motor": [
+          0,
+          1
+        ],
+        "poll_ticks": 48000,
+        "positions": [
+          [
+            false,
+            false
+          ],
+          [
+            true,
+            true
+          ]
+        ],
+        "sensors": [
+          [
+            0,
+            3
+          ],
+          [
+            10,
+            2
+          ]
+        ],
+        "step_ticks": 1440000
+      },
+      "gpio_interrupts": {
+        "basis": "Emulated X-S10 3.11 enables GIC 167 and 168 on CPU 0. GPIO 0.0 and 0.1 are released high at reset. With the two active-low routes, stock scanner rows 4 (S1) and 5 (S2) follow half press, full press, and release. Verified in stock REC with virtual SDHC. Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs, as on the X-T4: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link). Lens-ready pad 15.1 as on the X-T4: the X-S10 3.11 interrupt source table (0x015abe0c) is identical to the X-T4 2.12 table (0x015836bc) in its first 160 rows, including rows 0x6f to 0x72 that give GIC 166 for the pad high and GIC 182 for the pad low; the mount declares GIC 182 on its ready connection and this route is the pad-high line. The pad rests low and only a mounted lens drives it.",
+        "routes": [
+          {
+            "port": 0,
+            "pin": 4,
+            "line": 171,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 4,
+            "line": 155,
+            "active_high": true
+          },
+          {
+            "port": 0,
+            "pin": 0,
+            "line": 167,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 1,
+            "line": 168,
+            "active_high": false
+          },
+          {
+            "port": 15,
+            "pin": 1,
+            "line": 166,
+            "active_high": true
+          }
+        ]
+      },
+      "byte_i2c_inputs": {
+        "1": {
+          "basis": "X-S10 3.11 byte I2C bus 1 (0xfff3e000, interrupt 66). The firmware's I2C device table (17 three-byte entries: seven-bit address, 0, bus) places 14 devices on bus 1; two are modeled: entry 10, the battery fuel gauge at 0x36, whose charge word the battery code reads from register 4, and entry 4, the eye-sensor proximity sensor at 0x39. The other peers that table places on bus 1 are not modeled.",
+          "register_chips": [
+            {
+              "address": 54,
+              "registers": [
+                [
+                  4,
+                  71
+                ],
+                [
+                  5,
+                  51
+                ],
+                [
+                  10,
+                  0
+                ],
+                [
+                  11,
+                  0
+                ],
+                [
+                  12,
+                  0
+                ],
+                [
+                  13,
+                  0
+                ],
+                [
+                  14,
+                  0
+                ],
+                [
+                  15,
+                  0
+                ],
+                [
+                  24,
+                  0
+                ],
+                [
+                  25,
+                  0
+                ],
+                [
+                  26,
+                  0
+                ],
+                [
+                  27,
+                  0
+                ],
+                [
+                  62,
+                  0
+                ],
+                [
+                  63,
+                  0
+                ],
+                [
+                  64,
+                  0
+                ],
+                [
+                  65,
+                  0
+                ],
+                [
+                  66,
+                  0
+                ],
+                [
+                  67,
+                  0
+                ],
+                [
+                  68,
+                  0
+                ],
+                [
+                  69,
+                  0
+                ],
+                [
+                  70,
+                  0
+                ],
+                [
+                  71,
+                  0
+                ],
+                [
+                  72,
+                  0
+                ],
+                [
+                  73,
+                  0
+                ],
+                [
+                  74,
+                  0
+                ],
+                [
+                  75,
+                  0
+                ],
+                [
+                  76,
+                  0
+                ],
+                [
+                  77,
+                  0
+                ],
+                [
+                  78,
+                  0
+                ],
+                [
+                  79,
+                  0
+                ],
+                [
+                  80,
+                  0
+                ],
+                [
+                  81,
+                  0
+                ],
+                [
+                  82,
+                  0
+                ],
+                [
+                  83,
+                  0
+                ],
+                [
+                  84,
+                  0
+                ],
+                [
+                  85,
+                  0
+                ],
+                [
+                  86,
+                  0
+                ],
+                [
+                  87,
+                  0
+                ],
+                [
+                  88,
+                  0
+                ],
+                [
+                  89,
+                  0
+                ],
+                [
+                  90,
+                  0
+                ],
+                [
+                  91,
+                  0
+                ],
+                [
+                  92,
+                  0
+                ],
+                [
+                  93,
+                  0
+                ],
+                [
+                  94,
+                  0
+                ],
+                [
+                  95,
+                  0
+                ],
+                [
+                  96,
+                  0
+                ],
+                [
+                  97,
+                  0
+                ],
+                [
+                  98,
+                  0
+                ],
+                [
+                  99,
+                  0
+                ],
+                [
+                  100,
+                  0
+                ],
+                [
+                  101,
+                  0
+                ],
+                [
+                  102,
+                  0
+                ],
+                [
+                  103,
+                  0
+                ],
+                [
+                  104,
+                  0
+                ],
+                [
+                  105,
+                  0
+                ],
+                [
+                  106,
+                  0
+                ],
+                [
+                  107,
+                  0
+                ],
+                [
+                  108,
+                  0
+                ],
+                [
+                  109,
+                  0
+                ],
+                [
+                  110,
+                  0
+                ],
+                [
+                  111,
+                  0
+                ],
+                [
+                  112,
+                  0
+                ],
+                [
+                  113,
+                  0
+                ],
+                [
+                  114,
+                  0
+                ],
+                [
+                  115,
+                  0
+                ],
+                [
+                  116,
+                  0
+                ],
+                [
+                  117,
+                  0
+                ],
+                [
+                  118,
+                  0
+                ],
+                [
+                  119,
+                  0
+                ],
+                [
+                  120,
+                  0
+                ],
+                [
+                  121,
+                  0
+                ],
+                [
+                  122,
+                  0
+                ],
+                [
+                  123,
+                  0
+                ],
+                [
+                  124,
+                  0
+                ],
+                [
+                  125,
+                  0
+                ],
+                [
+                  126,
+                  0
+                ],
+                [
+                  127,
+                  0
+                ],
+                [
+                  128,
+                  0
+                ],
+                [
+                  129,
+                  0
+                ],
+                [
+                  130,
+                  0
+                ],
+                [
+                  131,
+                  0
+                ],
+                [
+                  132,
+                  0
+                ],
+                [
+                  133,
+                  0
+                ],
+                [
+                  134,
+                  0
+                ],
+                [
+                  135,
+                  0
+                ],
+                [
+                  136,
+                  0
+                ],
+                [
+                  137,
+                  0
+                ],
+                [
+                  138,
+                  0
+                ],
+                [
+                  139,
+                  0
+                ],
+                [
+                  140,
+                  0
+                ],
+                [
+                  141,
+                  0
+                ],
+                [
+                  142,
+                  0
+                ],
+                [
+                  143,
+                  0
+                ],
+                [
+                  144,
+                  0
+                ],
+                [
+                  145,
+                  0
+                ],
+                [
+                  146,
+                  0
+                ],
+                [
+                  147,
+                  0
+                ],
+                [
+                  148,
+                  0
+                ],
+                [
+                  149,
+                  0
+                ],
+                [
+                  150,
+                  0
+                ],
+                [
+                  151,
+                  0
+                ],
+                [
+                  152,
+                  0
+                ],
+                [
+                  153,
+                  0
+                ],
+                [
+                  154,
+                  0
+                ],
+                [
+                  155,
+                  0
+                ],
+                [
+                  156,
+                  0
+                ],
+                [
+                  157,
+                  0
+                ],
+                [
+                  158,
+                  0
+                ],
+                [
+                  159,
+                  0
+                ]
+              ],
+              "basis": "Register 4 and 5 hold the charge word 0x4733 that a real X-S10 on firmware 3.11 had read from its fuel gauge (RAM 0x01821b1e, read 2026-12-08 in service mode with a read-only service capture; the camera showed 73 percent). The other registers are the ones the firmware writes at start-up and during charge tracking (0x0a, 0x0c, 0x0e, 0x18, 0x1a, 0x3e and the 0x40-0x9f table), declared zero; their real values, and register 0x0e as read back, were not measured."
+            },
+            {
+              "address": 57,
+              "registers": [
+                [
+                  0,
+                  0
+                ],
+                [
+                  1,
+                  0
+                ],
+                [
+                  2,
+                  0
+                ],
+                [
+                  3,
+                  0
+                ],
+                [
+                  4,
+                  0
+                ],
+                [
+                  5,
+                  0
+                ],
+                [
+                  6,
+                  0
+                ],
+                [
+                  7,
+                  0
+                ],
+                [
+                  8,
+                  0
+                ],
+                [
+                  9,
+                  0
+                ],
+                [
+                  10,
+                  0
+                ],
+                [
+                  11,
+                  0
+                ],
+                [
+                  12,
+                  0
+                ],
+                [
+                  13,
+                  0
+                ],
+                [
+                  14,
+                  0
+                ],
+                [
+                  15,
+                  0
+                ],
+                [
+                  19,
+                  0
+                ],
+                [
+                  24,
+                  0
+                ],
+                [
+                  25,
+                  0
+                ],
+                [
+                  30,
+                  0
+                ]
+              ],
+              "command_byte": {
+                "clears": [
+                  [
+                    229,
+                    19,
+                    32
+                  ]
+                ]
+              },
+              "basis": "Eye-sensor proximity sensor, device table entry 4 (0x39, bus 1), driven by the eye task's proximity driver (configuration 0x11a0 == 0). Its register access sends the command byte 0xa0 | register (auto-increment) and its interrupt clear sends 0xe5 (special function 5, clear the proximity interrupt), the command-byte protocol of the TAOS/AMS TMD277x family; the address and register map match that family. The driver writes 0x00 (enable), 0x02-0x03, 0x08-0x0f (from configuration 0x11b8-0x11d2: proximity low and high thresholds at 0x08-0x0b) and 0x1e, and reads 0x13 (status; bit 5, the proximity interrupt, gates each poll) and the 16-bit proximity sample at 0x18-0x19. The chip's own sensing is not modeled: a host input sets the sample and the status bit, and 0xe5 clears bit 5. Power-on values are declared zero, not measured."
+            }
+          ]
+        }
+      },
+      "spi_inputs": {
+        "1": {
+          "basis": "Declared catalog input.",
+          "level": "low",
+          "power_checksum_registers": {
+            "alarm": {
+              "basis": "The stock power-off with a wake deadline (0x022ef4e8) writes register 25 = 0, stores the countdown in seconds in register 37, then writes register 25 = 1 before cutting power; startup (0x012b9770) and the alarm wake write register 25 = 0. Same registers as the X-E4. The physical alarm, its countdown and the wake are not measured; the peer keeps the armed countdown for the host and does not power the board on.",
+              "enable": 25,
+              "seconds": 37
+            },
+            "basis": "Four-byte checksum transport; synthetic status inputs and a staged RTC that starts unset. Registers 2 and 14 read 0x0000 and 0x0011, physical service-mode samples stable over five seconds (register 14 with the headphone field clear); writes to register 2 refuse. One physical X-S10 3.11 SD startup with USB attached (2026-12-01), read passively at the stock callers without added transactions, supplied these values: register 25 read 0x0018 at the initializer and the status waiter, registers 37 and 38 read zero, and the status poller read register 3 as 0x01be and register 4 as 0x02c6. Each value was seen in that one startup and is declared as a constant input for the whole run; how they change over time is not modeled. Register 25 keeps its USB-attached value while the virtual USB cable input is low: the firmware tests its bits 0x30 for USB power status, as on the X-E4, and bit 0x08 is unexplained. The same startup read 0xffff from staging registers 29 and 30 at the initializer, declared as their initial value with staging readback, and the stock writes the retained control value again while the clock already holds it latched, which the clock accepts without a reload. Stored words initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window and read it clear after it. The window is declared, not measured: it ends right after the set interval because the stock reads it again at a time that scales with the execution clock (no read between 9720 and 5940000 ticks at one instruction per tick, one at 4663127 ticks at the declared 6). After fresh writes to every retained word, the declared validity update latches without a clock reload or persistence effect. Independent control operations refuse; register 25 writes control the declared wake alarm, and register 37, read as zero at startup, is its stored countdown. Registers 42–45 hold the eight-byte profile header the stock loader reads; they initialize to zero as virtual inputs, as on the X-E4, and a generated user profile writes them.",
+            "chip_select": {
+              "active_high": true,
+              "pin": 5,
+              "port": 12
+            },
+            "disable_writes": [],
+            "inputs": {
+              "0": 0,
+              "14": 17,
+              "16": 0,
+              "2": 0,
+              "25": 24,
+              "3": 446,
+              "37": 0,
+              "38": 0,
+              "4": 710,
+              "42": 0,
+              "43": 0,
+              "44": 0,
+              "45": 0
+            },
+            "input_masks": {
+              "0": 1024
+            },
+            "retained_registers": [
+              37,
+              42,
+              43,
+              44,
+              45
+            ],
+            "rtc": {
+              "commit_value": 514,
+              "control": 36,
+              "initial_control": 0,
+              "initial_seconds": 0,
+              "read_high": 35,
+              "read_low": 34,
+              "retained_valid_mask": 1,
+              "stage_high": 30,
+              "stage_low": 29,
+              "initial_staged_word": 65535,
+              "strobe": {
+                "clear_from_ticks": 9721,
+                "mask": 512,
+                "set_through_ticks": 9720
+              },
+              "ticks_per_second": 54000000,
+              "valid_mask": 2,
+              "retained_commit_group": [
+                42,
+                43,
+                44,
+                45
+              ],
+              "stage_readback": true,
+              "idempotent_retained_commit": true
+            },
+            "rules": {
+              "basis": "In the same startup the stock writes back register 14's value after reading it, and writes register 18 = 0x0097 before power-off (the X-E4 body keeps the same loader write as a retained word). Register 18 is plain storage here: no read of it before that write was observed, so such a read refuses. Neither write changes another register. The separate supply binding handles the accepted shutdown value. Register 14's write-back carries the stock power monitor's own flags (0x01201b5c builds it from the value it read: bit 0x01 when register 4's 10-bit sample is at least 0xc9, bit 0x40 when register 3's cached sample >> 2 is below adjustment 0x19d2 or 0x19d3, bit 0x80 from its counter checks; 0x012017e8 clears 0x80 again) and writes it through 0x01201798. After the updater reflashes the sub-MCU the monitor restarts with its register-3 cache at zero and writes 0x0051 (observed in the emulated update). Those bits are admitted as writes that change nothing; what the controller does with them is not modeled.",
+              "echo_input_writes": [
+                14
+              ],
+              "echo_write_masks": {
+                "14": 193
+              },
+              "stored_registers": [
+                18
+              ]
+            }
+          }
+        },
+        "2": {
+          "basis": "Declared catalog input.",
+          "level": "low",
+          "stabilizer_link": {
+            "basis": "In-body stabilizer controller on SPI2, wired as on the X-T4: the X-S10 3.11 power-on routine 0x0122a710 drives the same pins (power outputs 0.12 and 1.14, reset 12.6, select 12.3 active low) and waits on ready pad 0.4. Link behaviour, frame format and the data-0 replies are the X-T4 declaration's, not measured on an X-S10. The boot delay is about 0.74 ms at 54 MHz (declared, not measured) rather than the X-T4's 10 ms: at one instruction per tick the X-S10 sends its first frame about 505000 ticks after it releases reset (540000 refused the link; 270000 held it), and at the declared 6 instructions per tick that becomes about 84000 ticks, so a controller still booting then misses the frame. 40000 keeps the same margin; it holds the link through the shooting screen and the menu, and the stabilizer stays polled after the lens power cycle.",
+            "boot_ticks": 40000,
+            "power": [
+              {
+                "pin": 12,
+                "port": 0
+              },
+              {
+                "pin": 14,
+                "port": 1
+              }
+            ],
+            "ready": {
+              "pin": 4,
+              "port": 0
+            },
+            "loader": {
+              "basis": "Virtual, unmeasured peer for the stabilizer's block loader, read from the X-S10 3.11 updater; no X-S10 stabilizer was observed. The BIS reflash (writer 0x021a0190) reads the adjustments with link command 0xc0 data 4 (0x01223abc) and 2048-byte read packets (0x01227388, sum checked in 0x01225440; loop 0x012190f8, 8 blocks of type 4), programs the image after start command 0xa0 (0x012235c8) and the block-count frames 0x18/0xc8/0xc9 (0x01224c04: count, log2 size 11, sum flag, address), with write packets (0x01227288, the 'Z' 0x5a acknowledgement checked in 0x01226098) whose two-byte reply status names the next block (0x021b44c4 loop, 0xffff then 0xff00), then writes the merged adjustments the same way (0x021b7260). The image goes to 0x10000 (0x185 blocks) and the adjustments to 0xa4000 (8 blocks), both seen as 0x01224c04 arguments in the emulated update; read selector 4 is mapped to 0xa4000 because that is where the updater writes the 0x4000 bytes it read (inferred). Unwritten blocks read 0xff (the firmware merged them without a check). The programmer powers the controller with reset 12.6 high and waits on ready pad 0.4 (callback 0x021b33fc, irq 0x8a handler 0x01222548), so boot_ticks (10 ms, the X-T4 link boot delay) is when the loader starts. busy_ticks (1 ms) is declared, not measured; the firmware waits for each ready edge with timeout 5000 (0x012a58d8).",
+              "block_bytes": 2048,
+              "boot_ticks": 540000,
+              "busy_ticks": 54000,
+              "erased": 255,
+              "read_command": 192,
+              "read_regions": {
+                "4": 671744
+              },
+              "write_commands": [
+                24,
+                200,
+                201
+              ]
+            },
+            "reset": {
+              "pin": 6,
+              "port": 12
+            },
+            "select": {
+              "active_high": false,
+              "pin": 3,
+              "port": 12
+            }
+          }
+        },
+        "3": {
+          "basis": "Declared catalog input.",
+          "level": "low"
+        },
+        "4": {
+          "basis": "Declared catalog input.",
+          "level": "low"
+        },
+        "5": {
+          "basis": "Declared catalog input.",
+          "level": "low"
+        }
+      },
+      "usb_cable": {
+        "basis": "The X-S10 VBUS pin is not known. Bank 15 pin 15 is a declared virtual cable input following the X-E4 and X-T3 Discovery profiles. The firmware's cable-present strap is the shared usb-condition word at 0xfff4a300 (bit 0), which a physical X-S10 service-mode entry with USB attached confirmed. The initial GPIO level is low and the USB controller starts disconnected; a later virtual host may negotiate high speed.",
+        "vbus_bank": 15,
+        "vbus_pin": 15,
+        "speed": "high"
+      },
+      "usb_phy_input": {
+        "basis": "Virtual zeroed USB PHY parallel input and register bytes following the X-E4 and X-T3 Discovery profiles; X-S10 PHY inputs are not measured.",
+        "parallel": 0,
+        "registers": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "temperature_input": {
+        "basis": "Declared catalog input.",
+        "millicelsius": 25000
+      }
+    },
+    "inputs": {
+      "kind": "xp4",
+      "ticks_per_second": 54000000,
+      "blocks": [
+        {
+          "kind": "adc",
+          "block_id": "adc",
+          "samples": [
+            2752,
+            3604,
+            282,
+            25,
+            4085,
+            4083,
+            306,
+            4092,
+            18,
+            4084,
+            2666,
+            2475
+          ]
+        },
+        {
+          "kind": "gpio",
+          "block_id": "gpio",
+          "levels": [
+            8195,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            96,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "outputs": []
+        },
+        {
+          "kind": "temperature",
+          "block_id": "temperature",
+          "millicelsius": 25000
+        },
+        {
+          "kind": "flash",
+          "block_id": "flash-aperture",
+          "part_id": "xs10-serial-nor",
+          "source": "firmware_update",
+          "erased_tail": null,
+          "seeds": []
+        },
+        {
+          "kind": "serial_line",
+          "block_id": "spi1",
+          "idle_high": false
+        },
+        {
+          "kind": "serial_line",
+          "block_id": "spi4",
+          "idle_high": false
+        },
+        {
+          "kind": "serial_line",
+          "block_id": "spi5",
+          "idle_high": false
+        }
+      ],
+      "parts": [
+        {
+          "kind": "register_words",
+          "part_id": "xs10-power-registers",
+          "registers": [
+            {
+              "register": 0,
+              "value": 0
+            },
+            {
+              "register": 2,
+              "value": 0
+            },
+            {
+              "register": 14,
+              "value": 17
+            },
+            {
+              "register": 16,
+              "value": 0
+            }
+          ],
+          "rtc_ticks_per_second": 54000000
+        }
+      ],
+      "timings": [
+        {
+          "kind": "delay",
+          "block_ids": [
+            "adc"
+          ],
+          "operation": "sample",
+          "ticks": 16
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "temperature"
+          ],
+          "operation": "sample",
+          "ticks": 5000
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "sd-host-0",
+            "sd-host-clock-1",
+            "sd-host-1",
+            "sd-host-clock-3"
+          ],
+          "operation": "settle",
+          "ticks": 8
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "sensor-command"
+          ],
+          "operation": "command",
+          "ticks": 5400
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "imaging-receiver"
+          ],
+          "operation": "reset",
+          "ticks": 8
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "input-buffer"
+          ],
+          "operation": "reset",
+          "ticks": 8
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "control-group-ff701000",
+            "control-group-ff701200",
+            "control-group-ff701400",
+            "control-group-ff701600",
+            "control-group-ff701800",
+            "control-group-ff701a00",
+            "control-group-ff701c00",
+            "control-group-ff702000",
+            "control-group-ff702200",
+            "control-request-ff702400",
+            "control-request-ff702600",
+            "control-request-ff702800",
+            "control-request-ff702a00"
+          ],
+          "operation": "acknowledge",
+          "ticks": 8
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "lcdc0"
+          ],
+          "operation": "pixel",
+          "ticks": 2
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "lcdc1"
+          ],
+          "operation": "pixel",
+          "ticks": 2
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "movdc0"
+          ],
+          "operation": "reset",
+          "ticks": 8
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "movdc1"
+          ],
+          "operation": "reset",
+          "ticks": 8
+        },
+        {
+          "kind": "parent_clock",
+          "block_ids": [
+            "spi1"
+          ],
+          "ticks_per_parent": 1
+        },
+        {
+          "kind": "parent_clock",
+          "block_ids": [
+            "spi4"
+          ],
+          "ticks_per_parent": 1
+        },
+        {
+          "kind": "parent_clock",
+          "block_ids": [
+            "spi5"
+          ],
+          "ticks_per_parent": 1
+        },
+        {
+          "kind": "delay",
+          "block_ids": [
+            "serial-flash"
+          ],
+          "operation": "command",
+          "ticks": 8
+        },
+        {
+          "kind": "throughput",
+          "block_id": "dma",
+          "setup_ticks": 16,
+          "bytes_per_tick": 16
+        },
+        {
+          "kind": "storage_programming",
+          "part_id": "xs10-serial-nor",
+          "erase_ticks": 4096,
+          "page_ticks": 512
+        }
+      ]
+    },
+    "serial_attachments": [
+      {
+        "part_id": "xs10-power-registers",
+        "controller_id": "spi1",
+        "connection_id": "xs10-power-registers-bus",
+        "select_connection_id": "xs10-power-registers-select"
+      }
+    ],
+    "thermal_connection_ids": [
+      "thermal-0",
+      "thermal-10",
+      "thermal-11"
+    ],
+    "xp4_lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "xs10-lens-detect",
+      "sense_connection_ids": [
+        "xs10-lens-sense-0",
+        "xs10-lens-sense-1",
+        "xs10-lens-sense-2",
+        "xs10-lens-sense-3"
+      ],
+      "supply_connection_ids": [
+        "xs10-lens-supply-0",
+        "xs10-lens-supply-1"
+      ],
+      "ready_connection_id": "xs10-lens-ready",
+      "lens_part_id": "xf16-80-lens",
+      "mounted": true,
+      "miso_high": true,
+      "supply_data_only": true
+    }
+  },
+  "power_supply": {
+    "resource": "power-controller",
+    "serial_hold": {
+      "controller": "spi1",
+      "register": 18,
+      "off_value": 151,
+      "retained_registers": [
+        42,
+        43,
+        44,
+        45
+      ]
+    },
+    "switch": {
+      "control": "power_switch",
+      "on": "ON"
+    }
+  },
+  "storage_slots": [
+    {
+      "id": "sd_card",
+      "basis": "X-S10 specifications: one SD card slot (UHS-I)."
+    }
+  ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "xp4-sd"
+    },
+    {
+      "kind": "flash",
+      "resource": "xp4-serial-flash"
+    }
+  ],
   "connections": [
     {
       "id": "flash-storage",
+      "kind": "control"
+    },
+    {
+      "id": "power-switch-status",
       "kind": "control",
-      "signals": []
+      "signals": [
+        {
+          "kind": "serial_status",
+          "block_id": "spi1",
+          "register": 0,
+          "mask": 1024
+        }
+      ]
     },
     {
       "id": "xs10-power-registers-bus",
-      "kind": "power-control",
-      "signals": []
+      "kind": "power-control"
     },
     {
       "id": "xs10-power-registers-select",
@@ -41,19 +1302,7 @@
       "signals": [
         {
           "kind": "adc",
-          "channel": 0,
-          "threshold": null
-        }
-      ]
-    },
-    {
-      "id": "thermal-8",
-      "kind": "control",
-      "signals": [
-        {
-          "kind": "adc",
-          "channel": 8,
-          "threshold": null
+          "channel": 0
         }
       ]
     },
@@ -63,16 +1312,259 @@
       "signals": [
         {
           "kind": "adc",
-          "channel": 10,
-          "threshold": null
+          "channel": 10
         }
       ]
+    },
+    {
+      "id": "thermal-11",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 11
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-13",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 13,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-14",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 14,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xs10-311"
+        ]
+      }
+    },
+    {
+      "id": "controls-gpio-8-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 8,
+          "pin": 5,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-8-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 8,
+          "pin": 6,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-5",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 5
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-6",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 6
+        }
+      ]
+    },
+    {
+      "id": "controls-adc-9",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 9
+        }
+      ]
+    },
+    {
+      "id": "xs10-lens-detect",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xs10-lens-supply-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 12,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xs10-lens-supply-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 13,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xs10-lens-sense-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 0,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xs10-lens-sense-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xs10-lens-sense-2",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 2,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xs10-lens-sense-3",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 0,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xs10-lens-ready",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 1,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 182
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
     }
   ],
   "parts": [
     "xs10-serial-nor",
     "xs10-power-registers",
-    "xt3-image-sensor"
+    "xt3-image-sensor",
+    "xf16-80-lens"
   ],
   "wiring": [
     {
@@ -90,27 +1582,5 @@
       "target_id": "imaging-receiver",
       "signal": "image_data"
     }
-  ],
-  "hardware": {
-    "serial_attachments": [
-      {
-        "part_id": "xs10-power-registers",
-        "controller_id": "spi1",
-        "connection_id": "xs10-power-registers-bus",
-        "select_connection_id": "xs10-power-registers-select"
-      }
-    ],
-    "gpio_feedback": [],
-    "keypad_samples": {},
-    "thermal_connection_ids": [
-      "thermal-0",
-      "thermal-8",
-      "thermal-10"
-    ],
-    "profiles": {
-      "xs10-discovery": {
-        "dram_basis": "Read from a running X-S10 3.11: 0x0..0x40000000 holds distinct, unaliased data, and its live L1 table maps exactly that 1 GiB."
-      }
-    }
-  }
+  ]
 }

@@ -1,181 +1,124 @@
 name: CI
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+
 permissions:
   contents: read
+
+# Finish the active build and keep only the latest waiting run for each ref.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-defaults:
-  run:
-    shell: bash
-env:
-  CARGO_TERM_COLOR: always
-  RUST_BACKTRACE: '1'
-  WRANGLER_SEND_METRICS: 'false'
+  group: ci-packages-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  python-quality:
-    name: Python lint, format and types
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          javascript: 'true'
-      - run: mise run python-lint
-      - if: ${{ !cancelled() }}
-        run: mise run python-format-check
-      - if: ${{ !cancelled() }}
-        run: mise run python-typecheck
+  checks:
+    uses: ./.github/workflows/checks.yml
+    with:
+      ref: ${{ github.sha }}
 
-  rust-quality:
-    name: Rust format and Clippy
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - name: Install JPEG development headers
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libjpeg-dev
-      - run: mise run rust-format-check
-      - if: ${{ !cancelled() }}
-        run: mise run rust-check
-      - name: Check the generated workspace-hack crate
-        if: ${{ !cancelled() }}
-        run: mise run rust-hack-check
-
-  javascript-quality:
-    name: TypeScript lint, format and types
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          javascript: 'true'
-      - run: pnpm run check:typescript-policy
-      - run: pnpm run check:types
-      - run: pnpm --filter fujimod run build
-      - run: mise run javascript-lint
-      - if: ${{ !cancelled() }}
-        run: mise run web-check
-      - if: ${{ !cancelled() }}
-        run: mise run javascript-format-check
-
-  native-tests:
-    name: Rust and Python tests with coverage
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      # show-env and cargo llvm-cov otherwise choose different default directories.
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target/llvm-cov-target
-      CARGO_LLVM_COV_TARGET_DIR: ${{ github.workspace }}/target/llvm-cov-target
+  native:
+    name: Native packages on ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+          - platform: linux-x64
+            runner: ubuntu-24.04
+          - platform: macos-arm64
+            runner: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           submodules: recursive
+          lfs: true
+      - if: runner.os == 'macOS'
+        run: |
+          brew install boost jpeg-turbo protobuf
+          echo "MACOSX_DEPLOYMENT_TARGET=15.0" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup
-      - name: Install coverage and media tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libjpeg-dev
-      - run: mise run rust-coverage
-      - name: Rust documentation tests
-        if: ${{ !cancelled() }}
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
-        run: cargo test --workspace --all-features --locked --doc
-      - name: Build instrumented Python bindings
-        if: ${{ !cancelled() }}
-        run: |
-          cargo llvm-cov show-env --sh > "$RUNNER_TEMP/llvm-coverage.env"
-          source "$RUNNER_TEMP/llvm-coverage.env"
-          mise run python-build-test
-      - name: Python tests (also run independent tests after build failures)
-        if: ${{ !cancelled() }}
-        run: |
-          cargo llvm-cov show-env --sh > "$RUNNER_TEMP/llvm-coverage.env"
-          source "$RUNNER_TEMP/llvm-coverage.env"
-          mise run python-pytest
-      - name: Rust coverage reports including Python's native calls
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p target/coverage/rust
-          cargo llvm-cov report --lcov --output-path target/coverage/rust/lcov.info
-          cargo llvm-cov report --html --output-dir target/coverage/rust
-      - name: Coverage summary
-        if: always()
-        run: uv run --locked python scripts/ci/coverage_summary.py >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
         with:
-          name: native-coverage
-          path: target/coverage
+          tool-cache: ${{ runner.os == 'macOS' }}
+      - name: Build and exercise installed native packages
+        run: python scripts/distribution/native.py --platform ${{ matrix.platform }} --sha "$GITHUB_SHA" --out build/packages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ matrix.platform }}
+          path: build/packages/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
+          compression-level: 0
 
-  javascript-tests:
-    name: JavaScript, Wasm, Pyodide and browser tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+  javascript:
+    name: JavaScript package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          lfs: true
           persist-credentials: false
+          submodules: recursive
+          lfs: true
       - uses: ./.github/actions/setup
         with:
           javascript: 'true'
-      - run: pnpm --filter fujimod-web exec -- playwright install --with-deps chromium webkit
-      - run: mise run javascript-node-test
-      - if: ${{ !cancelled() }}
-        run: mise run rust-wasm-test
-      - if: ${{ !cancelled() }}
-        run: mise run javascript-browser-test
-      - name: Pyodide contracts in Node and Chromium
-        if: ${{ !cancelled() }}
-        run: |
-          node bindings/python/scripts/build-web-wheel.ts --out target/web-wheels
-          pnpm --filter fujimod run test:pyodide:browser
-      - if: ${{ !cancelled() }}
-        run: mise run web-coverage
-      - if: ${{ !cancelled() }}
-        run: mise run web-build
-      - name: All declared web integration test scripts
-        if: ${{ !cancelled() }}
-        run: node scripts/ci/package-tests.ts apps/web
-      - if: ${{ !cancelled() }}
-        run: pnpm --filter fujimod-usb-sharing run check
-      - name: Coverage summary
-        if: always()
-        run: uv run --locked python scripts/ci/coverage_summary.py >> "$GITHUB_STEP_SUMMARY"
+          tool-cache: 'false'
+      - name: Pack and exercise the installed JavaScript package
+        run: node scripts/distribution/javascript.ts --sha "$GITHUB_SHA" --out build/packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
         with:
-          name: javascript-coverage
-          path: target/coverage
+          name: packages-any
+          path: build/packages/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
+          compression-level: 0
 
-  required:
-    name: CI required
-    if: always()
-    needs: [python-quality, rust-quality, javascript-quality, native-tests, javascript-tests]
+  # After the jobs that save caches. Nothing needs this job: the packages are
+  # published whatever it finds.
+  cache-budget:
+    name: Cache budget
+    needs: [checks, native, javascript]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every check to succeed
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare main's caches with GitHub's limit
         env:
-          RESULTS: ${{ join(needs.*.result, ',') }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          test "$RESULTS" = 'success,success,success,success,success'
+          set -o pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | {key, ref, size_in_bytes, created_at} | tojson' |
+            node scripts/ci/cache-budget.ts | tee -a "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: [checks, native, javascript]
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: packages-*
+          path: build/downloads
+      - name: Publish the complete package set
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/distribution/publish.sh build/downloads

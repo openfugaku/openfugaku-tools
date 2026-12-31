@@ -1618,7 +1618,8 @@
       "event": 7,
       "debug_key": "S1",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_button"
       },
       "scanner": {
         "index": 1,
@@ -1637,7 +1638,8 @@
       "event": 8,
       "debug_key": "S2",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "shutter_button"
       },
       "scanner": {
         "index": 2,
@@ -2492,7 +2494,8 @@
       "event": 51,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "connection",
+        "connection_id": "lens-detect"
       },
       "scanner": {
         "index": 46,
@@ -2549,7 +2552,8 @@
       "event": 16,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "connection",
+        "connection_id": "sd-card-detect"
       },
       "scanner": {
         "index": 49,
@@ -3150,28 +3154,6 @@
           "upper": 1
         }
       },
-      "electrical": null
-    },
-    {
-      "id": "debug-7",
-      "event": 7,
-      "debug_key": "S1",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_button"
-      },
-      "scanner": null,
-      "electrical": null
-    },
-    {
-      "id": "debug-8",
-      "event": 8,
-      "debug_key": "S2",
-      "target": {
-        "kind": "control",
-        "control_id": "shutter_button"
-      },
-      "scanner": null,
       "electrical": null
     },
     {
