@@ -1966,6 +1966,112 @@ label = "NO NAME"
         std::fs::remove_dir_all(&directory).ok();
     }
 
+    /// Stands in for the card's stage file: branch to the reset stage at 0.
+    const STAGE_STUB: [u32; 2] = [
+        0xd280_0000, // mov x0, #0
+        0xd61f_0000, // br x0
+    ];
+    /// Stands in for the reset stage: every core enters at its first word and records its number
+    /// plus one. Core 0 then waits for the test's go word, which holds the GIC distributor's
+    /// address, enables the distributor and sends SGI 0 to cores 1 to 3.
+    const RESET_STAGE_STUB: [u32; 14] = [
+        0x1000_1001, // adr x1, RECORDS (from address 0)
+        0xd538_00a0, // mrs x0, mpidr_el1
+        0x9240_0400, // and x0, x0, #3
+        0x9100_0402, // add x2, x0, #1
+        0xf820_7822, // str x2, [x1, x0, lsl #3]
+        0xb500_0100, // cbnz x0, halt
+        0xf940_1023, // wait: ldr x3, [x1, #0x20] (GO)
+        0xb4ff_ffe3, // cbz x3, wait
+        0x5280_00e4, // mov w4, #7
+        0xb900_0064, // str w4, [x3] (GICD_CTLR)
+        0xd280_01c5, // mov x5, #0xe
+        0xd518_cbe5, // msr icc_sgi0r_el1, x5
+        0xd503_3fdf, // isb
+        0x1400_0000, // halt: b halt
+    ];
+    const RECORDS: u64 = 0x200;
+    const GO: u64 = RECORDS + 0x20;
+
+    fn code(words: &[u32]) -> Vec<u8> {
+        words.iter().flat_map(|word| word.to_le_bytes()).collect()
+    }
+
+    /// Open `firmware`'s SD card hand-off with the stubs in place of its code.
+    fn open_card_handoff_with_stubs(firmware: &str) -> (Session, u64) {
+        let mut resolved =
+            ResolvedConfiguration::with_overlays(firmware, &[format!("{firmware}-sd-card-start")])
+                .unwrap();
+        resolved
+            .override_engine(fujimod_catalog_configuration::RunEngine::Unicorn)
+            .unwrap();
+        let state = BootState::for_firmware(firmware, None)
+            .unwrap()
+            .with_catalog_windows(&resolved)
+            .unwrap();
+        // Blank flash behind the update file's header.
+        let mut update = Firmware::for_tests(firmware, "", vec![]);
+        update.update = vec![0; 0x1_0000];
+        let handoff = rom_start::Handoff::for_firmware(firmware).unwrap().unwrap();
+        let files = vec![(rom_start::CARD_FILE_NAME.into(), code(&STAGE_STUB))];
+        let rom = RomStart::from_card_handoff(handoff, files).unwrap();
+        let opened = open_from(
+            &update,
+            &state,
+            &resolved,
+            None,
+            None,
+            Mode::Strict,
+            fujimod_emulator_cpu::ExecutionPolicy::Exact,
+            None,
+            Some(&rom),
+            &[],
+            None,
+            &[],
+            None,
+            None,
+        )
+        .unwrap();
+        opened
+            .session
+            .board
+            .write_physical(0, &code(&RESET_STAGE_STUB))
+            .unwrap();
+        let distributor = resolved
+            .reference
+            .soc
+            .blocks
+            .iter()
+            .find(|block| block.id == "gic-distributor")
+            .unwrap()
+            .base;
+        (opened.session, distributor)
+    }
+
+    #[test]
+    fn the_x_t5_card_handoffs_wake_the_parked_cores_into_the_reset_stage_on_its_sgi() {
+        for firmware in ["xt5-431", "xt5-432"] {
+            let (mut session, distributor) = open_card_handoff_with_stubs(firmware);
+            let run = |session: &mut Session| {
+                session.run_with_limits(40_000, 1_000, None, None).unwrap();
+                let mut bytes = [0; 32];
+                session.board.read_physical(RECORDS, &mut bytes).unwrap();
+                let (words, _) = bytes.as_chunks::<8>();
+                words
+                    .iter()
+                    .map(|word| u64::from_le_bytes(*word))
+                    .collect::<Vec<_>>()
+            };
+            // Only core 0 is in the reset stage until it sends the SGI.
+            assert_eq!(run(&mut session), [1, 0, 0, 0], "{firmware}");
+            session
+                .board
+                .write_physical(GO, &distributor.to_le_bytes())
+                .unwrap();
+            assert_eq!(run(&mut session), [1, 2, 3, 4], "{firmware}");
+        }
+    }
+
     #[test]
     fn card_handoff_powers_slot_initial_power_control() {
         let state: BootState = toml::from_str(
