@@ -804,6 +804,24 @@ impl Sensor {
     }
     /// Two compatible RAW12 lanes with destinations one half-stride apart
     /// describe alternate rows of the same frame.
+    /// Whether a unit's registers describe one field of a packed movie picture. The still
+    /// channel then writes it like the other unit: X-H2S 7.30 records its default movie
+    /// with both units, and the picture exists only once both fields are written.
+    fn programs_movie_field(&self, channel: usize) -> bool {
+        let state = self.0.lock().unwrap();
+        let reg = |o| state.image.get(&o).copied().unwrap_or(0);
+        let base = [0x40, 0xc0][channel];
+        let address = u64::from(reg(base + 0x10)) | (u64::from(reg(base + 0x0c) & 7) << 32);
+        let (width, lines) = (reg(base + 4) & 0x7fff, reg(base + 8) & 0x7fff);
+        let stride = u64::from(reg(base + 0x18));
+        self.1.is_some_and(|routes| routes.line_stride)
+            && address != 0
+            && width != 0
+            && lines != 0
+            && self
+                .movie_picture(&state, channel, address, width, lines, stride)
+                .is_some()
+    }
     fn movie_picture(
         &self,
         s: &SensorState,
@@ -897,7 +915,9 @@ impl Sensor {
     pub fn frame(&self, cx: &mut Cx<'_>, channel: usize) -> Result<(), String> {
         let Some(routes) = self.1 else { return Ok(()) };
         let Some(dma) = routes.dma else { return Ok(()) };
-        if let Some(still) = self.3.filter(|still| still.channel == channel) {
+        if let Some(still) = self.3.filter(|still| still.channel == channel)
+            && !self.programs_movie_field(channel)
+        {
             return self.still_frame(cx, still, dma[channel]);
         }
         let mut s = self.0.lock().unwrap();
@@ -2514,6 +2534,63 @@ mod tests {
         );
         assert!(host.irqs.rev_find(163));
         assert!(host.irqs.rev_find(162));
+    }
+    /// X-H2S 7.30 default movie: the second field comes from the unit that is otherwise the
+    /// still channel.
+    #[test]
+    fn a_movie_field_from_the_still_channel_completes_the_picture() {
+        let sensor = Sensor::new(
+            Some(ImageRoutes {
+                dma: Some([162, 163]),
+                timing: [166, 164],
+                line_stride: true,
+                frame_start_pulse: None,
+            }),
+            gates((0x59, 4)),
+        )
+        .with_still_channel(StillChannel {
+            channel: 1,
+            sixteen_bit_codes: 1 << 5,
+            scene: bars,
+            optical_black: (0, 0),
+            cfa: Cfa::XTrans,
+        })
+        .with_interleaved_raw12(bars);
+        let address = 0x1_0000_0010;
+        let mut host = RecordingHost {
+            ram_base: address - 16,
+            ram: vec![0xee; 0x400],
+            ..Default::default()
+        };
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        for (base, low) in [(0xc0, 16), (0x40, 44)] {
+            for (offset, value) in [
+                (0x04, 16),
+                (0x08, 4),
+                (0x0c, 1),
+                (0x10, low),
+                (0x18, 56),
+                (0x1c, 5 << 16),
+                (0x20, 1),
+                (0x00, 1),
+            ] {
+                sensor.image_write(&mut cx, base + offset, value);
+            }
+        }
+        sensor.frame_start(0);
+        sensor.frame_start(1);
+        sensor.frame(&mut cx, 0).unwrap();
+        sensor.frame(&mut cx, 1).unwrap();
+        let picture = sensor
+            .movie_raw_at(address, 28)
+            .expect("both fields written");
+        assert_eq!(
+            (picture.width, picture.lines, picture.packed12),
+            (16, 8, true)
+        );
+        // Each field is packed 12-bit at half the stride; the gap between them is untouched.
+        assert_eq!(&host.ram[40..44], &[0xee; 4]);
+        assert!(sensor.still_raw().is_none());
     }
     #[test]
     fn the_still_channel_writes_optical_black_and_latches_the_exposure() {
