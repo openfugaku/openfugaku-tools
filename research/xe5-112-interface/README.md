@@ -463,14 +463,14 @@ In the emulator version 1.2.0 came through the same 37 key sequences with the sa
 states as 1.1.12, and through fourteen random runs without a fault. Every row that can
 be opened in the lists of the simple and the full menu and in the menu of the movie
 mode was also opened right after a step, 352 cases in all, and 21 choice windows were
-closed during quick steps. The cards updated from versions 1.1.10, 1.1.11 and 1.1.12;
-with a missing, cut off or altered file, and after a power cut at seven moments of
-writing, the camera started either Fujifilm's interface or a complete one of this
-project. The update from an app was tried with parts damaged, missing, doubled and in
-another order, with a wrong file, with a menu open, in playback, while recording, with
-MENU/OK pressed just before the page came, with a flash that fails, and with the
-camera about to switch itself off. A review of this part had found nine weak points
-before; each has a test now.
+closed during quick steps. The install card updated from the versions 1.1.1 to 1.1.12,
+removed 1.2.0 and installed it again. With a missing, cut off or altered file, and
+after a power cut at seven moments of writing, the camera started either Fujifilm's
+interface or a complete one of this project. The update from an app was tried with
+parts damaged, missing, doubled and in another order, with a wrong file, with a menu
+open, in playback, while recording, with MENU/OK pressed just before the page came,
+with a flash that fails, and with the camera about to switch itself off. A review of
+this part had found nine weak points before; each has a test now.
 
 **Not tested on a camera:** versions 1.1.12 and 1.2.0, an update from an app, a full
 session of shooting or recording, every single page of the menu, and other lenses
