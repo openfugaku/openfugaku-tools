@@ -88,7 +88,10 @@ and the NOR contents) unless the description names an `application_plan`.
 loader, from an official update. A firmware that declares no REC readiness facts
 is built and returned before its first instruction, saying so; the caller runs it.
 So is an X-Processor 5 firmware whose user profile is not located
-(`settings.generated.json`): it always starts on its first-start pages.
+(`settings.generated.json`): it always starts on its first-start pages, and a
+description with `settings` is refused. When that is the body's newest firmware,
+name an older one: for the X-H2S, whose newest is 7.31, `"firmware": "7.30"`
+takes settings.
 
 ## What a run configuration still holds
 

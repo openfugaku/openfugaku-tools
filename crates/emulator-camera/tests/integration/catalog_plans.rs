@@ -68,6 +68,7 @@ const EXPECTED: &[(&str, Expected)] = &[
     ("xh2-530", Started(Xp5)),
     ("xh2-533", Started(Xp5)),
     ("xh2s-730", Rec(Xp5)),
+    ("xh2s-731", Started(Xp5)),
     ("xm1-101", Started(Exr2)),
     ("xm1-120", Started(Exr2)),
     ("xm1-150", Rec(Exr2)),
@@ -201,11 +202,12 @@ fn a_body_opens_its_newest_firmware_and_names_refusals() {
     assert!(refusal("no-such-body", FirmwareChoice::Newest).contains("not in the catalog"));
 }
 
-const WITHOUT_USER_PROFILE: [(&str, &str); 4] = [
+const WITHOUT_USER_PROFILE: [(&str, &str); 5] = [
     ("gfx100ii", "gfx100ii-251"),
     ("x100vi", "x100vi-131"),
     ("xh2", "xh2-530"),
     ("xh2", "xh2-533"),
+    ("xh2s", "xh2s-731"),
 ];
 
 #[test]
@@ -221,6 +223,24 @@ fn a_firmware_without_a_user_profile_plans_an_unstarted_camera_and_refuses_setti
     }
     let located = Request::new("xh2s", FirmwareChoice::Named("xh2s-730".into()));
     assert_eq!(plan(&library, &located).unwrap().rec_unobserved, None);
+}
+
+/// The newest X-H2S firmware has no located user profile: a request with settings names 7.30.
+#[test]
+fn an_x_h2s_request_with_settings_names_firmware_7_30() {
+    let library = Library::without_directory().expect("bundled catalog");
+    let mut request = Request::new("xh2s", FirmwareChoice::Newest);
+    assert_eq!(plan(&library, &request).unwrap().firmware, "xh2s-731");
+    request.settings = [("setup".to_owned(), "done".to_owned())].into();
+    let refused = plan(&library, &request).err().unwrap().detail;
+    assert!(
+        refused.contains("xh2s-731 has no located user profile"),
+        "{refused}"
+    );
+    request.firmware = FirmwareChoice::Named("7.30".into());
+    let planned = plan(&library, &request).unwrap();
+    assert_eq!(planned.firmware, "xh2s-730");
+    assert_eq!(planned.rec_unobserved, None);
 }
 
 #[test]

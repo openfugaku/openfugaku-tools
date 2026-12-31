@@ -292,7 +292,7 @@ mod tests {
             let state = BootState::for_firmware(bundled.firmware, None).unwrap();
             assert_eq!(
                 state.imaging_ram.is_some(),
-                bundled.firmware == "xh2s-730",
+                bundled.firmware.starts_with("xh2s-"),
                 "{}",
                 bundled.firmware
             );
@@ -306,13 +306,15 @@ mod tests {
                 state.imaging_ram.is_some()
             );
         }
-        let ram = BootState::for_firmware("xh2s-730", None)
-            .unwrap()
-            .imaging_ram
-            .unwrap();
-        // Address and size of the records at 0x371a5d8 and 0x371a608.
-        for (address, size) in [(0xf777_c000u64, 0x343_5000u64), (0xfbbb_e000, 0x343_5000)] {
-            assert!(ram.base <= address && address + size <= ram.base + ram.size);
+        for firmware in ["xh2s-730", "xh2s-731"] {
+            let ram = BootState::for_firmware(firmware, None)
+                .unwrap()
+                .imaging_ram
+                .unwrap();
+            // Address and size of the records at 0x371a5d8 and 0x371a608, the same in both releases.
+            for (address, size) in [(0xf777_c000u64, 0x343_5000u64), (0xfbbb_e000, 0x343_5000)] {
+                assert!(ram.base <= address && address + size <= ram.base + ram.size);
+            }
         }
     }
 
