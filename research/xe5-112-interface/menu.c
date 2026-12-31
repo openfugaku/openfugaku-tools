@@ -1356,7 +1356,7 @@ static void go_left(void) { press(entry_categories(OPEN_PAGE) ? BACK : 66); }
 // it where the parts meet and loads for up to a second. If the category lies in the other part, OK first makes that one
 // step, and the category opens once the firmware has arrived.
 static u32 since;     // when a key was last sent for it, or when the firmware last did not take any
-static int unsent;    // the firmware did not take keys yet: the next one is still to be sent
+static int unsent;    // the firmware did not take keys yet: the next one is still to be sent; 2 = with the menu open
 static u32 drawn_at;  // when the firmware last drew the categories
 static u32 early;     // OK was pressed before the start page was there, and now the category opens: time in ms
 static int second_part(void) { return in_playback ? 1 : simple ? SETUP : 5; }  // its first category
@@ -1376,12 +1376,16 @@ static int takes_keys(void) {
   return MENU_OPEN && !STATE_OF(28) && (STATE_OF(70) == 50 || STATE_OF(55) == 38 || STATE_OF(72) == 3);
 }
 // It still opens. While the firmware loads the other part, the menu counts as closed. It really is if photo or playback
-// are at work again: during the change neither of them is. Right after the battery was changed it takes longest.
+// are at work again: during the change neither of them is. Right after the battery was changed it takes longest. And
+// it is closed if the key did not go out yet, for then nothing loads: half a press of the shutter came first. MENU
+// has to open it again at once.
 static int loading(void) {
   const u32 t = clock_ms();
+  if (unsent && MENU_OPEN) unsent = 2;
   if (entering && (!in_tabs || t - entering > 12000 ||
-                   (!MENU_OPEN && t - entering > 2500 && t - drawn_at > 1200 && (STATE_OF(70) || STATE_OF(55)))))
-    entering = crossing = 0;
+                   (!MENU_OPEN && (unsent == 2 || (t - entering > 2500 && t - drawn_at > 1200 &&
+                                                   (STATE_OF(70) || STATE_OF(55)))))))
+    entering = crossing = unsent = 0;
   return entering != 0;
 }
 // So the key goes out at the moment the firmware takes it. Should one still get lost, it is sent again, but not before
