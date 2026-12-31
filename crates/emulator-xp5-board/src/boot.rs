@@ -4191,11 +4191,21 @@ mod gpio_feedback_tests {
             sd_detect(&resolved("xt50-132")).unwrap(),
             serde_json::json!({"port": 11, "pin": 12, "active_high": false})
         );
-        // A body that declares no slot leaves the host without a detect pad.
         assert_eq!(
             sd_detect(&resolved("xh2-533")).unwrap(),
-            serde_json::Value::Null
+            serde_json::json!({"port": 11, "pin": 12, "active_high": false})
         );
+        // A body that declares no slot leaves the host without a detect pad.
+        let mut no_slot = resolved("xe5-112");
+        no_slot
+            .reference
+            .body
+            .hardware
+            .as_mut()
+            .unwrap()
+            .card_slots
+            .clear();
+        assert_eq!(sd_detect(&no_slot).unwrap(), serde_json::Value::Null);
         let mut analog = resolved("xe5-112");
         analog
             .reference
