@@ -30,6 +30,21 @@ export interface GitHubReleaseNotes {
 
 const modelNames = new Map(bodyPages.map(({ model }) => [releaseBody(model), model]));
 
+// Mirroring replaces GitHub's publication timestamps, so keep the originals for the site history.
+const mirroredReleaseDates = new Map([
+  ['0.0.0', '2026-10-19T14:08:41Z'],
+  ['0.0.1', '2026-10-27T18:58:45Z'],
+  ['0.2.0', '2026-11-21T00:07:23Z'],
+  ['0.2.1', '2026-11-22T22:37:59Z'],
+  ['0.2.2', '2026-11-24T16:56:30Z'],
+  ['0.2.3', '2026-11-28T02:10:59Z'],
+  ['0.2.4', '2026-12-03T03:21:29Z'],
+  ['0.2.5', '2026-12-03T13:56:31Z'],
+  ['0.2.6', '2026-12-03T21:15:49Z'],
+  ['0.3.0', '2026-12-16T17:35:49Z'],
+  ['0.3.1', '2026-12-20T04:44:16Z'],
+]);
+
 const modelOrder = new Intl.Collator('en', { numeric: true, ignorePunctuation: true });
 
 export function releaseModels(names: readonly string[]) {
@@ -57,7 +72,9 @@ export function siteRelease(release: GitHubReleaseNotes): SiteRelease | undefine
   return {
     ...(models.length ? { models } : {}),
     version: release.tag_name,
-    publishedAt: new Date(release.published_at).toISOString(),
+    publishedAt: new Date(
+      mirroredReleaseDates.get(release.tag_name) ?? release.published_at,
+    ).toISOString(),
     notes: release.body ?? '',
   };
 }

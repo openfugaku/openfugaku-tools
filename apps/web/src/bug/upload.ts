@@ -46,7 +46,7 @@ export async function submitReport(
   if (
     receipt.id !== id ||
     (receipt.issueURL &&
-      !/^https:\/\/github\.com\/openfugaku\/openfugaku-tools\/issues\/[1-9][0-9]*$/.test(
+      !/^https:\/\/github\.com\/openfugaku\/(?:fujimod|openfugaku-tools)\/issues\/[1-9][0-9]*$/.test(
         receipt.issueURL,
       ))
   )

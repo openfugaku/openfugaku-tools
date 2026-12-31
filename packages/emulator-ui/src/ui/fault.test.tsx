@@ -45,6 +45,9 @@ test.each(['unsupported-device', 'guest-fault', 'wasm-trap', 'exception'] as con
         simulatorBuild: 'simulator-version',
         modBuild: 'mod-version',
       });
+      expect(new URL(submission.issue.url).origin + new URL(submission.issue.url).pathname).toBe(
+        'https://github.com/openfugaku/fujimod/issues/new',
+      );
       const query = new URL(submission.issue.url).searchParams;
       expect(query.get('crash')!.trim()).toBe(notification);
       expect(query.get('crash')).toContain('diagnostic '.repeat(100).trim());

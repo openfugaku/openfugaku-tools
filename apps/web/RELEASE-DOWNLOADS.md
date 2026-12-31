@@ -5,8 +5,8 @@ Agreed 2026-10-26. Release metadata supplies download availability at runtime.
 ## Releases without a website deployment
 
 The website reads the current release at runtime instead of bundling
-`artifacts/patches.json` at deploy time. GitHub Releases stays the only place
-releases live. The browser reads its release assets through the website's
+`artifacts/patches.json` at deploy time. Releases in `openfugaku/fujimod` stay
+the source for release metadata and assets. The browser reads release assets through the website's
 same-origin Worker routes.
 
 - `/releases/current` returns `{tag, name, published_at, prerelease}` for the

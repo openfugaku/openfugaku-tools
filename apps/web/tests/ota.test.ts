@@ -258,6 +258,41 @@ test('a cold edge cache serves the KV manifest while GitHub fails', async () => 
   expect(h.cached.has(manifestUrl)).toBe(true);
 });
 
+test.each([
+  ['X70-110', 'X70-110-latest.json'],
+  ['XE2-411', 'XE2-411-latest.json'],
+  ['XE2S-111', 'XE2S-111-latest.json'],
+])('loads the 0.3.1 manifest asset %s from %s', async (firmwareId, assetName) => {
+  const releases = [
+    {
+      tag_name: '0.3.1',
+      name: '0.3.1',
+      published_at: '2026-12-20T04:44:16Z',
+      body: null,
+      draft: false,
+      prerelease: false,
+      assets: [
+        { name: 'patches.json', state: 'uploaded' },
+        { name: assetName, state: 'uploaded' },
+      ],
+    },
+  ];
+  const expected = { ...manifest, firmware: firmwareId };
+  const h = harness(
+    combine(
+      api(() => Response.json(releases)),
+      download(assetName, () => Response.json(expected)),
+    ),
+    { storedRelease: null },
+  );
+  const response = await h.request(`/ota/${firmwareId}/latest.json`);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual(expected);
+  expect(h.assetCalls(assetName)).toHaveLength(1);
+  expect(h.cached.has(`https://fujimod.com/ota/${firmwareId}/latest.json`)).toBe(true);
+  expect(h.known.has(`ota/manifest/${firmwareId}`)).toBe(true);
+});
+
 test('latest.json reports missing, broken and misplaced assets without a stale copy', async () => {
   const cases: [() => Response, number][] = [
     [() => new Response(null, { status: 404 }), 404],

@@ -1,5 +1,5 @@
 import { test, expect, vi } from 'vite-plus/test';
-import { uploadReport } from './upload';
+import { submitReport, uploadReport } from './upload';
 import { link, tar } from './fixtures.test-helper';
 import { sharingUrl } from '../sharing-server';
 test('explicit upload omits inline descriptor bytes and validates the acknowledgment before deletion is possible', async () => {
@@ -8,7 +8,7 @@ test('explicit upload omits inline descriptor bytes and validates the acknowledg
     Response.json({
       id,
       shareUrl: sharingUrl('/contribution/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
-      issueURL: 'https://github.com/openfugaku/openfugaku-tools/issues/123',
+      issueURL: 'https://github.com/openfugaku/fujimod/issues/123',
     }),
   );
   vi.stubGlobal('fetch', fetcher);
@@ -22,6 +22,20 @@ test('explicit upload omits inline descriptor bytes and validates the acknowledg
     await expect(uploadReport(new Blob([tar]), link, '', id)).rejects.toThrow('did not confirm');
     fetcher.mockResolvedValueOnce(new Response('', { status: 503 }));
     await expect(uploadReport(new Blob([tar]), link, '', id)).rejects.toThrow('not configured');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('accepts legacy issue URLs already present in saved receipts', async () => {
+  const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const issueURL = 'https://github.com/openfugaku/openfugaku-tools/issues/123';
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(async () => Response.json({ id, issueURL })),
+  );
+  try {
+    await expect(submitReport(new FormData(), id)).resolves.toEqual({ id, issueURL });
   } finally {
     vi.unstubAllGlobals();
   }

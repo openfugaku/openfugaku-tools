@@ -14,6 +14,9 @@ homepage to build a Fujimod SD card in your browser. For the X70, **Launch
 Fujimod** downloads the official firmware and runs it with Fujimod in the
 emulator. The firmware file stays on your computer and is never uploaded.
 
+Download [Fujimod releases](https://github.com/openfugaku/fujimod/releases) or
+get [support](https://github.com/openfugaku/fujimod/issues/new/choose).
+
 Camera tools, emulation and firmware mods. The browser application lives in
 [apps/web](apps/web/README.md), including its body definitions, patch
 interpreter, runtime adapter and browser checks. The shared

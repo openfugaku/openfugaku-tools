@@ -15,7 +15,7 @@ import { communityRoute, isCommunityPath } from './src/community/routes.ts';
 import { serveCommunity } from './src/community/worker.ts';
 import { errorPages, errorPageStatus } from './src/error-pages/routes.ts';
 
-const repository = 'openfugaku/openfugaku-tools';
+const repository = 'openfugaku/fujimod';
 const api = `https://api.github.com/repos/${repository}/releases`;
 const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'fujimod-web' };
 const downloads = `https://github.com/${repository}/releases/download`;

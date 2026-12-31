@@ -34,21 +34,21 @@ test('reads every page and counts from 0.0.1, including published prereleases', 
     draft: false,
     assets: [{ name: 'x70-110.fmpatch', state: 'uploaded' }],
   };
-  const oldest = { ...start, tag_name: '0.0.0', published_at: '2026-03-01T00:00:00Z' };
+  const oldest = { ...start, tag_name: 'v0.0.0', published_at: '2026-03-01T00:00:00Z' };
   const request = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(
       Response.json([oldest, { ...newest, tag_name: 'draft', draft: true }], {
         headers: {
-          Link: '<https://api.github.com/repos/openfugaku/openfugaku-tools/releases?page=2>; rel="next"',
+          Link: '<https://api.github.com/repos/openfugaku/fujimod/releases?page=2>; rel="next"',
         },
       }),
     )
     .mockResolvedValueOnce(Response.json([newest, start]));
   const data = await loadReleaseData({ preview: false }, request);
   expect(request.mock.calls.map(([url]) => url)).toEqual([
-    'https://api.github.com/repos/openfugaku/openfugaku-tools/releases?per_page=100',
-    'https://api.github.com/repos/openfugaku/openfugaku-tools/releases?page=2',
+    'https://api.github.com/repos/openfugaku/fujimod/releases?per_page=100',
+    'https://api.github.com/repos/openfugaku/fujimod/releases?page=2',
   ]);
   expect(data.current).toEqual({
     version: 'v2.0.0',
@@ -58,7 +58,7 @@ test('reads every page and counts from 0.0.1, including published prereleases', 
   });
   expect(data.past).toEqual([
     { version: 'v0.0.1', publishedAt: '2026-03-31T23:55:00.000Z', notes: '', models: ['X70'] },
-    { version: '0.0.0', publishedAt: '2026-03-01T00:00:00.000Z', notes: '', models: ['X70'] },
+    { version: 'v0.0.0', publishedAt: '2026-03-01T00:00:00.000Z', notes: '', models: ['X70'] },
   ]);
   expect(data.personalNote.daysSinceFirstRelease).toBe(daysToNote('2026-03-31T23:55:00Z'));
 });
