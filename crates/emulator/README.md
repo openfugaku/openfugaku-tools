@@ -23,60 +23,49 @@ incremental release profile for development builds. The CLI is installed at
 `target/release-emulator/fujimod-emulator`, under `CARGO_TARGET_DIR` when set.
 
 Run `mise run emulator-build -- --pgo` or add `--pgo` to the Python command
-for ThinLTO with the shared profile from `crates/emulator/profiles/<host>.tar.zst`.
-Git LFS supplies bundles for macOS arm64, Linux arm64 and Linux x86-64. An optimized build
-fetches its bundle if the checkout has only a pointer. If that fetch fails,
-the build warns and uses the incremental release profile. A missing or
-incompatible bundle does the same, and the warning gives the reason. Each build
-invokes Cargo once and needs no training firmware. The Linux x86-64 bundle is
-trained on Ubuntu 24.04 with GCC 13, like the [published packages](../../CI.md#main-branch-packages)
-that use it.
+for ThinLTO with this host's [PGO profile](#pgo-profiles). The build downloads
+the profile once and invokes Cargo once. Without a profile that fits, or without
+a network, it warns with the reason and uses the incremental release profile.
 
-## Refresh a profile
+## PGO profiles
 
-On a machine with the training firmware, run the explicit training command.
-Place the candidate in a scratch directory and record its printed SHA-256
-before updating the checked-in bundle.
+A profile records how often each function and branch ran, and the compiler
+applies it by symbol name. Cargo hashes a crate's dependencies, features and
+build settings into the names of its functions, so a profile fits only sources
+that agree on all of them. `Toolchain.key` in `scripts/emulator_profiles.py`
+identifies them from Cargo's unit graph and the compiler version. Code changes
+keep the key: the compiler skips the counters of a function whose control flow
+changed.
 
-```sh
-mise run emulator-pgo-train -- /path/to/training-fleet.json /path/to/candidates
-```
+The [Emulator profiles](../../.github/workflows/emulator-profiles.yml) workflow
+runs daily on `main` for Linux x86-64, Linux arm64 and macOS arm64. A host whose
+profile is already published stops there. Otherwise it trains one and adds
+`<host>-<key>.tar.zst` to the `emulator-profiles` release, where builds find it.
+Packages built between a dependency change and the next run are unprofiled; start
+the workflow by hand to shorten that.
 
-The fleet JSON array must cover every native startup family. Each entry's
-`camera` field names a camera JSON file relative to the fleet manifest. Name
-the firmware inputs in each camera file. Its input paths resolve from that
-camera file's directory.
-
-| Startup family          | Additional entry fields              | Pass check                                                                                |
-| ----------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------- |
-| EXR II                  | None                                 | A fresh catalog camera open reaches REC.                                                  |
-| X-Processor Pro and XP4 | `instructions` and `shooting_frames` | The application run reaches its instruction limit and produces a verified shooting frame. |
-| XP5                     | `seconds` and `shooting_frames`      | The run reaches its guest-time limit and produces a verified shooting frame.              |
-
-Use a positive integer for each budget. Where a shooting-frame check is
-required, `shooting_frames` is an array of SHA-256 hashes of the decoded RGBA
-pixels, with one hash per approved screenshot. Verify the shooting screen in a
-normal run before adding its hash. To compute it from an exported frame, run
-this command from the repository root.
+To train on your own machine:
 
 ```sh
-uv run --locked python -c 'import hashlib, sys; from PIL import Image; print(hashlib.sha256(Image.open(sys.argv[1]).convert("RGBA").tobytes()).hexdigest())' frame.png
+mise run emulator-pgo-train -- /path/to/output
 ```
 
-Use the same firmware, scene and startup inputs in training that produced
-the verified frame. Firmware and ROM files stay local. Training requires
-two passing boots per camera through each frontend. On Apple Silicon, XP5
-uses HVF for the A53s and training signs the CLI and a scratch copy of the
-Python interpreter with the Hypervisor entitlement. Linux uses Unicorn for
-the A53s. Pass
-`--training-engine unicorn` to select Unicorn A53s on Apple Silicon.
+Training builds an instrumented emulator, downloads the public updates of the
+cameras in `configurations/emulator-training.json` and boots each one twice
+through the CLI and twice through Python. `--library DIR` keeps the downloads.
+It needs no boot ROM. A bundle is written only after the entire fleet passes:
 
-The task merges the accepted Rust profiles with `llvm-profdata merge --sparse`
-and compresses the host bundle with Zstandard. Linux training requires GCC
-to collect Unicorn's C counters, which are used by compatible GCC builds. The
-compilers can reuse counters from functions whose control flow still matches
-after source changes. Training replaces the candidate only after the entire
-fleet passes.
+| Startup family          | Budget         | Pass check                                                              |
+| ----------------------- | -------------- | ----------------------------------------------------------------------- |
+| EXR II                  | None           | A fresh catalog camera open reaches REC.                                |
+| X-Processor Pro and XP4 | `instructions` | A strict boot reaches its instruction limit and displays a picture.     |
+| XP5                     | `seconds`      | A strict boot reaches its guest-time limit and displays a picture.      |
+
+XP5 runs its A53s in Apple's Hypervisor where the machine has it, and in Unicorn
+elsewhere; `--training-engine unicorn` selects Unicorn. For the Hypervisor,
+training signs the CLI and a scratch copy of the Python interpreter. Linux
+training needs GCC to collect Unicorn's C counters, which apply only to builds
+with the same major GCC version.
 
 ## Boot a camera
 

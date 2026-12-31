@@ -20,7 +20,7 @@ It compiles `fujimod._native`, checks that it loads, replaces
 path. Rerun it after Rust changes.
 
 The extension defaults to Cargo's incremental release profile. Pass
-`--pgo` for ThinLTO and PGO with a compatible shared native profile.
+`--pgo` for ThinLTO and PGO with the published profile for your host.
 The [native build instructions](../../crates/emulator/README.md#refresh-a-profile)
 describe how to refresh the profile for both frontends.
 

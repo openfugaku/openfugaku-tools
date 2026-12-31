@@ -147,36 +147,38 @@ def test_python_wheel_revision_is_consistent_and_keeps_payload(
 HOST = "x86_64-unknown-linux-gnu"
 
 
-def bundle(tmp_path: Path, *, llvm: str = "23.1.3") -> None:
+def bundle(tmp_path: Path) -> bytes:
     rust = tmp_path / "merged.profdata"
     rust.write_bytes(b"llvm profile")
     gcc = tmp_path / "gcc"
     gcc.mkdir()
     (gcc / "gcc-version").write_text("13")
     (gcc / "unicorn.gcda").write_bytes(b"native profile")
-    emulator_profiles.write_bundle(
-        emulator_profiles.Toolchain(HOST, llvm), tmp_path / "bundles", rust, gcc
-    )
+    return emulator_profiles.write_bundle(
+        emulator_profiles.Toolchain(HOST, "rustc 1"), tmp_path, rust, gcc
+    ).read_bytes()
 
 
 @pytest.fixture
 def toolchain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    detected = emulator_profiles.Toolchain(HOST, "23.1.3")
+    detected = emulator_profiles.Toolchain(HOST, "rustc 1")
     monkeypatch.setattr(emulator_profiles.Toolchain, "detect", lambda: detected)
-    monkeypatch.setattr(emulator_profiles, "ROOT", tmp_path)
-    monkeypatch.setattr(emulator_profiles, "PROFILE_DIR", tmp_path / "bundles")
+    monkeypatch.setattr(emulator_profiles.Toolchain, "key", "a1")
+    monkeypatch.setattr(emulator_profiles, "_download", lambda _: None)
     monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path / "target"))
     monkeypatch.delenv("RUSTFLAGS", raising=False)
     monkeypatch.delenv("CARGO_ENCODED_RUSTFLAGS", raising=False)
     return tmp_path
 
 
+def publish(monkeypatch: pytest.MonkeyPatch, data: bytes) -> None:
+    monkeypatch.setattr(emulator_profiles, "_download", lambda _: data)
+
+
 @pytest.mark.parametrize(
     ("state", "reason"),
     [
-        ("missing", f"no profile for {HOST}"),
-        ("pointer", "could not fetch the Git LFS profile"),
-        ("old-llvm", "trained with LLVM 22.0.0, and rustc has LLVM 23.1.3"),
+        ("missing", f"{HOST}-a1.tar.zst is not published yet"),
         ("damaged", "could not read"),
         ("other-platform", "linux-arm64 packages do not use one"),
     ],
@@ -184,18 +186,8 @@ def toolchain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_packages_without_a_usable_profile_keep_the_release_build(
     toolchain: Path, monkeypatch: pytest.MonkeyPatch, state: str, reason: str
 ) -> None:
-    path = toolchain / "bundles" / f"{HOST}.tar.zst"
-    if state != "missing":
-        bundle(toolchain, llvm="22.0.0" if state == "old-llvm" else "23.1.3")
     if state == "damaged":
-        path.write_bytes(path.read_bytes()[:40])
-    if state == "pointer":
-        path.write_bytes(emulator_profiles.LFS_POINTER_HEADER + b"\n")
-
-        def no_lfs(*args: object, **kwargs: object) -> None:
-            raise FileNotFoundError("git")
-
-        monkeypatch.setattr(emulator_profiles.subprocess, "run", no_lfs)
+        publish(monkeypatch, bundle(toolchain)[:40])
     monkeypatch.setenv("CARGO_PROFILE_TEST_MARKER", "kept")
     selected = native.cargo_build(
         "linux-arm64" if state == "other-platform" else "linux-x64"
@@ -216,7 +208,7 @@ def test_packages_without_a_usable_profile_keep_the_release_build(
 def test_packages_use_the_host_profile_and_say_how_much_of_it(
     toolchain: Path, monkeypatch: pytest.MonkeyPatch, gcc_matches: bool
 ) -> None:
-    bundle(toolchain)
+    publish(monkeypatch, bundle(toolchain))
     selected = native.cargo_build("linux-x64")
     assert selected.profile is not None and selected.profile.unicorn is not None
     assert selected.options == ["--profile", "release-emulator", "--target", HOST]
@@ -256,15 +248,20 @@ def test_packages_use_the_host_profile_and_say_how_much_of_it(
     assert native.profile_status(selected).startswith("PGO not used: ")
 
 
+@pytest.mark.parametrize(
+    ("host", "prefix"), [(HOST, ""), ("aarch64-apple-darwin", "_")]
+)
 def test_counters_are_compared_with_the_newest_emulator_library(
-    toolchain: Path, monkeypatch: pytest.MonkeyPatch
+    toolchain: Path, monkeypatch: pytest.MonkeyPatch, host: str, prefix: str
 ) -> None:
-    bundle(toolchain)
+    detected = emulator_profiles.Toolchain(host, "rustc 1")
+    monkeypatch.setattr(emulator_profiles.Toolchain, "detect", lambda: detected)
+    publish(monkeypatch, bundle(toolchain))
     tools = toolchain / "llvm"
     tools.mkdir()
     for name, output in (
         ("llvm-profdata", "Counters:\n  _Rrun:\n    Hash: 0x1\n  _Rold:\nTotal: 2"),
-        ("llvm-nm", "_Rrun\n_Rnew\n"),
+        ("llvm-nm", f"{prefix}_Rrun\n{prefix}_Rnew\n"),
     ):
         tool = tools / name
         tool.write_text(
@@ -274,7 +271,7 @@ def test_counters_are_compared_with_the_newest_emulator_library(
         )
         tool.chmod(0o755)
     monkeypatch.setattr(
-        emulator_profiles.Toolchain, "profdata", lambda _: tools / "llvm-profdata"
+        emulator_profiles.Toolchain, "tool", lambda _, name: tools / name
     )
     selected = native.cargo_build("linux-x64")
     with pytest.raises(ValueError, match="no emulator library"):

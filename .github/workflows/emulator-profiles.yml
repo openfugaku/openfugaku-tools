@@ -1,0 +1,101 @@
+name: Emulator profiles
+# Trains the PGO profiles that the native packages are built with
+# (crates/emulator/README.md, "PGO profiles"). Each host looks for a published
+# profile that fits main's source and trains one only when there is none.
+# The daily schedule is an exception to running workflows only when started by
+# hand. It follows the nightly web deploy.
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emulator-profiles-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  train:
+    name: Profile for ${{ matrix.platform }}
+    if: github.repository == 'openfugaku/openfugaku-tools'
+    # The images of the package jobs in ci.yml: Unicorn's counters fit only the
+    # GCC release they were trained with.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+          - platform: linux-x64
+            runner: ubuntu-24.04
+          - platform: macos-arm64
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - if: runner.os == 'macOS'
+        run: brew install boost jpeg-turbo protobuf
+      - uses: ./.github/actions/setup
+        with:
+          tool-cache: ${{ runner.os == 'macOS' }}
+      - name: Look for a published profile
+        id: published
+        run: |
+          code=0
+          uv run --locked python scripts/emulator_build.py profile-published || code=$?
+          case "$code" in
+            0) ;;
+            3) echo 'train=true' >> "$GITHUB_OUTPUT" ;;
+            *) exit "$code" ;;
+          esac
+      - name: Train
+        if: steps.published.outputs.train == 'true'
+        run: mise run emulator-pgo-train -- build/profiles
+      - if: steps.published.outputs.train == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: profile-${{ matrix.platform }}
+          path: build/profiles/*.tar.zst
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    name: Publish the trained profiles
+    needs: train
+    # A host that failed holds back only its own profile.
+    if: ${{ !cancelled() && needs.train.result != 'skipped' && github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: profile-*
+          path: profiles
+          merge-multiple: true
+      - name: Add them to the emulator-profiles release
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          bundles=(profiles/*.tar.zst)
+          if [ "${#bundles[@]}" = 0 ]; then
+            echo 'Every host has a profile that fits.'
+            exit 0
+          fi
+          gh release view emulator-profiles > /dev/null 2>&1 ||
+            gh release create emulator-profiles --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title 'Emulator PGO profiles' \
+              --notes 'Compiler profiles for building the native emulator. Builds download the one that fits them.'
+          gh release upload emulator-profiles --clobber "${bundles[@]}"
+          printf 'Published %s\n' "${bundles[@]##*/}" >> "$GITHUB_STEP_SUMMARY"

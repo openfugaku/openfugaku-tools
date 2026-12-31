@@ -11,7 +11,6 @@ the installed extension untouched. The running environment gets the same
 """
 
 import argparse
-import hashlib
 import importlib.util
 import json
 import os
@@ -59,7 +58,7 @@ def build(
     if host is not None and target is not None:
         native_options = [
             "--profile",
-            pgo.PROFILE,
+            pgo.CARGO_PROFILE,
             "--target",
             host,
             "--target-dir",
@@ -130,20 +129,20 @@ def train_camera(library: str, camera: str, seconds: str, instructions: str) -> 
             )
             return
 
-        observed: set[str] = set()
+        displayed = False
         sequences: dict[int, int] = {}
 
         def capture() -> None:
+            nonlocal displayed
             for bank, sequence, _width, _height, rgba in board.display_frames():
                 if sequences.get(bank) != sequence:
                     sequences[bank] = sequence
-                    observed.add(hashlib.sha256(rgba).hexdigest())
+                    displayed = displayed or pgo.shows_picture(rgba)
 
         initial = sum(board.instructions)
         if seconds:
             ticks = int(seconds) * 1_000_000_000
-            # Observe the latest frame at every display interval, including
-            # transient shooting frames replaced by the end of the trace.
+            # Read every displayed frame, as a caller that shows the screen does.
             for tick in range(25_000_000, ticks + 1, 25_000_000):
                 board.run_until(tick, board.boot_quantum)
                 capture()
@@ -164,7 +163,7 @@ def train_camera(library: str, camera: str, seconds: str, instructions: str) -> 
                 "stop_reason": "guest-time-limit" if seconds else "instruction-limit",
                 "instructions": board.instructions,
                 "state": pgo.receipt(board.state()),
-                "frames": sorted(observed),
+                "displayed": displayed,
             })
         )
     finally:
@@ -201,13 +200,8 @@ def python_launcher(host: str, library: Path, work: Path) -> pgo.Launcher:
             str(workload.seconds or ""),
             str(workload.instructions or ""),
         ]
-        report = pgo.training_boot(command, workload, run, env)
-        frames = report.get("frames", [])
-        if not isinstance(frames, list) or not all(
-            isinstance(frame, str) for frame in frames
-        ):
-            raise ValueError("the Python boot returned invalid frame digests")
-        pgo.check_boot(workload, report, frames)
+        report = pgo.training_boot(command, run, env)
+        pgo.check_boot(workload, report, displayed=report.get("displayed") is True)
 
     return launch
 

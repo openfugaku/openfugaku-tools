@@ -1,4 +1,4 @@
-"""Build the native emulator or explicitly train its host's PGO profile."""
+"""Build the native emulator, or train its host's PGO profile on public firmware."""
 
 import argparse
 import hashlib
@@ -10,21 +10,25 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
 from emulator_profiles import (
+    CARGO_PROFILE,
+    EMULATOR,
     GCC_VERSION,
     PROFILE_HOSTS,
     Toolchain,
+    is_published,
     load_profile,
     write_bundle,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILE = "release-emulator"
+FLEET = ROOT / "configurations/emulator-training.json"
 BINARY = "fujimod-emulator"
 FAMILIES = frozenset({"exr2", "xpp", "xp4", "xp5"})
 
@@ -32,12 +36,11 @@ FAMILIES = frozenset({"exr2", "xpp", "xp4", "xp5"})
 @dataclass(frozen=True)
 class Workload:
     body: str
+    firmware: str
     family: str
-    path: Path
     camera: dict[str, object]
     seconds: int | None
     instructions: int | None
-    shooting_frames: frozenset[str]
 
     def camera_json(self, *, native_boot: bool) -> str:
         camera = self.camera.copy()
@@ -56,7 +59,7 @@ def _object(value: object, where: Path | str) -> dict[str, object]:
     return cast("dict[str, object]", value)
 
 
-def _positive_integer(value: object, field: str, where: Path) -> int | None:
+def _positive_integer(value: object, field: str, where: str) -> int | None:
     if value is None:
         return None
     if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
@@ -64,13 +67,17 @@ def _positive_integer(value: object, field: str, where: Path) -> int | None:
     return value
 
 
-def load_fleet(
-    manifest: Path, host: str, *, xp5_engine: str | None = None
-) -> list[Workload]:
-    apple_silicon = host == "aarch64-apple-darwin"
-    engine = xp5_engine or ("hypervisor" if apple_silicon else "unicorn")
-    if engine == "hypervisor" and not apple_silicon:
-        raise ValueError("Hypervisor training requires Apple Silicon")
+def hypervisor_available(host: str) -> bool:
+    """Whether this machine runs guests in Apple's Hypervisor; a cloud Mac may not."""
+    if host != "aarch64-apple-darwin":
+        return False
+    supported = subprocess.run(
+        ["sysctl", "-n", "kern.hv_support"], capture_output=True, text=True, check=False
+    )
+    return supported.stdout.strip() == "1"
+
+
+def load_fleet(manifest: Path, *, xp5_engine: str) -> list[Workload]:
     document: object = json.loads(manifest.read_text())
     if not isinstance(document, list):
         raise ValueError(f"{manifest} must list training workloads")
@@ -78,65 +85,46 @@ def load_fleet(
     workloads = []
     for entry in document:
         recipe = _object(entry, manifest)
-        if extra := recipe.keys() - {
-            "camera",
-            "seconds",
-            "instructions",
-            "shooting_frames",
-        }:
+        if extra := recipe.keys() - {"camera", "seconds", "instructions"}:
             raise ValueError(f"{manifest}: unknown workload fields {sorted(extra)}")
-        name = recipe.get("camera")
-        if not isinstance(name, str) or not name:
-            raise ValueError(f"{manifest}: each workload names a camera JSON file")
-        path = (manifest.parent / name).resolve()
-        camera = _object(json.loads(path.read_text()), path)
-        body = camera.get("body")
+        camera = _object(recipe.get("camera"), manifest).copy()
+        body, version = camera.get("body"), camera.get("firmware")
         if not isinstance(body, str) or not re.fullmatch(r"[a-z0-9-]+", body):
-            raise ValueError(f"{path}: expected a catalog body ID")
+            raise ValueError(f"{manifest}: expected a catalog body ID")
+        if not isinstance(version, str) or not re.fullmatch(r"[0-9.]+", version):
+            raise ValueError(f"{manifest}: {body} needs a firmware version")
         reference = ROOT / "catalog" / "bodies" / body / "body.json"
         if not reference.is_file():
-            raise ValueError(f"{path}: unknown body {body!r}")
+            raise ValueError(f"{manifest}: unknown body {body!r}")
         family = _object(json.loads(reference.read_text()), reference).get("soc_id")
         if not isinstance(family, str) or family not in FAMILIES:
-            raise ValueError(f"{path}: no native boot workload for {body} ({family})")
-        if camera.get("snapshot") is not None or camera.get("run_to_rec") is False:
-            raise ValueError(f"{path}: training requires a fresh shooting-screen boot")
+            raise ValueError(f"no native boot workload for {body} ({family})")
 
-        seconds = _positive_integer(recipe.get("seconds"), "seconds", path)
+        seconds = _positive_integer(recipe.get("seconds"), "seconds", body)
         instructions = _positive_integer(
-            recipe.get("instructions"), "instructions", path
+            recipe.get("instructions"), "instructions", body
         )
-        frames = recipe.get("shooting_frames", [])
-        if not isinstance(frames, list) or not all(
-            isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
-            for digest in frames
-        ):
-            raise ValueError(
-                f"{path}: shooting_frames must list SHA-256 hashes of RGBA pixels"
-            )
-        if family != "xp5":
-            # Explicit engines bypass the exact native backend preference.
-            camera.pop("engine", None)
-            camera.pop("execution_policy", None)
         if family == "exr2":
-            if seconds is not None or instructions is not None or frames:
-                raise ValueError(f"{path}: EXR II trains through its catalog REC check")
+            if seconds is not None or instructions is not None:
+                raise ValueError(f"{body}: EXR II trains through its catalog REC check")
         elif family == "xp5":
-            if seconds is None or instructions is not None or not frames:
-                raise ValueError(f"{path}: XP5 needs seconds and shooting_frames")
-            camera["engine"] = engine
+            if seconds is None or instructions is not None:
+                raise ValueError(f"{body}: XP5 needs seconds")
+            camera["engine"] = xp5_engine
             camera["execution_policy"] = (
-                "interactive" if engine == "hypervisor" else "exact"
+                "interactive" if xp5_engine == "hypervisor" else "exact"
             )
-        else:
-            if instructions is None or seconds is not None or not frames:
-                raise ValueError(
-                    f"{path}: application startup needs instructions and shooting_frames"
-                )
+        elif instructions is None or seconds is not None:
+            raise ValueError(f"{body}: application startup needs instructions")
 
         workloads.append(
             Workload(
-                body, family, path, camera, seconds, instructions, frozenset(frames)
+                body,
+                f"{body}-{version.replace('.', '')}",
+                family,
+                camera,
+                seconds,
+                instructions,
             )
         )
     if missing := FAMILIES - {workload.family for workload in workloads}:
@@ -182,7 +170,9 @@ def compile_emulator(
     include_extension: bool = False,
 ) -> Path:
     profile_options = (
-        ["--target", host, "--profile", PROFILE] if host is not None else ["--release"]
+        ["--target", host, "--profile", CARGO_PROFILE]
+        if host is not None
+        else ["--release"]
     )
     subprocess.run(
         [
@@ -192,10 +182,7 @@ def compile_emulator(
             "--target-dir",
             str(target),
             *profile_options,
-            "-p",
-            "fujimod-emulator-cli",
-            "--bin",
-            BINARY,
+            *EMULATOR,
             *(["-p", "fujimod-python-module", "--lib"] if include_extension else []),
         ],
         cwd=ROOT,
@@ -206,7 +193,9 @@ def compile_emulator(
         ),
         check=True,
     )
-    directory = target / host / PROFILE if host is not None else target / "release"
+    directory = (
+        target / host / CARGO_PROFILE if host is not None else target / "release"
+    )
     return directory / BINARY
 
 
@@ -238,16 +227,26 @@ def receipt(output: str) -> dict[str, object]:
     raise ValueError("the emulator returned no boot receipt")
 
 
-def png_digest(path: Path) -> str:
+def shows_picture(rgba: bytes) -> bool:
+    """Whether a frame is more than a blank or single-color screen."""
+    return len(set(memoryview(rgba).cast("I"))) > 16
+
+
+def png_shows_picture(path: Path) -> bool:
     from PIL import Image
 
     with Image.open(path) as png:
-        return hashlib.sha256(png.convert("RGBA").tobytes()).hexdigest()
+        return shows_picture(png.convert("RGBA").tobytes())
 
 
 def check_boot(
-    workload: Workload, report: dict[str, object], frame_digests: Sequence[str]
+    workload: Workload, report: dict[str, object], *, displayed: bool
 ) -> None:
+    """Accept a run that did the whole workload.
+
+    It compares no pixels: a change to what the emulator draws must not stop
+    unattended training. The boot tests own correctness.
+    """
     if workload.family == "exr2":
         if report.get("stage") != "REC" or report.get("cached"):
             raise ValueError("an uncached EXR II boot to REC is required")
@@ -269,17 +268,17 @@ def check_boot(
             or sum(counts) < workload.instructions
         ):
             raise ValueError("the application boot did not reach its instruction limit")
-    if workload.shooting_frames.isdisjoint(frame_digests):
-        raise ValueError("the boot did not show a verified shooting frame")
+    if not displayed:
+        raise ValueError("the boot displayed no picture")
 
 
 def training_boot(
-    command: Sequence[str], workload: Workload, run: Path, env: dict[str, str]
+    command: Sequence[str], run: Path, env: dict[str, str]
 ) -> dict[str, object]:
     with (run / "boot.log").open("w+") as log:
         subprocess.run(
             command,
-            cwd=workload.path.parent,
+            cwd=ROOT,
             env=env,
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -297,10 +296,8 @@ def cli_launcher(host: str, binary: Path, _work: Path) -> Launcher:
     def launch(workload: Workload, run: Path, env: dict[str, str]) -> None:
         camera = workload.camera_json(native_boot=True)
         if workload.family == "exr2":
-            report = training_boot(
-                [str(binary), "open", "--camera", camera], workload, run, env
-            )
-            check_boot(workload, report, [])
+            report = training_boot([str(binary), "open", "--camera", camera], run, env)
+            check_boot(workload, report, displayed=True)
             return
         frames = run / "frames"
         command = [str(binary), "boot", "--camera", camera, "--output", str(frames)]
@@ -308,9 +305,11 @@ def cli_launcher(host: str, binary: Path, _work: Path) -> Launcher:
             command.extend(["--seconds", str(workload.seconds)])
         if workload.instructions is not None:
             command.extend(["--instruction-limit", str(workload.instructions)])
-        report = training_boot(command, workload, run, env)
+        report = training_boot(command, run, env)
         check_boot(
-            workload, report, [png_digest(path) for path in frames.rglob("bank*-*.png")]
+            workload,
+            report,
+            displayed=any(map(png_shows_picture, frames.rglob("bank*-*.png"))),
         )
 
     return launch
@@ -323,6 +322,7 @@ def collect_profiles(
     workloads: Sequence[Workload],
     launch: Launcher,
     work: Path,
+    library: Path,
     unicorn_profile: Path | None,
 ) -> tuple[list[Path], Path | None]:
     work.mkdir(exist_ok=True)
@@ -344,6 +344,7 @@ def collect_profiles(
                 and name not in {"GCOV_PREFIX", "GCOV_PREFIX_STRIP"}
             }
             env["LLVM_PROFILE_FILE"] = str(run / "%m-%p.profraw")
+            env["FUJIMOD_FIRMWARE_LIBRARY"] = str(library)
             env["FUJIMOD_STATE_DIR"] = str(run / "state")
             next_unicorn = run / "unicorn-profile"
             if unicorn_profile is not None:
@@ -388,8 +389,28 @@ def collect_profiles(
     return profiles, unicorn_profile
 
 
+def fetch_firmware(
+    binary: Path, workloads: Sequence[Workload], library: Path, work: Path
+) -> None:
+    """Download the fleet's public updates; the emulator checks them against the catalog."""
+    library.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "LLVM_PROFILE_FILE": str(work / "firmware-fetch.discarded")}
+    command = [str(binary), "firmware", "fetch", "--library", str(library)]
+    command.extend(workload.firmware for workload in workloads)
+    for attempt in range(3):
+        if subprocess.run(command, env=env, check=False).returncode == 0:
+            return
+        time.sleep(20 * (attempt + 1))
+    raise ValueError("could not download the training firmware")
+
+
 def train(
-    manifest: Path, output: Path, target: Path, *, training_engine: str | None
+    manifest: Path,
+    output: Path,
+    target: Path,
+    *,
+    library: Path | None,
+    training_engine: str | None,
 ) -> Path:
     from python_extension import python_launcher
 
@@ -397,8 +418,11 @@ def train(
     host = toolchain.host
     if host not in PROFILE_HOSTS:
         raise ValueError(f"Profile training is unavailable for {host}")
-    profdata = toolchain.profdata()
-    workloads = load_fleet(manifest, host, xp5_engine=training_engine)
+    profdata = toolchain.tool("llvm-profdata")
+    engine = training_engine or (
+        "hypervisor" if hypervisor_available(host) else "unicorn"
+    )
+    workloads = load_fleet(manifest, xp5_engine=engine)
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
         prefix=".emulator-training-", dir=target
@@ -414,18 +438,22 @@ def train(
         )
         if native is not None and not (native / GCC_VERSION).is_file():
             raise ValueError("Linux profile training requires GCC for Unicorn")
+        firmware = library or work / "firmware-library"
+        fetch_firmware(binary, workloads, firmware, work)
         suffix = ".dylib" if sys.platform == "darwin" else ".so"
-        library = binary.with_name(f"lib_native{suffix}")
+        extension = binary.with_name(f"lib_native{suffix}")
         cli, native_profile = collect_profiles(
             workloads,
             cli_launcher(host, binary, work),
             work / "cli",
+            firmware,
             native,
         )
         python, native_profile = collect_profiles(
             workloads,
-            python_launcher(host, library, work),
+            python_launcher(host, extension, work),
             work / "python-boots",
+            firmware,
             native_profile,
         )
         merged = work / "merged.profdata"
@@ -444,7 +472,7 @@ def build(target: Path, *, use_pgo: bool = False) -> Path:
         profile.rust_flag if profile else None,
         unicorn_profile_use=profile.unicorn if profile else None,
     )
-    destination = target / PROFILE / BINARY
+    destination = target / CARGO_PROFILE / BINARY
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
         candidate = Path(scratch) / BINARY
@@ -461,26 +489,43 @@ def main() -> None:
         "--pgo", action="store_true", help="build with ThinLTO and the host PGO profile"
     )
     commands = parser.add_subparsers(dest="command")
-    training = commands.add_parser("train", help="train a profile from local firmware")
-    training.add_argument("fleet", type=Path, help="training fleet JSON")
+    commands.add_parser(
+        "profile-published",
+        help="exit 0 when the profile this source needs is published, 3 when it is not",
+    )
+    training = commands.add_parser("train", help="train a profile on public firmware")
+    training.add_argument("output", type=Path, help="directory for the trained bundle")
     training.add_argument(
-        "output", type=Path, help="directory for the candidate bundle"
+        "--fleet", type=Path, default=FLEET, help="training fleet JSON"
+    )
+    training.add_argument(
+        "--library",
+        type=Path,
+        help="keep the downloaded firmware here, and use what is already there",
     )
     training.add_argument(
         "--training-engine",
         choices=("unicorn", "hypervisor"),
-        help="XP5 host engine (defaults to Hypervisor on Apple Silicon and Unicorn elsewhere)",
+        help="XP5 host engine (defaults to Hypervisor where the machine has it, else Unicorn)",
     )
     args = parser.parse_args()
     if sys.platform not in {"linux", "darwin"}:
         parser.error("Native PGO builds are supported on Linux and macOS")
     target = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     try:
-        if args.command == "train":
+        if args.command == "profile-published":
+            toolchain = Toolchain.detect()
+            published = is_published(toolchain)
+            print(
+                f"{toolchain.bundle}: {'published' if published else 'not published'}"
+            )
+            sys.exit(0 if published else 3)
+        elif args.command == "train":
             bundle = train(
                 args.fleet.resolve(),
                 args.output.resolve(),
                 target,
+                library=args.library.resolve() if args.library else None,
                 training_engine=args.training_engine,
             )
             with bundle.open("rb") as data:

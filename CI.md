@@ -113,17 +113,16 @@ digests. The Linux builds target glibc 2.39 and the macOS builds target macOS 15
 CLI archive with mise's GitHub release backend. The archive's `bin/` contains
 `fujimod-mcp` and `fujimod-emulator`.
 
-The Linux x86-64 wheel and commands are built with that host's
-[PGO bundle](crates/emulator/README.md#refresh-a-profile) when it matches the
-toolchain; `PROFILED_PLATFORMS` in `scripts/distribution/native.py` lists the
-platforms that do this. Without a usable bundle they get the plain release
-build. The job log says `PGO used`, `PGO partly used` or `PGO skipped` with the
-reason, and anything but `PGO used` is a warning on the run. It also counts the
-emulator functions that have a counter: rustc ignores a profile whose symbol
-names differ, and Cargo derives those names from crate features and Cargo
-profile settings, so a change to either in the package build needs a new look. Unicorn's C counters
-apply only with the major GCC version they were trained with, so train on the
-image the package job runs on.
+The wheels and commands of the platforms in `PROFILED_PLATFORMS`
+(`scripts/distribution/native.py`) are built with their host's
+[PGO profile](crates/emulator/README.md#pgo-profiles). The Emulator profiles
+workflow retrains it daily when a dependency, feature, build setting or compiler
+change needs a new one. Until then the packages get the plain release build. The
+job log says `PGO used`, `PGO partly used` or `PGO skipped` with the reason, and
+anything but `PGO used` is a warning on the run. It also counts the emulator
+functions that have a counter: rustc ignores a profile whose symbol names differ,
+so a package build must keep the features and Cargo profile settings that
+training uses.
 
 The publisher verifies every uploaded digest before exposing the draft.
 Rerunning a published commit checks the existing release. GitHub Actions

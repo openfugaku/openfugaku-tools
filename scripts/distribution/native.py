@@ -34,9 +34,9 @@ PLATFORMS = {
     "linux-x64": ("Linux", "x86_64", "linux_x86_64", "manylinux_2_39_x86_64"),
     "macos-arm64": ("Darwin", "arm64", "macosx_15_0_arm64", "macosx_15_0_arm64"),
 }
-# Packages built with their host's PGO bundle. The arm64 hosts have bundles too;
-# add a platform here once its packages have been measured with one.
-PROFILED_PLATFORMS = frozenset({"linux-x64"})
+# Packages built with their host's PGO profile. Linux arm64 has one too; add it
+# here once its packages have been measured with one.
+PROFILED_PLATFORMS = frozenset({"linux-x64", "macos-arm64"})
 
 
 @dataclass(frozen=True)
@@ -78,9 +78,9 @@ def cargo_build(target: str) -> CargoBuild:
     env = pgo.cargo_environment(profile.rust_flag, unicorn_profile_use=profile.unicorn)
     env["CARGO_ENCODED_RUSTFLAGS"] += "\x1f-Cstrip=symbols"
     return CargoBuild(
-        ["--profile", pgo.PROFILE, "--target", toolchain.host],
+        ["--profile", pgo.CARGO_PROFILE, "--target", toolchain.host],
         env,
-        cargo_target / toolchain.host / pgo.PROFILE,
+        cargo_target / toolchain.host / pgo.CARGO_PROFILE,
         profile,
         toolchain,
     )
@@ -110,7 +110,7 @@ def counted_functions(build: CargoBuild) -> tuple[int, int]:
     )
     if not libraries:
         raise ValueError(f"no emulator library in {build.directory}")
-    profdata = build.toolchain.profdata()
+    profdata = build.toolchain.tool("llvm-profdata")
     counters = subprocess.check_output(
         [
             str(profdata),
@@ -122,7 +122,7 @@ def counted_functions(build: CargoBuild) -> tuple[int, int]:
     )
     symbols = subprocess.check_output(
         [
-            str(profdata.with_name("llvm-nm")),
+            str(build.toolchain.tool("llvm-nm")),
             "--defined-only",
             "--format=just-symbols",
             str(libraries[-1]),
@@ -135,7 +135,13 @@ def counted_functions(build: CargoBuild) -> tuple[int, int]:
         for line in counters.splitlines()
         if line.startswith("  _") and line.endswith(":")
     }
-    functions = {name for name in symbols.splitlines() if name.startswith("_")}
+    # Mach-O puts an underscore before every name; the profile has it without.
+    prefix = "_" if build.toolchain.host.endswith("-apple-darwin") else ""
+    functions = {
+        name.removeprefix(prefix)
+        for name in symbols.splitlines()
+        if name.startswith("_")
+    }
     return len(functions & counted), len(functions)
 
 
@@ -156,7 +162,8 @@ def profile_status(build: CargoBuild) -> str:
     matched = f"{counted} of {functions} emulator functions have counters"
     unicorn = build.profile.unicorn
     if unicorn is None:
-        return f"PGO partly used: Rust only, the bundle has no Unicorn counters ({matched})"
+        # Training collects Unicorn's counters wherever GCC builds it, so not on macOS.
+        return f"PGO used: Rust ({matched})"
     caches = sorted(
         build.directory.glob("build/fujimod-unicorn-sys*/**/build/CMakeCache.txt"),
         key=lambda path: path.stat().st_mtime,

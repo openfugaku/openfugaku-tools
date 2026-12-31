@@ -51,7 +51,9 @@ function releasedModels(assets: GitHubReleaseNotes['assets']) {
 
 /** A published GitHub release as the site shows it; undefined for drafts and tool packages. */
 export function siteRelease(release: GitHubReleaseNotes): SiteRelease | undefined {
-  if (release.draft || !release.published_at || /^build-[0-9a-f]{40}$/.test(release.tag_name))
+  // The tool packages and the emulator's compiler profiles are releases for builds, not cameras.
+  const forBuilds = /^(build-[0-9a-f]{40}|emulator-profiles)$/;
+  if (release.draft || !release.published_at || forBuilds.test(release.tag_name))
     return undefined;
   const models = releasedModels(release.assets);
   return {

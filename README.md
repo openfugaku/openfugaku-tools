@@ -98,7 +98,7 @@ crates at opt-level 2 without LTO, incremental, with dependencies fully
 optimized. `--profile release-web` adds ThinLTO for the web emulator and web wheels; it runs about 5% faster and links for about 40 seconds longer. CI builds its tests with `ci`, which differs from the debug profile only in debug info and incremental state.
 
 `mise run emulator-build` uses the incremental release profile on Linux and
-macOS. Pass `-- --pgo` for a ThinLTO build with the checked-in host profile.
+macOS. Pass `-- --pgo` for a ThinLTO build with the published profile for your host.
 See [the native emulator build](crates/emulator/README.md#build-on-linux-or-macos)
 for profile availability and training.
 

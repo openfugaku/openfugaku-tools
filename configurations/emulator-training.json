@@ -1,0 +1,56 @@
+[
+  {
+    "camera": {
+      "body": "x70",
+      "firmware": "1.10",
+      "settings": {
+        "language": "en",
+        "setup": "done"
+      }
+    }
+  },
+  {
+    "camera": {
+      "body": "xt2",
+      "firmware": "4.41",
+      "settings": {
+        "language": "en",
+        "setup": "done"
+      }
+    },
+    "instructions": 400000000
+  },
+  {
+    "camera": {
+      "body": "xt20",
+      "firmware": "2.11",
+      "settings": {
+        "language": "en",
+        "setup": "done"
+      }
+    },
+    "instructions": 400000000
+  },
+  {
+    "camera": {
+      "body": "xt3",
+      "firmware": "5.11",
+      "settings": {
+        "language": "en",
+        "setup": "done"
+      }
+    },
+    "instructions": 800000000
+  },
+  {
+    "camera": {
+      "body": "xe5",
+      "firmware": "1.12",
+      "settings": {
+        "language": "en",
+        "setup": "done"
+      }
+    },
+    "seconds": 3
+  }
+]
