@@ -191,6 +191,7 @@ On a camera, an X-E5 with firmware 1.12:
   the present loader and from a FAT32 card. The camera starts 1.1.6 without a
   card. The updates from 1.1.6 to 1.1.7, to 1.1.8 and to 1.1.9 went the same way
   on that day, and those to 1.1.10 and 1.1.11 on 2026-12-30.
+  On 2026-12-31 it installed 1.2.0, the first version in two pieces.
 - The first install on that camera, version 1.0, and the update to 1.1 were
   written by an earlier page on a 1 GB card, with the same bytes at the same
   places.
@@ -201,7 +202,7 @@ On a camera, an X-E5 with firmware 1.12:
   That camera starts without a card and without the dials, also after its
   automatic power-off.
 
-**Not tested on a camera:** versions 1.1.12 and 1.2.0, an exFAT card, removing with this
+**Not tested on a camera:** version 1.2.2, an exFAT card, removing with this
 card, and a Fujifilm firmware update with the interface installed. Remove it
 before you update.
 

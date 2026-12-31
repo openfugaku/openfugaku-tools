@@ -6,20 +6,25 @@
 #include "fade.h"
 #include "toolkit.h"
 #define PAGE_START 26  // its number for the fade (fade.h)
+#define PAGE_OPENS 31  // the same for a list that still loads
 #define COLUMNS 4      // icons in a row; more categories make a second row
 static int start;      // the start page is shown, not a list
 static int row_count_of(int tabs) { return (tabs + COLUMNS - 1) / COLUMNS; }
+static u32 version_text(void);  // update.h
 // The mark and, quietly, the version, each 34 from the top and from its side: the place of the title on other pages
 static void start_head(El* e) {
   brand(e, EDGE + 2);
-  draw(text_element(e, store_text(INTERFACE_VERSION), RIGHT + 2, Y_HEAD - 34, 24, DIM, 1, 0));
+  draw(text_element(e, version_text(), RIGHT + 2, Y_HEAD - 34, 24, DIM, 1, 0));
 }
 // A key shows in the very next picture: the new icon is lit at once, and only the one that was left dies away, without
-// its colour, so that there is never more than one in the accent colour. With OK the others step back at once: Setup
-// and Net take up to a second to load, and the photographer sees that the key has arrived.
+// its colour, so that there is never more than one in the accent colour. With OK the others step back at once. Where
+// the camera has to load first, for up to a second or more, the page opens at once all the same: its title is there, at
+// its place, and the rows follow. With the icons still in sight the photographer took the key for lost and pressed again.
 #define BACKGROUND 0x35322d
 #define ENTERED 64
 static u32 entering;  // OK was pressed and the category does not show yet: time in ms
+static int loads;     // and the camera has to load it first
+static int opens(u32 page) { return page == PAGE_OPENS; }
 static int tone(int state, int i) { return i == (state & 63) ? 2 : state < ENTERED; }  // 2 = lit, 0 = stepped back
 // Icon i of `tabs`; `symbol` is the firmware's own image of the category
 static void start_icon(El* e, int i, int tabs, u32 symbol, u32 name, int chosen) {

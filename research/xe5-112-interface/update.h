@@ -50,8 +50,8 @@ static void update_page(void) {
       [OFFERED] = {{"New version", "Writes into the camera's memory.", "Is the battery full?", "Install"},
                    {"Neue Version", "Schreibt in den Speicher", "der Kamera. Akku voll?", "Einbauen"}},
       [WRITING] = {{"Working", "Do not switch off."}, {"L\344uft", "Bitte nicht ausschalten."}},
-      [WRITTEN] = {{"Installed", "Switch the camera off and on,", "then it is there.", "On to the camera"},
-                   {"Eingebaut", "Kamera aus- und einschalten,", "dann ist sie da.", "Weiter zur Kamera"}},
+      [WRITTEN] = {{"Installed", " runs once the camera", "has been switched off and on.", "Later"},
+                   {"Eingebaut", " l\344uft erst, wenn die", "Kamera neu gestartet ist.", "Sp\344ter"}},
       [NOT_WRITTEN] = {{"Error 000", "Please leave the camera on", "and try again.", "Try again"},
                        {"Fehler 000", "Bitte Kamera anlassen und", "noch einmal versuchen.", "Noch einmal"}},
   };
@@ -77,9 +77,11 @@ static void update_page(void) {
   write_text(m, z, MARGIN, 98, 42, s == WRITTEN ? GOLD : BRIGHT, 0, 0);
   if (s == OFFERED && update_from != update_to)
     add_version(add(add_version(add(z, de ? "Von " : "From "), update_from), de ? " auf " : " to "), update_to);
+  else if (s == WRITTEN) add(z, de ? "Jetzt aus- und einschalten" : "Now switch off and on");  // what is still to be done
   else add_what(z, update_name, update_to);
   fit_text(m, store_text(z), MARGIN, 156, 32, OUR_W - 2 * MARGIN, BRIGHT, 0, 0);
-  if (t[1]) line(m, t[1], 212, 28, NORMAL);
+  if (s == WRITTEN) add(add_what(z, update_name, update_to), t[1]);
+  if (t[1]) line(m, s == WRITTEN ? z : t[1], 212, 28, NORMAL);
   if (t[2]) line(m, t[2], 246, 28, NORMAL);
   if (s == WRITING) {
     const int w = OUR_W - 2 * MARGIN;
@@ -92,6 +94,14 @@ static void update_page(void) {
     write_text(m, de ? "Sp\344ter" : "Later", MARGIN + write_text(m, "BACK", MARGIN, 374, 28, MUTED, 0, 0) + 24, 374,
                28, NORMAL, 0, 0);
   screen720 = 0;
+}
+// The version beside the mark on the start page. A new one that was put in runs only after the camera was switched off
+// and on, and who has not read that on its page sees it here
+static u32 version_text(void) {
+  static ROOMY char z[32];
+  if (update_state != WRITTEN && update_state != SEEN) return store_text(INTERFACE_VERSION);
+  add(add_version(z, update_to), german() ? " nach Neustart" : " after restart");
+  return store_text(z);
 }
 static void put_off(void) {
   if (update_state == NOT_WRITTEN) update_away = 1;

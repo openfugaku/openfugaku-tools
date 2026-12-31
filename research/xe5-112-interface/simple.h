@@ -197,6 +197,25 @@ u32 place_of(const Page* page) {
   int i = tab_of(page);
   return i < 0 ? ((u32 (*)(const Page*))0x11f4f64)(page) : i;
 }
+// The firmware works out once per page which rows of the list behind it can be chosen and keeps the result under the
+// number of the page's category. In the simple menu a row can come from another category than the tab that shows it: the
+// firmware would keep the wrong list, never find the one it draws and work all of it out again dozens of times per
+// picture. So it keeps the list of the tab, and finds it as long as the same page is open. Pages that are a list
+// themselves have a number of their own and stay as they are.
+#define PAGE_STATE ((const volatile u32*)0x5ed1fd8)  // [1] number of the open page, [4] the category that shows it
+#define IS_CATEGORY(number) ((number) >= 0x81 && (number) <= 0x87)
+static u32 kept_page, kept_list;
+u32 list_to_keep(void) {
+  kept_page = kept_list = ((u32 (*)(void))0x610d108)();
+  if (simple && ready && IS_CATEGORY(kept_page) && kept_page == PAGE_STATE[1])
+    for (int i = 0; root_items[i].page; i++)
+      if (root_items[i].item == PAGE_STATE[4]) kept_list = root_items[i].page->number;
+  return kept_list;
+}
+u32 list_kept(void) {
+  u32 number = ((u32 (*)(void))0x610d108)();
+  return number == kept_page ? kept_list : number;
+}
 // Where a page comes from: the firmware goes up from `page` to `parent` and remembers the place of `page` in its list.
 // In the simple menu a page is opened from the list that shows it, and in the list of categories some are our copies.
 typedef struct {

@@ -818,9 +818,10 @@ static El* shape(El* e) {
       }
       if (in_tabs) put_cursor();  // from a list the firmware may come back to another category
       start = in_tabs || waiting();
+      const int ahead = in_tabs && entering && loads;
       if (start && !quiet) {
-        fade(PAGE_START);
-        start_head(e);
+        fade(ahead ? PAGE_OPENS : PAGE_START);
+        if (!ahead) start_head(e);
       }
       pz_alt = pz ? pz : 1;
       pz = 0;
@@ -849,14 +850,17 @@ static El* shape(El* e) {
       if (start && last) {  // all at once: only now it is certain which one is selected
         shown = (u32)category;
         tab_count = last_tab + 1;
-        for (int k = 0; k < tab_count; k++)
+        if (opens(fade_next)) page_title(e, store_text(tab_text(category)));
+        for (int k = 0; k < tab_count && !opens(fade_next); k++)
           start_icon(e, k, tab_count,
                      in_playback            ? PLAYBACK_IMAGES[k]
                      : simple && k == SETUP ? 0x2cf
                                             : TAB_IMAGES[movie][k],
                      store_text(tab_text(k)), category);
-      } else if (active && !start)
+      } else if (active && !start) {
+        fadable = !was(opens);  // then it is there already
         page_title(e, editing ? place_text("", "  ", store_text(tab_text(i))) : store_text(tab_text(i)));
+      }
       return 0;
     }
     if (e->w == 8 && e->h == 8) {
@@ -1351,30 +1355,44 @@ static void go_left(void) { press(entry_categories(OPEN_PAGE) ? BACK : 66); }
 // Setup and Net (playback: the same two) are the second part of the menu, another mode of the firmware. It changes to
 // it where the parts meet and loads for up to a second. If the category lies in the other part, OK first makes that one
 // step, and the category opens once the firmware has arrived.
-static u32 since;     // when a key was last sent for it
+static u32 since;     // when a key was last sent for it, or when the firmware last did not take any
+static int unsent;    // the firmware did not take keys yet: the next one is still to be sent
 static u32 drawn_at;  // when the firmware last drew the categories
 static u32 early;     // OK was pressed before the start page was there, and now the category opens: time in ms
 static int second_part(void) { return in_playback ? 1 : simple ? SETUP : 5; }  // its first category
 static void enter(void) {
   since = clock_ms();
+  unsent = 0;
   const int part = SCENE == SCENE_SECOND;
   crossing = (category >= second_part()) != part;
   OPEN_ROW = (u32)(crossing ? second_part() - !part : category);
   press(!crossing ? 62 : part ? 60 : 64);
 }
-// It still opens. While the firmware loads the other part, the menu counts as closed, but it draws the categories twice
-// a second. Right after the battery was changed that takes longest.
+// The firmware shows its menu before it takes keys: until the camera behind it has changed its mode, every key is lost
+// without a trace. Each of its parts keeps a state. These three are the menu of photo and movie, of playback and of
+// Setup, ready; and while the one for the change of the mode is not 0, no key counts.
+#define STATE_OF(part) (*(volatile u16*)(0x469d948UL + 2 * (part)))
+static int takes_keys(void) {
+  return MENU_OPEN && !STATE_OF(28) && (STATE_OF(70) == 50 || STATE_OF(55) == 38 || STATE_OF(72) == 3);
+}
+// It still opens. While the firmware loads the other part, the menu counts as closed. It really is if photo or playback
+// are at work again: during the change neither of them is. Right after the battery was changed it takes longest.
 static int loading(void) {
   const u32 t = clock_ms();
-  if (entering && (!in_tabs || t - entering > 12000 || (!MENU_OPEN && t - entering > 2500 && t - drawn_at > 1200)))
+  if (entering && (!in_tabs || t - entering > 12000 ||
+                   (!MENU_OPEN && t - entering > 2500 && t - drawn_at > 1200 && (STATE_OF(70) || STATE_OF(55)))))
     entering = crossing = 0;
   return entering != 0;
 }
-// A key that is sent right after loading can get lost: again, but not before it is certain
+// So the key goes out at the moment the firmware takes it. Should one still get lost, it is sent again, but not before
+// that is certain; and a state that is not known here does not hold it up for good.
 static void go_on(void) {
-  if (!MENU_OPEN) since = clock_ms();
+  const u32 t = clock_ms();
+  if (!MENU_OPEN) since = t;
   else if (!at_categories()) return;
-  else if ((crossing && (SCENE == SCENE_SECOND) == (category >= second_part())) || clock_ms() - since > 1000) enter();
+  else if (!takes_keys()) {
+    if (t - since > (STATE_OF(28) ? 6000 : 1500)) enter();
+  } else if (unsent || (crossing && (SCENE == SCENE_SECOND) == (category >= second_part())) || t - since > 1000) enter();
 }
 // The icon to which a key leads; -1 = it opens the category
 static int next_icon(u32 t) {
@@ -1397,7 +1415,9 @@ static void tab_key(u32 t) {
   const int to = next_icon(t);
   if (to < 0) {
     entering = stamp();
-    enter();
+    if (takes_keys()) enter();
+    else since = clock_ms(), unsent = 1;
+    loads = crossing || unsent;
   } else if (to != category) {
     category = to;
     browsed = 1;
@@ -1419,7 +1439,7 @@ static void arrived(void) {
   }
   if (loading()) {
     go_on();
-    if (!fade_running()) wait(90);
+    if (!fade_running()) wait(30);
   }
 }
 // The switch row: the menu closes, gets its other lists and opens again with the start page
@@ -1459,6 +1479,10 @@ static void lead(void) {
 }
 // Called after each fade. Right after switching on, and while the other part of the menu is being loaded, the firmware
 // sometimes does not take a key that is sent. It is sent again until it has worked, then the next one follows.
+static void look_again(int ms) {
+  wait(ms);
+  *(volatile u32*)(0x29b43e8UL + 0x24000 + 0x194c) = 0;  // no picture is being built: the firmware need not wait for it
+}
 static void retry(void) {
   if (busy()) {
     draw_again();
@@ -1468,12 +1492,14 @@ static void retry(void) {
   if (quiet ? opening != 0 : waiting()) {
     if (at_categories()) return;
     go_left();
-  } else if (loading()) go_on();
-  else if (fade_page == PAGE_START && in_tabs && shown != (u32)category) draw_again();
+  } else if (loading()) {
+    go_on();
+    if (fade_next != fade_page) return;
+    look_again(30);  // its fade is over, whatever the clock says
+    return;
+  } else if (in_tabs && (opens(fade_page) || (fade_page == PAGE_START && shown != (u32)category))) draw_again();
   else return;
-  if (fade_running()) return;
-  wait(90);
-  *(volatile u32*)(0x29b43e8UL + 0x24000 + 0x194c) = 0;  // no picture is being built: the firmware need not wait for it
+  if (!fade_running()) look_again(90);
 }
 static void reopen(void) {
   switching = 0;

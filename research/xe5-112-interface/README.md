@@ -318,6 +318,13 @@ One X-E5 with factory 1.12 firmware:
   eye did not match the others and stood too close to the exposure compensation.
   The grid could not be seen after its kind had been chosen, and the firmware's
   own sign "DR100" appeared at the right.
+- **2026-12-31, version 1.2.0, installed as an update from the card:** starts without
+  a card. The owner found the rest good and named one fault that was left: Setup,
+  and now and then Photo, often opened only with the second press of the stick.
+- **2026-12-31, the first update from an app:** the iPhone app sent a test version
+  with the number 1.2.1 over Bluetooth, MENU/OK installed it, and after switching the
+  camera off and on it was running. The page after installing did not make it plain
+  enough that this is still to be done.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
 screen. Version 1.1.1 also corrects two faults of version 1.1 that only the
@@ -472,7 +479,29 @@ open, in playback, while recording, with MENU/OK pressed just before the page ca
 with a flash that fails, and with the camera about to switch itself off. A review of
 this part had found nine weak points before; each has a test now.
 
-**Not tested on a camera:** versions 1.1.12 and 1.2.0, an update from an app, a full
+Version 1.2.2 opens each category of the start page with one press. The firmware shows
+its menu before it takes keys. While the camera behind it still changes its mode, a key
+is dropped without a trace, in Fujifilm's own menu as well. The interface sent its key
+too early, and after that nothing woke the loop that would have sent it again. In the
+emulator, with a camera that was kept busy 300 to 1800 ms longer, 1.2.0 did not open the
+list at all; 1.2.2 opened it 40 ms after the firmware was ready. From Setup to the first
+category it now takes 0.76 instead of 1.19 seconds, all of it the firmware's loading.
+Meanwhile the title of the page is already there. After an update the page says first
+that the camera has to be switched off and on, and until then the start page shows
+"after restart" beside the new version.
+
+Image quality and image size in the simple Photo list follow every key at once. The
+owner had noticed that the whole interface lagged there. The firmware works out once
+per page which rows of the list behind it can be chosen, and keeps the result under
+the number of the page's category. These two rows come from Image, not from Photo, so
+it kept the wrong list, never found the one it drew, and worked all of it out again
+dozens of times per picture. From the key to the new picture this took 70 to 340 ms,
+in 1.1.11 as well as in 1.2.0; now it takes 60 to 70, as in the full menu and in Fujifilm's
+own. Every other page behind the simple menu was measured as well: 40 to 70 ms, and 40
+to 120 where the firmware applies each choice at once, for example the stabilizer,
+which is the same in Fujifilm's menu.
+
+**Not tested on a camera:** version 1.2.2, an update over the cable, a full
 session of shooting or recording, every single page of the menu, and other lenses
 than the owner's. The camera ran in
 German; the emulator also in English and with single pages in Spanish, Chinese
@@ -570,8 +599,20 @@ last category before them to Setup, or back, has to be a real key, and the menu
 counts as closed for up to a second then. The number of the screen at `0x5f8dfb8`
 tells which part is loaded: 363 the first one, 364 Setup and Network, in playback
 365 and 364. During that loading the firmware draws the page only twice a second.
+The menu can be open and drawn and still drop every key. Each part of the firmware
+keeps its state as a 16-bit number in a table at `0x469d948`. The menu takes keys while
+number 70 is 50 (photo and movie), number 55 is 38 (playback) or number 72 is 3 (Setup
+and Network), and number 28 is 0: that one is 14 or 16 while the camera changes its mode.
 `0x30f8cc8(2)` has the page on the screen drawn once more at any time, and the
 interface calls it so that the new icon lights up at once.
+
+**The list that the firmware keeps.** `0x5ed1fd8` describes the open page: its depth,
+its number, its kind, and the place and item of its category. With each event
+`0x610d870` works out the rows of the list with that number and keeps the counts at
+`0x5ed8d70` and 28 bytes per row at `0x5ed2010`. `0x610de48` (counts) and `0x610df4c`
+(one row) answer from there if they are asked for the same number; otherwise they work
+it out again, about 700,000 instructions for one list. All three get the number from
+`0x610d108`, and there the interface puts in the tab that shows the page.
 
 **Settings.** `0x11f37a0(setting, 0)` reads one, `0x11f3778(setting, value, 0)`
 writes it, and the firmware saves all of them when the camera is switched off.

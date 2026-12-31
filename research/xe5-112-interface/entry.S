@@ -280,6 +280,14 @@ origin_off:
 hook_search:
     if_missing search_firmware
     b page_with
+.global hook_list_to_keep // replaces bl 0x610d108 at 0x610d870: the list whose rows are worked out and kept
+hook_list_to_keep:
+    if_missing list_firmware
+    b list_to_keep
+.global hook_list_kept    // replaces bl 0x610d108 at 0x610de5c and 0x610df68: the list that is kept
+hook_list_kept:
+    if_missing list_firmware
+    b list_kept
 .global hook_settings_in  // replaces bl 0x13f1cb8 at 0x11f3c38: is the settings file at x0 with w1 bytes valid
 hook_settings_in:
     if_missing settings_in_firmware
