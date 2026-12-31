@@ -137,6 +137,7 @@ pub struct Options {
     mprofile_domain_worker: bool,
     parallel_window_ticks: Option<WindowTicks>,
     dynarmic_a64: bool,
+    handoff_spin: Option<std::time::Duration>,
 }
 
 impl Options {
@@ -152,6 +153,7 @@ impl Options {
             mprofile_domain_worker: false,
             parallel_window_ticks: None,
             dynarmic_a64: false,
+            handoff_spin: None,
         }
     }
 
@@ -261,6 +263,16 @@ impl Options {
     /// Run a Unicorn XP5 board's cores on worker threads in concurrent windows.
     pub fn with_unicorn_workers(mut self, on: bool) -> Self {
         self.execution_options.unicorn_workers = on;
+        self
+    }
+
+    /// How long the board's owner thread and CPU workers spin for each other's
+    /// answer before they block, instead of
+    /// [`fujimod_emulator_cpu::DEFAULT_HANDOFF_SPIN`]. A host that runs several
+    /// boards on few cores wants it short; zero blocks at once. Results do not
+    /// depend on it. [`Board::set_handoff_spin`] changes it later.
+    pub fn with_handoff_spin(mut self, spin: std::time::Duration) -> Self {
+        self.handoff_spin = Some(spin);
         self
     }
 
@@ -1187,6 +1199,9 @@ impl Graph {
             options.parallel_window_ticks,
             options.execution_options.keep_device_records,
         )?;
+        if let Some(spin) = options.handoff_spin {
+            board.set_handoff_spin(spin);
+        }
         board.set_poll_loops(options.execution_options.poll_loops)?;
         {
             let mut state = board.state.borrow_mut();

@@ -74,9 +74,6 @@
     "crates/emulator-cpu-unicorn/src/worker.rs": {
       "<computed>": 1
     },
-    "crates/emulator-cpu/src/lib.rs": {
-      "FUJIMOD_HANDOFF_SPIN_US": 1
-    },
     "crates/emulator-exr2-gpu/src/device.rs": {
       "FUJIMOD_VECTOR_GPU_RECORD": 1
     },

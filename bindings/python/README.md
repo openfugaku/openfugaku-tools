@@ -109,6 +109,10 @@ preserves requested instruction boundaries; `interactive` allows
 backend-defined block-boundary overshoot. Set the policy explicitly when
 needed; construction does not start guest execution or override the native
 default. Policy changes require a stopped board.
+`handoff_spin_us` and `set_handoff_spin_us` read and set how long a board's
+owner thread and CPU workers spin for each other's answer before they block
+(150 by default). Results do not depend on it; a host that runs several boards
+on few cores can lower it to spend less CPU time waiting.
 `boot_to_rec` returns a typed `BootReport`. Its `status` is `"rec"`,
 `"instruction-limit"` or `"stopped"`; the report also includes instruction and
 guest-time counters, observed mode and menu values, setup status and presses,

@@ -137,6 +137,7 @@ pub enum RunStatus {
 }
 #[derive(Default)]
 struct WakeupState {
+    spin: HandoffSpin,
     published: std::sync::atomic::AtomicU64,
     waiters: std::sync::atomic::AtomicUsize,
     #[cfg(not(target_os = "windows"))]
@@ -161,31 +162,84 @@ unsafe extern "system" {
     fn WakeByAddressAll(address: *const std::ffi::c_void);
 }
 
-/// How long a thread waiting for its peer's answer spins before it blocks.
-/// A blocked thread takes several microseconds to wake, as long as a whole
-/// turn of guest work; `FUJIMOD_HANDOFF_SPIN_US` sets the spin (0 blocks at
-/// once).
-pub fn handoff_spin() -> std::time::Duration {
-    static SPIN: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
-    *SPIN.get_or_init(|| {
-        #[cfg(target_os = "windows")]
-        unsafe {
-            // Avoid Windows' default 15.6 ms timer tick on worker park/wake.
-            timeBeginPeriod(1);
-        }
-        std::time::Duration::from_micros(
-            std::env::var("FUJIMOD_HANDOFF_SPIN_US")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(150),
-        )
-    })
+/// How long a thread waiting for its peer's answer spins before it blocks,
+/// unless its board says otherwise. A blocked thread takes several
+/// microseconds to wake, as long as a whole turn of guest work.
+pub const DEFAULT_HANDOFF_SPIN: std::time::Duration = std::time::Duration::from_micros(150);
+
+/// One board's handoff spin, shared by its owner thread and its CPU workers.
+///
+/// It only decides how a thread waits (spinning or blocked), never what it
+/// waits for, so emulated behaviour is the same for every value. A longer
+/// spin answers sooner and occupies a host core while it waits; zero blocks
+/// at once. A host running several cameras on few cores wants it short.
+#[derive(Clone)]
+pub struct HandoffSpin(Arc<std::sync::atomic::AtomicU64>);
+impl Default for HandoffSpin {
+    fn default() -> Self {
+        Self::new(DEFAULT_HANDOFF_SPIN)
+    }
 }
-/// Receive a peer's message, spinning for `handoff_spin` before blocking.
+impl HandoffSpin {
+    pub fn new(spin: std::time::Duration) -> Self {
+        Self(Arc::new(std::sync::atomic::AtomicU64::new(Self::nanos(
+            spin,
+        ))))
+    }
+    fn nanos(spin: std::time::Duration) -> u64 {
+        u64::try_from(spin.as_nanos()).unwrap_or(u64::MAX)
+    }
+    pub fn get(&self) -> std::time::Duration {
+        std::time::Duration::from_nanos(self.0.load(Ordering::Relaxed))
+    }
+    /// Takes effect at each thread's next wait.
+    pub fn set(&self, spin: std::time::Duration) {
+        self.0.store(Self::nanos(spin), Ordering::Relaxed);
+    }
+}
+
+/// Avoid Windows' default 15.6 ms timer tick on worker park/wake.
+fn fine_host_timer() {
+    #[cfg(target_os = "windows")]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| unsafe {
+            timeBeginPeriod(1);
+        });
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// This thread's spin probes and blocking waits, for tests of the spin setting.
+    static SPIN_PROBES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static BLOCKING_WAITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+/// One look at the awaited state before blocking.
+#[inline(always)]
+fn spin_probe() {
+    #[cfg(test)]
+    SPIN_PROBES.with(|probes| probes.set(probes.get() + 1));
+    std::hint::spin_loop();
+}
+#[inline(always)]
+fn blocking_wait() {
+    #[cfg(test)]
+    BLOCKING_WAITS.with(|waits| waits.set(waits.get() + 1));
+}
+
+/// Receive a peer's message, spinning for [`DEFAULT_HANDOFF_SPIN`] before blocking.
 pub fn handoff_recv<T>(
     receiver: &std::sync::mpsc::Receiver<T>,
 ) -> Result<T, std::sync::mpsc::RecvError> {
-    let spin = handoff_spin();
+    handoff_recv_spinning(receiver, DEFAULT_HANDOFF_SPIN)
+}
+/// Receive a peer's message, spinning for `spin` before blocking.
+pub fn handoff_recv_spinning<T>(
+    receiver: &std::sync::mpsc::Receiver<T>,
+    spin: std::time::Duration,
+) -> Result<T, std::sync::mpsc::RecvError> {
+    fine_host_timer();
     if !spin.is_zero() {
         for _ in 0..64 {
             match receiver.try_recv() {
@@ -193,7 +247,7 @@ pub fn handoff_recv<T>(
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     return Err(std::sync::mpsc::RecvError);
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => std::hint::spin_loop(),
+                Err(std::sync::mpsc::TryRecvError::Empty) => spin_probe(),
             }
         }
         let started = std::time::Instant::now();
@@ -204,7 +258,7 @@ pub fn handoff_recv<T>(
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                         return Err(std::sync::mpsc::RecvError);
                     }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => std::hint::spin_loop(),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => spin_probe(),
                 }
             }
             if started.elapsed() >= spin {
@@ -212,12 +266,20 @@ pub fn handoff_recv<T>(
             }
         }
     }
+    blocking_wait();
     receiver.recv()
 }
 /// Lossless event notification shared by the owner and asynchronous CPUs.
 #[derive(Clone, Default)]
 pub struct RunWakeup(Arc<WakeupState>);
 impl RunWakeup {
+    /// A wakeup whose waiters spin as `spin` says, now and after it changes.
+    pub fn with_handoff_spin(spin: HandoffSpin) -> Self {
+        Self(Arc::new(WakeupState {
+            spin,
+            ..Default::default()
+        }))
+    }
     pub fn generation(&self) -> u64 {
         self.0.published.load(std::sync::atomic::Ordering::Acquire)
     }
@@ -242,14 +304,20 @@ impl RunWakeup {
             }
         }
     }
+    /// How long this wakeup's waiters, and the CPU workers that hold it,
+    /// spin before they block.
+    pub fn handoff_spin(&self) -> &HandoffSpin {
+        &self.0.spin
+    }
     pub fn wait_for_change(&self, observed: u64) {
-        let spin = handoff_spin();
+        fine_host_timer();
+        let spin = self.0.spin.get();
         if !spin.is_zero() {
             for _ in 0..64 {
                 if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
                     return;
                 }
-                std::hint::spin_loop();
+                spin_probe();
             }
             let started = std::time::Instant::now();
             while started.elapsed() < spin {
@@ -257,12 +325,13 @@ impl RunWakeup {
                     if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
                         return;
                     }
-                    std::hint::spin_loop();
+                    spin_probe();
                 }
             }
         } else if self.0.published.load(std::sync::atomic::Ordering::Acquire) != observed {
             return;
         }
+        blocking_wait();
         #[cfg(target_os = "windows")]
         {
             self.0.waiters.fetch_add(1, Ordering::SeqCst);
@@ -307,10 +376,14 @@ pub struct RunStart {
 
 impl RunStart {
     pub fn new(participants: usize) -> Self {
+        Self::with_handoff_spin(participants, HandoffSpin::default())
+    }
+    /// A start whose arriving threads wait as their board's `spin` says.
+    pub fn with_handoff_spin(participants: usize, spin: HandoffSpin) -> Self {
         assert!(participants > 0);
         Self {
             remaining: std::sync::atomic::AtomicUsize::new(participants),
-            ready: RunWakeup::default(),
+            ready: RunWakeup::with_handoff_spin(spin),
             closed: AtomicBool::new(false),
         }
     }
@@ -357,6 +430,73 @@ mod run_wakeup_tests {
         cohort.release();
         result.recv_timeout(Duration::from_secs(2)).unwrap();
         worker.join().unwrap();
+    }
+
+    /// The spin probes and blocking waits of one wait on its own thread.
+    fn wait_counts(wait: impl FnOnce() + Send + 'static) -> std::thread::JoinHandle<(u64, u64)> {
+        std::thread::spawn(move || {
+            wait();
+            (SPIN_PROBES.get(), BLOCKING_WAITS.get())
+        })
+    }
+
+    #[test]
+    fn a_wakeup_waits_as_its_handoff_spin_says() {
+        // Zero: the waiter blocks without looking twice.
+        let wakeup = RunWakeup::with_handoff_spin(HandoffSpin::new(Duration::ZERO));
+        let reader = wakeup.clone();
+        let waiter = wait_counts(move || reader.wait_for_change(0));
+        while wakeup.0.waiters.load(Ordering::SeqCst) == 0 {
+            std::thread::yield_now();
+        }
+        wakeup.notify();
+        assert_eq!(waiter.join().unwrap(), (0, 1));
+        // A spin longer than the wait never blocks. The setting is shared by
+        // every clone and may change after construction.
+        let wakeup = RunWakeup::default();
+        assert_eq!(wakeup.handoff_spin().get(), DEFAULT_HANDOFF_SPIN);
+        wakeup.clone().handoff_spin().set(Duration::from_secs(600));
+        let reader = wakeup.clone();
+        let waiter = wait_counts(move || reader.wait_for_change(0));
+        std::thread::sleep(Duration::from_millis(20));
+        wakeup.notify();
+        let (probes, blocked) = waiter.join().unwrap();
+        assert!(probes > 0);
+        assert_eq!(blocked, 0);
+    }
+
+    #[test]
+    fn a_receive_waits_as_its_handoff_spin_says() {
+        let (sender, receiver) = mpsc::channel();
+        let waiter = wait_counts(move || {
+            handoff_recv_spinning(&receiver, Duration::ZERO).unwrap();
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        sender.send(()).unwrap();
+        assert_eq!(waiter.join().unwrap(), (0, 1));
+        let (sender, receiver) = mpsc::channel();
+        let waiter = wait_counts(move || {
+            handoff_recv_spinning(&receiver, Duration::from_secs(600)).unwrap();
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        sender.send(()).unwrap();
+        let (probes, blocked) = waiter.join().unwrap();
+        assert!(probes > 0);
+        assert_eq!(blocked, 0);
+    }
+
+    #[test]
+    fn a_run_start_waits_as_its_boards_handoff_spin_says() {
+        let spin = HandoffSpin::new(Duration::from_secs(600));
+        let start = Arc::new(RunStart::with_handoff_spin(2, spin.clone()));
+        spin.set(Duration::ZERO);
+        let first = start.clone();
+        let waiter = wait_counts(move || first.arrive());
+        while start.ready.0.waiters.load(Ordering::SeqCst) == 0 {
+            std::thread::yield_now();
+        }
+        start.arrive();
+        assert_eq!(waiter.join().unwrap(), (0, 1));
     }
 
     #[test]

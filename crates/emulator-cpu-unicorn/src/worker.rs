@@ -111,6 +111,8 @@ pub struct CpuWorker {
     run_result: RefCell<Option<Result<Exit, ExecutionError>>>,
     callback_depth: Cell<u32>,
     deferred_instruction_limit: Cell<Option<u64>>,
+    /// The board's handoff spin once it has supplied its run wakeup.
+    handoff_spin: RefCell<HandoffSpin>,
     _owner: PhantomData<Rc<()>>,
 }
 
@@ -512,6 +514,7 @@ fn spawn_engine(
                 run_result: RefCell::new(None),
                 callback_depth: Cell::new(0),
                 deferred_instruction_limit: Cell::new(None),
+                handoff_spin: RefCell::default(),
                 _owner: PhantomData,
             })
         }
@@ -1079,8 +1082,12 @@ struct WorkerLoop {
     local_store_observer: Cell<bool>,
 }
 
-fn receive_command(commands: &Receiver<Message>, _after_window: bool) -> Option<Message> {
-    handoff_recv(commands).ok()
+fn receive_command(
+    commands: &Receiver<Message>,
+    spin: std::time::Duration,
+    _after_window: bool,
+) -> Option<Message> {
+    handoff_recv_spinning(commands, spin).ok()
 }
 fn read_scalar(cpu: &dyn Cpu, register: Register) -> Option<u64> {
     let mut bytes = [0; 8];
@@ -1359,9 +1366,17 @@ impl WorkerLoop {
         }
     }
 
+    /// The spin of the board whose wakeup this worker holds.
+    fn handoff_spin(&self) -> std::time::Duration {
+        self.wakeup
+            .borrow()
+            .as_ref()
+            .map_or(DEFAULT_HANDOFF_SPIN, |wakeup| wakeup.handoff_spin().get())
+    }
+
     fn receive_command(&self) -> Result<Message, mpsc::RecvError> {
         let commands = self.commands.borrow();
-        handoff_recv(&commands)
+        handoff_recv_spinning(&commands, self.handoff_spin())
     }
     fn callback_context(&self, callback: usize) -> *mut std::ffi::c_void {
         let mut contexts = self.callback_contexts.borrow_mut();
@@ -1886,6 +1901,7 @@ fn serve(
         } else {
             receive_command(
                 &context.commands.borrow(),
+                context.handoff_spin(),
                 std::mem::take(&mut after_window),
             )
         }) else {
@@ -2467,7 +2483,7 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
 
 impl CpuWorker {
     fn receive_reply<T>(&self, response: &Receiver<T>) -> Result<T, mpsc::RecvError> {
-        handoff_recv(response)
+        handoff_recv_spinning(response, self.handoff_spin.borrow().get())
     }
 
     fn accounting_accessible(&self) -> bool {
@@ -3527,6 +3543,7 @@ impl Cpu for CpuWorker {
         if self.running.get() {
             return Err("cannot replace Unicorn run wakeup during an active run".into());
         }
+        *self.handoff_spin.borrow_mut() = wakeup.handoff_spin().clone();
         self.commands
             .send(Message::SetRunWakeup(wakeup))
             .map_err(|_| "Unicorn CPU worker disconnected".into())
@@ -5977,6 +5994,28 @@ mod tests {
         ));
         assert_eq!(probe.calls.get(), 1);
         assert_eq!(read_u32(&cpu, arm::CORE[0]), 0x7654_3210);
+    }
+
+    #[test]
+    fn a_worker_waits_as_its_boards_handoff_spin_says() {
+        let cpu = worker(SharedMemory::default());
+        assert_eq!(cpu.handoff_spin.borrow().get(), DEFAULT_HANDOFF_SPIN);
+        let wakeup = RunWakeup::default();
+        wakeup.handoff_spin().set(std::time::Duration::ZERO);
+        cpu.set_run_wakeup(wakeup.clone()).unwrap();
+        assert!(cpu.handoff_spin.borrow().get().is_zero());
+        // The board may change it later; requests still complete.
+        wakeup
+            .handoff_spin()
+            .set(std::time::Duration::from_micros(20));
+        assert_eq!(
+            cpu.handoff_spin.borrow().get(),
+            std::time::Duration::from_micros(20)
+        );
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        cpu.write_register(arm::CORE[1], &0x8000u32.to_le_bytes())
+            .unwrap();
+        assert_eq!(read_u32(&cpu, arm::CORE[1]), 0x8000);
     }
 
     #[test]

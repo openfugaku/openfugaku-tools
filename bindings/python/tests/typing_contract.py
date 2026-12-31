@@ -44,6 +44,8 @@ if TYPE_CHECKING:
         assert_type(board.execution_policy, ExecutionPolicy)
         board.set_execution_policy("exact")
         board.set_execution_policy("interactive")
+        assert_type(board.handoff_spin_us, int)
+        board.set_handoff_spin_us(20)
         session = board.session
         assert_type(session, Session)
         assert_type(session.adc_samples("adc0"), tuple[int, ...])

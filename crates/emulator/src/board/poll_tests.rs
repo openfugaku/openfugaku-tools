@@ -72,6 +72,15 @@ fn translated(program: &[u32], decoy: &[u32], enabled: bool) -> Board {
     translated_on_worker(program, decoy, enabled, false)
 }
 fn translated_on_worker(program: &[u32], decoy: &[u32], enabled: bool, worker: bool) -> Board {
+    translated_with_spin(program, decoy, enabled, worker, None)
+}
+fn translated_with_spin(
+    program: &[u32],
+    decoy: &[u32],
+    enabled: bool,
+    worker: bool,
+    handoff_spin: Option<std::time::Duration>,
+) -> Board {
     let mut graph: factory::Graph = serde_json::from_value(json!({
         "processors":[{"model":"armv8a","registers":[],"released":true,"mprofile":null,"rprofile":null}],
         "ram":[{"base":0,"size":262144}],
@@ -105,15 +114,13 @@ fn translated_on_worker(program: &[u32], decoy: &[u32], enabled: bool, worker: b
     }
     let mut bus = Bus::new(bus::Mode::Strict);
     bus.register(DEVICE_PA, 4, Box::new(Status)).unwrap();
-    let board = graph
-        .build(
-            factory::Options::new(RunEngine::Unicorn)
-                .with_unicorn_workers(worker)
-                .with_translation_cache_size_bytes(1 << 20),
-            bus,
-            None,
-        )
-        .unwrap();
+    let mut options = factory::Options::new(RunEngine::Unicorn)
+        .with_unicorn_workers(worker)
+        .with_translation_cache_size_bytes(1 << 20);
+    if let Some(spin) = handoff_spin {
+        options = options.with_handoff_spin(spin);
+    }
+    let board = graph.build(options, bus, None).unwrap();
     assert_eq!(board.cpu(0).unwrap().features().asynchronous_runs, worker);
     board
         .write_physical(0x1000, &0x2003u64.to_le_bytes())
@@ -172,6 +179,39 @@ fn outcome(board: &Board) -> Outcome {
         ticks: board.now(),
         memory,
     }
+}
+
+/// The handoff spin decides how the owner and the CPU workers wait for each
+/// other, never what they compute.
+#[test]
+fn a_worker_board_runs_the_same_with_every_handoff_spin() {
+    use std::time::Duration;
+    let run = |spin: Option<Duration>| {
+        let mut board = translated_with_spin(&STORES, &PURE, true, true, spin);
+        assert_eq!(
+            board.handoff_spin(),
+            spin.unwrap_or(fujimod_emulator_cpu::DEFAULT_HANDOFF_SPIN)
+        );
+        board.run_until(600, 600).unwrap();
+        outcome(&board)
+    };
+    let reference = run(None);
+    assert_eq!(u64::from_le_bytes(reference.memory), 100);
+    for micros in [0, 20, 5_000] {
+        assert_eq!(run(Some(Duration::from_micros(micros))), reference);
+    }
+    // It may change while the board exists.
+    let two_runs = |spin: Option<Duration>| {
+        let mut board = translated_on_worker(&STORES, &PURE, true, true);
+        board.run_until(300, 600).unwrap();
+        if let Some(spin) = spin {
+            board.set_handoff_spin(spin);
+            assert_eq!(board.handoff_spin(), spin);
+        }
+        board.run_until(600, 600).unwrap();
+        outcome(&board)
+    };
+    assert_eq!(two_runs(Some(Duration::ZERO)), two_runs(None));
 }
 
 #[test]

@@ -336,6 +336,43 @@ def test_board_execution_policy_is_typed_and_requires_an_open_board() -> None:
         board.set_execution_policy("interactive")
 
 
+def test_board_handoff_spin_is_checked_and_requires_an_open_board() -> None:
+    class Native:
+        spin = 150
+
+        def handoff_spin_us(self) -> int:
+            return self.spin
+
+        def set_handoff_spin_us(self, microseconds: int) -> None:
+            self.spin = microseconds
+
+        def close(self) -> None:
+            pass
+
+    board = Board.__new__(Board)
+    board._native = cast(native.Board, Native())
+    board._closed = False
+
+    assert board.handoff_spin_us == 150
+    board.set_handoff_spin_us(0)
+    assert board.handoff_spin_us == 0
+    board.set_handoff_spin_us(20)
+    assert board.handoff_spin_us == 20
+    with pytest.raises(ValueError, match="0 to 1000000"):
+        board.set_handoff_spin_us(-1)
+    with pytest.raises(ValueError, match="0 to 1000000"):
+        board.set_handoff_spin_us(1_000_001)
+    with pytest.raises(TypeError, match="whole number"):
+        board.set_handoff_spin_us(cast(int, 1.5))
+    assert board.handoff_spin_us == 20
+
+    board.close()
+    with pytest.raises(RuntimeError, match="runtime is closed"):
+        _ = board.handoff_spin_us
+    with pytest.raises(RuntimeError, match="runtime is closed"):
+        board.set_handoff_spin_us(20)
+
+
 def test_boot_report_decodes_the_stopped_guest_observation() -> None:
     report = _boot_report({
         "status": "rec",

@@ -358,6 +358,18 @@ impl Board {
             .map_err(error)
     }
 
+    /// Microseconds the board's owner thread and CPU workers spin for each
+    /// other's answer before they block.
+    fn handoff_spin_us(&self) -> PyResult<u64> {
+        Ok(u64::try_from(self.board()?.handoff_spin().as_micros()).unwrap_or(u64::MAX))
+    }
+
+    fn set_handoff_spin_us(&mut self, microseconds: u64) -> PyResult<()> {
+        self.board()?
+            .set_handoff_spin(std::time::Duration::from_micros(microseconds));
+        Ok(())
+    }
+
     fn execution_policy(&self) -> PyResult<&'static str> {
         Ok(self.board()?.execution_policy().name())
     }

@@ -1031,6 +1031,16 @@ impl Board {
     pub fn host_scene(&self) -> Option<fujimod_emulator_devices::HostSceneSlot> {
         self.state.borrow().host_scene.clone()
     }
+    /// How long this board's owner thread and CPU workers spin for each
+    /// other's answer before they block.
+    pub fn handoff_spin(&self) -> std::time::Duration {
+        self.run_wakeup.handoff_spin().get()
+    }
+    /// Change the handoff spin; each thread follows at its next wait. It
+    /// decides only how threads wait, so a run's results do not depend on it.
+    pub fn set_handoff_spin(&self, spin: std::time::Duration) {
+        self.run_wakeup.handoff_spin().set(spin);
+    }
     /// Drain derived work before changing a stopped owner's executor. Joining
     /// computation never publishes its DMA payload or interrupts.
     pub fn set_device_workers(&mut self, count: usize) -> Result<(), String> {

@@ -868,6 +868,29 @@ class Board:
         self._native.set_execution_policy(policy)
 
     @property
+    def handoff_spin_us(self) -> int:
+        """Microseconds the board's threads spin for each other before blocking."""
+        self._ensure_open()
+        return self._native.handoff_spin_us()
+
+    def set_handoff_spin_us(self, microseconds: int) -> None:
+        """Set how long the board's threads spin for each other's answer.
+
+        A board that runs processors on worker threads hands work between
+        threads many times per guest millisecond. A waiting thread spins for
+        this long before it blocks: longer answers sooner and occupies a host
+        core, zero blocks at once. A host that runs several boards on few cores
+        wants it short. It decides only how threads wait, so results do not
+        depend on it, and it may change while the board runs.
+        """
+        self._ensure_open()
+        if type(microseconds) is not int:
+            raise TypeError("handoff spin must be a whole number of microseconds")
+        if not 0 <= microseconds <= 1_000_000:
+            raise ValueError("handoff spin must be 0 to 1000000 microseconds")
+        self._native.set_handoff_spin_us(microseconds)
+
+    @property
     def native(self) -> _native.Board:
         self._ensure_open()
         return self._native

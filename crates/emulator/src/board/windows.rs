@@ -757,7 +757,12 @@ impl Board {
             .count();
         let coordinated =
             !restart && bounded == SoftwareInterruptWork::Multicast && native_peers > 1;
-        let mut start = coordinated.then(|| Arc::new(RunStart::new(native_peers)));
+        let mut start = coordinated.then(|| {
+            Arc::new(RunStart::with_handoff_spin(
+                native_peers,
+                self.run_wakeup.handoff_spin().clone(),
+            ))
+        });
         // A runnable peer whose allowance is spent cannot rejoin this window.
         if bounded == SoftwareInterruptWork::Multicast
             && self.cpus.iter().enumerate().any(|(core, cpu)| {
