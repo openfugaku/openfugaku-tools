@@ -206,20 +206,29 @@ def test_packages_without_a_usable_profile_keep_the_release_build(
     assert reason in selected.reason
     assert selected.env["CARGO_PROFILE_TEST_MARKER"] == "kept"
     assert "CARGO_ENCODED_RUSTFLAGS" not in selected.env
+    assert selected.env["CARGO_PROFILE_RELEASE_STRIP"] == "symbols"
+    assert len(native.command_builds(selected)) == 1
     status = native.profile_status(selected)
     assert status.startswith("PGO skipped: ") and reason in status
 
 
 @pytest.mark.parametrize("gcc_matches", [True, False])
 def test_packages_use_the_host_profile_and_say_how_much_of_it(
-    toolchain: Path, gcc_matches: bool
+    toolchain: Path, monkeypatch: pytest.MonkeyPatch, gcc_matches: bool
 ) -> None:
     bundle(toolchain)
     selected = native.cargo_build("linux-x64")
     assert selected.profile is not None and selected.profile.unicorn is not None
     assert selected.options == ["--profile", "release-emulator", "--target", HOST]
     assert selected.directory == toolchain / "target" / HOST / "release-emulator"
-    assert selected.env["CARGO_ENCODED_RUSTFLAGS"] == selected.profile.rust_flag
+    # A Cargo profile setting would rename every function the counters are for.
+    assert not [name for name in selected.env if name.startswith("CARGO_PROFILE_")]
+    assert selected.env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f") == [
+        selected.profile.rust_flag,
+        "-Cstrip=symbols",
+    ]
+    emulator, server = native.command_builds(selected)
+    assert "fujimod-mcp" not in emulator and "fujimod-mcp" in server
     unicorn = str(selected.profile.unicorn)
     assert selected.env["FUJIMOD_UNICORN_GCC_PROFILE_USE"] == unicorn
 
@@ -235,21 +244,56 @@ def test_packages_use_the_host_profile_and_say_how_much_of_it(
         cache.parent.mkdir(parents=True)
         cache.write_text(f"CMAKE_C_FLAGS:STRING=-O2 {flags}\n")
         os.utime(cache, (age, age))
+    monkeypatch.setattr(native, "counted_functions", lambda _: (3, 9))
     status = native.profile_status(selected)
+    assert "3 of 9 emulator functions have counters" in status
     if gcc_matches:
-        assert status == "PGO used: Rust and Unicorn"
+        assert status.startswith("PGO used: Rust and Unicorn")
     else:
         assert status.startswith("PGO partly used: Rust only")
         assert "trained with GCC 13" in status
+    monkeypatch.setattr(native, "counted_functions", lambda _: (0, 9))
+    assert native.profile_status(selected).startswith("PGO not used: ")
+
+
+def test_counters_are_compared_with_the_newest_emulator_library(
+    toolchain: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle(toolchain)
+    tools = toolchain / "llvm"
+    tools.mkdir()
+    for name, output in (
+        ("llvm-profdata", "Counters:\n  _Rrun:\n    Hash: 0x1\n  _Rold:\nTotal: 2"),
+        ("llvm-nm", "_Rrun\n_Rnew\n"),
+    ):
+        tool = tools / name
+        tool.write_text(
+            f"#!{sys.executable}\nimport sys\n"
+            f"assert sys.argv[-1].endswith(('new.rlib', 'rust.profdata')), sys.argv\n"
+            f"sys.stdout.write({output!r})\n"
+        )
+        tool.chmod(0o755)
+    monkeypatch.setattr(
+        emulator_profiles.Toolchain, "profdata", lambda _: tools / "llvm-profdata"
+    )
+    selected = native.cargo_build("linux-x64")
+    with pytest.raises(ValueError, match="no emulator library"):
+        native.counted_functions(selected)
+    for age, name in ((200, "new"), (100, "old")):
+        library = selected.directory / f"deps/libfujimod_emulator-{name}.rlib"
+        library.parent.mkdir(parents=True, exist_ok=True)
+        library.touch()
+        os.utime(library, (age, age))
+    assert native.counted_functions(selected) == (1, 2)
 
 
 def test_an_incomplete_profile_is_a_warning_on_github(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    native.report_profile("PGO skipped: no profile")
-    native.report_profile("PGO used: Rust and Unicorn")
+    native.report_profile("wheel", "PGO skipped: no profile")
+    native.report_profile("wheel", "PGO used: Rust and Unicorn")
     assert capsys.readouterr().out.splitlines() == [
-        "::warning::PGO skipped: no profile",
-        "PGO used: Rust and Unicorn",
+        "::warning::wheel: PGO skipped: no profile",
+        "wheel: PGO used: Rust and Unicorn",
     ]

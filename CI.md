@@ -118,7 +118,10 @@ The Linux x86-64 wheel and commands are built with that host's
 toolchain; `PROFILED_PLATFORMS` in `scripts/distribution/native.py` lists the
 platforms that do this. Without a usable bundle they get the plain release
 build. The job log says `PGO used`, `PGO partly used` or `PGO skipped` with the
-reason, and anything but `PGO used` is a warning on the run. Unicorn's C counters
+reason, and anything but `PGO used` is a warning on the run. It also counts the
+emulator functions that have a counter: rustc ignores a profile whose symbol
+names differ, and Cargo derives those names from crate features and Cargo
+profile settings, so a change to either in the package build needs a new look. Unicorn's C counters
 apply only with the major GCC version they were trained with, so train on the
 image the package job runs on.
 

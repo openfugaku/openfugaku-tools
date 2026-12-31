@@ -47,11 +47,18 @@ class CargoBuild:
     env: dict[str, str]
     directory: Path
     profile: emulator_profiles.Profile | None
+    toolchain: emulator_profiles.Toolchain | None = None
     reason: str = ""
 
 
 def cargo_build(target: str) -> CargoBuild:
-    """Select the host's PGO profile, or the release build when it is unusable."""
+    """Select the host's PGO profile, or the release build when it is unusable.
+
+    A counter applies to the function with the same symbol name, and Cargo
+    hashes a crate's features and Cargo profile into its names. So the profiled
+    build must not change either: it strips through a rustc flag, which is not
+    part of the hash, instead of a Cargo profile setting.
+    """
     cargo_target = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     try:
         if target not in PROFILED_PLATFORMS:
@@ -63,17 +70,73 @@ def cargo_build(target: str) -> CargoBuild:
     except emulator_profiles.ProfileUnavailable as error:
         return CargoBuild(
             ["--release"],
-            os.environ.copy(),
+            {**os.environ, "CARGO_PROFILE_RELEASE_STRIP": "symbols"},
             cargo_target / "release",
             None,
-            str(error),
+            reason=str(error),
         )
+    env = pgo.cargo_environment(profile.rust_flag, unicorn_profile_use=profile.unicorn)
+    env["CARGO_ENCODED_RUSTFLAGS"] += "\x1f-Cstrip=symbols"
     return CargoBuild(
         ["--profile", pgo.PROFILE, "--target", toolchain.host],
-        pgo.cargo_environment(profile.rust_flag, unicorn_profile_use=profile.unicorn),
+        env,
         cargo_target / toolchain.host / pgo.PROFILE,
         profile,
+        toolchain,
     )
+
+
+def command_builds(build: CargoBuild) -> list[list[str]]:
+    """The package options of each Cargo call that builds the commands.
+
+    The MCP server switches on features of the shared crates, which would rename
+    the emulator's functions. With a profile the emulator command is built by
+    itself; the server gets Unicorn's counters only, as training does not run it.
+    """
+    emulator = ["-p", "fujimod-emulator-cli", "--bin", "fujimod-emulator"]
+    server = ["-p", "fujimod-mcp", "--bin", "fujimod-mcp"]
+    return [server + emulator] if build.profile is None else [emulator, server]
+
+
+def counted_functions(build: CargoBuild) -> tuple[int, int]:
+    """How many of the emulator crate's functions have a counter, and how many exist.
+
+    rustc says nothing about a profile that matches no function.
+    """
+    assert build.profile is not None and build.toolchain is not None
+    libraries = sorted(
+        build.directory.glob("**/libfujimod_emulator-*.rlib"),
+        key=lambda path: path.stat().st_mtime,
+    )
+    if not libraries:
+        raise ValueError(f"no emulator library in {build.directory}")
+    profdata = build.toolchain.profdata()
+    counters = subprocess.check_output(
+        [
+            str(profdata),
+            "show",
+            "--all-functions",
+            str(build.profile.directory / emulator_profiles.RUST_PROFILE),
+        ],
+        text=True,
+    )
+    symbols = subprocess.check_output(
+        [
+            str(profdata.with_name("llvm-nm")),
+            "--defined-only",
+            "--format=just-symbols",
+            str(libraries[-1]),
+        ],
+        text=True,
+        stderr=subprocess.DEVNULL,
+    )
+    counted = {
+        line.strip().removesuffix(":")
+        for line in counters.splitlines()
+        if line.startswith("  _") and line.endswith(":")
+    }
+    functions = {name for name in symbols.splitlines() if name.startswith("_")}
+    return len(functions & counted), len(functions)
 
 
 def profile_status(build: CargoBuild) -> str:
@@ -84,26 +147,34 @@ def profile_status(build: CargoBuild) -> str:
     """
     if build.profile is None:
         return f"PGO skipped: {build.reason}"
+    counted, functions = counted_functions(build)
+    if counted == 0:
+        return (
+            "PGO not used: the profile names none of the emulator's "
+            f"{functions} functions; train it on this source and its features"
+        )
+    matched = f"{counted} of {functions} emulator functions have counters"
     unicorn = build.profile.unicorn
     if unicorn is None:
-        return "PGO partly used: Rust only, the bundle has no Unicorn counters"
+        return f"PGO partly used: Rust only, the bundle has no Unicorn counters ({matched})"
     caches = sorted(
         build.directory.glob("build/fujimod-unicorn-sys*/**/build/CMakeCache.txt"),
         key=lambda path: path.stat().st_mtime,
     )
     if caches and f"-fprofile-use={unicorn}" in caches[-1].read_text():
-        return "PGO used: Rust and Unicorn"
+        return f"PGO used: Rust and Unicorn ({matched})"
     trained = (unicorn / emulator_profiles.GCC_VERSION).read_text().strip()
     return (
         "PGO partly used: Rust only, Unicorn's build left out its counters "
-        f"(trained with GCC {trained})"
+        f"(trained with GCC {trained}; {matched})"
     )
 
 
-def report_profile(status: str) -> None:
+def report_profile(package: str, status: str) -> None:
     complete = status.startswith("PGO used")
     annotate = not complete and os.environ.get("GITHUB_ACTIONS") == "true"
-    print(f"::warning::{status}" if annotate else status, flush=True)
+    prefix = "::warning::" if annotate else ""
+    print(f"{prefix}{package}: {status}", flush=True)
 
 
 def run(
@@ -412,9 +483,7 @@ def build(output: Path, target: str, sha: str) -> None:
         raise ValueError("--sha does not match the checked-out revision")
     selected = cargo_build(target)
     env = selected.env
-    env.update(
-        PYO3_NO_PYTHON="1", CARGO_INCREMENTAL="0", CARGO_PROFILE_RELEASE_STRIP="symbols"
-    )
+    env.update(PYO3_NO_PYTHON="1", CARGO_INCREMENTAL="0")
     if target == "macos-arm64":
         env["MACOSX_DEPLOYMENT_TARGET"] = "15.0"
     output.mkdir(parents=True, exist_ok=True)
@@ -454,24 +523,11 @@ def build(output: Path, target: str, sha: str) -> None:
             target,
             env,
         )
-        run(
-            [
-                "cargo",
-                "build",
-                *selected.options,
-                "--locked",
-                "-p",
-                "fujimod-mcp",
-                "-p",
-                "fujimod-emulator-cli",
-                "--bin",
-                "fujimod-mcp",
-                "--bin",
-                "fujimod-emulator",
-            ],
-            env=env,
-        )
-        report_profile(profile_status(selected))
+        report_profile("Python wheel", profile_status(selected))
+        for packages in command_builds(selected):
+            run(["cargo", "build", *selected.options, "--locked", *packages], env=env)
+            if selected.profile is not None and "fujimod-mcp" not in packages:
+                report_profile("fujimod-emulator", profile_status(selected))
         carrier = cli_wheel(selected.directory, work, target, version, sha)
         repaired_cli = repair(carrier, work / "cli-repaired", target, env)
         payload = work / "payload"
