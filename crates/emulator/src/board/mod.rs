@@ -344,6 +344,27 @@ struct State {
     /// An interrupt input, a reset or a processor deadline changed since the
     /// last pin push. Host-only: a push with this clear changes nothing.
     pins_dirty: bool,
+    /// Host-only: the Security state last delivered to the interrupt
+    /// controller for each processor, or `None` where that processor may
+    /// have changed it since. PSTATE.EL and SCR_EL3.NS are the processor's
+    /// own registers: they change only while it executes or when the board
+    /// or the host writes its state. An ordered exact slice runs one
+    /// processor, so the others need no new reads.
+    security_delivered: Vec<Option<fujimod_emulator_devices::gic::ProcessorSecurity>>,
+    /// Shared with [`Board`]: the host wrote a processor's register since the
+    /// last push. A flag of its own, so that a write from a callback, while
+    /// this state is borrowed, counts too.
+    security_written: Rc<Cell<bool>>,
+    /// Deliver every processor's Security state on every push, as the
+    /// reference for the kept values.
+    #[cfg(test)]
+    security_reference: bool,
+    /// Pin pushes on a board that tracks Security state, and the processors
+    /// whose registers they read.
+    #[cfg(test)]
+    security_pushes: u64,
+    #[cfg(test)]
+    security_reads: u64,
     waiting: Vec<bool>,
     /// Released cores that wait in WFI until an SGI is pending for them (see factory).
     parked_until_sgi: Vec<bool>,
@@ -668,6 +689,7 @@ type ShootingScreenObserver = Box<dyn Fn(&Board) -> bool>;
 pub struct Board {
     cpus: Rc<Vec<Rc<dyn Cpu>>>,
     state: Rc<RefCell<State>>,
+    security_written: Rc<Cell<bool>>,
     shooting_screen_observer: Option<ShootingScreenObserver>,
     access_histogram: Option<access_histogram::SharedStatistics>,
     run_wakeup: fujimod_emulator_cpu::RunWakeup,
@@ -1196,6 +1218,7 @@ impl Board {
             std::sync::Arc::new(std::sync::Mutex::new(continuation::Stops::default()));
         let host_pause = Rc::new(Cell::new(false));
         let scanout_demand = ScanoutDemand::default();
+        let security_written = Rc::new(Cell::new(false));
         let state = Rc::new(RefCell::new(State {
             continuation,
             host_pause: host_pause.clone(),
@@ -1215,6 +1238,14 @@ impl Board {
             released,
             release_state_changed: false,
             pins_dirty: true,
+            security_delivered: vec![None; n],
+            security_written: security_written.clone(),
+            #[cfg(test)]
+            security_reference: false,
+            #[cfg(test)]
+            security_pushes: 0,
+            #[cfg(test)]
+            security_reads: 0,
             waiting: vec![false; n],
             parked_until_sgi: vec![false; n],
             waiting_event: vec![false; n],
@@ -1297,6 +1328,7 @@ impl Board {
             xip_bindings: RefCell::new(Default::default()),
             cpus: Rc::new(cpus.into_iter().map(Rc::from).collect()),
             state,
+            security_written,
             access_histogram: register_access_histogram,
             bindings: vec![],
             hooks: vec![],
@@ -1654,7 +1686,10 @@ impl Board {
         register: Register,
         value: u64,
     ) -> Result<(), String> {
-        set(self.cpu(core)?, register, value)
+        set(self.cpu(core)?, register, value)?;
+        // PSTATE or SCR_EL3 may be what changed.
+        self.security_written.set(true);
+        Ok(())
     }
     /// Whether this processor runs with EL1 stage-1 translation enabled.
     ///
@@ -2502,6 +2537,9 @@ impl Board {
         let reuse_boundary = {
             let mut s = self.state.borrow_mut();
             s.settled.quiet_turn = false;
+            // The host may have written any processor's state since the
+            // last run.
+            s.security_delivered.fill(None);
             gic_only
                 && !check_processor_deadlines
                 && s.execution_policy == ExecutionPolicy::Exact
@@ -2935,6 +2973,8 @@ impl Board {
                 s.mprofile[core].is_some() && self.block_execution.get() && s.settled.pass;
             s.settled.clear();
             s.settled.quiet_turn = reuse_boundary;
+            // This processor can change its Security state from here on.
+            s.security_delivered[core] = None;
             if pins_settled {
                 // The scheduler just refreshed deadlines and pushed pins.
                 // Start this ordered slice with that fixed point, but make
@@ -5191,8 +5231,41 @@ impl State {
             .as_ref()
             .filter(|g| g.gic.tracks_processor_security())
             .map_or(0, |g| g.cores);
-        for (core, cpu) in cpus.iter().enumerate().take(tracked) {
-            self.deliver_processor_security(&**cpu, core)?;
+        if tracked != 0 {
+            #[cfg(test)]
+            {
+                self.security_pushes += 1;
+            }
+            // Only an ordered exact slice confines execution to one
+            // processor; windows and interactive cohorts run several.
+            let one_runs =
+                self.execution_policy == ExecutionPolicy::Exact && self.parallel.is_none();
+            #[cfg(test)]
+            let one_runs = one_runs && !self.security_reference;
+            if self.security_written.take() {
+                self.security_delivered.fill(None);
+            }
+            let running = self.active_slice.as_ref().map(|slice| slice.core);
+            for (core, cpu) in cpus.iter().enumerate().take(tracked) {
+                if one_runs && running != Some(core) && self.security_delivered[core].is_some() {
+                    // Not executed and not written since its last delivery.
+                    #[cfg(debug_assertions)]
+                    assert_eq!(
+                        self.security_delivered[core],
+                        Some(Self::processor_security(&**cpu)?),
+                        "processor {core} changed its Security state outside its slice"
+                    );
+                    continue;
+                }
+                #[cfg(test)]
+                {
+                    self.security_reads += 1;
+                }
+                let delivered = self.deliver_processor_security(&**cpu, core)?;
+                // The running processor is read again at every push.
+                self.security_delivered[core] =
+                    delivered.filter(|_| one_runs && running != Some(core));
+            }
         }
         if let Some(g) = &self.interrupts {
             for core in 0..g.cores {

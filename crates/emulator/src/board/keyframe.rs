@@ -135,6 +135,14 @@ impl State {
             released,
             release_state_changed: _,
             pins_dirty: _,
+            security_delivered: _,
+            security_written: _,
+            #[cfg(test)]
+                security_reference: _,
+            #[cfg(test)]
+                security_pushes: _,
+            #[cfg(test)]
+                security_reads: _,
             waiting,
             waiting_event,
             events,
@@ -288,6 +296,8 @@ impl State {
         if let (Some(interrupts), Some(gic)) = (&mut self.interrupts, &saved.gic) {
             interrupts.gic.restore(gic)?;
         }
+        // The controller and the processors are replaced together.
+        self.security_delivered.fill(None);
         Ok(())
     }
 }

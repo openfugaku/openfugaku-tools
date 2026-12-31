@@ -22,21 +22,22 @@ fn el0_counter_read(encoding: u16, control: u32) -> bool {
 
 impl State {
     /// Deliver this processor's Security state (PSTATE.EL and SCR_EL3.NS) to
-    /// an interrupt controller whose CPU interfaces depend on it.
+    /// an interrupt controller whose CPU interfaces depend on it, and return
+    /// what was delivered.
     pub(in crate::board) fn deliver_processor_security(
         &mut self,
         cpu: &dyn Cpu,
         core: usize,
-    ) -> Result<(), String> {
+    ) -> Result<Option<ProcessorSecurity>, String> {
         let Some(interrupts) = self.interrupts.as_mut() else {
-            return Ok(());
+            return Ok(None);
         };
         if core >= interrupts.cores || !interrupts.gic.tracks_processor_security() {
-            return Ok(());
+            return Ok(None);
         }
-        interrupts
-            .gic
-            .set_processor_security(core, Self::processor_security(cpu)?)
+        let security = Self::processor_security(cpu)?;
+        interrupts.gic.set_processor_security(core, security)?;
+        Ok(Some(security))
     }
     pub(in crate::board) fn processor_security(cpu: &dyn Cpu) -> Result<ProcessorSecurity, String> {
         let pstate = scalar(cpu, Register::Pstate)?;
@@ -136,40 +137,48 @@ mod tests {
     }
 
     fn board_with(security_states: SecurityStates) -> Board {
+        board_with_cores(security_states, 1)
+    }
+
+    fn board_with_cores(security_states: SecurityStates, cores: usize) -> Board {
         let graph = factory::Graph {
-            processors: vec![factory::Processor {
-                cpu_backend: Default::default(),
-                model: Model::ArmV8A,
-                registers: vec![(Register::Pc, 0x1000), (Register::Pstate, 0x3cd)],
-                released: true,
-                parked_until_sgi: false,
-                mprofile: None,
-                rprofile: None,
-            }],
+            processors: (0..cores)
+                .map(|_| factory::Processor {
+                    cpu_backend: Default::default(),
+                    model: Model::ArmV8A,
+                    registers: vec![(Register::Pc, 0x1000), (Register::Pstate, 0x3cd)],
+                    released: true,
+                    parked_until_sgi: false,
+                    mprofile: None,
+                    rprofile: None,
+                })
+                .collect(),
             ram: vec![factory::Ram {
                 base: 0,
                 size: 0x4000,
             }],
             dma_mappings: vec![crate::board::memory::BusMapping::ram(0, 0x4000)],
             decoders: vec![],
-            mappings: vec![factory::MemoryMap {
-                core: 0,
-                address: 0,
-                physical: 0,
-                size: 0x4000,
-                permissions: 7,
-            }],
+            mappings: (0..cores)
+                .map(|core| factory::MemoryMap {
+                    core,
+                    address: 0,
+                    physical: 0,
+                    size: 0x4000,
+                    permissions: 7,
+                })
+                .collect(),
             peripherals: vec![],
             instructions_per_tick: fujimod_emulator_cpu::timeline::Ratio::new(1, 1).unwrap(),
         };
         let interrupts = InterruptMap {
-            gic: Box::new(Gic::new(vec![0], 128, security_states).unwrap()),
+            gic: Box::new(Gic::new((0..cores as u32).collect(), 128, security_states).unwrap()),
             registers: InterruptRegisters::GicV3 {
                 distributor: 0xfa000000,
                 redistributor: 0xfa080000,
                 stride: 0x20000,
             },
-            cores: 1,
+            cores,
         };
         let mut board = graph
             .build(
@@ -178,21 +187,23 @@ mod tests {
                 Some(interrupts),
             )
             .unwrap();
-        board
-            .configure_aprofile(
-                0,
-                aprofile::Config {
-                    clock: aprofile::generic_timer::Clock {
-                        counter_hz: 100,
-                        ticks_per_second: 100,
+        for core in 0..cores {
+            board
+                .configure_aprofile(
+                    core,
+                    aprofile::Config {
+                        clock: aprofile::generic_timer::Clock {
+                            counter_hz: 100,
+                            ticks_per_second: 100,
+                        },
+                        physical_irq: 30,
+                        virtual_irq: 27,
+                        pmu_hz: 100,
+                        implementation: None,
                     },
-                    physical_irq: 30,
-                    virtual_irq: 27,
-                    pmu_hz: 100,
-                    implementation: None,
-                },
-            )
-            .unwrap();
+                )
+                .unwrap();
+        }
         board
     }
 
@@ -231,7 +242,13 @@ mod tests {
     /// at 0x1000 sets ELR_EL3 and SPSR_EL3 from x1/x2 and returns; NOPs
     /// follow, and both EL1 IRQ and FIQ vectors read ICC_IAR1_EL1 into x0.
     fn secure_group1_board(scr: u64) -> Board {
-        let board = board_with(SecurityStates::Two);
+        secure_group1_cores(scr, 1)
+    }
+
+    /// The same board with more processors: the others share the memory and
+    /// start in the EL3 code at 0x1000 too.
+    fn secure_group1_cores(scr: u64, cores: usize) -> Board {
+        let board = board_with_cores(SecurityStates::Two, cores);
         let msr = |register: u32, source: u32| 0xd500_0000u32 | register << 5 | source;
         let mrs_iar1 = 0xd520_0000u32 | 0xc660 << 5;
         let mut memory = vec![0; 0x2400];
@@ -288,6 +305,89 @@ mod tests {
                 acknowledged
             );
         }
+    }
+
+    /// What a four-processor run leaves behind: every processor's registers,
+    /// the instruction counts, virtual time and the controller.
+    fn four_processor_outcome(reference: bool) -> (Vec<u64>, Vec<u64>, u64, String, u64, u64) {
+        let mut board = secure_group1_cores(0x400, 4);
+        board.state.borrow_mut().security_reference = reference;
+        for core in 0..4 {
+            // Processor 0 returns from EL3 to Secure EL1 and takes the SPI
+            // there; 1 and 2 return to EL1 later in their slices; 3 stays
+            // at EL3 in the NOPs.
+            let pc = [0x1000, 0x1000, 0x1000, 0x1800][core];
+            board.write_register(core, Register::Pc, pc).unwrap();
+            board.write_register(core, Register::Pstate, 0x3cd).unwrap();
+            board
+                .write_register(core, system(0xf088), 0x400 | (core as u64 & 1))
+                .unwrap();
+            board.write_register(core, system(0xc600), 0x2000).unwrap();
+            board.write_register(core, Register::X(1), 0x1800).unwrap();
+            board.write_register(core, Register::X(2), 5).unwrap();
+        }
+        board.run_for_instructions(400, 10).unwrap();
+        let state = board.state.borrow();
+        let registers = (0..4)
+            .flat_map(|core| {
+                (0..31)
+                    .map(Register::X)
+                    .chain([Register::Pc, Register::Pstate, system(0xc201)])
+                    .map(move |register| (core, register))
+            })
+            .map(|(core, register)| board.read_register(core, register).unwrap())
+            .collect();
+        let gic = format!("{:?}", state.interrupts.as_ref().unwrap().gic.save());
+        (
+            registers,
+            board.instruction_counts(),
+            board.now(),
+            gic,
+            state.security_pushes,
+            state.security_reads,
+        )
+    }
+
+    #[test]
+    fn security_state_is_read_only_from_a_processor_that_can_have_changed_it() {
+        let (registers, counts, now, gic, pushes, reads) = four_processor_outcome(false);
+        let reference = four_processor_outcome(true);
+        // Same run as with every processor read at every push.
+        assert_eq!(
+            (&registers, &counts, now, &gic),
+            (&reference.0, &reference.1, reference.2, &reference.3)
+        );
+        assert_eq!(counts.iter().sum::<u64>(), 400);
+        assert_eq!(pushes, reference.4);
+        // The reference reads all four at every push.
+        assert_eq!(reference.5, 4 * reference.4);
+        // One processor runs per slice: the running one is read at each
+        // push, and each of the others once after its own slice.
+        assert!(pushes > 40, "{pushes} pushes");
+        assert!(reads < 2 * pushes, "{reads} reads at {pushes} pushes");
+    }
+
+    #[test]
+    fn a_register_write_during_a_callback_is_delivered_at_the_next_push() {
+        let board = secure_group1_cores(0x400, 2);
+        let delivered = |board: &Board| {
+            let mut state = board.state.borrow_mut();
+            state.push_pins(&board.cpus).unwrap();
+            state.security_delivered[1].unwrap()
+        };
+        let before = delivered(&board);
+        {
+            // A callback runs with the board's state borrowed.
+            let _callback = board.state.borrow_mut();
+            board.write_register(1, Register::Pstate, 0x3c5).unwrap();
+        }
+        let after = delivered(&board);
+        let now = State::processor_security(&*board.cpus[1]).unwrap();
+        assert!(before != now, "the write changes the Security state");
+        assert!(
+            after == now,
+            "the push kept the state from before the write"
+        );
     }
 
     #[test]
