@@ -25,6 +25,10 @@ LFS_POINTER_HEADER = b"version https://git-lfs.github.com/spec/v1"
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 
 
+class ProfileUnavailable(ValueError):
+    """The host's bundle cannot be used; the message says why."""
+
+
 @dataclass(frozen=True)
 class Toolchain:
     host: str
@@ -136,20 +140,18 @@ def _read_bundle(bundle: Path) -> bytes:
             return data
     except OSError, subprocess.CalledProcessError:
         pass
-    print(
-        f"warning: could not fetch the Git LFS profile {path}. Building unprofiled.",
-        file=sys.stderr,
-    )
-    return b""
+    raise ProfileUnavailable(f"could not fetch the Git LFS profile {path}")
 
 
-def load_profile(toolchain: Toolchain, target: Path) -> Profile | None:
-    if toolchain.host not in PROFILE_HOSTS:
-        return None
+def open_profile(toolchain: Toolchain, target: Path) -> Profile:
+    """Unpack the host's bundle, or raise ProfileUnavailable with the reason."""
+    source = toolchain.bundle(PROFILE_DIR)
+    if toolchain.host not in PROFILE_HOSTS or not source.is_file():
+        raise ProfileUnavailable(f"there is no profile for {toolchain.host}")
     try:
-        data = _read_bundle(toolchain.bundle(PROFILE_DIR))
+        data = _read_bundle(source)
         if not data.startswith(ZSTD_MAGIC):
-            return None
+            raise ProfileUnavailable(f"{source.name} is not a Zstandard bundle")
         cache = target / "emulator-profiles"
         # The path is part of Cargo's fingerprint, so refreshing the profile
         # invalidates code compiled with the previous counters.
@@ -162,13 +164,28 @@ def load_profile(toolchain: Toolchain, target: Path) -> Profile | None:
                 with tarfile.open(fileobj=BytesIO(data), mode="r|zst") as bundle:
                     _unpack(bundle, extracted)
                 if not (extracted / RUST_PROFILE).is_file():
-                    return None
+                    raise ProfileUnavailable(f"{source.name} has no {RUST_PROFILE}")
                 try:
                     extracted.rename(destination)
                 except OSError:
                     if not destination.is_dir():
                         raise
         version = (destination / LLVM_VERSION).read_text().strip()
-        return Profile(destination) if version == toolchain.llvm else None
-    except OSError, ValueError, tarfile.TarError:
+    except ProfileUnavailable:
+        raise
+    except (OSError, ValueError, EOFError, tarfile.TarError) as error:
+        raise ProfileUnavailable(f"could not read {source.name}: {error}") from error
+    if version != toolchain.llvm:
+        raise ProfileUnavailable(
+            f"the profile was trained with LLVM {version}, "
+            f"and rustc has LLVM {toolchain.llvm}"
+        )
+    return Profile(destination)
+
+
+def load_profile(toolchain: Toolchain, target: Path) -> Profile | None:
+    try:
+        return open_profile(toolchain, target)
+    except ProfileUnavailable as error:
+        print(f"warning: {error}. Building unprofiled.", file=sys.stderr)
         return None

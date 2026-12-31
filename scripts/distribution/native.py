@@ -19,15 +19,91 @@ import tarfile
 import tempfile
 import tomllib
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import emulator_build as pgo  # noqa: E402
+import emulator_profiles  # noqa: E402
+
 BINARIES = ("fujimod-mcp", "fujimod-emulator")
 PLATFORMS = {
     "linux-arm64": ("Linux", "aarch64", "linux_aarch64", "manylinux_2_39_aarch64"),
     "linux-x64": ("Linux", "x86_64", "linux_x86_64", "manylinux_2_39_x86_64"),
     "macos-arm64": ("Darwin", "arm64", "macosx_15_0_arm64", "macosx_15_0_arm64"),
 }
+# Packages built with their host's PGO bundle. The arm64 hosts have bundles too;
+# add a platform here once its packages have been measured with one.
+PROFILED_PLATFORMS = frozenset({"linux-x64"})
+
+
+@dataclass(frozen=True)
+class CargoBuild:
+    """How Cargo builds a platform's packages, and where it puts them."""
+
+    options: list[str]
+    env: dict[str, str]
+    directory: Path
+    profile: emulator_profiles.Profile | None
+    reason: str = ""
+
+
+def cargo_build(target: str) -> CargoBuild:
+    """Select the host's PGO profile, or the release build when it is unusable."""
+    cargo_target = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
+    try:
+        if target not in PROFILED_PLATFORMS:
+            raise emulator_profiles.ProfileUnavailable(
+                f"{target} packages do not use one"
+            )
+        toolchain = emulator_profiles.Toolchain.detect()
+        profile = emulator_profiles.open_profile(toolchain, cargo_target)
+    except emulator_profiles.ProfileUnavailable as error:
+        return CargoBuild(
+            ["--release"],
+            os.environ.copy(),
+            cargo_target / "release",
+            None,
+            str(error),
+        )
+    return CargoBuild(
+        ["--profile", pgo.PROFILE, "--target", toolchain.host],
+        pgo.cargo_environment(profile.rust_flag, unicorn_profile_use=profile.unicorn),
+        cargo_target / toolchain.host / pgo.PROFILE,
+        profile,
+    )
+
+
+def profile_status(build: CargoBuild) -> str:
+    """What a finished build took from its profile.
+
+    Unicorn's build script leaves its counters out when GCC differs from the
+    training compiler, so read the flags its CMake build really received.
+    """
+    if build.profile is None:
+        return f"PGO skipped: {build.reason}"
+    unicorn = build.profile.unicorn
+    if unicorn is None:
+        return "PGO partly used: Rust only, the bundle has no Unicorn counters"
+    caches = sorted(
+        build.directory.glob("build/fujimod-unicorn-sys*/**/build/CMakeCache.txt"),
+        key=lambda path: path.stat().st_mtime,
+    )
+    if caches and f"-fprofile-use={unicorn}" in caches[-1].read_text():
+        return "PGO used: Rust and Unicorn"
+    trained = (unicorn / emulator_profiles.GCC_VERSION).read_text().strip()
+    return (
+        "PGO partly used: Rust only, Unicorn's build left out its counters "
+        f"(trained with GCC {trained})"
+    )
+
+
+def report_profile(status: str) -> None:
+    complete = status.startswith("PGO used")
+    annotate = not complete and os.environ.get("GITHUB_ACTIONS") == "true"
+    print(f"::warning::{status}" if annotate else status, flush=True)
 
 
 def run(
@@ -334,7 +410,8 @@ def build(output: Path, target: str, sha: str) -> None:
     ).strip()
     if revision != sha:
         raise ValueError("--sha does not match the checked-out revision")
-    env = os.environ.copy()
+    selected = cargo_build(target)
+    env = selected.env
     env.update(
         PYO3_NO_PYTHON="1", CARGO_INCREMENTAL="0", CARGO_PROFILE_RELEASE_STRIP="symbols"
     )
@@ -355,7 +432,7 @@ def build(output: Path, target: str, sha: str) -> None:
                 "maturin>=1.16,<2",
                 "maturin",
                 "build",
-                "--release",
+                *selected.options,
                 "--locked",
                 "--manifest-path",
                 str(ROOT / "bindings/python/module/Cargo.toml"),
@@ -381,7 +458,7 @@ def build(output: Path, target: str, sha: str) -> None:
             [
                 "cargo",
                 "build",
-                "--release",
+                *selected.options,
                 "--locked",
                 "-p",
                 "fujimod-mcp",
@@ -394,10 +471,8 @@ def build(output: Path, target: str, sha: str) -> None:
             ],
             env=env,
         )
-        cargo_target = Path(env.get("CARGO_TARGET_DIR", ROOT / "target"))
-        if not cargo_target.is_absolute():
-            cargo_target = ROOT / cargo_target
-        carrier = cli_wheel(cargo_target / "release", work, target, version, sha)
+        report_profile(profile_status(selected))
+        carrier = cli_wheel(selected.directory, work, target, version, sha)
         repaired_cli = repair(carrier, work / "cli-repaired", target, env)
         payload = work / "payload"
         unpack(repaired_cli, payload)

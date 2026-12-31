@@ -113,6 +113,15 @@ digests. The Linux builds target glibc 2.39 and the macOS builds target macOS 15
 CLI archive with mise's GitHub release backend. The archive's `bin/` contains
 `fujimod-mcp` and `fujimod-emulator`.
 
+The Linux x86-64 wheel and commands are built with that host's
+[PGO bundle](crates/emulator/README.md#refresh-a-profile) when it matches the
+toolchain; `PROFILED_PLATFORMS` in `scripts/distribution/native.py` lists the
+platforms that do this. Without a usable bundle they get the plain release
+build. The job log says `PGO used`, `PGO partly used` or `PGO skipped` with the
+reason, and anything but `PGO used` is a warning on the run. Unicorn's C counters
+apply only with the major GCC version they were trained with, so train on the
+image the package job runs on.
+
 The publisher verifies every uploaded digest before exposing the draft.
 Rerunning a published commit checks the existing release. GitHub Actions
 artifacts used to transfer files between jobs expire after three days.

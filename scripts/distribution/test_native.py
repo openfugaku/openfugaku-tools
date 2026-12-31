@@ -6,6 +6,7 @@ from pathlib import Path
 
 import native
 import pytest
+from native import emulator_profiles
 
 
 def test_unpack_preserves_executable_permissions(tmp_path: Path) -> None:
@@ -141,3 +142,114 @@ def test_python_wheel_revision_is_consistent_and_keeps_payload(
     monkeypatch.setattr(native, "stage_default_scene", stage_scene)
     result = native.prepare_python_wheel(wheel, tmp_path, version)
     assert version in result.name
+
+
+HOST = "x86_64-unknown-linux-gnu"
+
+
+def bundle(tmp_path: Path, *, llvm: str = "23.1.3") -> None:
+    rust = tmp_path / "merged.profdata"
+    rust.write_bytes(b"llvm profile")
+    gcc = tmp_path / "gcc"
+    gcc.mkdir()
+    (gcc / "gcc-version").write_text("13")
+    (gcc / "unicorn.gcda").write_bytes(b"native profile")
+    emulator_profiles.write_bundle(
+        emulator_profiles.Toolchain(HOST, llvm), tmp_path / "bundles", rust, gcc
+    )
+
+
+@pytest.fixture
+def toolchain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    detected = emulator_profiles.Toolchain(HOST, "23.1.3")
+    monkeypatch.setattr(emulator_profiles.Toolchain, "detect", lambda: detected)
+    monkeypatch.setattr(emulator_profiles, "ROOT", tmp_path)
+    monkeypatch.setattr(emulator_profiles, "PROFILE_DIR", tmp_path / "bundles")
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path / "target"))
+    monkeypatch.delenv("RUSTFLAGS", raising=False)
+    monkeypatch.delenv("CARGO_ENCODED_RUSTFLAGS", raising=False)
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("state", "reason"),
+    [
+        ("missing", f"no profile for {HOST}"),
+        ("pointer", "could not fetch the Git LFS profile"),
+        ("old-llvm", "trained with LLVM 22.0.0, and rustc has LLVM 23.1.3"),
+        ("damaged", "could not read"),
+        ("other-platform", "linux-arm64 packages do not use one"),
+    ],
+)
+def test_packages_without_a_usable_profile_keep_the_release_build(
+    toolchain: Path, monkeypatch: pytest.MonkeyPatch, state: str, reason: str
+) -> None:
+    path = toolchain / "bundles" / f"{HOST}.tar.zst"
+    if state != "missing":
+        bundle(toolchain, llvm="22.0.0" if state == "old-llvm" else "23.1.3")
+    if state == "damaged":
+        path.write_bytes(path.read_bytes()[:40])
+    if state == "pointer":
+        path.write_bytes(emulator_profiles.LFS_POINTER_HEADER + b"\n")
+
+        def no_lfs(*args: object, **kwargs: object) -> None:
+            raise FileNotFoundError("git")
+
+        monkeypatch.setattr(emulator_profiles.subprocess, "run", no_lfs)
+    monkeypatch.setenv("CARGO_PROFILE_TEST_MARKER", "kept")
+    selected = native.cargo_build(
+        "linux-arm64" if state == "other-platform" else "linux-x64"
+    )
+    assert selected.options == ["--release"]
+    assert selected.directory == toolchain / "target/release"
+    assert selected.profile is None
+    assert reason in selected.reason
+    assert selected.env["CARGO_PROFILE_TEST_MARKER"] == "kept"
+    assert "CARGO_ENCODED_RUSTFLAGS" not in selected.env
+    status = native.profile_status(selected)
+    assert status.startswith("PGO skipped: ") and reason in status
+
+
+@pytest.mark.parametrize("gcc_matches", [True, False])
+def test_packages_use_the_host_profile_and_say_how_much_of_it(
+    toolchain: Path, gcc_matches: bool
+) -> None:
+    bundle(toolchain)
+    selected = native.cargo_build("linux-x64")
+    assert selected.profile is not None and selected.profile.unicorn is not None
+    assert selected.options == ["--profile", "release-emulator", "--target", HOST]
+    assert selected.directory == toolchain / "target" / HOST / "release-emulator"
+    assert selected.env["CARGO_ENCODED_RUSTFLAGS"] == selected.profile.rust_flag
+    unicorn = str(selected.profile.unicorn)
+    assert selected.env["FUJIMOD_UNICORN_GCC_PROFILE_USE"] == unicorn
+
+    # Unicorn's build script decides about the C half; its CMake cache shows it.
+    for build, flags, age in (
+        ("old", "" if gcc_matches else f'"-fprofile-use={unicorn}"', 100),
+        ("new", f'"-fprofile-use={unicorn}"' if gcc_matches else "", 200),
+    ):
+        cache = (
+            selected.directory
+            / f"build/fujimod-unicorn-sys/{build}/out/build/CMakeCache.txt"
+        )
+        cache.parent.mkdir(parents=True)
+        cache.write_text(f"CMAKE_C_FLAGS:STRING=-O2 {flags}\n")
+        os.utime(cache, (age, age))
+    status = native.profile_status(selected)
+    if gcc_matches:
+        assert status == "PGO used: Rust and Unicorn"
+    else:
+        assert status.startswith("PGO partly used: Rust only")
+        assert "trained with GCC 13" in status
+
+
+def test_an_incomplete_profile_is_a_warning_on_github(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    native.report_profile("PGO skipped: no profile")
+    native.report_profile("PGO used: Rust and Unicorn")
+    assert capsys.readouterr().out.splitlines() == [
+        "::warning::PGO skipped: no profile",
+        "PGO used: Rust and Unicorn",
+    ]
