@@ -732,6 +732,11 @@ struct CoreShared {
     /// None after a hook change. A cached inner None requires stepping;
     /// otherwise the vector is exactly the set copied into the JIT.
     watched: RefCell<Option<Option<Vec<u32>>>>,
+    /// First and last guest address of each range whose stores the memory
+    /// observers see, sorted and disjoint, while those ranges are all they
+    /// see. Native blocks run, no page in a range gains inline writes, and a
+    /// store to a range takes a single step.
+    observed_writes: RefCell<Vec<(u32, u32)>>,
     rprofile: Option<rprofile::Profile>,
     exclusive: RefCell<Option<BoardExclusive>>,
     /// SEVs the board lets this engine complete (`armv7a::SendEvents`).
@@ -1111,28 +1116,55 @@ impl CoreShared {
     /// it, and both discard the cached decision. Hold no borrow over a run,
     /// since an observer can change hooks while handling an entry.
     fn prepare_watches(&self) -> bool {
+        // Peers that run at the same time have store paths of their own.
+        let serial = || self.observed_writes.borrow().is_empty() || !self.parallel_ram.get();
         if let Some(cached) = &*self.watched.borrow() {
-            return cached.is_some();
+            return cached.is_some() && serial();
         }
-        let pcs = self.collect_watched_pcs();
+        let (pcs, writes) = self.collect_watches().unzip();
         if let Some(entries) = &pcs {
             unsafe {
                 ffi::dynarmic_set_watched_pcs(self.inst.get(), entries.as_ptr(), entries.len())
             };
         }
+        let writes = writes.unwrap_or_default();
+        if *self.observed_writes.borrow() != writes {
+            // Pages of a new range may hold inline writes.
+            self.clear_inline_pages();
+            *self.observed_writes.borrow_mut() = writes;
+        }
         let allow_batch = pcs.is_some();
         *self.watched.borrow_mut() = Some(pcs);
-        allow_batch
+        allow_batch && serial()
     }
 
-    /// The addresses of every observer when all of them watch a few
-    /// instruction entries: native blocks exit before those, and the step
-    /// path observes them. None when an observer needs every instruction or
-    /// memory access.
-    fn collect_watched_pcs(&self) -> Option<Vec<u32>> {
+    /// What the observers watch when native blocks can serve all of them: a
+    /// few instruction entries, which the blocks exit before, and on a
+    /// Cortex-A7 the stores to bounded ranges, which leave the block before
+    /// they write. The step path observes both. None when an observer needs
+    /// every instruction or other memory accesses.
+    #[allow(clippy::type_complexity)]
+    fn collect_watches(&self) -> Option<(Vec<u32>, Vec<(u32, u32)>)> {
         const MAX_WATCHED: usize = 16384;
         let mut pcs = Vec::new();
+        let mut writes = Vec::new();
         for (_, hook) in self.observers.borrow().iter() {
+            if let Hook::Memory {
+                read: false,
+                write: true,
+                range: HookRange::Inclusive { begin, end },
+                ..
+            } = hook
+                && !self.thumb_only
+                && self.rprofile.is_none()
+            {
+                if let Ok(first) = u32::try_from(*begin)
+                    && begin <= end
+                {
+                    writes.push((first, u32::try_from(*end).unwrap_or(u32::MAX)));
+                }
+                continue;
+            }
             let Hook::Instruction {
                 range: HookRange::Inclusive { begin, end },
                 ..
@@ -1154,7 +1186,41 @@ impl CoreShared {
         }
         pcs.sort_unstable();
         pcs.dedup();
-        Some(pcs)
+        writes.sort_unstable();
+        writes.dedup_by(|next, last| {
+            let joined = next.0 <= last.1.saturating_add(1);
+            if joined {
+                last.1 = last.1.max(next.1);
+            }
+            joined
+        });
+        Some((pcs, writes))
+    }
+
+    /// Whether a store of `size` bytes at `address` may concern a memory
+    /// observer, which must then see it from the step path.
+    fn write_observed(&self, address: u32, size: usize) -> bool {
+        let ranges = self.observed_writes.borrow();
+        if ranges.is_empty() {
+            return false;
+        }
+        let last = address.saturating_add(size.saturating_sub(1) as u32);
+        let after = ranges.partition_point(|&(first, _)| first <= last);
+        after != 0 && ranges[after - 1].1 >= address
+    }
+
+    /// Whether `word`, an exclusive, stores where an observer watches.
+    fn exclusive_write_observed(&self, word: u32) -> bool {
+        // CLREX and the loads write no memory. The widest store is a pair.
+        if self.observed_writes.borrow().is_empty()
+            || self.parallel_ram.get()
+            || word >> 28 == 15
+            || word & (1 << 20) != 0
+        {
+            return false;
+        }
+        let base = unsafe { ffi::dynarmic_get_reg(self.inst.get(), (word >> 16) & 15) };
+        self.write_observed(base, 8)
     }
 
     fn observe_instruction(&self, pc: u32, bytes: u32) {
@@ -1992,6 +2058,24 @@ impl CoreShared {
         }
     }
 
+    /// Keep fastmem from writing the pages of `observed_writes`.
+    fn protect_observed_writes(&self) {
+        let slot = self.fastmem_page_size as u64;
+        let mut slots = Vec::new();
+        for region in self.fastmem_regions.borrow().iter().filter(|r| r.writable) {
+            let start = u64::from(region.vaddr);
+            let end = start + region.len as u64;
+            for &(first, last) in self.observed_writes.borrow().iter() {
+                let from = start.max(u64::from(first) & !(slot - 1));
+                let to = end.min(u64::from(last) + 1);
+                slots.extend((from..to).step_by(slot as usize).map(|vaddr| vaddr as u32));
+            }
+        }
+        for vaddr in slots {
+            self.protect_fastmem_vaddr(vaddr);
+        }
+    }
+
     fn map_fastmem_region(&self, region: FastmemRegion) {
         if region.len == 0 {
             return;
@@ -2192,6 +2276,7 @@ impl CoreShared {
         if !self.fastmem_regions.borrow().is_empty() {
             self.code_tracker
                 .watched_pages(|page| self.protect_fastmem_backing(page));
+            self.protect_observed_writes();
             if parallel && let Some(pages) = self.window_write_pages.borrow().clone() {
                 let slot_mask = !(slot_size as u32 - 1);
                 let protect_vaddrs: Vec<u32> = {
@@ -2251,6 +2336,7 @@ impl CoreShared {
         // page. Stores to any other backing stay on the checked path.
         let write_allowed = backing_page.addr().is_multiple_of(4096)
             && !self.thumb_observe_stores.get()
+            && !self.write_observed(guest_page, 4096)
             && (access == Access::Write
                 || !self.has_observed_backings.get()
                 || backing_page.addr() == self.last_marked_page.get())
@@ -3176,7 +3262,9 @@ impl CoreShared {
                 self.sync_code_watch_guard();
             }
             if let Some((pointer, canonical, room)) = memory
-                && (output.is_none() || !self.code_tracker.overlaps(pointer, room))
+                && (output.is_none()
+                    || !(self.code_tracker.overlaps(pointer, room)
+                        || self.write_observed(address, room)))
             {
                 if room > size {
                     self.transfer.set(Some(GuardedTransfer::Span {
@@ -3564,6 +3652,7 @@ impl Core {
             thumb_stepping: Cell::new(false),
             observing_entry: Cell::new(false),
             watched: RefCell::new(None),
+            observed_writes: RefCell::default(),
             rprofile: profile.map(rprofile::Profile::new).transpose()?,
             exclusive: RefCell::new(None),
             send_events: RefCell::new(None),
@@ -4417,6 +4506,10 @@ impl Core {
         }
         // A7 stores mark the resolved backing directly, including local CAS.
         if shared.thumb_only || (shared.rprofile.is_some() && shared.has_observed_backings.get()) {
+            return false;
+        }
+        // The step path hands an observed store to the board.
+        if shared.exclusive_write_observed(word) {
             return false;
         }
         let local = shared.parallel_ram.get() && shared.local_exclusive.get();
@@ -6151,6 +6244,7 @@ impl Cpu for Core {
                     && self.board_owns_instructions.get()
                     || (!self.board_owns_instructions.get() && self.shared.parallel_ram.get()))
                 && armv7a::exclusive_instruction(word)
+                && !self.shared.exclusive_write_observed(word)
                 && let Some(context) = self.shared.exclusive.borrow().clone()
             {
                 if (word >> 28 == 15 || arm::condition_passes(word >> 28, cpsr))
@@ -6824,6 +6918,7 @@ mod tests {
     mod budget_tails;
     mod code_store;
     mod transfers;
+    mod write_watch;
 
     #[test]
     fn replayed_device_transfers_match_unicorn() {

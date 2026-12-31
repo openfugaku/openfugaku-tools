@@ -869,6 +869,67 @@ fn a53_write_watch_ignores_read_spin_and_bounds_matching_stores() {
     board.memory_watch_end(&mut watch).unwrap();
 }
 
+#[cfg(feature = "dynarmic")]
+#[test]
+fn a7_write_watch_records_the_same_stores_on_both_engines() {
+    let outcome = |backend| {
+        let mut board = a7_board_on(backend);
+        words(
+            &board,
+            CODE,
+            &[
+                0xe190_1f9f, // ldrex r1, [r0]
+                0xe281_1001, // add r1, r1, #1
+                0xe180_2f91, // strex r2, r1, [r0]
+                0xe5c3_1000, // strb r1, [r3]
+                0xe583_1008, // str r1, [r3, #8]
+                0xe580_1010, // str r1, [r0, #16]
+                0xe8a4_0022, // stmia r4!, {r1, r5}
+                0xeaff_fff7, // b CODE
+            ],
+        );
+        for (register, value) in [(0, PAGE), (3, PAGE + 0x20), (4, PAGE + 0x100), (5, 0x55)] {
+            board.write_register(0, arm::CORE[register], value).unwrap();
+        }
+        // Run once without a watch, so the page is written directly.
+        run(&mut board, 80);
+        let mut watch = board
+            .memory_write_watch_begin(
+                vec![
+                    (PAGE, PAGE + 4),
+                    (PAGE + 0x28, PAGE + 0x2c),
+                    (PAGE + 0x15c, PAGE + 0x160),
+                ],
+                256,
+                board.mappings().to_vec(),
+            )
+            .unwrap();
+        run(&mut board, 80);
+        let rows = records(&watch);
+        assert!(watch.records.borrow().state()["violation"].is_null());
+        board.memory_watch_end(&mut watch).unwrap();
+        run(&mut board, 80);
+        let mut ram = vec![0; 0x200];
+        board.read_physical(PAGE, &mut ram).unwrap();
+        let registers: Vec<_> = arm::CORE
+            .iter()
+            .map(|&register| scalar(board.cpu(0).unwrap(), register).unwrap())
+            .collect();
+        (
+            rows,
+            ram,
+            registers,
+            board.now(),
+            board.instruction_counts(),
+        )
+    };
+    let reference = outcome(RunCpuBackend::Unicorn);
+    // Ten stores to the second range and one to the third. The board completes
+    // the exclusive stores to the first itself, and a watch records none.
+    assert_eq!(reference.0.len(), 11, "{:?}", reference.0);
+    assert_eq!(outcome(RunCpuBackend::Dynarmic), reference);
+}
+
 #[test]
 fn a_profile_write_watch_records_stores_but_no_fetches_from_a_watched_range() {
     // mov r1, #0x11; str r1, [r0]: the code itself lies inside the watched range.
