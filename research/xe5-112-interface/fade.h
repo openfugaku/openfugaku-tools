@@ -24,6 +24,7 @@ static void motion_over(void) {
 }
 static u32 fade_before;  // the page before fade_page, the one shown; fade_at: start of the fade
 static void retry(void);
+static int loading(void);
 static void fade_off(void) {
   fade_at -= FADE_MS;
   animation(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -46,6 +47,7 @@ static void fade(u32 k) {  // the last call wins: a choice window lies above its
 // The picture is built (replaces bl 0x64f04ec at 0x64f21dc): if the page has changed, the fade starts here
 int step(void) {
   headed = 0;
+  loading();  // it watches how long the menu counts as closed
   u32 t = clock_ms() - fade_at;
   if (fade_next != fade_page && MOTION != 4) {
     t = 0;

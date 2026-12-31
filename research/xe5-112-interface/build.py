@@ -88,6 +88,8 @@ CONTINUE = {
     "grid_continue": 0x64F3584,
     "settings_in_firmware": 0x13F1CB8,
     "settings_out_firmware": 0x13F1AB8,
+    "phone_reads_continue": 0x2FD0F24,
+    "phone_writes_continue": 0x2FD0E38,
 }
 # First instructions replaced by a branch: address, stock word, our symbol.
 ENTRIES = [
@@ -99,6 +101,8 @@ ENTRIES = [
     (0x64F4DFC, 0xA9B97BFD, "hook_focus_frame"),
     (0x64F2068, 0xA9BC7BFD, "hook_present"),
     (0x64F3580, 0xA9A27BFD, "hook_grid"),
+    (0x2FD0F20, 0xA9BE7BFD, "hook_phone_reads"),
+    (0x2FD0E34, 0xA9BF7BFD, "hook_phone_writes"),
 ]
 # Calls redirected to us: address of the bl, its stock target, our symbol.
 CALLS = [

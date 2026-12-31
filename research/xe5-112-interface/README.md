@@ -255,8 +255,14 @@ the one that comes with 1.2 loads every version so far. In both cases, and while
 camera is set to traditional Chinese, whose font needs the memory, the
 [installing card](install/) does it.
 
-**This has not run on a camera yet.** In the emulator the parts were handed to the
-firmware's own import, because its USB port and its Bluetooth do not work there.
+Over Bluetooth this has run on a camera several times since 2026-12-31. An update over
+the cable has not. In the emulator the parts were handed to the firmware's own import,
+because its USB port and its Bluetooth do not work there.
+
+While the menu is open, a phone that asks for the settings hears "not now" and asks
+again (`menu_in_use()`). Up to version 1.2.2 the firmware said yes: a list that was
+being opened then waited about two seconds until the phone had everything, and after that
+the camera went back to the live view.
 
 ## Tested on a camera
 
@@ -325,6 +331,14 @@ One X-E5 with factory 1.12 firmware:
   with the number 1.2.1 over Bluetooth, MENU/OK installed it, and after switching the
   camera off and on it was running. The page after installing did not make it plain
   enough that this is still to be done.
+- **2026-12-31, version 1.2.2, installed over Bluetooth:** Photo and Setup fell back to
+  the start page with the first press, and the bar of the update moved in steps.
+- **2026-12-31, two test versions on the way to 1.2.3, installed over Bluetooth:** with
+  the first one Photo and Setup open with one press. Right after that update Recipe and
+  Setup once loaded for two seconds and ended in the live view; the second one answers
+  the phone as described above, and the owner found no fault in it. In the film they made
+  of it, the last row of the full Setup list has a wrong name: the end of a long
+  text from Photo had run into it. Version 1.2.3 corrects that as well.
 
 Version 1.0 differed from `8be307d0` only in the version number on the splash
 screen. Version 1.1.1 also corrects two faults of version 1.1 that only the
@@ -479,15 +493,21 @@ open, in playback, while recording, with MENU/OK pressed just before the page ca
 with a flash that fails, and with the camera about to switch itself off. A review of
 this part had found nine weak points before; each has a test now.
 
-Version 1.2.2 opens each category of the start page with one press. The firmware shows
-its menu before it takes keys. While the camera behind it still changes its mode, a key
-is dropped without a trace, in Fujifilm's own menu as well. The interface sent its key
-too early, and after that nothing woke the loop that would have sent it again. In the
-emulator, with a camera that was kept busy 300 to 1800 ms longer, 1.2.0 did not open the
-list at all; 1.2.2 opened it 40 ms after the firmware was ready. From Setup to the first
-category it now takes 0.76 instead of 1.19 seconds, all of it the firmware's loading.
-Meanwhile the title of the page is already there. After an update the page says first
-that the camera has to be switched off and on, and until then the start page shows
+Up to version 1.2.2 Photo and Setup often needed a second press on the camera: the title
+showed for a moment, then the start page was back. The emulator never did that. A test
+version that wrote down every key and every picture with its time found the cause on
+2026-12-31: each core of the camera has its own counter `cntvct_el0`, and they were 27
+seconds apart. Keys and drawing run on different cores, so the interface took a press for
+one that had been waiting far too long, and gave up. With the same difference put into
+the emulator, 1.2.2 shows the fault. Since 1.2.3 every time comes from the clock of the
+camera's kernel, which all cores share, and one press opens the list there.
+
+The firmware also shows its menu before it takes keys. While the camera behind it still
+changes its mode, a key is dropped without a trace, in Fujifilm's own menu as well. Since
+1.2.2 the interface waits for that and sends its key again. In the emulator, with a camera
+that was kept busy 300 to 1800 ms longer, the list opened 40 ms after the firmware was
+ready. Meanwhile the title of the page is already there. After an update the page says
+first that the camera has to be switched off and on, and until then the start page shows
 "after restart" beside the new version.
 
 Image quality and image size in the simple Photo list follow every key at once. The
@@ -501,7 +521,7 @@ own. Every other page behind the simple menu was measured as well: 40 to 70 ms, 
 to 120 where the firmware applies each choice at once, for example the stabilizer,
 which is the same in Fujifilm's menu.
 
-**Not tested on a camera:** version 1.2.2, an update over the cable, a full
+**Not tested on a camera:** version 1.2.3 in its final form, an update over the cable, a full
 session of shooting or recording, every single page of the menu, and other lenses
 than the owner's. The camera ran in
 German; the emulator also in English and with single pages in Spanish, Chinese
@@ -557,6 +577,12 @@ in the image too, but the camera uses the first and start-up clears the second.
 **The timer frequency is not set.** After an SD start `cntfrq_el0` is 0 and the
 counter runs at 9.66 MHz. The emulator's `unicorn` engine shows the same; the
 `hypervisor` engine counts at 24 MHz with the register set.
+
+**Each core counts for itself.** On the camera the `cntvct_el0` of two cores were 27 s
+apart, and keys and drawing do not run on the same one. A time that two tasks share has
+to come from the kernel: ThreadX counts at `0xa1720`, one step every 10 ms, on core 0
+only (`0x88d58`). The firmware's own waits confirm the 10 ms: `(ms + 9) / 10 + 1`
+(`0x8fa04`). The emulator's cores agree, so it does not show such a mistake.
 
 **Fades end one step early.** The firmware's animation (`0x64f06f4`) draws a
 picture every 30 ms and stops one step before its final value. A 180 ms fade to

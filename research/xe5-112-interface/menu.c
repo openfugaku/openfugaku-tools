@@ -6,12 +6,9 @@
 #include "info.h"
 #include "quick.h"
 #include "playback.h"
-static u32 clock_ms(void) {
-  u64 t, f;
-  __asm__ volatile("mrs %0,cntvct_el0" : "=r"(t));
-  __asm__ volatile("mrs %0,cntfrq_el0" : "=r"(f));
-  return (u32)(t / ((u32)f >= 1000000 ? (u32)f / 1000 : 9660));
-}  // ms; cntfrq_el0 is not set on the camera, the counter runs at 9.66 MHz
+// ms, in steps of 10: the ticks of the camera's kernel. Not cntvct_el0: every core has its own, and on the camera they
+// are 27 s apart. Keys and drawing run on different cores, so the time that one kept meant nothing to the other
+static u32 clock_ms(void) { return *(volatile u32*)0xa1720 * 10; }
 // A time to remember. Never 0, which means none, and never ahead of the clock: a difference would be huge then
 static u32 stamp(void) { return (clock_ms() - 1) | 1; }
 #ifdef LOG_KEYS
@@ -170,8 +167,8 @@ static u32 capitalize(const u16* s, int title, int sentence) {
   while (i < 66 && s[i]) i++;
   if (i > 65 || !i || (only_symbol(s) && !symbol_name(s[0]))) return 0;
   u32 id = slot();
-  if (i > 30) {
-    if (id == 0x13de) id = slot();
+  if (i > 30) {  // a long one takes two slots, one behind the other
+    if (id == LAST_SLOT) id = slot();
     slot();
   }
   u16* z = slot_text(id);
@@ -1358,6 +1355,8 @@ static void go_left(void) { press(entry_categories(OPEN_PAGE) ? BACK : 66); }
 static u32 since;     // when a key was last sent for it, or when the firmware last did not take any
 static int unsent;    // the firmware did not take keys yet: the next one is still to be sent; 2 = with the menu open
 static u32 drawn_at;  // when the firmware last drew the categories
+static u32 wanted;    // OK opened a category, and no other key came since: time in ms
+static int tries;     // so often it is opened once more, should the firmware come back from it by itself
 static u32 early;     // OK was pressed before the start page was there, and now the category opens: time in ms
 static int second_part(void) { return in_playback ? 1 : simple ? SETUP : 5; }  // its first category
 static void enter(void) {
@@ -1377,14 +1376,17 @@ static int takes_keys(void) {
 }
 // It still opens. While the firmware loads the other part, the menu counts as closed. It really is if photo or playback
 // are at work again: during the change neither of them is. Right after the battery was changed it takes longest. And
-// it is closed if the key did not go out yet, for then nothing loads: half a press of the shutter came first. MENU
-// has to open it again at once.
+// it is closed if the key did not go out yet, for then nothing loads; but the firmware may count it as closed for a
+// moment, and it may draw a list on the way without staying there. Neither of these is the end of the way.
 static int loading(void) {
+  static u32 closed;  // since when it counts as closed although no key went out: time in ms
   const u32 t = clock_ms();
   if (unsent && MENU_OPEN) unsent = 2;
-  if (entering && (!in_tabs || t - entering > 12000 ||
-                   (!MENU_OPEN && (unsent == 2 || (t - entering > 2500 && t - drawn_at > 1200 &&
-                                                   (STATE_OF(70) || STATE_OF(55)))))))
+  if (MENU_OPEN || unsent != 2) closed = 0;
+  else if (!closed) closed = stamp();
+  if (entering && ((!in_tabs && !at_categories()) || t - entering > 12000 || (closed && t - closed > 400) ||
+                   (!MENU_OPEN && !unsent && t - entering > 2500 && t - drawn_at > 1200 &&
+                    (STATE_OF(70) || STATE_OF(55)))))
     entering = crossing = unsent = 0;
   return entering != 0;
 }
@@ -1418,11 +1420,13 @@ static void tab_key(u32 t) {
   }
   const int to = next_icon(t);
   if (to < 0) {
-    entering = stamp();
+    entering = wanted = stamp();
+    tries = 3;
     if (takes_keys()) enter();
     else since = clock_ms(), unsent = 1;
     loads = crossing || unsent;
   } else if (to != category) {
+    wanted = 0;
     category = to;
     browsed = 1;
     put_cursor();
@@ -1440,6 +1444,14 @@ static void arrived(void) {
     if (in_tabs && t == 1) early = stamp();
     if (in_tabs) tab_key(t);
     else press(t);
+  }
+  // One press is enough: if the firmware is back at the categories though nobody asked for it, the way begins again
+  if (in_tabs && !loading() && tries && wanted && clock_ms() - wanted < 4000 && MENU_OPEN && at_categories() &&
+      !opening && !waiting()) {
+    tries--;
+    entering = stamp();
+    since = clock_ms();
+    unsent = loads = 1;
   }
   if (loading()) {
     go_on();
@@ -1531,6 +1543,8 @@ static void handle_key(u32* m) {
   static u32 begun;  // where OK or RIGHT was pressed: our own row or an entry of Net. Both act when the key is let
                      // go, and the key that opened the list or the page is let go there too.
   u32 ev = m[0], t = ev & ~0xc00u, kind = ev & 0xc00;
+  if (!kind && !sending && (!in_tabs || (t != 1 && t != 68 && t != 62 && t != 64))) wanted = 0;
+  if (!kind && unsent && (t == 7 || t == 8 || t == 10)) entering = crossing = unsent = 0;  // shutter, playback: away
   if (!sending) goal = 0, way = 0;
   if (!kind) begun = 0;
   log_key(ev | (main_page && foreign < 4 ? 0x10000 : 0) | (window ? 0x20000 : 0) | (in_tabs ? 0x40000 : 0) |
@@ -1584,7 +1598,7 @@ static void handle_key(u32* m) {
   if (t == 1) {
     if (kind == 0x800 ? opening != 0 : !MENU_OPEN) opening = stamp();
     if (!MENU_OPEN) {
-      main_page = sub_page = 0;
+      main_page = sub_page = wanted = 0;
       if (!kind) {
         queued = 0;
         prepare_menu();

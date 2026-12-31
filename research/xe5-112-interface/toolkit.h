@@ -65,7 +65,8 @@ static u32 pn, tn;  // own_space: the slot uses our coordinates instead of the f
 static u32 n;       // serial number of the element
 static int headed;  // this picture has a title
 __attribute__((section(".rodata.texts"))) u16 texts[TEXTS][33];
-static u32 slot(void) { return FIRST_TEXT + tn++ % (TEXTS - 2); }  // the last two are labels of rows (simple.h)
+#define LAST_SLOT (FIRST_TEXT + TEXTS - 3)  // the two behind it are labels of rows (simple.h)
+static u32 slot(void) { return FIRST_TEXT + tn++ % (LAST_SLOT - FIRST_TEXT + 1); }
 static u16* slot_text(u32 id) { return texts[id - FIRST_TEXT]; }
 static u32 base_char(u16 c) {
   return c >= 0xe100 && c < 0xe200 ? c - 0xe100 : c;

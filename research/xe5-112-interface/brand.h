@@ -1,7 +1,7 @@
 // Mark and version, the same in the interface and on the page of the installing card (install/install.c)
 #pragma once
 #include "toolkit.h"
-#define INTERFACE_VERSION "1.2.2"  // install/cards.py also writes it into the head of FUREZ.BIN
+#define INTERFACE_VERSION "1.2.3"  // install/cards.py also writes it into the head of FUREZ.BIN
 #define QUIET 0x8a847a             // icons that are not selected
 // The mark (mark.py), small, where other pages have their title
 static void brand(El* e, int left) {

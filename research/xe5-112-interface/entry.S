@@ -288,6 +288,29 @@ hook_list_to_keep:
 hook_list_kept:
     if_missing list_firmware
     b list_kept
+.global hook_phone_reads  // 0x2fd0f20: may the phone have the settings now (w0 = 0), is the file it sent valid (1)
+hook_phone_reads:
+    if_missing 7f
+    cbnz w0,7f
+    stp x0,x30,[sp,#-16]!
+    bl  menu_in_use
+    mov w9,w0
+    ldp x0,x30,[sp],#16
+    cbz w9,7f
+    ret                       // w0 = 0: not now
+7:  stp x29,x30,[sp,#-0x20]!
+    b   phone_reads_continue  // 0x2fd0f24
+.global hook_phone_writes // 0x2fd0e34: may the phone send settings now
+hook_phone_writes:
+    if_missing 7f
+    stp x29,x30,[sp,#-16]!
+    bl  menu_in_use
+    ldp x29,x30,[sp],#16
+    cbz w0,7f
+    mov w0,#0                 // not now
+    ret
+7:  stp x29,x30,[sp,#-0x10]!
+    b   phone_writes_continue // 0x2fd0e38
 .global hook_settings_in  // replaces bl 0x13f1cb8 at 0x11f3c38: is the settings file at x0 with w1 bytes valid
 hook_settings_in:
     if_missing settings_in_firmware

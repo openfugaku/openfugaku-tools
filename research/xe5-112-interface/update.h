@@ -32,6 +32,13 @@ static void awake(void) {
   OFF_CLOCK();
   if (*(u32*)0x2a2c3a8 == 3) ((void (*)(void))0x2f42394)();
 }
+// The firmware hands its settings to a phone that asks while our menu is open: the next list then waits until the phone
+// has them all, about two seconds, and after that the firmware goes back to the live view. So the answer is "not now"
+// with an open menu, and on the way to a page, when the firmware counts it as closed for a moment. The phone asks again.
+static int menu_moves(void) {
+  return soon(opening, 5000) || soon(switching, 5000) || soon(way, 5000) || soon(entering, 12000);
+}
+int menu_in_use(void) { return MENU_OPEN || menu_moves(); }
 static int update_open(void) {
   const int s = update_state;
   if (update_traffic && !SWITCHED_OFF) {
@@ -39,10 +46,21 @@ static int update_open(void) {
     OFF_CLOCK();
   }
   if (s == NO_UPDATE || s == LATER || s == SEEN || (s == NOT_WRITTEN && update_away)) update_shown = 0;
-  else if (!MENU_OPEN && !TAKE_RUNS && !loading() && !soon(opening, 5000) && !soon(switching, 5000) && !soon(way, 5000))
-    update_shown = 1;
+  else if (!MENU_OPEN && !TAKE_RUNS && !loading() && !menu_moves()) update_shown = 1;
   if (!update_shown) seen = 0;
   return update_shown;
+}
+// The flash is written in blocks of 4 KB, and each of them takes as long as the camera wants. The bar does not jump
+// with them but glides, always a little ahead of what is written.
+static int bar(int w) {
+  static u32 drawn;
+  static int x;  // in 1/64 pixel
+  const u32 t = clock_ms();
+  const int past = t - drawn < 200 ? (int)(t - drawn) : 200, goal = 64 * w * (int)update_done / 100 + 64 * w / 50;
+  drawn = t;
+  if (!update_done && x > goal) x = 0;
+  x += (goal - x) * past / (past + 300);
+  return x < 64 ? 1 : x / 64 < w ? x / 64 : w;
 }
 static void update_page(void) {
   static const char* const PAGES[][2][4] = {
@@ -86,7 +104,7 @@ static void update_page(void) {
   if (s == WRITING) {
     const int w = OUR_W - 2 * MARGIN;
     draw(box(m, MARGIN, 330, w, 2, BACKGROUND, 100));
-    if (update_done) draw(box(m, MARGIN, 330, w * (int)update_done / 100, 2, GOLD, 100));
+    draw(box(m, MARGIN, 330, bar(w), 2, GOLD, 100));
   }
   if (t[3])
     write_text(m, t[3], MARGIN + write_text(m, "MENU/OK", MARGIN, 330, 28, GOLD, 0, 0) + 24, 330, 28, BRIGHT, 0, 0);
