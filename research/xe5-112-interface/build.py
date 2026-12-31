@@ -138,6 +138,13 @@ POINTERS = [
     (0x19DFC38, 0x19DF828, "root_items", 0),  # the categories of the menu
     *((address, old, "menu_pages", offset) for address, old, offset in menu.pointers()),
 ]
+# Comparisons with another number: address, stock word (cmp with a constant), our constant.
+LIMITS = [
+    # A piece of a settings file that comes over Bluetooth may name 240 bytes and not only 120: the buffer behind this
+    # check has always had room for them. The firmware has the same check twice;
+    # this one is behind the request 1, which the apps send. The one at 0x32913AC is behind the request 2.
+    (0x3290790, 0x7101E03F, 240),
+]
 # Colours of the menu palette as 0xRRGGBB: number, stock colours in the normal, the second and the dimmed palette, our
 # colour. The dimmed palette gets 70 % of it; the fourth palette (night red) stays stock.
 PALETTES = (0x6543C10, 0x6543D78, 0x6543EE0)
@@ -191,9 +198,12 @@ class Program(NamedTuple):
     pointers: list[tuple[int, int, str, int]]
     colors: list[tuple[int, int, int, int, int]]
     inline: bool = False  # in one piece: the core holds the packed data itself
+    limits: tuple[tuple[int, int, int], ...] = ()
 
 
-INTERFACE = Program(HERE / "menu.c", (), ENTRIES, CALLS, POINTERS, COLORS)
+INTERFACE = Program(
+    HERE / "menu.c", (), ENTRIES, CALLS, POINTERS, COLORS, limits=tuple(LIMITS)
+)
 
 
 class Linked(NamedTuple):
@@ -455,6 +465,7 @@ def build(
         later = [address for address, *_ in program.entries]
         later += [address for address, *_ in program.calls]
         later += [address for address, *_ in program.pointers]
+        later += [address for address, *_ in program.limits]
         later += [word["address"] for word in palette_words(program.colors)]
         core += [
             "-DSMALL_CARD=1",
@@ -517,6 +528,10 @@ def build(
     words += [
         {"address": a, "old": old, "new": symbols[name] + offset}
         for a, old, name, offset in program.pointers
+    ]
+    words += [
+        {"address": a, "old": old, "new": old & ~(0xFFF << 10) | limit << 10}
+        for a, old, limit in program.limits
     ]
     if small:
         for symbol, part in (("module_words", MODULE), ("overlay_words", OVERLAY)):

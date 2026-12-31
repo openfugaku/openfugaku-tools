@@ -447,14 +447,15 @@ class SmallCardTests(unittest.TestCase):
                 for word in build.palette_words(build.COLORS)
                 if word["address"] in part
             ]
-            hooks = build.ENTRIES + build.CALLS + build.POINTERS
+            hooks = [*build.ENTRIES, *build.CALLS, *build.POINTERS, *build.LIMITS]
             wanted += [address for address, *_ in hooks if address in part]
             first = struct.pack("<I", min(wanted))
             at = self.file.index(first, 0x48)
             table = self.records(self.file[at : at + 12 * len(wanted)])
             self.assertEqual([address for address, _, _ in table], sorted(wanted))
             late += len(wanted)
-        hooks = build.ENTRIES + build.CALLS + build.POINTERS + build.LOADED
+        hooks = [*build.ENTRIES, *build.CALLS, *build.POINTERS, *build.LIMITS]
+        hooks += build.LOADED
         self.assertIn(tuple(build.FONT_BLOCKS.values()), self.words)
         colors = len(build.PALETTES) * len(build.COLORS)
         self.assertEqual(late + self.count, 1 + len(hooks) + colors)

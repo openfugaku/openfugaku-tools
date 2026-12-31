@@ -202,7 +202,7 @@ On a camera, an X-E5 with firmware 1.12:
   That camera starts without a card and without the dials, also after its
   automatic power-off.
 
-**Not tested on a camera:** this card with version 1.2.3, an exFAT card, removing with this
+**Not tested on a camera:** this card with version 1.2.4, an exFAT card, removing with this
 card, and a Fujifilm firmware update with the interface installed. Remove it
 before you update.
 
