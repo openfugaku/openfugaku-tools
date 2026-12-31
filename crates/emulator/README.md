@@ -24,11 +24,13 @@ incremental release profile for development builds. The CLI is installed at
 
 Run `mise run emulator-build -- --pgo` or add `--pgo` to the Python command
 for ThinLTO with the shared profile from `crates/emulator/profiles/<host>.tar.zst`.
-Git LFS supplies bundles for macOS arm64 and Linux arm64. An optimized build
+Git LFS supplies bundles for macOS arm64, Linux arm64 and Linux x86-64. An optimized build
 fetches its bundle if the checkout has only a pointer. If that fetch fails,
 the build warns and uses the incremental release profile. A missing or
-incompatible bundle also uses the incremental release profile, including on
-Linux x86-64. Each build invokes Cargo once and needs no training firmware.
+incompatible bundle does the same, and the warning gives the reason. Each build
+invokes Cargo once and needs no training firmware. The Linux x86-64 bundle is
+trained on Ubuntu 24.04 with GCC 13, like the [published packages](../../CI.md#main-branch-packages)
+that use it.
 
 ## Refresh a profile
 
