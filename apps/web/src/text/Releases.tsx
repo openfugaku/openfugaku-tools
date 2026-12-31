@@ -1,4 +1,5 @@
 import { For, onSettled, Show } from 'solid-js';
+import { groupReleases } from '../releases/days';
 import { releasePath } from '../patch/releases';
 import { loadLiveReleases, releaseHistory, releaseDate } from '../release-data';
 import { SiteFrame } from '../ui/SiteFrame';
@@ -11,7 +12,7 @@ export default function Releases() {
       <main class="releases-page">
         <h1>Releases</h1>
         <ol>
-          <For each={releaseHistory()} fallback={<li>No releases yet.</li>}>
+          <For each={groupReleases(releaseHistory())} fallback={<li>No releases yet.</li>}>
             {(entry, index) => (
               <li>
                 <a href={releasePath(entry.version)}>
@@ -21,9 +22,7 @@ export default function Releases() {
                       <span class="release-latest">Latest</span>
                     </Show>
                   </span>
-                  <time datetime={entry.publishedAt}>
-                    {releaseDate.format(new Date(entry.publishedAt))}
-                  </time>
+                  <time datetime={entry.date}>{releaseDate.format(new Date(entry.date))}</time>
                   <Show when={entry.models?.length}>
                     <span class="release-models">
                       <For each={entry.models}>

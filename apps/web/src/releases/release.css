@@ -20,14 +20,14 @@
   gap: 0 12px;
   margin: 14px 0 22px;
 }
-.release-heading a {
+.release-heading > a {
   color: #64b4ff;
   font-size: 14px;
   font-weight: 500;
   text-decoration: none;
   padding-block: 14px;
 }
-.release-heading a:hover {
+.release-heading > a:hover {
   text-decoration: underline;
 }
 .release-page .home-release-notes,
@@ -129,5 +129,183 @@
   }
   .release-page .recovery-steps h2 {
     font-size: 16px;
+  }
+}
+
+.release-date,
+.build-stamp,
+.release-builds li,
+.build-download {
+  display: flex;
+  align-items: center;
+}
+.release-date,
+.build-stamp {
+  gap: 4px 12px;
+  flex-wrap: wrap;
+}
+.release-date a {
+  color: #c7c7cc;
+  font-size: 14px;
+  text-underline-offset: 3px;
+}
+.release-date a::before {
+  content: '·';
+  display: inline-block;
+  margin-right: 12px;
+  color: var(--dim);
+}
+.release-page .daily-notes {
+  margin-bottom: 26px;
+  font-size: 15.5px;
+}
+.release-page .daily-notes .release-notes h4,
+.release-builds h2 {
+  margin: 22px 0 10px;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+.release-page .daily-notes .release-notes h4:first-child,
+.release-builds h2 {
+  margin-top: 0;
+}
+.daily-notes ul {
+  margin: 0;
+  padding-left: 21px;
+}
+.daily-notes li {
+  padding-left: 3px;
+  margin-bottom: 8px;
+}
+.daily-notes li::marker {
+  color: #88888f;
+}
+.release-builds {
+  border-top: 1px solid var(--line);
+  padding-top: 22px;
+  margin-bottom: 22px;
+  scroll-margin-top: 12px;
+}
+.release-builds ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.release-builds li {
+  position: relative;
+  justify-content: space-between;
+  gap: 14px;
+  margin-left: 6px;
+  padding: 16px 0 16px 25px;
+  scroll-margin-top: 12px;
+}
+.release-builds li::before,
+.release-builds li::after {
+  content: '';
+  position: absolute;
+}
+.release-builds li::before {
+  inset: 0 auto 0 0;
+  width: 1px;
+  background: #39393f;
+}
+.release-builds li:first-child::before {
+  top: 28px;
+}
+.release-builds li:last-child::before {
+  bottom: calc(100% - 28px);
+}
+.release-builds li::after {
+  top: 23px;
+  left: -4.5px;
+  width: 10px;
+  height: 10px;
+  background: #777780;
+  box-shadow: 0 0 0 5px #000;
+  border-radius: 50%;
+}
+.release-builds li:first-child::after {
+  background: #84c6ff;
+}
+.release-builds li:target::after {
+  outline: 2px solid #84c6ff;
+  outline-offset: 3px;
+}
+.build-stamp a {
+  text-decoration: none;
+  color: #f5f5f7;
+  font-size: 17px;
+  font-weight: 630;
+  font-variant-numeric: tabular-nums;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+.build-stamp a:hover {
+  text-decoration: underline;
+}
+.release-page .build-stamp time {
+  font-size: 13px;
+  color: #a0a0a8;
+}
+.release-builds p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #b3b3bc;
+}
+.build-download {
+  flex: none;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 15px;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 560;
+  color: #f5f5f7;
+  border-radius: 9px;
+  border: 1px solid #35353b;
+  background: #18181b;
+  text-decoration: none;
+}
+.build-download svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.build-download:hover {
+  background: #29292e;
+}
+.release-builds li:first-child .build-download {
+  color: #041423;
+  background: #84c6ff;
+  border-color: #84c6ff;
+}
+.release-builds li:first-child .build-download:hover {
+  background: #b6dcfc;
+}
+@media (max-width: 520px) {
+  .release-builds li {
+    gap: 8px;
+    padding-left: 18px;
+  }
+  .build-stamp {
+    display: block;
+  }
+  .build-stamp a {
+    font-size: 16px;
+  }
+  .build-download {
+    padding: 0 11px;
+    gap: 5px;
+    font-size: 13px;
+  }
+  .release-builds p {
+    font-size: 13px;
   }
 }

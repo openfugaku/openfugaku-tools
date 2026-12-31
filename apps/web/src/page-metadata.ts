@@ -1,3 +1,4 @@
+import { releaseDay } from './releases/days';
 import { releasePageTag, releasePath } from './patch/releases';
 import { bodyAt } from './bodies/routes.ts';
 import { fluidKitPageAt, fluidKitPlayground, fluidKitRoot } from './docs/fluid-kit-pages';
@@ -100,7 +101,7 @@ export function pageMetadata(path: string) {
     return {
       title: 'Fujimod ' + tag + ' · Release notes',
       description: 'Release notes for Fujimod ' + tag + '.',
-      canonical: siteOrigin + releasePath(tag),
+      canonical: siteOrigin + releasePath(releaseDay(tag) ?? tag),
     };
   const community = communityRoute(path);
   if (community?.kind === 'page' && community.page.kind !== 'people') {
