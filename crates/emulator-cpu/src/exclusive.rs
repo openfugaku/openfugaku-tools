@@ -737,6 +737,8 @@ mod mirror_tests {
                     ranges.map(|r| r.load(Ordering::SeqCst)).collect::<Vec<_>>()
                 };
                 let seen = (ranges(&m), m.live, m.observing_writes);
+                // Settled after the last step, so this step must have raised it.
+                assert!(!m.live || guard.load(Ordering::SeqCst) != 0);
                 assert_eq!(m.settle_store_guard(&guard), m.live);
                 m.bump_reservations();
                 assert_eq!(seen, (ranges(&m), m.live, m.observing_writes));
