@@ -20,6 +20,7 @@ dynarmic-a64 = ["dynarmic", "fujimod-emulator-boot/dynarmic-a64"]
 [dependencies]
 fujimod-emulator-models = { path = "../../crates/emulator-models" }
 fujimod-emulator-boot = { workspace = true, features = ["xp5-startup"] }
+fujimod-emulator-session.workspace = true
 fujimod-camera.workspace = true
 fujimod-emulator-camera.workspace = true
 fujimod-catalog-configuration.workspace = true
@@ -29,6 +30,8 @@ fujimod-emulator-cpu = { path = "../emulator-cpu" }
 fujimod-emulator-exr2-board = { path = "../emulator-exr2-board" }
 fujimod-emulator-gui.workspace = true
 fujimod-usb.workspace = true
+fujimod-ptp.workspace = true
+fujimod-fuji-ptp.workspace = true
 futures-lite.workspace = true
 sha2.workspace = true
 serde = { workspace = true }

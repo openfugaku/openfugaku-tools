@@ -74,6 +74,13 @@ pub struct Node {
     pub name: String,
     pub model: Model,
 }
+/// The USB cable's VBUS contact on the GPIO bank.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UsbVbus {
+    pub bank: u8,
+    pub pin: u8,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Nor {
@@ -98,6 +105,10 @@ pub enum Peer {
         /// Byte-frame registers when a battery gauge shares the controller.
         #[serde(default)]
         frames: Option<Vec<(u8, u16)>>,
+        /// Registers the outside world drives, such as a switch the peer
+        /// reports.
+        #[serde(default)]
+        status: Vec<u8>,
     },
     Frames {
         registers: Vec<(u8, u16)>,
@@ -126,6 +137,7 @@ fn serial_port(
 ) -> Result<serial::DiscoveryPort, String> {
     let mut clock = None;
     let mut frame_select = None;
+    let mut status = Vec::new();
     let peer = match peer {
         Peer::None => serial::Peer::None,
         Peer::Idle => serial::Peer::Idle,
@@ -133,8 +145,10 @@ fn serial_port(
             registers,
             clock: c,
             frames,
+            status: s,
         } => {
             clock = c;
+            status = s;
             let mut values = vec![0; serial::PEER_REGISTERS];
             for (register, value) in registers {
                 *values
@@ -178,7 +192,7 @@ fn serial_port(
     if let Some(clock) = clock {
         port = port.with_clock(clock)?;
     }
-    Ok(port)
+    port.with_status(status)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -325,6 +339,9 @@ pub enum Model {
         /// Reset-gate channel of this slot; requires a reset-gates node.
         #[serde(default)]
         reset_channel: Option<usize>,
+        /// The slot is empty at power-on: its contacts start open.
+        #[serde(default)]
+        card_absent: bool,
     },
     Sdio {
         options: sd::Options,
@@ -449,6 +466,10 @@ pub enum Model {
     },
     Usb {
         config: fujimod_emulator_ip::usb::dwc3::Config,
+        /// GPIO bank and pin of the cable's VBUS contact. Absent leaves the
+        /// data lines unplugged until a caller drives them.
+        #[serde(default)]
+        vbus: Option<UsbVbus>,
     },
     /// `parts` is a list of `i2c::Part`, decoded separately: a tagged enum
     /// would buffer their register maps and lose the integer keys.
@@ -488,6 +509,9 @@ pub enum Model {
         /// A sensor readout unit at one of the channel offsets.
         #[serde(default)]
         readout: Option<imaging::Readout>,
+        /// The sensor cleaning unit at +0x3c0.
+        #[serde(default)]
+        cleaning: Option<imaging::Cleaning>,
         /// Profile of the declared sensor frame the readout writes.
         #[serde(default)]
         sensor_frame: Option<String>,
@@ -671,6 +695,36 @@ fn output_windows(base: u64, size: u64, mut holes: Vec<u64>) -> Result<Vec<Mappi
     }
     Ok(windows)
 }
+/// Plug or unplug the USB cable: the VBUS contact the stock USB task reads
+/// and the DWC3 data lines change together.
+pub fn usb_cable(
+    session: &mut fujimod_emulator_session::Session,
+    connected: bool,
+) -> Result<(), String> {
+    let usb = session.node("usb")?;
+    let vbus = session
+        .definition
+        .pointer("/devices/nodes")
+        .and_then(|nodes| nodes.as_array())
+        .and_then(|nodes| {
+            nodes.iter().find_map(|node| {
+                (node["name"] == "usb")
+                    .then(|| node["model"].get("vbus"))
+                    .flatten()
+            })
+        })
+        .ok_or("this board declares no USB VBUS contact")?;
+    let bank = vbus["bank"].as_u64().ok_or("USB VBUS bank is missing")? as u8;
+    let pin = vbus["pin"].as_u64().ok_or("USB VBUS pin is missing")? as u8;
+    gpio_input(session, bank, pin, connected)?;
+    let now = session.board.now();
+    session
+        .board
+        .edit_device::<fujimod_emulator_ip::usb::dwc3::Dwc3, _>(usb, |port| {
+            port.link(now, connected)
+        })
+}
+
 /// Drive a named application GPIO bank through its modeled external pins.
 pub fn gpio_input(
     session: &mut fujimod_emulator_session::Session,
@@ -727,14 +781,27 @@ struct Timers {
     // Earliest pending event; later expiries wait for it to re-arm, so
     // register traffic does not queue one event per access.
     scheduled: Option<u64>,
+    // A pulse the interrupt controller would ignore is not a deadline.
+    // X-Pro2 5.11 leaves channel 13's line level-triggered and disabled, and
+    // that channel reloads every 12 ticks; delivering those pulses stalls
+    // guest time. The count still advances when the channel is read. A pulse
+    // output is never quiet: its pad follows every expiry.
+    quiet: [bool; 16],
 }
 impl Timers {
+    fn interrupt_deadline(&self, now: u64) -> Option<u64> {
+        (0..16)
+            .filter(|&channel| self.model.irq(channel).is_some() && !self.quiet[channel])
+            .filter_map(|channel| self.model.next_of(channel))
+            .min()
+            .map(|at| if at < now { now } else { at })
+    }
     fn schedule(&mut self, cx: &mut Cx<'_>) {
         let now = cx.now();
         if self.scheduled.is_some_and(|at| at <= now) {
             self.scheduled = None;
         }
-        if let Some(t) = self.model.next_event_tick(now)
+        if let Some(t) = self.interrupt_deadline(now)
             && self.scheduled.is_none_or(|at| t < at)
         {
             cx.schedule(t, 0);
@@ -791,12 +858,27 @@ impl Device for Timers {
         let now = cx.now();
         // The queued event is at or before every running channel's expiry.
         // A counter can be read many times while waiting for that event.
-        if self.scheduled.is_some_and(|at| now < at) {
+        if self.scheduled.is_some_and(|at| now < at)
+            && self.interrupt_deadline(now).is_none_or(|at| at > now)
+        {
             return;
         }
-        for irq in self.model.tick(now) {
-            cx.set_irq(irq as u32, true);
-            cx.set_irq(irq as u32, false);
+        let fired = self.model.tick(now);
+        for channel in 0..16 {
+            let Some(irq) = self.model.irq(channel) else {
+                self.quiet[channel] = false;
+                continue;
+            };
+            if fired.contains(&irq) && !self.quiet[channel] {
+                cx.set_irq(irq as u32, true);
+                cx.set_irq(irq as u32, false);
+            }
+            if self.model.next_of(channel).is_some() {
+                self.quiet[channel] =
+                    !self.model.drives_pad(channel) && cx.irq_drive_is_quiet(irq as u32);
+            } else {
+                self.quiet[channel] = false;
+            }
         }
         self.schedule(cx);
     }
@@ -804,7 +886,30 @@ impl Device for Timers {
         self.advance(cx);
     }
     fn next_deadline(&self, now: u64) -> Option<u64> {
-        self.model.next_event_tick(now)
+        self.interrupt_deadline(now)
+    }
+    fn observes_interrupt_controller(&self) -> bool {
+        (0..16).any(|channel| self.model.irq(channel).is_some())
+    }
+    fn interrupt_controller_accessed(&mut self, now: u64, quiet: &dyn Fn(u32) -> bool) -> bool {
+        let mut changed = false;
+        for channel in 0..16 {
+            let Some(irq) = self.model.irq(channel) else {
+                continue;
+            };
+            if self.model.next_of(channel).is_none() {
+                continue;
+            }
+            let quiet = !self.model.drives_pad(channel) && quiet(irq as u32);
+            if quiet != self.quiet[channel] {
+                if self.quiet[channel] {
+                    self.model.catch_up(channel, now);
+                }
+                self.quiet[channel] = quiet;
+                changed = true;
+            }
+        }
+        changed
     }
     fn save(&self) -> Value {
         self.model.save()
@@ -812,6 +917,7 @@ impl Device for Timers {
     fn restore(&mut self, v: &Value) -> Result<(), String> {
         // The restored timeline holds its own events; re-arm on next use.
         self.scheduled = None;
+        self.quiet = [false; 16];
         self.model.restore(v)
     }
     /// The channels and the earliest queued event. The event itself is in the
@@ -833,11 +939,12 @@ impl Device for Timers {
         }
         let (model, scheduled): (timer::TickTimers, Option<u64>) = saved.decode(self.name())?;
         self.model.check(&model)?;
-        // A queued event is never later than the next channel expiry.
-        if let (Some(at), Some(next)) = (scheduled, model.next_event_tick(0))
-            && at > next
+        // A queued event belongs to a channel whose pulse can still change the
+        // controller. A quiet channel may expire sooner without an event.
+        if let Some(at) = scheduled
+            && model.next_event_tick(0).is_none_or(|next| at < next)
         {
-            return Err("Timer checkpoint event cache is later than its next expiry".into());
+            return Err("Timer checkpoint event cache is earlier than its next expiry".into());
         }
         Ok(())
     }
@@ -849,6 +956,7 @@ impl Device for Timers {
         let (model, scheduled) = saved.decode(self.name())?;
         self.model.adopt(model)?;
         self.scheduled = scheduled;
+        self.quiet = [false; 16];
         Ok(())
     }
     fn fingerprint(&self) -> Result<Value, String> {
@@ -895,6 +1003,9 @@ pub fn build_at_epoch(
     {
         return Err("X-Processor Pro processor/GIC wiring differs".into());
     }
+    // Free-running device clocks begin with the epoch (a power cycle starts
+    // late on the timeline).
+    let start = epoch.as_ref().map_or(0, |(tick, _)| *tick);
     let mut devices = DeviceGraph::new();
     let mut nodes = BTreeMap::new();
     let mut inputs = vec![];
@@ -1139,6 +1250,7 @@ pub fn build_at_epoch(
                 files,
                 irq,
                 reset_channel,
+                card_absent,
             } => {
                 let files = files
                     .into_iter()
@@ -1150,8 +1262,10 @@ pub fn build_at_epoch(
                     })
                     .collect::<Result<Vec<_>, String>>()?;
                 let card = fujimod_emulator_storage::fat::format(&format, &files)?;
-                let contacts =
-                    fujimod_emulator_devices::parts::card_contacts::Contacts::new(true, false);
+                let contacts = fujimod_emulator_devices::parts::card_contacts::Contacts::new(
+                    !card_absent,
+                    false,
+                );
                 let base = options.base;
                 card_contacts.insert(node.name.clone(), contacts.clone());
                 let mut model = sd::Controller::new(
@@ -1218,6 +1332,7 @@ pub fn build_at_epoch(
                         base,
                         model,
                         scheduled: None,
+                        quiet: [false; 16],
                     }),
                 )?;
                 if let Some(published) = published {
@@ -1491,12 +1606,15 @@ pub fn build_at_epoch(
             }
             Model::KeyLines { lines, poll_ticks } => {
                 let (_, external) = gates.as_ref().ok_or("Key lines follow the reset gates")?;
-                devices.attach(Box::new(keys::KeyLines::new(
-                    &lines,
-                    poll_ticks,
-                    pins.clone().ok_or("Key lines follow the GPIO bank")?,
-                    external.clone(),
-                )?))
+                devices.attach(Box::new(
+                    keys::KeyLines::new(
+                        &lines,
+                        poll_ticks,
+                        pins.clone().ok_or("Key lines follow the GPIO bank")?,
+                        external.clone(),
+                    )?
+                    .starting_after(start)?,
+                ))
             }
             Model::Face {
                 base,
@@ -1558,7 +1676,7 @@ pub fn build_at_epoch(
                 dram::WINDOW,
                 Box::new(dram::Controller::new(base, refresh_level)?),
             )?,
-            Model::Usb { config } => devices.register_windows(
+            Model::Usb { config, .. } => devices.register_windows(
                 // The DWC3 global, device and endpoint register groups.
                 [
                     (0xc100, 0xc114),
@@ -1622,7 +1740,8 @@ pub fn build_at_epoch(
                     &set_bits,
                     &clear_bits,
                     scanout.map(|(output, period)| display::Scanout { output, period }),
-                )?;
+                )?
+                .starting_after(start)?;
                 let output = match handshake_ticks {
                     Some(ticks) => output.with_handshake(ticks)?,
                     None => output,
@@ -1633,7 +1752,9 @@ pub fn build_at_epoch(
                 irqs,
                 period_ticks,
                 timing: None,
-            } => devices.attach(Box::new(display::FrameClock::new(irqs, period_ticks)?)),
+            } => devices.attach(Box::new(
+                display::FrameClock::new(irqs, period_ticks)?.starting_after(start)?,
+            )),
             Model::DisplayFrames {
                 irqs,
                 period_ticks,
@@ -1672,6 +1793,7 @@ pub fn build_at_epoch(
                 base,
                 hole,
                 readout,
+                cleaning,
                 sensor_frame,
                 tile_phase,
                 sensor_image,
@@ -1700,6 +1822,9 @@ pub fn build_at_epoch(
                         let mut control = imaging::Control::new(base)?;
                         if let Some(r) = readout {
                             control = control.with_readout(r)?;
+                        }
+                        if let Some(c) = cleaning {
+                            control = control.with_cleaning(c)?;
                         }
                         if let Some(profile) = sensor_frame {
                             let tile_phase =
@@ -1758,6 +1883,7 @@ pub fn build_at_epoch(
                 ],
                 Box::new(
                     sync::Generator::new(base, interrupts, frame_lines, period_ticks)?
+                        .starting_after(start)?
                         .with_reads_set_after_clear(reads_set_after_clear),
                 ),
             )?,
@@ -1796,7 +1922,8 @@ pub fn build_at_epoch(
                     },
                     pins.clone().ok_or("The lens follows the GPIO bank")?,
                     lines.clone(),
-                )?;
+                )?
+                .starting_after(start)?;
                 devices.register(port, serial::REGISTERS, Box::new(model))?
             }
             Model::Stabilizer {
@@ -1967,20 +2094,23 @@ pub fn build_at_epoch(
                 positions,
                 step_ticks,
                 poll_ticks,
-            } => devices.attach(Box::new(shutter::Shutter::new(
-                shutter::Wiring {
-                    mode,
-                    motor,
-                    sensors,
-                    line,
-                },
-                shutter::Timing {
-                    step: step_ticks,
-                    poll: poll_ticks,
-                },
-                positions,
-                pins.clone().ok_or("The shutter follows the GPIO bank")?,
-            )?)),
+            } => devices.attach(Box::new(
+                shutter::Shutter::new(
+                    shutter::Wiring {
+                        mode,
+                        motor,
+                        sensors,
+                        line,
+                    },
+                    shutter::Timing {
+                        step: step_ticks,
+                        poll: poll_ticks,
+                    },
+                    positions,
+                    pins.clone().ok_or("The shutter follows the GPIO bank")?,
+                )?
+                .starting_after(start)?,
+            )),
             Model::Flash {
                 controller,
                 aperture,
@@ -2226,6 +2356,57 @@ mod tests {
         let saved = discarded.import_snapshot(&bytes).unwrap();
         discarded.restore(&saved).unwrap();
         assert!(discarded.board.device_records().is_err());
+    }
+
+    #[test]
+    fn plugging_the_usb_cable_raises_vbus_and_the_dwc3_link() {
+        let built = build_nodes(json!([
+            {"name": "gpio", "model": {"kind": "gpio", "base": 0xfff10000_u64,
+                                       "options": {"input_levels": [0, 0, 0, 0, 0, 0, 0, 0,
+                                                  0, 0, 0, 0, 0, 0, 0, 0]}}},
+            {"name": "usb", "model": {"kind": "usb", "config": {
+                "base": 0xffe00000_u64, "irq": 82, "command_ticks": 48,
+                "transaction_ticks": 6000, "speed": 0
+            }, "vbus": {"bank": 1, "pin": 14}}}
+        ]))
+        .unwrap();
+        let mut session = built
+            .into_session(json!({
+                "devices": {"nodes": [
+                    {"name": "usb", "model": {"vbus": {"bank": 1, "pin": 14}}}
+                ]}
+            }))
+            .unwrap();
+        let gpio = session.node("gpio").unwrap();
+        let usb = session.node("usb").unwrap();
+        let vbus = |session: &fujimod_emulator_session::Session| {
+            session.board.device_save(gpio).unwrap()["inputs"][1]
+                .as_u64()
+                .unwrap()
+                & (1 << 14)
+                != 0
+        };
+        assert!(!vbus(&session));
+        usb_cable(&mut session, true).unwrap();
+        assert!(vbus(&session));
+        let connected = session
+            .board
+            .inspect_capability::<dyn fujimod_emulator_devices::capability::UsbPort, _>(
+                usb,
+                |port| Ok(port.cable_connected()),
+            )
+            .unwrap();
+        // The DWC3 link is queued for one transaction interval.
+        assert!(!connected);
+        session.run_window(6000, 1, None, None).unwrap();
+        let connected = session
+            .board
+            .inspect_capability::<dyn fujimod_emulator_devices::capability::UsbPort, _>(
+                usb,
+                |port| Ok(port.cable_connected()),
+            )
+            .unwrap();
+        assert!(connected);
     }
 
     #[test]
@@ -2620,6 +2801,7 @@ mod tests {
             base,
             model: timer::TickTimers::new(&[(0, 48)]).unwrap(),
             scheduled: None,
+            quiet: [false; 16],
         };
         let mut host = TestHost::new();
         let count = base + 0x100;
@@ -2649,6 +2831,7 @@ mod tests {
             base,
             model: timer::TickTimers::new(&[(0, 48), (1, 49)]).unwrap(),
             scheduled: None,
+            quiet: [false; 16],
         };
         let mut host = TestHost::new();
         write(&mut timers, &mut host, base + 0x100, 40);
@@ -2669,6 +2852,7 @@ mod tests {
             base,
             model: timer::TickTimers::new(&[(0, 48), (1, 49)]).unwrap(),
             scheduled: None,
+            quiet: [false; 16],
         };
         fresh.restore_checkpoint(&saved).unwrap();
         assert_eq!(fresh.scheduled, Some(expiry));
@@ -2676,8 +2860,59 @@ mod tests {
             base,
             model: timer::TickTimers::new(&[(0, 50)]).unwrap(),
             scheduled: None,
+            quiet: [false; 16],
         };
         assert!(miswired.restore_checkpoint(&saved).is_err());
+    }
+
+    #[test]
+    fn a_timer_pulse_the_controller_ignores_is_not_a_deadline() {
+        use fujimod_emulator_devices::test_host::{TestHost, write};
+        let base = 0xfff30000;
+        let mut timers = Timers {
+            base,
+            model: timer::TickTimers::new(&[(13, 61)]).unwrap(),
+            scheduled: None,
+            quiet: [false; 16],
+        };
+        let mut host = TestHost::new();
+        write(&mut timers, &mut host, base + 0x1d0, 11);
+        write(&mut timers, &mut host, base + 0x1d4, 11);
+        write(&mut timers, &mut host, base, 0xdfff_2000);
+        let expiry = timers
+            .scheduled
+            .expect("a started channel schedules its expiry");
+        host.now = expiry;
+        // The default test host never ignores a pulse, so the channel re-arms.
+        timers.advance(&mut host.cx());
+        assert!(timers.scheduled.is_some_and(|at| at > expiry));
+        assert_eq!(timers.next_deadline(expiry), timers.scheduled);
+    }
+
+    #[test]
+    fn an_ignored_pulse_stays_a_deadline_while_it_drives_a_pad() {
+        use fujimod_emulator_devices::test_host::{TestHost, write};
+        let base = 0xfff30000;
+        let deadline = |outputs: &[usize]| {
+            let mut timers = Timers {
+                base,
+                model: timer::TickTimers::new(&[(13, 61)])
+                    .unwrap()
+                    .with_outputs(outputs)
+                    .unwrap(),
+                scheduled: None,
+                quiet: [false; 16],
+            };
+            let mut host = TestHost::new();
+            write(&mut timers, &mut host, base + 0x1d0, 11);
+            write(&mut timers, &mut host, base + 0x1d4, 11);
+            write(&mut timers, &mut host, base, 0xdfff_2000);
+            // The guest leaves the channel's line disabled.
+            timers.interrupt_controller_accessed(0, &|_| true);
+            timers.next_deadline(0)
+        };
+        assert_eq!(deadline(&[]), None);
+        assert_eq!(deadline(&[13]), Some(12));
     }
 
     #[test]

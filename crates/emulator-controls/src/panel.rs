@@ -286,67 +286,133 @@ fn wire_term(
         WireKind::AdcConjunction { .. } => {
             Err("This contact requires a different electrical interface: adc_conjunction".into())
         }
+        WireKind::AdcIndexDifference { .. } => Err(
+            "This contact requires a different electrical interface: adc_index_difference".into(),
+        ),
     }
 }
 
-/// A predicate's terms and whether its active result is their negation.
+/// A predicate as alternatives, each a conjunction of terms, and whether its
+/// active result is their negation.
+type Predicate = (Vec<Vec<Term>>, bool);
+
+/// A predicate's alternatives and whether its active result is their negation.
 fn terms(
     wire: &WireKind,
     calibration: Option<&dyn Calibration>,
     nodes: &Nodes,
     analog_levels: u32,
-) -> Result<(Vec<Term>, bool), Unresolved> {
-    let WireKind::AdcConjunction {
-        terms,
-        expected_result,
-    } = wire
-    else {
-        return Ok((
-            vec![wire_term(wire, calibration, nodes, analog_levels)?],
-            false,
-        ));
-    };
-    if !(2..=12).contains(&terms.len()) || *expected_result > 1 {
-        return Err("ADC conjunction is not a checked Boolean predicate".into());
-    }
-    let mut result = Vec::new();
-    for term in terms {
-        match term {
-            ConjunctionTerm::Adc { channel, interval } => {
-                if *channel >= 12 {
-                    return Err("ADC conjunction has an invalid term".into());
+) -> Result<Predicate, Unresolved> {
+    match wire {
+        WireKind::AdcConjunction {
+            terms,
+            expected_result,
+        } => {
+            if !(2..=12).contains(&terms.len()) || *expected_result > 1 {
+                return Err("ADC conjunction is not a checked Boolean predicate".into());
+            }
+            let mut result = Vec::new();
+            for term in terms {
+                match term {
+                    ConjunctionTerm::Adc { channel, interval } => {
+                        if *channel >= 12 {
+                            return Err("ADC conjunction has an invalid term".into());
+                        }
+                        let single = WireKind::Adc {
+                            channel: *channel,
+                            intervals: vec![interval.clone()],
+                            expected_result: Some(1),
+                        };
+                        result.push(wire_term(&single, calibration, nodes, analog_levels)?);
+                    }
+                    ConjunctionTerm::Gpio {
+                        port,
+                        pin,
+                        active_level,
+                    } => {
+                        let single = WireKind::Gpio {
+                            port: *port,
+                            pin: *pin,
+                            active_level: *active_level,
+                        };
+                        result.push(wire_term(&single, calibration, nodes, analog_levels)?);
+                    }
                 }
-                let single = WireKind::Adc {
-                    channel: *channel,
-                    intervals: vec![interval.clone()],
-                    expected_result: Some(1),
-                };
-                result.push(wire_term(&single, calibration, nodes, analog_levels)?);
             }
-            ConjunctionTerm::Gpio {
-                port,
-                pin,
-                active_level,
-            } => {
-                let single = WireKind::Gpio {
-                    port: *port,
-                    pin: *pin,
-                    active_level: *active_level,
-                };
-                result.push(wire_term(&single, calibration, nodes, analog_levels)?);
+            let targets: BTreeSet<_> = result.iter().map(|(target, _)| target).collect();
+            if targets.len() != result.len() {
+                return Err("ADC conjunction repeats a target".into());
             }
+            Ok((vec![result], *expected_result == 0))
         }
+        WireKind::AdcIndexDifference {
+            minuend,
+            subtrahend,
+            difference,
+            expected_result,
+        } => {
+            let count = minuend.1.len();
+            if !(2..=64).contains(&count)
+                || subtrahend.1.len() != count
+                || minuend.0 == subtrahend.0
+                || minuend.0 >= 12
+                || subtrahend.0 >= 12
+                || *difference as usize >= count
+                || *expected_result > 1
+            {
+                return Err("ADC index difference is not a checked Boolean predicate".into());
+            }
+            // A ladder's index is its first band holding the sample, so each
+            // band keeps only the levels no earlier band claims.
+            let ladder = |(channel, bands): &(u8, Vec<AdcInterval>)| {
+                let target = Target::Analog {
+                    node: nodes.adc.clone(),
+                    channel: *channel,
+                };
+                let mut claimed = Mask::default();
+                let mut masks = Vec::new();
+                for band in bands {
+                    let mask =
+                        interval_mask(band, calibration, analog_levels)?.difference(&claimed);
+                    claimed = claimed.union(&mask);
+                    masks.push(mask);
+                }
+                Ok::<_, Unresolved>((target, masks))
+            };
+            let (minuend_target, minuend_masks) = ladder(minuend)?;
+            let (subtrahend_target, subtrahend_masks) = ladder(subtrahend)?;
+            // One alternative per subtrahend index; their subtrahend levels
+            // are disjoint, so the alternatives are too.
+            let alternatives: Vec<Vec<Term>> = (0..count)
+                .map(|index| {
+                    (
+                        &subtrahend_masks[index],
+                        &minuend_masks[(index + *difference as usize) % count],
+                    )
+                })
+                .filter(|(low, high)| !low.is_empty() && !high.is_empty())
+                .map(|(low, high)| {
+                    vec![
+                        (subtrahend_target.clone(), low.clone()),
+                        (minuend_target.clone(), high.clone()),
+                    ]
+                })
+                .collect();
+            if alternatives.is_empty() {
+                return Err("ADC index difference has no realizable band pair".into());
+            }
+            Ok((alternatives, *expected_result == 0))
+        }
+        _ => Ok((
+            vec![vec![wire_term(wire, calibration, nodes, analog_levels)?]],
+            false,
+        )),
     }
-    let targets: BTreeSet<_> = result.iter().map(|(target, _)| target).collect();
-    if targets.len() != result.len() {
-        return Err("ADC conjunction repeats a target".into());
-    }
-    Ok((result, *expected_result == 0))
 }
 
 /// Disjoint rectangular clauses for the conjunction of `terms`, or its
 /// complete complement when inactive.
-fn clauses(terms: &[Term], active: bool, analog_levels: u32) -> Vec<Clause> {
+fn conjunction_clauses(terms: &[Term], active: bool, analog_levels: u32) -> Vec<Clause> {
     if active {
         return vec![terms.iter().cloned().collect()];
     }
@@ -366,6 +432,33 @@ fn clauses(terms: &[Term], active: bool, analog_levels: u32) -> Vec<Clause> {
         prefix.insert(target.clone(), mask.clone());
     }
     result
+}
+
+/// Clauses for a predicate's disjoint alternatives when active, or for the
+/// intersection of their complements when inactive.
+fn clauses(
+    alternatives: &[Vec<Term>],
+    active: bool,
+    analog_levels: u32,
+) -> Result<Vec<Clause>, Unresolved> {
+    if let [terms] = alternatives {
+        return Ok(conjunction_clauses(terms, active, analog_levels));
+    }
+    if active {
+        return Ok(alternatives
+            .iter()
+            .flat_map(|terms| conjunction_clauses(terms, true, analog_levels))
+            .collect());
+    }
+    let mut result = vec![Clause::new()];
+    for terms in alternatives {
+        result = intersections(
+            &result,
+            &conjunction_clauses(terms, false, analog_levels),
+            analog_levels,
+        )?;
+    }
+    Ok(result)
 }
 
 /// Every nonempty pairwise intersection of two clause lists.
@@ -556,7 +649,7 @@ fn prepare(
     stable_offset: Option<u32>,
 ) -> Result<Vec<Prepared>, Unresolved> {
     let (widgets, keys) = widgets(row)?;
-    let mut wires: BTreeMap<String, (Vec<Term>, bool)> = BTreeMap::new();
+    let mut wires: BTreeMap<String, Predicate> = BTreeMap::new();
     let mut records: BTreeMap<String, Vec<ScannerRecord>> = BTreeMap::new();
     for key in &keys {
         let sources = row
@@ -576,7 +669,7 @@ fn prepare(
                 "Physical key requires unresolved contact composition: {key}"
             )));
         }
-        for (target, _) in &candidates[0].0 {
+        for (target, _) in candidates[0].0.iter().flatten() {
             nodes.current(target)?;
         }
         wires.insert(key.clone(), candidates[0].clone());
@@ -608,7 +701,7 @@ fn prepare(
                 let active = selected.contains(key);
                 masks = intersections(
                     &masks,
-                    &clauses(key_terms, active != *inverted, analog_levels),
+                    &clauses(key_terms, active != *inverted, analog_levels)?,
                     analog_levels,
                 )?;
                 for record in &records[*key] {
@@ -649,6 +742,27 @@ fn prepare(
         });
     }
     Ok(prepared)
+}
+
+/// Poses of a component the enumeration in [`compile`] can admit: every
+/// combination of positions in which each manual control has at most one
+/// momentary action held. A focus stick whose four directions are contacts
+/// and whose press shares a ladder with the other buttons joins all of them
+/// into one component, but it is still held one way at a time.
+fn admissible_poses(group: &[Prepared]) -> usize {
+    let mut parents: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for control in group {
+        let (latched, held) = parents.entry(control.parent.as_str()).or_insert((1, 0));
+        if control.momentary {
+            *held = held.saturating_add(control.positions.len().saturating_sub(1));
+        } else {
+            *latched = latched.saturating_mul(control.positions.len());
+        }
+    }
+    parents
+        .values()
+        .map(|(latched, held)| latched.saturating_mul(held.saturating_add(1)))
+        .fold(1usize, usize::saturating_mul)
 }
 
 fn targets(control: &Prepared) -> BTreeSet<&Target> {
@@ -741,12 +855,15 @@ pub fn compile(
     let mut circuits = Vec::new();
     for mut group in groups {
         group.sort_by(|a, b| a.id.cmp(&b.id));
-        let count: usize = group
+        if admissible_poses(&group) > 4096 {
+            return Err("Contact component exceeds 4096 declared combinations".into());
+        }
+        let enumerated = group
             .iter()
             .map(|control| control.positions.len())
-            .product();
-        if count > 4096 {
-            return Err("Contact component exceeds 4096 declared combinations".into());
+            .try_fold(1usize, usize::checked_mul);
+        if enumerated.is_none_or(|count| count > 1 << 16) {
+            return Err("Contact component exceeds 65536 enumerated combinations".into());
         }
         let mut cases = Vec::new();
         let mut initial: Vec<Vec<String>> = Vec::new();
@@ -960,7 +1077,7 @@ mod calibration_tests {
             ]},
             "execution": {"ram": [{"base": 0, "size": 1u64 << 32}], "mappings": []},
         });
-        let controls = crate::compile_provisional(&located, &definition, 12_000_000).unwrap();
+        let controls = crate::compile_provisional(&located, &definition, None, 12_000_000).unwrap();
         assert!(
             controls
                 .problems

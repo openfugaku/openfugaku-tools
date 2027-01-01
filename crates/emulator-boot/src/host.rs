@@ -449,36 +449,37 @@ impl PendingPositions {
                 return Ok(Some(*at));
             }
             if !panel_exposes(session, &change.control) {
-                let connected =
-                    crate::application::connect_live(session, selection, ticks_per_second)
-                        .and_then(|problems| {
-                            if panel_exposes(session, &change.control) {
-                                Ok(())
+                let connected = fujimod_emulator_controls::connect_replacing(
+                    session,
+                    selection,
+                    ticks_per_second,
+                )
+                .and_then(|problems| {
+                    if panel_exposes(session, &change.control) {
+                        Ok(())
+                    } else {
+                        let mut reasons: Vec<String> = problems
+                            .iter()
+                            .filter(|problem| problem.control == change.control)
+                            .map(|problem| problem.reason.clone())
+                            .collect();
+                        if reasons.is_empty() {
+                            reasons = problems
+                                .iter()
+                                .map(|problem| format!("{}: {}", problem.control, problem.reason))
+                                .collect();
+                        }
+                        Err(format!(
+                            "{} is not on the connected panel: {}",
+                            change.control,
+                            if reasons.is_empty() {
+                                "no problem reported".into()
                             } else {
-                                let mut reasons: Vec<String> = problems
-                                    .iter()
-                                    .filter(|problem| problem.control == change.control)
-                                    .map(|problem| problem.reason.clone())
-                                    .collect();
-                                if reasons.is_empty() {
-                                    reasons = problems
-                                        .iter()
-                                        .map(|problem| {
-                                            format!("{}: {}", problem.control, problem.reason)
-                                        })
-                                        .collect();
-                                }
-                                Err(format!(
-                                    "{} is not on the connected panel: {}",
-                                    change.control,
-                                    if reasons.is_empty() {
-                                        "no problem reported".into()
-                                    } else {
-                                        reasons.join("; ")
-                                    }
-                                ))
+                                reasons.join("; ")
                             }
-                        });
+                        ))
+                    }
+                });
                 if let Err(error) = connected {
                     self.last_error = Some(format!("{}: {error}", change.control));
                     return Ok(Some(

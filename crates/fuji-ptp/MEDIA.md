@@ -6,6 +6,11 @@ same policy. It owns no filesystem, sockets, environment variables, or UI.
 - `browse` requests handles for an explicit storage/folder, bounds the number of
   metadata requests, and filters kind, protection, size and filename. Folder zero
   means all objects under standard PTP; `u32::MAX` means the storage root.
+  On an X-Pro2 5.11 in USB CARD READER mode with a 253 GB card, folder zero
+  did not answer within 26 s and the transfer failed. Browsing from the root
+  worked: one folder per card slot (`SLOT 2`), then `DCIM`, then `nnn_FUJI`.
+  Each folder listing answered in milliseconds, and `browse` spent about 35 ms
+  of `GetObjectInfo` per object, 10 s for 287 RAFs.
 - `pair` groups JPEG, HEIF, RAF and movie basenames within a storage and parent
   folder. Duplicate members are retained; naming association is not exposure
   identity. Extensions are case insensitive.

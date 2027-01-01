@@ -66,6 +66,11 @@ class AdcIntervalVariant1(TypedDict, total=False):
     when: NotRequired[AdcCondition | None]
 
 
+class AdcLadder(TypedDict, total=False):
+    bands: Required[list[AdcInterval]]
+    connection_id: Required[str]
+
+
 type AdcTerm = AdcBandTerm | GpioContactTerm
 
 
@@ -656,6 +661,7 @@ class BlockDeviceVariant35(TypedDict, total=False):
 
 class BlockDeviceVariant36(TypedDict, total=False):
     basis: Required[str]
+    cleaning: NotRequired[BlockSensorCleaning | None]
     model: Required[Literal["imaging_control"]]
     readout: NotRequired[BlockSensorReadout | None]
 
@@ -1113,6 +1119,11 @@ class BlockRegisterBlockJob(TypedDict, total=False):
     start: Required[HardwareRegisterIdleBits]
     status: NotRequired[HardwareRegisterIdleBits | None]
     stop: NotRequired[HardwareRegisterIdleBits | None]
+    ticks: Required[int]
+
+
+class BlockSensorCleaning(TypedDict, total=False):
+    basis: Required[str]
     ticks: Required[int]
 
 
@@ -2951,6 +2962,7 @@ type ElectricalInput = (
     | ElectricalInputVariant6
     | ElectricalInputVariant7
     | ElectricalInputVariant8
+    | ElectricalInputVariant9
 )
 
 
@@ -3026,6 +3038,15 @@ class ElectricalInputVariant8(TypedDict, total=False):
     kind: Required[Literal["serial_status"]]
     mask: Required[int]
     register: Required[int]
+
+
+class ElectricalInputVariant9(TypedDict, total=False):
+    callback: Required[int]
+    difference: Required[int]
+    expected_result: Required[int]
+    kind: Required[Literal["adc_index_difference"]]
+    minuend: Required[AdcLadder]
+    subtrahend: Required[AdcLadder]
 
 
 class EncoderLevels(TypedDict, total=False):
@@ -6348,6 +6369,13 @@ class ResetRtc(TypedDict, total=False):
     valid_mask: Required[int]
 
 
+class ResetSdCardDetect(TypedDict, total=False):
+    basis: Required[str]
+    pin: Required[int]
+    port: Required[int]
+    present_level: Required[bool]
+
+
 class ResetSdCardFormat(TypedDict, total=False):
     filesystem: Required[str]
     label: Required[str]
@@ -6365,6 +6393,7 @@ class ResetSdCardInput(TypedDict, total=False):
 
 class ResetSdSlotCard(TypedDict, total=False):
     card: Required[ResetSdCardInput]
+    detect: NotRequired[ResetSdCardDetect | None]
     host_base: Required[int]
     present: NotRequired[bool]
 
