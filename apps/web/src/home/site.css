@@ -127,10 +127,31 @@ footer a {
   color: #eee;
   font-size: 15px;
 }
-.home-release-notes-title {
-  margin: 0 0 8px;
+.home-release-notes summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 52px;
+  border-block: 1px solid var(--line);
   color: #eee;
-  font-size: 17px;
+  font-weight: 500;
+  font-size: 15px;
+  cursor: pointer;
+}
+.home-release-notes summary::-webkit-details-marker {
+  display: none;
+}
+.home-release-notes summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border: solid var(--dim);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  margin-right: 4px;
+}
+.home-release-notes details[open] > summary::after {
+  transform: rotate(45deg);
 }
 @media (max-width: 900px) {
   .home-release {
