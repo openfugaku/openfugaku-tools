@@ -5,15 +5,36 @@
   "base": 4294430720,
   "size": 4096,
   "kind": "address-window",
+  "interrupts": [
+    {
+      "output": "interrupt",
+      "line": 126
+    }
+  ],
   "device": {
     "model": "register_block",
     "idle_bits": [
       {
         "mask": 1,
         "offset": 0
+      },
+      {
+        "mask": 65792,
+        "offset": 248
       }
     ],
-    "basis": "Unit at 0xfff7d000 of X-T20 2.11 section 6: the driver's stop 0x156704c writes 0 to +0x00 and polls +0x00 through 0x1567064 until it reads 1, and 0x156707c follows it. The unit is stopped inside the section-6 worker whose state block is 0x1a5c444 (0x1566d6c from 0x16b2aa4 and 0x1566f54 from 0x16b2adc); moving the auto mode selector lever to AUTO stops it (strict graph board, 2026-11-04). Its name and what it computes are unknown. The words read back their last write and start at 0; +0x00 bit 0 is the only status bit seen waited for and is declared idle. No interrupt, DMA or data is modeled.",
+    "job": {
+      "start": {
+        "mask": 1,
+        "offset": 4
+      },
+      "status": {
+        "mask": 1,
+        "offset": 248
+      },
+      "ticks": 100000
+    },
+    "basis": "X-Processor Pro imaging unit at 0xfff7d000. X-T20 2.11 resets it at 0x156704c and polls +0x00 bit 0 at 0x1567064. X-T20 0x1566f10 and X-E3 1.32 0x16230cc use interrupt source 0x36 (GIC 126 at 0xed49a8 and 0xf2aae8 respectively). A write of 1 to +0x04 starts work at 0x15679c0 or 0x1623b7c. The handlers 0x1566d34 and 0x1622ef0 acknowledge +0xf8 bit 0 at 0x1567090 and 0x162324c before calling the registered callback. The X-E3 stop loop at 0x1623bc0 waits for +0xf8 bits 8 and 16. The job models completion only. Its 100000 ticks follow the estimate for the other XPP imaging jobs. Processing and DMA are unknown.",
     "order": 34
   }
 }
