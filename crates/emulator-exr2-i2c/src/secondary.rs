@@ -24,7 +24,8 @@ pub struct Contract {
     /// transaction parks the active one here and swaps the addressed one in.
     #[serde(default)]
     pub banks: Vec<Bank>,
-    /// The declared register target whose registers 0..4 feed the lens bridge.
+    /// The declared register target, or primary-bus command-register part, whose
+    /// registers 0..4 feed the lens bridge.
     #[serde(default)]
     pub bridge_address: Option<u8>,
 }
@@ -40,9 +41,18 @@ pub struct Bank {
 }
 
 impl Registers {
-    /// Registers of the bridge target, whether it is active or parked.
+    /// Registers of the bridge target: a command-register part, or a register
+    /// target whether it is active or parked.
     pub fn bridge_registers(&self) -> &WordMap {
         let c = &self.secondary;
+        if let Some(part) = self
+            .parts
+            .command_registers
+            .iter()
+            .find(|p| Some(p.address) == c.bridge_address)
+        {
+            return &part.registers;
+        }
         match c.bridge_address {
             Some(a) if c.register_address != Some(a) => c
                 .banks

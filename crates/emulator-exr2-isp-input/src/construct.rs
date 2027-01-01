@@ -14,6 +14,7 @@ pub fn register(constructors: &mut Constructors) {
     constructors.add("raw-statistics", raw_statistics);
     constructors.add("block11000", block11000);
     constructors.add("external-frames", external_frames);
+    constructors.add("exr-sensor-control", exr_sensor_control);
     constructors.add("parameters", parameters);
     fujimod_emulator_imaging::scene::frames::install_sensor_decoders(
         fujimod_emulator_image_processing::sensor_decoders(),
@@ -216,6 +217,37 @@ fn block11000(_builder: Builder<'_>, model: Model) -> Result<Built, String> {
     let options = decode(options)?;
     Ok(Built::Device(Box::new(crate::block11000::Block11000::new(
         options,
+    )?)))
+}
+
+fn exr_sensor_control(builder: Builder<'_>, model: Model) -> Result<Built, String> {
+    let Builder {
+        id,
+        resources,
+        windows,
+        ..
+    } = builder;
+    let Model::ExrSensorControl {
+        options,
+        exposure,
+        edges,
+    } = model
+    else {
+        return Err("constructor called for another model kind".into());
+    };
+    let options: crate::exr_sensor::Options = decode(options)?;
+    if windows.len() != 1
+        || windows[0].base != options.registers.base
+        || windows[0].size != options.registers.size
+    {
+        return Err("EXR sensor control requires exactly its register window".into());
+    }
+    let wiring = crate::exr_sensor::Wiring {
+        exposure: fujimod_emulator_exr2_images::image_wire!(resources, id, exposure, Exposure),
+        edges: fujimod_emulator_exr2_images::image_wire!(resources, id, edges, PhaseEdges),
+    };
+    Ok(Built::Device(Box::new(crate::ExrSensorControl::new(
+        options, wiring,
     )?)))
 }
 

@@ -23,6 +23,7 @@ fujimod-emulator-exr2-i2c.workspace = true
 fujimod-emulator-exr2-io.workspace = true
 fujimod-emulator-exr2-isp-face.workspace = true
 fujimod-emulator-exr2-isp-input.workspace = true
+fujimod-emulator-image-exr.workspace = true
 fujimod-emulator-exr2-isp-output.workspace = true
 fujimod-emulator-exr2-isp-statistics.workspace = true
 fujimod-emulator-exr2-plan.workspace = true

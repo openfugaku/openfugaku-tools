@@ -122,9 +122,7 @@ impl I2cController {
             return Err("I2C requires both physical interrupt controllers".into());
         };
         if (engine.channel == Channel::Secondary) != wiring.cable.is_some()
-            || wiring.bridge.is_some()
-                && (engine.channel != Channel::Secondary
-                    || engine.secondary.register_address.is_none())
+            || wiring.bridge.is_some() && engine.secondary.bridge_address.is_none()
         {
             return Err(
                 "I2C cable or lens-bridge connection does not match its attached parts".into(),
