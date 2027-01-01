@@ -1001,7 +1001,7 @@ function gfx(m: string, w: number, h: number) {
     (early
       ? box(27, 0.5, 54, 17.8, 1.5) + box(31, 3, 46, 12, 1, 'thin')
       : prism(two ? 56 : 55, seam, true, !two, false)) +
-    wheel(w - 27, seam - 6, early || two ? rearDial : 'rear_command_dial', 16) +
+    wheel(w - 27, seam - 6, rearDial, 16) +
     (early ? key('q_button', w - 6, seam + 10, 'Q') : '') +
     display(
       7,

@@ -14,6 +14,24 @@
   },
   "analog_levels": 4096,
   "boot": {
+    "sd": {
+      "usb": false,
+      "hold": [
+        {
+          "id": "af_on_button"
+        },
+        {
+          "id": "rear_command_dial.press"
+        }
+      ]
+    },
+    "firmware_update": {
+      "hold": [
+        {
+          "id": "disp_back_button"
+        }
+      ]
+    },
     "service": {
       "usb": true,
       "hold": [
