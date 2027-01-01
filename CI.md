@@ -142,8 +142,8 @@ To publish it, a maintainer starts
 [Pixel shift release](.github/workflows/pixel-shift-release.yml) on `main` with a
 new version. It makes the prerelease `pixel-shift-<version>` with
 `pixel-shift-mac.zip` (both kinds of Mac in one program), `pixel-shift-windows.zip`
-and `pixel-shift-linux.tar.gz`. A published version is never changed. The website
-leaves these releases out of its release list (`site-releases.ts`).
+and `pixel-shift-linux.tar.gz` in this repository. A published version is never
+changed. The website doesn't list it: its releases come from `openfugaku/fujimod`.
 
 The program isn't signed. The Mac program has a signature without a name, which
 Apple silicon requires; macOS and Windows still warn on the first start.
