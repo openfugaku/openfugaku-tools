@@ -441,7 +441,12 @@
             ],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "photometry",
+            "options": [
+              "RAW HIGHLIGHT"
+            ]
+          }
         }
       ]
     },
@@ -523,7 +528,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "af_range_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -565,7 +573,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "af_miss_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -598,7 +609,10 @@
             ],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "snap_focus_distance_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -671,7 +685,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "zone_readout_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -715,7 +732,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "zone_in_af_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -759,7 +779,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "zone_coc_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -803,7 +826,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "zone_units_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -1091,7 +1117,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "shape_aspect_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -1125,7 +1154,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "aspect_ratio_editor_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -1230,7 +1262,10 @@
               ]
             ]
           },
-          "media": null
+          "media": {
+            "card": "shape_surround_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -1300,7 +1335,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "shape_desqueeze_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -1347,7 +1385,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "shape_jpeg_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -1547,7 +1588,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "shape_guideline_item",
+            "options": []
+          }
         }
       ]
     },
@@ -1600,7 +1644,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "digital_tele_conv",
+            "options": []
+          }
         }
       ]
     },
@@ -1675,7 +1722,10 @@
             ],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "software_nd_item",
+            "options": []
+          }
         }
       ]
     },
@@ -1712,7 +1762,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "interval_timer_shooting",
+            "options": []
+          }
         }
       ]
     },
@@ -1922,7 +1975,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "film_simulation",
+            "options": []
+          }
         },
         {
           "path": [
@@ -1955,7 +2011,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "hide_films_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -2047,7 +2106,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "film_editor_item",
+            "options": []
+          }
         }
       ]
     },
@@ -2084,7 +2146,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "monochromatic_color_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -2231,7 +2296,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "monochromatic_warm_cool_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -2378,7 +2446,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "monochromatic_magenta_green_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -2427,7 +2498,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "color_chrome_effect_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -2476,7 +2550,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "color_chrome_blue_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -2526,7 +2603,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "smooth_skin_item",
+            "options": []
+          }
         }
       ]
     },
@@ -2588,7 +2668,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "d_range_priority_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -2619,7 +2702,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "tone_curve_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -2735,7 +2821,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "3",
+            "options": []
+          }
         }
       ]
     },
@@ -2823,7 +2912,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "film_grain_graininess_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -2868,7 +2960,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "film_grain_size_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -2965,7 +3060,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "clarity_item",
+            "options": []
+          }
         }
       ]
     },
@@ -3071,7 +3169,18 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "halation_strength_item",
+            "options": [],
+            "frame": {
+              "screen_height": 0.5,
+              "min_height": 400,
+              "focus": [
+                0.2,
+                0.21
+              ]
+            }
+          }
         },
         {
           "path": [
@@ -3125,7 +3234,18 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "halation_color_item",
+            "options": [],
+            "frame": {
+              "screen_height": 0.5,
+              "min_height": 400,
+              "focus": [
+                0.2,
+                0.21
+              ]
+            }
+          }
         },
         {
           "path": [
@@ -3179,7 +3299,18 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "halation_size_item",
+            "options": [],
+            "frame": {
+              "screen_height": 0.5,
+              "min_height": 400,
+              "focus": [
+                0.2,
+                0.21
+              ]
+            }
+          }
         },
         {
           "path": [
@@ -3264,7 +3395,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "light_leaks_level_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -3317,7 +3451,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "light_leaks_color_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -3364,7 +3501,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "light_leaks_expired_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -3443,7 +3583,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "borders_enabled_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -3508,7 +3651,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "borders_style_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -3553,7 +3699,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "negative_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -3585,7 +3734,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "date_stamp_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -3632,7 +3784,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "date_stamp_on_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -3685,7 +3840,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "date_stamp_style_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -3744,7 +3902,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "date_stamp_format_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -3791,7 +3952,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "date_stamp_corner_item",
+            "options": []
+          }
         }
       ]
     },
@@ -3886,7 +4050,18 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "noise_reduction",
+            "options": [],
+            "frame": {
+              "screen_height": 0.5,
+              "min_height": 400,
+              "focus": [
+                0.56,
+                0.45
+              ]
+            }
+          }
         }
       ]
     },
@@ -3925,7 +4100,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "image_size",
+            "options": []
+          }
         },
         {
           "path": [
@@ -4000,7 +4178,12 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "image_quality",
+            "options": [
+              "ULTRAFINE"
+            ]
+          }
         },
         {
           "path": [
@@ -4290,7 +4473,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "pixel_map_item",
+            "options": []
+          }
         }
       ]
     },
@@ -4541,7 +4727,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "recipe_qr_detect_when_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -4570,7 +4759,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "recipes_library",
+            "options": []
+          }
         },
         {
           "path": [
@@ -5201,7 +5393,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "setting_control",
+            "options": []
+          }
         },
         {
           "path": [
@@ -5742,7 +5937,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "recipe_exif_item",
+            "options": []
+          }
         }
       ]
     },
@@ -5809,7 +6007,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "custom_settings_bkt_item",
+            "options": []
+          }
         }
       ]
     },
@@ -5915,7 +6116,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "disposable_roll_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -5996,7 +6200,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "disposable_recipe_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6028,7 +6235,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "disposable_start_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6060,7 +6270,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "disposable_resume_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6092,7 +6305,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "disposable_end_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6205,7 +6421,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "disposable_wind_item",
+            "options": []
+          }
         }
       ]
     },
@@ -6304,7 +6523,10 @@
               ]
             ]
           },
-          "media": null
+          "media": {
+            "card": "f_log_recording_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6347,7 +6569,10 @@
               ]
             ]
           },
-          "media": null
+          "media": {
+            "card": "movie_film_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6401,7 +6626,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "video_bitrate_fhd_item",
+            "options": []
+          }
         },
         {
           "title": "SUPERSAMPLING",
@@ -6458,7 +6686,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "hdmi_rec_behavior_item",
+            "options": []
+          }
         }
       ]
     },
@@ -6558,7 +6789,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "raw_view",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6587,7 +6821,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "control_ring_setting",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6670,7 +6907,10 @@
               ]
             ]
           },
-          "media": null
+          "media": {
+            "card": "bindings_row_exposure_compensation_dial",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6701,7 +6941,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "bindings_row_command_control",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6763,7 +7006,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "bindings_row_auto_mode_selector_lever",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6797,7 +7043,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "bindings_row_shutter_speed_dial",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6828,7 +7077,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "bindings_row_aperture_ring",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6862,7 +7114,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "bindings_row_focus_mode_selector",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6893,7 +7148,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "bindings_row_af_ae_lock_button",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6925,7 +7183,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "bindings_row_drive_button",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6959,7 +7220,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "bindings_row_quick_menu_button",
+            "options": []
+          }
         },
         {
           "path": [
@@ -6990,7 +7254,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "bindings_row_command_control_press",
+            "options": []
+          }
         }
       ]
     },
@@ -7043,7 +7310,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "hud_layout_item",
+            "options": []
+          }
         }
       ]
     },
@@ -7097,7 +7367,13 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "menu_animations_item",
+            "options": [
+              "ON",
+              "OFF"
+            ]
+          }
         },
         {
           "path": [
@@ -8480,7 +8756,10 @@
               ]
             ]
           },
-          "media": null
+          "media": {
+            "card": "date_folders_item",
+            "options": []
+          }
         },
         {
           "path": [
@@ -8526,7 +8805,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "sd_volume_name_item",
+            "options": []
+          }
         }
       ]
     },
@@ -8768,7 +9050,13 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "usb_debug_item",
+            "options": [
+              "ON",
+              "OFF"
+            ]
+          }
         },
         {
           "path": [
@@ -8815,7 +9103,13 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "build_overlay_item",
+            "options": [
+              "OFF",
+              "ON"
+            ]
+          }
         },
         {
           "path": [
@@ -8848,7 +9142,10 @@
             "inspired": [],
             "thanks": []
           },
-          "media": null
+          "media": {
+            "card": "bug_report_shortcut",
+            "options": []
+          }
         },
         {
           "path": [
