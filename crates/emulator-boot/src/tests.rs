@@ -1095,11 +1095,12 @@ fn iris_motor_uses_the_body_mechanical_stops_beyond_the_optical_table() {
     );
 }
 
-/// Builds only a run's GPIO and SPI1 nodes, writes `gpio` (port, register
-/// value) pairs, programs SPI1's control and configuration words and shifts
-/// `word`, returning the SPI controller's refusal.
-fn spi1_shift(
+/// Builds only a run's GPIO and `serial_spi<channel>` nodes, writes `gpio`
+/// (port, register value) pairs, programs the channel's control and
+/// configuration words and shifts `word`, returning the SPI controller's refusal.
+fn spi_shift(
     spec: &Prepared,
+    channel: u64,
     gpio: &[(u64, u64)],
     control: u64,
     configuration: u64,
@@ -1125,10 +1126,11 @@ fn spi1_shift(
         fn record(&mut self, _: Record) {}
     }
     const GPIO: u64 = 0xfff89000;
-    const SPI1: u64 = 0xfff84040;
+    let base = 0xfff84000 + channel * 0x40;
+    let name = format!("serial_spi{channel}");
     let mut document = spec.devices_value.clone();
     document["nodes"].as_array_mut().unwrap().retain(|n| {
-        ["irq0", "irq1", "clocks", "serial_gpio", "serial_spi1"]
+        ["irq0", "irq1", "clocks", "serial_gpio", name.as_str()]
             .contains(&n["name"].as_str().unwrap())
     });
     fujimod_emulator_exr2_board::register_board_builder();
@@ -1141,7 +1143,7 @@ fn spi1_shift(
             &mut RefuseAdapters,
         )
         .unwrap();
-    let (gpio_id, spi) = (built.node_ids["serial_gpio"], built.node_ids["serial_spi1"]);
+    let (gpio_id, spi) = (built.node_ids["serial_gpio"], built.node_ids[name.as_str()]);
     let mut host = Clock(0);
     let mut access = |id: usize, address: u64, value: u64| {
         let mut cx = Cx::new(&mut host, 0, 0, id);
@@ -1153,9 +1155,9 @@ fn spi1_shift(
     for &(port, value) in gpio {
         assert_eq!(access(gpio_id, GPIO + port * 0x40, value), None);
     }
-    assert_eq!(access(spi, SPI1, control), None);
-    assert_eq!(access(spi, SPI1 + 4, configuration), None);
-    access(spi, SPI1 + 0x1c, word)
+    assert_eq!(access(spi, base, control), None);
+    assert_eq!(access(spi, base + 4, configuration), None);
+    access(spi, base + 0x1c, word)
 }
 
 #[test]
@@ -1164,8 +1166,9 @@ fn serial_spi1_refuses_a_shift_with_both_chip_selects_low() {
     // Drive the panel select (GPIO11/3) and the shared register-endpoint
     // select (GPIO12/3), then shift a word in one endpoint's transport.
     let shift = |panel_high: bool, configuration: u64, word: u64| {
-        spi1_shift(
+        spi_shift(
             &spec,
+            1,
             &[(11, 1 << 19 | u64::from(panel_high) << 3), (12, 1 << 19)],
             0xe0,
             configuration,
@@ -1190,11 +1193,25 @@ fn xe2s_viewfinder_panel_accepts_stock_eye_sensor_switch_words() {
     // configuration 0x18.
     let spec = prepare("xe2s-111", &[]).unwrap();
     assert_eq!(
-        spi1_shift(&spec, &[(11, 1 << 17)], 0xe0, 0x18, 0x1234),
+        spi_shift(&spec, 1, &[(11, 1 << 17)], 0xe0, 0x18, 0x1234),
         None
     );
     assert!(
-        spi1_shift(&spec, &[(11, 1 << 17 | 1 << 1)], 0xe0, 0x18, 0x1234)
+        spi_shift(&spec, 1, &[(11, 1 << 17 | 1 << 1)], 0xe0, 0x18, 0x1234)
+            .unwrap()
+            .contains("no attached SPI route")
+    );
+}
+
+#[test]
+fn xt10_viewfinder_panel_accepts_stock_register_words() {
+    // X-T10 1.31 stock opens serial port 5 for the viewfinder panel: channel 3,
+    // GPIO6/5 low, control 0xf0 and configuration 6. A word holds the panel's
+    // register number in its low byte and the value in its high byte.
+    let spec = prepare("xt10-131", &[]).unwrap();
+    assert_eq!(spi_shift(&spec, 3, &[(6, 1 << 21)], 0xf0, 6, 0x0180), None);
+    assert!(
+        spi_shift(&spec, 3, &[(6, 1 << 21 | 1 << 5)], 0xf0, 6, 0x0180)
             .unwrap()
             .contains("no attached SPI route")
     );

@@ -668,6 +668,58 @@
               "rom",
               "loader"
             ],
+            "dependencies": [
+              "serial_gpio"
+            ],
+            "name": "serial_spi3",
+            "windows": [
+              {
+                "base": 4294459584,
+                "size": 32
+              }
+            ],
+            "model": {
+              "kind": "spi-controller",
+              "routes": [
+                {
+                  "endpoint": {
+                    "kind": "panel",
+                    "options": {
+                      "used_mask": 65535
+                    }
+                  },
+                  "gpio": "serial_gpio",
+                  "options": {
+                    "base": 4294459584,
+                    "queue": "single",
+                    "selection": [
+                      {
+                        "high": false,
+                        "pin": {
+                          "pin": 5,
+                          "port": 6
+                        }
+                      }
+                    ],
+                    "transfer_ticks": 4,
+                    "transports": [
+                      {
+                        "bits": 16,
+                        "configuration": 6,
+                        "control": 240,
+                        "receive": false
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
             "dependencies": [],
             "name": "dram_controller",
             "windows": [
