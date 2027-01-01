@@ -228,6 +228,81 @@ fn gfx_panel_dma_completes_without_other_bus_traffic() {
 }
 
 #[test]
+fn panel_pacing_follows_its_pad_without_other_bus_traffic() {
+    const FUNCTIONS: u64 = GPIO + 11 * 0x40 + 0xc; // Port 11, pins 0 to 7.
+    const MASK: u64 = 3 << (16 + 6); // Write enable for pin 3's function.
+    const PERIOD_NS: u64 = 16_666_667;
+
+    let resolved = ResolvedConfiguration::bundled("xh2s-730").unwrap();
+    let mut windows =
+        crate::boot::device_windows(&resolved, &crate::boot::catalog_dram(&resolved)).unwrap();
+    windows.retain(|w| {
+        matches!(
+            w.kind.as_str(),
+            "gpio" | "general-dma" | "dma-address-high" | "dma-request-routing" | "input-capture"
+        )
+    });
+    let pins = Pins::shared();
+    let mut graph = DeviceGraph::new();
+    graph
+        .register(
+            GPIO,
+            0x1000,
+            Box::new(Gpio::new(GPIO, pins.clone(), false, vec![]).unwrap()),
+        )
+        .unwrap();
+    register_all(
+        &mut graph,
+        &windows,
+        Some(4),
+        pins,
+        Default::default(),
+        None,
+    )
+    .unwrap();
+    let mut bus = Bus::from_graph_one_bus(Mode::Strict, graph).unwrap();
+    let mut host = RecordingHost::default();
+    let mut deadlines = BTreeMap::new();
+    let mut run = |bus: &mut Bus, host: &mut RecordingHost, until: u64| {
+        loop {
+            for (id, at) in bus.changed_deadlines(host.now) {
+                match at {
+                    Some(at) => deadlines.insert(id, at),
+                    None => deadlines.remove(&id),
+                };
+            }
+            let Some((&id, &at)) = deadlines.iter().min_by_key(|&(_, &at)| at) else {
+                break;
+            };
+            if at > until {
+                break;
+            }
+            deadlines.remove(&id);
+            host.now = at;
+            bus.event(host, id, None).unwrap();
+        }
+        host.now = until;
+    };
+    let edge = [(108, true), (108, false)];
+
+    run(&mut bus, &mut host, PERIOD_NS / 2);
+    assert!(host.irqs.is_empty());
+    // Only the pad changes: nothing accesses the capture block or its DMA.
+    bus.access(&mut host, 0, 0, FUNCTIONS, 4, Some(MASK | 3 << 6))
+        .unwrap();
+    run(&mut bus, &mut host, PERIOD_NS - 1);
+    assert!(host.irqs.is_empty());
+    run(&mut bus, &mut host, PERIOD_NS);
+    assert_eq!(host.irqs, edge);
+    run(&mut bus, &mut host, 2 * PERIOD_NS);
+    assert_eq!(host.irqs, [edge, edge].concat());
+    bus.access(&mut host, 0, 0, FUNCTIONS, 4, Some(MASK))
+        .unwrap();
+    run(&mut bus, &mut host, 4 * PERIOD_NS);
+    assert_eq!(host.irqs, [edge, edge].concat());
+}
+
+#[test]
 fn a53_software_dma_completion_is_per_channel_and_acknowledged() {
     let mut f = Fixture::with_dma(json!({"companion_irq_base":83,"a53_irq_base":237}));
     let bank = 0xff930000;
