@@ -490,12 +490,12 @@
         {
           "id": "camera-debug-card",
           "title": "Debug access enabled by an SD boot gate card",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-normal",
           "title": "FF80 answers in normal mode",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-restart",
@@ -505,12 +505,12 @@
         {
           "id": "camera-menu",
           "title": "Menus driven over FF80",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-mods",
           "title": "FujiMod runs from RAM",
-          "result": "not-run"
+          "result": "pass"
         }
       ],
       "steps": [
@@ -593,17 +593,17 @@
           "id": "camera-debug-card",
           "label": "Debug access enabled by an SD boot gate card",
           "stage": "camera-debug-card",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "camera-normal",
           "label": "FF80 answers in normal mode",
           "stage": "camera-normal",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "camera-restart",
@@ -617,18 +617,18 @@
           "id": "camera-menu",
           "label": "Menus driven over FF80",
           "stage": "camera-menu",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
           "id": "camera-mods",
           "label": "FujiMod runs from RAM",
           "stage": "camera-mods",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         }
       ]
