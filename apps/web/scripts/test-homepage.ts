@@ -107,7 +107,7 @@ for (const engine of [chromium, webkit]) {
         1,
         'The home page links to the full release notes',
       );
-      await page.locator('.home-release-notes summary').click();
+      await page.locator('.home-release-notes > details > summary').click();
       await page.locator('.home-release-notes .release-notes').waitFor();
       assert.ok(
         await page
@@ -124,7 +124,7 @@ for (const engine of [chromium, webkit]) {
       assert.ok(title);
       assert.equal(
         await page
-          .locator('.home-release-notes .release-notes h4')
+          .locator('.home-release-notes .release-notes :is(h3, h4)')
           .getByText(title, { exact: true })
           .count(),
         0,
@@ -231,6 +231,10 @@ for (const engine of [chromium, webkit]) {
       ]) {
         const link = page.locator(selector).first();
         if (!(await link.count())) continue;
+        await link.evaluate((element) => {
+          for (let parent = element.parentElement; parent; parent = parent.parentElement)
+            if (parent instanceof HTMLDetailsElement) parent.open = true;
+        });
         const href = await link.getAttribute('href');
         if (mobile) await link.tap();
         else await link.hover();

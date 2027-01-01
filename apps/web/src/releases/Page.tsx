@@ -12,7 +12,7 @@ import { SiteFrame } from '../ui/SiteFrame';
 import '../home/site.css';
 import {
   buildDownloadPath,
-  dailyNotes,
+  groupNotes,
   groupReleases,
   releaseDay,
   type ReleaseGroup,
@@ -214,10 +214,7 @@ export default function ReleasePage(props: { tag: string }) {
                   <Show when={!daily()}>
                     <h2>Release notes</h2>
                   </Show>
-                  <ReleaseNotes
-                    title={'Fujimod ' + info().version}
-                    text={daily() ? dailyNotes(info()) : info().builds[0].notes}
-                  />
+                  <ReleaseNotes title={'Fujimod ' + info().version} text={groupNotes(info())} />
                 </article>
                 <Show when={daily()}>
                   <Builds group={info()} />

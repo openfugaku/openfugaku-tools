@@ -1,6 +1,6 @@
 import { render } from '@solidjs/web';
 import { afterEach, expect, test } from 'vite-plus/test';
-import { ReleaseNotes } from './ReleaseNotes';
+import { cameraGroups, ReleaseNotes } from './ReleaseNotes';
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
@@ -86,4 +86,28 @@ test('uses the manual-notes destination and suppresses just the matching release
   );
   expect(host.querySelectorAll('a')).toHaveLength(1);
   expect(host.textContent).toContain('Retired feature');
+});
+
+test('long lists are grouped by camera, shared changes first, without losing an item', () => {
+  const shared = Array.from({ length: 11 }, (_, i) => `Shared ${i}`);
+  expect(cameraGroups([...shared, 'Short. (X70)'].slice(1))).toBeUndefined();
+  expect(cameraGroups([...shared, 'Save (RAW)', 'Same for all.'])).toBeUndefined();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const items = ['One. (X70)', 'Two. (X70, X-E2)', ...shared, 'Save (RAW)', 'Three. (X70)'];
+  dispose = render(
+    () => (
+      <ReleaseNotes
+        text={'Cameras: X70, X-E2, X-E2S.\n\n## Fixed\n\n' + items.map((i) => '- ' + i).join('\n')}
+      />
+    ),
+    host,
+  );
+  expect([...host.querySelectorAll('summary')].map((s) => s.textContent)).toEqual([
+    'X70, X-E2, X-E2S 12',
+    'X70, X-E2 1',
+    'X70 2',
+  ]);
+  expect(host.querySelectorAll('li')).toHaveLength(items.length);
+  expect(host.querySelector('details:last-of-type li')?.textContent).toBe('One.');
 });
