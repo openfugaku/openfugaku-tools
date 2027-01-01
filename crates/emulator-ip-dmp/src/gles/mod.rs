@@ -413,6 +413,23 @@ impl Engine {
     pub fn written_ranges(&self) -> &[(u64, usize)] {
         &self.written_ranges
     }
+    /// Extract only the stores a device should schedule for DMA at completion.
+    /// A full target snapshot also contains the untouched inputs to the draw.
+    pub fn dma_writes(&self, snapshots: &Snapshots) -> Result<Snapshots, String> {
+        self.written_ranges()
+            .iter()
+            .map(|&(address, length)| {
+                let bytes = snapshots
+                    .iter()
+                    .find_map(|(base, data)| {
+                        let offset = usize::try_from(address.checked_sub(*base)?).ok()?;
+                        data.get(offset..)?.get(..length)
+                    })
+                    .ok_or("DMP write range outside target snapshot")?;
+                Ok((address, bytes.to_vec()))
+            })
+            .collect()
+    }
     /// Draw calls and covered fragments of the most recent successful list.
     pub fn workload(&self) -> Workload {
         self.workload

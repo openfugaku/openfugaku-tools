@@ -887,10 +887,13 @@ fn completion_ranges_preserve_concurrent_pixels_and_masked_channels() {
             [0., 0.75, 0., 1.],
         ] {
             upload(&mut words, 0x433, &packed(position), true);
-            upload(&mut words, 0x433, &packed([0.; 4]), true);
+            // The XPP clear color lies one f32 step below half a byte.
+            upload(&mut words, 0x433, &packed([float24(0x360101); 4]), true);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if assert_host_gpu_matches_cpu(&words, |_, length| vec![0; length]).is_none() {
+        if assert_host_gpu_matches_cpu_tolerating(&words, |_, length| vec![0; length], |_| false)
+            .is_none()
+        {
             return;
         }
         let mut engine = Engine::default();
@@ -900,19 +903,41 @@ fn completion_ranges_preserve_concurrent_pixels_and_masked_channels() {
         assert_eq!(snapshots.len(), 1);
         assert!(snapshots[0].1.iter().all(|&byte| byte == 0));
         let ranges = engine.written_ranges();
-        assert_eq!(
-            ranges.iter().map(|(_, n)| n).sum::<usize>(),
-            288 * if mask == 15 { 4 } else { 1 }
-        );
-        // Another producer changes memory after submission and before the
-        // completion commits. Equal-valued GPU stores still take effect;
-        // untouched pixels and disabled channels retain the later write.
-        let mut memory = vec![0x5a; 32 * 32 * 4];
+        let bytes: usize = ranges.iter().map(|(_, n)| n).sum();
+        assert_eq!(bytes, 288 * if mask == 15 { 4 } else { 1 });
+
+        // Submit this same list through the device. Another producer writes
+        // the target between submission and the scheduled DMA completion.
+        use crate::smaph::{PixmapReadback, Renderer};
+        use fujimod_emulator_devices::{Cx, Device, test_host::recording::RecordingHost};
+        let base = 0xff93c000;
+        let mut renderer = Renderer::new(base, 92, PixmapReadback::RotatesChannels).unwrap();
+        let mut host = RecordingHost {
+            ram_base: COLOR_TARGET,
+            ram: vec![0; 32 * 32 * 4],
+            ..Default::default()
+        };
+        let command = COLOR_TARGET + host.ram.len() as u64;
+        host.ram
+            .extend(words.iter().flat_map(|word| word.to_le_bytes()));
+        for (offset, value) in [
+            (0x20e8, command / 8),
+            (0x20e0, words.len() as u64 / 2),
+            (0x20f0, 1),
+        ] {
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            renderer.write(&mut cx, base + offset, 4, value);
+            assert!(cx.refusal().is_none());
+        }
+        let (_, at, token) = host.events.pop().unwrap();
+        assert_eq!(at, 1000 + 5 * bytes as u64);
+        host.ram[..32 * 32 * 4].fill(0x5a);
+        host.now = at;
+        renderer.event(&mut Cx::new(&mut host, 0, 0, 0), token);
+        let memory = &host.ram[..32 * 32 * 4];
         let mut written = vec![false; memory.len()];
         for &(address, length) in ranges {
-            let offset = (address - 0x10000) as usize;
-            memory[offset..offset + length]
-                .copy_from_slice(&snapshots[0].1[offset..offset + length]);
+            let offset = (address - COLOR_TARGET) as usize;
             written[offset..offset + length].fill(true);
             if mask == 1 {
                 assert_eq!((length, offset % 4), (1, 3));

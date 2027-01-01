@@ -829,25 +829,11 @@ impl CommandProcessor {
                 let snapshots = self.gles.apply_webgpu_result(result).map_err(Unsupported)?;
                 let output: DmaOutput = self
                     .gles
-                    .written_ranges()
-                    .iter()
-                    .map(|&(address, length)| {
-                        let (base, snapshot) = snapshots
-                            .iter()
-                            .find(|(base, bytes)| {
-                                *base <= address
-                                    && address + length as u64 <= *base + bytes.len() as u64
-                            })
-                            .ok_or_else(|| {
-                                Unsupported("DMP write range outside target snapshot".into())
-                            })?;
-                        let offset = (address - base) as usize;
-                        Ok((
-                            address,
-                            Arc::new(snapshot[offset..offset + length].to_vec()),
-                        ))
-                    })
-                    .collect::<Result<_>>()?;
+                    .dma_writes(&snapshots)
+                    .map_err(Unsupported)?
+                    .into_iter()
+                    .map(|(address, bytes)| (address, Arc::new(bytes)))
+                    .collect();
                 let bytes = output
                     .iter()
                     .map(|(_, data)| data.len() as u64)
@@ -1111,7 +1097,7 @@ impl CommandProcessor {
         }
         self.cpu_raster_calls += 1;
         let ram_bytes = self.ram_bytes;
-        let output = self
+        let snapshots = self
             .gles
             .execute(&words, &mut |address, length| {
                 let address = address & !0x40000000;
@@ -1124,23 +1110,7 @@ impl CommandProcessor {
                 host.read(cpu, address, length as u64)
             })
             .map_err(Unsupported)?;
-        // Raster snapshots include untouched destination pixels. Commit only
-        // actual color/depth writes so concurrent accesses elsewhere survive.
-        let output: Vec<(u64, Vec<u8>)> = self
-            .gles
-            .written_ranges()
-            .iter()
-            .map(|&(address, length)| {
-                let (base, snapshot) = output
-                    .iter()
-                    .find(|(base, bytes)| {
-                        *base <= address && address + length as u64 <= *base + bytes.len() as u64
-                    })
-                    .ok_or_else(|| Unsupported("DMP write range outside target snapshot".into()))?;
-                let offset = (address - base) as usize;
-                Ok((address, snapshot[offset..offset + length].to_vec()))
-            })
-            .collect::<Result<_>>()?;
+        let output = self.gles.dma_writes(&snapshots).map_err(Unsupported)?;
         let count = output.iter().map(|(_, b)| b.len() as u64).sum::<u64>();
         let workload = self.gles.workload();
         let delay = self.gles_latency.ticks(&workload);
