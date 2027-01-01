@@ -136,7 +136,8 @@ The public release assets remain addressable by their commit.
 `crates/pixel-shift` for macOS on Apple silicon and Intel, Windows x64 and Linux
 x64, runs its and `multishot`'s tests on each with the program that is then
 packed, and starts the packed program there. The checks run it when one of the
-two crates, its packing script, the checks or the tool versions changed.
+two crates, its packing script, the checks, the tool versions, `Cargo.toml` or
+`Cargo.lock` changed.
 
 To publish it, a maintainer starts
 [Pixel shift release](.github/workflows/pixel-shift-release.yml) on `main` with a

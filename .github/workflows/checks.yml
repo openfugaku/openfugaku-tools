@@ -232,7 +232,7 @@ jobs:
           run=true
           if [ -n "$BASE" ] && git diff --quiet "$BASE" HEAD -- crates/pixel-shift crates/multishot \
             scripts/distribution/pixel_shift.py .github/workflows/checks.yml \
-            .github/workflows/pixel-shift-build.yml mise.toml ':!*.md'; then run=false; fi
+            .github/workflows/pixel-shift-build.yml mise.toml Cargo.toml Cargo.lock ':!*.md'; then run=false; fi
           echo "run=$run" | tee -a "$GITHUB_OUTPUT"
 
   companion-core:
