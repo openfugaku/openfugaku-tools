@@ -66,6 +66,7 @@
       "title": "System & Storage",
       "pages": [
         "check-for-updates",
+        "companion-app-setup",
         "boot-setup",
         "sd-card-folders-and-names",
         "power-management",
@@ -78,7 +79,7 @@
     "starting-fujimod": {
       "title": "Starting Fujimod",
       "summary": "Start Fujimod from the SD card.",
-      "introduction": "1. Download the SD card files for your camera. Unzip them to the top level of a FAT32 SD card.\n2. Switch the camera off and insert the SD card. Remove and reinsert the battery to make sure the camera is fully off.\n3. Hold the buttons for your camera while turning the power switch ON. Release them once the switch is in the ON position.\n\n- **X70** — center of the command control + Movie-record button / Function button (Fn1)\n- **X-E2** — center of the command dial + Function button (Fn7)\n- **X-E2S** — center of the command dial + Function button (Fn7)\n\nLook for the Fujimod name in the upper-left corner of the display.",
+      "introduction": "1. Download the SD card files for your camera. Unzip them to the top level of a FAT32 SD card.\n2. Switch the camera off and insert the SD card. Remove and reinsert the battery to make sure the camera is fully off.\n3. Hold the buttons for your camera while turning the power switch ON. Release them once the switch is in the ON position.\n\n- **X70** — center of the command control + Movie-record button / Function button (Fn1)\n- **X-E2** — center of the command dial + Function button (Fn7)\n- **X-E2S** — center of the command dial + Function button (Fn7)\n- **X-T4** — Fn1 button + center of the rear command dial\n- **X-E5** — center of the front command dial + center of the rear command dial\n- **X-S10** — Q (quick menu) button + Movie recording button\n- **X-T20** — center of the rear command dial + Delete button\n\nLook for the Fujimod name in the upper-left corner of the display.",
       "sections": [
         {
           "title": "Recommended Settings",
@@ -87,6 +88,10 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ]
         }
@@ -110,6 +115,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -121,7 +129,7 @@
             [
               "SET-UP",
               "FUJIMOD SET-UP",
-              "CHANGE",
+              "BOOT MODE",
               "BACK UP INTERNAL DATA"
             ]
           ],
@@ -148,6 +156,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -186,6 +197,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -216,6 +228,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -247,6 +262,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -278,6 +295,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -309,6 +329,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -344,7 +367,10 @@
           "stock": true,
           "anchor": "shooting-menu--photometry",
           "cameras": [
+            "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -415,12 +441,7 @@
             ],
             "thanks": []
           },
-          "media": {
-            "card": "photometry",
-            "options": [
-              "RAW HIGHLIGHT"
-            ]
-          }
+          "media": null
         }
       ]
     },
@@ -502,10 +523,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "af_range_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -547,10 +565,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "af_miss_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -562,6 +577,8 @@
           "stock": false,
           "anchor": "shooting-menu--mf-snap-focus",
           "cameras": [
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -581,10 +598,7 @@
             ],
             "thanks": []
           },
-          "media": {
-            "card": "snap_menu_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -596,6 +610,8 @@
           "stock": false,
           "anchor": "shooting-menu--zone-focus",
           "cameras": [
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -618,19 +634,21 @@
             "SHOOTING MENU",
             "ZONE FOCUS"
           ],
-          "title": "ZONE READOUT",
+          "title": "DISTANCE READOUT",
           "kind": "value",
           "order": 0,
           "stock": false,
-          "anchor": "shooting-menu--zone-focus--zone-readout",
+          "anchor": "shooting-menu--zone-focus--distance-readout",
           "cameras": [
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
             [
               "SHOOTING MENU",
               "ZONE FOCUS",
-              "ZONE READOUT"
+              "DISTANCE READOUT"
             ]
           ],
           "summary": "Show the focus distance and the near and far limits of acceptable sharpness for the current aperture.",
@@ -653,10 +671,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "zone_readout_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -669,6 +684,8 @@
           "stock": false,
           "anchor": "shooting-menu--zone-focus--show-in-af",
           "cameras": [
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -698,29 +715,28 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "zone_in_af_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
             "SHOOTING MENU",
             "ZONE FOCUS"
           ],
-          "title": "CIRCLE OF CONFUSION",
+          "title": "SHARPNESS STANDARD",
           "kind": "value",
           "order": 2,
           "stock": false,
-          "anchor": "shooting-menu--zone-focus--circle-of-confusion",
+          "anchor": "shooting-menu--zone-focus--sharpness-standard",
           "cameras": [
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
             [
               "SHOOTING MENU",
               "ZONE FOCUS",
-              "CIRCLE OF CONFUSION"
+              "SHARPNESS STANDARD"
             ]
           ],
           "summary": "Choose how strictly sharpness is judged. STRICT narrows the zone, for large prints or close viewing.",
@@ -743,10 +759,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "zone_coc_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -759,6 +772,8 @@
           "stock": false,
           "anchor": "shooting-menu--zone-focus--units",
           "cameras": [
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -788,10 +803,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "zone_units_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -865,7 +877,6 @@
           "stock": false,
           "anchor": "set-up--button-dial-setting--ae-af-lock-mode",
           "cameras": [
-            "X-E2",
             "X-E2S",
             "X70"
           ],
@@ -896,8 +907,6 @@
           "stock": false,
           "anchor": "set-up--button-dial-setting--ae-af-lock-button",
           "cameras": [
-            "X-E2",
-            "X-E2S",
             "X70"
           ],
           "paths": [
@@ -935,6 +944,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -965,6 +977,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -1076,10 +1091,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "shape_aspect_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -1094,6 +1106,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -1110,10 +1125,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "shape_aspect_ratios_editor",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -1129,6 +1141,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -1161,6 +1176,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -1212,10 +1230,7 @@
               ]
             ]
           },
-          "media": {
-            "card": "shape_surround_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -1230,6 +1245,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -1283,10 +1300,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "shape_desqueeze_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -1301,6 +1315,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -1330,10 +1347,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "shape_jpeg_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -1348,6 +1362,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -1530,10 +1547,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "shape_guideline_item",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
@@ -1586,10 +1600,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "digital_tele_conv",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
@@ -1604,12 +1615,10 @@
           ],
           "title": "SOFTWARE ND",
           "kind": "value",
-          "order": 421,
+          "order": 4345,
           "stock": false,
           "anchor": "drive--software-nd",
           "cameras": [
-            "X-E2",
-            "X-E2S",
             "X70"
           ],
           "paths": [
@@ -1666,10 +1675,7 @@
             ],
             "thanks": []
           },
-          "media": {
-            "card": "software_nd_item",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
@@ -1689,6 +1695,8 @@
           "anchor": "shooting-menu--interval-timer-shooting",
           "cameras": [
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -1704,10 +1712,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "interval_timer_shooting",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
@@ -1728,6 +1733,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -1758,6 +1766,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -1789,6 +1800,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -1820,6 +1834,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -1850,6 +1867,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -1858,7 +1878,7 @@
               "FILM SIMULATION"
             ]
           ],
-          "summary": "Adds ETERNA, Classic Negative calibrated for the X70, Neutral and approximations of three film simulations from newer cameras, and films saved on the memory card. Monochrome and SEPIA move to the end of the list.",
+          "summary": "Adds ETERNA, Classic Negative, Neutral and approximations of three film simulations from newer cameras, and films saved on the memory card. Monochrome and SEPIA move to the end of the list.",
           "options": [
             {
               "label": "ETERNA/CINEMA",
@@ -1902,10 +1922,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "film_simulation",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -1919,6 +1936,10 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -1934,10 +1955,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "hide_films_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -1986,6 +2004,14 @@
             "thanks": []
           },
           "media": null
+        },
+        {
+          "title": "LUT Live Preview",
+          "markdown": "Apply the selected LUT to live view.\n\nMenu: **SHOOTING MENU > LUT Live Preview**",
+          "cameras": [
+            "X-T20"
+          ],
+          "anchor": "lut-live-preview"
         }
       ]
     },
@@ -2021,10 +2047,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "film_editor_item",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
@@ -2045,6 +2068,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -2060,10 +2084,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "monochromatic_color_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -2078,6 +2099,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -2209,10 +2231,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "monochromatic_warm_cool_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -2227,6 +2246,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -2358,10 +2378,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "monochromatic_magenta_green_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -2375,6 +2392,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -2409,10 +2427,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "color_chrome_effect_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -2426,6 +2441,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -2460,10 +2476,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "color_chrome_blue_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -2477,6 +2490,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -2511,10 +2526,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "smooth_skin_item",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
@@ -2535,6 +2547,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -2575,10 +2588,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "d_range_priority_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -2592,6 +2602,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -2607,10 +2619,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "tone_curve_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -2624,6 +2633,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -2653,6 +2664,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -2723,10 +2735,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "3",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
@@ -2747,6 +2756,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
             "X70"
           ],
           "paths": [
@@ -2777,6 +2787,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
             "X70"
           ],
           "paths": [
@@ -2812,10 +2823,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "film_grain_graininess_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -2830,6 +2838,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
             "X70"
           ],
           "paths": [
@@ -2859,40 +2868,6 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "film_grain_size_item",
-            "options": []
-          }
-        },
-        {
-          "path": [
-            "SHOOTING MENU",
-            "GRAIN EFFECT"
-          ],
-          "title": "TEXTURE",
-          "kind": "value",
-          "order": 2,
-          "stock": false,
-          "anchor": "shooting-menu--grain-effect--texture",
-          "cameras": [
-            "X-E2",
-            "X-E2S",
-            "X70"
-          ],
-          "paths": [
-            [
-              "SHOOTING MENU",
-              "GRAIN EFFECT",
-              "TEXTURE"
-            ]
-          ],
-          "summary": "Choose the texture of the grain applied to the image.",
-          "options": [],
-          "credits": {
-            "premiere": false,
-            "inspired": [],
-            "thanks": []
-          },
           "media": null
         },
         {
@@ -2907,6 +2882,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -2989,10 +2965,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "clarity_item",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
@@ -3013,6 +2986,10 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -3043,6 +3020,10 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -3090,18 +3071,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "halation_strength_item",
-            "options": [],
-            "frame": {
-              "screen_height": 0.5,
-              "min_height": 400,
-              "focus": [
-                0.2,
-                0.21
-              ]
-            }
-          }
+          "media": null
         },
         {
           "path": [
@@ -3116,6 +3086,10 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -3151,18 +3125,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "halation_color_item",
-            "options": [],
-            "frame": {
-              "screen_height": 0.5,
-              "min_height": 400,
-              "focus": [
-                0.2,
-                0.21
-              ]
-            }
-          }
+          "media": null
         },
         {
           "path": [
@@ -3177,6 +3140,10 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -3212,18 +3179,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "halation_size_item",
-            "options": [],
-            "frame": {
-              "screen_height": 0.5,
-              "min_height": 400,
-              "focus": [
-                0.2,
-                0.21
-              ]
-            }
-          }
+          "media": null
         },
         {
           "path": [
@@ -3237,6 +3193,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3267,6 +3226,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3302,10 +3264,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "light_leaks_level_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -3320,6 +3279,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3355,10 +3317,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "light_leaks_color_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -3373,6 +3332,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3402,10 +3364,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "light_leaks_expired_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -3419,6 +3378,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3449,6 +3411,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3478,10 +3443,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "borders_enabled_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -3496,6 +3458,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3543,10 +3508,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "borders_style_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -3560,6 +3522,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3588,10 +3553,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "negative_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -3605,6 +3567,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3620,10 +3585,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "date_stamp_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -3638,6 +3600,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3667,10 +3632,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "date_stamp_on_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -3685,6 +3647,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3720,10 +3685,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "date_stamp_style_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -3738,6 +3700,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3779,10 +3744,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "date_stamp_format_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -3797,6 +3759,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3826,10 +3791,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "date_stamp_corner_item",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
@@ -3850,6 +3812,10 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -3862,13 +3828,13 @@
           "options": [
             {
               "label": "+2",
-              "summary": "Luma noise reduction 1.7× that of 0 up to ISO 1600, 1.3× at ISO 6400. Turns off the rounding dither.",
+              "summary": "Luma noise reduction 1.7× that of 0 up to ISO 1600, 1.3× at ISO 6400.",
               "stock": true,
               "credits": null
             },
             {
               "label": "+1",
-              "summary": "Luma noise reduction 1.4× that of 0 up to ISO 1600, 1.2× at ISO 6400. Turns off the rounding dither.",
+              "summary": "Luma noise reduction 1.4× that of 0 up to ISO 1600, 1.2× at ISO 6400.",
               "stock": true,
               "credits": null
             },
@@ -3886,13 +3852,13 @@
             },
             {
               "label": "-2",
-              "summary": "Luma noise reduction off up to ISO 640, 0.4× that of 0 at ISO 6400. The luma texture filter and the demosaic still smooth fine detail.",
+              "summary": "Luma noise reduction off up to ISO 640, 0.4× that of 0 at ISO 6400. Fine detail is still smoothed slightly.",
               "stock": true,
               "credits": null
             },
             {
               "label": "LUMA NR OFF",
-              "summary": "Turns off luma noise reduction, including the texture filter and demosaic smoothing that −2 keeps. Color noise reduction stays as at −2.",
+              "summary": "Turns off luma noise reduction, including the smoothing of fine detail that −2 keeps. Color noise reduction stays as at −2.",
               "stock": false,
               "credits": null
             },
@@ -3920,18 +3886,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "noise_reduction",
-            "options": [],
-            "frame": {
-              "screen_height": 0.5,
-              "min_height": 400,
-              "focus": [
-                0.56,
-                0.45
-              ]
-            }
-          }
+          "media": null
         }
       ]
     },
@@ -3952,6 +3907,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3967,10 +3925,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "image_size",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -3984,6 +3939,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4042,12 +4000,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "image_quality",
-            "options": [
-              "ULTRAFINE"
-            ]
-          }
+          "media": null
         },
         {
           "path": [
@@ -4061,6 +4014,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -4091,6 +4047,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -4122,6 +4081,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -4153,6 +4115,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -4184,6 +4149,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -4215,6 +4183,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -4244,7 +4215,8 @@
           "stock": false,
           "anchor": "set-up--save-data-set-up--raw-crop-file",
           "cameras": [
-            "X-E2",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4262,6 +4234,14 @@
             "thanks": []
           },
           "media": null
+        },
+        {
+          "title": "PIXEL SHIFT",
+          "markdown": "One press takes 20 photos with half-pixel sensor moves between them, for a program on a computer to merge.\n\nSTART chooses the position of the drive dial, ADV. or HDR, at which the shutter button takes a set. PIXEL SHIFT and FOCUS STACK can also be put on any function button.\n\nMenu: **SHOOTING SETTING > PIXEL SHIFT**",
+          "cameras": [
+            "X-T4"
+          ],
+          "anchor": "pixel-shift"
         }
       ]
     },
@@ -4310,10 +4290,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "pixel_map_item",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
@@ -4334,6 +4311,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4364,6 +4342,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4395,6 +4374,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4426,6 +4406,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
             "X70"
           ],
           "paths": [
@@ -4457,6 +4438,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4488,6 +4471,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4557,10 +4541,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "recipe_qr_detect_when_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -4582,17 +4563,14 @@
               "EDIT/SAVE CUSTOM SETTING"
             ]
           ],
-          "summary": "Store up to 255 custom settings (aka recipes) in your LIBRARY on the SD card. Move settings to your FAVORITES (C1-C7) for quick access. Download and share recipes in JSON format, browse BY AUTHOR and remix the original to make it your own. Yes, custom settings now include WHITE BALANCE SHIFT.",
+          "summary": "Store up to 255 custom settings, or recipes, in your LIBRARY on the SD card. Move settings to your FAVORITES (C1-C7) for quick access. Download and share recipes in JSON format, browse BY AUTHOR and remix the original to make it your own. Each custom setting includes WHITE BALANCE SHIFT.",
           "options": [],
           "credits": {
             "premiere": false,
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "recipes_library",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -4607,6 +4585,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4639,6 +4619,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4672,6 +4654,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4705,6 +4689,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4737,6 +4723,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4802,6 +4790,8 @@
           "stock": false,
           "anchor": "shooting-menu--edit-save-custom-setting--favorites--show-qr-code",
           "cameras": [
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4834,6 +4824,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4866,6 +4858,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4899,6 +4893,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4932,6 +4928,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4965,6 +4963,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4998,6 +4998,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5031,6 +5033,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5064,6 +5068,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5097,6 +5103,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5130,6 +5138,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5191,10 +5201,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "setting_control",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -5210,6 +5217,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5243,6 +5252,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5276,6 +5287,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5309,6 +5322,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5342,6 +5357,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5375,6 +5392,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5408,6 +5427,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5441,6 +5462,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5474,6 +5497,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5507,6 +5532,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5540,6 +5567,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5572,6 +5601,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5604,6 +5635,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5637,6 +5670,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5676,6 +5711,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5705,10 +5742,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "recipe_exif_item",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
@@ -5728,6 +5762,8 @@
           "anchor": "drive--custom-settings-bkt",
           "cameras": [
             "X-E2",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5756,6 +5792,8 @@
           "anchor": "shooting-menu--custom-settings-bkt",
           "cameras": [
             "X-E2",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5771,17 +5809,14 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "custom_settings_bkt_item",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
     "disposable": {
       "title": "DISPOSABLE",
       "summary": "Shoot a roll with a fixed number of exposures.",
-      "introduction": "Choose a roll length and a recipe, then select **START NEW ROLL**. Playback is available when the roll is complete.",
+      "introduction": "Choose a roll length and a recipe, then select **START NEW ROLL**. Playback is available when the roll is complete.\n\nTo leave a roll, hold DISP/BACK on the shooting display, and select **RESUME ROLL** to go on. **END ROLL & RESET** ends it. With **WIND** on, turn the rear command dial three clicks after each picture.",
       "sections": [
         {
           "path": [
@@ -5795,6 +5830,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5803,7 +5839,7 @@
               "DISPOSABLE CAMERA MODE"
             ]
           ],
-          "summary": "Shoot a roll of 24, 27 or 36 exposures before playback unlocks.",
+          "summary": "Shoot a roll of 12 to 72 exposures before playback unlocks.",
           "options": [],
           "credits": {
             "premiere": false,
@@ -5825,6 +5861,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5834,10 +5871,16 @@
               "ROLL"
             ]
           ],
-          "summary": "Choose the size of the next roll. While a roll is in progress the shooting display counts the exposures left, and PLAYBACK stays locked until the last one. OFF ends a roll in progress.",
+          "summary": "Choose the size of the next roll. While a roll is in progress the shooting display counts the exposures left, and PLAYBACK stays locked until the last one. OFF ends a roll in progress when the menu is closed.",
           "options": [
             {
               "label": "OFF",
+              "summary": null,
+              "stock": false,
+              "credits": null
+            },
+            {
+              "label": "12",
               "summary": null,
               "stock": false,
               "credits": null
@@ -5859,6 +5902,12 @@
               "summary": null,
               "stock": false,
               "credits": null
+            },
+            {
+              "label": "72",
+              "summary": null,
+              "stock": false,
+              "credits": null
             }
           ],
           "credits": {
@@ -5866,10 +5915,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "disposable_roll_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -5884,6 +5930,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5949,10 +5996,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "disposable_recipe_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -5967,6 +6011,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5976,17 +6021,191 @@
               "START NEW ROLL"
             ]
           ],
-          "summary": "Begin a roll of the chosen size with the chosen recipe. The last picture ends the roll: playback unlocks and ROLL COMPLETE shows.",
+          "summary": "Begin a roll of the chosen size, 24 exposures with ROLL OFF, with the chosen recipe. The last picture ends the roll: playback unlocks and ROLL COMPLETE shows.",
           "options": [],
           "credits": {
             "premiere": false,
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "disposable_start_item",
-            "options": []
-          }
+          "media": null
+        },
+        {
+          "path": [
+            "SHOOTING MENU",
+            "DISPOSABLE CAMERA MODE"
+          ],
+          "title": "RESUME ROLL",
+          "kind": "command",
+          "order": 3,
+          "stock": false,
+          "anchor": "shooting-menu--disposable-camera-mode--resume-roll",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X-T20",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SHOOTING MENU",
+              "DISPOSABLE CAMERA MODE",
+              "RESUME ROLL"
+            ]
+          ],
+          "summary": "Run a paused roll again. Hold DISP/BACK on the shooting display to pause a roll: the camera works as usual and the roll keeps its count.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SHOOTING MENU",
+            "DISPOSABLE CAMERA MODE"
+          ],
+          "title": "END ROLL & RESET",
+          "kind": "page",
+          "order": 4,
+          "stock": false,
+          "anchor": "shooting-menu--disposable-camera-mode--end-roll-reset",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X-T20",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SHOOTING MENU",
+              "DISPOSABLE CAMERA MODE",
+              "END ROLL & RESET"
+            ]
+          ],
+          "summary": "End the roll in progress, after a confirmation. The pictures taken stay on the SD card.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SHOOTING MENU",
+            "DISPOSABLE CAMERA MODE",
+            "END ROLL & RESET"
+          ],
+          "title": "CANCEL",
+          "kind": "command",
+          "order": 0,
+          "stock": false,
+          "anchor": "shooting-menu--disposable-camera-mode--end-roll-reset--cancel",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X-T20",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SHOOTING MENU",
+              "DISPOSABLE CAMERA MODE",
+              "END ROLL & RESET",
+              "CANCEL"
+            ]
+          ],
+          "summary": null,
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SHOOTING MENU",
+            "DISPOSABLE CAMERA MODE",
+            "END ROLL & RESET"
+          ],
+          "title": "OK",
+          "kind": "command",
+          "order": 1,
+          "stock": false,
+          "anchor": "shooting-menu--disposable-camera-mode--end-roll-reset--ok",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X-T20",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SHOOTING MENU",
+              "DISPOSABLE CAMERA MODE",
+              "END ROLL & RESET",
+              "OK"
+            ]
+          ],
+          "summary": null,
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SHOOTING MENU",
+            "DISPOSABLE CAMERA MODE"
+          ],
+          "title": "WIND",
+          "kind": "value",
+          "order": 5,
+          "stock": false,
+          "anchor": "shooting-menu--disposable-camera-mode--wind",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X-T20",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SHOOTING MENU",
+              "DISPOSABLE CAMERA MODE",
+              "WIND"
+            ]
+          ],
+          "summary": "Wind the film on after each picture: turn the rear command dial three clicks before the next one. One press takes one picture.",
+          "options": [
+            {
+              "label": "OFF",
+              "summary": null,
+              "stock": false,
+              "credits": null
+            },
+            {
+              "label": "ON",
+              "summary": null,
+              "stock": false,
+              "credits": null
+            }
+          ],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
         }
       ]
     },
@@ -6001,12 +6220,14 @@
           ],
           "title": "MOVIE SET-UP",
           "kind": "page",
-          "order": 67,
+          "order": 69,
           "stock": true,
           "anchor": "shooting-menu--movie-set-up",
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -6029,71 +6250,15 @@
             "SHOOTING MENU",
             "MOVIE SET-UP"
           ],
-          "title": "VIDEO BITRATE",
-          "kind": "value",
-          "order": 4,
-          "stock": false,
-          "anchor": "shooting-menu--movie-set-up--video-bitrate",
-          "cameras": [
-            "X70"
-          ],
-          "paths": [
-            [
-              "SHOOTING MENU",
-              "MOVIE SET-UP",
-              "VIDEO BITRATE"
-            ]
-          ],
-          "summary": "Lower the 1080p movie bitrate. Takes effect at the next recording.",
-          "options": [
-            {
-              "label": "36Mbps",
-              "summary": "Stock rate, about 17 GB per hour.",
-              "stock": false,
-              "credits": null
-            },
-            {
-              "label": "24Mbps -33%",
-              "summary": "A third smaller, about 11.5 GB per hour.",
-              "stock": false,
-              "credits": null
-            },
-            {
-              "label": "16Mbps -55%",
-              "summary": "About half the size, 8 GB per hour.",
-              "stock": false,
-              "credits": null
-            },
-            {
-              "label": "12Mbps -67%",
-              "summary": "Two thirds smaller, 6 GB per hour.",
-              "stock": false,
-              "credits": null
-            }
-          ],
-          "credits": {
-            "premiere": false,
-            "inspired": [],
-            "thanks": []
-          },
-          "media": {
-            "card": "video_bitrate_item",
-            "options": []
-          }
-        },
-        {
-          "path": [
-            "SHOOTING MENU",
-            "MOVIE SET-UP"
-          ],
           "title": "F-Log RECORDING",
           "kind": "value",
-          "order": 5,
+          "order": 4,
           "stock": false,
           "anchor": "shooting-menu--movie-set-up--f-log-recording",
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -6139,10 +6304,7 @@
               ]
             ]
           },
-          "media": {
-            "card": "f_log_recording_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -6151,12 +6313,14 @@
           ],
           "title": "FILM SIMULATION",
           "kind": "value",
-          "order": 6,
+          "order": 5,
           "stock": false,
           "anchor": "shooting-menu--movie-set-up--film-simulation",
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -6183,10 +6347,69 @@
               ]
             ]
           },
-          "media": {
-            "card": "movie_film_item",
-            "options": []
-          }
+          "media": null
+        },
+        {
+          "path": [
+            "SHOOTING MENU",
+            "MOVIE SET-UP"
+          ],
+          "title": "FHD BIT RATE",
+          "kind": "value",
+          "order": 6,
+          "stock": false,
+          "anchor": "shooting-menu--movie-set-up--fhd-bit-rate",
+          "cameras": [
+            "X70"
+          ],
+          "paths": [
+            [
+              "SHOOTING MENU",
+              "MOVIE SET-UP",
+              "FHD BIT RATE"
+            ]
+          ],
+          "summary": "Choose the FHD movie bitrate. Takes effect at the next recording.",
+          "options": [
+            {
+              "label": "STANDARD",
+              "summary": null,
+              "stock": false,
+              "credits": null
+            },
+            {
+              "label": "12Mbps",
+              "summary": null,
+              "stock": false,
+              "credits": null
+            },
+            {
+              "label": "16Mbps",
+              "summary": null,
+              "stock": false,
+              "credits": null
+            },
+            {
+              "label": "24Mbps",
+              "summary": null,
+              "stock": false,
+              "credits": null
+            }
+          ],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "title": "SUPERSAMPLING",
+          "markdown": "Record Full HD movies from the 4K readout, for finer detail and less moire.\n\nFull HD movies from the 4K readout, up to 29.97P.\n\nMenu: **MOVIE SETTING > SUPERSAMPLING**",
+          "cameras": [
+            "X-T4"
+          ],
+          "anchor": "supersampling"
         }
       ]
     },
@@ -6235,10 +6458,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "hdmi_rec_behavior_item",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
@@ -6259,6 +6479,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -6287,8 +6509,6 @@
           "stock": true,
           "anchor": "set-up--button-dial-setting--function-fn-setting",
           "cameras": [
-            "X-E2",
-            "X-E2S",
             "X70"
           ],
           "paths": [
@@ -6319,8 +6539,8 @@
           "stock": false,
           "anchor": "set-up--button-dial-setting--function-fn-setting--raw-view",
           "cameras": [
-            "X-E2",
-            "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -6338,10 +6558,36 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "raw_view",
-            "options": []
-          }
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "BUTTON/DIAL SETTING"
+          ],
+          "title": "CONTROL RING SETTING",
+          "kind": "value",
+          "order": 19,
+          "stock": true,
+          "anchor": "set-up--button-dial-setting--control-ring-setting",
+          "cameras": [
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "BUTTON/DIAL SETTING",
+              "CONTROL RING SETTING"
+            ]
+          ],
+          "summary": "Adds EXPOSURE COMP. and the Fujimod settings ASPECT RATIO, SELECT RECIPE and SURROUND VIEW.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
         },
         {
           "path": [
@@ -6350,12 +6596,14 @@
           ],
           "title": "UNLOCKED CONTROLS",
           "kind": "group",
-          "order": 5,
+          "order": 4108,
           "stock": false,
           "anchor": "set-up--button-dial-setting--unlocked-controls",
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -6382,12 +6630,13 @@
           ],
           "title": "EV DIAL",
           "kind": "page",
-          "order": 6,
+          "order": 4110,
           "stock": false,
           "anchor": "set-up--button-dial-setting--unlocked-controls--ev-dial",
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -6421,10 +6670,7 @@
               ]
             ]
           },
-          "media": {
-            "card": "bindings_row_exposure_compensation_dial",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -6434,7 +6680,7 @@
           ],
           "title": "COMMAND CONTROL",
           "kind": "value",
-          "order": 7,
+          "order": 4111,
           "stock": false,
           "anchor": "set-up--button-dial-setting--unlocked-controls--command-control",
           "cameras": [
@@ -6455,10 +6701,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "bindings_row_command_control",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -6468,12 +6711,10 @@
           ],
           "title": "CONTROL RING",
           "kind": "value",
-          "order": 8,
+          "order": 4113,
           "stock": false,
           "anchor": "set-up--button-dial-setting--unlocked-controls--control-ring",
           "cameras": [
-            "X-E2",
-            "X-E2S",
             "X70"
           ],
           "paths": [
@@ -6501,7 +6742,7 @@
           ],
           "title": "AUTO LEVER",
           "kind": "page",
-          "order": 9,
+          "order": 4116,
           "stock": false,
           "anchor": "set-up--button-dial-setting--unlocked-controls--auto-lever",
           "cameras": [
@@ -6522,10 +6763,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "bindings_row_auto_mode_selector_lever",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -6535,12 +6773,13 @@
           ],
           "title": "SHUTTER DIAL",
           "kind": "page",
-          "order": 10,
+          "order": 4118,
           "stock": false,
           "anchor": "set-up--button-dial-setting--unlocked-controls--shutter-dial",
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -6558,10 +6797,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "bindings_row_shutter_speed_dial",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -6571,7 +6807,7 @@
           ],
           "title": "APERTURE RING",
           "kind": "page",
-          "order": 11,
+          "order": 4120,
           "stock": false,
           "anchor": "set-up--button-dial-setting--unlocked-controls--aperture-ring",
           "cameras": [
@@ -6592,10 +6828,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "bindings_row_aperture_ring",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -6605,12 +6838,13 @@
           ],
           "title": "FOCUS MODE SELECTOR",
           "kind": "page",
-          "order": 12,
+          "order": 4122,
           "stock": false,
           "anchor": "set-up--button-dial-setting--unlocked-controls--focus-mode-selector",
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -6628,10 +6862,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "bindings_row_focus_mode_selector",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -6641,7 +6872,7 @@
           ],
           "title": "AE-L/AF-L",
           "kind": "value",
-          "order": 13,
+          "order": 4123,
           "stock": false,
           "anchor": "set-up--button-dial-setting--unlocked-controls--ae-l-af-l",
           "cameras": [
@@ -6662,10 +6893,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "bindings_row_af_ae_lock_button",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -6675,10 +6903,11 @@
           ],
           "title": "DRIVE BUTTON",
           "kind": "value",
-          "order": 14,
+          "order": 4125,
           "stock": false,
           "anchor": "set-up--button-dial-setting--unlocked-controls--drive-button",
           "cameras": [
+            "X-E2S",
             "X70"
           ],
           "paths": [
@@ -6696,10 +6925,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "bindings_row_drive_button",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -6709,12 +6935,13 @@
           ],
           "title": "Q BUTTON",
           "kind": "value",
-          "order": 15,
+          "order": 4127,
           "stock": false,
           "anchor": "set-up--button-dial-setting--unlocked-controls--q-button",
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -6732,10 +6959,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "bindings_row_quick_menu_button",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -6745,7 +6969,7 @@
           ],
           "title": "COMMAND PRESS",
           "kind": "value",
-          "order": 16,
+          "order": 4129,
           "stock": false,
           "anchor": "set-up--button-dial-setting--unlocked-controls--command-press",
           "cameras": [
@@ -6766,42 +6990,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "bindings_row_command_control_press",
-            "options": []
-          }
-        },
-        {
-          "path": [
-            "SET-UP",
-            "BUTTON/DIAL SETTING"
-          ],
-          "title": "CONTROL RING SETTING",
-          "kind": "value",
-          "order": 19,
-          "stock": true,
-          "anchor": "set-up--button-dial-setting--control-ring-setting",
-          "cameras": [
-            "X70"
-          ],
-          "paths": [
-            [
-              "SET-UP",
-              "BUTTON/DIAL SETTING",
-              "CONTROL RING SETTING"
-            ]
-          ],
-          "summary": "Adds EXPOSURE COMP. and the Fujimod settings ASPECT RATIO, SELECT RECIPE and SURROUND VIEW.",
-          "options": [],
-          "credits": {
-            "premiere": false,
-            "inspired": [],
-            "thanks": []
-          },
-          "media": {
-            "card": "control_ring_setting",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
@@ -6823,6 +7012,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -6852,17 +7043,14 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "hud_layout_item",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
     "menu-style": {
       "title": "MENU STYLE",
       "summary": "Change the appearance of the camera menus.",
-      "introduction": "Choose a layout in **MENU STYLE**. For the **FUJIMOD** style, use **APPEARANCE** to adjust the menu colors.",
+      "introduction": "Use **APPEARANCE** to adjust the menu colors.",
       "sections": [
         {
           "path": [
@@ -6877,6 +7065,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -6886,56 +7077,21 @@
               "MENU ANIMATIONS"
             ]
           ],
-          "summary": "Choose whether the menu entry slides, value-list exit slides and confirmation blinks play. Other transitions are unaffected.",
+          "summary": "Choose whether FocalUI pages and panels slide into place and whether stock menu slides and confirmation blinks play.",
           "options": [
             {
               "label": "ON",
-              "summary": "Play the stock menu transitions.",
+              "summary": "Play menu transitions.",
               "stock": false,
               "credits": null
             },
             {
               "label": "OFF",
-              "summary": "Skip the transitions, so menus appear at once.",
+              "summary": "Skip these transitions.",
               "stock": false,
               "credits": null
             }
           ],
-          "credits": {
-            "premiere": false,
-            "inspired": [],
-            "thanks": []
-          },
-          "media": {
-            "card": "menu_animations_item",
-            "options": [
-              "ON",
-              "OFF"
-            ]
-          }
-        },
-        {
-          "path": [
-            "SET-UP"
-          ],
-          "title": "MENU STYLE",
-          "kind": "value",
-          "order": 15,
-          "stock": false,
-          "anchor": "set-up--menu-style",
-          "cameras": [
-            "X-E2",
-            "X-E2S",
-            "X70"
-          ],
-          "paths": [
-            [
-              "SET-UP",
-              "MENU STYLE"
-            ]
-          ],
-          "summary": "Choose the menu renderer.",
-          "options": [],
           "credits": {
             "premiere": false,
             "inspired": [],
@@ -6950,12 +7106,13 @@
           ],
           "title": "APPEARANCE",
           "kind": "group",
-          "order": 8,
+          "order": 9,
           "stock": false,
           "anchor": "set-up--fujimod-set-up--appearance",
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -6988,6 +7145,10 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -7021,6 +7182,10 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -7054,6 +7219,10 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -7087,6 +7256,10 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -7118,6 +7291,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -7134,6 +7309,14 @@
             "thanks": []
           },
           "media": null
+        },
+        {
+          "title": "Focal Playback",
+          "markdown": "Browse photos, grid view, histograms and shot details in the Focal playback page on both LCD and EVF.\n\nMenu: **PLAYBACK > Focal Playback**",
+          "cameras": [
+            "X-T20"
+          ],
+          "anchor": "focal-playback"
         }
       ]
     },
@@ -7160,6 +7343,10 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -7190,6 +7377,10 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -7200,6 +7391,337 @@
             ]
           ],
           "summary": "Choose which Fujimod features appear in the menus.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "FUJIMOD SET-UP"
+          ],
+          "title": "CHOOSE FEATURES",
+          "kind": "page",
+          "order": 8,
+          "stock": false,
+          "anchor": "set-up--fujimod-set-up--choose-features",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "FUJIMOD SET-UP",
+              "CHOOSE FEATURES"
+            ]
+          ],
+          "summary": "Turn Fujimod features on or off, one by one or with a preset. A feature that is off keeps its settings.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "FUJIMOD SET-UP",
+            "CHOOSE FEATURES"
+          ],
+          "title": "PRESET",
+          "kind": "value",
+          "order": 0,
+          "stock": false,
+          "anchor": "set-up--fujimod-set-up--choose-features--preset",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "FUJIMOD SET-UP",
+              "CHOOSE FEATURES",
+              "PRESET"
+            ]
+          ],
+          "summary": "Turn many features on or off at once.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "FUJIMOD SET-UP",
+            "CHOOSE FEATURES"
+          ],
+          "title": "FILM LOOKS",
+          "kind": "group",
+          "order": 1,
+          "stock": false,
+          "anchor": "set-up--fujimod-set-up--choose-features--film-looks",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "FUJIMOD SET-UP",
+              "CHOOSE FEATURES",
+              "FILM LOOKS"
+            ]
+          ],
+          "summary": "Turn film simulations, recipes and other looks on or off.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "FUJIMOD SET-UP",
+            "CHOOSE FEATURES"
+          ],
+          "title": "SHOOTING",
+          "kind": "group",
+          "order": 2,
+          "stock": false,
+          "anchor": "set-up--fujimod-set-up--choose-features--shooting",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "FUJIMOD SET-UP",
+              "CHOOSE FEATURES",
+              "SHOOTING"
+            ]
+          ],
+          "summary": "Turn shooting features on or off.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "FUJIMOD SET-UP",
+            "CHOOSE FEATURES"
+          ],
+          "title": "BRACKETING",
+          "kind": "group",
+          "order": 3,
+          "stock": false,
+          "anchor": "set-up--fujimod-set-up--choose-features--bracketing",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "FUJIMOD SET-UP",
+              "CHOOSE FEATURES",
+              "BRACKETING"
+            ]
+          ],
+          "summary": "Turn bracketing features on or off.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "FUJIMOD SET-UP",
+            "CHOOSE FEATURES"
+          ],
+          "title": "MOVIE",
+          "kind": "group",
+          "order": 4,
+          "stock": false,
+          "anchor": "set-up--fujimod-set-up--choose-features--movie",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "FUJIMOD SET-UP",
+              "CHOOSE FEATURES",
+              "MOVIE"
+            ]
+          ],
+          "summary": "Turn movie features on or off.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "FUJIMOD SET-UP",
+            "CHOOSE FEATURES"
+          ],
+          "title": "PLAYBACK",
+          "kind": "group",
+          "order": 5,
+          "stock": false,
+          "anchor": "set-up--fujimod-set-up--choose-features--playback",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "FUJIMOD SET-UP",
+              "CHOOSE FEATURES",
+              "PLAYBACK"
+            ]
+          ],
+          "summary": "Turn playback features on or off.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "FUJIMOD SET-UP",
+            "CHOOSE FEATURES"
+          ],
+          "title": "SCREEN & MENUS",
+          "kind": "group",
+          "order": 6,
+          "stock": false,
+          "anchor": "set-up--fujimod-set-up--choose-features--screen-menus",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "FUJIMOD SET-UP",
+              "CHOOSE FEATURES",
+              "SCREEN & MENUS"
+            ]
+          ],
+          "summary": "Turn display and menu features on or off.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "FUJIMOD SET-UP",
+            "CHOOSE FEATURES"
+          ],
+          "title": "FILES & CAMERA",
+          "kind": "group",
+          "order": 7,
+          "stock": false,
+          "anchor": "set-up--fujimod-set-up--choose-features--files-camera",
+          "cameras": [
+            "X-E2",
+            "X-E2S",
+            "X-E5",
+            "X-S10",
+            "X-T20",
+            "X-T4",
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "FUJIMOD SET-UP",
+              "CHOOSE FEATURES",
+              "FILES & CAMERA"
+            ]
+          ],
+          "summary": "Turn file and camera features on or off.",
           "options": [],
           "credits": {
             "premiere": false,
@@ -7226,6 +7748,7 @@
           "stock": false,
           "anchor": "set-up--fujimod-set-up--check-for-updates",
           "cameras": [
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -7256,6 +7779,7 @@
           "stock": false,
           "anchor": "set-up--fujimod-set-up--check-for-updates--check-again",
           "cameras": [
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -7287,6 +7811,7 @@
           "stock": false,
           "anchor": "set-up--fujimod-set-up--check-for-updates--connect-wi-fi",
           "cameras": [
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -7319,6 +7844,7 @@
           "stock": false,
           "anchor": "set-up--fujimod-set-up--check-for-updates--connect-wi-fi--search-again",
           "cameras": [
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -7351,6 +7877,7 @@
           "stock": false,
           "anchor": "set-up--fujimod-set-up--check-for-updates--download",
           "cameras": [
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -7382,6 +7909,7 @@
           "stock": false,
           "anchor": "set-up--fujimod-set-up--check-for-updates--restart-to-update",
           "cameras": [
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -7393,6 +7921,272 @@
             ]
           ],
           "summary": "Restart the camera to load the downloaded update.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        }
+      ]
+    },
+    "companion-app-setup": {
+      "title": "COMPANION APP SETUP",
+      "summary": "Send new photos to the Fujimod Companion phone app while you keep shooting.",
+      "introduction": "In Fujimod Companion, create a pairing code. On the camera, open **SET-UP > COMPANION APP SETUP > SCAN QR CODE**, frame the code and press the shutter, then choose **PAIR**. Turn on the phone's hotspot. With **AUTO IMAGE TRANSFER** set to **ON**, the camera joins the hotspot and sends each new JPEG to the phone. Photos stay on the SD card.",
+      "sections": [
+        {
+          "path": [
+            "SET-UP"
+          ],
+          "title": "COMPANION APP SETUP",
+          "kind": "page",
+          "order": 19,
+          "stock": false,
+          "anchor": "set-up--companion-app-setup",
+          "cameras": [
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "COMPANION APP SETUP"
+            ]
+          ],
+          "summary": "Pair with Fujimod Companion and send new photos to the phone.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "COMPANION APP SETUP"
+          ],
+          "title": "SCAN QR CODE",
+          "kind": "command",
+          "order": 0,
+          "stock": false,
+          "anchor": "set-up--companion-app-setup--scan-qr-code",
+          "cameras": [
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "COMPANION APP SETUP",
+              "SCAN QR CODE"
+            ]
+          ],
+          "summary": "Scan the pairing code shown in Fujimod Companion.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "COMPANION APP SETUP"
+          ],
+          "title": "PAIRED PHONE",
+          "kind": "info",
+          "order": 1,
+          "stock": false,
+          "anchor": "set-up--companion-app-setup--paired-phone",
+          "cameras": [
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "COMPANION APP SETUP",
+              "PAIRED PHONE"
+            ]
+          ],
+          "summary": "Show the hotspot name of the paired phone.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "COMPANION APP SETUP"
+          ],
+          "title": "CONNECT NOW",
+          "kind": "command",
+          "order": 2,
+          "stock": false,
+          "anchor": "set-up--companion-app-setup--connect-now",
+          "cameras": [
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "COMPANION APP SETUP",
+              "CONNECT NOW"
+            ]
+          ],
+          "summary": "Join the phone's hotspot and check that the phone answers.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "COMPANION APP SETUP"
+          ],
+          "title": "TRANSFER STATUS",
+          "kind": "info",
+          "order": 3,
+          "stock": false,
+          "anchor": "set-up--companion-app-setup--transfer-status",
+          "cameras": [
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "COMPANION APP SETUP",
+              "TRANSFER STATUS"
+            ]
+          ],
+          "summary": "Show the state of the transfer.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "COMPANION APP SETUP"
+          ],
+          "title": "AUTO IMAGE TRANSFER",
+          "kind": "value",
+          "order": 4,
+          "stock": false,
+          "anchor": "set-up--companion-app-setup--auto-image-transfer",
+          "cameras": [
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "COMPANION APP SETUP",
+              "AUTO IMAGE TRANSFER"
+            ]
+          ],
+          "summary": "Send each new JPEG to the paired phone.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "COMPANION APP SETUP"
+          ],
+          "title": "QUEUED IMAGES",
+          "kind": "info",
+          "order": 5,
+          "stock": false,
+          "anchor": "set-up--companion-app-setup--queued-images",
+          "cameras": [
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "COMPANION APP SETUP",
+              "QUEUED IMAGES"
+            ]
+          ],
+          "summary": "Show how many photos are waiting to be sent.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "COMPANION APP SETUP"
+          ],
+          "title": "CANCEL QUEUED ITEMS",
+          "kind": "command",
+          "order": 6,
+          "stock": false,
+          "anchor": "set-up--companion-app-setup--cancel-queued-items",
+          "cameras": [
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "COMPANION APP SETUP",
+              "CANCEL QUEUED ITEMS"
+            ]
+          ],
+          "summary": "Stop sending the photos that are waiting. The photos stay on the SD card.",
+          "options": [],
+          "credits": {
+            "premiere": false,
+            "inspired": [],
+            "thanks": []
+          },
+          "media": null
+        },
+        {
+          "path": [
+            "SET-UP",
+            "COMPANION APP SETUP"
+          ],
+          "title": "FORGET PHONE",
+          "kind": "command",
+          "order": 7,
+          "stock": false,
+          "anchor": "set-up--companion-app-setup--forget-phone",
+          "cameras": [
+            "X70"
+          ],
+          "paths": [
+            [
+              "SET-UP",
+              "COMPANION APP SETUP",
+              "FORGET PHONE"
+            ]
+          ],
+          "summary": "Remove the pairing with the phone.",
           "options": [],
           "credits": {
             "premiere": false,
@@ -7457,11 +8251,11 @@
             "SET-UP",
             "FUJIMOD SET-UP"
           ],
-          "title": "CHANGE",
+          "title": "BOOT MODE",
           "kind": "page",
           "order": 6,
           "stock": false,
-          "anchor": "set-up--fujimod-set-up--change",
+          "anchor": "set-up--fujimod-set-up--boot-mode",
           "cameras": [
             "X-E2",
             "X-E2S",
@@ -7471,7 +8265,7 @@
             [
               "SET-UP",
               "FUJIMOD SET-UP",
-              "CHANGE"
+              "BOOT MODE"
             ]
           ],
           "summary": "Choose how to start Fujimod.",
@@ -7487,13 +8281,13 @@
           "path": [
             "SET-UP",
             "FUJIMOD SET-UP",
-            "CHANGE"
+            "BOOT MODE"
           ],
           "title": "MANUAL",
           "kind": "command",
           "order": 0,
           "stock": false,
-          "anchor": "set-up--fujimod-set-up--change--manual",
+          "anchor": "set-up--fujimod-set-up--boot-mode--manual",
           "cameras": [
             "X-E2",
             "X-E2S",
@@ -7503,7 +8297,7 @@
             [
               "SET-UP",
               "FUJIMOD SET-UP",
-              "CHANGE",
+              "BOOT MODE",
               "MANUAL"
             ]
           ],
@@ -7520,13 +8314,13 @@
           "path": [
             "SET-UP",
             "FUJIMOD SET-UP",
-            "CHANGE"
+            "BOOT MODE"
           ],
           "title": "AUTOMATIC",
           "kind": "command",
           "order": 1,
           "stock": false,
-          "anchor": "set-up--fujimod-set-up--change--automatic",
+          "anchor": "set-up--fujimod-set-up--boot-mode--automatic",
           "cameras": [
             "X-E2",
             "X-E2S",
@@ -7536,7 +8330,7 @@
             [
               "SET-UP",
               "FUJIMOD SET-UP",
-              "CHANGE",
+              "BOOT MODE",
               "AUTOMATIC"
             ]
           ],
@@ -7561,6 +8355,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -7577,6 +8372,15 @@
             "thanks": []
           },
           "media": null
+        },
+        {
+          "title": "BOOT SETUP",
+          "markdown": "Choose how the camera starts: AUTOMATIC starts FujiMod at every power-on with the SD card in, MANUAL only with the SD boot buttons held.\n\nMenu: **SET UP > FUJIMOD SET-UP > BOOT SETUP**",
+          "cameras": [
+            "X-S10",
+            "X-T4"
+          ],
+          "anchor": "boot-setup"
         }
       ]
     },
@@ -7597,6 +8401,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -7627,6 +8433,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -7672,10 +8480,7 @@
               ]
             ]
           },
-          "media": {
-            "card": "date_folders_item",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -7690,6 +8495,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -7719,10 +8526,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "sd_volume_name_item",
-            "options": []
-          }
+          "media": null
         }
       ]
     },
@@ -7741,8 +8545,7 @@
           "stock": true,
           "anchor": "set-up--power-management",
           "cameras": [
-            "X-E2",
-            "X-E2S",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -7819,20 +8622,21 @@
           "path": [
             "SYSTEM CHANGES"
           ],
-          "title": "HARDWARE DIVIDE",
+          "title": "FASTER CALCULATIONS",
           "kind": "info",
           "order": 10095,
           "stock": false,
-          "anchor": "system-changes--hardware-divide",
+          "anchor": "system-changes--faster-calculations",
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-T20",
             "X70"
           ],
           "paths": [
             [
               "SYSTEM CHANGES",
-              "HARDWARE DIVIDE"
+              "FASTER CALCULATIONS"
             ]
           ],
           "summary": "Divide values with the camera's hardware divider to cut live-view CPU time.",
@@ -7856,6 +8660,7 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
             "X70"
           ],
           "paths": [
@@ -7872,6 +8677,14 @@
             "thanks": []
           },
           "media": null
+        },
+        {
+          "title": "Faster Electronic Level",
+          "markdown": "Sample the electronic level every 20 ms with a three-sample median, so the line follows a tilt sooner.\n\nMenu: **SYSTEM CHANGES > Faster Electronic Level**",
+          "cameras": [
+            "X-T20"
+          ],
+          "anchor": "faster-electronic-level"
         }
       ]
     },
@@ -7892,6 +8705,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -7922,6 +8737,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -7951,13 +8768,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "usb_debug_item",
-            "options": [
-              "ON",
-              "OFF"
-            ]
-          }
+          "media": null
         },
         {
           "path": [
@@ -7972,6 +8783,9 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
+            "X-T4",
             "X70"
           ],
           "paths": [
@@ -8001,13 +8815,7 @@
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "build_overlay_item",
-            "options": [
-              "OFF",
-              "ON"
-            ]
-          }
+          "media": null
         },
         {
           "path": [
@@ -8022,6 +8830,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -8031,17 +8841,14 @@
               "BUG REPORT SHORTCUT"
             ]
           ],
-          "summary": "Choose whether holding the delete button saves a bug report.",
+          "summary": "Choose whether holding the delete button for 1.5 seconds saves a bug report.",
           "options": [],
           "credits": {
             "premiere": false,
             "inspired": [],
             "thanks": []
           },
-          "media": {
-            "card": "bug_report_shortcut",
-            "options": []
-          }
+          "media": null
         },
         {
           "path": [
@@ -8056,6 +8863,8 @@
           "cameras": [
             "X-E2",
             "X-E2S",
+            "X-S10",
+            "X-T20",
             "X70"
           ],
           "paths": [
@@ -8084,12 +8893,10 @@
       ],
       "title": "SOFTWARE ND",
       "kind": "value",
-      "order": 421,
+      "order": 4345,
       "stock": false,
       "anchor": "drive--software-nd",
       "cameras": [
-        "X-E2",
-        "X-E2S",
         "X70"
       ],
       "page": "software-nd"
@@ -8119,6 +8926,8 @@
       "anchor": "drive--custom-settings-bkt",
       "cameras": [
         "X-E2",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "custom-settings-bkt"
@@ -8135,6 +8944,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "film-simulation"
@@ -8152,6 +8964,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "film-simulation"
@@ -8169,6 +8984,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "film-simulation"
@@ -8186,6 +9004,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "film-simulation"
@@ -8201,6 +9022,8 @@
       "anchor": "shooting-menu--custom-settings-bkt",
       "cameras": [
         "X-E2",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "custom-settings-bkt"
@@ -8217,6 +9040,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "image-size-and-image-quality"
@@ -8233,6 +9059,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "shape-aspect"
@@ -8250,6 +9079,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "shape-aspect"
@@ -8267,6 +9099,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "shape-aspect"
@@ -8285,6 +9120,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "shape-aspect"
@@ -8302,6 +9140,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "shape-aspect"
@@ -8319,6 +9160,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "shape-aspect"
@@ -8336,6 +9179,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "shape-aspect"
@@ -8353,6 +9199,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "shape-aspect"
@@ -8369,6 +9218,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "image-size-and-image-quality"
@@ -8385,6 +9237,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T4",
         "X70"
       ],
       "page": "image-size-and-image-quality"
@@ -8402,6 +9257,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T4",
         "X70"
       ],
       "page": "image-size-and-image-quality"
@@ -8419,6 +9277,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T4",
         "X70"
       ],
       "page": "image-size-and-image-quality"
@@ -8436,6 +9297,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T4",
         "X70"
       ],
       "page": "image-size-and-image-quality"
@@ -8453,6 +9317,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T4",
         "X70"
       ],
       "page": "image-size-and-image-quality"
@@ -8470,6 +9337,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T4",
         "X70"
       ],
       "page": "image-size-and-image-quality"
@@ -8514,7 +9384,10 @@
       "stock": true,
       "anchor": "shooting-menu--photometry",
       "cameras": [
+        "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "metering"
@@ -8531,6 +9404,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "film-simulation"
@@ -8547,6 +9423,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "color"
@@ -8564,6 +9441,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "color"
@@ -8581,6 +9459,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "color"
@@ -8597,6 +9476,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
         "X70"
       ],
       "page": "grain-effect-and-clarity"
@@ -8614,6 +9494,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
         "X70"
       ],
       "page": "grain-effect-and-clarity"
@@ -8631,23 +9512,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
-        "X70"
-      ],
-      "page": "grain-effect-and-clarity"
-    },
-    {
-      "path": [
-        "SHOOTING MENU",
-        "GRAIN EFFECT"
-      ],
-      "title": "TEXTURE",
-      "kind": "value",
-      "order": 2,
-      "stock": false,
-      "anchor": "shooting-menu--grain-effect--texture",
-      "cameras": [
-        "X-E2",
-        "X-E2S",
+        "X-E5",
         "X70"
       ],
       "page": "grain-effect-and-clarity"
@@ -8664,6 +9529,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "color"
@@ -8680,6 +9546,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "color"
@@ -8696,6 +9563,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "color"
@@ -8712,6 +9581,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "tone"
@@ -8728,6 +9598,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "tone"
@@ -8744,6 +9616,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "tone"
@@ -8760,6 +9634,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "tone"
@@ -8776,6 +9651,10 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "noise-reduction"
@@ -8792,6 +9671,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "grain-effect-and-clarity"
@@ -8825,6 +9705,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -8843,6 +9725,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -8861,6 +9745,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -8879,6 +9765,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -8896,6 +9784,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -8931,6 +9821,8 @@
       "stock": false,
       "anchor": "shooting-menu--edit-save-custom-setting--favorites--show-qr-code",
       "cameras": [
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -8948,6 +9840,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -8966,6 +9860,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -8984,6 +9880,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9002,6 +9900,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9020,6 +9920,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9038,6 +9940,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9056,6 +9960,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9074,6 +9980,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9092,6 +10000,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9110,6 +10020,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9145,6 +10057,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9163,6 +10077,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9181,6 +10097,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9199,6 +10117,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9217,6 +10137,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9235,6 +10157,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9253,6 +10177,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9271,6 +10197,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9289,6 +10217,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9307,6 +10237,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9325,6 +10257,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9342,6 +10276,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9360,6 +10296,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9378,6 +10316,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -9410,6 +10350,10 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "film-simulation"
@@ -9426,6 +10370,10 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "film-effects"
@@ -9443,6 +10391,10 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "film-effects"
@@ -9460,6 +10412,10 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "film-effects"
@@ -9477,6 +10433,10 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "film-effects"
@@ -9493,6 +10453,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "film-effects"
@@ -9510,6 +10473,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "film-effects"
@@ -9527,6 +10493,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "film-effects"
@@ -9544,6 +10513,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "film-effects"
@@ -9560,6 +10532,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "film-effects"
@@ -9577,6 +10552,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "film-effects"
@@ -9594,6 +10572,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "film-effects"
@@ -9610,6 +10591,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "film-effects"
@@ -9626,6 +10610,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "film-effects"
@@ -9643,6 +10630,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "film-effects"
@@ -9660,6 +10650,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "film-effects"
@@ -9677,6 +10670,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "film-effects"
@@ -9694,6 +10690,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "film-effects"
@@ -9752,6 +10751,8 @@
       "stock": false,
       "anchor": "shooting-menu--mf-snap-focus",
       "cameras": [
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "focus"
@@ -9766,6 +10767,8 @@
       "stock": false,
       "anchor": "shooting-menu--zone-focus",
       "cameras": [
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "focus"
@@ -9775,12 +10778,14 @@
         "SHOOTING MENU",
         "ZONE FOCUS"
       ],
-      "title": "ZONE READOUT",
+      "title": "DISTANCE READOUT",
       "kind": "value",
       "order": 0,
       "stock": false,
-      "anchor": "shooting-menu--zone-focus--zone-readout",
+      "anchor": "shooting-menu--zone-focus--distance-readout",
       "cameras": [
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "focus"
@@ -9796,6 +10801,8 @@
       "stock": false,
       "anchor": "shooting-menu--zone-focus--show-in-af",
       "cameras": [
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "focus"
@@ -9805,12 +10812,14 @@
         "SHOOTING MENU",
         "ZONE FOCUS"
       ],
-      "title": "CIRCLE OF CONFUSION",
+      "title": "SHARPNESS STANDARD",
       "kind": "value",
       "order": 2,
       "stock": false,
-      "anchor": "shooting-menu--zone-focus--circle-of-confusion",
+      "anchor": "shooting-menu--zone-focus--sharpness-standard",
       "cameras": [
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "focus"
@@ -9826,6 +10835,8 @@
       "stock": false,
       "anchor": "shooting-menu--zone-focus--units",
       "cameras": [
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "focus"
@@ -9856,6 +10867,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "disposable"
@@ -9873,6 +10885,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "disposable"
@@ -9890,6 +10903,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "disposable"
@@ -9907,6 +10921,99 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
+        "X70"
+      ],
+      "page": "disposable"
+    },
+    {
+      "path": [
+        "SHOOTING MENU",
+        "DISPOSABLE CAMERA MODE"
+      ],
+      "title": "RESUME ROLL",
+      "kind": "command",
+      "order": 3,
+      "stock": false,
+      "anchor": "shooting-menu--disposable-camera-mode--resume-roll",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-T20",
+        "X70"
+      ],
+      "page": "disposable"
+    },
+    {
+      "path": [
+        "SHOOTING MENU",
+        "DISPOSABLE CAMERA MODE"
+      ],
+      "title": "END ROLL & RESET",
+      "kind": "page",
+      "order": 4,
+      "stock": false,
+      "anchor": "shooting-menu--disposable-camera-mode--end-roll-reset",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-T20",
+        "X70"
+      ],
+      "page": "disposable"
+    },
+    {
+      "path": [
+        "SHOOTING MENU",
+        "DISPOSABLE CAMERA MODE",
+        "END ROLL & RESET"
+      ],
+      "title": "CANCEL",
+      "kind": "command",
+      "order": 0,
+      "stock": false,
+      "anchor": "shooting-menu--disposable-camera-mode--end-roll-reset--cancel",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-T20",
+        "X70"
+      ],
+      "page": "disposable"
+    },
+    {
+      "path": [
+        "SHOOTING MENU",
+        "DISPOSABLE CAMERA MODE",
+        "END ROLL & RESET"
+      ],
+      "title": "OK",
+      "kind": "command",
+      "order": 1,
+      "stock": false,
+      "anchor": "shooting-menu--disposable-camera-mode--end-roll-reset--ok",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-T20",
+        "X70"
+      ],
+      "page": "disposable"
+    },
+    {
+      "path": [
+        "SHOOTING MENU",
+        "DISPOSABLE CAMERA MODE"
+      ],
+      "title": "WIND",
+      "kind": "value",
+      "order": 5,
+      "stock": false,
+      "anchor": "shooting-menu--disposable-camera-mode--wind",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "disposable"
@@ -9922,6 +11029,8 @@
       "anchor": "shooting-menu--interval-timer-shooting",
       "cameras": [
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "interval-timer-shooting"
@@ -9932,27 +11041,14 @@
       ],
       "title": "MOVIE SET-UP",
       "kind": "page",
-      "order": 67,
+      "order": 69,
       "stock": true,
       "anchor": "shooting-menu--movie-set-up",
       "cameras": [
         "X-E2",
         "X-E2S",
-        "X70"
-      ],
-      "page": "movie-recording"
-    },
-    {
-      "path": [
-        "SHOOTING MENU",
-        "MOVIE SET-UP"
-      ],
-      "title": "VIDEO BITRATE",
-      "kind": "value",
-      "order": 4,
-      "stock": false,
-      "anchor": "shooting-menu--movie-set-up--video-bitrate",
-      "cameras": [
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "movie-recording"
@@ -9964,12 +11060,13 @@
       ],
       "title": "F-Log RECORDING",
       "kind": "value",
-      "order": 5,
+      "order": 4,
       "stock": false,
       "anchor": "shooting-menu--movie-set-up--f-log-recording",
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "movie-recording"
@@ -9981,12 +11078,29 @@
       ],
       "title": "FILM SIMULATION",
       "kind": "value",
-      "order": 6,
+      "order": 5,
       "stock": false,
       "anchor": "shooting-menu--movie-set-up--film-simulation",
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X70"
+      ],
+      "page": "movie-recording"
+    },
+    {
+      "path": [
+        "SHOOTING MENU",
+        "MOVIE SET-UP"
+      ],
+      "title": "FHD BIT RATE",
+      "kind": "value",
+      "order": 6,
+      "stock": false,
+      "anchor": "shooting-menu--movie-set-up--fhd-bit-rate",
+      "cameras": [
         "X70"
       ],
       "page": "movie-recording"
@@ -10003,6 +11117,10 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "hide-features"
@@ -10015,11 +11133,14 @@
       "title": "FRAMING GUIDELINE",
       "kind": "value",
       "order": 5,
-      "stock": true,
+      "stock": false,
       "anchor": "shooting-menu--shape-aspect--framing-guideline",
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "shape-aspect"
@@ -10052,6 +11173,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "menu-style"
@@ -10069,6 +11193,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "hud-layout"
@@ -10086,6 +11212,10 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "hide-features"
@@ -10102,6 +11232,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "button-dial-setting"
@@ -10117,8 +11249,6 @@
       "stock": true,
       "anchor": "set-up--button-dial-setting--function-fn-setting",
       "cameras": [
-        "X-E2",
-        "X-E2S",
         "X70"
       ],
       "page": "button-dial-setting"
@@ -10135,211 +11265,8 @@
       "stock": false,
       "anchor": "set-up--button-dial-setting--function-fn-setting--raw-view",
       "cameras": [
-        "X-E2",
-        "X-E2S",
-        "X70"
-      ],
-      "page": "button-dial-setting"
-    },
-    {
-      "path": [
-        "SET-UP",
-        "BUTTON/DIAL SETTING"
-      ],
-      "title": "UNLOCKED CONTROLS",
-      "kind": "group",
-      "order": 5,
-      "stock": false,
-      "anchor": "set-up--button-dial-setting--unlocked-controls",
-      "cameras": [
-        "X-E2",
-        "X-E2S",
-        "X70"
-      ],
-      "page": "button-dial-setting"
-    },
-    {
-      "path": [
-        "SET-UP",
-        "BUTTON/DIAL SETTING",
-        "UNLOCKED CONTROLS"
-      ],
-      "title": "EV DIAL",
-      "kind": "page",
-      "order": 6,
-      "stock": false,
-      "anchor": "set-up--button-dial-setting--unlocked-controls--ev-dial",
-      "cameras": [
-        "X-E2",
-        "X-E2S",
-        "X70"
-      ],
-      "page": "button-dial-setting"
-    },
-    {
-      "path": [
-        "SET-UP",
-        "BUTTON/DIAL SETTING",
-        "UNLOCKED CONTROLS"
-      ],
-      "title": "COMMAND CONTROL",
-      "kind": "value",
-      "order": 7,
-      "stock": false,
-      "anchor": "set-up--button-dial-setting--unlocked-controls--command-control",
-      "cameras": [
-        "X70"
-      ],
-      "page": "button-dial-setting"
-    },
-    {
-      "path": [
-        "SET-UP",
-        "BUTTON/DIAL SETTING",
-        "UNLOCKED CONTROLS"
-      ],
-      "title": "CONTROL RING",
-      "kind": "value",
-      "order": 8,
-      "stock": false,
-      "anchor": "set-up--button-dial-setting--unlocked-controls--control-ring",
-      "cameras": [
-        "X-E2",
-        "X-E2S",
-        "X70"
-      ],
-      "page": "button-dial-setting"
-    },
-    {
-      "path": [
-        "SET-UP",
-        "BUTTON/DIAL SETTING",
-        "UNLOCKED CONTROLS"
-      ],
-      "title": "AUTO LEVER",
-      "kind": "page",
-      "order": 9,
-      "stock": false,
-      "anchor": "set-up--button-dial-setting--unlocked-controls--auto-lever",
-      "cameras": [
-        "X70"
-      ],
-      "page": "button-dial-setting"
-    },
-    {
-      "path": [
-        "SET-UP",
-        "BUTTON/DIAL SETTING",
-        "UNLOCKED CONTROLS"
-      ],
-      "title": "SHUTTER DIAL",
-      "kind": "page",
-      "order": 10,
-      "stock": false,
-      "anchor": "set-up--button-dial-setting--unlocked-controls--shutter-dial",
-      "cameras": [
-        "X-E2",
-        "X-E2S",
-        "X70"
-      ],
-      "page": "button-dial-setting"
-    },
-    {
-      "path": [
-        "SET-UP",
-        "BUTTON/DIAL SETTING",
-        "UNLOCKED CONTROLS"
-      ],
-      "title": "APERTURE RING",
-      "kind": "page",
-      "order": 11,
-      "stock": false,
-      "anchor": "set-up--button-dial-setting--unlocked-controls--aperture-ring",
-      "cameras": [
-        "X70"
-      ],
-      "page": "button-dial-setting"
-    },
-    {
-      "path": [
-        "SET-UP",
-        "BUTTON/DIAL SETTING",
-        "UNLOCKED CONTROLS"
-      ],
-      "title": "FOCUS MODE SELECTOR",
-      "kind": "page",
-      "order": 12,
-      "stock": false,
-      "anchor": "set-up--button-dial-setting--unlocked-controls--focus-mode-selector",
-      "cameras": [
-        "X-E2",
-        "X-E2S",
-        "X70"
-      ],
-      "page": "button-dial-setting"
-    },
-    {
-      "path": [
-        "SET-UP",
-        "BUTTON/DIAL SETTING",
-        "UNLOCKED CONTROLS"
-      ],
-      "title": "AE-L/AF-L",
-      "kind": "value",
-      "order": 13,
-      "stock": false,
-      "anchor": "set-up--button-dial-setting--unlocked-controls--ae-l-af-l",
-      "cameras": [
-        "X70"
-      ],
-      "page": "button-dial-setting"
-    },
-    {
-      "path": [
-        "SET-UP",
-        "BUTTON/DIAL SETTING",
-        "UNLOCKED CONTROLS"
-      ],
-      "title": "DRIVE BUTTON",
-      "kind": "value",
-      "order": 14,
-      "stock": false,
-      "anchor": "set-up--button-dial-setting--unlocked-controls--drive-button",
-      "cameras": [
-        "X70"
-      ],
-      "page": "button-dial-setting"
-    },
-    {
-      "path": [
-        "SET-UP",
-        "BUTTON/DIAL SETTING",
-        "UNLOCKED CONTROLS"
-      ],
-      "title": "Q BUTTON",
-      "kind": "value",
-      "order": 15,
-      "stock": false,
-      "anchor": "set-up--button-dial-setting--unlocked-controls--q-button",
-      "cameras": [
-        "X-E2",
-        "X-E2S",
-        "X70"
-      ],
-      "page": "button-dial-setting"
-    },
-    {
-      "path": [
-        "SET-UP",
-        "BUTTON/DIAL SETTING",
-        "UNLOCKED CONTROLS"
-      ],
-      "title": "COMMAND PRESS",
-      "kind": "value",
-      "order": 16,
-      "stock": false,
-      "anchor": "set-up--button-dial-setting--unlocked-controls--command-press",
-      "cameras": [
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "button-dial-setting"
@@ -10355,7 +11282,6 @@
       "stock": false,
       "anchor": "set-up--button-dial-setting--ae-af-lock-mode",
       "cameras": [
-        "X-E2",
         "X-E2S",
         "X70"
       ],
@@ -10372,8 +11298,6 @@
       "stock": false,
       "anchor": "set-up--button-dial-setting--ae-af-lock-button",
       "cameras": [
-        "X-E2",
-        "X-E2S",
         "X70"
       ],
       "page": "focus-exposure-lock"
@@ -10395,6 +11319,214 @@
     },
     {
       "path": [
+        "SET-UP",
+        "BUTTON/DIAL SETTING"
+      ],
+      "title": "UNLOCKED CONTROLS",
+      "kind": "group",
+      "order": 4108,
+      "stock": false,
+      "anchor": "set-up--button-dial-setting--unlocked-controls",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X70"
+      ],
+      "page": "button-dial-setting"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "BUTTON/DIAL SETTING",
+        "UNLOCKED CONTROLS"
+      ],
+      "title": "EV DIAL",
+      "kind": "page",
+      "order": 4110,
+      "stock": false,
+      "anchor": "set-up--button-dial-setting--unlocked-controls--ev-dial",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-T20",
+        "X70"
+      ],
+      "page": "button-dial-setting"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "BUTTON/DIAL SETTING",
+        "UNLOCKED CONTROLS"
+      ],
+      "title": "COMMAND CONTROL",
+      "kind": "value",
+      "order": 4111,
+      "stock": false,
+      "anchor": "set-up--button-dial-setting--unlocked-controls--command-control",
+      "cameras": [
+        "X70"
+      ],
+      "page": "button-dial-setting"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "BUTTON/DIAL SETTING",
+        "UNLOCKED CONTROLS"
+      ],
+      "title": "CONTROL RING",
+      "kind": "value",
+      "order": 4113,
+      "stock": false,
+      "anchor": "set-up--button-dial-setting--unlocked-controls--control-ring",
+      "cameras": [
+        "X70"
+      ],
+      "page": "button-dial-setting"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "BUTTON/DIAL SETTING",
+        "UNLOCKED CONTROLS"
+      ],
+      "title": "AUTO LEVER",
+      "kind": "page",
+      "order": 4116,
+      "stock": false,
+      "anchor": "set-up--button-dial-setting--unlocked-controls--auto-lever",
+      "cameras": [
+        "X70"
+      ],
+      "page": "button-dial-setting"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "BUTTON/DIAL SETTING",
+        "UNLOCKED CONTROLS"
+      ],
+      "title": "SHUTTER DIAL",
+      "kind": "page",
+      "order": 4118,
+      "stock": false,
+      "anchor": "set-up--button-dial-setting--unlocked-controls--shutter-dial",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-T20",
+        "X70"
+      ],
+      "page": "button-dial-setting"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "BUTTON/DIAL SETTING",
+        "UNLOCKED CONTROLS"
+      ],
+      "title": "APERTURE RING",
+      "kind": "page",
+      "order": 4120,
+      "stock": false,
+      "anchor": "set-up--button-dial-setting--unlocked-controls--aperture-ring",
+      "cameras": [
+        "X70"
+      ],
+      "page": "button-dial-setting"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "BUTTON/DIAL SETTING",
+        "UNLOCKED CONTROLS"
+      ],
+      "title": "FOCUS MODE SELECTOR",
+      "kind": "page",
+      "order": 4122,
+      "stock": false,
+      "anchor": "set-up--button-dial-setting--unlocked-controls--focus-mode-selector",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-T20",
+        "X70"
+      ],
+      "page": "button-dial-setting"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "BUTTON/DIAL SETTING",
+        "UNLOCKED CONTROLS"
+      ],
+      "title": "AE-L/AF-L",
+      "kind": "value",
+      "order": 4123,
+      "stock": false,
+      "anchor": "set-up--button-dial-setting--unlocked-controls--ae-l-af-l",
+      "cameras": [
+        "X70"
+      ],
+      "page": "button-dial-setting"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "BUTTON/DIAL SETTING",
+        "UNLOCKED CONTROLS"
+      ],
+      "title": "DRIVE BUTTON",
+      "kind": "value",
+      "order": 4125,
+      "stock": false,
+      "anchor": "set-up--button-dial-setting--unlocked-controls--drive-button",
+      "cameras": [
+        "X-E2S",
+        "X70"
+      ],
+      "page": "button-dial-setting"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "BUTTON/DIAL SETTING",
+        "UNLOCKED CONTROLS"
+      ],
+      "title": "Q BUTTON",
+      "kind": "value",
+      "order": 4127,
+      "stock": false,
+      "anchor": "set-up--button-dial-setting--unlocked-controls--q-button",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-T20",
+        "X70"
+      ],
+      "page": "button-dial-setting"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "BUTTON/DIAL SETTING",
+        "UNLOCKED CONTROLS"
+      ],
+      "title": "COMMAND PRESS",
+      "kind": "value",
+      "order": 4129,
+      "stock": false,
+      "anchor": "set-up--button-dial-setting--unlocked-controls--command-press",
+      "cameras": [
+        "X70"
+      ],
+      "page": "button-dial-setting"
+    },
+    {
+      "path": [
         "SET-UP"
       ],
       "title": "POWER MANAGEMENT",
@@ -10403,8 +11535,7 @@
       "stock": true,
       "anchor": "set-up--power-management",
       "cameras": [
-        "X-E2",
-        "X-E2S",
+        "X-T4",
         "X70"
       ],
       "page": "power-management"
@@ -10436,6 +11567,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "sd-card-folders-and-names"
@@ -10451,7 +11584,8 @@
       "stock": false,
       "anchor": "set-up--save-data-set-up--raw-crop-file",
       "cameras": [
-        "X-E2",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "image-size-and-image-quality"
@@ -10469,6 +11603,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "sd-card-folders-and-names"
@@ -10486,6 +11622,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "sd-card-folders-and-names"
@@ -10503,25 +11641,11 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "recipe-in-exif"
-    },
-    {
-      "path": [
-        "SET-UP"
-      ],
-      "title": "MENU STYLE",
-      "kind": "value",
-      "order": 15,
-      "stock": false,
-      "anchor": "set-up--menu-style",
-      "cameras": [
-        "X-E2",
-        "X-E2S",
-        "X70"
-      ],
-      "page": "menu-style"
     },
     {
       "path": [
@@ -10551,6 +11675,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "devtools-bug-reports"
@@ -10568,6 +11694,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "devtools-bug-reports"
@@ -10585,6 +11713,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "devtools-bug-reports"
@@ -10602,6 +11733,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "devtools-bug-reports"
@@ -10619,6 +11752,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "devtools-bug-reports"
@@ -10635,6 +11770,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "about-this-version"
@@ -10652,6 +11788,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "about-this-version"
@@ -10669,6 +11808,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "about-this-version"
@@ -10686,6 +11827,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "about-this-version"
@@ -10703,6 +11847,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "about-this-version"
@@ -10718,6 +11865,7 @@
       "stock": false,
       "anchor": "set-up--fujimod-set-up--check-for-updates",
       "cameras": [
+        "X-T20",
         "X70"
       ],
       "page": "check-for-updates"
@@ -10734,6 +11882,7 @@
       "stock": false,
       "anchor": "set-up--fujimod-set-up--check-for-updates--check-again",
       "cameras": [
+        "X-T20",
         "X70"
       ],
       "page": "check-for-updates"
@@ -10750,6 +11899,7 @@
       "stock": false,
       "anchor": "set-up--fujimod-set-up--check-for-updates--connect-wi-fi",
       "cameras": [
+        "X-T20",
         "X70"
       ],
       "page": "check-for-updates"
@@ -10767,6 +11917,7 @@
       "stock": false,
       "anchor": "set-up--fujimod-set-up--check-for-updates--connect-wi-fi--search-again",
       "cameras": [
+        "X-T20",
         "X70"
       ],
       "page": "check-for-updates"
@@ -10783,6 +11934,7 @@
       "stock": false,
       "anchor": "set-up--fujimod-set-up--check-for-updates--download",
       "cameras": [
+        "X-T20",
         "X70"
       ],
       "page": "check-for-updates"
@@ -10799,6 +11951,7 @@
       "stock": false,
       "anchor": "set-up--fujimod-set-up--check-for-updates--restart-to-update",
       "cameras": [
+        "X-T20",
         "X70"
       ],
       "page": "check-for-updates"
@@ -10825,11 +11978,11 @@
         "SET-UP",
         "FUJIMOD SET-UP"
       ],
-      "title": "CHANGE",
+      "title": "BOOT MODE",
       "kind": "page",
       "order": 6,
       "stock": false,
-      "anchor": "set-up--fujimod-set-up--change",
+      "anchor": "set-up--fujimod-set-up--boot-mode",
       "cameras": [
         "X-E2",
         "X-E2S",
@@ -10841,13 +11994,13 @@
       "path": [
         "SET-UP",
         "FUJIMOD SET-UP",
-        "CHANGE"
+        "BOOT MODE"
       ],
       "title": "MANUAL",
       "kind": "command",
       "order": 0,
       "stock": false,
-      "anchor": "set-up--fujimod-set-up--change--manual",
+      "anchor": "set-up--fujimod-set-up--boot-mode--manual",
       "cameras": [
         "X-E2",
         "X-E2S",
@@ -10859,13 +12012,13 @@
       "path": [
         "SET-UP",
         "FUJIMOD SET-UP",
-        "CHANGE"
+        "BOOT MODE"
       ],
       "title": "AUTOMATIC",
       "kind": "command",
       "order": 1,
       "stock": false,
-      "anchor": "set-up--fujimod-set-up--change--automatic",
+      "anchor": "set-up--fujimod-set-up--boot-mode--automatic",
       "cameras": [
         "X-E2",
         "X-E2S",
@@ -10877,7 +12030,7 @@
       "path": [
         "SET-UP",
         "FUJIMOD SET-UP",
-        "CHANGE"
+        "BOOT MODE"
       ],
       "title": "BACK UP INTERNAL DATA",
       "kind": "link",
@@ -10887,6 +12040,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "back-up-your-camera"
@@ -10904,6 +12060,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "back-up-your-camera"
@@ -10922,6 +12081,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "back-up-your-camera"
@@ -10931,14 +12093,212 @@
         "SET-UP",
         "FUJIMOD SET-UP"
       ],
+      "title": "CHOOSE FEATURES",
+      "kind": "page",
+      "order": 8,
+      "stock": false,
+      "anchor": "set-up--fujimod-set-up--choose-features",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
+        "X70"
+      ],
+      "page": "hide-features"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "FUJIMOD SET-UP",
+        "CHOOSE FEATURES"
+      ],
+      "title": "PRESET",
+      "kind": "value",
+      "order": 0,
+      "stock": false,
+      "anchor": "set-up--fujimod-set-up--choose-features--preset",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
+        "X70"
+      ],
+      "page": "hide-features"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "FUJIMOD SET-UP",
+        "CHOOSE FEATURES"
+      ],
+      "title": "FILM LOOKS",
+      "kind": "group",
+      "order": 1,
+      "stock": false,
+      "anchor": "set-up--fujimod-set-up--choose-features--film-looks",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
+        "X70"
+      ],
+      "page": "hide-features"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "FUJIMOD SET-UP",
+        "CHOOSE FEATURES"
+      ],
+      "title": "SHOOTING",
+      "kind": "group",
+      "order": 2,
+      "stock": false,
+      "anchor": "set-up--fujimod-set-up--choose-features--shooting",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
+        "X70"
+      ],
+      "page": "hide-features"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "FUJIMOD SET-UP",
+        "CHOOSE FEATURES"
+      ],
+      "title": "BRACKETING",
+      "kind": "group",
+      "order": 3,
+      "stock": false,
+      "anchor": "set-up--fujimod-set-up--choose-features--bracketing",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
+        "X70"
+      ],
+      "page": "hide-features"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "FUJIMOD SET-UP",
+        "CHOOSE FEATURES"
+      ],
+      "title": "MOVIE",
+      "kind": "group",
+      "order": 4,
+      "stock": false,
+      "anchor": "set-up--fujimod-set-up--choose-features--movie",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
+        "X70"
+      ],
+      "page": "hide-features"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "FUJIMOD SET-UP",
+        "CHOOSE FEATURES"
+      ],
+      "title": "PLAYBACK",
+      "kind": "group",
+      "order": 5,
+      "stock": false,
+      "anchor": "set-up--fujimod-set-up--choose-features--playback",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
+        "X70"
+      ],
+      "page": "hide-features"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "FUJIMOD SET-UP",
+        "CHOOSE FEATURES"
+      ],
+      "title": "SCREEN & MENUS",
+      "kind": "group",
+      "order": 6,
+      "stock": false,
+      "anchor": "set-up--fujimod-set-up--choose-features--screen-menus",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
+        "X70"
+      ],
+      "page": "hide-features"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "FUJIMOD SET-UP",
+        "CHOOSE FEATURES"
+      ],
+      "title": "FILES & CAMERA",
+      "kind": "group",
+      "order": 7,
+      "stock": false,
+      "anchor": "set-up--fujimod-set-up--choose-features--files-camera",
+      "cameras": [
+        "X-E2",
+        "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
+        "X70"
+      ],
+      "page": "hide-features"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "FUJIMOD SET-UP"
+      ],
       "title": "APPEARANCE",
       "kind": "group",
-      "order": 8,
+      "order": 9,
       "stock": false,
       "anchor": "set-up--fujimod-set-up--appearance",
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "menu-style"
@@ -10957,6 +12317,10 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "menu-style"
@@ -10975,6 +12339,10 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "menu-style"
@@ -10993,6 +12361,10 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "menu-style"
@@ -11011,9 +12383,147 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "page": "menu-style"
+    },
+    {
+      "path": [
+        "SET-UP"
+      ],
+      "title": "COMPANION APP SETUP",
+      "kind": "page",
+      "order": 19,
+      "stock": false,
+      "anchor": "set-up--companion-app-setup",
+      "cameras": [
+        "X70"
+      ],
+      "page": "companion-app-setup"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "COMPANION APP SETUP"
+      ],
+      "title": "SCAN QR CODE",
+      "kind": "command",
+      "order": 0,
+      "stock": false,
+      "anchor": "set-up--companion-app-setup--scan-qr-code",
+      "cameras": [
+        "X70"
+      ],
+      "page": "companion-app-setup"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "COMPANION APP SETUP"
+      ],
+      "title": "PAIRED PHONE",
+      "kind": "info",
+      "order": 1,
+      "stock": false,
+      "anchor": "set-up--companion-app-setup--paired-phone",
+      "cameras": [
+        "X70"
+      ],
+      "page": "companion-app-setup"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "COMPANION APP SETUP"
+      ],
+      "title": "CONNECT NOW",
+      "kind": "command",
+      "order": 2,
+      "stock": false,
+      "anchor": "set-up--companion-app-setup--connect-now",
+      "cameras": [
+        "X70"
+      ],
+      "page": "companion-app-setup"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "COMPANION APP SETUP"
+      ],
+      "title": "TRANSFER STATUS",
+      "kind": "info",
+      "order": 3,
+      "stock": false,
+      "anchor": "set-up--companion-app-setup--transfer-status",
+      "cameras": [
+        "X70"
+      ],
+      "page": "companion-app-setup"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "COMPANION APP SETUP"
+      ],
+      "title": "AUTO IMAGE TRANSFER",
+      "kind": "value",
+      "order": 4,
+      "stock": false,
+      "anchor": "set-up--companion-app-setup--auto-image-transfer",
+      "cameras": [
+        "X70"
+      ],
+      "page": "companion-app-setup"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "COMPANION APP SETUP"
+      ],
+      "title": "QUEUED IMAGES",
+      "kind": "info",
+      "order": 5,
+      "stock": false,
+      "anchor": "set-up--companion-app-setup--queued-images",
+      "cameras": [
+        "X70"
+      ],
+      "page": "companion-app-setup"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "COMPANION APP SETUP"
+      ],
+      "title": "CANCEL QUEUED ITEMS",
+      "kind": "command",
+      "order": 6,
+      "stock": false,
+      "anchor": "set-up--companion-app-setup--cancel-queued-items",
+      "cameras": [
+        "X70"
+      ],
+      "page": "companion-app-setup"
+    },
+    {
+      "path": [
+        "SET-UP",
+        "COMPANION APP SETUP"
+      ],
+      "title": "FORGET PHONE",
+      "kind": "command",
+      "order": 7,
+      "stock": false,
+      "anchor": "set-up--companion-app-setup--forget-phone",
+      "cameras": [
+        "X70"
+      ],
+      "page": "companion-app-setup"
     },
     {
       "path": [
@@ -11027,6 +12537,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "raw-conversion"
@@ -11044,6 +12555,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "raw-conversion"
@@ -11061,6 +12573,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "raw-conversion"
@@ -11078,6 +12591,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
         "X70"
       ],
       "page": "raw-conversion"
@@ -11095,6 +12609,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "raw-conversion"
@@ -11112,6 +12628,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "raw-conversion"
@@ -11128,6 +12645,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "page": "menu-style"
@@ -11158,6 +12677,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "boot-setup"
@@ -11166,14 +12686,15 @@
       "path": [
         "SYSTEM CHANGES"
       ],
-      "title": "HARDWARE DIVIDE",
+      "title": "FASTER CALCULATIONS",
       "kind": "info",
       "order": 10095,
       "stock": false,
-      "anchor": "system-changes--hardware-divide",
+      "anchor": "system-changes--faster-calculations",
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "page": "performance"
@@ -11190,6 +12711,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
         "X70"
       ],
       "page": "performance"
@@ -11210,6 +12732,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "credits": {
@@ -11222,6 +12747,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11244,6 +12772,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11272,6 +12803,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11294,6 +12827,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11306,6 +12842,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11318,6 +12857,10 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "credits": {
@@ -11330,6 +12873,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11342,6 +12888,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "credits": {
@@ -11354,6 +12903,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11388,6 +12939,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
         "X70"
       ],
       "credits": {
@@ -11410,6 +12962,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11422,6 +12975,10 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "credits": {
@@ -11434,6 +12991,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11446,6 +13006,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11458,6 +13021,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11470,6 +13034,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11482,6 +13048,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11494,6 +13061,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11506,6 +13075,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11518,6 +13088,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11528,7 +13099,10 @@
     },
     "highlight_metering": {
       "cameras": [
+        "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11543,8 +13117,8 @@
     },
     "raw_view": {
       "cameras": [
-        "X-E2",
-        "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11557,6 +13131,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11597,6 +13172,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11625,6 +13202,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "credits": {
@@ -11635,7 +13215,8 @@
     },
     "menu_theme": {
       "cameras": [
-        "X-E2"
+        "X-E2",
+        "X-E2S"
       ],
       "credits": {
         "premiere": false,
@@ -11647,6 +13228,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11659,6 +13241,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11669,6 +13252,8 @@
     },
     "recipe_qr_export": {
       "cameras": [
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11679,6 +13264,7 @@
     },
     "recipe_qr_import": {
       "cameras": [
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11689,6 +13275,8 @@
     },
     "snap_focus": {
       "cameras": [
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11705,6 +13293,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11717,6 +13307,10 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "credits": {
@@ -11729,6 +13323,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11741,6 +13336,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-E5",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11751,6 +13349,8 @@
     },
     "zone_focus": {
       "cameras": [
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11773,6 +13373,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11785,6 +13387,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11809,6 +13413,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11821,6 +13427,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11833,6 +13441,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11845,6 +13455,8 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11871,8 +13483,6 @@
     },
     "software_nd": {
       "cameras": [
-        "X-E2",
-        "X-E2S",
         "X70"
       ],
       "credits": {
@@ -11888,6 +13498,8 @@
     "custom_settings_bkt": {
       "cameras": [
         "X-E2",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11899,6 +13511,8 @@
     "interval_timer": {
       "cameras": [
         "X-E2S",
+        "X-S10",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11921,6 +13535,7 @@
     },
     "updates": {
       "cameras": [
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11933,6 +13548,9 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
+        "X-T20",
+        "X-T4",
         "X70"
       ],
       "credits": {
@@ -11945,6 +13563,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-T20",
         "X70"
       ],
       "credits": {
@@ -11957,6 +13576,7 @@
       "cameras": [
         "X-E2",
         "X-E2S",
+        "X-S10",
         "X70"
       ],
       "credits": {
@@ -11967,7 +13587,70 @@
     },
     "video_bitrate": {
       "cameras": [
+        "X-S10",
+        "X-T20",
         "X70"
+      ],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
+    "sd_autostart": {
+      "cameras": [
+        "X-S10",
+        "X-T4"
+      ],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
+    "focal_playback": {
+      "cameras": [
+        "X-T20"
+      ],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
+    "level_fast": {
+      "cameras": [
+        "X-T20"
+      ],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
+    "lut_live_preview": {
+      "cameras": [
+        "X-T20"
+      ],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
+    "pixel_shift": {
+      "cameras": [
+        "X-T4"
+      ],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
+    "supersampling": {
+      "cameras": [
+        "X-T4"
       ],
       "credits": {
         "premiere": false,
@@ -12195,7 +13878,7 @@
     },
     "hardware_divide": {
       "page": "performance",
-      "anchor": "system-changes--hardware-divide"
+      "anchor": "system-changes--faster-calculations"
     },
     "live_view_speedups": {
       "page": "performance",
@@ -12203,7 +13886,31 @@
     },
     "video_bitrate": {
       "page": "movie-recording",
-      "anchor": "shooting-menu--movie-set-up--video-bitrate"
+      "anchor": "shooting-menu--movie-set-up--fhd-bit-rate"
+    },
+    "sd_autostart": {
+      "page": "boot-setup",
+      "anchor": "boot-setup"
+    },
+    "focal_playback": {
+      "page": "menu-style",
+      "anchor": "focal-playback"
+    },
+    "level_fast": {
+      "page": "performance",
+      "anchor": "faster-electronic-level"
+    },
+    "lut_live_preview": {
+      "page": "film-simulation",
+      "anchor": "lut-live-preview"
+    },
+    "pixel_shift": {
+      "page": "image-size-and-image-quality",
+      "anchor": "pixel-shift"
+    },
+    "supersampling": {
+      "page": "movie-recording",
+      "anchor": "supersampling"
     }
   }
 }

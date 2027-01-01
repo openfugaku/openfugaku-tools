@@ -129,13 +129,13 @@
     {
       "id": "snap_focus",
       "group": "photography",
-      "icon": "mod-snap-menu-item",
+      "icon": "mod-snap-focus-distance-item",
       "title": "MF SNAP FOCUS",
       "path": ["SHOOTING MENU"],
       "summary": "In manual focus mode, press a button assigned to SNAP FOCUS to focus at a preset distance.",
-      "card": "snap_menu_item",
+      "card": "snap_focus_distance_item",
       "attached": false,
-      "media_cards": ["snap_menu_item"],
+      "media_cards": ["snap_focus_distance_item"],
       "controls": [],
       "credits": {
         "premiere": false,
@@ -155,7 +155,7 @@
       "media_cards": ["zone_readout_item", "zone_in_af_item", "zone_coc_item", "zone_units_item"],
       "controls": [
         {
-          "title": "ZONE READOUT",
+          "title": "DISTANCE READOUT",
           "primary": false,
           "card": "zone_readout_item",
           "choices": [
@@ -191,7 +191,7 @@
           "actions": []
         },
         {
-          "title": "CIRCLE OF CONFUSION",
+          "title": "SHARPNESS STANDARD",
           "primary": false,
           "card": "zone_coc_item",
           "choices": [
@@ -775,6 +775,23 @@
       }
     },
     {
+      "id": "pixel_shift",
+      "group": "photography",
+      "icon": "bracket",
+      "title": "PIXEL SHIFT",
+      "path": ["SHOOTING SETTING"],
+      "summary": "One press takes 20 photos with half-pixel sensor moves between them, for a program on a computer to merge.",
+      "card": null,
+      "attached": false,
+      "media_cards": [],
+      "controls": [],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
+    {
       "id": "framing_guideline",
       "group": "photography",
       "icon": "mod-shape-guideline-item",
@@ -944,12 +961,58 @@
       "id": "video_bitrate",
       "group": "videography",
       "icon": "movie",
-      "title": "VIDEO BITRATE",
+      "title": "FHD BIT RATE",
       "path": ["SHOOTING MENU", "MOVIE SET-UP"],
-      "summary": "Record smaller 1080p movies at 24, 16 or 12 Mbps instead of 36.",
-      "card": "video_bitrate_item",
+      "summary": "Choose the movie encoder's bitrate for FHD and 4K recordings.",
+      "card": "video_bitrate_fhd_item",
       "attached": false,
-      "media_cards": ["video_bitrate_item"],
+      "media_cards": ["video_bitrate_fhd_item"],
+      "controls": [
+        {
+          "title": "FHD BIT RATE",
+          "primary": true,
+          "card": "video_bitrate_fhd_item",
+          "choices": [
+            {
+              "label": "STANDARD",
+              "stock": false,
+              "icon": null
+            },
+            {
+              "label": "12Mbps",
+              "stock": false,
+              "icon": null
+            },
+            {
+              "label": "16Mbps",
+              "stock": false,
+              "icon": null
+            },
+            {
+              "label": "24Mbps",
+              "stock": false,
+              "icon": null
+            }
+          ],
+          "actions": []
+        }
+      ],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
+    {
+      "id": "supersampling",
+      "group": "videography",
+      "icon": "movie",
+      "title": "SUPERSAMPLING",
+      "path": ["MOVIE SETTING"],
+      "summary": "Record Full HD movies from the 4K readout, for finer detail and less moire.",
+      "card": null,
+      "attached": false,
+      "media_cards": [],
       "controls": [],
       "credits": {
         "premiere": false,
@@ -1044,10 +1107,10 @@
       "icon": "recipes",
       "title": "Recipes",
       "path": ["SHOOTING MENU", "EDIT/SAVE CUSTOM SETTING"],
-      "summary": "Keep up to 255 named custom settings on an SD card, with seven favorites for Q and Fn. Yes, they store white balance and white balance shift 🎉",
+      "summary": "Keep up to 255 named custom settings on an SD card, with seven favorites for Q and Fn. Each one stores white balance and white balance shift.",
       "card": null,
       "attached": false,
-      "media_cards": ["recipes_library", "recipes_setting_page", "recipes_compare_page"],
+      "media_cards": ["recipes_library", "recipes_setting_page", "recipes_edit_page"],
       "controls": [
         {
           "title": "EDIT/SAVE CUSTOM SETTING",
@@ -1088,9 +1151,9 @@
           ]
         },
         {
-          "title": "COMPARE WITH CURRENT",
+          "title": "EDIT/CHECK",
           "primary": false,
-          "card": "recipes_compare_page",
+          "card": "recipes_edit_page",
           "choices": [],
           "actions": ["SAVE ALL"]
         }
@@ -1209,6 +1272,23 @@
           "actions": []
         }
       ],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
+    {
+      "id": "lut_live_preview",
+      "group": "recipes",
+      "icon": "film",
+      "title": "LUT Live Preview",
+      "path": ["SHOOTING MENU"],
+      "summary": "Apply the selected LUT to live view.",
+      "card": null,
+      "attached": false,
+      "media_cards": [],
+      "controls": [],
       "credits": {
         "premiere": false,
         "inspired": [],
@@ -2017,10 +2097,10 @@
       "icon": "mod-disposable-item",
       "title": "DISPOSABLE CAMERA MODE",
       "path": ["SHOOTING MENU"],
-      "summary": "Shoot a roll of 24, 27 or 36 exposures before playback unlocks.",
+      "summary": "Shoot a roll of 12 to 72 exposures before playback unlocks.",
       "card": null,
       "attached": false,
-      "media_cards": ["disposable_roll_item", "disposable_recipe_item"],
+      "media_cards": ["disposable_roll_item", "disposable_recipe_item", "disposable_wind_item"],
       "controls": [
         {
           "title": "ROLL",
@@ -2029,6 +2109,11 @@
           "choices": [
             {
               "label": "OFF",
+              "stock": false,
+              "icon": null
+            },
+            {
+              "label": "12",
               "stock": false,
               "icon": null
             },
@@ -2044,6 +2129,11 @@
             },
             {
               "label": "36",
+              "stock": false,
+              "icon": null
+            },
+            {
+              "label": "72",
               "stock": false,
               "icon": null
             }
@@ -2103,7 +2193,25 @@
           "primary": false,
           "card": null,
           "choices": [],
-          "actions": ["START NEW ROLL"]
+          "actions": ["START NEW ROLL", "RESUME ROLL", "END ROLL & RESET"]
+        },
+        {
+          "title": "WIND",
+          "primary": false,
+          "card": "disposable_wind_item",
+          "choices": [
+            {
+              "label": "OFF",
+              "stock": false,
+              "icon": null
+            },
+            {
+              "label": "ON",
+              "stock": false,
+              "icon": null
+            }
+          ],
+          "actions": []
         }
       ],
       "credits": {
@@ -2417,10 +2525,27 @@
       "icon": "bug",
       "title": "Bug Reports",
       "path": ["SET-UP", "DEVTOOLS", "BUG REPORT SHORTCUT"],
-      "summary": "Hold the delete button for 1.5 seconds to save a diagnostic report to the memory card and display a QR code.",
+      "summary": "Save a diagnostic report to the memory card and display a QR code.",
       "card": null,
       "attached": false,
       "media_cards": ["bug_report_shortcut"],
+      "controls": [],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
+    {
+      "id": "focal_playback",
+      "group": "system",
+      "icon": "theme",
+      "title": "Focal Playback",
+      "path": ["PLAYBACK"],
+      "summary": "Browse photos, grid view, histograms and shot details in the Focal playback page on both LCD and EVF.",
+      "card": null,
+      "attached": false,
+      "media_cards": [],
       "controls": [],
       "credits": {
         "premiere": false,
@@ -2463,10 +2588,27 @@
       }
     },
     {
+      "id": "sd_autostart",
+      "group": "system",
+      "icon": "boot-setup",
+      "title": "BOOT SETUP",
+      "path": ["SET UP", "FUJIMOD SET-UP"],
+      "summary": "Choose how the camera starts: AUTOMATIC starts FujiMod at every power-on with the SD card in, MANUAL only with the SD boot buttons held.",
+      "card": null,
+      "attached": false,
+      "media_cards": [],
+      "controls": [],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
+    {
       "id": "hardware_divide",
       "group": "system",
       "icon": "divide",
-      "title": "HARDWARE DIVIDE",
+      "title": "FASTER CALCULATIONS",
       "path": ["SYSTEM CHANGES"],
       "summary": "Divide values with the camera's hardware divider to cut live-view CPU time.",
       "card": null,
@@ -2486,6 +2628,23 @@
       "title": "LIVE VIEW OPTIMIZATION",
       "path": ["SYSTEM CHANGES"],
       "summary": "Do repeated profile work with fewer instructions to cut live-view CPU time.",
+      "card": null,
+      "attached": false,
+      "media_cards": [],
+      "controls": [],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
+    {
+      "id": "level_fast",
+      "group": "system",
+      "icon": "live-view",
+      "title": "Faster Electronic Level",
+      "path": ["SYSTEM CHANGES"],
+      "summary": "Sample the electronic level every 20 ms with a three-sample median, so the line follows a tilt sooner.",
       "card": null,
       "attached": false,
       "media_cards": [],
@@ -2667,7 +2826,7 @@
         }
       }
     },
-    "shape_aspect_ratios_editor": {
+    "aspect_ratio_editor_item": {
       "title": "EDIT ASPECT RATIOS",
       "path": ["SHOOTING MENU", "SHAPE & ASPECT"],
       "summary": "Add up to eight custom ratios and hide ratios from the picker.",
@@ -2766,12 +2925,12 @@
       "path": ["SHOOTING MENU"],
       "summary": null,
       "choices": {
-        "+2": "Luma noise reduction 1.7× that of 0 up to ISO 1600, 1.3× at ISO 6400. Turns off the rounding dither.",
-        "+1": "Luma noise reduction 1.4× that of 0 up to ISO 1600, 1.2× at ISO 6400. Turns off the rounding dither.",
+        "+2": "Luma noise reduction 1.7× that of 0 up to ISO 1600, 1.3× at ISO 6400.",
+        "+1": "Luma noise reduction 1.4× that of 0 up to ISO 1600, 1.2× at ISO 6400.",
         "0": "Standard luma noise reduction. Color noise reduction is the same at every level from +2 to −2.",
         "-1": "Luma noise reduction half that of 0 up to ISO 1600, 0.7× at ISO 6400.",
-        "-2": "Luma noise reduction off up to ISO 640, 0.4× that of 0 at ISO 6400. The luma texture filter and the demosaic still smooth fine detail.",
-        "LUMA NR OFF": "Turns off luma noise reduction, including the texture filter and demosaic smoothing that −2 keeps. Color noise reduction stays as at −2.",
+        "-2": "Luma noise reduction off up to ISO 640, 0.4× that of 0 at ISO 6400. Fine detail is still smoothed slightly.",
+        "LUMA NR OFF": "Turns off luma noise reduction, including the smoothing of fine detail that −2 keeps. Color noise reduction stays as at −2.",
         "COLOR NR LOW": "LUMA NR OFF with the color blotch filter at its weakest, about a third of −2 at ISO 3200 and above.",
         "SPECKLE NR ONLY": "Turns off every noise reduction stage except the color median filter, which removes single-pixel color speckle.",
         "NR OFF": "Turns off every noise reduction stage."
@@ -2901,7 +3060,7 @@
       "summary": null,
       "choices": {},
       "related": [],
-      "changes": "Adds ETERNA, Classic Negative calibrated for the X70, Neutral and approximations of three film simulations from newer cameras, and films saved on the memory card. Monochrome and SEPIA move to the end of the list.",
+      "changes": "Adds ETERNA, Classic Negative, Neutral and approximations of three film simulations from newer cameras, and films saved on the memory card. Monochrome and SEPIA move to the end of the list.",
       "drive_mode": null,
       "credits": {
         "premiere": false,
@@ -3639,7 +3798,7 @@
     "recipes_library": {
       "title": "EDIT/SAVE CUSTOM SETTING",
       "path": ["SHOOTING MENU"],
-      "summary": "Store up to 255 custom settings (aka recipes) in your LIBRARY on the SD card. Move settings to your FAVORITES (C1-C7) for quick access. Download and share recipes in JSON format, browse BY AUTHOR and remix the original to make it your own. Yes, custom settings now include WHITE BALANCE SHIFT.",
+      "summary": "Store up to 255 custom settings, or recipes, in your LIBRARY on the SD card. Move settings to your FAVORITES (C1-C7) for quick access. Download and share recipes in JSON format, browse BY AUTHOR and remix the original to make it your own. Each custom setting includes WHITE BALANCE SHIFT.",
       "choices": {},
       "related": [],
       "changes": null,
@@ -3681,9 +3840,9 @@
       },
       "choice_credits": {}
     },
-    "recipes_compare_page": {
+    "recipes_setting_compare": {
       "title": "COMPARE WITH CURRENT",
-      "path": [],
+      "path": ["CUSTOM SETTING"],
       "summary": "COMPARE WITH CURRENT compares a non-current file with the live camera settings. Select a value row to write that live value into the file, or SAVE ALL to write every differing field. The live camera settings stay unchanged.",
       "choices": {},
       "related": [],
@@ -3733,7 +3892,7 @@
       },
       "choice_credits": {}
     },
-    "snap_menu_item": {
+    "snap_focus_distance_item": {
       "title": "MF SNAP FOCUS",
       "path": ["SHOOTING MENU"],
       "summary": "Choose the distance used by the SNAP FOCUS action in manual focus mode.",
@@ -3784,7 +3943,7 @@
     "disposable_roll_item": {
       "title": "ROLL",
       "path": ["SHOOTING MENU", "DISPOSABLE CAMERA MODE"],
-      "summary": "Choose the size of the next roll. While a roll is in progress the shooting display counts the exposures left, and PLAYBACK stays locked until the last one. OFF ends a roll in progress.",
+      "summary": "Choose the size of the next roll. While a roll is in progress the shooting display counts the exposures left, and PLAYBACK stays locked until the last one. OFF ends a roll in progress when the menu is closed.",
       "choices": {},
       "related": [],
       "changes": null,
@@ -3814,7 +3973,52 @@
     "disposable_start_item": {
       "title": "START NEW ROLL",
       "path": ["SHOOTING MENU", "DISPOSABLE CAMERA MODE"],
-      "summary": "Begin a roll of the chosen size with the chosen recipe. The last picture ends the roll: playback unlocks and ROLL COMPLETE shows.",
+      "summary": "Begin a roll of the chosen size, 24 exposures with ROLL OFF, with the chosen recipe. The last picture ends the roll: playback unlocks and ROLL COMPLETE shows.",
+      "choices": {},
+      "related": [],
+      "changes": null,
+      "drive_mode": null,
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      },
+      "choice_credits": {}
+    },
+    "disposable_resume_item": {
+      "title": "RESUME ROLL",
+      "path": ["SHOOTING MENU", "DISPOSABLE CAMERA MODE"],
+      "summary": "Run a paused roll again. Hold DISP/BACK on the shooting display to pause a roll: the camera works as usual and the roll keeps its count.",
+      "choices": {},
+      "related": [],
+      "changes": null,
+      "drive_mode": null,
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      },
+      "choice_credits": {}
+    },
+    "disposable_end_item": {
+      "title": "END ROLL & RESET",
+      "path": ["SHOOTING MENU", "DISPOSABLE CAMERA MODE"],
+      "summary": "End the roll in progress, after a confirmation. The pictures taken stay on the SD card.",
+      "choices": {},
+      "related": [],
+      "changes": null,
+      "drive_mode": null,
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      },
+      "choice_credits": {}
+    },
+    "disposable_wind_item": {
+      "title": "WIND",
+      "path": ["SHOOTING MENU", "DISPOSABLE CAMERA MODE"],
+      "summary": "Wind the film on after each picture: turn the rear command dial three clicks before the next one. One press takes one picture.",
       "choices": {},
       "related": [],
       "changes": null,
@@ -3922,7 +4126,7 @@
       "choice_credits": {}
     },
     "zone_readout_item": {
-      "title": "ZONE READOUT",
+      "title": "DISTANCE READOUT",
       "path": ["SHOOTING MENU", "ZONE FOCUS"],
       "summary": "Show the focus distance and the near and far limits of acceptable sharpness for the current aperture.",
       "choices": {},
@@ -3952,7 +4156,7 @@
       "choice_credits": {}
     },
     "zone_coc_item": {
-      "title": "CIRCLE OF CONFUSION",
+      "title": "SHARPNESS STANDARD",
       "path": ["SHOOTING MENU", "ZONE FOCUS"],
       "summary": "Choose how strictly sharpness is judged. STRICT narrows the zone, for large prints or close viewing.",
       "choices": {},
@@ -4053,7 +4257,7 @@
     "bug_report_shortcut": {
       "title": "BUG REPORT SHORTCUT",
       "path": ["SET-UP", "DEVTOOLS"],
-      "summary": "Choose whether holding the delete button saves a bug report.",
+      "summary": "Choose whether holding the delete button for 1.5 seconds saves a bug report.",
       "choices": {},
       "related": [],
       "changes": null,
@@ -4165,16 +4369,11 @@
       },
       "choice_credits": {}
     },
-    "video_bitrate_item": {
-      "title": "VIDEO BITRATE",
+    "video_bitrate_fhd_item": {
+      "title": "FHD BIT RATE",
       "path": ["SHOOTING MENU", "MOVIE SET-UP"],
-      "summary": "Lower the 1080p movie bitrate. Takes effect at the next recording.",
-      "choices": {
-        "36Mbps": "Stock rate, about 17 GB per hour.",
-        "24Mbps -33%": "A third smaller, about 11.5 GB per hour.",
-        "16Mbps -55%": "About half the size, 8 GB per hour.",
-        "12Mbps -67%": "Two thirds smaller, 6 GB per hour."
-      },
+      "summary": "Choose the FHD movie bitrate. Takes effect at the next recording.",
+      "choices": {},
       "related": [],
       "changes": null,
       "drive_mode": null,
@@ -4215,10 +4414,46 @@
       },
       "choice_credits": {}
     },
+    "row:SET-UP/SCREEN SET-UP/FRAMING GUIDELINE": {
+      "title": "FRAMING GUIDELINE",
+      "path": ["SET-UP", "SCREEN SET-UP"],
+      "summary": "The same guides as in SHAPE & ASPECT.",
+      "choices": {},
+      "related": [],
+      "changes": null,
+      "drive_mode": null,
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      },
+      "choice_credits": {}
+    },
     "row:SHOOTING MENU/EDIT/SAVE CUSTOM SETTING/FAVORITES/{favorite}": {
       "title": "{favorite}",
       "path": ["SHOOTING MENU", "EDIT/SAVE CUSTOM SETTING", "FAVORITES"],
       "summary": "Open the recipe in C1–C7. An empty slot offers CREATE NEW.",
+      "choices": {},
+      "related": [],
+      "changes": null,
+      "drive_mode": null,
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      },
+      "choice_credits": {}
+    },
+    "row:SHOOTING MENU/EDIT/SAVE CUSTOM SETTING/FAVORITES/{favorite}/COMPARE WITH CURRENT/SAVE ALL": {
+      "title": "SAVE ALL",
+      "path": [
+        "SHOOTING MENU",
+        "EDIT/SAVE CUSTOM SETTING",
+        "FAVORITES",
+        "{favorite}",
+        "COMPARE WITH CURRENT"
+      ],
+      "summary": "Save all differing current settings to the selected recipe.",
       "choices": {},
       "related": [],
       "changes": null,
@@ -4333,12 +4568,12 @@
     {
       "title": "SOFTWARE ND",
       "path": ["DRIVE"],
-      "order": 421,
+      "order": 4345,
       "kind": "value",
       "stock": false,
       "card": "software_nd_item",
       "feature": "software_nd",
-      "icon": "mod-software-nd-item"
+      "icon": "mod-software-nd"
     },
     {
       "path": ["PLAYBACK MENU"],
@@ -4523,7 +4758,7 @@
     {
       "title": "UNLOCKED CONTROLS",
       "path": ["SET-UP", "BUTTON/DIAL SETTING"],
-      "order": 5,
+      "order": 4108,
       "kind": "group",
       "stock": false,
       "card": null,
@@ -4543,7 +4778,7 @@
     {
       "title": "AE-L/AF-L",
       "path": ["SET-UP", "BUTTON/DIAL SETTING", "UNLOCKED CONTROLS"],
-      "order": 13,
+      "order": 4123,
       "kind": "value",
       "stock": false,
       "card": "bindings_row_af_ae_lock_button",
@@ -4553,7 +4788,7 @@
     {
       "title": "APERTURE RING",
       "path": ["SET-UP", "BUTTON/DIAL SETTING", "UNLOCKED CONTROLS"],
-      "order": 11,
+      "order": 4120,
       "kind": "page",
       "stock": false,
       "card": "bindings_row_aperture_ring",
@@ -4563,7 +4798,7 @@
     {
       "title": "AUTO LEVER",
       "path": ["SET-UP", "BUTTON/DIAL SETTING", "UNLOCKED CONTROLS"],
-      "order": 9,
+      "order": 4116,
       "kind": "page",
       "stock": false,
       "card": "bindings_row_auto_mode_selector_lever",
@@ -4573,7 +4808,7 @@
     {
       "title": "COMMAND CONTROL",
       "path": ["SET-UP", "BUTTON/DIAL SETTING", "UNLOCKED CONTROLS"],
-      "order": 7,
+      "order": 4111,
       "kind": "value",
       "stock": false,
       "card": "bindings_row_command_control",
@@ -4583,7 +4818,7 @@
     {
       "title": "COMMAND PRESS",
       "path": ["SET-UP", "BUTTON/DIAL SETTING", "UNLOCKED CONTROLS"],
-      "order": 16,
+      "order": 4129,
       "kind": "value",
       "stock": false,
       "card": "bindings_row_command_control_press",
@@ -4593,7 +4828,7 @@
     {
       "title": "CONTROL RING",
       "path": ["SET-UP", "BUTTON/DIAL SETTING", "UNLOCKED CONTROLS"],
-      "order": 8,
+      "order": 4113,
       "kind": "value",
       "stock": false,
       "card": null,
@@ -4603,7 +4838,7 @@
     {
       "title": "DRIVE BUTTON",
       "path": ["SET-UP", "BUTTON/DIAL SETTING", "UNLOCKED CONTROLS"],
-      "order": 14,
+      "order": 4125,
       "kind": "value",
       "stock": false,
       "card": "bindings_row_drive_button",
@@ -4613,7 +4848,7 @@
     {
       "title": "EV DIAL",
       "path": ["SET-UP", "BUTTON/DIAL SETTING", "UNLOCKED CONTROLS"],
-      "order": 6,
+      "order": 4110,
       "kind": "page",
       "stock": false,
       "card": "bindings_row_exposure_compensation_dial",
@@ -4623,7 +4858,7 @@
     {
       "title": "FOCUS MODE SELECTOR",
       "path": ["SET-UP", "BUTTON/DIAL SETTING", "UNLOCKED CONTROLS"],
-      "order": 12,
+      "order": 4122,
       "kind": "page",
       "stock": false,
       "card": "bindings_row_focus_mode_selector",
@@ -4633,7 +4868,7 @@
     {
       "title": "Q BUTTON",
       "path": ["SET-UP", "BUTTON/DIAL SETTING", "UNLOCKED CONTROLS"],
-      "order": 15,
+      "order": 4127,
       "kind": "value",
       "stock": false,
       "card": "bindings_row_quick_menu_button",
@@ -4643,7 +4878,7 @@
     {
       "title": "SHUTTER DIAL",
       "path": ["SET-UP", "BUTTON/DIAL SETTING", "UNLOCKED CONTROLS"],
-      "order": 10,
+      "order": 4118,
       "kind": "page",
       "stock": false,
       "card": "bindings_row_shutter_speed_dial",
@@ -4773,7 +5008,7 @@
     {
       "title": "APPEARANCE",
       "path": ["SET-UP", "FUJIMOD SET-UP"],
-      "order": 8,
+      "order": 9,
       "kind": "group",
       "stock": false,
       "card": "row:SET-UP/FUJIMOD SET-UP/APPEARANCE",
@@ -4788,6 +5023,16 @@
       "stock": false,
       "card": "row:SET-UP/FUJIMOD SET-UP/BACK UP INTERNAL DATA",
       "feature": "internal_data_backup",
+      "icon": null
+    },
+    {
+      "title": "BOOT MODE",
+      "path": ["SET-UP", "FUJIMOD SET-UP"],
+      "order": 6,
+      "kind": "page",
+      "stock": false,
+      "card": null,
+      "feature": null,
       "icon": null
     },
     {
@@ -4811,16 +5056,6 @@
       "icon": null
     },
     {
-      "title": "CHANGE",
-      "path": ["SET-UP", "FUJIMOD SET-UP"],
-      "order": 6,
-      "kind": "page",
-      "stock": false,
-      "card": null,
-      "feature": null,
-      "icon": null
-    },
-    {
       "title": "CHECK FOR UPDATES",
       "path": ["SET-UP", "FUJIMOD SET-UP"],
       "order": 4,
@@ -4828,6 +5063,16 @@
       "stock": false,
       "card": "row:SET-UP/FUJIMOD SET-UP/CHECK FOR UPDATES",
       "feature": "updates",
+      "icon": null
+    },
+    {
+      "title": "CHOOSE FEATURES",
+      "path": ["SET-UP", "FUJIMOD SET-UP"],
+      "order": 8,
+      "kind": "page",
+      "stock": false,
+      "card": null,
+      "feature": null,
       "icon": null
     },
     {
@@ -4912,7 +5157,7 @@
     },
     {
       "title": "AUTOMATIC",
-      "path": ["SET-UP", "FUJIMOD SET-UP", "CHANGE"],
+      "path": ["SET-UP", "FUJIMOD SET-UP", "BOOT MODE"],
       "order": 1,
       "kind": "command",
       "stock": false,
@@ -4922,7 +5167,7 @@
     },
     {
       "title": "BACK UP INTERNAL DATA",
-      "path": ["SET-UP", "FUJIMOD SET-UP", "CHANGE"],
+      "path": ["SET-UP", "FUJIMOD SET-UP", "BOOT MODE"],
       "order": 2,
       "kind": "link",
       "stock": false,
@@ -4932,7 +5177,7 @@
     },
     {
       "title": "MANUAL",
-      "path": ["SET-UP", "FUJIMOD SET-UP", "CHANGE"],
+      "path": ["SET-UP", "FUJIMOD SET-UP", "BOOT MODE"],
       "order": 0,
       "kind": "command",
       "stock": false,
@@ -4985,6 +5230,86 @@
       "path": ["SET-UP", "FUJIMOD SET-UP", "CHECK FOR UPDATES", "CONNECT WI-FI"],
       "order": 0,
       "kind": "command",
+      "stock": false,
+      "card": null,
+      "feature": null,
+      "icon": null
+    },
+    {
+      "title": "BRACKETING",
+      "path": ["SET-UP", "FUJIMOD SET-UP", "CHOOSE FEATURES"],
+      "order": 3,
+      "kind": "group",
+      "stock": false,
+      "card": null,
+      "feature": null,
+      "icon": null
+    },
+    {
+      "title": "FILES & CAMERA",
+      "path": ["SET-UP", "FUJIMOD SET-UP", "CHOOSE FEATURES"],
+      "order": 7,
+      "kind": "group",
+      "stock": false,
+      "card": null,
+      "feature": null,
+      "icon": null
+    },
+    {
+      "title": "FILM LOOKS",
+      "path": ["SET-UP", "FUJIMOD SET-UP", "CHOOSE FEATURES"],
+      "order": 1,
+      "kind": "group",
+      "stock": false,
+      "card": null,
+      "feature": null,
+      "icon": null
+    },
+    {
+      "title": "MOVIE",
+      "path": ["SET-UP", "FUJIMOD SET-UP", "CHOOSE FEATURES"],
+      "order": 4,
+      "kind": "group",
+      "stock": false,
+      "card": null,
+      "feature": null,
+      "icon": null
+    },
+    {
+      "title": "PLAYBACK",
+      "path": ["SET-UP", "FUJIMOD SET-UP", "CHOOSE FEATURES"],
+      "order": 5,
+      "kind": "group",
+      "stock": false,
+      "card": null,
+      "feature": null,
+      "icon": null
+    },
+    {
+      "title": "PRESET",
+      "path": ["SET-UP", "FUJIMOD SET-UP", "CHOOSE FEATURES"],
+      "order": 0,
+      "kind": "value",
+      "stock": false,
+      "card": null,
+      "feature": null,
+      "icon": null
+    },
+    {
+      "title": "SCREEN & MENUS",
+      "path": ["SET-UP", "FUJIMOD SET-UP", "CHOOSE FEATURES"],
+      "order": 6,
+      "kind": "group",
+      "stock": false,
+      "card": null,
+      "feature": null,
+      "icon": null
+    },
+    {
+      "title": "SHOOTING",
+      "path": ["SET-UP", "FUJIMOD SET-UP", "CHOOSE FEATURES"],
+      "order": 2,
+      "kind": "group",
       "stock": false,
       "card": null,
       "feature": null,
@@ -5053,11 +5378,11 @@
     {
       "title": "FRAMING GUIDELINE",
       "path": ["SET-UP", "SCREEN SET-UP"],
+      "stock": false,
+      "card": "row:SET-UP/SCREEN SET-UP/FRAMING GUIDELINE",
+      "feature": null,
       "order": 5,
       "kind": "value",
-      "stock": true,
-      "card": null,
-      "feature": null,
       "icon": null
     },
     {
@@ -5091,6 +5416,26 @@
       "icon": null
     },
     {
+      "title": "AE/AF & SCENE",
+      "path": ["SHOOTING MENU"],
+      "order": 87,
+      "kind": "page",
+      "stock": false,
+      "card": null,
+      "feature": null,
+      "icon": "mod-ae-af-lock-item"
+    },
+    {
+      "title": "AE/AF-LOCK BUTTON",
+      "path": ["SHOOTING MENU"],
+      "order": 84,
+      "kind": "value",
+      "stock": false,
+      "card": null,
+      "feature": null,
+      "icon": null
+    },
+    {
       "path": ["SHOOTING MENU"],
       "title": "AUTOFOCUS SETTING",
       "kind": "page",
@@ -5119,6 +5464,16 @@
       "card": "3",
       "feature": "tone_steps",
       "icon": null
+    },
+    {
+      "title": "COLOR CHROME",
+      "path": ["SHOOTING MENU"],
+      "order": 4300,
+      "kind": "page",
+      "stock": false,
+      "card": null,
+      "feature": null,
+      "icon": "mod-color-chrome-item"
     },
     {
       "title": "COLOR CHROME EFFECT",
@@ -5221,6 +5576,16 @@
       "icon": "mod-borders-item"
     },
     {
+      "title": "FILM EFFECTS",
+      "path": ["SHOOTING MENU"],
+      "order": 4301,
+      "kind": "page",
+      "stock": false,
+      "card": null,
+      "feature": null,
+      "icon": "mod-film-effects-item"
+    },
+    {
       "title": "FILM SIMULATION",
       "path": ["SHOOTING MENU"],
       "order": 22,
@@ -5239,6 +5604,16 @@
       "feature": null,
       "icon": null,
       "order": 3
+    },
+    {
+      "title": "FUJIMOD",
+      "path": ["SHOOTING MENU"],
+      "order": 4346,
+      "kind": "page",
+      "stock": false,
+      "card": null,
+      "feature": null,
+      "icon": "mod-fujimod-page-item"
     },
     {
       "title": "GRAIN EFFECT",
@@ -5336,9 +5711,9 @@
       "order": 51,
       "kind": "value",
       "stock": false,
-      "card": "snap_menu_item",
+      "card": "snap_focus_distance_item",
       "feature": "snap_focus",
-      "icon": "mod-snap-menu-item"
+      "icon": "mod-snap-focus-distance"
     },
     {
       "title": "MONOCHROMATIC COLOR",
@@ -5358,7 +5733,7 @@
       "card": null,
       "feature": null,
       "icon": null,
-      "order": 67
+      "order": 69
     },
     {
       "title": "NEGATIVE",
@@ -5418,7 +5793,7 @@
       "stock": false,
       "card": null,
       "feature": null,
-      "icon": null
+      "icon": "mod-shape-item"
     },
     {
       "title": "SMOOTH SKIN EFFECT",
@@ -5511,12 +5886,32 @@
       "icon": null
     },
     {
+      "title": "END ROLL & RESET",
+      "path": ["SHOOTING MENU", "DISPOSABLE CAMERA MODE"],
+      "order": 4,
+      "kind": "page",
+      "stock": false,
+      "card": "disposable_end_item",
+      "feature": "disposable",
+      "icon": null
+    },
+    {
       "title": "RECIPE",
       "path": ["SHOOTING MENU", "DISPOSABLE CAMERA MODE"],
       "order": 1,
       "kind": "value",
       "stock": false,
       "card": "disposable_recipe_item",
+      "feature": "disposable",
+      "icon": null
+    },
+    {
+      "title": "RESUME ROLL",
+      "path": ["SHOOTING MENU", "DISPOSABLE CAMERA MODE"],
+      "order": 3,
+      "kind": "command",
+      "stock": false,
+      "card": "disposable_resume_item",
       "feature": "disposable",
       "icon": null
     },
@@ -5537,6 +5932,36 @@
       "kind": "command",
       "stock": false,
       "card": "disposable_start_item",
+      "feature": "disposable",
+      "icon": null
+    },
+    {
+      "title": "WIND",
+      "path": ["SHOOTING MENU", "DISPOSABLE CAMERA MODE"],
+      "order": 5,
+      "kind": "value",
+      "stock": false,
+      "card": "disposable_wind_item",
+      "feature": "disposable",
+      "icon": null
+    },
+    {
+      "title": "CANCEL",
+      "path": ["SHOOTING MENU", "DISPOSABLE CAMERA MODE", "END ROLL & RESET"],
+      "order": 0,
+      "kind": "command",
+      "stock": false,
+      "card": null,
+      "feature": "disposable",
+      "icon": null
+    },
+    {
+      "title": "OK",
+      "path": ["SHOOTING MENU", "DISPOSABLE CAMERA MODE", "END ROLL & RESET"],
+      "order": 1,
+      "kind": "command",
+      "stock": false,
+      "card": null,
       "feature": "disposable",
       "icon": null
     },
@@ -5669,11 +6094,11 @@
         "{favorite}",
         "COMPARE WITH CURRENT"
       ],
+      "stock": false,
+      "card": "row:SHOOTING MENU/EDIT/SAVE CUSTOM SETTING/FAVORITES/{favorite}/COMPARE WITH CURRENT/SAVE ALL",
+      "feature": null,
       "order": 0,
       "kind": "command",
-      "stock": false,
-      "card": null,
-      "feature": "recipes",
       "icon": null
     },
     {
@@ -5884,7 +6309,7 @@
       "stock": false,
       "card": "borders_enabled_item",
       "feature": "film_borders",
-      "icon": null
+      "icon": "mod-borders-enabled"
     },
     {
       "title": "STYLE",
@@ -5894,7 +6319,7 @@
       "stock": false,
       "card": "borders_style_item",
       "feature": "film_borders",
-      "icon": null
+      "icon": "mod-borders-style"
     },
     {
       "title": "FILM 1",
@@ -5944,16 +6369,6 @@
       "stock": false,
       "card": "film_grain_graininess_item",
       "feature": "film_grain",
-      "icon": null
-    },
-    {
-      "title": "TEXTURE",
-      "path": ["SHOOTING MENU", "GRAIN EFFECT"],
-      "order": 2,
-      "kind": "value",
-      "stock": false,
-      "card": null,
-      "feature": null,
       "icon": null
     },
     {
@@ -6089,7 +6504,7 @@
     {
       "title": "F-Log RECORDING",
       "path": ["SHOOTING MENU", "MOVIE SET-UP"],
-      "order": 5,
+      "order": 4,
       "kind": "value",
       "stock": false,
       "card": "f_log_recording_item",
@@ -6097,23 +6512,23 @@
       "icon": null
     },
     {
-      "title": "FILM SIMULATION",
+      "title": "FHD BIT RATE",
       "path": ["SHOOTING MENU", "MOVIE SET-UP"],
       "order": 6,
       "kind": "value",
       "stock": false,
-      "card": "movie_film_item",
-      "feature": "movie_film",
+      "card": "video_bitrate_fhd_item",
+      "feature": "video_bitrate",
       "icon": null
     },
     {
-      "title": "VIDEO BITRATE",
+      "title": "FILM SIMULATION",
       "path": ["SHOOTING MENU", "MOVIE SET-UP"],
-      "order": 4,
+      "order": 5,
       "kind": "value",
       "stock": false,
-      "card": "video_bitrate_item",
-      "feature": "video_bitrate",
+      "card": "movie_film_item",
+      "feature": "movie_film",
       "icon": null
     },
     {
@@ -6152,9 +6567,9 @@
       "order": 1,
       "kind": "page",
       "stock": false,
-      "card": "shape_aspect_ratios_editor",
+      "card": "aspect_ratio_editor_item",
       "feature": null,
-      "icon": "mod-shape-aspect-ratios-editor"
+      "icon": "mod-aspect-ratio-editor-item"
     },
     {
       "title": "FRAMING GUIDELINE",
@@ -6187,7 +6602,17 @@
       "icon": null
     },
     {
-      "title": "CIRCLE OF CONFUSION",
+      "title": "DISTANCE READOUT",
+      "path": ["SHOOTING MENU", "ZONE FOCUS"],
+      "order": 0,
+      "kind": "value",
+      "stock": false,
+      "card": "zone_readout_item",
+      "feature": "zone_focus",
+      "icon": null
+    },
+    {
+      "title": "SHARPNESS STANDARD",
       "path": ["SHOOTING MENU", "ZONE FOCUS"],
       "order": 2,
       "kind": "value",
@@ -6217,16 +6642,6 @@
       "icon": null
     },
     {
-      "title": "ZONE READOUT",
-      "path": ["SHOOTING MENU", "ZONE FOCUS"],
-      "order": 0,
-      "kind": "value",
-      "stock": false,
-      "card": "zone_readout_item",
-      "feature": "zone_focus",
-      "icon": null
-    },
-    {
       "title": "AUTOFOCUS",
       "path": ["SYSTEM CHANGES"],
       "stock": false,
@@ -6247,7 +6662,7 @@
       "icon": null
     },
     {
-      "title": "HARDWARE DIVIDE",
+      "title": "FASTER CALCULATIONS",
       "path": ["SYSTEM CHANGES"],
       "stock": false,
       "card": null,

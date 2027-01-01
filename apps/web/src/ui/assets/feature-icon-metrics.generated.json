@@ -363,7 +363,49 @@
     "width": 0.917,
     "height": 1.09
   },
+  "mod-ae-af-lock-item": {
+    "sprite": "mod",
+    "box": [0, 0, 43.875, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.124,
+    "height": 0.769
+  },
+  "mod-aspect-ratio-editor-item": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.12,
+    "height": 0.764
+  },
+  "mod-borders-enabled": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.152,
+    "height": 0.785
+  },
+  "mod-borders-enabled-item": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.152,
+    "height": 0.785
+  },
   "mod-borders-item": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.152,
+    "height": 0.785
+  },
+  "mod-borders-style": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.152,
+    "height": 0.785
+  },
+  "mod-borders-style-item": {
     "sprite": "mod",
     "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
@@ -406,6 +448,13 @@
     "height": 0.772
   },
   "mod-color-chrome-effect-item": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.133,
+    "height": 0.772
+  },
+  "mod-color-chrome-item": {
     "sprite": "mod",
     "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
@@ -475,6 +524,13 @@
     "width": 1.168,
     "height": 0.796
   },
+  "mod-film-effects-item": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.152,
+    "height": 0.785
+  },
   "mod-film-grain-effect-item": {
     "sprite": "mod",
     "box": [0, 0, 44, 30],
@@ -488,6 +544,13 @@
     "view": [0, 0, 45, 30],
     "width": 1.161,
     "height": 0.792
+  },
+  "mod-fujimod-page-item": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.162,
+    "height": 0.793
   },
   "mod-halation-item": {
     "sprite": "mod",
@@ -594,6 +657,13 @@
     "width": 1.152,
     "height": 0.785
   },
+  "mod-recipe-qr-detect-when-item": {
+    "sprite": "mod",
+    "box": [3, 1, 38, 28],
+    "view": [0, 0, 45, 30],
+    "width": 1.087,
+    "height": 0.801
+  },
   "mod-recipe-qr-scan-item": {
     "sprite": "mod",
     "box": [3, 1, 38, 28],
@@ -650,13 +720,6 @@
     "width": 1.131,
     "height": 0.774
   },
-  "mod-shape-aspect-ratios-editor": {
-    "sprite": "mod",
-    "box": [0, 0, 44, 30],
-    "view": [0, 0, 45, 30],
-    "width": 1.12,
-    "height": 0.764
-  },
   "mod-shape-desqueeze": {
     "sprite": "mod",
     "box": [0, 0, 44, 30],
@@ -684,6 +747,13 @@
     "view": [0, 0, 45, 30],
     "width": 1.142,
     "height": 0.779
+  },
+  "mod-shape-item": {
+    "sprite": "mod",
+    "box": [0, 0, 43.875, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.116,
+    "height": 0.763
   },
   "mod-shape-jpeg": {
     "sprite": "mod",
@@ -727,12 +797,26 @@
     "width": 1.135,
     "height": 0.774
   },
-  "mod-snap-menu-item": {
+  "mod-snap-focus-distance": {
     "sprite": "mod",
     "box": [0, 0, 44, 30],
     "view": [0, 0, 45, 30],
     "width": 1.132,
     "height": 0.772
+  },
+  "mod-snap-focus-distance-item": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.132,
+    "height": 0.772
+  },
+  "mod-software-nd": {
+    "sprite": "mod",
+    "box": [0, 0, 44, 30],
+    "view": [0, 0, 45, 30],
+    "width": 1.138,
+    "height": 0.776
   },
   "mod-software-nd-item": {
     "sprite": "mod",
