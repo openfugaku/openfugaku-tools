@@ -1038,10 +1038,8 @@ class BlockDeviceVariant88(TypedDict, total=False):
 
 class BlockDeviceVariant89(TypedDict, total=False):
     basis: Required[str]
-    channels: Required[int]
-    model: Required[Literal["input_capture"]]
-    panel: NotRequired[CapturePanel | None]
-    transmit_requests: NotRequired[list[CaptureTransmit]]
+    handshake: NotRequired[CompletionHandshake | None]
+    model: Required[Literal["imaging_fcnv"]]
 
 
 class BlockDeviceVariant9(TypedDict, total=False):
@@ -1072,6 +1070,7 @@ class BlockDeviceVariant93(TypedDict, total=False):
     basis: Required[str]
     channels: Required[int]
     model: Required[Literal["input_capture"]]
+    panel: NotRequired[CapturePanel | None]
     transmit_requests: NotRequired[list[CaptureTransmit]]
 
 
