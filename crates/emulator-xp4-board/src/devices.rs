@@ -476,7 +476,14 @@ pub struct Devices {
     models: Vec<Option<Box<dyn Device>>>,
     windows: Vec<(u64, u64, usize)>,
     pins: Option<pads::Bank>,
-    dials: BTreeMap<String, fujimod_emulator_devices::parts::encoder_input::EncoderInput>,
+    /// By name: the model that samples the dial, and its queued edges.
+    dials: BTreeMap<
+        String,
+        (
+            usize,
+            fujimod_emulator_devices::parts::encoder_input::EncoderInput,
+        ),
+    >,
     dial_nodes: BTreeMap<String, String>,
     declared_names: Vec<(String, usize)>,
     adc: Option<(usize, Arc<Mutex<Adc>>)>,
@@ -764,22 +771,23 @@ impl Devices {
             })
             .collect();
         let model = Adc::new(inputs, sample_ticks)?.with_dials(&wiring)?;
+        let id = self.models.len();
         for (index, d) in dials.iter().enumerate() {
             if d.name.is_empty() || self.dials.contains_key(&d.name) {
                 return Err("Invalid XP4 ADC dial name".into());
             }
             self.dials.insert(
                 d.name.clone(),
-                model.dial_input(index).ok_or("Unwired XP4 ADC dial")?,
+                (id, model.dial_input(index).ok_or("Unwired XP4 ADC dial")?),
             );
         }
         let model = Arc::new(Mutex::new(model));
-        let id = self.models.len();
         self.models.push(Some(Box::new(Connected(model.clone()))));
         self.adc = Some((id, model));
         self.windows.push((base, base + 0x48, id));
-        // Its conversion tick and queued dial edges. The host turns a dial or
-        // sets an input through the model on the stopped board.
+        // Its conversion tick and queued dial edges. `into_graph` adds the
+        // dials. The host sets an input through the model on the stopped
+        // board.
         self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
@@ -1110,15 +1118,19 @@ impl Devices {
             })
             .collect();
         let model = CountdownTimers::new(base, routes, &wiring)?;
+        let id = self.models.len();
         for d in dials {
             if d.name.is_empty() || self.dials.contains_key(&d.name) {
                 return Err("Invalid XP4 countdown dial name".into());
             }
             self.dials.insert(
                 d.name.clone(),
-                model
-                    .dial_input(d.channel)
-                    .ok_or("Unwired XP4 countdown dial")?,
+                (
+                    id,
+                    model
+                        .dial_input(d.channel)
+                        .ok_or("Unwired XP4 countdown dial")?,
+                ),
             );
             if let Some(node) = &d.node {
                 self.dial_nodes.insert(d.name.clone(), node.clone());
@@ -1131,11 +1143,10 @@ impl Devices {
         {
             return Err("Overlapping XP4 countdown timer window".into());
         }
-        let id = self.models.len();
         self.windows.extend(windows.map(|(lo, hi)| (lo, hi, id)));
         self.models.push(Some(Box::new(model)));
-        // Its armed channels' expiries and the dial edges the host queues
-        // through the model.
+        // Its armed channels' expiries and the edges queued on its dials,
+        // which `into_graph` adds.
         self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
@@ -1888,8 +1899,7 @@ impl Devices {
         for (node, index) in self.declared_names {
             names.insert(node, index);
         }
-        let mut dials = Vec::new();
-        for (dial_name, input) in self.dials {
+        for (dial_name, (sampler, input)) in self.dials {
             struct CountdownDialDevice {
                 input: fujimod_emulator_devices::parts::encoder_input::EncoderInput,
             }
@@ -1939,7 +1949,7 @@ impl Devices {
                     None
                 }
                 fn future_deadline_is_stable(&self) -> bool {
-                    // Its turns are sampled by the countdown timers.
+                    // Another model samples its turns.
                     true
                 }
                 fn checkpoint(&self) -> Result<Checkpoint, String> {
@@ -1960,15 +1970,11 @@ impl Devices {
             }
             let id = graph.attach(Box::new(CountdownDialDevice { input }));
             self.deadline_inputs.insert(id, Vec::new());
-            dials.push(id);
+            // The sampler's deadline includes the edges queued on its dials,
+            // and a turn can reach a queue through the dial's own node.
+            self.deadline_inputs.entry(sampler).or_default().push(id);
             let node = self.dial_nodes.remove(&dial_name).unwrap_or(dial_name);
             names.insert(node, id);
-        }
-        // The countdown timers' deadline includes the edges queued on their
-        // dials, and a turn can reach a queue through the dial's own node.
-        if !dials.is_empty() {
-            self.deadline_inputs
-                .insert(names["xp4-countdown-timers"], dials);
         }
         // XP4 models share state through ports they do not declare (the
         // serial-flash controller and its DMA, the imaging chain), and this
@@ -3873,31 +3879,16 @@ mod graph_tests {
         );
     }
 
-    #[test]
-    fn countdown_dials_keep_reads_cacheable_and_wake_the_timers() {
+    /// Every dial keeps the board's reads cacheable, and a turn through its
+    /// own node moves the deadline of the model that samples it.
+    fn dials_wake(mut devices: Devices, sampler: &str) {
         use fujimod_emulator_devices::capability::{Capability, RotaryInput};
         const SPI: u64 = 0xfff32000;
-        let mut devices = Devices::empty();
-        let dial = |name: &str, channel| crate::definition::CountdownDial {
-            name: name.into(),
-            node: None,
-            channel,
-            phase_ticks: 100,
-            rest_phase: 0,
-            increase_counts_down: false,
-        };
-        devices
-            .countdown_timers(0xfff3c000, &[], &[dial("front", 1), dial("rear", 2)])
-            .unwrap();
         devices.spi(SPI, true).unwrap();
         let (graph, names) = devices.into_graph().unwrap();
-        let timers = names["xp4-countdown-timers"];
+        let sampler = names[sampler];
         let dials = ["front", "rear"].map(|name| names[name]);
-        assert_eq!(
-            graph.nodes[timers].deadline_inputs,
-            Some(dials.to_vec()),
-            "the timers sample both dials"
-        );
+        assert_eq!(graph.nodes[sampler].deadline_inputs, Some(dials.to_vec()));
         // One dependent whose deadline may move with the clock denies every
         // model of the board its read windows.
         for id in dials {
@@ -3911,7 +3902,7 @@ mod graph_tests {
             host.now = now;
             bus.access(host, 0, 0, SPI, 4, None).unwrap();
             for (node, at) in bus.changed_deadlines(now) {
-                if node == timers {
+                if node == sampler {
                     kept = at;
                 }
             }
@@ -3927,6 +3918,42 @@ mod graph_tests {
             bus.inputs_changed(dial).unwrap();
             assert_eq!(wake(&mut bus, &mut host, now), Some(110));
         }
+    }
+
+    #[test]
+    fn countdown_dials_keep_reads_cacheable_and_wake_the_timers() {
+        let mut devices = Devices::empty();
+        let dial = |name: &str, channel| crate::definition::CountdownDial {
+            name: name.into(),
+            node: None,
+            channel,
+            phase_ticks: 100,
+            rest_phase: 0,
+            increase_counts_down: false,
+        };
+        devices
+            .countdown_timers(0xfff3c000, &[], &[dial("front", 1), dial("rear", 2)])
+            .unwrap();
+        dials_wake(devices, "xp4-countdown-timers");
+    }
+
+    /// The X-T4's dials are on the ADC, beside a timer bank without any.
+    #[test]
+    fn adc_dials_keep_reads_cacheable_and_wake_the_adc() {
+        let mut devices = Devices::empty();
+        let dial = |name: &str, channels| crate::definition::AdcDial {
+            name: name.into(),
+            channels,
+            low: 0x100,
+            high: 0xf00,
+            phase_ticks: 100,
+            rest_phase: 0,
+        };
+        devices.countdown_timers(0xfff3c000, &[], &[]).unwrap();
+        devices
+            .adc([0; 12], 16, &[dial("front", [8, 9]), dial("rear", [1, 2])])
+            .unwrap();
+        dials_wake(devices, "xp4-adc");
     }
 
     #[test]
