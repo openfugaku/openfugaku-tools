@@ -2390,6 +2390,11 @@ impl DmaController {
             c.due.is_none_or(|due| due > now) && (!c.submitted || self.ready_time(n).is_none())
         })
     }
+    /// The channel and the word (source, destination) of a high address register.
+    fn address_high_word(address: u64) -> Option<(usize, usize)> {
+        let offset = address.checked_sub(DMA_ADDRESS_HIGH)?;
+        (offset < DMA_CHANNELS * 8).then_some(((offset / 8) as usize, (offset / 4 % 2) as usize))
+    }
     /// A channel or request register whose read has no effect and that only a
     /// write or a completion changes.
     fn quiet_register(&self, address: u64) -> Option<u32> {
@@ -2399,8 +2404,8 @@ impl DmaController {
         if (0xfff4a500..0xfff4a520).contains(&address) {
             return Some(*self.mux.get(&address).unwrap_or(&0));
         }
-        if (0xfff4a800..0xfff4a880).contains(&address) {
-            return Some(*self.request.get(&address).unwrap_or(&0));
+        if let Some((channel, word)) = Self::address_high_word(address) {
+            return Some(self.channels[channel].address_high[word]);
         }
         let offset = address.checked_sub(DMA)?;
         let channel = (offset / 0x1000) as usize;
@@ -2449,17 +2454,22 @@ impl Device for DmaController {
     fn private_write(&self, address: u64, size: u8, now: u64) -> bool {
         // The serial controllers and the serial flash read exchanges and port
         // requests, which start with +0x28 and end with a completion.
-        let private = match address {
-            0xfff4a500..0xfff4a520 | 0xfff4a800..0xfff4a880 => true,
-            _ => address.checked_sub(DMA).is_some_and(|offset| {
+        let idle = |channel: usize| {
+            self.channels
+                .get(channel)
+                .is_some_and(|c| !c.submitted && c.due.is_none())
+        };
+        let private = if (0xfff4a500..0xfff4a520).contains(&address) {
+            true
+        } else if let Some((channel, _)) = Self::address_high_word(address) {
+            idle(channel)
+        } else {
+            address.checked_sub(DMA).is_some_and(|offset| {
                 matches!(
                     offset % 0x1000,
                     0x10 | 0x14 | 0x18 | 0x1c | 0x20 | 0x24 | 0x2c | 0x34
-                ) && self
-                    .channels
-                    .get((offset / 0x1000) as usize)
-                    .is_some_and(|c| !c.submitted && c.due.is_none())
-            }),
+                ) && idle((offset / 0x1000) as usize)
+            })
         };
         private && size == 4 && self.port.is_some() && self.settled(now)
     }
@@ -2782,6 +2792,8 @@ mod tests {
         for (register, value) in [(0x10, 63), (0x14, 0x100), (0x18, 0x180)] {
             write(&mut dma, &mut h, 0, memory + register, value, 0);
         }
+        // An idle channel keeps a high address word.
+        write(&mut dma, &mut h, 0, DMA_ADDRESS_HIGH + 2 * 8 + 4, 1, 0);
         let mut quiet = 0;
         let check = |dma: &mut DmaController, h: &mut TestHost| {
             let (state, events) = (dma.save(), h.events.clone());
@@ -2791,7 +2803,9 @@ mod tests {
                     // Nothing is due, and no running channel is touched.
                     advance(dma, h);
                     assert_eq!((dma.save(), &h.events), (state.clone(), &events));
-                    let channel = address.checked_sub(DMA).map(|at| at as usize / 0x1000);
+                    let channel = DmaController::address_high_word(address)
+                        .map(|(channel, _)| channel)
+                        .or(address.checked_sub(DMA).map(|at| at as usize / 0x1000));
                     let idle =
                         |n: usize| !dma.channels[n].submitted && dma.channels[n].due.is_none();
                     assert!(channel.is_none_or(idle), "{address:#x} at {}", h.now);
@@ -2835,6 +2849,8 @@ mod tests {
         assert!(!dma.private_write(memory + 0x28, 4, h.now));
         assert!(!dma.private_write(memory + 0x30, 4, h.now));
         assert!(!dma.private_write(DMA + 0x4010, 4, h.now));
+        assert!(dma.private_write(DMA_ADDRESS_HIGH + 2 * 8 + 4, 4, h.now));
+        assert!(!dma.private_write(DMA_ADDRESS_HIGH + 4 * 8, 4, h.now));
     }
     #[test]
     fn a_linked_audio_channel_records_paced_silence_block_after_block() {
