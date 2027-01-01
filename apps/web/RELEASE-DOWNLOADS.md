@@ -48,14 +48,19 @@ An entry with `image_mode` `xpp-sd-boot-v2` is patchless: it has no entry in
 SD card files alone. Its `release_manifest` names the release asset with that body's
 OTA release manifest (`XT20-211-latest.json`).
 
-An entry with `image_mode` `xp4-sd-boot-v2` (X-Processor 4) has no
-`release_manifest`: the Worker finds the body's newest release by its
-`<IDENTITY>-FFINIT.BIN` asset. The site offers the body only when the release has
-all of these, each `sd_card_files` entry with the body's `firmware` id:
+For `xp4-sd-boot-v2` (X-Processor 4), a `release_manifest` names the
+`<IDENTITY>-latest.json` asset. The installer writes the processor's shared
+`FFINIT.BIN` and `FFBOOT.BIN` once, using the `sd_card_files` rows with
+`processor` set to `X-Processor 4`. Each camera gets its own `A.JSN` and
+`STATE.JSN` under `FUJIMOD/SYSTEM/<IDENTITY>/`. Cameras share content by
+hash under `FUJIMOD/SYSTEM/STORE/`.
 
-- `card` `install`: `FFINIT.BIN` and `FFBOOT.BIN`. The download holds these two
-  files alone. Other `install` files, such as a settings file, are ignored: only the
-  owner turns automatic start on, in BOOT SETUP.
+For XP4 entries without a release manifest, the installer takes just
+`FFINIT.BIN` and `FFBOOT.BIN` from the body's `install` rows. The owner
+turns automatic start on in BOOT SETUP.
+
+Both formats keep recovery specific to each firmware. Each body needs
+
 - `card` `rescue`: `FFBOOT.BIN` and `FUJIMOD/SETTINGS.JSN`.
 - a patch in `patches`, with `patch_sha256` and `patch_bytes`, whose outputs are
   `ffinit` and `block0`. Recovery rebuilds the rescue SD card's `FFINIT.BIN` and
