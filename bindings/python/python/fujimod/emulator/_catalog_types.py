@@ -6623,7 +6623,7 @@ class ResetXp4SensorFrameTiming(TypedDict, total=False):
     clock_hz: Required[int]
     display_sync: NotRequired[ResetXp4SensorDisplaySync | None]
     readout: Required[int]
-    shutter_register: Required[int]
+    shutter_register: NotRequired[int | None]
 
 
 class ResetXp4StillDevelop(TypedDict, total=False):

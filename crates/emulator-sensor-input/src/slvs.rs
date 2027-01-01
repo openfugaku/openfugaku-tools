@@ -660,7 +660,7 @@ mod tests {
         // X-T5 4.32, contrast AF at 1/8000 s: readout 0x07 (sensor register 0x01).
         let timing = super::super::sensor::GeneratorTiming {
             readouts: vec![1, 3, 5, 7],
-            shutter: 0x18,
+            shutter: Some(0x18),
             clock_hz: 72_000_000,
             ticks_per_second: 1_000_000_000,
             display_synced_lines: None,

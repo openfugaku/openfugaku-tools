@@ -399,6 +399,12 @@
         "min_lines": 1024,
         "cfa": "bayer-rggb"
       },
+      "xp4_sensor_frame_timing": {
+        "basis": "GFX100S 2.13 selects still readout 0x40 in sensor register 0x01 and programs generator +0x194 = 0x222c4 and +0x198 = 0x1b0548. The low words give 8900 lines of 1352 clocks; the stock timing calculation uses 72 MHz (0x02509b34, clock index 2). This gives a 9024600-tick frame at 54 MHz. With the 900000-tick stand-in, the next frame arrives before the stock 152 ms curtain timer expires and the shutter task drops the notification. With the programmed period the shutter timer runs first, letting stock playback start. Other readouts retain the stand-in.",
+        "readout": 64,
+        "shutter_register": null,
+        "clock_hz": 72000000
+      },
       "xp4_dotlcd": {
         "basis": "Modeled top-plate sub-monitor dot-LCD DMA timing and transfer size.",
         "transfer_bytes": 19488,

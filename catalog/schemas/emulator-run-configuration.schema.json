@@ -5273,7 +5273,7 @@
     },
     "ResetXp4SensorFrameTiming": {
       "additionalProperties": false,
-      "description": "The frame length of one readout of an XP4 body's image sensor: while\nsensor register 0x01 holds `readout`, a frame lasts as long as the sensor\ncommand block's timing generator programs (lines at +0x194, line length\nin clocks of `clock_hz` at +0x198), except the still read-out, whose\nshutter line (the 16-bit word at `shutter_register`) is 0 or 1. Other\nframes keep the declared stand-in frame period. Read by the board option\n`imaging_frame_timing`, with the processor's `cpu-tick` clock as its tick\nrate.",
+      "description": "The frame length of one readout of an XP4 body's image sensor: while\nsensor register 0x01 holds `readout`, a frame lasts as long as the sensor\ncommand block's timing generator programs (lines at +0x194, line length\nin clocks of `clock_hz` at +0x198). If `shutter_register` is declared,\nshutter lines 0 and 1 keep the stand-in frame period instead, as do\nunlisted readouts. Read by the board option `imaging_frame_timing`,\nwith the processor's `cpu-tick` clock as its tick rate.",
       "properties": {
         "basis": {
           "description": "Declared basis.",
@@ -5304,17 +5304,19 @@
           "type": "integer"
         },
         "shutter_register": {
-          "description": "Sensor register of the shutter line's low byte (the next one holds the\nhigh byte).",
+          "description": "Shutter line register (low byte first) when the shutter times readout.",
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
         "basis",
         "readout",
-        "shutter_register",
         "clock_hz"
       ],
       "type": "object"

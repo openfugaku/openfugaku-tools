@@ -2076,9 +2076,8 @@ mod tests {
         assert_eq!(fields["storage_dma_linked"], json!([1]));
     }
 
-    /// The X-T4 declares the frame timing of its movie recording readout
-    /// (sensor register 0x01 = 0), the X100V of its movie readout (5): the timing generator's lines, in clocks of
-    /// 72 MHz, outside the still read-out (shutter line in 0x18 / 0x19).
+    /// The X-T4 and X100V keep their shutter timing override. GFX100S still
+    /// readout follows the generator even when no shutter line is set.
     #[test]
     fn xp4_sensor_frame_timing_reaches_the_board() {
         let xt4 = ResolvedConfiguration::bundled("xt4-212").unwrap();
@@ -2094,6 +2093,13 @@ mod tests {
         let fields = Catalog::new(&x100v).unwrap().body_fields().unwrap();
         assert_eq!(fields["imaging_frame_timing"]["readout"], 5);
         assert_eq!(fields["imaging_frame_timing"]["clock_hz"], 72000000);
+        let gfx100s = ResolvedConfiguration::bundled("gfx100s-213-cpu-entry").unwrap();
+        let fields = Catalog::new(&gfx100s).unwrap().body_fields().unwrap();
+        assert_eq!(
+            fields["imaging_frame_timing"],
+            json!({"readout": 0x40, "shutter_register": null,
+                "clock_hz": 72_000_000, "ticks_per_second": 54_000_000})
+        );
         let xt3 = ResolvedConfiguration::bundled("xt3-511").unwrap();
         let fields = Catalog::new(&xt3).unwrap().body_fields().unwrap();
         assert!(fields.get("imaging_frame_timing").is_none());

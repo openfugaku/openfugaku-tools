@@ -447,7 +447,7 @@ mod tests {
         use crate::sensor::{Gates, GeneratorTiming, Sensor};
         let sensor = Sensor::new(None, Gates::default()).with_generator_timing(GeneratorTiming {
             readouts: vec![1],
-            shutter: 0x18,
+            shutter: Some(0x18),
             clock_hz: 1,
             ticks_per_second: 1,
             display_synced_lines: None,

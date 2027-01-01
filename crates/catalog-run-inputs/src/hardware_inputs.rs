@@ -1912,11 +1912,10 @@ impl Xp4StorageDmaAudio {
 /// The frame length of one readout of an XP4 body's image sensor: while
 /// sensor register 0x01 holds `readout`, a frame lasts as long as the sensor
 /// command block's timing generator programs (lines at +0x194, line length
-/// in clocks of `clock_hz` at +0x198), except the still read-out, whose
-/// shutter line (the 16-bit word at `shutter_register`) is 0 or 1. Other
-/// frames keep the declared stand-in frame period. Read by the board option
-/// `imaging_frame_timing`, with the processor's `cpu-tick` clock as its tick
-/// rate.
+/// in clocks of `clock_hz` at +0x198). If `shutter_register` is declared,
+/// shutter lines 0 and 1 keep the stand-in frame period instead, as do
+/// unlisted readouts. Read by the board option `imaging_frame_timing`,
+/// with the processor's `cpu-tick` clock as its tick rate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -1926,9 +1925,8 @@ pub struct Xp4SensorFrameTiming {
     pub basis: String,
     /// The value of sensor register 0x01 that selects the timed readout.
     pub readout: u8,
-    /// Sensor register of the shutter line's low byte (the next one holds the
-    /// high byte).
-    pub shutter_register: u16,
+    /// Shutter line register (low byte first) when the shutter times readout.
+    pub shutter_register: Option<u16>,
     /// Clock of the timing generator's line length.
     pub clock_hz: u64,
     /// Frames whose start the firmware leaves to a display's frame. Absent,
@@ -2505,7 +2503,7 @@ mod tests {
         let timing = |basis: &str, clock_hz| Xp4SensorFrameTiming {
             basis: basis.into(),
             readout: 0,
-            shutter_register: 0x18,
+            shutter_register: Some(0x18),
             clock_hz,
             display_sync: None,
         };

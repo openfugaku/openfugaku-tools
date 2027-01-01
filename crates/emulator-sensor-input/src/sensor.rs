@@ -354,15 +354,15 @@ impl StillRaw {
 /// 15..0), then repeats them in a second bank at +0x1a0. The 4K 23.98P record writes 7176
 /// lines of 418 clocks, movie live view 5744 lines of 418 clocks (the 29.988 frames a second
 /// of the firmware's mode table at 72 MHz). Only frames of the declared readouts (sensor
-/// register 0x01) follow the generator, and not the still read-out, whose shutter line
-/// (the 16-bit word at `shutter`) is 0 or 1: the mechanical shutter times that one. Other
-/// frames keep the device's stand-in period.
+/// register 0x01) follow the generator. When a shutter register is declared, a shutter line
+/// of 0 or 1 marks a mechanically timed readout that keeps the device's stand-in period,
+/// as do unlisted readouts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GeneratorTiming {
     /// The values of sensor register 0x01 that select a timed readout.
     pub readouts: Vec<u8>,
-    /// Sensor register of the shutter line's low byte; the next register holds the high byte.
-    pub shutter: u16,
+    /// Optional shutter line register (low byte first) for readouts timed by the shutter.
+    pub shutter: Option<u16>,
     /// Sensor clock frequency.
     pub clock_hz: u64,
     /// The device tick rate.
@@ -511,7 +511,10 @@ impl Sensor {
             return None;
         }
         let r = |a: u16| u16::from(s.registers.get(&a).copied().unwrap_or(0));
-        if r(timing.shutter) | r(timing.shutter.wrapping_add(1)) << 8 <= 1 {
+        if timing
+            .shutter
+            .is_some_and(|shutter| r(shutter) | r(shutter.wrapping_add(1)) << 8 <= 1)
+        {
             return None;
         }
         let [lines, clocks] = s.generator?.map(|w| u128::from(w & 0xffff));
@@ -534,8 +537,9 @@ impl Sensor {
             let r = |a: u16| f64::from(s.registers.get(&a).copied().unwrap_or(0));
             let readout = *s.registers.get(&0x01)?;
             let lines = f64::from(s.generator?[0] & 0xffff);
-            let shutter = r(timing.shutter) + 256. * r(timing.shutter.wrapping_add(1));
-            let middle = exposed_line(readout, lines, shutter, r(timing.front?), line);
+            let shutter = timing.shutter?;
+            let shutter_line = r(shutter) + 256. * r(shutter.wrapping_add(1));
+            let middle = exposed_line(readout, lines, shutter_line, r(timing.front?), line);
             let ticks = middle / lines * self.timed_frame_ticks(&s)? as f64;
             start.checked_add_signed(ticks.round() as i64)
         };
@@ -2109,7 +2113,7 @@ mod tests {
     fn generator_timing_follows_the_programmed_lines_outside_the_still_readout() {
         let sensor = Sensor::new(None, gates((0x59, 4))).with_generator_timing(GeneratorTiming {
             readouts: vec![0, 3],
-            shutter: 0x18,
+            shutter: Some(0x18),
             clock_hz: 4,
             ticks_per_second: 2,
             display_synced_lines: None,
@@ -2141,7 +2145,7 @@ mod tests {
         assert!(!sensor.waits_for_display());
         let synced = Sensor::new(None, gates((0x59, 4))).with_generator_timing(GeneratorTiming {
             readouts: vec![0],
-            shutter: 0x18,
+            shutter: Some(0x18),
             clock_hz: 4,
             ticks_per_second: 2,
             display_synced_lines: Some(65500),
@@ -2169,13 +2173,40 @@ mod tests {
         assert_eq!(plain.0.lock().unwrap().generator, None);
     }
 
+    #[test]
+    fn still_readout_without_a_shutter_override_uses_the_programmed_period() {
+        let sensor = Sensor::new(None, Gates::default()).with_generator_timing(GeneratorTiming {
+            readouts: vec![0x40],
+            shutter: None,
+            clock_hz: 72_000_000,
+            ticks_per_second: 54_000_000,
+            display_synced_lines: None,
+            front: None,
+        });
+        // GFX100S 2.13 programs these words after the exposure and then starts still readout.
+        sensor.generator_write(0x194, 0x2_22c4);
+        sensor.generator_write(0x198, 0x1b_0548);
+        let select = |readout| {
+            sensor
+                .0
+                .lock()
+                .unwrap()
+                .registers
+                .extend([(0x01, readout), (0x18, 0)]);
+        };
+        select(0x40);
+        assert_eq!(sensor.frame_ticks(900_000), 9_024_600);
+        select(0xb1);
+        assert_eq!(sensor.frame_ticks(900_000), 900_000);
+    }
+
     /// The middle of a line's exposure is its read-out less half the exposed lines; it is the
     /// asked time itself outside the timed readouts, and never after it.
     #[test]
     fn a_line_is_exposed_before_it_is_read() {
         let sensor = Sensor::new(None, gates((0x59, 4))).with_generator_timing(GeneratorTiming {
             readouts: vec![7, 35],
-            shutter: 0x18,
+            shutter: Some(0x18),
             clock_hz: 1,
             ticks_per_second: 1,
             display_synced_lines: None,

@@ -3493,7 +3493,7 @@ mod imaging_admission_tests {
         let timing = |lines| {
             Some(GeneratorTiming {
                 readouts: vec![0],
-                shutter: 0x18,
+                shutter: Some(0x18),
                 clock_hz: 1,
                 ticks_per_second: 1,
                 display_synced_lines: Some(lines),
@@ -3526,7 +3526,7 @@ mod imaging_admission_tests {
         // One tick a clock.
         let timing = Some(GeneratorTiming {
             readouts: vec![0],
-            shutter: 0x18,
+            shutter: Some(0x18),
             clock_hz: 1,
             ticks_per_second: 1,
             display_synced_lines: None,

@@ -463,14 +463,16 @@ pub struct Definition {
 }
 
 /// See [`Definition::imaging_frame_timing`]: sensor register 0x01 selects the
-/// timed readout, `shutter_register` holds the low byte of the shutter line
-/// that marks the still read-out (0 or 1), the generator counts lines in
-/// clocks of `clock_hz`, and the board's tick runs at `ticks_per_second`.
+/// timed readout. An optional `shutter_register` holds the shutter line's low
+/// byte; lines 0 and 1 keep stand-in timing when the shutter controls the
+/// readout. The generator counts lines in clocks of `clock_hz`, and the
+/// board's tick runs at `ticks_per_second`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImagingFrameTiming {
     pub readout: u8,
-    pub shutter_register: u16,
+    #[serde(default)]
+    pub shutter_register: Option<u16>,
     pub clock_hz: u64,
     pub ticks_per_second: u64,
     /// Frames that a display's frame starts.

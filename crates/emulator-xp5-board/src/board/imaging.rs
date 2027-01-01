@@ -142,7 +142,7 @@ pub fn register_all(
                     .ok_or("imaging-sensor generator_timing_readouts must be a list of bytes")?;
                 sensor.with_generator_timing(sensor::GeneratorTiming {
                     readouts,
-                    shutter: number("generator_timing_shutter", 0xffff)? as u16,
+                    shutter: Some(number("generator_timing_shutter", 0xffff)? as u16),
                     clock_hz: number("generator_timing_clock_hz", 1_000_000_000)?,
                     ticks_per_second: 1_000_000_000,
                     // X-T5 4.32 programs 65500 lines (table 0x36d9fb8) in the live view modes
