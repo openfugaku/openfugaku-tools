@@ -22,6 +22,11 @@ export const highlights: {
       text: 'Take 20 pixel-shifted photos with one press to merge on a computer, or record the taller 3:2 picture in 4K and Full HD.',
     },
     {
+      models: ['X-S10'],
+      title: 'USB webcam',
+      text: 'Turn on USB WEBCAM and plug in the cable to use the camera as a webcam, with no extra software on the computer.',
+    },
+    {
       models: ['X70', 'X-E2', 'X-E2S', 'X-T4'],
       title: 'Handheld focus stacking',
       text: 'FOCUS STACKING lines up shots that moved or turned between frames.',
