@@ -616,46 +616,54 @@ test('the X-E5 SD card holds its two boot files and its mod file alone', () => {
   expect(sdBootV2For(processor)).toMatchObject({ automatic: null, holdUntilShooting: true });
 });
 
-test('shared XP4 starts both models with one boot pair and two payloads', () => {
-  const cameras = ['XT4-212', 'XS10-311'].map((id) => ({
-    ...camera(id, 'X-Processor 4'),
-    image_mode: 'xp4-sd-boot-v2',
+test('XP4 shares the boot pair and store while each camera has its own manifest and state', () => {
+  const processor = 'X-Processor 4';
+  const ids = ['xt4-212', 'xs10-311'];
+  const entries = ids.map((id, i) => ({
+    ...xp4Entry,
+    id,
+    sha256: digest(String(i)),
+    release_manifest: id.toUpperCase() + '-latest.json',
   }));
-  const card = cameras.flatMap(({ id }, i) => {
-    const payload = id.replace('-', '') + '.BIN';
-    const rows = xp4Card(id.toLowerCase());
-    return [
-      ...rows.map((row) =>
-        row.card === 'install' && row.path === 'FFBOOT.BIN' ? { ...row, payload } : row,
-      ),
-      {
-        ...firmwareFile(payload, digest(String(i + 5)), id.toLowerCase()),
-        card: 'install' as const,
-      },
-    ];
-  });
-  const plan = (files: SdCardFile[]) =>
-    sdBootV2Plan({
-      cameras,
-      card: files,
-      releases: new Map(),
-      processorTags: {},
-      excluded: new Set(),
-    });
+  const catalog = entries.map(({ sha256 }) => ({ sha256, processor })) as Firmware[];
+  const card = [
+    file('FFINIT.BIN', digest('3'), processor),
+    file('FFBOOT.BIN', digest('4'), processor),
+    ...ids.flatMap((id) => xp4Card(id).filter((row) => row.card === 'rescue')),
+  ];
+  const cameras = releaseCameras(entries, catalog, card);
+  expect(cameras).toHaveLength(2);
   expect(conflicting(cameras, cameras, card).size).toBe(0);
-  expect(plan(card).problems).toEqual([]);
-  expect(plan(card).files.map(({ path }) => path)).toEqual([
-    'FFINIT.BIN',
-    'FFBOOT.BIN',
-    'XT4212.BIN',
-    'XS10311.BIN',
-  ]);
-  expect(plan(card.slice(0, -1)).problems.join()).toContain('XS10311.BIN');
-  const changed = card.map((row) =>
-    row.firmware === 'xs10-311' && row.path === 'FFINIT.BIN'
-      ? { ...row, sha256: digest('9') }
-      : row,
+  expect(releaseCameras(entries, catalog, card.slice(1))).toEqual([]);
+  const releases = new Map(
+    cameras.map(({ id }, i) => [
+      id,
+      {
+        firmware: id,
+        version: '1',
+        fs: {
+          '/boot/fujimod.bin': { sha256: digest(String(i + 5)), size: 100 },
+          '/etc/ssl/cert.pem': { sha256: digest('7'), size: 8 },
+        },
+      },
+    ]),
   );
-  expect(plan(changed).problems.join()).toContain('FFINIT.BIN');
-  expect(conflicting(cameras, cameras.slice(0, 1), changed)).toContain('XS10-311');
+  const plan = sdBootV2Plan({ cameras, card, releases, processorTags: {}, excluded: new Set() });
+  expect(plan.problems).toEqual([]);
+  expect(plan.files.map((f) => f.path).sort()).toEqual(
+    [
+      'FFINIT.BIN',
+      'FFBOOT.BIN',
+      ...ids.flatMap((id) =>
+        ['A.JSN', 'STATE.JSN'].map((name) => `FUJIMOD/SYSTEM/${id.toUpperCase()}/${name}`),
+      ),
+      ...['5', '6', '7'].map((c) => `FUJIMOD/SYSTEM/STORE/${storeName(digest(c))}`),
+    ].sort(),
+  );
+  expect(
+    conflicting([camera('X70-110')], cameras, [
+      ...card,
+      file('FFBOOT.BIN', digest('8'), 'EXR Processor II'),
+    ]),
+  ).toContain('X70-110');
 });
