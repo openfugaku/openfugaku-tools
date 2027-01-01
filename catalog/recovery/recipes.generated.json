@@ -2898,8 +2898,24 @@
       "load_address": 4293984256,
       "workspace": 4294105088
     },
-    "sd_boot_combination": null,
-    "firmware_update": null,
+    "sd_boot_combination": {
+      "usb": false,
+      "hold": [
+        {
+          "id": "af_on_button"
+        },
+        {
+          "id": "rear_command_dial.press"
+        }
+      ]
+    },
+    "firmware_update": {
+      "hold": [
+        {
+          "id": "disp_back_button"
+        }
+      ]
+    },
     "updater": null,
     "missing": [
       "version-independent stock updater acceptance",
