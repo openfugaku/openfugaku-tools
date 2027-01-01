@@ -1,6 +1,5 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import { setReleaseBodies } from '../bodies/routes';
-import { ReleaseNotes } from '../cameras/ReleaseNotes';
 import { validateCatalog, type Catalog } from '../catalog';
 import { releaseCameras } from '../home/sd-boot-v2/plan';
 import { SdBootV2Download } from '../home/sd-boot-v2/SdBootV2Download';
@@ -10,13 +9,8 @@ import type { SiteRelease } from '../site-releases';
 import { Breadcrumb } from '../ui/Breadcrumb';
 import { SiteFrame } from '../ui/SiteFrame';
 import '../home/site.css';
-import {
-  buildDownloadPath,
-  groupNotes,
-  groupReleases,
-  releaseDay,
-  type ReleaseGroup,
-} from './days';
+import { buildDownloadPath, groupReleases, releaseDay, type ReleaseGroup } from './days';
+import { ReleaseEntry } from './ReleaseEntry';
 import './release.css';
 
 declare const __FUJIMOD_INITIAL_CATALOG__: Catalog;
@@ -214,7 +208,7 @@ export default function ReleasePage(props: { tag: string }) {
                   <Show when={!daily()}>
                     <h2>Release notes</h2>
                   </Show>
-                  <ReleaseNotes title={'Fujimod ' + info().version} text={groupNotes(info())} />
+                  <ReleaseEntry entry={info()} />
                 </article>
                 <Show when={daily()}>
                   <Builds group={info()} />

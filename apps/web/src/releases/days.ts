@@ -57,14 +57,22 @@ export function buildDownloadPath(build: SiteRelease) {
 
 const sections = ["What's new", 'Fixed', 'What to test'];
 
-/** The notes both the home page and the release page show for an entry. */
-export function groupNotes(group: ReleaseGroup) {
-  return releaseDay(group.version) ? dailyNotes(group) : group.builds[0].notes;
+/** The parts of an entry's notes. The home page and the release page always show what
+ * was written for readers and fold the changes. */
+export interface EntryNotes {
+  /** Text between a build's title and its first list. */
+  readonly lead: string;
+  /** Notes with their own title, such as a camera's first release. */
+  readonly introductions: string;
+  readonly changes: string;
 }
 
 /** Only combine lists in the publisher's notes format. Keep other Markdown intact.
- * A build whose notes have their own title, such as a camera's first release, comes first. */
-export function dailyNotes(group: ReleaseGroup) {
+ * A release that is not a day's entry keeps its notes whole, as its changes. */
+export function entryNotes(group: ReleaseGroup): EntryNotes {
+  if (!releaseDay(group.version))
+    return { lead: '', introductions: '', changes: group.builds[0].notes };
+  const leads: string[] = [];
   const notes = new Map<string, Map<string, Set<string>>>();
   const introductions: string[] = [];
   const extra: string[] = [];
@@ -83,6 +91,10 @@ export function dailyNotes(group: ReleaseGroup) {
     const cameras = /^Cameras: (.+)\.$/.exec(lines[0]);
     const models = cameras ? cameras[1].split(', ') : (build.models ?? []);
     if (cameras) lines.shift();
+    const firstList = lines.findIndex((line) => line.startsWith('## '));
+    const lead = lines.slice(0, Math.max(firstList, 0));
+    if (lead.some((line) => /^(?:[-*+#>`]|\d+\. )/.test(line))) lead.length = 0;
+    lines.splice(0, lead.length);
     // A bare bullet in a build only applies to that build's cameras.
     if (
       !models.length ||
@@ -95,6 +107,7 @@ export function dailyNotes(group: ReleaseGroup) {
       extra.push('## ' + build.version + '\n\n' + build.notes);
       continue;
     }
+    if (lead.length) leads.push(lead.join('\n\n'));
     let entries = new Map<string, Set<string>>();
     for (const line of lines) {
       if (line.startsWith('## ')) {
@@ -124,7 +137,9 @@ export function dailyNotes(group: ReleaseGroup) {
     });
     blocks.push('## ' + section + '\n\n' + items.join('\n'));
   }
-  const changes = [...blocks, ...extra];
-  if (introductions.length && changes.length) changes.unshift('# Changes since the last release');
-  return [...introductions, ...changes].join('\n\n');
+  return {
+    lead: leads.join('\n\n'),
+    introductions: introductions.join('\n\n'),
+    changes: [...blocks, ...extra].join('\n\n'),
+  };
 }
