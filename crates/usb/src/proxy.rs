@@ -321,6 +321,9 @@ impl Io for ProxyIo {
         if let Some(observation) = &mut self.observation {
             observation.release();
         }
+        // The session is over and its program may exit next: wait for the
+        // goodbye to leave, so the owner releases this controller at once.
+        self.client.close().await;
         Ok(())
     }
     fn endpoint(&self, stage: TransferStage) -> Option<u8> {

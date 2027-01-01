@@ -218,17 +218,32 @@ impl PeerSocket {
     pub(crate) fn close_handle(&self) -> Sender<Vec<u8>> {
         self.send.clone()
     }
-    /// Queue a final message, close, and wait up to a second for it to be sent.
-    pub fn goodbye(&mut self, bytes: Vec<u8>) {
-        if self.send.try_send(bytes).is_ok() {
-            self.send.close();
-            futures_lite::future::block_on(futures_lite::future::or(
+    /// Queue a final message and close, without waiting: the I/O thread sends
+    /// it and waits for its acknowledgement on its own, while the process runs.
+    /// False when the message could not be queued.
+    pub fn queue_goodbye(&mut self, bytes: Vec<u8>) -> bool {
+        let queued = self.send.try_send(bytes).is_ok();
+        self.send.close();
+        queued
+    }
+    /// Queue a final message, close, and wait up to a second for the I/O
+    /// thread to send it and exit: for a session that ends before its program
+    /// does, which could otherwise exit first.
+    pub async fn finish(&mut self, bytes: Vec<u8>) {
+        if self.queue_goodbye(bytes) {
+            futures_lite::future::or(
                 async {
                     let _ = self.finished.recv().await;
                 },
                 futures_timer::Delay::new(Duration::from_secs(1)),
-            ));
+            )
+            .await;
         }
+    }
+    /// `finish`, blocking: for a synchronous program about to exit. Never call
+    /// it on an async executor's thread.
+    pub fn goodbye(&mut self, bytes: Vec<u8>) {
+        futures_lite::future::block_on(self.finish(bytes));
     }
     pub async fn send(&mut self, bytes: Vec<u8>) -> Result<()> {
         if self.send.send(bytes).await.is_ok() {
@@ -992,6 +1007,54 @@ mod tests {
         other = ticket.clone();
         other.key = URL_SAFE_NO_PAD.encode([4; 32]);
         assert!(unseal(&other, "7", &text).is_err());
+    }
+}
+
+#[cfg(test)]
+mod goodbye_tests {
+    use super::*;
+
+    #[test]
+    fn queuing_a_goodbye_does_not_wait_for_the_io_thread() {
+        futures_lite::future::block_on(async {
+            let (seen, goodbyes) = async_channel::unbounded();
+            let mut peer = PeerSocket::start("fujimod-webrtc-test", move |channels| async move {
+                let _ = channels.ready.send(Ok(())).await;
+                while let Ok(bytes) = channels.outbound.recv().await {
+                    let _ = seen.send(bytes).await;
+                }
+                // A flush still waiting for the remote acknowledgement.
+                futures_timer::Delay::new(Duration::from_secs(5)).await;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            let started = Instant::now();
+            peer.queue_goodbye(b"done".to_vec());
+            assert!(started.elapsed() < Duration::from_millis(200));
+            // The I/O thread still sends it after the caller has moved on.
+            assert_eq!(goodbyes.recv().await.unwrap(), b"done");
+        });
+    }
+
+    #[test]
+    fn finishing_waits_for_the_io_thread_to_send_and_exit() {
+        futures_lite::future::block_on(async {
+            let flushed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let done = flushed.clone();
+            let mut peer = PeerSocket::start("fujimod-webrtc-test", move |channels| async move {
+                let _ = channels.ready.send(Ok(())).await;
+                while channels.outbound.recv().await.is_ok() {}
+                // The acknowledgement arrives a moment after the queue closes.
+                futures_timer::Delay::new(Duration::from_millis(200)).await;
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            })
+            .await
+            .unwrap();
+            peer.finish(b"done".to_vec()).await;
+            assert!(flushed.load(std::sync::atomic::Ordering::SeqCst));
+        });
     }
 }
 
