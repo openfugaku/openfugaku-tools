@@ -1795,13 +1795,16 @@ impl Devices {
         // channel ticks. The receiver's also reads whether the sensor
         // streams, which only the command model's packets change, and the
         // input buffer's reads its clocks, which the receiver's frames also
-        // set. The statistics block, when it is its own model, stays
-        // undeclared.
+        // set. The statistics block, when it is its own model, is stored
+        // bytes and never has one.
         let command = self.models.len() - 2 - extra_count;
         self.deadline_inputs.insert(command, Vec::new());
         self.deadline_inputs.insert(command + 1, vec![command]);
         if has_input_buffer {
             self.deadline_inputs.insert(command + 2, vec![command + 1]);
+        }
+        for statistics in command + 2 + usize::from(has_input_buffer)..self.models.len() {
+            self.deadline_inputs.insert(statistics, Vec::new());
         }
         self.sensor = Some(shared_sensor);
         Ok(())
@@ -1885,6 +1888,7 @@ impl Devices {
         for (node, index) in self.declared_names {
             names.insert(node, index);
         }
+        let mut dials = Vec::new();
         for (dial_name, input) in self.dials {
             struct CountdownDialDevice {
                 input: fujimod_emulator_devices::parts::encoder_input::EncoderInput,
@@ -1934,6 +1938,10 @@ impl Devices {
                 fn next_deadline(&self, _now: u64) -> Option<u64> {
                     None
                 }
+                fn future_deadline_is_stable(&self) -> bool {
+                    // Its turns are sampled by the countdown timers.
+                    true
+                }
                 fn checkpoint(&self) -> Result<Checkpoint, String> {
                     Checkpoint::encode(self.name(), &())
                 }
@@ -1951,8 +1959,16 @@ impl Devices {
                 }
             }
             let id = graph.attach(Box::new(CountdownDialDevice { input }));
+            self.deadline_inputs.insert(id, Vec::new());
+            dials.push(id);
             let node = self.dial_nodes.remove(&dial_name).unwrap_or(dial_name);
             names.insert(node, id);
+        }
+        // The countdown timers' deadline includes the edges queued on their
+        // dials, and a turn can reach a queue through the dial's own node.
+        if !dials.is_empty() {
+            self.deadline_inputs
+                .insert(names["xp4-countdown-timers"], dials);
         }
         // XP4 models share state through ports they do not declare (the
         // serial-flash controller and its DMA, the imaging chain), and this
@@ -3855,6 +3871,62 @@ mod graph_tests {
             graph.nodes[names["masked-gpio"]].deadline_inputs,
             Some(vec![1, 2])
         );
+    }
+
+    #[test]
+    fn countdown_dials_keep_reads_cacheable_and_wake_the_timers() {
+        use fujimod_emulator_devices::capability::{Capability, RotaryInput};
+        const SPI: u64 = 0xfff32000;
+        let mut devices = Devices::empty();
+        let dial = |name: &str, channel| crate::definition::CountdownDial {
+            name: name.into(),
+            node: None,
+            channel,
+            phase_ticks: 100,
+            rest_phase: 0,
+            increase_counts_down: false,
+        };
+        devices
+            .countdown_timers(0xfff3c000, &[], &[dial("front", 1), dial("rear", 2)])
+            .unwrap();
+        devices.spi(SPI, true).unwrap();
+        let (graph, names) = devices.into_graph().unwrap();
+        let timers = names["xp4-countdown-timers"];
+        let dials = ["front", "rear"].map(|name| names[name]);
+        assert_eq!(
+            graph.nodes[timers].deadline_inputs,
+            Some(dials.to_vec()),
+            "the timers sample both dials"
+        );
+        // One dependent whose deadline may move with the clock denies every
+        // model of the board its read windows.
+        for id in dials {
+            assert_eq!(graph.nodes[id].deadline_inputs, Some(vec![]));
+            assert!(graph.nodes[id].device.future_deadline_is_stable());
+        }
+        let mut bus = Bus::from_graph_one_bus(Mode::Strict, graph).unwrap();
+        let mut host = TestHost::new();
+        let mut kept = None;
+        let mut wake = |bus: &mut Bus, host: &mut TestHost, now| {
+            host.now = now;
+            bus.access(host, 0, 0, SPI, 4, None).unwrap();
+            for (node, at) in bus.changed_deadlines(now) {
+                if node == timers {
+                    kept = at;
+                }
+            }
+            kept
+        };
+        assert_eq!(wake(&mut bus, &mut host, 5), None);
+        for (now, dial) in [(10, dials[0]), (20, dials[1])] {
+            let device = bus.device_dyn_mut(dial).unwrap();
+            <dyn RotaryInput>::of_mut(device)
+                .unwrap()
+                .queue_edges(now, 1)
+                .unwrap();
+            bus.inputs_changed(dial).unwrap();
+            assert_eq!(wake(&mut bus, &mut host, now), Some(110));
+        }
     }
 
     #[test]
