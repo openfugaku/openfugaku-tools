@@ -959,7 +959,7 @@ mod tests {
         let switches = SwitchPanel::new(xh2s(3774).wiring).unwrap();
         for (id, channel, sample) in [
             ("menu_ok_button", 6, 391),
-            ("disp_back_button", 6, 2869),
+            ("disp_back_bluetooth_button", 6, 2869),
             ("quick_menu_button", 6, 3439),
             ("ael_button", 6, 2230),
             ("playback_button", 5, 3439),
