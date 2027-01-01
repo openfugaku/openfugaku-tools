@@ -173,6 +173,11 @@ impl Timing {
     ) -> Result<()> {
         host.record(Record::new(name, fields))
     }
+    /// The cores whose controllers receive a phase edge. The line reaches both
+    /// controllers, so while both mask it both are given the edge and decide
+    /// whether it latches: a kernel masks a whole group of lines for a moment
+    /// whenever it installs or removes a handler, and an edge inside that
+    /// moment must not be lost.
     pub fn targets(&self, i: usize, phase: usize, host: &dyn TimingHost) -> Result<(u8, Vec<u8>)> {
         let line = self.irqs[i][phase];
         let targets = host
@@ -187,7 +192,14 @@ impl Timing {
                 "Ambiguous display phase{phase} physical IRQ{line:#x}: enabled in both CPU banks"
             )));
         }
-        Ok((line, targets))
+        Ok((
+            line,
+            if targets.is_empty() {
+                vec![0, 1]
+            } else {
+                targets
+            },
+        ))
     }
     pub fn validate_routes(&self, i: usize, host: &dyn TimingHost) -> Result<()> {
         for p in 0..3 {
@@ -1197,14 +1209,15 @@ mod native_tests {
 mod output_hold_tests {
     use super::*;
 
-    /// Records delivered interrupts; CPU 0 has every line enabled.
+    /// Records delivered interrupts; CPU 0 has every line enabled unless masked.
     #[derive(Default)]
     struct Recorder {
         irqs: Vec<(u8, u8)>,
+        masked: bool,
     }
     impl TimingHost for Recorder {
         fn enabled(&self) -> [u128; 2] {
-            [u128::MAX, 0]
+            [if self.masked { 0 } else { u128::MAX }, 0]
         }
         fn clock_ready(&mut self) -> Result<bool> {
             Ok(true)
@@ -1233,6 +1246,24 @@ mod output_hold_tests {
 
     fn count(host: &Recorder, line: u8) -> usize {
         host.irqs.iter().filter(|(_, l)| *l == line).count()
+    }
+
+    #[test]
+    fn a_phase_edge_during_a_group_mask_reaches_the_controllers() {
+        let mut timing = running_timing();
+        let mut host = Recorder::default();
+        timing.tick(12, false, &mut host).unwrap();
+        assert!(host.irqs.iter().all(|(cpu, _)| *cpu == 0));
+        host.irqs.clear();
+        host.masked = true;
+        timing.tick(24, false, &mut host).unwrap();
+        for line in [PHASE0, PHASE1, PHASE2] {
+            assert!(host.irqs.contains(&(0, line)) && host.irqs.contains(&(1, line)));
+        }
+        timing.tick(36, true, &mut host).unwrap();
+        host.irqs.clear();
+        timing.release_withheld(&mut host).unwrap();
+        assert_eq!(host.irqs, [(0, PHASE0), (1, PHASE0)]);
     }
 
     #[test]
