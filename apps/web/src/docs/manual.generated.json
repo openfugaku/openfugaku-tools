@@ -58,6 +58,7 @@
         "button-dial-setting",
         "hud-layout",
         "menu-style",
+        "playback",
         "touch-screen-setting",
         "hide-features"
       ]
@@ -358,6 +359,22 @@
       "introduction": "Select a metering method for the scene. Use highlight metering to give priority to bright areas of the frame.",
       "sections": [
         {
+          "title": "AE BKT SETTING",
+          "markdown": "Sets up exposure brackets. **FRAMES/STEP SETTING** chooses whether the extra pictures lie around the measured exposure or on one side of it, and how far apart they are, up to 3 EV. **SEQUENCE SETTING** chooses their order.",
+          "anchor": "ae-bkt-setting",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
+          "title": "ZEBRA",
+          "markdown": "Draws stripes over areas brighter than the chosen level. **100%** warns of lost highlights; **90%** helps with bright skin. The stripes are not in your pictures.",
+          "anchor": "zebra",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
           "path": [
             "SHOOTING MENU"
           ],
@@ -455,6 +472,22 @@
       "summary": "Adjust autofocus and manual focus.",
       "introduction": "Choose how the camera searches for focus. In manual focus, use snap focus to return the lens to a preset distance.",
       "sections": [
+        {
+          "title": "FOCUS BKT",
+          "markdown": "One press takes a series of pictures with the focus at different distances. Merge them on a computer into one picture that is sharp throughout.\n\nTurn the **DRIVE** dial to **BKT1** or **BKT2** and choose **FOCUS BKT** as its bracket in **DRIVE SETTING**. Then open **FOCUS BKT SETTING**:\n\n- **MODE**: in **MANUAL**, you set **FRAMES** and **STEP**. In **AUTO**, you focus on the nearest and the farthest point, and the camera plans the series.\n- **FRAMES**: how many pictures to take. The series stops earlier when the focus reaches infinity.\n- **STEP**: how far the focus moves between two pictures. Use small steps for macro and large ones for landscapes.\n- **INTERVAL**: the pause between two pictures, for example while a flash recharges.",
+          "anchor": "focus-bkt",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
+          "title": "FOCUS PEAKING",
+          "markdown": "Marks sharp edges in two colors while you focus by hand.\n\n- **PEAKING STYLE** set to **DUAL** marks the sharpest edges in one color and nearly sharp ones in a second. It works with **MF ASSIST** at **STANDARD** or **FOCUS PEAK HIGHLIGHT**.\n- **COLORS** sets the two colors. **BLUE / ORANGE** is easy to tell apart with red-green color blindness.\n- **B&W VIEW** turns live view black and white meanwhile. Your pictures stay in color.",
+          "anchor": "focus-peaking",
+          "cameras": [
+            "X-T20"
+          ]
+        },
         {
           "path": [
             "SHOOTING MENU"
@@ -1735,6 +1768,14 @@
       "introduction": "Choose the interval and number of shots. Select **∞** to continue shooting until you cancel interval timer shooting.",
       "sections": [
         {
+          "title": "INTERVAL TIMER OPTIONS",
+          "markdown": "- **KEEP INTERVAL** keeps every frame on time by limiting the exposure time to the interval. Turn it off for long night exposures.\n- **EXPOSURE SMOOTHING** evens out brightness jumps between the frames.",
+          "anchor": "interval-timer-options",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
           "path": [
             "SHOOTING MENU"
           ],
@@ -1774,6 +1815,22 @@
       "summary": "Choose the look of photographs.",
       "introduction": "Select a film simulation for the subject and lighting. Use film simulation bracketing to record several looks from a single exposure.",
       "sections": [
+        {
+          "title": "LUTs",
+          "markdown": "Use your own `.cube` files as a film simulation.\n\n1. Copy the `.cube` files to `FUJIMOD/LUTS` on the SD card.\n2. Open **FILM SIMULATION** and choose **LUT**, then one of the LUTs on the card.\n3. The first time you choose a LUT, let the camera convert it. If the file does not say which input it expects, choose **F-Log**, **Log C3** or **Rec.709**.\n\nThe LUT shows in live view and is applied to JPEGs. It replaces the film simulation and locks settings that would change the look, such as **COLOR** and **TONE CURVE**. Custom settings **C1** to **C7** keep their own LUT.\n\nThe camera reads 3D LUTs with up to 65 points per side. 1D LUTs are not supported.",
+          "anchor": "luts",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
+          "title": "LIVE EFFECTS PREVIEW",
+          "markdown": "Shows color effects in live view: added film simulations, COLOR CHROME, split toning and more. Choose **OFF** for the camera's own preview.",
+          "anchor": "live-effects-preview",
+          "cameras": [
+            "X-T20"
+          ]
+        },
         {
           "path": [
             "SHOOTING MENU"
@@ -2079,6 +2136,14 @@
       "summary": "Create and adjust custom film simulations.",
       "introduction": "Open **EDIT/SAVE FILM SIMULATION** to adjust a custom film simulation. Use the preview to check its effect as you work.",
       "sections": [
+        {
+          "title": "CREATE FILM SIMULATION",
+          "markdown": "Build your own film simulation over live view and save it to the SD card. Change its curves, color matrix, chroma and tone saturation. It then appears beside the other film simulations.",
+          "anchor": "create-film-simulation",
+          "cameras": [
+            "X-T20"
+          ]
+        },
         {
           "path": [
             "SHOOTING MENU"
@@ -2720,7 +2785,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -3072,6 +3136,30 @@
       "summary": "Apply effects such as halation, light leaks, and borders.",
       "introduction": "Find halation, light leaks, and film borders in the **IMAGE EFFECTS** section of the **SHOOTING MENU**.",
       "sections": [
+        {
+          "title": "Vignette and Toning",
+          "markdown": "- **VIGNETTE** darkens the corners and leads the eye to the middle.\n- **HIGHLIGHT ROLLOFF** lets bright highlights fade to white gently instead of clipping hard.\n- **SHADOWS** and **HIGHLIGHTS** tint the dark and bright areas. Set the colors under **SHADOW HUE** and **HIGHLIGHT HUE**, and move the border between them with **BALANCE**.",
+          "anchor": "vignette-and-toning",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
+          "title": "MIST FILTER",
+          "markdown": "Softens JPEGs like a mist filter on the lens: lights glow and contrast drops. A larger fraction is stronger.\n\n- **BLACK** keeps dark tones dark.\n- **WHITE** lifts dark tones too.\n- **WARM** adds warmth, good for skin.",
+          "anchor": "mist-filter",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
+          "title": "RANDOM EFFECTS",
+          "markdown": "Gives every picture one or two effects at random: grain, halation, clarity, light leaks or a film border.",
+          "anchor": "random-effects",
+          "cameras": [
+            "X-T20"
+          ]
+        },
         {
           "path": [
             "SHOOTING MENU"
@@ -4510,6 +4598,14 @@
       "introduction": "Display a RAW photograph in playback and select **RAW CONVERSION**. Adjust the conversion settings before creating the JPEG.",
       "sections": [
         {
+          "title": "RAW Editor",
+          "markdown": "Display a photo that has a RAW file in playback and press **Q** to open the RAW editor. Change the film simulation, tone, color and effects, crop the picture, and compare the result with the original. Choose **SAVE JPEG** to save it as a new file; the RAW file is not changed.\n\nA LUT can be used here too, and **LUT AMOUNT** sets its strength.\n\n**EDITOR LAYOUT** chooses where the settings appear: **BAR** puts them below the picture, **SIDEBAR** beside it.",
+          "anchor": "raw-editor",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
           "path": [
             "PLAYBACK MENU"
           ],
@@ -4521,7 +4617,6 @@
           "cameras": [
             "X-E2",
             "X-E2S",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4552,7 +4647,6 @@
           "cameras": [
             "X-E2",
             "X-E2S",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4584,7 +4678,6 @@
           "cameras": [
             "X-E2",
             "X-E2S",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4649,7 +4742,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4681,7 +4773,6 @@
           "cameras": [
             "X-E2",
             "X-E2S",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4707,6 +4798,22 @@
       "summary": "Save and organize sets of shooting settings.",
       "introduction": "Save the current shooting settings as a recipe. Use **FAVORITES** to reach frequently used recipes and **LIBRARY** to find other recipes.",
       "sections": [
+        {
+          "title": "Recipe Editor",
+          "markdown": "Open **EDIT/SAVE CUSTOM SETTING** in the shooting menu to edit recipes over live view. A recipe is a complete set of picture settings with a name, saved as a file on the SD card.\n\n- Seven recipes can sit on **C1** to **C7**. Choose an unassigned slot to pick a recipe or to save the current camera settings there.\n- **COLOR GRADING** tints shadows, midtones and highlights. **SAVE AS FILM** saves a graded recipe as a film simulation.\n- **PLAY** shows recent photos. Press **MENU/OK** to open a RAW file with the current look.\n- Press the shutter button halfway to use the highlighted recipe.",
+          "anchor": "recipe-editor",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
+          "title": "IMPORT RECIPE",
+          "markdown": "Scans the QR code of a shared recipe in full-screen live view. Keep the code inside the marks; the recipe is added to your list.",
+          "anchor": "import-recipe",
+          "cameras": [
+            "X-T20"
+          ]
+        },
         {
           "path": [
             "DRIVE"
@@ -4802,7 +4909,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4836,7 +4942,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4871,7 +4976,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4906,7 +5010,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -4940,7 +5043,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5041,7 +5143,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5075,7 +5176,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5110,7 +5210,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5145,7 +5244,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5180,7 +5278,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5215,7 +5312,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5250,7 +5346,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5285,7 +5380,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5320,7 +5414,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5355,7 +5448,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5437,7 +5529,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5472,7 +5563,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5507,7 +5597,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5542,7 +5631,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5577,7 +5665,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5612,7 +5699,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5647,7 +5733,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5682,7 +5767,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5717,7 +5801,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5752,7 +5835,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5787,7 +5869,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5821,7 +5902,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5855,7 +5935,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -5890,7 +5969,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -6015,7 +6093,6 @@
           "cameras": [
             "X-E2",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -6458,6 +6535,22 @@
       "introduction": "Use **MOVIE SET-UP** to choose a movie film simulation or enable **F-Log RECORDING** for footage you intend to grade.",
       "sections": [
         {
+          "title": "RECORDING LIMITS",
+          "markdown": "- **CLIP LENGTH** sets how long one clip may run: the camera's own limit, 29 minutes 59 seconds, or until the SD card is full. Recording also stops if the camera gets too hot.\n- **4K BIT RATE** and **FHD BIT RATE** set how much data movies use. Higher rates keep more detail and need a faster SD card.",
+          "anchor": "recording-limits",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
+          "title": "MOVIE DISPLAY",
+          "markdown": "Aids for filming. None of them is recorded.\n\n- **FALSE COLOR** shows brightness as colors, so you can judge exposure. It works while **F-LOG RECORDING** is on.\n- **ASPECT MARKERS** draws lines for the shape you will crop the movie to.\n- **RED REC BORDER** draws a red border around the picture while a movie is recording.",
+          "anchor": "movie-display",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
           "path": [
             "SHOOTING MENU"
           ],
@@ -6730,6 +6823,14 @@
       "summary": "Assign functions to buttons and dials.",
       "introduction": "Choose the function of each control in **BUTTON/DIAL SETTING**. Use **UNLOCKED CONTROLS** to assign actions and, where available, values for dial positions.",
       "sections": [
+        {
+          "title": "DIAL SETTING",
+          "markdown": "Shows drawings of the camera's dials, switches and command dials. Turn a dial on the page, or choose it from the list, then choose what each of its positions does.\n\nA position can set an exposure value, white balance, image size, photometry or shutter type, load a custom setting from **C1** to **C7**, or change a Fujimod setting such as the aspect ratio. An action that is already in use moves to the control that takes it.",
+          "anchor": "dial-setting",
+          "cameras": [
+            "X-T20"
+          ]
+        },
         {
           "path": [
             "SET-UP"
@@ -7299,6 +7400,22 @@
       "introduction": "Open **HUD LAYOUT** to choose how shooting information is arranged on the display.",
       "sections": [
         {
+          "title": "SHOOTING DISPLAY",
+          "markdown": "- **INFO DISPLAY LAYOUT** set to **COMPACT** leaves the bottom of the picture free.\n- **MENU OPACITY** makes the shooting menu and the Q menu transparent, so you see the scene behind them.\n- **INDICATOR OPACITY** makes the information on the shooting display transparent. At 0% it is hidden; the settings still work.",
+          "anchor": "shooting-display",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
+          "title": "EYE SENSOR DELAY",
+          "markdown": "Waits a moment before the viewfinder takes over, so a hand or bright sky does not switch it on by accident. The LCD comes back at once.",
+          "anchor": "eye-sensor-delay",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
           "path": [
             "SET-UP",
             "SCREEN SET-UP"
@@ -7354,6 +7471,30 @@
       "summary": "Change the appearance of the camera menus.",
       "introduction": "Use **APPEARANCE** to adjust the menu colors.",
       "sections": [
+        {
+          "title": "THEME and TEXT SIZE",
+          "markdown": "In **SET-UP > FUJIMOD SET-UP > APPEARANCE**, **THEME** offers **DEFAULT** and **FUJI DARK**, and **TEXT SIZE** offers **SMALL**, **NORMAL** and **LARGE**. Both change every Fujimod screen at once.",
+          "anchor": "theme-and-text-size",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
+          "title": "GROUPED MENU",
+          "markdown": "Puts the shooting menu's pages into one long list with headings. The tabs on the left still jump to their part, and the front command dial changes tabs.",
+          "anchor": "grouped-menu",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
+          "title": "INFO",
+          "markdown": "Press **DELETE** on a menu row for a short explanation of the setting and its options, with pictures. Move up and down to read about other rows.\n\nWhen a row is grayed out, press **MENU/OK** to see why it is not available and how to get it back.",
+          "anchor": "info",
+          "cameras": [
+            "X-T20"
+          ]
+        },
         {
           "path": [
             "SET-UP",
@@ -7617,10 +7758,41 @@
             "thanks": []
           },
           "media": null
+        }
+      ]
+    },
+    "playback": {
+      "title": "Playback",
+      "summary": "Browse, compare and sort photos on the camera.",
+      "introduction": "The redesigned playback opens with the playback button. Its settings and the camera's own playback functions are in the menu of the displayed photo.",
+      "sections": [
+        {
+          "title": "Browsing",
+          "markdown": "View one photo at a time or a grid. Show histograms, clipping warnings and the shooting details of a photo, on the LCD and in the viewfinder.",
+          "anchor": "browsing",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
+          "title": "Picks and Rejects",
+          "markdown": "Mark photos as picks or rejects; a pick has a green edge and a reject a red one. Compare picks side by side, and erase all rejects together when you have reviewed them.",
+          "anchor": "picks-and-rejects",
+          "cameras": [
+            "X-T20"
+          ]
+        },
+        {
+          "title": "Editing a Photo",
+          "markdown": "On a photo with a RAW file, press **Q** to open it in the [RAW editor](/docs/manual/raw-conversion/). The menu of the displayed photo also opens **RAW CONVERSION**, **CROP** and **RESIZE**, and the camera's **PLAY BACK MENU**.",
+          "anchor": "editing-a-photo",
+          "cameras": [
+            "X-T20"
+          ]
         },
         {
           "title": "Focal Playback",
-          "markdown": "Browse photos, grid view, histograms and shot details in the Focal playback page on both LCD and EVF.\n\nMenu: **PLAYBACK**",
+          "markdown": "Browse photos, grid view, histograms and shot details in the Focal playback page on both LCD and EVF.\n\nMenu: **PLAYBACK > Focal Playback**",
           "cameras": [
             "X-T20"
           ],
@@ -8217,7 +8389,6 @@
           "stock": false,
           "anchor": "set-up--fujimod-set-up--check-for-updates--restart-to-update",
           "cameras": [
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -8510,6 +8681,14 @@
       "summary": "Choose how the camera starts Fujimod.",
       "introduction": "Choose **AUTOMATIC** to start Fujimod from the SD card when you turn the camera on. Choose **MANUAL** to start it with the button combination.",
       "sections": [
+        {
+          "title": "Automatic Start",
+          "markdown": "Open **SET-UP > FUJIMOD SET-UP > BOOT MODE** and choose **AUTOMATIC**. The camera then starts Fujimod whenever you switch it on with this SD card inserted, and starts normally without it. Choose **MANUAL** to go back to the button combination.\n\nWith **AUTOMATIC**, the SD card may also be formatted as exFAT. Use an SD card formatted as FAT32 for the first start and for starting with the buttons.",
+          "anchor": "automatic-start",
+          "cameras": [
+            "X-T20"
+          ]
+        },
         {
           "path": [
             "SET-UP",
@@ -9157,7 +9336,6 @@
             "X-E2",
             "X-E2S",
             "X-S10",
-            "X-T20",
             "X70"
           ],
           "paths": [
@@ -9352,7 +9530,6 @@
       "cameras": [
         "X-E2",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "custom-settings-bkt"
@@ -9946,7 +10123,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "tone"
@@ -10035,7 +10211,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10055,7 +10230,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10075,7 +10249,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10095,7 +10268,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10114,7 +10286,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10170,7 +10341,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10190,7 +10360,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10210,7 +10379,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10230,7 +10398,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10250,7 +10417,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10270,7 +10436,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10290,7 +10455,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10310,7 +10474,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10330,7 +10493,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10350,7 +10512,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10387,7 +10548,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10407,7 +10567,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10427,7 +10586,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10447,7 +10605,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10467,7 +10624,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10487,7 +10643,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10507,7 +10662,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10527,7 +10681,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10547,7 +10700,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10567,7 +10719,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10587,7 +10738,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10606,7 +10756,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10626,7 +10775,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -10646,7 +10794,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "edit-save-custom-setting"
@@ -12063,7 +12210,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "devtools-bug-reports"
@@ -12280,7 +12426,6 @@
       "stock": false,
       "anchor": "set-up--fujimod-set-up--check-for-updates--restart-to-update",
       "cameras": [
-        "X-T20",
         "X70"
       ],
       "page": "check-for-updates"
@@ -12866,7 +13011,6 @@
       "cameras": [
         "X-E2",
         "X-E2S",
-        "X-T20",
         "X70"
       ],
       "page": "raw-conversion"
@@ -12884,7 +13028,6 @@
       "cameras": [
         "X-E2",
         "X-E2S",
-        "X-T20",
         "X70"
       ],
       "page": "raw-conversion"
@@ -12902,7 +13045,6 @@
       "cameras": [
         "X-E2",
         "X-E2S",
-        "X-T20",
         "X70"
       ],
       "page": "raw-conversion"
@@ -12939,7 +13081,6 @@
         "X-E2",
         "X-E2S",
         "X-S10",
-        "X-T20",
         "X70"
       ],
       "page": "raw-conversion"
@@ -12957,7 +13098,6 @@
       "cameras": [
         "X-E2",
         "X-E2S",
-        "X-T20",
         "X70"
       ],
       "page": "raw-conversion"
@@ -14266,7 +14406,7 @@
       "anchor": "boot-setup"
     },
     "focal_playback": {
-      "page": "menu-style",
+      "page": "playback",
       "anchor": "focal-playback"
     },
     "level_fast": {
