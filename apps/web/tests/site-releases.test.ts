@@ -1,6 +1,22 @@
 import { expect, test } from 'vite-plus/test';
 import { siteRelease } from '../src/site-releases';
 
+test('lists SD card bundles alongside patches, once per published camera', () => {
+  const release = siteRelease({
+    tag_name: '2026.12.31',
+    published_at: '2027-01-01T01:30:12Z',
+    body: null,
+    draft: false,
+    assets: [
+      { name: 'xs10-311.fmpatch', state: 'uploaded' },
+      { name: 'XE5-112-sd-bundle.json', state: 'uploaded' },
+      { name: 'XE5-112-XE5MOD.BIN', state: 'uploaded' },
+      { name: 'XT4-212-sd-bundle.json', state: 'new' },
+    ],
+  });
+  expect(release?.models).toEqual(['X-E5', 'X-S10']);
+});
+
 const mirroredDates = [
   ['0.0.0', '2026-10-19T14:08:41.000Z'],
   ['0.0.1', '2026-10-27T18:58:45.000Z'],

@@ -57,7 +57,7 @@ function releasedModels(assets: GitHubReleaseNotes['assets']) {
   const models: string[] = [];
   for (const { name, state } of assets ?? []) {
     if (state !== 'uploaded') continue;
-    const body = /^([a-z0-9]+)-[0-9]+(?:\.fmpatch|-latest\.json)$/i.exec(name)?.[1];
+    const body = /^([a-z0-9]+)-[0-9]+(?:\.fmpatch|-(?:latest|sd-bundle)\.json)$/i.exec(name)?.[1];
     const model = body && modelNames.get(body.toLowerCase());
     if (model) models.push(model);
   }
