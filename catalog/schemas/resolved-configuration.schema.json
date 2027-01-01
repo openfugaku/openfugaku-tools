@@ -6018,6 +6018,17 @@
           "description": "Whether a set pixel bit reads white.",
           "type": "boolean"
         },
+        "pacing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CapturePanelPacing"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "External signal whose rising edge the firmware waits for before each transfer."
+        },
         "payload_opcodes": {
           "description": "Opcodes whose low 16 bits are one panel payload word.",
           "items": {
@@ -6035,6 +6046,15 @@
           "minimum": 0,
           "type": "integer"
         },
+        "segment_interrupt": {
+          "description": "Shared interrupt line held while the channel's segment-end status is set.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "selected_at_reset": {
           "description": "Whether the panel's selection input is asserted at reset.",
           "type": "boolean"
@@ -6051,6 +6071,52 @@
         "initial_high",
         "payload_opcodes",
         "control_opcodes"
+      ],
+      "type": "object"
+    },
+    "CapturePanelPacing": {
+      "additionalProperties": false,
+      "description": "A free-running external signal on a GPIO pad. Each rising edge reaches a\nshared interrupt line while the pad's function selects its interrupt input.",
+      "properties": {
+        "function": {
+          "description": "Pad function that selects the external interrupt input.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "description": "Shared interrupt line of the rising edge.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "period_ns": {
+          "description": "Time between rising edges, in nanoseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pin": {
+          "description": "Pin of the port.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "description": "GPIO port of the pad.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line",
+        "port",
+        "pin",
+        "function",
+        "period_ns"
       ],
       "type": "object"
     },

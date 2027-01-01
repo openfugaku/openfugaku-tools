@@ -1312,6 +1312,36 @@ pub struct CapturePanel {
     pub payload_opcodes: Vec<u16>,
     /// Opcodes accepted as capture control words with no panel payload.
     pub control_opcodes: Vec<u16>,
+    /// Shared interrupt line held while the channel's segment-end status is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment_interrupt: Option<u32>,
+    /// External signal whose rising edge the firmware waits for before each transfer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pacing: Option<CapturePanelPacing>,
+}
+
+/// A free-running external signal on a GPIO pad. Each rising edge reaches a
+/// shared interrupt line while the pad's function selects its interrupt input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct CapturePanelPacing {
+    /// Shared interrupt line of the rising edge.
+    pub line: u32,
+    /// GPIO port of the pad.
+    pub port: u8,
+    /// Pin of the port.
+    pub pin: u8,
+    /// Pad function that selects the external interrupt input.
+    pub function: u32,
+    /// Time between rising edges, in nanoseconds.
+    pub period_ns: u64,
 }
 
 /// How an XP5 input pad reads.

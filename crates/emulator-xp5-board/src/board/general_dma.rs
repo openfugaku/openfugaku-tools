@@ -251,7 +251,7 @@ pub fn register_all(
             {
                 return Err("input-capture panel channel needs a DMA transmit wire".into());
             }
-            capture = capture.with_panel(panel)?;
+            capture = capture.with_panel(panel, pins.clone())?;
         }
         for transmit in wiring.dma_transmit {
             if transmit.channel >= channels || transmit.request >= 63 {

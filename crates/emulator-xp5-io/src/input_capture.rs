@@ -49,6 +49,7 @@
 //! moves the wrong way.
 use fujimod_emulator_devices::bus::InterruptLine;
 use fujimod_emulator_devices::checkpoint::Checkpoint;
+use fujimod_emulator_devices::xp5::pins::SharedPins;
 use fujimod_emulator_devices::{
     Cx, Device,
     dma::{self, Direction},
@@ -61,6 +62,8 @@ use std::sync::{Arc, Mutex};
 
 /// Most captures kept latched or in flight; a guest that never reads them refuses.
 const CAPTURE_DEPTH: usize = 16;
+/// Opcode of the word that ends a transmitted segment.
+const SEGMENT_END_OPCODE: u16 = 0x0007;
 /// A sample frame this long after the previous one starts a new settle window
 /// (`settle_frames`). The X-T5 4.31 A53 reloads and restarts the companion core
 /// at about 24.9 s; its servo then starts again after a pause far longer than
@@ -109,10 +112,50 @@ pub struct PanelOptions {
     pub payload_opcodes: Vec<u16>,
     /// Opcodes accepted as capture control words with no panel payload.
     pub control_opcodes: Vec<u16>,
+    /// GIC line held while the channel's segment-end status is set. Absent
+    /// leaves the status clear and the line unconnected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment_interrupt: Option<u32>,
+    /// External edge the firmware waits for before each transfer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pacing: Option<PanelPacing>,
 }
+
+/// A free-running external signal on a GPIO pad. Each rising edge pulses `line`
+/// while the pad's function selects its external interrupt input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelPacing {
+    /// GIC line of the pad's rising edge.
+    pub line: u32,
+    /// GPIO port and pin of the pad.
+    pub port: u8,
+    pub pin: u8,
+    /// Pad function that selects the external interrupt input.
+    pub function: u32,
+    /// Time between rising edges, in nanoseconds.
+    pub period_ns: u64,
+}
+impl PanelPacing {
+    fn routed(&self, pins: &SharedPins) -> bool {
+        let register = usize::from(self.pin / 8) + 3;
+        pins.read_registers(|r| {
+            r.ports[usize::from(self.port)][register] >> ((self.pin % 8) * 2) & 3 == self.function
+        })
+    }
+}
+
 impl PanelOptions {
     fn validate(&self, channels: u8) -> Result<(), String> {
-        if self.channel >= channels {
+        let shared = |line: u32| (32..1020).contains(&line);
+        if self.channel >= channels
+            || self.segment_interrupt.is_some_and(|line| {
+                !shared(line) || !self.control_opcodes.contains(&SEGMENT_END_OPCODE)
+            })
+            || self.pacing.as_ref().is_some_and(|p| {
+                !shared(p.line) || p.port >= 20 || p.pin >= 16 || p.function > 3 || p.period_ns == 0
+            })
+        {
             return Err("invalid input-capture panel wiring".into());
         }
         Ok(())
@@ -134,13 +177,118 @@ impl PanelOptions {
     }
 }
 
+/// The panel channel's segment status and the position in its pacing signal.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PanelEvents {
+    /// Status bit 0: a segment-end word has run and is not acknowledged.
+    segment_ended: bool,
+    irq_published: bool,
+    /// Pacing period already seen while the pad is routed; `None` while it is not.
+    pacing_period: Option<u64>,
+}
+
+/// DMA transmit port of a panel channel that reports its segment ends.
+struct PanelPort {
+    stream: panel_word_stream::Shared,
+    events: Arc<Mutex<PanelEvents>>,
+}
+impl dma::Port for PanelPort {
+    fn request(&self, direction: Direction, burst: bool) -> Option<u64> {
+        self.stream.lock().ok()?.request(direction, burst)
+    }
+    fn receive(&mut self, now: u64, bytes: u8) -> Result<u64, String> {
+        self.stream
+            .lock()
+            .map_err(|_| "input-capture panel poisoned")?
+            .receive(now, bytes)
+    }
+    fn transmit(&mut self, now: u64, bytes: u8, value: u64) -> Result<(), String> {
+        self.stream
+            .lock()
+            .map_err(|_| "input-capture panel poisoned")?
+            .transmit(now, bytes, value)?;
+        if value >> 16 == u64::from(SEGMENT_END_OPCODE) {
+            self.events
+                .lock()
+                .map_err(|_| "input-capture panel poisoned")?
+                .segment_ended = true;
+        }
+        Ok(())
+    }
+}
+
 /// A capture channel's routed word stream and the memory LCD peer behind it.
 struct Panel {
     options: PanelOptions,
     stream: panel_word_stream::Shared,
+    events: Arc<Mutex<PanelEvents>>,
+    pins: SharedPins,
 }
 impl Panel {
-    fn new(options: PanelOptions, channels: u8) -> Result<Self, String> {
+    fn port(&self) -> dma::SharedPort {
+        if self.options.segment_interrupt.is_none() {
+            return panel_word_stream::PanelStream::port(&self.stream);
+        }
+        Arc::new(Mutex::new(PanelPort {
+            stream: self.stream.clone(),
+            events: self.events.clone(),
+        }))
+    }
+    fn publish(&self, cx: &mut Cx<'_>) -> Result<(), String> {
+        let now = cx.now();
+        self.stream
+            .lock()
+            .map_err(|_| "input-capture panel poisoned")?
+            .advance(now)?;
+        let mut events = self
+            .events
+            .lock()
+            .map_err(|_| "input-capture panel poisoned")?;
+        if let Some(line) = self.options.segment_interrupt
+            && events.segment_ended != events.irq_published
+        {
+            events.irq_published = events.segment_ended;
+            cx.set_irq(line, events.segment_ended);
+        }
+        if let Some(pacing) = &self.options.pacing {
+            let period = pacing.routed(&self.pins).then_some(now / pacing.period_ns);
+            if let (Some(seen), Some(period)) = (events.pacing_period, period)
+                && period > seen
+            {
+                cx.set_irq(pacing.line, true);
+                cx.set_irq(pacing.line, false);
+            }
+            events.pacing_period = period;
+        }
+        Ok(())
+    }
+    fn next_deadline(&self, now: u64) -> Option<u64> {
+        let word = self.stream.lock().unwrap().next_deadline();
+        let events = self.events.lock().unwrap();
+        let interrupt = (self.options.segment_interrupt.is_some()
+            && events.segment_ended != events.irq_published)
+            .then_some(now);
+        let pacing = self.options.pacing.as_ref().and_then(|pacing| {
+            match (pacing.routed(&self.pins), events.pacing_period) {
+                (true, Some(seen)) => (seen + 1).checked_mul(pacing.period_ns),
+                (false, None) => None,
+                // The pad's function changed: start or stop following the signal.
+                _ => Some(now),
+            }
+        });
+        [word, interrupt, pacing].into_iter().flatten().min()
+    }
+    fn validate_events(&self, events: &PanelEvents) -> Result<(), String> {
+        if self.options.segment_interrupt.is_none()
+            && (events.segment_ended || events.irq_published)
+            || self.options.pacing.is_none() && events.pacing_period.is_some()
+        {
+            return Err("input-capture panel events differ from its wiring".into());
+        }
+        Ok(())
+    }
+    fn new(options: PanelOptions, channels: u8, pins: SharedPins) -> Result<Self, String> {
         options.validate(channels)?;
         let stream = panel_word_stream::PanelStream::shared(
             options.bit_period_ns,
@@ -152,7 +300,12 @@ impl Panel {
             .lock()
             .map_err(|_| "input-capture panel poisoned")?
             .select(0, options.selected_at_reset)?;
-        Ok(Self { options, stream })
+        Ok(Self {
+            options,
+            stream,
+            events: Arc::default(),
+            pins,
+        })
     }
 }
 
@@ -459,8 +612,9 @@ impl InputCapture {
         })
     }
     /// Route `options.channel`'s transmit register into a memory LCD panel peer.
-    pub fn with_panel(mut self, options: PanelOptions) -> Result<Self, String> {
-        self.panel = Some(Panel::new(options, self.bank.channels())?);
+    /// `pins` holds the function of the pad a declared pacing signal arrives on.
+    pub fn with_panel(mut self, options: PanelOptions, pins: SharedPins) -> Result<Self, String> {
+        self.panel = Some(Panel::new(options, self.bank.channels(), pins)?);
         Ok(self)
     }
     /// The DMA transmit port of `channel`: the sequencer or panel peer for its
@@ -474,7 +628,7 @@ impl InputCapture {
         if let Some(p) = &self.panel
             && p.options.channel == channel
         {
-            return panel_word_stream::PanelStream::port(&p.stream);
+            return p.port();
         }
         Arc::new(Mutex::new(TransmitSink))
     }
@@ -482,6 +636,11 @@ impl InputCapture {
         let s = self.sequencer.as_ref()?;
         let (channel, offset) = self.bank.channel_register(address)?;
         (channel == s.options.channel).then_some(offset)
+    }
+    fn panel_offset(&self, address: u64) -> Option<u64> {
+        let p = self.panel.as_ref()?;
+        let (channel, offset) = self.bank.channel_register(address)?;
+        (channel == p.options.channel).then_some(offset)
     }
     fn publish(&self, cx: &mut Cx<'_>) {
         if let Some(s) = &self.sequencer {
@@ -496,7 +655,7 @@ impl InputCapture {
             }
         }
         if let Some(p) = &self.panel
-            && let Err(error) = p.stream.lock().unwrap().advance(cx.now())
+            && let Err(error) = p.publish(cx)
         {
             cx.fail(error);
         }
@@ -510,7 +669,7 @@ struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sequencer: Option<(SequencerOptions, SequencerState)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    panel: Option<PanelOptions>,
+    panel: Option<(PanelOptions, PanelEvents)>,
 }
 
 impl Device for InputCapture {
@@ -525,10 +684,17 @@ impl Device for InputCapture {
                 Some((s.options.clone(), e.state.clone()))
             }
         };
-        let state = State {
-            sequencer,
-            panel: self.panel.as_ref().map(|p| p.options.clone()),
+        let panel = match &self.panel {
+            None => None,
+            Some(p) => {
+                let events = p
+                    .events
+                    .lock()
+                    .map_err(|_| "input-capture panel poisoned")?;
+                Some((p.options.clone(), events.clone()))
+            }
         };
+        let state = State { sequencer, panel };
         let mut children = vec![self.bank.checkpoint()?];
         if let Some(p) = &self.panel {
             children.push(
@@ -570,10 +736,11 @@ impl Device for InputCapture {
         }
         match (&self.panel, &state.panel, panel) {
             (None, None, None) => Ok(()),
-            (Some(p), Some(options), Some(panel)) => {
+            (Some(p), Some((options, events)), Some(panel)) => {
                 if options != &p.options {
                     return Err("input-capture panel wiring differs".into());
                 }
+                p.validate_events(events)?;
                 p.stream
                     .lock()
                     .map_err(|_| "input-capture panel poisoned")?
@@ -591,11 +758,14 @@ impl Device for InputCapture {
                 .map_err(|_| "input-capture sequencer poisoned")?
                 .state = seq_state;
         }
-        if let Some(p) = &self.panel {
+        if let (Some(p), Some((_, events))) = (&self.panel, state.panel) {
             p.stream
                 .lock()
                 .map_err(|_| "input-capture panel poisoned")?
                 .restore_checkpoint(&saved.children()[1])?;
+            *p.events
+                .lock()
+                .map_err(|_| "input-capture panel poisoned")? = events;
         }
         self.bank.restore_checkpoint(&saved.children()[0])
     }
@@ -625,12 +795,21 @@ impl Device for InputCapture {
             ),
             _ => u64::from(idle),
         };
+        let value = match (self.panel_offset(address), &self.panel) {
+            (Some(0xc), Some(p)) => u64::from(p.events.lock().unwrap().segment_ended),
+            _ => value,
+        };
         self.publish(cx);
         value
     }
     fn write(&mut self, cx: &mut Cx<'_>, address: u64, size: u8, value: u64) {
         if !self.bank.write_word(address, size, value) {
             cx.unmodeled();
+        } else if let (Some(0xc), Some(p)) = (self.panel_offset(address), &self.panel)
+            && value & 1 != 0
+        {
+            // The handler acknowledges the segment end by writing its status bit back.
+            p.events.lock().unwrap().segment_ended = false;
         }
         if size == 4 && self.bank.channel_register(address).is_some() {
             // The capture FIFO, not a status acknowledgment, clears the line.
@@ -640,15 +819,12 @@ impl Device for InputCapture {
     fn advance(&mut self, cx: &mut Cx<'_>) {
         self.publish(cx);
     }
-    fn next_deadline(&self, _now: u64) -> Option<u64> {
+    fn next_deadline(&self, now: u64) -> Option<u64> {
         let sequencer = self
             .sequencer
             .as_ref()
             .and_then(|s| s.engine.lock().unwrap().next());
-        let panel = self
-            .panel
-            .as_ref()
-            .and_then(|p| p.stream.lock().unwrap().next_deadline());
+        let panel = self.panel.as_ref().and_then(|p| p.next_deadline(now));
         match (sequencer, panel) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
@@ -666,6 +842,7 @@ impl Device for InputCapture {
         }
         if let Some(p) = &self.panel {
             state["panel"] = serde_json::json!(p.options);
+            state["panel_events"] = serde_json::json!(*p.events.lock().unwrap());
         }
         state
     }
@@ -708,7 +885,15 @@ impl Device for InputCapture {
         }
         match &self.panel {
             None => Ok(()),
-            Some(p) if state.get("panel") == Some(&serde_json::json!(p.options)) => Ok(()),
+            Some(p) if state.get("panel") == Some(&serde_json::json!(p.options)) => {
+                let events: PanelEvents = serde_json::from_value(state["panel_events"].clone())
+                    .map_err(|e| e.to_string())?;
+                p.validate_events(&events)?;
+                *p.events
+                    .lock()
+                    .map_err(|_| "input-capture panel poisoned")? = events;
+                Ok(())
+            }
             Some(_) => Err("input-capture panel wiring differs".into()),
         }
     }
@@ -718,7 +903,8 @@ mod tests {
     use super::*;
     use fujimod_emulator_devices::dma::Port;
     use fujimod_emulator_devices::test_host::recording::RecordingHost;
-    use fujimod_emulator_ip::socionext::input_capture::CONTROL;
+    use fujimod_emulator_devices::xp5::pins::Pins;
+    use fujimod_emulator_ip::socionext::input_capture::{CHANNEL_STRIDE, CONTROL};
     #[test]
     fn bank_bounds_idle_readback_and_active_capture_refusal() {
         let mut host = RecordingHost::default();
@@ -1113,6 +1299,132 @@ mod tests {
             initial_high: false,
             payload_opcodes: vec![0x78c1, 0x78d1],
             control_opcodes: vec![0x0000, 0x0004, 0x0007, 0x6006, 0x600e, 0x6081],
+            segment_interrupt: None,
+            pacing: None,
+        }
+    }
+
+    fn paced_panel(pins: &SharedPins) -> InputCapture {
+        let options = PanelOptions {
+            segment_interrupt: Some(150),
+            pacing: Some(PanelPacing {
+                line: 108,
+                port: 11,
+                pin: 3,
+                function: 3,
+                period_ns: 10_000,
+            }),
+            ..panel_options()
+        };
+        InputCapture::new(BASE, 5)
+            .unwrap()
+            .with_panel(options, pins.clone())
+            .unwrap()
+    }
+
+    fn advance_to(capture: &mut InputCapture, host: &mut RecordingHost, now: u64) {
+        host.now = now;
+        capture.advance(&mut Cx::new(host, 4, 0, 0));
+    }
+
+    #[test]
+    fn a_segment_end_word_holds_the_channel_interrupt_until_its_status_is_written_back() {
+        let pins = Pins::shared();
+        let mut host = RecordingHost::default();
+        let mut capture = paced_panel(&pins);
+        let status = BASE + CHANNEL_STRIDE + 0xc;
+        let mut now = 0;
+        beat(&mut capture, &mut host, &mut now, 0x0004_0065);
+        assert!(host.irqs.is_empty());
+        capture
+            .transmit_port(1)
+            .lock()
+            .unwrap()
+            .transmit(now, 4, 0x0007_0000)
+            .unwrap();
+        assert_eq!(capture.next_deadline(now), Some(now));
+        // A checkpoint between the word and its interrupt keeps both.
+        let saved = capture.checkpoint().unwrap();
+        capture = paced_panel(&pins);
+        capture.restore_checkpoint(&saved).unwrap();
+        advance_to(&mut capture, &mut host, now);
+        assert_eq!(host.irqs, [(150, true)]);
+        assert_eq!(capture.next_deadline(now), None);
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        assert_eq!(capture.read(&mut cx, status, 4), 1);
+        // Another channel's acknowledgement and a zero write leave it set.
+        capture.write(&mut cx, status + CHANNEL_STRIDE, 4, 1);
+        capture.write(&mut cx, status, 4, 0);
+        assert_eq!(capture.read(&mut cx, status, 4), 1);
+        capture.write(&mut cx, status, 4, 1);
+        assert_eq!(capture.read(&mut cx, status, 4), 0);
+        assert_eq!(cx.refusal(), None);
+        assert_eq!(host.irqs, [(150, true), (150, false)]);
+    }
+
+    #[test]
+    fn pacing_edges_reach_their_line_only_while_the_pad_selects_its_interrupt_input() {
+        let pins = Pins::shared();
+        let mut host = RecordingHost::default();
+        let mut capture = paced_panel(&pins);
+        let route = |function: u32| pins.lock().unwrap().ports[11].registers[3] = function << 6;
+        assert_eq!(capture.next_deadline(25_000), None);
+        advance_to(&mut capture, &mut host, 25_000);
+        // Edges that passed before the pad was routed are not delivered.
+        route(3);
+        assert_eq!(capture.next_deadline(25_000), Some(25_000));
+        advance_to(&mut capture, &mut host, 25_000);
+        assert!(host.irqs.is_empty());
+        assert_eq!(capture.next_deadline(25_000), Some(30_000));
+        advance_to(&mut capture, &mut host, 30_000);
+        assert_eq!(host.irqs, [(108, true), (108, false)]);
+        assert_eq!(capture.next_deadline(30_000), Some(40_000));
+        route(0);
+        assert_eq!(capture.next_deadline(31_000), Some(31_000));
+        advance_to(&mut capture, &mut host, 45_000);
+        assert_eq!(host.irqs.len(), 2);
+        assert_eq!(capture.next_deadline(45_000), None);
+    }
+
+    #[test]
+    fn invalid_panel_lines_and_pads_refuse() {
+        let pacing = |change: fn(&mut PanelPacing)| {
+            let mut pacing = PanelPacing {
+                line: 108,
+                port: 11,
+                pin: 3,
+                function: 3,
+                period_ns: 1,
+            };
+            change(&mut pacing);
+            PanelOptions {
+                pacing: Some(pacing),
+                ..panel_options()
+            }
+        };
+        let mut without_end = PanelOptions {
+            segment_interrupt: Some(150),
+            ..panel_options()
+        };
+        without_end.control_opcodes.retain(|&o| o != 7);
+        for options in [
+            PanelOptions {
+                segment_interrupt: Some(31),
+                ..panel_options()
+            },
+            without_end,
+            pacing(|p| p.line = 1020),
+            pacing(|p| p.port = 20),
+            pacing(|p| p.pin = 16),
+            pacing(|p| p.function = 4),
+            pacing(|p| p.period_ns = 0),
+        ] {
+            assert!(
+                InputCapture::new(BASE, 5)
+                    .unwrap()
+                    .with_panel(options, Pins::shared())
+                    .is_err()
+            );
         }
     }
 
@@ -1137,7 +1449,7 @@ mod tests {
         let mut host = RecordingHost::default();
         let mut capture = InputCapture::new(BASE, 5)
             .unwrap()
-            .with_panel(panel_options())
+            .with_panel(panel_options(), Pins::shared())
             .unwrap();
         assert_eq!(capture.next_deadline(0), None);
         // A channel with neither a sequencer nor a panel keeps the documented sink.
@@ -1198,7 +1510,7 @@ mod tests {
         let mut host = RecordingHost::default();
         let mut capture = InputCapture::new(BASE, 5)
             .unwrap()
-            .with_panel(panel_options())
+            .with_panel(panel_options(), Pins::shared())
             .unwrap();
         let mut now = 0u64;
         for opcode in [0x6081u32, 0x0000, 0x6006, 0x0004] {
@@ -1218,17 +1530,20 @@ mod tests {
         let saved = capture.checkpoint().unwrap();
         let mut fresh = InputCapture::new(BASE, 5)
             .unwrap()
-            .with_panel(panel_options())
+            .with_panel(panel_options(), Pins::shared())
             .unwrap();
         fresh.restore_checkpoint(&saved).unwrap();
         assert_eq!(fresh.checkpoint().unwrap(), saved);
         assert_eq!(fresh.next_deadline(now), Some(now + 25 * 16));
         let other = InputCapture::new(BASE, 5)
             .unwrap()
-            .with_panel(PanelOptions {
-                channel: 0,
-                ..panel_options()
-            })
+            .with_panel(
+                PanelOptions {
+                    channel: 0,
+                    ..panel_options()
+                },
+                Pins::shared(),
+            )
             .unwrap();
         assert!(other.validate_checkpoint(&saved).is_err());
         assert!(
