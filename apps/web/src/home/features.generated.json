@@ -1004,6 +1004,23 @@
       }
     },
     {
+      "id": "open_gate",
+      "group": "videography",
+      "icon": "movie",
+      "title": "Open Gate",
+      "path": ["MOVIE SETTING", "MOVIE MODE"],
+      "summary": "Choose 4K 3:2 or FHD 3:2 to record movies from the full height of the sensor.",
+      "card": null,
+      "attached": false,
+      "media_cards": [],
+      "controls": [],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
+    {
       "id": "supersampling",
       "group": "videography",
       "icon": "movie",

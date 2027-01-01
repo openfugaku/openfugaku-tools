@@ -2066,7 +2066,7 @@
         },
         {
           "title": "LUT Live Preview",
-          "markdown": "Apply the selected LUT to live view.\n\nMenu: **SHOOTING MENU > LUT Live Preview**",
+          "markdown": "Apply the selected LUT to live view.\n\nMenu: **SHOOTING MENU**",
           "cameras": [
             "X-T20"
           ],
@@ -6632,6 +6632,14 @@
           }
         },
         {
+          "title": "Open Gate",
+          "markdown": "Choose 4K 3:2 or FHD 3:2 to record movies from the full height of the sensor.\n\nMenu: **MOVIE SETTING > MOVIE MODE**",
+          "cameras": [
+            "X-T4"
+          ],
+          "anchor": "open-gate"
+        },
+        {
           "title": "SUPERSAMPLING",
           "markdown": "Record Full HD movies from the 4K readout, for finer detail and less moire.\n\nFull HD movies from the 4K readout, up to 29.97P.\n\nMenu: **MOVIE SETTING > SUPERSAMPLING**",
           "cameras": [
@@ -7588,7 +7596,7 @@
         },
         {
           "title": "Focal Playback",
-          "markdown": "Browse photos, grid view, histograms and shot details in the Focal playback page on both LCD and EVF.\n\nMenu: **PLAYBACK > Focal Playback**",
+          "markdown": "Browse photos, grid view, histograms and shot details in the Focal playback page on both LCD and EVF.\n\nMenu: **PLAYBACK**",
           "cameras": [
             "X-T20"
           ],
@@ -8962,7 +8970,7 @@
         },
         {
           "title": "Faster Electronic Level",
-          "markdown": "Sample the electronic level every 20 ms with a three-sample median, so the line follows a tilt sooner.\n\nMenu: **SYSTEM CHANGES > Faster Electronic Level**",
+          "markdown": "Sample the electronic level every 20 ms with a three-sample median, so the line follows a tilt sooner.\n\nMenu: **SYSTEM CHANGES**",
           "cameras": [
             "X-T20"
           ],
@@ -13935,6 +13943,16 @@
         "thanks": []
       }
     },
+    "open_gate": {
+      "cameras": [
+        "X-T4"
+      ],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
     "pixel_shift": {
       "cameras": [
         "X-T4"
@@ -14200,6 +14218,10 @@
     "lut_live_preview": {
       "page": "film-simulation",
       "anchor": "lut-live-preview"
+    },
+    "open_gate": {
+      "page": "movie-recording",
+      "anchor": "open-gate"
     },
     "pixel_shift": {
       "page": "image-size-and-image-quality",
