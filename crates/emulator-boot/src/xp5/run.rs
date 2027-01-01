@@ -568,7 +568,7 @@ impl RunHost {
                 sha256: &firmware.source_sha256,
                 model: fujimod_emulator_cpu::Model::ArmV8A,
             };
-            let mut loaded = mod_loader::prepare(target, &mod_specs, |address, word| {
+            let loaded = mod_loader::prepare(target, &mod_specs, |address, word| {
                 firmware.expect_word(address, word, "mod patch site")
             })?;
             let mut excluded = firmware
@@ -580,11 +580,7 @@ impl RunHost {
                 excluded.push((preload.address, super::manifest::preload_length(preload)?));
             }
             let stubbed: Vec<u64> = callee_stubs.iter().map(|stub| stub.address).collect();
-            loaded.place(
-                &mod_loader::BoardMachine(&session.board),
-                &excluded,
-                &stubbed,
-            )?;
+            loaded.check_placement(&excluded, &stubbed)?;
             Some(loaded)
         };
         for (port, pin, high) in gpio {
@@ -802,7 +798,7 @@ impl RunHost {
         }
         let next_patch = patches.advance(&session.board, now, *start, *ticks_per_second)?;
         if let Some(loaded) = fujimod.as_mut() {
-            loaded.attach_if_ready(&mod_loader::BoardMachine(&session.board), now)?;
+            loaded.advance(&mod_loader::BoardMachine(&session.board), now)?;
         }
         while let Some(&(at, at_ms, (port, pin, high))) = timed_gpio.front() {
             if at > now {

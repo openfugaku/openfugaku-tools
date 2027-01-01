@@ -1,8 +1,8 @@
 //! Emulator-only FujiMod loader for the shared-session boot.
 //!
-//! A mod is handed over as a built `manifest.json`, placed into guest RAM before the run, and its hook words are attached once
-//! the stock UILIB-ready flag the manifest names reads the declared value, with every core
-//! stopped between two run slices. Nothing here writes a firmware update or a card image: the
+//! A mod is handed over as a built `manifest.json`. Once the readiness word the manifest names
+//! reads the declared value, with every core stopped between two run slices, its payload is
+//! placed into guest RAM and its hook words are attached. Nothing here writes a firmware update or a card image: the
 //! bytes exist only in the guest RAM of one run.
 //!
 //! The plan and checks run against a `Machine` so the preflight can be tested without an engine.
@@ -396,7 +396,35 @@ impl Loaded {
         })
     }
 
-    /// Before the run: the reservations must be free, then the payload goes in and the words wait.
+    /// Before the run, without the guest: no reservation may meet startup memory and no hook
+    /// site may be a discovery callee stub.
+    pub fn check_placement(
+        &self,
+        excluded: &[(u64, u64)],
+        protected: &[u64],
+    ) -> Result<(), String> {
+        for &(base, size) in &self.reservations {
+            if excluded
+                .iter()
+                .any(|other| overlaps((base, size as u64), *other))
+            {
+                return Err(format!(
+                    "mod reservation {base:#x}+{size:#x} intersects startup memory"
+                ));
+            }
+        }
+        for word in &self.words {
+            if protected.contains(&word.address) {
+                return Err(format!(
+                    "mod site {:#x} is a discovery callee stub",
+                    word.address
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The reservations must be free, then the payload goes in and the words wait.
     pub fn place(
         &mut self,
         machine: &dyn Machine,
@@ -406,23 +434,10 @@ impl Loaded {
         if self.placed {
             return Err("mod is already placed".into());
         }
+        self.check_placement(excluded, protected)?;
         for &(base, size) in &self.reservations {
-            let region = (base, size as u64);
-            if excluded.iter().any(|other| overlaps(region, *other)) {
-                return Err(format!(
-                    "mod reservation {base:#x}+{size:#x} intersects startup memory"
-                ));
-            }
             if !is_zero(machine, base, size)? {
                 return Err(format!("mod reservation {base:#x}+{size:#x} is occupied"));
-            }
-        }
-        for word in &self.words {
-            if protected.contains(&word.address) {
-                return Err(format!(
-                    "mod site {:#x} is a discovery callee stub",
-                    word.address
-                ));
             }
         }
         for (address, bytes) in &self.payloads {
@@ -440,13 +455,10 @@ impl Loaded {
         Ok(())
     }
 
-    /// Delay placement until an explicitly declared guest readiness word is set.
-    pub fn advance(
-        &mut self,
-        machine: &dyn Machine,
-        now: u64,
-        protected: &[u64],
-    ) -> Result<(), String> {
+    /// Between run slices: place the payload only once the declared readiness word holds, so
+    /// memory the guest clears or reuses while it starts cannot take the payload, then attach
+    /// (see `attach_if_ready`). `check_placement` has checked the plan before the run.
+    pub fn advance(&mut self, machine: &dyn Machine, now: u64) -> Result<(), String> {
         if !self.placed {
             if read_word(machine, self.ready.0)? != self.ready.1 {
                 return Ok(());
@@ -460,7 +472,7 @@ impl Loaded {
                     ));
                 }
             }
-            self.place(machine, &[], protected)?;
+            self.place(machine, &[], &[])?;
         }
         self.attach_if_ready(machine, now)
     }
@@ -924,6 +936,41 @@ mod tests {
         // A boundary with nothing restored writes nothing and counts nothing.
         m.attach_if_ready(&machine, 3).unwrap();
         assert_eq!(m.report(&machine)["reapplied"], 2);
+    }
+
+    #[test]
+    fn placement_waits_for_the_ready_flag() {
+        let machine = Mock::default();
+        for site in [SITE, SECOND] {
+            machine.set(site, &OLD.to_le_bytes());
+        }
+        let mut m = loaded();
+        m.check_placement(&[], &[]).unwrap();
+        // Before the flag, the guest may still clear or reuse the arena: nothing is written.
+        machine.set(0x20_0000, &[0xaa]);
+        m.advance(&machine, 1).unwrap();
+        assert_eq!(m.report(&machine)["placed"], false);
+        assert_eq!(machine.get(0x20_0000, 1), [0xaa]);
+        // The guest clears it while it starts, then reports ready: payload and hooks go in.
+        machine.set(0x20_0000, &[0]);
+        machine.set(READY, &1u32.to_le_bytes());
+        m.advance(&machine, 2).unwrap();
+        assert!(m.attached());
+        assert_eq!(machine.get(0x20_0000, 40), payload());
+        assert_eq!(machine.get(SITE, 4), NEW.to_le_bytes());
+        // Startup memory and callee stubs are still refused before the run.
+        assert!(
+            loaded()
+                .check_placement(&[(0x20_0000, 4)], &[])
+                .unwrap_err()
+                .contains("startup")
+        );
+        assert!(
+            loaded()
+                .check_placement(&[], &[SITE])
+                .unwrap_err()
+                .contains("callee stub")
+        );
     }
 
     #[test]
