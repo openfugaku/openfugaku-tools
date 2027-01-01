@@ -1,0 +1,105 @@
+{
+  "$schema": "https://fujimod.com/schemas/sd-boot-v2.generated.schema.json",
+  "schema": 1,
+  "id": "gfx100rf-114-sd-boot-v2",
+  "firmware_id": "gfx100rf-114",
+  "update_sha256": "414a5ddec3c858c24e0193f0a1c0e7720b95dc6f7d47422b60030c06a165db84",
+  "update_offset": 700,
+  "header": {
+    "flash_offset": 0,
+    "size": 2048,
+    "crc32": 225418244
+  },
+  "setup": {
+    "flash_offset": 2048,
+    "size": 131072,
+    "load_address": 4286578688,
+    "crc32": 4070690145
+  },
+  "initializer_call": {
+    "address": 4286578804,
+    "word": 2483027973
+  },
+  "reset_stage": {
+    "flash_offset": 262144,
+    "size": 102400,
+    "load_address": 0,
+    "crc32": 769041984
+  },
+  "section4_load": {
+    "decode": 11640,
+    "call_site": 10208,
+    "call_word": 2483028326,
+    "padding": {
+      "address": 452,
+      "size": 1596
+    }
+  },
+  "section4": {
+    "load_address": 18616320,
+    "size": 11735040,
+    "flash_offset": 8781824,
+    "flash_size": 7602176
+  },
+  "sections": [
+    {
+      "id": "0",
+      "address": 528384,
+      "size": 123584
+    },
+    {
+      "id": "0 bss",
+      "address": 651968,
+      "size": 4623680
+    },
+    {
+      "id": "3",
+      "address": 6819840,
+      "size": 8934040
+    },
+    {
+      "id": "4",
+      "address": 16388096,
+      "size": 710171
+    },
+    {
+      "id": "6",
+      "address": 18616320,
+      "size": 11735040
+    },
+    {
+      "id": "6 bss",
+      "address": 30351360,
+      "size": 15667200
+    },
+    {
+      "id": "7",
+      "address": 46018560,
+      "size": 22974464
+    },
+    {
+      "id": "7 bss",
+      "address": 68993024,
+      "size": 30240768
+    },
+    {
+      "id": "8 bss",
+      "address": 68993024,
+      "size": 30240768
+    },
+    {
+      "id": "5 bss",
+      "address": 151232,
+      "size": 638180
+    },
+    {
+      "id": "overlays",
+      "address": 99233792,
+      "size": 16719872
+    }
+  ],
+  "resident_region": {
+    "address": 6291456,
+    "size": 524288
+  }
+}
