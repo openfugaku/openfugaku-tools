@@ -30,6 +30,9 @@ pub struct Options {
     /// Further DRAM banks SDMA reaches: (physical base, bytes).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ram_banks: Vec<(u64, u64)>,
+    /// External DMA address-high word connected to this host, if declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address_high: Option<u64>,
     /// Capabilities register (+0x40).
     pub capabilities: u32,
     /// Capabilities 2 register (+0x44).
@@ -55,6 +58,11 @@ impl Controller {
         contacts: fujimod_emulator_devices::parts::card_contacts::Contacts,
         irq: Option<fujimod_emulator_devices::bus::InterruptLine>,
     ) -> Result<Self, String> {
+        if options.address_high.is_some_and(|address| {
+            address > u64::from(u32::MAX) - 3 || address.wrapping_sub(options.base) < 0x1000
+        }) {
+            return Err("XP4 SD address-high word must be outside the host window".into());
+        }
         let host_options = host::Options {
             base: options.base,
             protocol: host::Protocol::Sdhc,
@@ -69,7 +77,7 @@ impl Controller {
             // below it. Where the DRAM space covers the window, the CPU keeps
             // separate RAM there, and SDMA addresses that same RAM.
             dram_alias: options.ram_bytes <= DRAM_ALIAS_WINDOW,
-            address_high: None,
+            address_high: options.address_high,
             speed_dividers: None,
             latency: options.latency.clone(),
             capabilities_1: None,
@@ -107,6 +115,15 @@ impl Controller {
     ) -> Result<u64, String> {
         if !matches!(size, 1 | 2 | 4) || value.is_some_and(|v| v >> (size * 8) != 0) {
             return Err("SD register access width/value".into());
+        }
+        if self.options.address_high == Some(address) {
+            return Ok(match value {
+                Some(v) => {
+                    self.host.write(cx, address, size, v);
+                    0
+                }
+                None => self.host.read(cx, address, size),
+            });
         }
         self.host.advance(cx);
         let offset = address
@@ -296,6 +313,7 @@ mod tests {
             ram_bytes: 0x10000,
             high_speed: false,
             ram_banks: vec![],
+            address_high: None,
             capabilities: 0x25e8_30b0,
             capabilities_2: 0x2077,
             slot_and_version: 0x0102_0000,
@@ -306,7 +324,11 @@ mod tests {
 
     /// A polled host over a DRAM space of `ram_bytes`, its card in the
     /// transfer state with a 4-bit bus; sector n holds bytes n.
-    fn transfer_ready(ram_bytes: u64) -> (Controller, Ram) {
+    fn transfer_ready(
+        ram_bytes: u64,
+        address_high: Option<u64>,
+        ram_banks: Vec<(u64, u64)>,
+    ) -> (Controller, Ram) {
         const BASE: u64 = 0x80000;
         let mut card = Card::new(CardOptions {
             sectors: 0x800000,
@@ -325,7 +347,8 @@ mod tests {
             rca: 1,
             ram_bytes,
             high_speed: false,
-            ram_banks: vec![],
+            ram_banks,
+            address_high,
             capabilities: 0x25e8_30b0,
             capabilities_2: 0x2077,
             slot_and_version: 0x0102_0000,
@@ -409,14 +432,14 @@ mod tests {
     #[test]
     fn sdma_folds_the_alias_window_only_below_the_dram_space() {
         // A DRAM space that ends below 0x40000000: the window folds onto DRAM at 0.
-        let (mut d, mut ram) = transfer_ready(0x2000_0000);
+        let (mut d, mut ram) = transfer_ready(0x2000_0000, None, vec![]);
         assert_eq!(sdma_read_address(&mut d, &mut ram, 0x4000_0800), 0x800);
         assert_eq!(sdma_read_address(&mut d, &mut ram, 0x0000_1000), 0x1000);
         assert_eq!(ram.bytes[0x800..0xa00], [2; 512]);
         // A DRAM space through 0xf0000000 (X-T3 5.11): the CPU has separate RAM
         // in the window, so SDMA addresses it unchanged, inside the window as
         // above it.
-        let (mut d, mut ram) = transfer_ready(0xf000_0000);
+        let (mut d, mut ram) = transfer_ready(0xf000_0000, None, vec![]);
         assert_eq!(
             sdma_read_address(&mut d, &mut ram, 0x4000_0800),
             0x4000_0800
@@ -426,6 +449,40 @@ mod tests {
             0x8000_1000
         );
         assert_eq!(sdma_read_address(&mut d, &mut ram, 0x0000_2000), 0x2000);
+    }
+
+    #[test]
+    fn external_high_word_routes_sdma_in_both_directions() {
+        const WORD: u64 = 0xfff4_a888;
+        const BANK: u64 = 0x1_8000_0000;
+        let (mut d, mut ram) = transfer_ready(0x10000, Some(WORD), vec![(BANK, 0x10000)]);
+        for (size, value) in [(2, 1), (4, 8)] {
+            let mut cx = ram.cx();
+            d.write(&mut cx, WORD, size, value);
+            assert!(cx.refusal().is_some());
+        }
+        let mut cx = ram.cx();
+        d.read(&mut cx, WORD, 4);
+        assert!(cx.refusal().is_some(), "no observed SD high-word readback");
+        let mut cx = ram.cx();
+        d.write(&mut cx, WORD, 4, 1);
+        assert_eq!(cx.refusal(), None);
+
+        ram.bytes[0x800..0xa00].fill(0xa5);
+        reg_write(&mut d, &mut ram, 0, 4, 0x8000_0800);
+        command(&mut d, &mut ram, 0x193a0027, 2, 1 << 16 | 0x0200);
+        for _ in 0..4 {
+            if reg_read(&mut d, &mut ram, 0x30, 2) & 2 != 0 {
+                break;
+            }
+            due(&mut d, &mut ram);
+        }
+        assert_eq!(reg_read(&mut d, &mut ram, 0x30, 2) & 0x8002, 2);
+        assert_eq!(
+            sdma_read_address(&mut d, &mut ram, 0x8000_1000),
+            BANK + 0x1000
+        );
+        assert_eq!(ram.bytes[0x1000..0x1200], [0xa5; 512]);
     }
 
     #[test]

@@ -10,7 +10,25 @@
   "dram_address_space": {
     "limit_bytes": 4026531840,
     "bus_limit_bytes": 4294967296,
-    "basis": "Provisional XP4 address-space limits matching X-T4 2.12 and X-S10 3.11 (0xf0000000 for processors, 0x100000000 for bus masters). GFX100S 2.13 still capture writes its sensor RAW DMA buffer at 0xee000000; installed DRAM capacity is unknown."
+    "high_regions": [
+      {
+        "base": 6090129408,
+        "size": 67108864
+      },
+      {
+        "base": 6224347136,
+        "size": 208093184
+      },
+      {
+        "base": 7247757312,
+        "size": 203796480
+      },
+      {
+        "base": 8287944704,
+        "size": 6316032
+      }
+    ],
+    "basis": "Provisional XP4 low address-space limits matching X-T4 2.12 and X-S10 3.11 (0xf0000000 for processors, 0x100000000 for bus masters). The GFX100S 2.13 page tables map VA 0x86000000..0x8a000000 to PA 0x16b000000..0x16f000000 as four consecutive 16 MiB supersections. In the 102 MP still path, RECC at 0xfff82000 programs bands of 4396 and 4380 lines starting at lines 0 and 4384 of 0x173000000 (11664 pixels, pitch 0x5cc0). RESZ at 0xfff7e000 reads that plane from 0x17300b980 and programs a packed 4:2:2 output of 11648 x 8736, pitch 0x5b20, at 0x1b0000000, which the JPEG encoder reads. Channel 1 DMA also copies into 0x1ee000000..0x1ee605300 before still capture. The DMA spans are rounded up to 4 KiB pages; no CPU mapping or installed DRAM capacity is inferred from them."
   },
   "update": {
     "size": 50197040,

@@ -595,13 +595,15 @@ pub struct Pl011Uart {
 }
 
 /// The XP4 JPEG encoder: register page base, completion interrupt line,
-/// run time in ticks and the address of its memory type word.
+/// run time in ticks and the addresses of its external high words.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JpegEncoder {
     pub base: u64,
     pub irq: u32,
     pub run_ticks: u64,
+    #[serde(default)]
+    pub source_high: Option<u64>,
     pub destination_high: u64,
 }
 

@@ -322,6 +322,9 @@ pub enum BlockDevice {
         /// Block holding the encoder's memory type word, when declared.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         memory_type_block_id: Option<String>,
+        /// External JPEG encoder source address word, holding PA[33:32].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_high: Option<u64>,
         /// Declared basis.
         basis: String,
     },

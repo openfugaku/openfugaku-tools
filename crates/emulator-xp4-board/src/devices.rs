@@ -912,11 +912,11 @@ impl Devices {
         medium: Option<fujimod_emulator_devices::parts::sd_card::Card>,
     ) -> Result<(), String> {
         let base = host.options.base;
-        if self
-            .windows
-            .iter()
-            .any(|&(lo, hi, _)| base < hi && lo < base.saturating_add(0x1000))
-        {
+        let address_high = host.options.address_high;
+        if self.windows.iter().any(|&(lo, hi, _)| {
+            (base < hi && lo < base.saturating_add(0x1000))
+                || address_high.is_some_and(|a| a < hi && lo < a.saturating_add(4))
+        }) {
             return Err("Overlapping XP4 SD host".into());
         }
         if host.card_absent && (medium.is_some() || !files.is_empty()) {
@@ -950,6 +950,9 @@ impl Devices {
         let id = self.models.len();
         self.models.push(Some(Box::new(model)));
         self.windows.push((base, base + 0x1000, id));
+        if let Some(address) = address_high {
+            self.windows.push((address, address + 4, id));
+        }
         // The pending command's due tick and the host's own settling clocks.
         self.deadline_inputs.insert(id, Vec::new());
         self.card_contacts.insert(id, contacts);
@@ -1138,6 +1141,7 @@ impl Devices {
             wiring.irq,
             wiring.run_ticks,
             fujimod_emulator_ip::jpeg::Registers::Declared(crate::jpeg::contract(
+                wiring.source_high,
                 wiring.destination_high,
             )),
         )?;

@@ -632,6 +632,13 @@ impl Catalog {
         if !unknown.is_empty() {
             out.insert("unknown_spi_inputs".into(), json!(unknown));
         }
+        let ram_banks: Vec<_> = out
+            .get("dram_high_regions")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|r| [&r["base"], &r["size"]])
+            .collect();
         let mut hosts = Vec::new();
         for card in board["sd_cards"].as_array().into_iter().flatten() {
             let base = card["host_base"]
@@ -647,6 +654,7 @@ impl Catalog {
             hosts.push(json!({
                 "options": {"base": base, "transfer_ticks": d["transfer_ticks"], "clock_ticks": d["clock_ticks"],
                     "rca": c["rca"], "ram_bytes": ram, "high_speed": c["high_speed"],
+                    "ram_banks": ram_banks, "address_high": d["address_high"],
                     "capabilities": d["capabilities"], "capabilities_2": d["capabilities_2"],
                     "slot_and_version": d["slot_and_version"],
                     "vendor_offsets": d.get("vendor_offsets").cloned().unwrap_or(json!([]))},
@@ -976,6 +984,17 @@ impl Catalog {
         let mut owned: Vec<(u64, u64)> = Vec::new();
         for block in self.blocks().filter(|&b| self.builds(b)) {
             owned.push((block.base(), block.base() + block.size()));
+            for name in ["address_high", "source_high"] {
+                if let Some(address) = block.device[name].as_u64() {
+                    if address & 3 != 0 || address > u64::from(u32::MAX) - 3 {
+                        return Err(format!(
+                            "block {} {name} must name an aligned MMIO word",
+                            block.id()
+                        ));
+                    }
+                    owned.push((address, address + 4));
+                }
+            }
             // Windows the device names as its own (`*_block_id`, `*_block_ids`).
             for (key, value) in block.device.as_object().into_iter().flatten() {
                 let ids: Vec<&Value> = match value {
@@ -1165,7 +1184,8 @@ impl Catalog {
         out.insert(
             "jpeg_encoder".into(),
             json!({"base": jpeg.base(), "irq": jpeg.interrupt(None),
-            "run_ticks": jpeg.number("run_ticks")?, "destination_high": destination_high.base()}),
+            "run_ticks": jpeg.number("run_ticks")?, "source_high": jpeg.device["source_high"],
+            "destination_high": destination_high.base()}),
         );
         // Playback decodes card JPEGs on the decoder beside the encoder.
         if let Some(decoder) = self
@@ -2515,6 +2535,9 @@ mod tests {
         // -> `memory_regions`, `discovery`, the imaging scene text) and the
         // caller-side registers. Parse its unmodified output.
         let compiled = definition(&resolved, registers, &[]).expect("definition compiles");
+        if fujimod_emulator_imaging::frame::still_path_real() {
+            assert_eq!(compiled["imaging_still_scene"]["cfa"], "bayer-rggb");
+        }
         let parsed: crate::Definition =
             serde_json::from_value(compiled).expect("definition parses");
         assert_eq!(parsed.ram_size, 0xf000_0000);
@@ -2527,7 +2550,36 @@ mod tests {
         assert_eq!(parsed.xp4_dotlcd.unwrap().transfer_bytes, 19488);
         assert_eq!(parsed.unknown_spi_inputs, vec![0xfff3_5000]);
         assert_eq!(parsed.sd_hosts.len(), 1);
-        assert_eq!(parsed.sd_hosts[0].options.base, 0xfffc_4000);
+        let sd = &parsed.sd_hosts[0].options;
+        assert_eq!(sd.base, 0xfffc_4000);
+        assert_eq!(sd.address_high, Some(0xfff4_a888));
+        let high_banks = [
+            (0x1_6b00_0000, 0x0400_0000),
+            (0x1_7300_0000, 0x0c67_4000),
+            (0x1_b000_0000, 0x0c25_b000),
+            (0x1_ee00_0000, 0x0060_6000),
+        ];
+        assert_eq!(sd.ram_banks, high_banks);
+        for (base, size) in high_banks {
+            let size = usize::try_from(size).unwrap();
+            assert!(
+                parsed
+                    .memory_regions
+                    .iter()
+                    .any(|r| r.base == base && r.size == size)
+            );
+        }
+        let jpeg = parsed.jpeg_encoder.unwrap();
+        assert_eq!(jpeg.source_high, Some(0xfff4_a740));
+        assert_eq!(jpeg.destination_high, 0xfff4_a744);
+        let stored = |a| {
+            parsed
+                .register_banks
+                .iter()
+                .any(|&(lo, hi)| lo <= a && a < hi)
+        };
+        assert!(!stored(0xfff4_a740) && !stored(0xfff4_a888));
+        assert!(stored(0xfff4_a884) && stored(0xfff4_a88c));
         let link = parsed.stabilizer_link.expect("SPI2 stabilizer link");
         assert_eq!(link.base, 0xfff3_4000);
         assert_eq!(link.replies.get(&41), Some(&512));

@@ -488,8 +488,6 @@ struct DmaState {
     request_mux: BTreeMap<u64, u32>,
     request_mux_changed: [u64; 16],
     #[serde(default)]
-    request: BTreeMap<u64, u32>,
-    #[serde(default)]
     audio: Option<AudioPacing>,
     #[serde(default)]
     microphone_frames: Option<u64>,
@@ -512,7 +510,6 @@ impl DmaController {
             irq_routes: self.routes,
             request_mux: self.mux.clone(),
             request_mux_changed: self.mux_changed,
-            request: self.request.clone(),
             audio: self.audio.clone(),
             microphone_frames: self.microphone().map(|_| self.microphone_frames),
             spi_exchanges: self.spi.clone(),
@@ -558,6 +555,8 @@ impl DmaController {
             || state.channels.len() != 16
             || state.channels.iter().enumerate().any(|(n, c)| {
                 c.due.is_some_and(|at| !c.submitted || at < c.submitted_at)
+                    || c.address_high.iter().any(|&v| v > 1)
+                    || c.submitted && c.check_high_copy().is_err()
                     || c.submitted && u64::from(c.regs[4]) + 1 > FLASH_SIZE
                     // Only a declared audio channel runs a linked list.
                     || c.submitted && c.regs[0x24 / 4] != 0
@@ -572,10 +571,6 @@ impl DmaController {
             || state.request_mux.iter().any(|(a, v)| {
                 !(0xfff4a500..0xfff4a520).contains(a) || a & 3 != 0 || v & !0x3f3f != 0
             })
-            || state
-                .request
-                .keys()
-                .any(|a| !(0xfff4a800..0xfff4a880).contains(a) || a & 3 != 0)
         {
             return Err("Invalid XP4 DMA checkpoint or routes".into());
         }
@@ -585,7 +580,7 @@ impl DmaController {
             for channel in &state.channels {
                 if channel.submitted {
                     port.nor.check_mutation(
-                        u64::from(channel.regs[0x18 / 4]),
+                        channel.destination(),
                         channel.regs[0x10 / 4] as usize + 1,
                     )?;
                 }
@@ -604,7 +599,6 @@ impl DmaController {
             .map_err(|_| "Invalid XP4 DMA channel count")?;
         self.mux = state.request_mux;
         self.mux_changed = state.request_mux_changed;
-        self.request = state.request;
         self.spi = state.spi_exchanges;
         Ok(())
     }

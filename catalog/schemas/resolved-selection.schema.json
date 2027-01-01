@@ -2380,6 +2380,15 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "source_high": {
+              "description": "External JPEG encoder source address word, holding PA[33:32].",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [

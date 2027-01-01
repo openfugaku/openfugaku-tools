@@ -26,6 +26,42 @@
             "model": "bank_command",
             "basis": "GFX100S 2.13 writes a word of one to this address. The model accepts a zero after a one at the same address. The effect on physical memory is unknown."
           }
+        },
+        {
+          "block_id": "jpeg-encoder",
+          "device": {
+            "model": "jpeg_codec",
+            "run_ticks": 108000,
+            "memory_type_block_id": "lane-mux-fff4a744",
+            "source_high": 4294223680,
+            "basis": "GFX100S 2.13 programs source PA[33:32] at 0xfff4a740 before the low word at encoder +0x100 (0x011ff43c). Destination uses 0xfff4a744 (0x011ff4d8). The run time is inherited from the XP4 stand-in."
+          }
+        },
+        {
+          "block_id": "sd-host-0",
+          "device": {
+            "model": "sd_host",
+            "capabilities": 635973808,
+            "capabilities_2": 8311,
+            "clock_ticks": 8,
+            "slot_and_version": 16908288,
+            "transfer_ticks": 8,
+            "vendor_offsets": [
+              256,
+              264,
+              268,
+              272,
+              276,
+              292,
+              304,
+              336,
+              340,
+              480,
+              484
+            ],
+            "address_high": 4294224008,
+            "basis": "Slot 1 SDHCI (0xfffc4000): GFX100S 2.13 writes 1 to 0xfff4a888 before programming CMD25 SDMA at low address 0x6b000000 during a full-size still save. Slot 2 wiring was not established. The other fields are the XP4 SD host stand-ins."
+          }
         }
       ],
       "dram_basis": "Installed DRAM capacity is unknown; this profile makes no body-level capacity claim."
@@ -353,6 +389,15 @@
           "page_ticks": 512
         },
         "jedec_id": 32
+      },
+      "xp4_still_develop": {
+        "basis": "The GFX100S still readout uses a Bayer RGGB color filter array. The scene uses the readout origin; optical-black margins are not measured. The 1024-line cutoff distinguishes the modeled full still frame from live-view strips.",
+        "optical_black": [
+          0,
+          0
+        ],
+        "min_lines": 1024,
+        "cfa": "bayer-rggb"
       },
       "xp4_dotlcd": {
         "basis": "Modeled top-plate sub-monitor dot-LCD DMA timing and transfer size.",

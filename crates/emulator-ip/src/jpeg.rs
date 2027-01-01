@@ -122,12 +122,23 @@ pub struct Contract {
     pub table_gate: (u64, u32),
     /// Word whose [`DONE`] bit masks the completion interrupt.
     pub interrupt_mask: u64,
-    /// Physical address of the encoder's external destination high-address word
-    /// (`PA[33:32]`, bits 1..0) outside the register window.
+    /// External source high-address word (`PA[33:32]`, bits 1..0).
+    pub source_high: Option<u64>,
+    /// External destination high-address word (`PA[33:32]`, bits 1..0).
     pub destination_high: Option<u64>,
 }
 
 impl Contract {
+    /// The internal state offset and external MMIO address of each high word.
+    fn external_high_words(&self) -> impl Iterator<Item = (u64, u64)> {
+        [
+            (SOURCE_HIGH, self.source_high),
+            (DESTINATION_HIGH, self.destination_high),
+        ]
+        .into_iter()
+        .filter_map(|(offset, address)| address.map(|address| (offset, address)))
+    }
+
     fn check(&self, base: u64) -> Result<(), String> {
         let offsets: Vec<u64> = self.writable.iter().map(|&(o, _)| o).collect();
         let mut sorted = offsets.clone();
@@ -150,8 +161,13 @@ impl Contract {
             && mask(self.table_gate.0).is_some_and(|m| m & self.table_gate.1 != 0)
             && self.table_gate.1.count_ones() == 1
             && mask(self.interrupt_mask).is_some_and(|m| m & DONE != 0)
-            && self.destination_high.is_none_or(|a| {
-                a & 3 == 0 && a <= u64::from(u32::MAX) - 3 && !(base..base + WINDOW).contains(&a)
+            && (self.source_high.is_none() || self.source_high != self.destination_high)
+            && self.external_high_words().all(|(offset, a)| {
+                a & 3 == 0
+                    && a <= u64::from(u32::MAX) - 3
+                    && !(base..base + WINDOW).contains(&a)
+                    && !offsets.contains(&offset)
+                    && !self.readable.contains(&offset)
             });
         if valid {
             Ok(())
@@ -261,23 +277,31 @@ impl Encoder {
     /// The physical windows the encoder owns.
     pub fn windows(&self) -> Vec<(u64, u64)> {
         let mut windows = vec![(self.base, self.base + WINDOW)];
-        if let Registers::Declared(Contract {
-            destination_high: Some(address),
-            ..
-        }) = self.registers
-        {
-            windows.push((address, address + 4));
+        if let Some(contract) = self.contract() {
+            windows.extend(contract.external_high_words().map(|(_, a)| (a, a + 4)));
         }
         windows
     }
     fn word(&self, offset: u64) -> u32 {
         self.state.words.get(&offset).copied().unwrap_or(0)
     }
+    fn store_word(&mut self, offset: u64, value: u32) {
+        if value == 0 {
+            self.state.words.remove(&offset);
+        } else {
+            self.state.words.insert(offset, value);
+        }
+    }
     fn contract(&self) -> Option<&Contract> {
         match &self.registers {
             Registers::LastWrite | Registers::Wide => None,
             Registers::Declared(contract) => Some(contract),
         }
+    }
+    fn external_high_offset(&self, address: u64) -> Option<u64> {
+        self.contract()?
+            .external_high_words()
+            .find_map(|(offset, a)| (a == address).then_some(offset))
     }
     fn wide(&self) -> bool {
         matches!(self.registers, Registers::Wide)
@@ -293,20 +317,20 @@ impl Encoder {
     fn interrupt(&self) -> bool {
         self.state.status & DONE != 0 && self.mask_word().is_none_or(|o| self.word(o) & DONE == 0)
     }
-    /// A buffer address: the low word, plus high address bits under the wide
-    /// contract (bits 34..32) or a declared external destination high-address
-    /// word (bits 33..32).
+    /// A buffer address: the low word with the wide (bits 34..32) or declared
+    /// external (bits 33..32) high word, if wired.
     fn address(&self, low: u64, high: u64) -> u64 {
-        let high = if self.wide() {
-            u64::from(self.word(high) & 7) << 32
-        } else if high == DESTINATION_HIGH
-            && self.contract().and_then(|c| c.destination_high).is_some()
+        let mask = if self.wide() {
+            7
+        } else if self
+            .contract()
+            .is_some_and(|c| c.external_high_words().any(|(offset, _)| offset == high))
         {
-            u64::from(self.word(DESTINATION_HIGH) & 3) << 32
+            3
         } else {
             0
         };
-        high | u64::from(self.word(low))
+        u64::from(self.word(high) & mask) << 32 | u64::from(self.word(low))
     }
     fn note(&mut self, cx: &mut Cx<'_>, bit: u8, line: &str) {
         if self.noted & bit == 0 {
@@ -485,10 +509,9 @@ impl Device for Encoder {
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         if size == 4
-            && let Some(destination_high) = self.contract().and_then(|c| c.destination_high)
-            && address == destination_high
+            && let Some(offset) = self.external_high_offset(address)
         {
-            return u64::from(self.word(DESTINATION_HIGH) & 3);
+            return u64::from(self.word(offset));
         }
         let offset = address.wrapping_sub(self.base);
         if size != 4
@@ -517,17 +540,13 @@ impl Device for Encoder {
         if size != 4 {
             return cx.unmodeled();
         }
-        if let Some(destination_high) = self.contract().and_then(|c| c.destination_high)
-            && address == destination_high
-        {
+        if let Some(offset) = self.external_high_offset(address) {
             if value & !3 != 0 {
                 cx.fail(format!(
-                    "JPEG encoder destination high address bits {value:#x} are not modeled"
+                    "JPEG encoder high address bits {value:#x} at {address:#x} are not modeled"
                 ));
-            } else if value == 0 {
-                self.state.words.remove(&DESTINATION_HIGH);
             } else {
-                self.state.words.insert(DESTINATION_HIGH, value);
+                self.store_word(offset, value);
             }
             return;
         }
@@ -575,11 +594,7 @@ impl Device for Encoder {
             }
             _ => {}
         }
-        if value == 0 {
-            self.state.words.remove(&offset);
-        } else {
-            self.state.words.insert(offset, value);
-        }
+        self.store_word(offset, value);
         if self.mask_word() == Some(offset) {
             let level = self.interrupt();
             cx.set_irq(self.irq, level);
@@ -616,7 +631,7 @@ impl Encoder {
     fn check(&self, state: &State) -> Result<(), String> {
         let undeclared = |o: &u64, v: &u32| {
             self.contract().is_some_and(|c| {
-                if c.destination_high.is_some() && *o == DESTINATION_HIGH {
+                if c.external_high_words().any(|(offset, _)| offset == *o) {
                     return v & !3 != 0;
                 }
                 !c.writable

@@ -16,6 +16,8 @@ pub use frozen::{ExecutableRange, ExecutableView, ImmutablePrefix, ImmutableView
 
 pub const CONTROLLER: u64 = 0xfffd8000;
 pub const DMA: u64 = 0xfffe0000;
+const DMA_ADDRESS_HIGH: u64 = 0xfff4a800;
+const DMA_CHANNELS: u64 = 16;
 pub const FLASH: u64 = 0xf0000000;
 pub const FLASH_SIZE: u64 = 0x08000000;
 /// Fixed DMA addresses at or above this one are peripheral FIFOs (X-T3 5.11:
@@ -1355,6 +1357,8 @@ impl Device for SerialFlashController {
 struct Channel {
     #[serde(rename = "registers")]
     regs: [u32; 14],
+    #[serde(default)]
+    address_high: [u32; 2],
     #[serde(rename = "next")]
     due: Option<u64>,
     submitted: bool,
@@ -1362,6 +1366,34 @@ struct Channel {
     submitted_at: u64,
 }
 impl Channel {
+    fn source(&self) -> u64 {
+        u64::from(self.address_high[0]) << 32 | u64::from(self.regs[0x14 / 4])
+    }
+
+    fn destination(&self) -> u64 {
+        u64::from(self.address_high[1]) << 32 | u64::from(self.regs[0x18 / 4])
+    }
+
+    fn check_high_copy(&self) -> Result<(), String> {
+        if self.address_high == [0; 2] {
+            return Ok(());
+        }
+        let count = u64::from(self.regs[0x10 / 4]) + 1;
+        if self.regs[0x1c / 4] & 4 != 0
+            || self.regs[0x20 / 4] & 4 != 0
+            || self.regs[0x24 / 4] != 0
+            || [self.source(), self.destination()]
+                .iter()
+                .any(|a| (a & u64::from(u32::MAX)) + count > u64::from(u32::MAX))
+        {
+            return Err(
+                "XP4 DMA high addresses require an incrementing, unlinked copy within each bank"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
     /// The fixed side (`+0x1c` or `+0x20` bit 2) is a peripheral FIFO.
     fn fifo(&self) -> bool {
         let fixed = |config: usize, address: usize| {
@@ -1431,8 +1463,6 @@ pub struct DmaController {
     routes: [u32; 16],
     mux: BTreeMap<u64, u32>,
     mux_changed: [u64; 16],
-    /// Per-channel request words at `0xfff4a800 + n*8` (+0 control, +4 selector).
-    request: BTreeMap<u64, u32>,
     audio: Option<AudioPacing>,
     /// Declared storage channels that follow a linked descriptor list (see
     /// [`DmaController::with_linked`]).
@@ -1453,7 +1483,6 @@ impl DmaController {
             routes,
             mux: BTreeMap::new(),
             mux_changed: [0; 16],
-            request: BTreeMap::new(),
             audio: None,
             linked: Vec::new(),
             microphone_frames: 0,
@@ -1516,7 +1545,7 @@ impl DmaController {
             return Ok(None);
         };
         let c = &self.channels[n];
-        if c.regs[0x1c / 4] & 4 == 0 || u64::from(c.regs[0x14 / 4]) != m.fifo {
+        if c.regs[0x1c / 4] & 4 == 0 || c.source() != m.fifo {
             return Ok(None);
         }
         let size = u64::from(c.regs[0x10 / 4]) + 1;
@@ -1580,7 +1609,6 @@ impl DmaController {
             routes,
             mux: BTreeMap::new(),
             mux_changed: [0; 16],
-            request: BTreeMap::new(),
             audio: None,
             linked: Vec::new(),
             microphone_frames: 0,
@@ -1606,7 +1634,7 @@ impl DmaController {
     /// rather than receives (fixed source).
     fn spi_side_of(&self, c: &Channel) -> Option<(u64, bool)> {
         let links = self.serial.as_ref()?;
-        let (src, dst) = (u64::from(c.regs[0x14 / 4]), u64::from(c.regs[0x18 / 4]));
+        let (src, dst) = (c.source(), c.destination());
         if c.regs[0x20 / 4] & 4 != 0 && links.contains(dst) {
             Some((dst, true))
         } else if c.regs[0x1c / 4] & 4 != 0 && links.contains(src) {
@@ -1815,17 +1843,14 @@ impl DmaController {
                 return Err("XP4 SPI DMA missed timed word".into());
             }
             let offset = x.progress * x.width;
-            let tx = cx.ram_bytes(
-                u64::from(self.channels[x.transmit].regs[0x14 / 4]) + offset,
-                width,
-            )?;
+            let tx = cx.ram_bytes(self.channels[x.transmit].source() + offset, width)?;
             let received = Self::shift_spi_word(cx, peer.as_ref(), register, x.bits, &tx, tick)?;
             if peer.supply_is_off()? {
                 cx.power_off()?;
                 return Ok(());
             }
             cx.ram_write(
-                u64::from(self.channels[x.receive].regs[0x18 / 4]) + offset,
+                self.channels[x.receive].destination() + offset,
                 &received[..width],
             )?;
             let next = x.progress + 1;
@@ -1840,7 +1865,7 @@ impl DmaController {
             }
             peer.finish(x.start, end)?;
         } else {
-            let tx = cx.ram_bytes(u64::from(self.channels[x.transmit].regs[0x14 / 4]), size)?;
+            let tx = cx.ram_bytes(self.channels[x.transmit].source(), size)?;
             let mut rx = Vec::with_capacity(size);
             for (index, word) in tx.chunks_exact(width).enumerate() {
                 let tick = x.start + (index as u64 + 1) * x.word_ticks;
@@ -1848,13 +1873,13 @@ impl DmaController {
                     Self::shift_spi_word(cx, peer.as_ref(), register, x.bits, word, tick)?;
                 rx.extend_from_slice(&received[..width]);
             }
-            cx.ram_write(u64::from(self.channels[x.receive].regs[0x18 / 4]), &rx)?;
+            cx.ram_write(self.channels[x.receive].destination(), &rx)?;
             peer.finish(x.start, end)?;
         }
         self.spi.remove(&register);
         for n in [x.transmit, x.receive] {
             let c = &mut self.channels[n];
-            let (src, dst) = (u64::from(c.regs[0x14 / 4]), u64::from(c.regs[0x18 / 4]));
+            let (src, dst) = (c.source(), c.destination());
             if c.regs[0x1c / 4] & 4 == 0 {
                 c.regs[0x14 / 4] = c.regs[0x14 / 4].wrapping_add(size as u32);
             }
@@ -1901,12 +1926,10 @@ impl DmaController {
                 count
             }
         };
-        let intersects = |address: u32, size: u64| {
-            let address = u64::from(address);
-            address < FLASH + FLASH_SIZE && address + size > FLASH
-        };
-        intersects(c.regs[0x14 / 4], extent(c.regs[0x1c / 4]))
-            || intersects(c.regs[0x18 / 4], extent(c.regs[0x20 / 4]))
+        let intersects =
+            |address: u64, size: u64| address < FLASH + FLASH_SIZE && address + size > FLASH;
+        intersects(c.source(), extent(c.regs[0x1c / 4]))
+            || intersects(c.destination(), extent(c.regs[0x20 / 4]))
     }
     fn standalone_deadline(c: &Channel) -> Option<u64> {
         c.submitted_at
@@ -1923,8 +1946,7 @@ impl DmaController {
         if self.spi_side_of(c).is_some() {
             return None;
         }
-        let src = u64::from(c.regs[0x14 / 4]);
-        let dst = u64::from(c.regs[0x18 / 4]);
+        let (src, dst) = (c.source(), c.destination());
         let write = (FLASH..FLASH + FLASH_SIZE).contains(&dst);
         if dst == crate::dotlcd::FIFO
             && let Some(panel) = &self.panel
@@ -2020,11 +2042,22 @@ impl DmaController {
             }
             return Ok(u64::from(*self.mux.get(&address).unwrap_or(&0)));
         }
-        if (0xfff4a800..0xfff4a880).contains(&address) {
+        if (DMA_ADDRESS_HIGH..DMA_ADDRESS_HIGH + DMA_CHANNELS * 8).contains(&address) {
+            // GFX100S 2.13 programs channel 1's +0/+4 before both directions
+            // of RAM copies above 4 GiB. Only PA[32] is established.
+            let offset = address - DMA_ADDRESS_HIGH;
+            let c = &mut self.channels[(offset / 8) as usize];
+            let word = &mut c.address_high[(offset / 4 % 2) as usize];
             if write {
-                self.request.insert(address, value);
+                if value > 1 {
+                    return Err(format!("XP4 DMA high address {value:#x} is not modeled"));
+                }
+                if c.submitted && *word != value {
+                    return Err("XP4 DMA high address changed while active".into());
+                }
+                *word = value;
             }
-            return Ok(u64::from(*self.request.get(&address).unwrap_or(&0)));
+            return Ok(u64::from(*word));
         }
         let rel = address.wrapping_sub(DMA);
         let n = (rel / 0x1000) as usize;
@@ -2038,7 +2071,11 @@ impl DmaController {
             cx.unmodeled();
             return Ok(0);
         }
-        if self.port.is_none() && write && o == 0x28 && value & 0x10000001 == 0x10000001 {
+        let submit = write && o == 0x28 && value & 0x10000001 == 0x10000001;
+        if submit {
+            self.channels[n].check_high_copy()?;
+        }
+        if self.port.is_none() && submit {
             let c = &self.channels[n];
             if Self::needs_flash(c) {
                 return Err(
@@ -2058,16 +2095,12 @@ impl DmaController {
                 return Err("Invalid or overflowing standalone XP4 DMA submission".into());
             }
         }
-        if write
-            && o == 0x28
-            && value & 0x10000001 == 0x10000001
-            && let Some(port) = &self.port
-        {
+        if submit && let Some(port) = &self.port {
             let c = &self.channels[n];
             port.lock()
                 .unwrap()
                 .nor
-                .check_mutation(u64::from(c.regs[0x18 / 4]), c.regs[0x10 / 4] as usize + 1)?;
+                .check_mutation(c.destination(), c.regs[0x10 / 4] as usize + 1)?;
         }
         self.admit(cx);
         if write
@@ -2136,7 +2169,7 @@ impl DmaController {
                     c.submitted = true;
                     c.submitted_at = cx.now();
                 } else if value & 0x10000000 == 0 {
-                    if u64::from(c.regs[0x18 / 4]) == crate::dotlcd::FIFO
+                    if c.destination() == crate::dotlcd::FIFO
                         && let Some(panel) = &self.panel
                     {
                         panel.lock().unwrap().cancel(c.submitted)?;
@@ -2167,8 +2200,7 @@ impl DmaController {
         let listed = self.linked.contains(&n);
         let paced = self.paced(n);
         let c = &mut self.channels[n];
-        let src = u64::from(c.regs[0x14 / 4]);
-        let dst = u64::from(c.regs[0x18 / 4]);
+        let (src, dst) = (c.source(), c.destination());
         let size = c.regs[0x10 / 4] as usize + 1;
         if let Some(port) = &self.port {
             port.lock().unwrap().nor.check_mutation(dst, size)?;
@@ -2445,7 +2477,7 @@ impl Device for DmaController {
         self.restore_portable(data)
     }
     fn save(&self) -> Value {
-        let mut state = json!({"channels":self.channels.iter().map(|c|json!({"registers":c.regs.to_vec(),"next":c.due,"submitted":c.submitted,"submitted_at":c.submitted_at,"completed":c.completed})).collect::<Vec<_>>(),"irq_routes":self.routes,"request_mux":self.mux,"request_mux_changed":self.mux_changed,"request":self.request});
+        let mut state = json!({"channels":self.channels,"irq_routes":self.routes,"request_mux":self.mux,"request_mux_changed":self.mux_changed});
         if self.receiver.is_some() {
             state["transmit_receiver_connected"] = json!(true);
         }
@@ -4466,6 +4498,47 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn channel_one_copies_with_both_external_high_words() {
+        use fujimod_emulator_devices::test_host::recording::RecordingHost;
+
+        let mut dma = standalone();
+        let mut host = RecordingHost {
+            ram_base: 0x1_6b00_0000,
+            ram: vec![0; 512],
+            ..Default::default()
+        };
+        let sample = [0xff, 0x00, 0xff, 0xd9];
+        host.ram[..sample.len()].copy_from_slice(&sample);
+        let channel = DMA + 0x1000;
+        let source_high = DMA_ADDRESS_HIGH + 8;
+        let destination_high = source_high + 4;
+        for (address, value) in [
+            (source_high, 1),
+            (destination_high, 1),
+            (channel + 0x10, sample.len() as u32 - 1),
+            (channel + 0x14, 0x6b00_0000),
+            (channel + 0x18, 0x6b00_0100),
+            (channel + 0x28, 0x1000_0001),
+        ] {
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            dma.write(&mut cx, address, 4, u64::from(value));
+            assert_eq!(cx.refusal(), None);
+        }
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        dma.write(&mut cx, source_high, 4, 0);
+        assert!(cx.take_refusal().unwrap().contains("while active"));
+        dma.advance(&mut cx);
+        let snapshot = dma.checkpoint().unwrap();
+        let mut restored = standalone();
+        restored.restore_checkpoint(&snapshot).unwrap();
+        host.now = 17;
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        restored.event(&mut cx, 1);
+        assert_eq!(cx.refusal(), None);
+        assert_eq!(&host.ram[0x100..0x104], &sample);
+    }
+
     #[test]
     fn standalone_missing_flash_peer_rejects_start_before_any_mutation() {
         for (src, dst, count, source_config) in [

@@ -156,6 +156,12 @@
 //! - mode +0x08 = 2: channel 2 reads +0x3c (+0x40), pitch +0x4c, size +0x50
 //!   (lines << 16 | pixels, 4176 x 6256), and channel 4 writes it at the
 //!   start of the buffer.
+//! - GFX100S 2.13 programs mode 0x490100 for its two full-size Bayer bands:
+//!   4396 and 4380 lines of 11664 samples at a RAW pitch of 0x5c40, with
+//!   matching packed 4:2:2 output bands at pitch 0x5cc0. It uses the same
+//!   band registers as 0x620000. The model requires a recorded 16-bit RGGB
+//!   picture for the band. The last band extends 15 lines beyond the sensor
+//!   DMA picture; those guard lines are read from RAM, not synthesized.
 //!
 //! - mode +0x08 = 0x422000, the 4K movie (service 0x1293, recfReccProcess
 //!   0x1e901d0), two bands a frame: channel 1 reads the RAW at +0x0c
@@ -1256,9 +1262,20 @@ impl Engine {
         }
     }
     /// The tile site and color filter array of a pass's first RAW sample.
-    fn site(&self, raw: Raw, source: u64, pitch: u64) -> Result<((usize, usize), Cfa), String> {
+    fn site(
+        &self,
+        raw: Raw,
+        source: u64,
+        pitch: u64,
+        bayer_band: Option<(u64, u64)>,
+    ) -> Result<((usize, usize), Cfa), String> {
         let name = self.contract.name;
         let raw = match &self.sensor {
+            None if bayer_band.is_some() => {
+                return Err(format!(
+                    "{name} Bayer band needs a recorded sensor still picture"
+                ));
+            }
             None => raw,
             Some(sensor) => {
                 let origin = self.origin(source);
@@ -1268,6 +1285,21 @@ impl Engine {
                     .ok_or_else(|| {
                         format!("{name} source {source:#x} is in no 16-bit sensor still picture")
                     })?;
+                if let Some((width, lines)) = bayer_band {
+                    let offset = origin - picture.address;
+                    let column = offset % pitch;
+                    let trailing =
+                        (offset / pitch + lines).saturating_sub(u64::from(picture.lines));
+                    if picture.cfa != Cfa::BayerRggb
+                        || !column.is_multiple_of(2)
+                        || column / 2 + width > u64::from(picture.width)
+                        || trailing > 15
+                    {
+                        return Err(format!(
+                            "{name} band {width}x{lines} at {source:#x} is not within its 16-bit RGGB picture"
+                        ));
+                    }
+                }
                 Raw {
                     address: picture.address,
                     pitch: picture.pitch,
@@ -1350,7 +1382,7 @@ impl Engine {
                 raw.cfa,
             )
         } else {
-            self.site(raw, source, spitch)?
+            self.site(raw, source, spitch, None)?
         };
         // RAW line of band line j: the same step down as across.
         let raw_line = |j: u64| (j * window / width) as usize;
@@ -1391,9 +1423,17 @@ impl Engine {
         // The RAW region a select 1 pass rewrites, and what the copy clears.
         let mut corrected = self.corrected();
         let (first, rows) = match self.word(0x008) {
-            mode @ (0x0062_0000 | 0x0062_1000) => {
+            mode @ (0x0049_0100 | 0x0062_0000 | 0x0062_1000) => {
                 let (pitch, band) = (word(0x14), word(0x18));
                 let (lines, width) = (band >> 16, band & 0xffff);
+                let bayer_band = (mode == 0x0049_0100).then_some((width, lines));
+                if bayer_band.is_some()
+                    && (word(0x6c) & 3 != 0 || word(0x50) >> 16 != lines || word(0x58) != width)
+                {
+                    return Err(format!(
+                        "{name} Bayer band needs matching packed 4:2:2 output"
+                    ));
+                }
                 let start = word(0x1c) >> 16;
                 let source = address(0x10, 0x0c) + start * pitch;
                 let (phase, cfa) = if mode == 0x0062_1000 {
@@ -1412,7 +1452,7 @@ impl Engine {
                         cfa,
                     )
                 } else {
-                    self.site(raw, source, pitch)?
+                    self.site(raw, source, pitch, bayer_band)?
                 };
                 let length = pitch * lines.saturating_sub(1) + 2 * width;
                 let bytes = cx.ram_bytes(source, length as usize)?;
@@ -1490,7 +1530,7 @@ impl Engine {
                 }
                 let start = word(0x1c) >> 16;
                 let source = address(0x10, 0x0c) + start * pitch;
-                self.site(raw, source, pitch)?;
+                self.site(raw, source, pitch, None)?;
                 let output = address(0x74, 0x70) + start * pitch;
                 let (end, shift) = (
                     output + lines * pitch,
@@ -2751,23 +2791,41 @@ mod tests {
             .unwrap()
             .developing_from_sensor(sensor)
             .unwrap();
-        let pass_words = [
-            (0x08, 0x0062_0000),
-            (0x0c, 0),
-            (0x14, pitch as u32),
-            (0x18, ((lines as u32) << 16) | width as u32),
-            (0x1c, 0),
-            (0x54, 0),
-            (0x70, 0x1000),
-            (0x80, (width * 2) as u32),
-        ];
-        assert_eq!(recc_pass(&mut engine, &mut h, &pass_words), None);
+        let pass_words = |band_lines: u32| {
+            [
+                (0x08, 0x0049_0100),
+                (0x0c, 0),
+                (0x14, pitch as u32),
+                (0x18, (band_lines << 16) | width as u32),
+                (0x1c, 0),
+                (0x50, band_lines << 16),
+                (0x54, 0),
+                (0x58, width as u32),
+                (0x70, 0x1000),
+                (0x80, (width * 2) as u32),
+            ]
+        };
+        assert_eq!(
+            recc_pass(&mut engine, &mut h, &pass_words(lines as u32)),
+            None
+        );
         let expected = ycbcr_jfif(colour).map(|v| v.clamp(0, 255) as u8);
         let expected_pair = [expected[0], expected[0], expected[1], expected[2]];
         for y in 0..lines {
             let row = &h.ram[0x1000 + y * width * 2..0x1000 + (y + 1) * width * 2];
             assert_eq!(row, expected_pair.repeat(width / 2), "row {y}");
         }
+        assert_eq!(
+            recc_pass(&mut engine, &mut h, &pass_words(lines as u32 + 15)),
+            None
+        );
+        let last = 0x1000 + (lines + 14) * width * 2;
+        assert_eq!(
+            h.ram[last..last + width * 2],
+            [0, 0, 128, 128].repeat(width / 2)
+        );
+        let error = recc_pass(&mut engine, &mut h, &pass_words(lines as u32 + 16));
+        assert!(error.is_some_and(|e| e.contains("is not within its 16-bit RGGB picture")));
     }
 
     /// A select 1 output stands for its source only until the sensor writes the

@@ -610,6 +610,7 @@ class BlockDeviceVariant30(TypedDict, total=False):
     memory_type_block_id: NotRequired[str | None]
     model: Required[Literal["jpeg_codec"]]
     run_ticks: Required[int]
+    source_high: NotRequired[int | None]
 
 
 class BlockDeviceVariant31(TypedDict, total=False):

@@ -30,10 +30,8 @@
 //! 0xfff4a740 before +0x100, and 0x011ff4d8 writes destination PA[33:32]
 //! (bits 1..0) to 0xfff4a744 before +0x10c (matching the 0x9c-spaced X-T3
 //! 5.11 setters at 0x1093e48 and 0x1093ee4, where still jobs pass 0). This
-//! contract models the external destination high-address word at 0xfff4a744
-//! (`destination_high`, PA[33:32]); the source high-address word at
-//! 0xfff4a740 is not claimed by this block. The words read are +0x00, the
-//! status +0x24 and the stream size +0x94; the other getters have no caller.
+//! contract models the declared external high-address words. The encoder
+//! window words read are +0x00, the status +0x24 and the stream size +0x94.
 //!
 //! Sequences: the reset writes 1 to +0x118, waits for status
 //! bit 16, writes the status back, writes 0x100 to +0x00 and waits for bit 8
@@ -54,10 +52,8 @@ use fujimod_emulator_ip::jpeg::{
 const INTERRUPT_MASK: u64 = 0x28;
 const TABLE_LOADING: u64 = 0x84;
 
-/// The XP4 JPEG encoder driver's words; `destination_high` is the physical
-/// address of the external destination high-address word (`PA[33:32]`,
-/// 0xfff4a744).
-pub fn contract(destination_high: u64) -> Contract {
+/// The XP4 JPEG encoder driver's words, with board-wired high address words.
+pub fn contract(source_high: Option<u64>, destination_high: u64) -> Contract {
     Contract {
         writable: vec![
             (CONTROL, 0x101),
@@ -82,6 +78,7 @@ pub fn contract(destination_high: u64) -> Contract {
         readable: vec![CONTROL, STATUS, STREAM],
         table_gate: (TABLE_LOADING, 1 << 8),
         interrupt_mask: INTERRUPT_MASK,
+        source_high,
         destination_high: Some(destination_high),
     }
 }
@@ -95,6 +92,7 @@ mod tests {
     use fujimod_emulator_ip::jpeg::{DONE, Encoder, READY, RESET, Registers, START};
 
     const BASE: u64 = 0xfffa0000;
+    const SOURCE_HIGH_WORD: u64 = 0xfff4a740;
     const DESTINATION_HIGH_WORD: u64 = 0xfff4a744;
     const IRQ: u32 = 135;
 
@@ -104,7 +102,7 @@ mod tests {
             BASE,
             IRQ,
             10,
-            Registers::Declared(contract(DESTINATION_HIGH_WORD)),
+            Registers::Declared(contract(Some(SOURCE_HIGH_WORD), DESTINATION_HIGH_WORD)),
         )
         .unwrap()
     }
@@ -242,14 +240,15 @@ mod tests {
     fn undeclared_words_bits_and_tables_refuse() {
         let mut e = encoder();
         // Words the driver never writes, bits outside a word's fields, a
-        // destination high address outside 2 bits and a misaligned origin.
+        // high address outside 2 bits and a misaligned origin.
         assert!(refuses(&mut e, BASE + 0x04, 1));
         assert!(refuses(&mut e, BASE + STREAM, 1));
         assert!(refuses(&mut e, BASE + 0x40, 4));
         assert!(refuses(&mut e, BASE + WINDOW_ORIGIN, 4));
         assert!(refuses(&mut e, BASE + PITCH, 6240 + 4));
+        assert!(refuses(&mut e, SOURCE_HIGH_WORD, 4));
         assert!(refuses(&mut e, DESTINATION_HIGH_WORD, 4));
-        assert!(refuses(&mut e, DESTINATION_HIGH_WORD - 4, 0));
+        assert!(refuses(&mut e, SOURCE_HIGH_WORD - 4, 0));
         // Table words outside loading, or closing it early.
         assert!(refuses(&mut e, BASE + TABLES, 1));
         assert!(!refuses(&mut e, BASE + TABLE_LOADING, 0x100));
@@ -265,101 +264,46 @@ mod tests {
     }
 
     #[test]
-    fn destination_high_bits_encode_above_4gib() {
+    fn external_high_words_encode_above_4gib() {
         const HIGH_BASE: u64 = 0x1_6b00_0000;
         let mut e = encoder();
         let mut h = RecordingHost {
             ram: vec![0; 1 << 20],
-            ram_base: 0,
-            ..RecordingHost::default()
-        };
-        // First verify the high-address register round-trips bits 1..0.
-        write(&mut e, &mut h, DESTINATION_HIGH_WORD, 1);
-        assert_eq!(read(&mut e, &mut h, DESTINATION_HIGH_WORD), 1);
-        write(&mut e, &mut h, DESTINATION_HIGH_WORD, 3);
-        assert_eq!(read(&mut e, &mut h, DESTINATION_HIGH_WORD), 3);
-        write(&mut e, &mut h, DESTINATION_HIGH_WORD, 0);
-        assert_eq!(read(&mut e, &mut h, DESTINATION_HIGH_WORD), 0);
-
-        // Encode a 16x16 picture to destination PA 0x1_6b02_0000 using PA[33:32] = 1.
-        let mut high_host = RecordingHost {
-            ram: vec![0; 1 << 20],
             ram_base: HIGH_BASE,
             ..RecordingHost::default()
         };
-        // Use a small custom host with both low source (0x1000) and high destination (0x1_6b02_0000).
-        struct SplitHost {
-            low: Vec<u8>,
-            high: Vec<u8>,
-            now: u64,
-        }
-        impl fujimod_emulator_devices::Host for SplitHost {
-            fn now(&self) -> u64 {
-                self.now
-            }
-            fn schedule(&mut self, _: usize, _: u64, _: u64) {}
-            fn set_irq(&mut self, _: u32, _: bool) {}
-            fn raise_irq(&mut self, _: usize, _: u32) -> Result<(), String> {
-                Ok(())
-            }
-            fn record(&mut self, _: fujimod_emulator_devices::Record) {}
-            fn ram_read(&self, address: u64, out: &mut [u8]) -> Result<(), String> {
-                let off = usize::try_from(address).map_err(|_| "bad low addr")?;
-                out.copy_from_slice(&self.low[off..off + out.len()]);
-                Ok(())
-            }
-            fn ram_write(&mut self, address: u64, bytes: &[u8]) -> Result<(), String> {
-                let off = usize::try_from(address.checked_sub(HIGH_BASE).ok_or("not high")?)
-                    .map_err(|_| "bad high addr")?;
-                self.high[off..off + bytes.len()].copy_from_slice(bytes);
-                Ok(())
-            }
-        }
-        let mut split = SplitHost {
-            low: vec![0; 0x10000],
-            high: vec![0; 0x40000],
-            now: 0,
-        };
-        for pair in split.low[0x1000..0x1000 + 16 * 16 * 2]
-            .as_chunks_mut::<4>()
-            .0
-        {
+        assert_eq!(
+            e.windows(),
+            [
+                (BASE, BASE + 0x1000),
+                (SOURCE_HIGH_WORD, SOURCE_HIGH_WORD + 4),
+                (DESTINATION_HIGH_WORD, DESTINATION_HIGH_WORD + 4)
+            ]
+        );
+        write(&mut e, &mut h, SOURCE_HIGH_WORD, 3);
+        write(&mut e, &mut h, DESTINATION_HIGH_WORD, 2);
+        let mut restored = encoder();
+        restored.restore(&e.save()).unwrap();
+        assert_eq!(read(&mut restored, &mut h, SOURCE_HIGH_WORD), 3);
+        assert_eq!(read(&mut restored, &mut h, DESTINATION_HIGH_WORD), 2);
+        write(&mut restored, &mut h, SOURCE_HIGH_WORD, 0);
+        assert_eq!(read(&mut restored, &mut h, SOURCE_HIGH_WORD), 0);
+        assert_eq!(read(&mut restored, &mut h, DESTINATION_HIGH_WORD), 2);
+
+        for pair in h.ram[0x1000..0x1000 + 16 * 16 * 2].as_chunks_mut::<4>().0 {
             *pair = [190, 190, 128, 128];
         }
-        let w = |enc: &mut Encoder, host: &mut SplitHost, addr: u64, val: u32| {
-            let mut cx = Cx::new(host, 0, 0, 0);
-            enc.write(&mut cx, addr, 4, val.into());
-            assert!(cx.refusal().is_none(), "{addr:#x} {val:#x}");
-        };
-        w(&mut e, &mut split, BASE + 0x118, 1);
-        w(&mut e, &mut split, BASE, RESET);
-        w(&mut e, &mut split, BASE + INTERRUPT_MASK, 0x00fd_0000);
-        w(&mut e, &mut split, BASE + 0x40, 1);
-        w(&mut e, &mut split, BASE + PITCH, 16);
-        w(&mut e, &mut split, BASE + WINDOW_ORIGIN, 0);
-        w(&mut e, &mut split, BASE + SIZE, 16 << 16 | 16);
-        w(&mut e, &mut split, BASE + RESTART, 0);
-        w(&mut e, &mut split, BASE + SOURCE, 0x1000);
-        w(&mut e, &mut split, DESTINATION_HIGH_WORD, 1);
-        w(&mut e, &mut split, BASE + DESTINATION, 0x6b02_0000);
-        w(&mut e, &mut split, BASE + LIMIT, 0x8000);
-        w(&mut e, &mut split, BASE + TABLE_LOADING, 0x100);
-        for _ in 0..32 {
-            w(&mut e, &mut split, BASE + TABLES, 0x0202_0202);
-        }
-        w(&mut e, &mut split, BASE + TABLE_LOADING, 0);
-        w(&mut e, &mut split, BASE, START);
-        split.now = 10;
-        {
-            let mut cx = Cx::new(&mut split, 0, 0, 0);
-            e.advance(&mut cx);
-            assert!(cx.refusal().is_none());
-        }
-        let mut cx = Cx::new(&mut high_host, 0, 0, 0);
-        let size = e.read(&mut cx, BASE + STREAM, 4) as usize;
+        program(&mut e, &mut h, 16 << 16 | 16, 0, 16);
+        write(&mut e, &mut h, SOURCE_HIGH_WORD, 1);
+        write(&mut e, &mut h, BASE + SOURCE, 0x6b00_1000);
+        write(&mut e, &mut h, DESTINATION_HIGH_WORD, 1);
+        write(&mut e, &mut h, BASE + DESTINATION, 0x6b02_0000);
+        write(&mut e, &mut h, BASE, START);
+        advance(&mut e, &mut h, 10);
+        let size = read(&mut e, &mut h, BASE + STREAM) as usize;
         assert!(size > 2 && size <= 0x8000);
-        let stream = &split.high[0x20000..0x20000 + size];
-        let (ycc, width, height) = decode(stream, 64, 64).unwrap();
+        let stream = h.bytes(HIGH_BASE + 0x20000, size).unwrap();
+        let (ycc, width, height) = decode(&stream, 64, 64).unwrap();
         assert_eq!((width, height), (16, 16));
         assert!(ycc.chunks(3).all(|p| (i32::from(p[0]) - 190).abs() <= 4));
     }
