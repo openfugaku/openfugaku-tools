@@ -1235,6 +1235,18 @@
         ]
       }
     },
+    "ae_af_lock_button": {
+      "store": "main",
+      "offset": 671,
+      "values": {
+        "off": [
+          0
+        ],
+        "on": [
+          1
+        ]
+      }
+    },
     "setup": {
       "store": "header",
       "offset": 12,
