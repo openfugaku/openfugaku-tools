@@ -1903,10 +1903,10 @@ impl CoreShared {
                 i64::from_le_bytes(value),
             );
             if output.is_some() {
-                unsafe { self.store_ram(pointer, piece, true) };
+                unsafe { self.store_ram(pointer, &piece[..count], true) };
                 self.note_guest_store(canonical, count);
             } else {
-                unsafe { self.load_ram(pointer, piece) };
+                unsafe { self.load_ram(pointer, &mut piece[..count]) };
             }
         }
         u64::from_le_bytes(bytes)
@@ -8709,6 +8709,40 @@ mod tests {
         })
         .unwrap();
         assert_eq!(unsafe { ffi::dynarmic_get_reg(cpu.inst, 0) }, 0x7856_3412);
+    }
+
+    #[test]
+    fn a_store_across_a_page_boundary_changes_only_its_own_bytes() {
+        // str r0, [r1] and strh r0, [r1], each with its last byte or bytes on the next page.
+        for (instruction, start, size) in [
+            (0xe581_0000u32, 0x2ffdu32, 4usize),
+            (0xe581_0000, 0x2ffe, 4),
+            (0xe581_0000, 0x2fff, 4),
+            (0xe1c1_00b0, 0x2fff, 2),
+        ] {
+            let cpu = Core::new(Model::CortexA7).unwrap();
+            cpu.map_zeroed(0, 0x8000, 7).unwrap();
+            cpu.write_memory(0x1000, &instruction.to_le_bytes())
+                .unwrap();
+            cpu.write_memory(0x2ff0, &[0xa5; 0x20]).unwrap();
+            cpu.write_register(arm::CORE[0], &0x4433_2211u32.to_le_bytes())
+                .unwrap();
+            cpu.write_register(arm::CORE[1], &start.to_le_bytes())
+                .unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(1),
+            })
+            .unwrap();
+            let mut expected = [0xa5; 0x20];
+            let at = (start - 0x2ff0) as usize;
+            expected[at..at + size].copy_from_slice(&[0x11, 0x22, 0x33, 0x44][..size]);
+            let mut actual = [0; 0x20];
+            cpu.read_memory(0x2ff0, &mut actual).unwrap();
+            assert_eq!(actual, expected, "{size} bytes at {start:#x}");
+        }
     }
 
     #[test]
