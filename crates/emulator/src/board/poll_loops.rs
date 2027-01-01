@@ -26,11 +26,18 @@
 //! All of this is host-only: the entry counts, the instants of device events
 //! and the processor state are those of executing every round.
 
-/// Saved register state at the end of a poll round (A64 or A32).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PollRegisters {
-    A64([u64; 33]),
-    A32([u64; 16]),
+use fujimod_emulator_cpu::Register;
+
+/// The registers a poll round is compared by: 0 to 30, SP and PSTATE of an
+/// A64 processor, 0 to 14 and CPSR of an A32 one.
+pub(super) fn register(is_a32: bool, index: usize) -> Register {
+    match (is_a32, index) {
+        (true, 15) => fujimod_emulator_cpu::arm::CPSR,
+        (true, _) => fujimod_emulator_cpu::arm::CORE[index],
+        (false, 0..=30) => Register::X(index as u8),
+        (false, 31) => Register::Sp,
+        (false, _) => Register::Pstate,
+    }
 }
 
 /// The last device read of a processor's run, as a poll loop candidate.
@@ -59,7 +66,7 @@ pub(super) struct Polls {
     pub last: Vec<Option<Poll>>,
     /// The same for an M-profile processor in a native batch.
     pub thumb: Vec<Option<super::mprofile_blocks::Poll>>,
-    pub registers: Vec<PollRegisters>,
+    pub registers: Vec<[u64; 33]>,
     /// The processor's current run may fast-forward poll loops.
     pub active: Vec<bool>,
     /// The entry count at which the processor's current run must end.
@@ -69,6 +76,8 @@ pub(super) struct Polls {
     /// Counters: fast-forwards and the reads they left out.
     pub skips: Vec<u64>,
     pub reads: Vec<u64>,
+    /// Counter: rounds whose registers were all read.
+    pub compared: Vec<u64>,
     /// Counters: rounds that came back unchanged but are not provably pure,
     /// and the last such (pc, entries, link register).
     pub refused: Vec<u64>,
@@ -79,12 +88,13 @@ impl Polls {
         Self {
             last: vec![None; processors],
             thumb: vec![None; processors],
-            registers: vec![PollRegisters::A32([0; 16]); processors],
+            registers: vec![[0; 33]; processors],
             active: vec![false; processors],
             run_end: vec![0; processors],
             skipped_reads: 0,
             skips: vec![0; processors],
             reads: vec![0; processors],
+            compared: vec![0; processors],
             refused: vec![0; processors],
             refused_at: vec![None; processors],
         }
