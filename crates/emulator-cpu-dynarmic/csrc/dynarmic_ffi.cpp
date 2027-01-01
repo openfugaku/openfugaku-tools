@@ -1,4 +1,5 @@
 #include "dynarmic_ffi.h"
+#include "a32_interpreter.h"
 #include "dynarmic/interface/A32/a32.h"
 #include "dynarmic/interface/A32/config.h"
 #include "dynarmic/interface/A32/coprocessor.h"
@@ -523,6 +524,17 @@ struct DynarmicInstance {
     bool single_blocks = false;
     uint32_t exclusive_result = 0;
     bool exclusive_replay = false;
+    // Where translated blocks start, and how often an interpreted stretch
+    // started where none does or ran a run's tail. All are hints: a wrong
+    // answer only decides whether the same entries run translated.
+    std::array<std::uint32_t, 1 << 14> block_starts{};
+    std::array<std::uint8_t, 1 << 14> cold_starts{};
+    std::array<std::uint8_t, 1 << 14> tail_starts{};
+
+    static constexpr std::size_t StartIndex(std::uint32_t pc) { return ((pc >> 2) ^ (pc >> 16)) & ((1 << 14) - 1); }
+    // An A32 address is a multiple of four, so a set low bit marks a used entry.
+    void NoteBlockStart(std::uint32_t pc) { block_starts[StartIndex(pc)] = pc | 1; }
+    bool HasBlockStart(std::uint32_t pc) const { return block_starts[StartIndex(pc)] == (pc | 1); }
     bool owner_exclusives = false;
 
     ~DynarmicInstance() {
@@ -953,9 +965,13 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
         }
         return true;
     }
+    // The descriptor, not the instance, says how this block is cut: it is
+    // what the block is cached and linked under.
+    const bool single = ((ir.block.Location().Value() >> 35) & single_blocks_context) != 0;
     if (entry) {
         ++instance->block_translations;
         compiled_multiple_transfer = false;
+        if (!thumb && !single) instance->NoteBlockStart(pc);
     }
     // A block ends at the top of the address space: one that ran on to
     // address zero would cover an empty range, which no code change and no
@@ -965,9 +981,6 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
         return false;
     }
     if (thumb) return PreA32ThumbCodeReadHook(pc, ir, entry);
-    // The descriptor, not the instance, says how this block is cut: it is
-    // what the block is cached and linked under.
-    const bool single = ((ir.block.Location().Value() >> 35) & single_blocks_context) != 0;
     const auto word = ReadCheckedCode(pc);
     // The matched loops cover a fixed number of words from their entry.
     if (word && instance->loop_acceleration && !single && pc < 0xffffff00u) {
@@ -1735,6 +1748,58 @@ DynarmicExitReason dynarmic_step(DynarmicInstance* inst, uint64_t* executed) {
         return DYNARMIC_EXIT_REASON_STOPPED;
     }
     return inst->exit_reason;
+}
+
+uint64_t dynarmic_interpret(DynarmicInstance* inst, uint64_t limit, bool to_block) {
+    auto& registers = inst->jit->Regs();
+    const std::uint32_t start = registers[15];
+    if (to_block && inst->HasBlockStart(start)) return 0;
+    // Interpreting a few entries costs far less than translating them, but
+    // more than running them translated: a place that execution keeps
+    // starting at gets its own block.
+    auto& starts = (to_block ? inst->cold_starts : inst->tail_starts)[DynarmicInstance::StartIndex(start)];
+    if (starts >= 10) return 0;
+    ++starts;
+    const std::uint32_t cpsr = inst->jit->Cpsr();
+    if ((cpsr & 0x0700fe20) != 0) return 0; // Thumb, Jazelle, IT state or big-endian data
+    inst->guard_transfer_pending = false;
+    bool stored = false;
+    struct Memory {
+        const UserCallbacksImpl& callbacks;
+        bool& stored;
+        const std::uint8_t* read(std::uint32_t address, std::size_t size) const { return callbacks.ram_read_ptr(address, size); }
+        std::uint8_t* write(std::uint32_t address, std::size_t size) const {
+            stored = true;
+            return callbacks.ram_write_ptr(address, size);
+        }
+    } const memory{*inst->callbacks_impl, stored};
+    A32Interpreter interpreter{registers, cpsr, memory};
+    const std::uint8_t* page = nullptr;
+    std::uint32_t page_number = 0;
+    std::uint64_t entries = 0;
+    while (entries != limit) {
+        const std::uint32_t pc = registers[15];
+        if (to_block && entries != 0 && inst->HasBlockStart(pc)) break;
+        if (!inst->watched_pcs.empty()
+            && std::binary_search(inst->watched_pcs.begin(), inst->watched_pcs.end(), pc)) break;
+        // A store may have changed the descriptor behind this page.
+        if (!page || pc >> 12 != page_number || std::exchange(stored, false)) {
+            page = inst->callbacks.code_page(inst->callbacks.user_data, pc & ~4095u);
+            page_number = pc >> 12;
+            if (!page) break;
+        }
+        std::uint32_t word;
+        std::memcpy(&word, page + (pc & 4095), sizeof(word));
+        // A backward branch probably closes a loop, which translated code or
+        // the host's loop proofs run faster from its first round on.
+        if (to_block && (word & 0x0e800000) == 0x0a800000) break;
+        if (!interpreter.Execute(word)) break;
+        ++entries;
+    }
+    if (interpreter.Flags() != (cpsr & 0xf0000000)) {
+        inst->jit->SetCpsr((cpsr & 0x0fffffff) | interpreter.Flags());
+    }
+    return entries;
 }
 
 void dynarmic_halt_after_access(DynarmicInstance* inst) {

@@ -57,6 +57,8 @@ typedef struct DynarmicCallbacks {
     bool (*irq_pending)(void*);
     DynarmicMProfileRegisters mprofile_registers;
     bool (*read_code)(void*, uint32_t, uint32_t*);
+    /* Host memory of an executable RAM page, or null. */
+    const uint8_t* (*code_page)(void*, uint32_t);
     uint64_t (*read)(void*, uint32_t, uint32_t);
     uint32_t (*timed_read32)(void*, uint32_t, uint64_t);
     void (*write)(void*, uint32_t, uint32_t, uint64_t);
@@ -112,6 +114,11 @@ void dynarmic_fastmem_protect(DynarmicInstance* inst, uint32_t guest_vaddr, size
 void dynarmic_fastmem_unmap(DynarmicInstance* inst, uint32_t guest_vaddr, size_t len);
 DynarmicExitReason dynarmic_run(DynarmicInstance* inst, uint64_t budget, uint64_t* executed);
 DynarmicExitReason dynarmic_step(DynarmicInstance* inst, uint64_t* executed);
+/// Run up to `limit` A32 instructions from R15 without translating them and
+/// return how many ran: none once one needs the JIT, or from a place that
+/// execution keeps starting at. With `to_block`, only from a place no
+/// translated block starts at, and only until one starts.
+uint64_t dynarmic_interpret(DynarmicInstance* inst, uint64_t limit, bool to_block);
 void dynarmic_abort_access(DynarmicInstance* inst);
 bool dynarmic_take_control_change(DynarmicInstance* inst);
 void dynarmic_memory_control(DynarmicInstance* inst, DynarmicMemoryControl* control);
