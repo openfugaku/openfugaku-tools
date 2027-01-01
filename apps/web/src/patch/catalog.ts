@@ -43,6 +43,8 @@ export interface PatchFirmware {
 }
 /** A file the release offers for the SD card, published as a release asset. */
 export interface SdCardFile {
+  /** The firmware-specific file that a shared XP4 install loader requires. */
+  payload?: string;
   /**
    * Path on the card, in upper-case 8.3 names: `FUJIMOD/RECIPES/AGFAOPT.JSN`. Only X-Processor 5's
    * `marble_init.bin` is named otherwise.
@@ -105,6 +107,13 @@ function validateCard(value: unknown, firmwares: ReadonlySet<string>): SdCardFil
         sdCardPath.test(file.path) ||
         (file.path === xp5StartFile && file.processor === 'X-Processor 5')
       ) ||
+      (file.payload !== undefined &&
+        (file.card !== 'install' ||
+          file.path !== 'FFBOOT.BIN' ||
+          typeof file.firmware !== 'string' ||
+          typeof file.payload !== 'string' ||
+          !/^[A-Z0-9]{1,8}\.BIN$/.test(file.payload) ||
+          file.payload !== file.firmware.toUpperCase().replaceAll('-', '') + '.BIN')) ||
       typeof file.asset !== 'string' ||
       !releaseFilename.test(file.asset) ||
       typeof file.sha256 !== 'string' ||

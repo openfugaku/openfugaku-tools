@@ -615,3 +615,47 @@ test('the X-E5 SD card holds its two boot files and its mod file alone', () => {
   expect(conflicting([x70, second], cameras, input.card)).toEqual(new Set([x70.id, second.id]));
   expect(sdBootV2For(processor)).toMatchObject({ automatic: null, holdUntilShooting: true });
 });
+
+test('shared XP4 starts both models with one boot pair and two payloads', () => {
+  const cameras = ['XT4-212', 'XS10-311'].map((id) => ({
+    ...camera(id, 'X-Processor 4'),
+    image_mode: 'xp4-sd-boot-v2',
+  }));
+  const card = cameras.flatMap(({ id }, i) => {
+    const payload = id.replace('-', '') + '.BIN';
+    const rows = xp4Card(id.toLowerCase());
+    return [
+      ...rows.map((row) =>
+        row.card === 'install' && row.path === 'FFBOOT.BIN' ? { ...row, payload } : row,
+      ),
+      {
+        ...firmwareFile(payload, digest(String(i + 5)), id.toLowerCase()),
+        card: 'install' as const,
+      },
+    ];
+  });
+  const plan = (files: SdCardFile[]) =>
+    sdBootV2Plan({
+      cameras,
+      card: files,
+      releases: new Map(),
+      processorTags: {},
+      excluded: new Set(),
+    });
+  expect(conflicting(cameras, cameras, card).size).toBe(0);
+  expect(plan(card).problems).toEqual([]);
+  expect(plan(card).files.map(({ path }) => path)).toEqual([
+    'FFINIT.BIN',
+    'FFBOOT.BIN',
+    'XT4212.BIN',
+    'XS10311.BIN',
+  ]);
+  expect(plan(card.slice(0, -1)).problems.join()).toContain('XS10311.BIN');
+  const changed = card.map((row) =>
+    row.firmware === 'xs10-311' && row.path === 'FFINIT.BIN'
+      ? { ...row, sha256: digest('9') }
+      : row,
+  );
+  expect(plan(changed).problems.join()).toContain('FFINIT.BIN');
+  expect(conflicting(cameras, cameras.slice(0, 1), changed)).toContain('XS10-311');
+});

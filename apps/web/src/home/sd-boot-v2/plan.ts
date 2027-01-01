@@ -121,6 +121,16 @@ function sharedBootFilesFor(card: readonly SdCardFile[], processor: string) {
   );
 }
 
+function xp4Payload(card: readonly SdCardFile[], firmware?: string, imageMode?: string) {
+  if (imageMode !== xp4ImageMode || !firmware) return;
+  return card.find(
+    (file) =>
+      file.firmware?.toUpperCase() === firmware.toUpperCase() &&
+      file.card === 'install' &&
+      file.path === 'FFBOOT.BIN',
+  )?.payload;
+}
+
 /** The root files of a camera's processor: shared processor files plus any firmware-scoped ones. */
 function bootFilesFor(
   card: readonly SdCardFile[],
@@ -133,6 +143,8 @@ function bootFilesFor(
   if (!boot) return shared;
   const scopedNames = new Set(scopedBootFileNames(boot));
   if ((!scopedNames.size && !boot.modFolder) || firmware === undefined) return shared;
+  const payload = xp4Payload(card, firmware, imageMode);
+  if (payload) scopedNames.add(payload);
   const scoped = card.filter(
     (file) =>
       file.firmware?.toUpperCase() === firmware.toUpperCase() &&
@@ -215,6 +227,8 @@ export function sdBootV2Files(
   const files = bootFilesFor(card, processor, firmware, imageMode);
   if (!boot) return { files, missing: [] };
   const names = bootFileNames(boot);
+  const payload = xp4Payload(card, firmware, imageMode);
+  if (payload) names.push(payload);
   const missing = names.filter((name) => !files.some((file) => file.path === name));
   if (boot.modFolder && !files.some((file) => inModFolder(boot, file)))
     missing.push(`${boot.modFolder} mod file`);
@@ -230,7 +244,8 @@ export function conflicting(
   const folders = new Map(chosen.map(({ id }) => [sdBootV2SystemFolder(id), id]));
   const scopedOwners = new Map(
     chosen
-      .filter(({ processor }) => {
+      .filter(({ processor, id, image_mode }) => {
+        if (xp4Payload(card, id, image_mode)) return false;
         const boot = sdBootV2For(processor);
         return !!boot?.scoped?.length || boot?.modFolder !== undefined;
       })
@@ -253,6 +268,12 @@ export function conflicting(
           ) ||
           (owner !== undefined && owner !== camera.id) ||
           (scopedOwner !== undefined && scopedOwner !== camera.id) ||
+          chosen.some(
+            (other) =>
+              other.processor === camera.processor &&
+              !!xp4Payload(card, other.id, other.image_mode) !==
+                !!xp4Payload(card, camera.id, camera.image_mode),
+          ) ||
           bootFilesFor(card, camera.processor, camera.id, camera.image_mode).some(
             (file) => required.has(file.path) && required.get(file.path) !== file.sha256,
           )
@@ -323,7 +344,11 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
     return { ...file, from: 'release', ...(releaseTag === undefined ? {} : { releaseTag }) };
   };
   if (!input.cameras.length) return { files, problems: ['Choose a camera.'] };
-  if (input.cameras.length > 1 && input.cameras.some(rootFilesOnly))
+  if (
+    input.cameras.length > 1 &&
+    input.cameras.some(rootFilesOnly) &&
+    !input.cameras.every(({ id, image_mode }) => xp4Payload(input.card, id, image_mode))
+  )
     return { files, problems: ['Choose one camera for this SD card.'] };
   const rootFiles = new Map<string, string>();
   const scopedOwners = new Map<string, string>();
@@ -331,7 +356,7 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
   for (const { id, processor, image_mode } of input.cameras) {
     const boot = sdBootV2For(processor, image_mode);
     if (!boot) continue;
-    if (boot.scoped?.length) {
+    if (boot.scoped?.length && !xp4Payload(input.card, id, image_mode)) {
       const owner = scopedOwners.get(processor) ?? id;
       if (owner !== id) {
         problems.push(`Choose one ${processor} camera per SD card.`);
