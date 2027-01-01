@@ -134,7 +134,7 @@
       "assignable": false,
       "pushable": false,
       "default_function": "Slide to open or close the battery-chamber cover.",
-      "mechanical": false,
+      "mechanical": true,
       "behavior": {
         "kind": "lever"
       }
@@ -147,7 +147,7 @@
       "assignable": false,
       "pushable": false,
       "default_function": "Press to the side to release the battery.",
-      "mechanical": false,
+      "mechanical": true,
       "behavior": {
         "kind": "lever"
       }
@@ -160,7 +160,7 @@
       "assignable": false,
       "pushable": false,
       "default_function": "Adjust the viewfinder focus.",
-      "mechanical": false,
+      "mechanical": true,
       "behavior": {
         "kind": "dial",
         "motion": {
@@ -548,7 +548,7 @@
       "assignable": false,
       "pushable": true,
       "default_function": "Release the attached lens for removal.",
-      "mechanical": false,
+      "mechanical": true,
       "behavior": {
         "kind": "button"
       }
