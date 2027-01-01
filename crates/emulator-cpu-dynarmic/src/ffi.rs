@@ -84,6 +84,7 @@ pub struct DynarmicCallbacks {
     pub irq_pending: unsafe extern "C" fn(*mut c_void) -> bool,
     pub mprofile_registers: DynarmicMProfileRegisters,
     pub read_code: unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> bool,
+    pub code_page: unsafe extern "C" fn(*mut c_void, u32) -> *const u8,
     pub read: unsafe extern "C" fn(*mut c_void, u32, u32) -> u64,
     pub timed_read32: unsafe extern "C" fn(*mut c_void, u32, u64) -> u32,
     pub write: unsafe extern "C" fn(*mut c_void, u32, u32, u64),
@@ -173,6 +174,7 @@ unsafe extern "C" {
         executed: *mut u64,
     ) -> DynarmicExitReason;
     pub fn dynarmic_step(inst: *mut DynarmicInstance, executed: *mut u64) -> DynarmicExitReason;
+    pub fn dynarmic_interpret(inst: *mut DynarmicInstance, limit: u64, to_block: bool) -> u64;
     pub fn dynarmic_abort_access(inst: *mut DynarmicInstance);
     pub fn dynarmic_take_control_change(inst: *mut DynarmicInstance) -> bool;
     pub fn dynarmic_memory_control(

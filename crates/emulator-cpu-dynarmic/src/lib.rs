@@ -777,6 +777,9 @@ struct CoreShared {
     /// Every step consults every handler, as a reference for plain steps.
     #[cfg(test)]
     full_steps_only: Cell<bool>,
+    /// Translate what the interpreter would run.
+    #[cfg(test)]
+    translate_only: Cell<bool>,
     /// Runs that ended their budget in blocks of one instruction.
     #[cfg(test)]
     single_block_tails: Cell<u64>,
@@ -2507,24 +2510,25 @@ impl CoreShared {
             .map(|(_, prepared)| prepared)
     }
 
+    /// Whether a later mapping shadows part of this RAM page's first `len`
+    /// bytes.
+    fn shadowed(&self, page: &NativePage, len: u64) -> bool {
+        let span = (
+            std::ops::Bound::Excluded(page.mapped_base),
+            std::ops::Bound::Excluded(page.physical_page + len),
+        );
+        self.mappings.borrow().range(span).next().is_some()
+    }
+
     fn tracked_thumb_store_span(&self, start: u32, len: usize) -> Option<GuardedTransfer> {
         let (page, NativeAccess::Ram(pointer, canonical)) =
             self.native_page(start, len, Access::Write)?
         else {
             return None;
         };
-        let end = page.physical_page + u64::from(start & 4095) + len as u64;
-        // A later mapping can shadow part of a RAM page. The entire
-        // transfer must use this backing, even if its first word does.
-        if self
-            .mappings
-            .borrow()
-            .range((
-                std::ops::Bound::Excluded(page.mapped_base),
-                std::ops::Bound::Excluded(end),
-            ))
-            .next()
-            .is_some()
+        // The entire transfer must use this backing, even if its first word
+        // does.
+        if self.shadowed(&page, u64::from(start & 4095) + len as u64)
             || self.code_tracker.overlaps(pointer, len)
         {
             return None;
@@ -3089,7 +3093,6 @@ impl CoreShared {
             || self.invalidations.borrow().pending()
         {
             self.completed_inline_mmio.set(Some(CompletedInlineMmio {
-                address,
                 size,
                 value,
                 is_write: output.is_some(),
@@ -3347,7 +3350,6 @@ impl CoreShared {
                                             }
                                             self.completed_inline_mmio.set(Some(
                                                 CompletedInlineMmio {
-                                                    address,
                                                     size,
                                                     value,
                                                     is_write: output.is_some(),
@@ -3640,7 +3642,6 @@ pub struct Core {
 
 #[derive(Clone, Copy)]
 struct CompletedInlineMmio {
-    address: u32,
     size: usize,
     value: u64,
     is_write: bool,
@@ -3816,6 +3817,8 @@ impl Core {
             #[cfg(test)]
             full_steps_only: Cell::new(false),
             #[cfg(test)]
+            translate_only: Cell::new(false),
+            #[cfg(test)]
             single_block_tails: Cell::new(0),
             mappings: RefCell::new(BTreeMap::new()),
             last_mapping: Cell::new(None),
@@ -3916,6 +3919,7 @@ impl Core {
             irq_pending: Self::irq_pending,
             mprofile_registers: mprofile::Registers::native_fields(&mprofile),
             read_code: Self::read_code,
+            code_page: Self::code_page,
             read: Self::read,
             timed_read32: Self::timed_read32,
             write: Self::write,
@@ -4771,6 +4775,15 @@ impl Core {
             true
         } else {
             false
+        }
+    }
+
+    /// Host memory of an executable RAM page, for code read at once.
+    unsafe extern "C" fn code_page(user_data: *mut c_void, address: u32) -> *const u8 {
+        let shared = unsafe { &*user_data.cast::<CoreShared>() };
+        match shared.native_page(address, 4096, Access::Fetch) {
+            Some((page, NativeAccess::Ram(pointer, _))) if !shared.shadowed(&page, 4096) => pointer,
+            _ => std::ptr::null(),
         }
     }
 
@@ -5988,6 +6001,21 @@ impl Cpu for Core {
         let mut replay = false;
         // The rest of the run is shorter than the native block at the PC.
         let mut tail = false;
+        // The PC may lie anywhere in a block: at a run's start, and after
+        // entries that ran untranslated from there. Other native runs resume
+        // after an instruction that always ends a block.
+        let mut fresh = true;
+        // The board owns a core's instructions in Exact runs only, so
+        // Interactive runs, concurrent windows and isolated calls translate
+        // everything. In a serialized run every store the engine makes itself
+        // is one the batch would make natively.
+        let interpret = allow_batch
+            && self.model == Model::CortexA7
+            && self.board_owns_instructions.get()
+            && !self.shared.parallel_ram.get();
+        #[cfg(test)]
+        let interpret =
+            interpret && !self.shared.full_steps_only.get() && !self.shared.translate_only.get();
         let status = loop {
             if let Some(pins) = self.shared.window_pins.borrow().as_ref() {
                 let (irq, _) = pins.levels();
@@ -6083,6 +6111,19 @@ impl Cpu for Core {
                 return Ok(Exit::Stopped);
             }
             let must_step = std::mem::take(&mut replay) || tail;
+            if interpret
+                && !must_step
+                && !self.shared.device_accessed.get()
+                && std::mem::take(&mut fresh)
+            {
+                let entries =
+                    unsafe { ffi::dynarmic_interpret(self.inst, remaining().min(24), true) };
+                if entries != 0 {
+                    self.last_progress.set(self.last_progress.get() + entries);
+                    fresh = true;
+                    continue;
+                }
+            }
             if !must_step && allow_batch && !self.shared.device_accessed.get() && remaining() >= 2 {
                 let mut executed = 0;
                 self.shared.fault.replace(None);
@@ -6217,6 +6258,19 @@ impl Cpu for Core {
                     break native_exit;
                 } else if remaining() != 0 {
                     // No whole native block fits the remaining exact budget.
+                    if interpret
+                        && !self.shared.single_blocks.get()
+                        && !self.shared.device_accessed.get()
+                    {
+                        // Run the rest untranslated. Single blocks or steps
+                        // take over where the interpreter refuses.
+                        let entries =
+                            unsafe { ffi::dynarmic_interpret(self.inst, remaining(), false) };
+                        if entries != 0 {
+                            self.last_progress.set(self.last_progress.get() + entries);
+                            continue;
+                        }
+                    }
                     if self.model == Model::CortexA7
                         && !self.shared.single_blocks.get()
                         && remaining() >= 2
@@ -9530,6 +9584,7 @@ mod tests {
             (Some(Fault::FetchUnmapped), 0)
         );
         let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.shared.translate_only.set(true);
         let actual = exclusive_turns(&cpu, word, reservation);
         assert_eq!(actual, expected, "{word:#010x}");
         cpu
@@ -12873,14 +12928,15 @@ mod tests {
 
     /// Runs `program` at 0x1000 for `count` instructions, natively or one host
     /// step at a time, continuing as a board does after an early return.
-    /// Returns the outcome of the last run and everything a snapshot holds.
+    /// Returns the outcome of the last run, everything a snapshot holds and
+    /// how many device accesses were served inside a batch.
     fn run_like_a_board(
         model: Model,
         program: &[u32],
         count: u64,
         native: bool,
         prepare: &dyn Fn(&Core),
-    ) -> (Result<u64, String>, Vec<u8>) {
+    ) -> (Result<u64, String>, Vec<u8>, u64) {
         let cpu = Core::new(model).unwrap();
         cpu.map_zeroed(0, 0x4000, 7).unwrap();
         cpu.set_armv7a_owner_exclusives(true).unwrap();
@@ -12916,11 +12972,10 @@ mod tests {
                 break;
             }
         }
+        // A snapshot wants the board to own the exclusives.
+        cpu.set_armv7a_owner_exclusives(true).unwrap();
         let state = snapshot::Saved::capture(&cpu).unwrap().export().unwrap();
-        if native && count == program.len() as u64 {
-            assert!(cpu.shared.batch_accesses.get() > 10);
-        }
-        (outcome, state)
+        (outcome, state, cpu.shared.batch_accesses.get())
     }
 
     #[test]
@@ -13035,6 +13090,7 @@ mod tests {
                     };
                     let (native, stepped) = (run(true), run(false));
                     assert_eq!(native.1, stepped.1, "{model:?} {cpsr:#x}, {count}");
+                    assert!(count < program.len() as u64 || native.0.2 > 10);
                     assert_eq!(native.0.0, stepped.0.0, "{model:?} {cpsr:#x}, {count}");
                     assert!(
                         native.0.1 == stepped.0.1,
@@ -13042,6 +13098,205 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn untranslated_runs_match_steps_at_every_budget() {
+        let program = [
+            0xe3a0_4004u32, // mov r4, #4
+            0xe92d_4070,    // push {r4-r6, lr}
+            0xe1b0_00a0,    // loop: movs r0, r0, lsr #1
+            0xe0a1_1002,    // adc r1, r1, r2
+            0x5583_1000,    // strpl r1, [r3]
+            0x4593_2000,    // ldrmi r2, [r3]
+            0xe5e3_1004,    // strb r1, [r3, #4]!
+            0xe254_4001,    // subs r4, r4, #1
+            0x1aff_fff8,    // bne loop
+            0x08bd_8070,    // popeq {r4-r6, pc}
+            0xe320_f000,    // nop
+        ];
+        let prepare = |owned: bool| {
+            move |cpu: &Core| {
+                // Only runs the board serializes interpret.
+                cpu.set_armv7a_owner_exclusives(owned).unwrap();
+                cpu.set_cpsr(0x1d3).unwrap();
+                for (reg, value) in [(0, 0x8000_0006), (3, 0x2000), (13, 0x3000), (14, 0x1000)] {
+                    cpu.set_reg(reg, value);
+                }
+            }
+        };
+        for count in 1..=140 {
+            let model = Model::CortexA7;
+            let stepped = run_like_a_board(model, &program, count, false, &prepare(false));
+            for owned in [false, true] {
+                let run = run_like_a_board(model, &program, count, true, &prepare(owned));
+                assert_eq!(run.0, stepped.0, "{count} instructions, owned {owned}");
+                assert!(run.1 == stepped.1, "state after {count}, owned {owned}");
+            }
+        }
+    }
+
+    /// Every word the interpreter accepts leaves registers, flags and memory
+    /// as a single step of the JIT does, and it refuses the rest untouched.
+    #[test]
+    fn interpreted_instructions_match_translated_steps() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 16) as u32
+        };
+        // Fixed bits of each accepted form; the other bits are random.
+        let forms: &[(u32, u32)] = &[
+            (0x0e00_0010, 0x0000_0000), // data processing, shift by immediate
+            (0x0e00_0090, 0x0000_0010), // data processing, shift by register
+            (0x0e00_0000, 0x0200_0000), // data processing, immediate
+            (0x0fb0_0000, 0x0300_0000), // MOVW, MOVT
+            (0x0fff_0ff0, 0x016f_0f10), // CLZ
+            (0x0fff_fff0, 0x012f_ff10), // BX
+            (0x0fff_fff0, 0x012f_ff30), // BLX
+            (0x0fe0_f0f0, 0x0000_0090), // MUL
+            (0x0fe0_00f0, 0x0020_0090), // MLA
+            (0x0ff0_00f0, 0x0060_0090), // MLS
+            (0x0f80_00f0, 0x0080_0090), // long multiplies
+            (0x0fb0_03f0, 0x06a0_0070), // extends
+            (0x0fff_0ff0, 0x06bf_0f30), // REV
+            (0x0fff_0ff0, 0x06bf_0fb0), // REV16
+            (0x0fff_0ff0, 0x06ff_0fb0), // REVSH
+            (0x0fa0_0070, 0x07a0_0050), // bit field extracts
+            (0x0fe0_0070, 0x07c0_0010), // BFI, BFC
+            (0x0fd0_f0f0, 0x0710_f010), // SDIV, UDIV
+            (0x0e00_0000, 0x0400_0000), // word and byte transfers, immediate
+            (0x0e00_0010, 0x0600_0000), // word and byte transfers, register
+            (0x0e40_0ff0, 0x0000_00b0), // halfword transfers, register
+            (0x0e00_00f0, 0x0000_00b0), // halfword transfers
+            (0x0e00_00f0, 0x0000_00d0), // signed byte and doubleword loads
+            (0x0e00_00f0, 0x0000_00f0), // signed halfword loads, doubleword stores
+            (0x0e40_0000, 0x0800_0000), // multiple transfers
+            (0x0e00_0000, 0x0a00_0000), // branches
+            (0x0fff_ffff, 0x0320_f000), // NOP
+        ];
+        let core = || {
+            let cpu = Core::new(Model::CortexA7).unwrap();
+            cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+            cpu.map_zeroed(0x2000, 0x2000, 3).unwrap();
+            cpu
+        };
+        let mut cpu = core();
+        let mut accepted = vec![0u32; forms.len()];
+        for round in 0..forms.len() * 1_500 {
+            // A core refuses a place that keeps coming up.
+            if round % 4_000 == 3_999 {
+                cpu = core();
+            }
+            let form = round % forms.len();
+            let (mask, bits) = forms[form];
+            let condition = if next() & 3 == 0 { next() % 15 } else { 14 };
+            let word = condition << 28 | bits | (next() & !mask & 0x0fff_ffff);
+            let pc = 0x1000 + 4 * (next() % 1000);
+            cpu.write_memory(pc.into(), &word.to_le_bytes()).unwrap();
+            let memory: Vec<u8> = (0..0x400)
+                .flat_map(|_| {
+                    // Loaded words are often plausible addresses, also for the PC.
+                    let value = next();
+                    (if value & 3 == 0 {
+                        0x1000 + (value >> 8 & 0xffc)
+                    } else {
+                        value
+                    })
+                    .to_le_bytes()
+                })
+                .collect();
+            let registers: [u32; 15] = std::array::from_fn(|_| {
+                let value = next();
+                match value >> 29 {
+                    0 => value & 0xff,
+                    1 => 0x1000 + (value & 0xffc),
+                    2..=5 => (0x2400 + (value & 0x7ff)) & !3,
+                    6 => 0x2400 + (value & 0x7ff),
+                    _ => value << 3,
+                }
+            });
+            let flags = next() & 0xf000_0000 | 0xd3;
+            let run = |interpret: bool| {
+                cpu.write_memory(0x2400, &memory[..0xc00]).unwrap();
+                for (register, value) in registers.iter().enumerate() {
+                    unsafe { ffi::dynarmic_set_reg(cpu.inst, register as u32, *value) };
+                }
+                unsafe { ffi::dynarmic_set_reg(cpu.inst, 15, pc) };
+                cpu.set_cpsr(flags).unwrap();
+                let mut done = 1;
+                let status = if interpret {
+                    // Admit the data pages for native loads and stores.
+                    cpu.shared.batching.set(true);
+                    for page in [0x2000, 0x3000] {
+                        let (_, NativeAccess::Ram(pointer, _)) =
+                            cpu.shared.native_page(page, 4, Access::Write).unwrap()
+                        else {
+                            unreachable!()
+                        };
+                        cpu.shared.install_inline_page(page, pointer, Access::Write);
+                    }
+                    cpu.shared.batching.set(false);
+                    done = unsafe { ffi::dynarmic_interpret(cpu.inst, 1, false) };
+                    None
+                } else {
+                    cpu.set_loop_window(false).unwrap();
+                    cpu.run(Run {
+                        begin: pc.into(),
+                        until: None,
+                        watchdog_us: 0,
+                        instructions: Some(1),
+                    })
+                    .err()
+                    .map(|error| error.to_string())
+                };
+                let mut after = vec![0; 0x2000];
+                cpu.read_memory(0x2000, &mut after).unwrap();
+                let state: [u32; 16] = std::array::from_fn(|reg| unsafe {
+                    ffi::dynarmic_get_reg(cpu.inst, reg as u32)
+                });
+                (
+                    done,
+                    status,
+                    state,
+                    unsafe { ffi::dynarmic_get_cpsr(cpu.inst) },
+                    after,
+                )
+            };
+            let interpreted = run(true);
+            if interpreted.0 == 0 {
+                let mut unchanged = [0; 16];
+                unchanged[..15].copy_from_slice(&registers);
+                unchanged[15] = pc;
+                assert_eq!(interpreted.2, unchanged, "refused {word:#010x} at {pc:#x}");
+                assert_eq!(interpreted.3, flags, "refused {word:#010x} at {pc:#x}");
+                assert_eq!(interpreted.4[0x400..0x1000], memory[..0xc00]);
+                continue;
+            }
+            accepted[form] += 1;
+            let stepped = run(false);
+            // A run ends on the fetch behind its last instruction, which
+            // the interpreter leaves to the run as well.
+            let lands = (0x1000..0x2000).contains(&interpreted.2[15]);
+            assert_eq!(stepped.1.is_none(), lands, "stepped {word:#010x}");
+            assert_eq!(
+                interpreted.2, stepped.2,
+                "{word:#010x} at {pc:#x}, {registers:x?}"
+            );
+            assert_eq!(
+                interpreted.3, stepped.3,
+                "{word:#010x} flags from {flags:#x}, {registers:x?}"
+            );
+            assert!(
+                interpreted.4 == stepped.4,
+                "{word:#010x} memory, {registers:x?}"
+            );
+        }
+        for ((_, bits), accepted) in forms.iter().zip(accepted) {
+            assert!(accepted > 40, "form {bits:#010x} ran only {accepted} times");
         }
     }
     /// Saved state counts the writes a step counts, and the plain words a

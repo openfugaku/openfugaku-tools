@@ -122,9 +122,79 @@ fn native_turn_after_restore_uses_the_saved_table() {
     };
     let expected = run(&unicorn_a7());
     assert_eq!(expected.map(|s| s[0]), [1, 3, 2]);
-    let core = Core::new(Model::CortexA7).unwrap();
-    assert_eq!(run(&core), expected);
-    assert_eq!(core.shared.native_entries.get(), 6);
+    for (translate, native) in [(true, 6), (false, 0)] {
+        let core = Core::new(Model::CortexA7).unwrap();
+        core.shared.translate_only.set(translate);
+        assert_eq!(run(&core), expected);
+        assert_eq!(core.shared.native_entries.get(), native);
+    }
+}
+
+#[test]
+fn an_interpreted_store_can_remap_the_code_behind_it() {
+    let run = |stepping: bool| {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Exact).unwrap();
+        cpu.set_armv7a_owner_exclusives(true).unwrap();
+        cpu.map_zeroed(0, 0x104000, 7).unwrap();
+        cpu.write_register(arm::CPSR, &0xd3u32.to_le_bytes())
+            .unwrap();
+        // Two section views of the first megabyte, and one small page whose
+        // descriptor lies alone in the table at 0x8000.
+        for (address, descriptor) in [
+            (0x5000, 0x0c02u32),
+            (0x6000, 0x0c02),
+            (0x7000, 0x8001),
+            (0x8004, 0x1032),
+        ] {
+            cpu.write_memory(address, &descriptor.to_le_bytes())
+                .unwrap();
+        }
+        let store = 0xe582_1000u32; // str r1, [r2]
+        let add = |value: u32| 0xe280_0000 | value; // add r0, r0, #value
+        let code = [
+            (0x1000, [store, add(1), add(1), add(1)]),
+            (0x10_1000, [store, add(16), add(16), add(16)]),
+            (0x2000, [store, add(0), add(0), 0xeaff_fffe]),
+        ];
+        for (address, words) in code {
+            cpu.write_memory(address, &words.map(u32::to_le_bytes).concat())
+                .unwrap();
+        }
+        enable_mmu(&cpu);
+        let turn = |begin: u64, instructions| {
+            cpu.set_loop_window(true).unwrap();
+            cpu.run(Run {
+                begin,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(instructions),
+            })
+            .unwrap();
+            u64::from(cpu.reg(15))
+        };
+        // Translated code admits the table's page for native stores.
+        cpu.shared.translate_only.set(true);
+        cpu.set_reg(2, 0x4000_8010);
+        turn(0x8000_2000, 8);
+        cpu.shared.translate_only.set(stepping);
+        cpu.shared.full_steps_only.set(stepping);
+        cpu.set_reg(1, 0x0010_1032);
+        cpu.set_reg(2, 0x4000_8004);
+        let native = cpu.shared.native_entries.get();
+        if stepping {
+            let mut pc = 0xc000_1000;
+            for _ in 0..4 {
+                pc = turn(pc, 1);
+            }
+        } else {
+            turn(0xc000_1000, 4);
+            assert_eq!(cpu.shared.native_entries.get(), native);
+        }
+        (cpu.reg(0), cpu.reg(15))
+    };
+    assert_eq!(run(true), (48, 0xc000_1010));
+    assert_eq!(run(false), (48, 0xc000_1010));
 }
 
 #[test]

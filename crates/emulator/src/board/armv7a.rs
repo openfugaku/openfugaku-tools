@@ -364,6 +364,8 @@ mod tests {
         // No writes, invalidations or changes of translation context. Each
         // core accumulates a different value from its own word in shared RAM.
         const LAP: u64 = 262144;
+        // Code that seldom comes up runs without a translation.
+        const LAPS: u64 = 16;
         const PREFIX: u64 = 16384;
         let mut code = [0xe5912000u32.to_le_bytes(), 0xe0800002u32.to_le_bytes()]
             .concat()
@@ -410,14 +412,14 @@ mod tests {
                 );
             }
             board.write_physical(4096, &code).unwrap();
-            board.run_for_instructions(LAP * 4, 4096).unwrap();
-            assert_eq!(board.instruction_counts(), [LAP; 4]);
+            board.run_for_instructions(LAPS * LAP * 4, 4096).unwrap();
+            assert_eq!(board.instruction_counts(), [LAPS * LAP; 4]);
             let before = board.exit_counters();
             board.run_for_instructions(PREFIX * 4, 4096).unwrap();
             let mut registers = Vec::new();
             for (core, counters) in before.into_iter().enumerate() {
                 // The prefix was already translated. Only a capacity clear
-                // can force its translation again on this second visit.
+                // can force its translation again on this visit.
                 let after = board.cpu(core).unwrap().exit_counters().unwrap();
                 let repeated =
                     after["block_translations"] - counters.unwrap()["block_translations"];
@@ -431,7 +433,7 @@ mod tests {
                 }
                 assert_eq!(
                     board.read_register(core, arm::CORE[0]).unwrap(),
-                    ((LAP + PREFIX) / 2 - 1) * (core as u64 + 1) + 1
+                    ((LAPS * LAP + PREFIX) / 2 - LAPS) * (core as u64 + 1) + LAPS
                 );
             }
             (registers, board.instruction_counts(), board.now())
