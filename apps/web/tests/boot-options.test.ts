@@ -6,6 +6,7 @@ import xe4 from '../../../catalog/bodies/xe4/controls.json';
 import xe5 from '../../../catalog/bodies/xe5/controls.json';
 import xm5 from '../../../catalog/bodies/xm5/controls.json';
 import xt10 from '../../../catalog/bodies/xt10/controls.json';
+import xt50 from '../../../catalog/bodies/xt50/controls.json';
 import { bootCombination, panelBootCombos } from '../src/cameras/boot-options';
 import { serviceModeEntry } from '../src/dev-tools/service-mode-entry';
 
@@ -55,5 +56,12 @@ test('X-E4 enters service mode with the focus lever up and the shutter fully pre
   expect(bootCombination(xe4 as PhysicalControls, 'service')).toEqual({
     usb: true,
     hold: [{ id: 'focus_stick.up' }, { id: 'shutter_button', stage: 'full' }],
+  });
+});
+
+test('X-T50 service mode uses USB, the rear command dial and a full shutter press', () => {
+  expect(bootCombination(xt50 as PhysicalControls, 'service')).toEqual({
+    usb: true,
+    hold: [{ id: 'rear_command_dial.press' }, { id: 'shutter_button', stage: 'full' }],
   });
 });
