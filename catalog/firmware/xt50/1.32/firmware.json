@@ -181,7 +181,7 @@
     }
   },
   "picture_calibration": {
-    "card_raw_level_gain": 0.59,
+    "card_raw_level_gain": 0.56,
     "card_raw_shading": [
       0.0021,
       -0.0002,

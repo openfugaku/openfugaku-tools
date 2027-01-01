@@ -51,8 +51,9 @@
 //! colour model of `super::colour`: every stage of it reads the words this run programs (the
 //! gain row, the group 13 wrapper enabled in the film-1/4 develop only, the extra-colour bank
 //! of the film-9/11/12 develop, the selective-colour block of the film-1/4 develop, the 9 x 9
-//! luma low-pass enabled in the film-12 ACROS develop, the first-set 3D table selector and the
-//! radial lens-shading table), with the bilinear same-colour demosaic and its colour-ratio
+//! luma low-pass enabled in the film-12 ACROS develop, the first-set 3D table selector, the
+//! radial lens-shading table and the forward white-balance gains `0xffd050d8` / `0xffd050dc`),
+//! with the bilinear same-colour demosaic and its colour-ratio
 //! refinement. The body's catalog calibration (`picture_calibration`, [`super::colour::CardRawCalibration`])
 //! adds the level gain of the card RAW and the quadratic shading field the run uses when it
 //! programs no radial table; a firmware without one runs the neutral calibration. Every other
@@ -1409,13 +1410,18 @@ fn rifp_lines(
             (usize::from(r.phase.0) + (offset / r.pitch) as usize) % tile,
             (usize::from(r.phase.1) + sample as usize) % tile,
         );
+        let card_wb = card_raw.then(|| super::colour::forward_wb(word)).flatten();
+        let response = |exposure| match card_wb {
+            Some(levels) => xtrans::Response::daylight(levels, exposure),
+            None => xtrans::Response::xt5(exposure),
+        };
         let raw = if packed12 {
             xtrans::Raw::packed12(&bytes, pitch, width, lines, phase, r.cfa)
         } else {
             xtrans::Raw::new(&bytes, pitch, width, lines, phase, r.cfa)
         }
         .map_err(|e| format!("{}: {e}", geometry()))?
-        .with_response(xtrans::Response::xt5(r.exposure));
+        .with_response(response(r.exposure));
         // The colour path words of this run (RIFP sub-block pages); a path the firmware left
         // at the declared law keeps the declared development.
         let path = super::colour::ColourPath::from_words(word);
@@ -1481,15 +1487,11 @@ fn rifp_lines(
         } else if path.shading.is_some() {
             (
                 None,
-                Some(super::colour::linear_levels_unclipped(
-                    &xtrans::Response::xt5(1.0),
-                )),
+                Some(super::colour::linear_levels_unclipped(&response(1.0))),
             )
         } else {
             (
-                Some(super::colour::linear_levels(&xtrans::Response::xt5(
-                    r.exposure,
-                ))),
+                Some(super::colour::linear_levels(&response(r.exposure))),
                 None,
             )
         };
@@ -4562,5 +4564,101 @@ mod tests {
         let neutral_on = card_raw_line(&template, &on, None, NEUTRAL, line_bytes);
         let neutral_plain = card_raw_line(&template, &words, None, NEUTRAL, line_bytes);
         assert_ne!(neutral_on, neutral_plain);
+    }
+
+    /// A card-RAW develop reads the firmware's forward white-balance gains (`0xffd050d8` /
+    /// `0xffd050dc`, `[G, R, B]`): X-T5 daylight `[302, 647, 460]` is bit-identical to the
+    /// absent-word fallback, traced X-T50 `DSCF0801.RAF` words `[302, 684, 553]` shift the
+    /// developed chroma (with or without a calibration), and a sensor-recorded still RAW
+    /// ignores the card-RAW forward WB words.
+    #[test]
+    fn card_raw_develop_applies_forward_wb() {
+        let (width, lines, pitch) = (24usize, 12usize, 64usize);
+        let mut template = vec![0u8; 0x10000];
+        // A uniform raw frame where red/green/blue sites share the same mid-tone sample so
+        // changing R/G and B/G multipliers visibly shifts chroma.
+        for y in 0..lines {
+            for x in 0..width {
+                let value = 3000u16;
+                let i = y * pitch + 2 * x;
+                template[i..i + 2].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        let mut words = std::collections::BTreeMap::new();
+        for (offset, value) in [
+            (0x08, 0x1122_0000u32),
+            (0x0c, RAM as u32),
+            (0x1c, pitch as u32),
+            (0x20, (lines as u32) << 16 | width as u32),
+            (0x40, (RAM + 0x1000) as u32),
+            (0x50, 2 * width as u32),
+            (0x4004, 0x000c_0e06),
+        ] {
+            words.insert(offset, value);
+        }
+        set_gain_row_words(&mut words, &FILM1_GAIN_ROW);
+        let line_bytes = 4 * width / 2;
+
+        let fallback = card_raw_line(&template, &words, None, TEST_CALIBRATION, line_bytes);
+
+        // X-T5 daylight gains [302, 647, 460] match the fallback bit for bit.
+        let mut daylight = words.clone();
+        daylight.insert(0x30d8, 0x0287_012e);
+        daylight.insert(0x30dc, 0x0000_01cc);
+        assert_eq!(
+            card_raw_line(&template, &daylight, None, TEST_CALIBRATION, line_bytes),
+            fallback
+        );
+
+        // Traced X-T50 DSCF0801.RAF words [302, 684, 553]: higher R/G and B/G raise Cb and Cr.
+        let mut traced = words.clone();
+        traced.insert(0x30d8, 0x02ac_012e);
+        traced.insert(0x30dc, 0x0000_0229);
+        let wb_cal = card_raw_line(&template, &traced, None, TEST_CALIBRATION, line_bytes);
+        assert_ne!(wb_cal, fallback);
+        assert!(
+            wb_cal[2] > fallback[2] && wb_cal[3] > fallback[3],
+            "higher B/G and R/G should raise Cb/Cr: fallback {:?} vs wb {:?}",
+            &fallback[..4],
+            &wb_cal[..4]
+        );
+
+        // Neutral calibration (no shading field, linear_levels path) applies forward WB too.
+        let neutral_fallback = card_raw_line(&template, &words, None, NEUTRAL, line_bytes);
+        let neutral_wb = card_raw_line(&template, &traced, None, NEUTRAL, line_bytes);
+        assert_ne!(neutral_wb, neutral_fallback);
+        assert!(neutral_wb[2] > neutral_fallback[2] && neutral_wb[3] > neutral_fallback[3]);
+
+        // A sensor-recorded still RAW (`raw.is_some()`) ignores the forward WB words so
+        // synthetic captures still invert `Response::xt5` cleanly.
+        let still_raw = Some(StillRaw {
+            address: RAM,
+            pitch: pitch as u64,
+            width: width as u32,
+            lines: lines as u32,
+            packed12: false,
+            phase: (0, 0),
+            cfa: xtrans::Cfa::XTrans,
+            exposure: 1.0,
+        });
+        let run_still = |w: &std::collections::BTreeMap<u64, u32>| {
+            let mut host = RecordingHost {
+                ram_base: RAM,
+                ram: template.clone(),
+                ..Default::default()
+            };
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            rifp_run_with_lut(
+                &mut cx,
+                |o| w.get(&o).copied().unwrap_or(0),
+                still_raw,
+                xtrans::Cfa::XTrans,
+                None,
+                TEST_CALIBRATION,
+            )
+            .unwrap();
+            host.ram[0x1000..0x1000 + line_bytes].to_vec()
+        };
+        assert_eq!(run_still(&traced), run_still(&words));
     }
 }

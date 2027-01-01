@@ -102,6 +102,14 @@
 //!   two interleaved Q11 curves at `r^2 = k / 12` on the sensor frame, the two halves averaged
 //!   into one field. The firmware programs a different table per focal length. Inert when the
 //!   words are zero.
+//! * Forward white-balance gains, 0xffd050d8 (bits 14..0 = green, bits 30..16 = red) and
+//!   0xffd050dc (bits 14..0 = blue) ([`forward_wb`]): three 15-bit unsigned gains (`[S]`
+//!   X-T50 1.32 `0x02fcdeb0` / `0x02fcdf28` called from `0x02fcc588` / `0x02fcc5a0`, between
+//!   pivot `0xffd050d4` and clip `0xffd050e0`). For a card-RAW develop the firmware programs
+//!   the shot's `WB_GRBLevels` (with any RAW-conversion `CB_R` / `CB_B` white-balance shift)
+//!   here; when all three channels are non-zero the card-RAW develop builds
+//!   [`xtrans::Response::daylight`] from them instead of the fixed X-T5 daylight gains
+//!   `[302, 647, 460]`. Inert when any channel is zero.
 //!
 //! # What a run does
 //!
@@ -180,6 +188,26 @@ impl CardRawCalibration {
     pub fn exposure(&self) -> f64 {
         1.0 / self.level_gain
     }
+}
+
+/// RIFP word offset (from `0xffd02000`) of the firmware's forward white-balance gains
+/// (`0xffd050d8`: bits 14..0 = green, bits 30..16 = red; `0xffd050dc`: bits 14..0 = blue;
+/// 15-bit unsigned each).
+pub const FORWARD_WB_GAINS: u64 = 0x30d8;
+
+/// Parse the forward white-balance gains ([`FORWARD_WB_GAINS`]) from the RIFP words `word`
+/// (offsets from `0xffd02000`) as `[green, red, blue]` — the order
+/// [`xtrans::Response::daylight`] takes. Returns `None` when any of the three 15-bit
+/// unsigned channels is zero (a develop that programs no forward WB words).
+pub fn forward_wb(word: impl Fn(u64) -> u32) -> Option<[u16; 3]> {
+    let rg = word(FORWARD_WB_GAINS);
+    let g = (rg & 0x7fff) as u16;
+    let r = ((rg >> 16) & 0x7fff) as u16;
+    let b = (word(FORWARD_WB_GAINS + 4) & 0x7fff) as u16;
+    if g == 0 || r == 0 || b == 0 {
+        return None;
+    }
+    Some([g, r, b])
 }
 
 /// RIFP word offset (from `0xffd02000`) of the firmware's focal/lens-dependent radial
@@ -4090,5 +4118,35 @@ mod tests {
         assert!(!disabled.enabled());
         assert_eq!(disabled.apply([40, 200, 150]), [40, 200, 150]);
         assert_eq!(disabled.pair(40, 90, 200, 150), (40, 90));
+    }
+
+    #[test]
+    fn forward_wb_parses_the_rifp_words() {
+        let get = |words: &BTreeMap<u64, u32>| forward_wb(|o| words.get(&o).copied().unwrap_or(0));
+        // Absent or partial words return None.
+        assert_eq!(get(&BTreeMap::new()), None);
+        assert_eq!(get(&BTreeMap::from([(0x30d8, 0x02ac_012e)])), None);
+        assert_eq!(
+            get(&BTreeMap::from([(0x30d8, 0x02ac_0000), (0x30dc, 0x0229)])),
+            None
+        );
+        assert_eq!(
+            get(&BTreeMap::from([(0x30d8, 0x0000_012e), (0x30dc, 0x0229)])),
+            None
+        );
+        // Traced X-T50 1.32 reference card-RAW words (DSCF0801.RAF): G=302, R=684, B=553.
+        let traced = BTreeMap::from([(0x30d8, 0x02ac_012e), (0x30dc, 0x0000_0229)]);
+        assert_eq!(get(&traced), Some([302, 684, 553]));
+        // 15-bit fields: bit 15 and bit 31 are masked out.
+        let masked = BTreeMap::from([(0x30d8, 0x82ac_812e), (0x30dc, 0xffff_8229)]);
+        assert_eq!(get(&masked), Some([302, 684, 553]));
+        // X-T5 daylight gains [302, 647, 460] match Response::xt5 exactly.
+        let xt5_daylight = BTreeMap::from([(0x30d8, 0x0287_012e), (0x30dc, 0x0000_01cc)]);
+        let levels = get(&xt5_daylight).unwrap();
+        assert_eq!(levels, [302, 647, 460]);
+        assert_eq!(
+            xtrans::Response::daylight(levels, 1.0),
+            xtrans::Response::xt5(1.0)
+        );
     }
 }

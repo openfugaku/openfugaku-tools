@@ -1619,7 +1619,7 @@ mod tests {
             .picture_calibration
             .as_ref()
             .expect("xt50-132 picture_calibration");
-        assert_eq!(calibration.card_raw_level_gain, 0.59);
+        assert_eq!(calibration.card_raw_level_gain, 0.56);
         assert_eq!(
             calibration.card_raw_shading,
             Some([0.0021, -0.0002, 0.276, 0.0205, -0.0086])
