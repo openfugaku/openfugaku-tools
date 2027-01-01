@@ -1,4 +1,5 @@
-import { For } from 'solid-js';
+import { For, Show } from 'solid-js';
+import { bodyPages } from '../bodies/routes';
 import { releaseNoteFeature } from '../docs/manual-data';
 import { ManualFeatureLink } from '../ui/ManualFeatureLink';
 
@@ -48,7 +49,7 @@ function Inline(props: { text: string; depth?: number }) {
   );
 }
 type Block =
-  | { kind: 'heading' | 'paragraph' | 'code'; text: string }
+  | { kind: 'title' | 'heading' | 'paragraph' | 'code'; text: string }
   | { kind: 'list'; ordered: boolean; items: string[] };
 export function noteBlocks(text: string, title?: string): Block[] {
   const blocks: Block[] = [];
@@ -61,7 +62,10 @@ export function noteBlocks(text: string, title?: string): Block[] {
       while (++i < lines.length && !lines[i].trim().startsWith('```')) code.push(lines[i]);
       blocks.push({ kind: 'code', text: code.join('\n') });
     } else if (/^#{1,6}\s/.test(line)) {
-      blocks.push({ kind: 'heading', text: line.replace(/^#{1,6}\s+/, '') });
+      blocks.push({
+        kind: /^#\s/.test(line) ? 'title' : 'heading',
+        text: line.replace(/^#{1,6}\s+/, ''),
+      });
     } else {
       const item = /^(?:[-*+] |\d+\. )(.*)/.exec(line);
       const previous = blocks.at(-1);
@@ -82,19 +86,69 @@ export function noteBlocks(text: string, title?: string): Block[] {
     }
   }
   const first = blocks[0];
-  if (title && first?.kind === 'heading') {
+  if (title && (first?.kind === 'title' || first?.kind === 'heading')) {
     const normalize = (heading: string) =>
       heading.toLowerCase().replace(/^fujimod v(?=\d)/, 'fujimod ');
     if (normalize(first.text) === normalize(title)) blocks.shift();
   }
   return blocks;
 }
+const cameraNames: ReadonlySet<string> = new Set(bodyPages.map(({ model }) => model));
+const cameraList = (text: string) => {
+  const names = text.split(', ');
+  return names.every((name) => cameraNames.has(name)) ? names : undefined;
+};
+/** A list this short reads better whole. */
+const ungroupedItems = 12;
+
+/** Split a long list by the cameras its items name at the end, most cameras first.
+ * Each item stays in one group; undefined when there is nothing to split. */
+export function cameraGroups(items: readonly string[], all = 'All cameras') {
+  if (items.length <= ungroupedItems) return;
+  const groups = new Map<string, { cameras: string; size: number; items: string[] }>();
+  for (const item of items) {
+    const suffix = / \(([^()]+)\)$/.exec(item);
+    const names = suffix ? cameraList(suffix[1]) : undefined;
+    const cameras = names ? suffix![1] : all;
+    let group = groups.get(cameras);
+    if (!group) {
+      group = { cameras, size: names?.length ?? Infinity, items: [] };
+      groups.set(cameras, group);
+    }
+    group.items.push(names ? item.slice(0, suffix!.index) : item);
+  }
+  if (groups.size < 2) return;
+  return [...groups.values()].sort((a, b) => b.size - a.size);
+}
+
+function Items(props: { items: readonly string[] }) {
+  return (
+    <ul>
+      <For each={props.items}>
+        {(item) => (
+          <li>
+            <Inline text={item} />
+          </li>
+        )}
+      </For>
+    </ul>
+  );
+}
+
 export function ReleaseNotes(props: { text: string; title?: string }) {
+  // A single build opens with the cameras that its unmarked items are for.
+  const scope = () => /^Cameras: (.+)\.$/m.exec(props.text)?.[1];
   return (
     <div class="release-notes">
       <For each={noteBlocks(props.text, props.title)}>
         {(block) => {
           switch (block.kind) {
+            case 'title':
+              return (
+                <h3>
+                  <Inline text={block.text} />
+                </h3>
+              );
             case 'heading':
               return (
                 <h4>
@@ -125,15 +179,23 @@ export function ReleaseNotes(props: { text: string; title?: string }) {
                   </For>
                 </ol>
               ) : (
-                <ul>
-                  <For each={block.items}>
-                    {(item) => (
-                      <li>
-                        <Inline text={item} />
-                      </li>
-                    )}
-                  </For>
-                </ul>
+                <Show
+                  when={cameraGroups(block.items, scope())}
+                  fallback={<Items items={block.items} />}
+                >
+                  {(groups) => (
+                    <For each={groups()}>
+                      {(group) => (
+                        <details class="camera-changes">
+                          <summary>
+                            {group.cameras} <span>{group.items.length}</span>
+                          </summary>
+                          <Items items={group.items} />
+                        </details>
+                      )}
+                    </For>
+                  )}
+                </Show>
               );
           }
         }}

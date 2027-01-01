@@ -7,7 +7,8 @@ import { cameraProgress } from '../ui/catalog-progress';
 import generations from '../../devices/generations.generated.json';
 import releaseBodies from '../../devices/release-bodies.generated.json';
 import { ReleaseNotes } from '../cameras/ReleaseNotes';
-import { loadLiveReleases, releaseData, releaseDate } from '../release-data';
+import { loadLiveReleases, releaseData, releaseDate, releaseHistory } from '../release-data';
+import { groupNotes, groupReleases } from '../releases/days';
 import { manualMenus } from '../docs/manual-routes';
 import { releasePath } from '../patch/releases';
 import { FeatureReels } from './FeatureReels';
@@ -21,6 +22,16 @@ const nextRelease: ReadonlySet<string> = new Set(releaseBodies);
 export default function Home() {
   // A release's notes can run to thousands of lines, so they render only once opened.
   const [notesOpened, setNotesOpened] = createSignal(false);
+  // The same entry as the release page: every build of the newest release's day.
+  const latest = createMemo(() => {
+    const current = releaseData().current;
+    return (
+      current &&
+      groupReleases(releaseHistory()).find((group) =>
+        group.builds.some((build) => build.version === current.version),
+      )
+    );
+  });
   onSettled(() => {
     void loadLiveReleases();
   });
@@ -33,18 +44,18 @@ export default function Home() {
             <ReleasePersonalNote />
             <FeatureReels recipeCount={recipeCatalog(state.release?.sd_card_files).length} />
             <section class="home-release">
-              <Show when={releaseData().current}>
+              <Show when={latest()}>
                 {(release) => (
                   <h2 class="home-release-title">
                     Fujimod {release().version}
-                    <time datetime={release().publishedAt}>
-                      {releaseDate.format(new Date(release().publishedAt))}
+                    <time datetime={release().date}>
+                      {releaseDate.format(new Date(release().date))}
                     </time>
                   </h2>
                 )}
               </Show>
               <SdBootV2Download release={state.release} catalog={state.catalog.firmwares} />
-              <Show when={releaseData().current}>
+              <Show when={latest()}>
                 {(release) => (
                   <article class="home-release-notes">
                     <ReleaseHighlights version={release().version} />
@@ -57,7 +68,7 @@ export default function Home() {
                       <Show when={notesOpened()}>
                         <ReleaseNotes
                           title={`Fujimod ${release().version}`}
-                          text={release().notes}
+                          text={groupNotes(release())}
                         />
                       </Show>
                     </details>

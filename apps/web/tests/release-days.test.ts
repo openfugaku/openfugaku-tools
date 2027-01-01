@@ -1,5 +1,11 @@
 import { expect, test } from 'vite-plus/test';
-import { buildDownloadPath, dailyNotes, groupReleases, releaseDay } from '../src/releases/days';
+import {
+  buildDownloadPath,
+  dailyNotes,
+  groupNotes,
+  groupReleases,
+  releaseDay,
+} from '../src/releases/days';
 import { releasePath } from '../src/patch/releases';
 import type { SiteRelease } from '../src/site-releases';
 
@@ -64,4 +70,19 @@ test('timeline links select exact builds without redirecting asset URLs to the f
   expect(buildDownloadPath(first)).toBe('/releases/2026.12.31/?build=2026.12.31#installation');
   expect(buildDownloadPath(second)).toBe('/releases/2026.12.31/?build=2026.12.31.2#installation');
   expect(releasePath(second.version)).toBe('/releases/2026.12.31.2/');
+});
+
+test('an introduction with its own title comes before the other builds', () => {
+  const introduction = {
+    ...second,
+    version: day + '.3',
+    models: ['X-T20'],
+    notes: '# First release for the X-T20\n\n## Features\n\n- LUTs',
+  };
+  const notes = dailyNotes(groupReleases([second, introduction, first])[0]);
+  expect(notes.startsWith(introduction.notes + '\n\n# Changes since the last release\n\n## ')).toBe(
+    true,
+  );
+  expect(notes).toContain('- Settings persist. (X70, X-E2, X-E2S)');
+  expect(groupNotes(groupReleases([introduction])[0])).toBe(introduction.notes);
 });

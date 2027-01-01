@@ -57,9 +57,16 @@ export function buildDownloadPath(build: SiteRelease) {
 
 const sections = ["What's new", 'Fixed', 'What to test'];
 
-/** Only combine lists in the publisher's notes format. Keep other Markdown intact. */
+/** The notes both the home page and the release page show for an entry. */
+export function groupNotes(group: ReleaseGroup) {
+  return releaseDay(group.version) ? dailyNotes(group) : group.builds[0].notes;
+}
+
+/** Only combine lists in the publisher's notes format. Keep other Markdown intact.
+ * A build whose notes have their own title, such as a camera's first release, comes first. */
 export function dailyNotes(group: ReleaseGroup) {
   const notes = new Map<string, Map<string, Set<string>>>();
+  const introductions: string[] = [];
   const extra: string[] = [];
   for (const build of group.builds) {
     const lines = build.notes
@@ -69,6 +76,10 @@ export function dailyNotes(group: ReleaseGroup) {
       .filter(Boolean);
     if (lines[0] === '# Fujimod ' + build.version) lines.shift();
     if (!lines.length) continue;
+    if (lines[0].startsWith('# ')) {
+      introductions.push(build.notes.trim());
+      continue;
+    }
     const cameras = /^Cameras: (.+)\.$/.exec(lines[0]);
     const models = cameras ? cameras[1].split(', ') : (build.models ?? []);
     if (cameras) lines.shift();
@@ -113,5 +124,7 @@ export function dailyNotes(group: ReleaseGroup) {
     });
     blocks.push('## ' + section + '\n\n' + items.join('\n'));
   }
-  return [...blocks, ...extra].join('\n\n');
+  const changes = [...blocks, ...extra];
+  if (introductions.length && changes.length) changes.unshift('# Changes since the last release');
+  return [...introductions, ...changes].join('\n\n');
 }

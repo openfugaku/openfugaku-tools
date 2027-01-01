@@ -113,6 +113,15 @@ footer a {
   color: var(--dim);
   font-size: 13px;
 }
+.home-release-notes .release-notes h3 {
+  margin: 32px 0 8px;
+  color: #eee;
+  font-size: 19px;
+  line-height: 1.3;
+}
+.home-release-notes .release-notes h3:first-child {
+  margin-top: 16px;
+}
 .home-release-notes ul {
   padding-left: 18px;
 }
@@ -182,6 +191,20 @@ footer a {
 }
 .home-release-notes details[open] > summary::after {
   transform: rotate(45deg);
+}
+.home-release-notes .camera-changes summary {
+  gap: 12px;
+  min-height: 44px;
+  border-top: none;
+  font-size: 14px;
+}
+.home-release-notes .camera-changes summary span {
+  margin-left: auto;
+  color: var(--dim);
+  font-weight: 400;
+}
+.home-release-notes .camera-changes ul {
+  margin: 12px 0;
 }
 @media (max-width: 900px) {
   .home-release {
