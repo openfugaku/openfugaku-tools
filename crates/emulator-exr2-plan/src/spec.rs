@@ -280,6 +280,15 @@ pub enum Model {
         phase_edges: Option<String>,
         frame_period: Option<String>,
     },
+    /// EXR image input's sensor commands and frame timing: publishes the exposure and phase edge 0.
+    ExrSensorControl {
+        options: serde_json::Value,
+        exposure: String,
+        edges: String,
+        /// The scene input a still readout samples.
+        #[serde(default)]
+        images: Option<String>,
+    },
     DisplayTiming {
         options: serde_json::Value,
         clock: String,
@@ -498,6 +507,9 @@ pub enum Model {
         frames: String,
         images: String,
         grid: Option<String>,
+        /// Parameter wire that receives this block's parameter page.
+        #[serde(default)]
+        shared_parameters: Option<String>,
     },
     PhaseDetection {
         options: serde_json::Value,
@@ -551,6 +563,18 @@ pub enum Model {
         options: serde_json::Value,
         irq: fujimod_emulator_devices::exr2::irq_routes::Irq,
     },
+    /// EXR packed 4:2:2 image resizer at one register page.
+    ExrResizer {
+        options: serde_json::Value,
+        irq: fujimod_emulator_devices::exr2::irq_routes::Irq,
+    },
+    /// One EXR still image engine; options name which and carry its register stand-in.
+    ExrStillEngine {
+        options: serde_json::Value,
+        /// The page with the white balance, shared by the statistics block.
+        #[serde(default)]
+        white_balance: Option<String>,
+    },
     /// EXR Pro JPEG codec page and its DMA page; options carry both bases and both interrupts.
     ExrProJpeg {
         options: serde_json::Value,
@@ -593,6 +617,7 @@ impl Model {
             Model::VectorGpu { .. } => "vector-gpu",
             Model::Nand { .. } => "nand",
             Model::ExternalFrames { .. } => "external-frames",
+            Model::ExrSensorControl { .. } => "exr-sensor-control",
             Model::DisplayTiming { .. } => "display-timing",
             Model::Dram { .. } => "dram",
             Model::DramPhy { .. } => "dram-phy",
@@ -641,6 +666,8 @@ impl Model {
             Model::RawStatistics { .. } => "raw-statistics",
             Model::StillProcessor { .. } => "still-processor",
             Model::Scaler { .. } => "scaler",
+            Model::ExrResizer { .. } => "exr-resizer",
+            Model::ExrStillEngine { .. } => "exr-still-engine",
             Model::Warp { .. } => "warp",
             Model::AvcCodec { .. } => "avc-codec",
             Model::ImageTransfer { .. } => "image-transfer",

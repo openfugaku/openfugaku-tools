@@ -49,6 +49,9 @@ pub enum Parts {
         stationary: bool,
         status: Vec<register_status::Options>,
         commands: Vec<command_registers::Options>,
+        /// The command-register part whose registers 0..4 feed the lens bridge.
+        #[serde(default)]
+        bridge_address: Option<u8>,
     },
     Secondary(Box<Secondary>),
 }
@@ -195,6 +198,7 @@ impl Options {
                 stationary,
                 status,
                 commands,
+                bridge_address,
             } => {
                 let addresses = sensor_address
                     .into_iter()
@@ -208,6 +212,11 @@ impl Options {
                     || model.profile == Some(Profile::RegisterStatus)
                         && (status.is_empty() && commands.is_empty() || topology.is_none())
                     || !commands.is_empty() && model.profile != Some(Profile::RegisterStatus)
+                    || bridge_address.is_some_and(|a| {
+                        !commands.iter().any(|c| {
+                            c.address == a && (0..4).all(|r| c.write_masks.get(r).is_some())
+                        })
+                    })
                     || u16::from(prefix_high) != heartbeat_register >> 8
                     || sensor_fields.iter().any(|&f| f > 255)
                     || sensor_fields.iter().copied().collect::<BTreeSet<_>>().len()
@@ -218,6 +227,7 @@ impl Options {
                 {
                     return Err("invalid primary I2C attached-part inputs".into());
                 }
+                model.secondary.bridge_address = bridge_address;
                 let status = status
                     .into_iter()
                     .map(|o| register_status::RegisterStatus::new(o, register_status::Wiring))
