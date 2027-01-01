@@ -66,7 +66,7 @@ test('each feature leads to an existing chapter and any named section exists', (
 });
 
 test('the download list follows the release manifest, independently of development progress', () => {
-  const rows = bodyFeatures(['film-sims', 'clarity', 'sd-boot-v2-runtime'], {
+  const rows = bodyFeatures('Example', ['film-sims', 'clarity', 'sd-boot-v2-runtime'], {
     firmware_id: 'example',
     model: 'Example',
     version: '1.00',
@@ -113,5 +113,12 @@ test('the download list follows the release manifest, independently of developme
       .map((f) => f.id)
       .sort(),
   ).toEqual(['film_grain', 'halation']);
-  expect(bodyFeatures([])).toEqual([]);
+  expect(bodyFeatures('Example', [])).toEqual([]);
+});
+
+test('a feature limited to some cameras is not listed for another camera with its mod', () => {
+  const ids = (model: string) =>
+    bodyFeatures(model, ['matte', 'pixel-shift']).map((feature) => feature.id);
+  expect(ids('X-T4')).toEqual(expect.arrayContaining(['matte', 'pixel_shift', 'focus_stack']));
+  expect(ids('X70')).toEqual(['pixel_shift']);
 });

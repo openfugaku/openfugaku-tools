@@ -4419,12 +4419,36 @@
           "media": null
         },
         {
+          "title": "Fast Clarity",
+          "markdown": "Finish photographs with CLARITY several times faster, with the same picture, in bursts too. With HALATION on as well, its glow is drawn faster. CLARITY REVIEW chooses whether the image review waits for the effect.\n\nMenu: **IMAGE QUALITY SETTING > CLARITY**",
+          "cameras": [
+            "X-T4"
+          ],
+          "anchor": "fast-clarity"
+        },
+        {
+          "title": "PHOTO BORDER",
+          "markdown": "Add a white, black or gray border to saved JPEG photographs. Choose its size and the shape of the finished picture.\n\nMenu: **IMAGE QUALITY SETTING > PHOTO BORDER**",
+          "cameras": [
+            "X-T4"
+          ],
+          "anchor": "photo-border"
+        },
+        {
           "title": "PIXEL SHIFT",
           "markdown": "One press takes 20 photos with half-pixel sensor moves between them, for a program on a computer to merge.\n\nSTART chooses the position of the drive dial, ADV. or HDR, at which the shutter button takes a set. PIXEL SHIFT and FOCUS STACK can also be put on any function button.\n\nMenu: **SHOOTING SETTING > PIXEL SHIFT**",
           "cameras": [
             "X-T4"
           ],
           "anchor": "pixel-shift"
+        },
+        {
+          "title": "FOCUS STACK",
+          "markdown": "Take a PIXEL SHIFT set at each of 2 to 30 focus positions, or from a near point to a far one, for focus stacking on a computer. The lens must be in manual focus.\n\nMenu: **SHOOTING SETTING > PIXEL SHIFT > FOCUS STACK**",
+          "cameras": [
+            "X-T4"
+          ],
+          "anchor": "focus-stack"
         }
       ]
     },
@@ -8970,7 +8994,7 @@
         },
         {
           "title": "Faster Electronic Level",
-          "markdown": "Sample the electronic level every 20 ms with a three-sample median, so the line follows a tilt sooner.\n\nMenu: **SYSTEM CHANGES**",
+          "markdown": "Sample the electronic level every 20 ms with a three-sample median, so the line follows a tilt sooner.",
           "cameras": [
             "X-T20"
           ],
@@ -13529,6 +13553,16 @@
         "thanks": []
       }
     },
+    "matte": {
+      "cameras": [
+        "X-T4"
+      ],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
     "recipes": {
       "cameras": [
         "X-E2",
@@ -13943,6 +13977,16 @@
         "thanks": []
       }
     },
+    "fast_clarity": {
+      "cameras": [
+        "X-T4"
+      ],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
     "open_gate": {
       "cameras": [
         "X-T4"
@@ -13954,6 +13998,16 @@
       }
     },
     "pixel_shift": {
+      "cameras": [
+        "X-T4"
+      ],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      }
+    },
+    "focus_stack": {
       "cameras": [
         "X-T4"
       ],
@@ -14095,6 +14149,10 @@
     "menu_theme": {
       "page": "menu-style"
     },
+    "matte": {
+      "page": "image-size-and-image-quality",
+      "anchor": "photo-border"
+    },
     "recipes": {
       "page": "edit-save-custom-setting",
       "anchor": "shooting-menu--edit-save-custom-setting"
@@ -14219,6 +14277,10 @@
       "page": "film-simulation",
       "anchor": "lut-live-preview"
     },
+    "fast_clarity": {
+      "page": "image-size-and-image-quality",
+      "anchor": "fast-clarity"
+    },
     "open_gate": {
       "page": "movie-recording",
       "anchor": "open-gate"
@@ -14226,6 +14288,10 @@
     "pixel_shift": {
       "page": "image-size-and-image-quality",
       "anchor": "pixel-shift"
+    },
+    "focus_stack": {
+      "page": "image-size-and-image-quality",
+      "anchor": "focus-stack"
     },
     "supersampling": {
       "page": "movie-recording",

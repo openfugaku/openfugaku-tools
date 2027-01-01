@@ -792,6 +792,24 @@
       }
     },
     {
+      "id": "focus_stack",
+      "group": "photography",
+      "icon": "bracket",
+      "title": "FOCUS STACK",
+      "path": ["SHOOTING SETTING", "PIXEL SHIFT"],
+      "summary": "Take a PIXEL SHIFT set at each of 2 to 30 focus positions, or from a near point to a far one, for focus stacking on a computer. The lens must be in manual focus.",
+      "card": null,
+      "attached": false,
+      "media_cards": [],
+      "controls": [],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      },
+      "cameras": ["X-T4"]
+    },
+    {
       "id": "framing_guideline",
       "group": "photography",
       "icon": "mod-shape-guideline-item",
@@ -1004,23 +1022,6 @@
       }
     },
     {
-      "id": "open_gate",
-      "group": "videography",
-      "icon": "movie",
-      "title": "Open Gate",
-      "path": ["MOVIE SETTING", "MOVIE MODE"],
-      "summary": "Choose 4K 3:2 or FHD 3:2 to record movies from the full height of the sensor.",
-      "card": null,
-      "attached": false,
-      "media_cards": [],
-      "controls": [],
-      "credits": {
-        "premiere": false,
-        "inspired": [],
-        "thanks": []
-      }
-    },
-    {
       "id": "supersampling",
       "group": "videography",
       "icon": "movie",
@@ -1036,6 +1037,24 @@
         "inspired": [],
         "thanks": []
       }
+    },
+    {
+      "id": "open_gate",
+      "group": "videography",
+      "icon": "movie",
+      "title": "Open Gate",
+      "path": ["MOVIE SETTING", "MOVIE MODE"],
+      "summary": "Choose 4K 3:2 or FHD 3:2 to record movies from the full height of the sensor.",
+      "card": null,
+      "attached": false,
+      "media_cards": [],
+      "controls": [],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      },
+      "cameras": ["X-T4"]
     },
     {
       "id": "desqueeze",
@@ -1310,7 +1329,8 @@
         "premiere": false,
         "inspired": [],
         "thanks": []
-      }
+      },
+      "cameras": ["X-T20"]
     },
     {
       "id": "hide_films",
@@ -2238,6 +2258,42 @@
       }
     },
     {
+      "id": "fast_clarity",
+      "group": "recipes",
+      "icon": "mod-clarity-item",
+      "title": "Fast Clarity",
+      "path": ["IMAGE QUALITY SETTING", "CLARITY"],
+      "summary": "Finish photographs with CLARITY several times faster, with the same picture, in bursts too. With HALATION on as well, its glow is drawn faster. CLARITY REVIEW chooses whether the image review waits for the effect.",
+      "card": null,
+      "attached": false,
+      "media_cards": [],
+      "controls": [],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      },
+      "cameras": ["X-T4"]
+    },
+    {
+      "id": "matte",
+      "group": "recipes",
+      "icon": "mod-matte-item",
+      "title": "PHOTO BORDER",
+      "path": ["IMAGE QUALITY SETTING"],
+      "summary": "Add a white, black or gray border to saved JPEG photographs. Choose its size and the shape of the finished picture.",
+      "card": null,
+      "attached": false,
+      "media_cards": [],
+      "controls": [],
+      "credits": {
+        "premiere": false,
+        "inspired": [],
+        "thanks": []
+      },
+      "cameras": ["X-T4"]
+    },
+    {
       "id": "unlocked_controls",
       "group": "system",
       "icon": "controls",
@@ -2568,7 +2624,8 @@
         "premiere": false,
         "inspired": [],
         "thanks": []
-      }
+      },
+      "cameras": ["X-T20"]
     },
     {
       "id": "boot_confirmation",
@@ -2619,7 +2676,8 @@
         "premiere": false,
         "inspired": [],
         "thanks": []
-      }
+      },
+      "cameras": ["X-S10", "X-T4"]
     },
     {
       "id": "hardware_divide",
@@ -2670,7 +2728,8 @@
         "premiere": false,
         "inspired": [],
         "thanks": []
-      }
+      },
+      "cameras": ["X-T20"]
     }
   ],
   "cards": {
