@@ -1,3 +1,4 @@
+import { releaseFilename } from '../patch/releases.ts';
 /** A camera's OTA release manifest (`<FIRMWARE>-latest.json`) and its content-addressed store files. */
 export interface OtaFile {
   sha256: string;
@@ -128,8 +129,10 @@ export async function loadOtaRelease(
   assetBase: string | URL,
   firmware: string,
   fetcher: typeof fetch = fetch,
+  manifest = `${firmware}-latest.json`,
 ): Promise<SdBootV2Release> {
-  const asset = new URL(encodeURIComponent(`${firmware}-latest.json`), assetBase);
+  if (!releaseFilename.test(manifest)) throw Error('Invalid release manifest name.');
+  const asset = new URL(encodeURIComponent(manifest), assetBase);
   const response = await fetcher(asset);
   const unavailable = Error(`The ${firmware} release files are unavailable.`);
   if (!response.ok || !response.headers.get('content-type')?.includes('json')) throw unavailable;

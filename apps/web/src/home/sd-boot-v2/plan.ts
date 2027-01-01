@@ -24,6 +24,7 @@ export interface CardCamera {
   processor: string;
   /** The release's image format, which selects between a processor's kinds of SD card. */
   image_mode?: string;
+  manifest?: string;
   /** The mods built into this camera's release. */
   mods: readonly string[];
   /** Fujifilm's page for the camera's latest stock firmware. */
@@ -195,6 +196,7 @@ export function releaseCameras(
               version: entry.version,
               processor,
               ...(entry.image_mode === undefined ? {} : { image_mode: entry.image_mode }),
+              ...(entry.release_manifest ? { manifest: entry.release_manifest } : {}),
               mods: entry.mods,
               download_url: entry.download_url,
             },
@@ -215,7 +217,9 @@ export function sdBootV2Files(
   const files = bootFilesFor(card, processor, firmware, imageMode);
   if (!boot) return { files, missing: [] };
   const names = bootFileNames(boot);
-  const missing = names.filter((name) => !files.some((file) => file.path === name));
+  const missing = names.filter(
+    (name) => !files.some((file) => file.path === name && file.bytes > 0),
+  );
   if (boot.modFolder && !files.some((file) => inModFolder(boot, file)))
     missing.push(`${boot.modFolder} mod file`);
   return { files, missing };
@@ -383,6 +387,12 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
     const releaseTag = sdBootV2ReleaseTag(input.firmwareTags, camera.id);
     for (const file of Object.values(release.fs)) {
       const name = storeName(file.sha256);
+      const previous = store.get(name);
+      if (
+        previous?.from === 'store' &&
+        (previous.sha256 !== file.sha256 || previous.bytes !== file.size)
+      )
+        return { files: [], problems: [`The selected releases disagree on store file ${name}.`] };
       store.set(name, {
         path: `FUJIMOD/SYSTEM/STORE/${name}`,
         from: 'store',
@@ -393,6 +403,19 @@ export function sdBootV2Plan(input: CardPlanInput): { files: PlannedFile[]; prob
       });
     }
   }
-  files.push(...store.values());
-  return { files, problems };
+  // A direct emulator request may skip the camera selection UI. FAT paths are case insensitive.
+  const paths = new Map<string, PlannedFile>();
+  for (const file of [...files, ...store.values()]) {
+    const key = file.path.toUpperCase();
+    const previous = paths.get(key);
+    if (!previous) paths.set(key, file);
+    else if (
+      previous.from === 'data' ||
+      file.from === 'data' ||
+      previous.sha256 !== file.sha256 ||
+      previous.bytes !== file.bytes
+    )
+      return { files: [], problems: [`The selected releases conflict at ${file.path}.`] };
+  }
+  return { files: [...paths.values()], problems };
 }

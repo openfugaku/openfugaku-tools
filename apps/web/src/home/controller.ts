@@ -176,7 +176,12 @@ export function startHome(
   }
   /** The release's SD boot v2 SD card for one camera, as the downloaded SD card holds it. */
   function sdBootV2Media(index: LoadedRelease, camera: CardCamera): BootMedia {
-    const plan = loadOtaRelease(sdBootV2AssetBase(index, camera.id), camera.id).then((ota) => {
+    const plan = loadOtaRelease(
+      sdBootV2AssetBase(index, camera.id),
+      camera.id,
+      fetch,
+      camera.manifest,
+    ).then((ota) => {
       const { files, problems } = sdBootV2Plan({
         cameras: [camera],
         card: index.sd_card_files ?? [],
