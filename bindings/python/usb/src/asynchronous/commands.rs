@@ -202,20 +202,11 @@ impl AsyncSession {
             .await
             .map(bytes)
     }
-    #[pyo3(signature=(view,offset,data,*,page=0))]
-    async fn write_configuration(
-        &self,
-        view: ConfigurationView,
-        offset: u32,
-        data: Vec<u8>,
-        page: u32,
-    ) -> PyResult<()> {
+    /// One write to the RAM configuration view; the storage view is never written.
+    #[pyo3(signature=(offset,data,*,page=0))]
+    async fn write_configuration(&self, offset: u32, data: Vec<u8>, page: u32) -> PyResult<()> {
         let command = WriteConfiguration::new(
-            ConfigurationLocation {
-                view: view.into(),
-                page,
-                offset,
-            },
+            configuration::RamLocation { page, offset },
             data,
             self.limits.configuration,
         )

@@ -10,7 +10,9 @@ use std::{
 use usb::ff80::{
     self,
     commands::{
-        configuration::{ConfigurationLocation, ReadConfiguration, WriteConfiguration},
+        configuration::{
+            ConfigurationLocation, RamLocation, ReadConfiguration, WriteConfiguration,
+        },
         debug, diagnostic,
         memory::{Address, MemoryRange, ReadMemory, WriteMemory},
     },
@@ -375,28 +377,23 @@ impl Session {
             .map_err(error)?,
         ))
     }
+    /// One write to the RAM configuration view. The storage view, which can
+    /// persist on the camera, is never written.
     #[wasm_bindgen(js_name=writeConfiguration,unchecked_return_type="Promise<void>")]
     pub fn write_configuration(
         &self,
-        #[wasm_bindgen(unchecked_param_type = "ConfigurationView")] view: JsValue,
         #[wasm_bindgen(unchecked_param_type = "number")] page: JsValue,
         #[wasm_bindgen(unchecked_param_type = "number")] offset: JsValue,
         #[wasm_bindgen(unchecked_param_type = "Uint8Array")] data: JsValue,
     ) -> Result<js_sys::Promise, JsValue> {
         let data = error::buffer(data)?;
 
-        let view = ConfigurationView::parse(view)?;
-
         let page = error::integer(page, u32::MAX)?;
         let offset = error::integer(offset, u32::MAX)?;
 
         self.call(Operation::WriteConfiguration(
             WriteConfiguration::new(
-                ConfigurationLocation {
-                    view: view.into(),
-                    page,
-                    offset,
-                },
+                RamLocation { page, offset },
                 data,
                 self.limits.configuration,
             )

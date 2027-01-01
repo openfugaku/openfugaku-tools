@@ -13,7 +13,7 @@ mod replay {
     use super::*;
     use fujimod_usb::{
         Error,
-        ff80::SessionState,
+        ff80::{SessionState, commands::configuration::ConfigurationLocation},
         testing::{Exchange as E, Script},
     };
     use fujimod_usb_app80_types::CommandCode;
@@ -51,16 +51,9 @@ mod replay {
         )
     }
     fn write(offset: u32, bytes: &[u8]) -> Vec<E> {
-        let command = WriteConfiguration::new(
-            ConfigurationLocation {
-                view: ConfigurationView::Ram,
-                page: 0,
-                offset,
-            },
-            bytes.to_vec(),
-            nz(256),
-        )
-        .unwrap();
+        let command =
+            WriteConfiguration::new(RamLocation { page: 0, offset }, bytes.to_vec(), nz(256))
+                .unwrap();
         let encoded = command.encode();
         vec![
             E::Control(envelope(0xd0, encoded.len() as u32)),
@@ -78,11 +71,10 @@ mod replay {
         let mut steps = write(0x81, command.arguments());
         steps.extend(write(0x80, &command.encode()));
         let read = ReadConfiguration::new(
-            ConfigurationLocation {
-                view: ConfigurationView::Ram,
+            ConfigurationLocation::from(RamLocation {
                 page: 0,
                 offset: 0x80,
-            },
+            }),
             nz(33),
             nz(256),
         )
@@ -282,11 +274,7 @@ mod replay {
     }
     fn read(offset: u32, bytes: &[u8]) -> Vec<E> {
         let command = ReadConfiguration::new(
-            ConfigurationLocation {
-                view: ConfigurationView::Ram,
-                page: 0,
-                offset,
-            },
+            ConfigurationLocation::from(RamLocation { page: 0, offset }),
             nz(bytes.len() as u32),
             nz(256),
         )

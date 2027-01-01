@@ -461,12 +461,12 @@ class Session(Handle["JsSession"]):
         )
 
     async def write_configuration(
-        self, view: ConfigurationView, offset: int, data: Buffer, *, page: int = 0
+        self, offset: int, data: Buffer, *, page: int = 0
     ) -> None:
+        """Write the RAM configuration view; the storage view is never written."""
         await self._call(
             self._js.writeConfiguration,
             (lambda value: value),
-            enum_in(view, ConfigurationView),
             uint(page),
             uint(offset),
             buffer_in(data),
