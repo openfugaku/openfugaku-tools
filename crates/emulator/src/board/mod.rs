@@ -3922,8 +3922,11 @@ impl Drop for Board {
             for (core, skips) in s.polls.skips.iter().enumerate() {
                 if *skips != 0 || s.polls.refused[core] != 0 {
                     eprintln!(
-                        "FUJIMOD execution counters: CPU{core} poll-fast-forwards={skips} poll-reads-left-out={} rounds-refused={} last-refused(pc, entries, link)={:x?}",
-                        s.polls.reads[core], s.polls.refused[core], s.polls.refused_at[core]
+                        "FUJIMOD execution counters: CPU{core} poll-fast-forwards={skips} poll-reads-left-out={} rounds-compared={} rounds-refused={} last-refused(pc, entries, link)={:x?}",
+                        s.polls.reads[core],
+                        s.polls.compared[core],
+                        s.polls.refused[core],
+                        s.polls.refused_at[core]
                     );
                 }
             }
@@ -5877,40 +5880,28 @@ impl State {
             && let Some(steps) = instructions.checked_sub(last.instructions)
             && (2..=max_round).contains(&steps)
         {
-            let (registers, link, is_a32) = match cpu.model() {
-                fujimod_emulator_cpu::Model::ArmV8A => {
-                    let mut regs = [0; 33];
-                    for (index, slot) in regs.iter_mut().enumerate() {
-                        *slot = scalar(
-                            cpu,
-                            match index {
-                                0..=30 => Register::X(index as u8),
-                                31 => Register::Sp,
-                                _ => Register::Pstate,
-                            },
-                        )?;
-                    }
-                    (poll_loops::PollRegisters::A64(regs), regs[30], false)
-                }
-                fujimod_emulator_cpu::Model::CortexA7 => {
-                    let cpsr = scalar(cpu, fujimod_emulator_cpu::arm::CPSR)?;
-                    if cpsr & 0x20 != 0 {
-                        // Thumb poll rounds are not proven here.
-                        self.polls.last[core] = Some(poll);
-                        return Ok(());
-                    }
-                    let mut regs = [0; 16];
-                    for (index, slot) in regs.iter_mut().enumerate() {
-                        *slot = if index < 15 {
-                            scalar(cpu, fujimod_emulator_cpu::arm::CORE[index])?
-                        } else {
-                            cpsr
-                        };
-                    }
-                    (poll_loops::PollRegisters::A32(regs), regs[14], true)
-                }
-                _ => unreachable!(),
-            };
+            let is_a32 = cpu.model() == fujimod_emulator_cpu::Model::CortexA7;
+            let link = scalar(
+                cpu,
+                poll_loops::register(is_a32, if is_a32 { 14 } else { 30 }),
+            )?;
+            // A round already found to do more than compute stays so for this
+            // run, whatever the other registers hold.
+            if poll.proven == Some((steps, link, false)) {
+                self.polls.last[core] = Some(poll);
+                return Ok(());
+            }
+            if is_a32 && scalar(cpu, fujimod_emulator_cpu::arm::CPSR)? & 0x20 != 0 {
+                // Thumb poll rounds are not proven here.
+                self.polls.last[core] = Some(poll);
+                return Ok(());
+            }
+            let mut registers = [0; 33];
+            let count = if is_a32 { 16 } else { 33 };
+            for (index, slot) in registers[..count].iter_mut().enumerate() {
+                *slot = scalar(cpu, poll_loops::register(is_a32, index))?;
+            }
+            self.polls.compared[core] += 1;
             poll.registers = true;
             let same = last.registers && self.polls.registers[core] == registers;
             self.polls.registers[core] = registers;

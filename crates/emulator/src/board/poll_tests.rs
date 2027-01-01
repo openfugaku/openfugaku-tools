@@ -244,6 +244,20 @@ fn translated_pure_poll_accelerates_despite_an_impure_physical_decoy() {
     );
 }
 
+/// A round found to store stays refused without comparing registers again.
+#[test]
+fn a_refused_poll_round_is_not_compared_again() {
+    let mut board = translated(&STORES, &PURE, true);
+    board.run_until(600, 600).unwrap();
+    let state = board.state.borrow();
+    assert_eq!(state.polls.refused[0], 1);
+    assert!(
+        state.polls.compared[0] < 5,
+        "compared {} of 100 rounds",
+        state.polls.compared[0]
+    );
+}
+
 #[test]
 fn translated_poll_preserves_portable_keyframes() {
     for quantum in [31, 64] {
