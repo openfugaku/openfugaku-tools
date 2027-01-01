@@ -1962,7 +1962,7 @@
                     11.313708498984761
                   ],
                   [
-                    -11,
+                    -18,
                     16.0
                   ]
                 ]
@@ -2710,6 +2710,7 @@
           "kind": "i2c-motor-bridge",
           "initial_position": 0,
           "position_units_per_step": 64,
+          "coarse_pulse_units": 1,
           "pulse_channel": 6,
           "pulse_function": 1,
           "pulse_pin": {
@@ -2717,7 +2718,7 @@
             "pin": 6
           },
           "travel_limits": [
-            -109,
+            -102,
             0
           ]
         },
@@ -4191,7 +4192,7 @@
         "iris_mechanics": {
           "boundary": "end_stop",
           "travel_limits": [
-            -109,
+            -102,
             0
           ]
         },
@@ -4224,7 +4225,7 @@
               11.313708498984761
             ],
             [
-              -11.0,
+              -18.0,
               16.0
             ]
           ]

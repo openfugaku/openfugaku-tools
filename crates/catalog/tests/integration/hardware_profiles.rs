@@ -356,3 +356,33 @@ fn xp4_display_channels_declare_the_same_plane_layouts() {
         "XP4 retimes either display channel with the same plane packings"
     );
 }
+
+/// The iris calibration counts from the bridge's open stop in the same units the bridge
+/// moves in, so its construction, its imaging facts and its stops change together. The
+/// camera homes the iris from its closed stop by 102 steps and calls that position f/2.
+#[test]
+fn x100t_bridge_iris_calibration_starts_at_the_open_stop() {
+    let body = body_value("x100t");
+    let board = &body["hardware"]["board"];
+    let positions = |value: &serde_json::Value| -> Vec<(f64, f64)> {
+        serde_json::from_value(value.clone()).unwrap()
+    };
+    let bridge = board["construction"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["model"]["kind"] == "i2c-motor-bridge")
+        .unwrap();
+    let iris = positions(&bridge["model"]["optics"]["positions"]);
+    assert_eq!(
+        iris,
+        positions(&board["imaging"]["iris_optics"]["positions"])
+    );
+    let stops = &board["native_device_inputs"]["lens_bridge"]["travel_limits"];
+    assert_eq!(stops, &serde_json::json!([-102, 0]));
+    assert_eq!(stops, &board["imaging"]["iris_mechanics"]["travel_limits"]);
+    assert_eq!(iris[0], (-102., 2.));
+    // From f/2.8 on, one stop is 12 units everywhere.
+    assert!(iris[1..].windows(2).all(|p| p[1].0 - p[0].0 == 12.));
+    assert_eq!(*iris.last().unwrap(), (-18., 16.));
+}
