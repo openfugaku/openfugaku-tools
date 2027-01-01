@@ -19,11 +19,18 @@
 //!
 //! A live-view output unit may declare a uniform image: before each frame
 //! interrupt it writes `lines` lines of packed 4:2:2 pixel pairs (Y0 Y1 Cb Cr)
-//! to the buffer at +0xc0, +0xc4 pixels wide (two bytes per pixel). The
-//! firmware moves +0xc0 through its buffers between frames (unit 1:
+//! to the buffer at +0xc0, +0xc4 pixels wide (two bytes per pixel). Starting
+//! the unit latches the first buffer together with its geometry. The next
+//! address can be supplied before completion, as X100F 2.12 does when
+//! switching from preview to movie. The firmware moves +0xc0 through its
+//! buffers between frames (unit 1:
 //! 0xa7d6000 + 0x180000*k, 720 pixels) and the display shows the buffer the
-//! unit finished last. Other data the unit or the rest of the pipeline moves
-//! is not modeled. Instead of the uniform image a unit may declare the
+//! unit finished last. Once the firmware has programmed the output size at
+//! +0x18 (lines less one in the high half: X-Pro2 5.11 writes 0x27f03bf for
+//! its 960x640 live view and 0x437077f on unit 0 for a 1920x1080 movie), the
+//! unit writes that many lines instead. Other data the unit or the rest of
+//! the pipeline moves is not modeled. Instead of the uniform image a unit
+//! may declare the
 //! virtual post-ISP scene ([`fujimod_virtual_scene::PROFILE`]: color bars, a
 //! ramp and a moving square, BT.601 limited 4:2:2), sampled over the whole
 //! scene into the programmed width and `lines`, one phase per frame.
@@ -40,7 +47,10 @@
 //! and waits for bit 0 through 0x1560de8). Idle bits may share the status
 //! word when they do not overlap the status bit (0xfffc4000: +0x3c bit 20
 //! idle, bit 0 done; 0xfffc3000: +0xdc 0x01000100 idle, bit 0 done, which
-//! its handler 0xcce510 clears through 0xc6d580). A job with neither a status
+//! its handler 0xcce510 clears through 0xc6d580). Clearing the stop bit also
+//! abandons the job in flight: 0xcce6ac stops 0xfffc3000 in the middle of a
+//! picture through 0xc6cc08, which writes 0 to +0x00, and the next run waits
+//! for +0xdc to read idle with no done bit. A job with neither a status
 //! nor a stop bit normally pulses its IRQ: when it finishes, its start bit reads clear
 //! again and its edge line pulses once, with nothing to acknowledge (XP4
 //! X-T3 5.11 0xfffa8000: 0x1091630 sets +0x04 bit 0 and returns, GIC 144's
@@ -72,16 +82,11 @@
 //! A block may publish its words for another block to read: the development
 //! engine reads the color unit 0xfff47000 this way when its film law is
 //! declared ([`crate::development::FILM_PROFILE`]).
-//!
-//! A job may declare a [`MovieOutput`]: when it finishes, the padded I420 frame
-//! its registers point at is converted to RGBA and published to one host
-//! scanout (the X-T20 2.11 playback display engine 0xfffd5000).
 use fujimod_catalog_configuration::RegisterJobCompletion;
 use fujimod_emulator_devices::bus::ReadValidity;
-use fujimod_emulator_devices::graphics::scanout::Frame;
 use fujimod_emulator_devices::{Cx, Device};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -89,81 +94,6 @@ use std::{
 
 /// Words a block publishes: its current register file.
 pub type Published = Arc<Mutex<BTreeMap<u64, u32>>>;
-
-/// A block's published words as a PL330 source. A DMA load reads the same
-/// words the block returns to the CPU, zero where nothing was written. The
-/// audio register window also accepts DMA stores; other windows stay
-/// read-only.
-pub struct SourceWindow {
-    base: u64,
-    size: u64,
-    words: Published,
-    writable: bool,
-}
-impl SourceWindow {
-    pub fn new(base: u64, size: u64, words: Published) -> Result<Self, String> {
-        Self::with_writable(base, size, words, false)
-    }
-    pub fn new_writable(base: u64, size: u64, words: Published) -> Result<Self, String> {
-        Self::with_writable(base, size, words, true)
-    }
-    fn with_writable(
-        base: u64,
-        size: u64,
-        words: Published,
-        writable: bool,
-    ) -> Result<Self, String> {
-        if base & 0xfff != 0 || size == 0 || size > 0x1000 {
-            return Err("Invalid X-Processor Pro block source window".into());
-        }
-        Ok(Self {
-            base,
-            size,
-            words,
-            writable,
-        })
-    }
-}
-impl fujimod_emulator_ip_arm::pl330::Source for SourceWindow {
-    fn contains(&self, address: u64, len: usize) -> bool {
-        address >= self.base
-            && address
-                .checked_add(len as u64)
-                .is_some_and(|end| end <= self.base + self.size)
-    }
-    fn read(&self, address: u64, len: usize) -> Result<Vec<u8>, String> {
-        let words = self
-            .words
-            .lock()
-            .map_err(|_| "Register block words poisoned")?;
-        let start = address - self.base;
-        Ok((start..start + len as u64)
-            .map(|offset| {
-                let word = words.get(&(offset & !3)).copied().unwrap_or(0);
-                (word >> (8 * (offset & 3))) as u8
-            })
-            .collect())
-    }
-    fn writable(&self) -> bool {
-        self.writable
-    }
-    fn write(&self, address: u64, bytes: &[u8]) -> Result<(), String> {
-        if !self.writable {
-            return Err("PL330 store into a read-only source".into());
-        }
-        let mut words = self
-            .words
-            .lock()
-            .map_err(|_| "Register block words poisoned")?;
-        for (index, byte) in bytes.iter().enumerate() {
-            let offset = address + index as u64 - self.base;
-            let word = words.entry(offset & !3).or_insert(0);
-            let shift = 8 * (offset & 3);
-            *word = (*word & !(0xffu32 << shift)) | ((*byte as u32) << shift);
-        }
-        Ok(())
-    }
-}
 
 /// Frame law of a block: (offset, mask) of the start and stopped bits, the
 /// interrupt line and the frame period in ticks.
@@ -174,9 +104,9 @@ pub struct Frames {
     pub irq: u32,
     pub period: u64,
 }
-/// Job law of a block: (offset, mask) of the start and status bits (or,
-/// without a status bit, the stop bit that a write clears to acknowledge),
-/// the level interrupt line and the ticks a job takes.
+/// Job law of a block: (offset, mask) of the start and status bits, the stop
+/// bit that a write clears to abandon the job in flight (and, without a status
+/// bit, to acknowledge it), the level interrupt line and the ticks a job takes.
 #[derive(Clone, Copy, Debug)]
 pub struct Job {
     pub start: (u64, u32),
@@ -184,14 +114,6 @@ pub struct Job {
     pub stop: Option<(u64, u32)>,
     pub irq: u32,
     pub ticks: u64,
-}
-/// X-T20 2.11 movie display engine: a job that scans a padded I420 frame to a
-/// host output when it finishes. The frame planes are the luma and chroma
-/// bases; the programmed width and height are padded up to the engine's
-/// 16-line alignment.
-#[derive(Clone, Copy, Debug)]
-pub struct MovieOutput {
-    pub output: usize,
 }
 /// X-T20 2.11 merge engine at [`MERGE_BASE`]: a job that blends its
 /// programmed input planes into the output plane when it finishes
@@ -268,16 +190,6 @@ pub fn merge_blend(weights: [u32; 2], first: u8, second: u8) -> u8 {
     let sum = weights[0] * u32::from(first) + weights[1] * u32::from(second) + 128;
     (sum >> 8).min(255) as u8
 }
-/// X-T20 2.11 playback display engine register window.
-pub const MOVIE_OUTPUT_BASE: u64 = 0xfffd_5000;
-
-/// Host output index of the movie display, separate from the panel OSD output.
-pub const MOVIE_OUTPUT: usize = 1;
-const MOVIE_LUMA: u64 = 0x008;
-const MOVIE_CHROMA: u64 = 0x00c;
-const MOVIE_WIDTH: u64 = 0x010;
-const MOVIE_PITCH: u64 = 0x014;
-const MOVIE_GEOMETRY: u64 = 0x018;
 /// Command law of a block: writing `value` to `word` sets the bits `mask` of
 /// the status word `status` to `state`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -416,39 +328,15 @@ fn whole(scene: fujimod_virtual_scene::Scene) -> fujimod_virtual_scene::Crop {
         height: scene.height,
     }
 }
-/// Tightly packed I420 (Y, Cb, Cr) to RGBA, BT.601 limited range, in the host
-/// scanout's red-first byte order.
-fn i420_to_rgba(width: usize, height: usize, y_plane: &[u8], uv: &[u8]) -> Result<Vec<u8>, String> {
-    let pixels = width
-        .checked_mul(height)
-        .ok_or("Movie frame size overflows")?;
-    let chroma = pixels / 4;
-    if width & 1 != 0 || height & 1 != 0 || y_plane.len() != pixels || uv.len() != chroma * 2 {
-        return Err("Invalid X-Processor Pro movie I420 frame".into());
-    }
-    let (cb, cr) = uv.split_at(chroma);
-    let cw = width / 2;
-    let clamp = |value: i32| value.clamp(0, 255) as u8;
-    let mut rgba = Vec::with_capacity(pixels * 4);
-    for row in 0..height {
-        let y_row = &y_plane[row * width..][..width];
-        let c_row = (row / 2) * cw;
-        for column in 0..width {
-            let y = i32::from(y_row[column]);
-            let u = i32::from(cb[c_row + column / 2]) - 128;
-            let v = i32::from(cr[c_row + column / 2]) - 128;
-            let c = 298 * (y - 16);
-            rgba.extend_from_slice(&[
-                clamp((c + 409 * v + 128) >> 8),
-                clamp((c - 100 * u - 208 * v + 128) >> 8),
-                clamp((c + 516 * u + 128) >> 8),
-                255,
-            ]);
-        }
-    }
-    Ok(rgba)
+/// The output registers for a single frame. Reprogramming the unit for a
+/// larger picture must not extend the write past the current buffer.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FrameBuffer {
+    address: u32,
+    width: u32,
+    output_size: u32,
 }
-
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct State {
@@ -457,12 +345,13 @@ struct State {
     due: Option<u64>,
     #[serde(default, skip_serializing_if = "is_zero")]
     frames: u64,
+    /// Current frame destination when the CPU can already queue the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    frame_buffer: Option<FrameBuffer>,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     status: u32,
     #[serde(default, skip_serializing_if = "is_zero")]
     jobs: u64,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    movie_frames: u64,
     /// Audio converter jobs converted, and conversion jobs left unconverted
     /// (unmodeled format or geometry); table loads count in neither.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -473,6 +362,9 @@ struct State {
     #[serde(default, skip_serializing_if = "is_zero")]
     merge_skipped: u64,
 }
+/// Output size of a live-view unit: samples in a line less one (low half) and
+/// lines less one (high half).
+const OUTPUT_SIZE: u64 = 0x18;
 const BUFFER: u64 = 0xc0;
 const WIDTH: u64 = 0xc4;
 fn is_zero(n: &u64) -> bool {
@@ -490,7 +382,6 @@ pub struct Block {
     job: Option<Job>,
     job_completion: Option<RegisterJobCompletion>,
     work: Option<Work>,
-    movie: Option<MovieOutput>,
     merge: Option<Merge>,
     /// Lines and the Y0 Y1 Cb Cr pixel pair of a uniform live-view image.
     image: Option<(u32, Picture)>,
@@ -569,7 +460,6 @@ impl Block {
             job: None,
             job_completion: None,
             work: None,
-            movie: None,
             merge: None,
             image: None,
             fixed: Vec::new(),
@@ -613,7 +503,6 @@ impl Block {
         let bit = |(o, mask): (u64, u32)| o & 3 != 0 || o >= self.size || mask == 0;
         if self.frames.is_some()
             || bit(job.start)
-            || job.status.is_some() && job.stop.is_some()
             || job.stop.is_some_and(bit)
             || job.status.is_some_and(|status| {
                 bit(status)
@@ -630,14 +519,6 @@ impl Block {
         }
         self.job = Some(job);
         self.job_completion = completion;
-        Ok(self)
-    }
-    /// Scan the job's padded I420 frame to `output` when it finishes.
-    pub fn with_movie_output(mut self, output: usize) -> Result<Self, String> {
-        if self.job.is_none() || self.size <= MOVIE_GEOMETRY || output > 8 {
-            return Err("Invalid X-Processor Pro movie output".into());
-        }
-        self.movie = Some(MovieOutput { output });
         Ok(self)
     }
     /// Blend the programmed planes when a job finishes.
@@ -1229,19 +1110,45 @@ impl Block {
         self.image = Some((lines, picture));
         Ok(self)
     }
+    fn programmed_buffer(&self) -> FrameBuffer {
+        let word = |o| self.state.words.get(&o).copied().unwrap_or(0);
+        FrameBuffer {
+            address: word(BUFFER),
+            width: word(WIDTH),
+            output_size: word(OUTPUT_SIZE),
+        }
+    }
+    fn latch_buffer(&mut self) {
+        let next = self.programmed_buffer();
+        let current = self.state.frame_buffer.map_or(0, |frame| frame.address);
+        self.state.frame_buffer = (next.address != 0 && next.address != current).then_some(next);
+    }
     fn write_image(&self, cx: &mut Cx<'_>) {
         let Some((lines, picture)) = &self.image else {
             return;
         };
-        let word = |o| self.state.words.get(&o).copied().unwrap_or(0);
-        let (address, width) = (word(BUFFER), word(WIDTH));
+        let FrameBuffer {
+            address,
+            width,
+            output_size,
+        } = self
+            .state
+            .frame_buffer
+            .unwrap_or_else(|| self.programmed_buffer());
         if width == 0 {
             return;
         }
         if width & 1 != 0 || width > 0x2000 {
             return cx.fail("Unsupported live-view line width");
         }
-        let (width, lines) = (u64::from(width), u64::from(*lines));
+        let lines = match output_size {
+            0 => *lines,
+            size => (size >> 16) + 1,
+        };
+        if lines > 4096 {
+            return cx.fail("Unsupported live-view line count");
+        }
+        let (width, lines) = (u64::from(width), u64::from(lines));
         // A film without a declared picture develops the board's picture,
         // when it shows one, at the brightness the board declares.
         let board = match (picture, &self.film_picture) {
@@ -1394,7 +1301,6 @@ impl Block {
         }
         self.state.words.get(&offset).copied().unwrap_or(0) & !self.stopped_mask(offset) | idle
     }
-    /// Publish the movie engine's padded I420 frame as one host scanout.
     /// Finish a merge job: blend the programmed input planes into the
     /// output plane in emulated RAM (chunked, so an output aliasing an
     /// input is safe). Jobs the decode refuses complete uncomputed
@@ -1427,47 +1333,6 @@ impl Block {
             cx.ram_write(job.output + start as u64, &out)?;
         }
         Ok(())
-    }
-    fn scan_movie(&mut self, cx: &mut Cx<'_>, movie: MovieOutput) -> Result<(), String> {
-        let word = |offset| self.state.words.get(&offset).copied().unwrap_or(0);
-        let width = u64::from(word(MOVIE_WIDTH));
-        let pitch = u64::from(word(MOVIE_PITCH));
-        let height = u64::from(word(MOVIE_GEOMETRY) >> 16);
-        if width == 0 || height == 0 {
-            return Ok(());
-        }
-        if width > 0x2000 || height > 0x2000 || pitch != width {
-            return Err("Invalid X-Processor Pro movie geometry".into());
-        }
-        // The descriptor aligns the frame height up to the engine's 16-line
-        // block; the player buffer holds the padded planes.
-        let lines = (height + 0xf) & !0xf;
-        let pixels = width
-            .checked_mul(lines)
-            .ok_or("Movie frame size overflows")?;
-        let luma = u64::from(word(MOVIE_LUMA));
-        let chroma = u64::from(word(MOVIE_CHROMA));
-        let y = cx.ram_bytes(luma, pixels as usize)?;
-        let uv = cx.ram_bytes(chroma, (pixels / 2) as usize)?;
-        let rgba = i420_to_rgba(width as usize, lines as usize, &y, &uv)?;
-        self.state.movie_frames += 1;
-        let sequence = self.state.movie_frames;
-        cx.output_status(
-            movie.output,
-            json!({
-                "active": true, "format": "rgba8888-premultiplied",
-                "width": width, "height": lines, "sequence": sequence,
-                "source": format!("0x{luma:x}"), "chroma": format!("0x{chroma:x}"),
-                "capture": "movie-i420",
-            }),
-        )?;
-        cx.scanout(Frame {
-            output: movie.output,
-            sequence,
-            width: width as u32,
-            height: lines as u32,
-            rgba: rgba.into(),
-        })
     }
 }
 impl Device for Block {
@@ -1517,6 +1382,7 @@ impl Device for Block {
             } else {
                 self.state.words.insert(base, merged);
             }
+            self.publish();
             return;
         }
         // A driver resets an engine by clearing the ready bit beside the start
@@ -1546,10 +1412,12 @@ impl Device for Block {
             if job
                 .stop
                 .is_some_and(|(o, mask)| o == offset && value & mask == 0)
-                && self.state.status != 0
             {
-                self.state.status = 0;
-                cx.set_irq(job.irq, false);
+                self.state.due = None;
+                if job.status.is_none() && self.state.status != 0 {
+                    self.state.status = 0;
+                    cx.set_irq(job.irq, false);
+                }
             }
             // Merge engine: the handler acknowledges by writing +0x9c
             // bit 0 (setter 0x155d03c via 0x155b628 in handler 0x155b6fc);
@@ -1595,6 +1463,11 @@ impl Device for Block {
         }
         self.publish();
         if let Some(frames) = self.frames {
+            if !self.started(&frames) {
+                self.state.frame_buffer = None;
+            } else if self.image.is_some() && self.state.due.is_none() {
+                self.latch_buffer();
+            }
             self.state.due = match (self.started(&frames), self.state.due) {
                 (false, _) => None,
                 (true, Some(at)) => Some(at),
@@ -1622,11 +1495,6 @@ impl Device for Block {
                     }
                 } else if let Some(work) = self.work
                     && let Err(e) = self.run_work(cx, work)
-                {
-                    return cx.fail(e);
-                }
-                if let Some(movie) = self.movie
-                    && let Err(e) = self.scan_movie(cx, movie)
                 {
                     return cx.fail(e);
                 }
@@ -1659,6 +1527,11 @@ impl Device for Block {
             return;
         }
         self.write_image(cx);
+        // An address queued before the edge belongs to the following
+        // frame. Otherwise the driver can supply it after the interrupt.
+        if self.state.frame_buffer.is_some() {
+            self.latch_buffer();
+        }
         cx.set_irq(frames.irq, true);
         cx.set_irq(frames.irq, false);
         self.state.frames += 1;
@@ -1728,9 +1601,9 @@ impl Block {
             .iter()
             .any(|(o, v)| o & 3 != 0 || *o >= self.size || *v == 0)
             || self.frames.is_some() && started != state.due.is_some()
+            || state.frame_buffer.is_some() && (!started || self.image.is_none())
             || self.frames.is_none() && self.job.is_none() && state.due.is_some()
             || self.job.is_none() && (state.status != 0 || state.jobs != 0)
-            || self.movie.is_none() && state.movie_frames != 0
             || self.job.is_some_and(|j| match j.status {
                 Some((offset, mask)) => {
                     state.status & !mask != 0 || state.words.contains_key(&offset)
@@ -1754,69 +1627,6 @@ mod tests {
     use fujimod_emulator_devices::test_host::{TestHost, read, write};
 
     const BASE: u64 = 0xfff55000;
-
-    #[test]
-    fn i420_converts_black_and_gray_with_bt601_limited_range() {
-        // 2 x 2: black luma, neutral chroma.
-        let rgba = i420_to_rgba(2, 2, &[16, 16, 16, 16], &[128, 128]).unwrap();
-        assert_eq!(
-            rgba,
-            [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]
-        );
-        // Mid luma keeps the neutral chroma gray.
-        let rgba = i420_to_rgba(2, 2, &[128, 128, 128, 128], &[128, 128]).unwrap();
-        assert_eq!(rgba, [130, 130, 130, 255].repeat(4));
-        assert!(i420_to_rgba(3, 2, &[0; 6], &[128; 3]).is_err());
-    }
-
-    #[test]
-    fn a_movie_job_scans_its_padded_i420_frame_to_the_declared_output() {
-        use fujimod_emulator_devices::test_host::advance;
-        let mut unit = Block::new(MOVIE_OUTPUT_BASE, 0x1000, vec![(0, 0x8000_0000)], None)
-            .unwrap()
-            .with_job(Job {
-                start: (0, 1),
-                status: Some((0x64, 1)),
-                stop: None,
-                irq: 143,
-                ticks: 100,
-            })
-            .unwrap()
-            .with_fixed(vec![(0x60, 1)])
-            .unwrap()
-            .with_movie_output(MOVIE_OUTPUT)
-            .unwrap();
-        assert!(
-            Block::new(MOVIE_OUTPUT_BASE, 0x1000, vec![], None)
-                .unwrap()
-                .with_movie_output(MOVIE_OUTPUT)
-                .is_err()
-        );
-        let mut h = TestHost::new();
-        // 2 x 2 black frame padded to the engine's 16-line block.
-        h.ram[0x1000..0x1020].fill(16);
-        h.ram[0x2000..0x2010].fill(128);
-        write(&mut unit, &mut h, MOVIE_OUTPUT_BASE + MOVIE_LUMA, 0x1000);
-        write(&mut unit, &mut h, MOVIE_OUTPUT_BASE + MOVIE_CHROMA, 0x2000);
-        write(&mut unit, &mut h, MOVIE_OUTPUT_BASE + MOVIE_WIDTH, 2);
-        write(&mut unit, &mut h, MOVIE_OUTPUT_BASE + MOVIE_PITCH, 2);
-        write(
-            &mut unit,
-            &mut h,
-            MOVIE_OUTPUT_BASE + MOVIE_GEOMETRY,
-            (2 << 16) | 0x80,
-        );
-        write(&mut unit, &mut h, MOVIE_OUTPUT_BASE, 1);
-        advance(&mut unit, &mut h, 100);
-        assert_eq!(read(&mut unit, &mut h, MOVIE_OUTPUT_BASE + 0x64) & 1, 1);
-        assert_eq!(unit.state.movie_frames, 1);
-        assert_eq!(h.scanouts.len(), 1);
-        let frame = &h.scanouts[0];
-        assert_eq!(frame.output, MOVIE_OUTPUT);
-        assert_eq!((frame.width, frame.height), (2, 16));
-        assert_eq!(frame.rgba.len(), 2 * 16 * 4);
-        assert_eq!(&frame.rgba[..4], &[0, 0, 0, 255]);
-    }
 
     #[test]
     fn byte_accesses_merge_into_the_word() {
@@ -2200,11 +2010,72 @@ mod tests {
         write(&mut unit, &mut h, BASE + BUFFER, 0x2000);
         advance(&mut unit, &mut h, 20);
         assert_eq!(h.ram[0x2000..0x2004], [73, 73, 114, 138]);
+        // The programmed output size replaces the declared line count.
+        write(&mut unit, &mut h, BASE + BUFFER, 0x3000);
+        write(&mut unit, &mut h, BASE + OUTPUT_SIZE, 1 << 16 | 3);
+        advance(&mut unit, &mut h, 30);
+        assert_eq!(h.ram[0x300c..0x3010], [73, 73, 114, 138]);
+        assert_eq!(h.ram[0x3010], 0);
         write(&mut unit, &mut h, BASE + WIDTH, 3);
-        h.now = 30;
+        h.now = 40;
         let mut cx = h.cx();
         unit.advance(&mut cx);
         assert_eq!(cx.refusal(), Some("Unsupported live-view line width"));
+    }
+
+    #[test]
+    fn an_early_buffer_swap_preserves_frame_geometry_across_restore() {
+        use fujimod_emulator_devices::test_host::advance;
+        let frames = Frames {
+            start: (0xc8, 1 << 28),
+            stopped: (0xd8, 0x100),
+            irq: 107,
+            period: 10,
+        };
+        let block = || {
+            Block::new(BASE, 0x200, vec![], Some(frames))
+                .unwrap()
+                .with_live_view_image(480, [73, 114, 138])
+                .unwrap()
+        };
+        let mut unit = block();
+        let mut h = TestHost::new();
+        h.ram[0x1008..0x1020].fill(0xa5);
+        write(&mut unit, &mut h, BASE + WIDTH, 4);
+        write(&mut unit, &mut h, BASE + OUTPUT_SIZE, 3); // one line
+        write(&mut unit, &mut h, BASE + BUFFER, 0x1000);
+        write(&mut unit, &mut h, BASE + 0xc8, 1 << 28);
+        // Queue an 8 x 2 frame before the 4 x 1 frame finishes.
+        write(&mut unit, &mut h, BASE + BUFFER, 0x2000);
+        write(&mut unit, &mut h, BASE + WIDTH, 8);
+        write(&mut unit, &mut h, BASE + OUTPUT_SIZE, 1 << 16 | 7);
+        let mut restored = block();
+        restored
+            .restore_checkpoint(&unit.checkpoint().unwrap())
+            .unwrap();
+        advance(&mut restored, &mut h, 10);
+        assert_eq!(h.ram[0x1004..0x1008], [73, 73, 114, 138]);
+        assert_eq!(h.ram[0x1008..0x1020], [0xa5; 24]);
+        assert_eq!(h.ram[0x2000], 0);
+        write(&mut restored, &mut h, BASE + BUFFER, 0x3000);
+        write(&mut restored, &mut h, BASE + WIDTH, 4);
+        write(&mut restored, &mut h, BASE + OUTPUT_SIZE, 3);
+        advance(&mut restored, &mut h, 20);
+        assert_eq!(h.ram[0x2000], 73);
+        assert_eq!(h.ram[0x201c..0x2020], [73, 73, 114, 138]);
+        assert_eq!(h.ram[0x2020], 0);
+        assert_eq!(h.ram[0x3000], 0);
+        write(&mut restored, &mut h, BASE + 0xc8, 0);
+        write(&mut restored, &mut h, BASE + BUFFER, 0x4000);
+        write(&mut restored, &mut h, BASE + 0xc8, 1 << 28);
+        advance(&mut restored, &mut h, 30);
+        assert_eq!(h.ram[0x3000], 0);
+        assert_eq!(h.ram[0x4000], 73);
+        write(&mut restored, &mut h, BASE + OUTPUT_SIZE, u32::MAX);
+        h.now = 40;
+        let mut cx = h.cx();
+        restored.advance(&mut cx);
+        assert_eq!(cx.refusal(), Some("Unsupported live-view line count"));
     }
 
     #[test]
@@ -2602,14 +2473,6 @@ mod tests {
             ticks: 10,
         };
         let block = || Block::new(0xfff98000, 0x1000, vec![(0, 1)], None).unwrap();
-        assert!(
-            block()
-                .with_job(Job {
-                    status: Some((8, 1)),
-                    ..job
-                })
-                .is_err()
-        );
         let mut engine = block().with_job(job).unwrap();
         write(&mut engine, &mut h, 0xfff98004, 1);
         assert_eq!(engine.next_deadline(10), Some(20));
@@ -2636,6 +2499,39 @@ mod tests {
         assert_eq!(engine.next_deadline(20), None);
         write(&mut engine, &mut h, 0xfff98004, 0x22_0006);
         assert_eq!(engine.next_deadline(20), Some(30));
+    }
+
+    #[test]
+    fn a_stop_abandons_the_job_in_flight() {
+        use fujimod_emulator_devices::test_host::advance;
+        // The resizer 0xfffc3000: 0xcce6ac stops a picture through 0xc6cc08,
+        // and the next run needs +0xdc without its done bit.
+        const RESIZER: u64 = 0xfffc_3000;
+        let mut engine = Block::new(RESIZER, 0x1000, vec![(0, 1), (0xdc, 0x0100_0100)], None)
+            .unwrap()
+            .with_job(Job {
+                start: (4, 1),
+                status: Some((0xdc, 1)),
+                stop: Some((0, 1)),
+                irq: 131,
+                ticks: 10,
+            })
+            .unwrap();
+        let mut h = TestHost::new();
+        write(&mut engine, &mut h, RESIZER + 4, 1);
+        advance(&mut engine, &mut h, 5);
+        write(&mut engine, &mut h, RESIZER, 0);
+        assert_eq!(engine.next_deadline(5), None);
+        advance(&mut engine, &mut h, 30);
+        assert_eq!(read(&mut engine, &mut h, RESIZER + 0xdc), 0x0100_0100);
+        write(&mut engine, &mut h, RESIZER + 4, 1);
+        advance(&mut engine, &mut h, 40);
+        assert_eq!(read(&mut engine, &mut h, RESIZER + 0xdc), 0x0100_0101);
+        // A finished job is acknowledged through its status word alone.
+        write(&mut engine, &mut h, RESIZER, 0);
+        assert_eq!(read(&mut engine, &mut h, RESIZER + 0xdc), 0x0100_0101);
+        write(&mut engine, &mut h, RESIZER + 0xdc, 1);
+        assert_eq!(read(&mut engine, &mut h, RESIZER + 0xdc), 0x0100_0100);
     }
 
     #[test]
@@ -2920,77 +2816,6 @@ mod tests {
         assert_eq!(read(&mut block, &mut h, base + 0xe8), 0x1f);
         assert_eq!(read(&mut block, &mut h, base + 0xe4), 0x0100_0800);
         assert_eq!(read(&mut block, &mut h, base + 0x14c), 8);
-    }
-
-    #[test]
-    fn the_audio_window_reads_the_blocks_words_and_accepts_stores() {
-        use fujimod_emulator_ip_arm::pl330::Source;
-        let words = Published::default();
-        let mut block = Block::new(0xfff1b000, 0x1000, vec![], None)
-            .unwrap()
-            .with_published(words.clone());
-        let mut h = TestHost::new();
-        write(&mut block, &mut h, 0xfff1b020, 0x1122_3344);
-        let window = SourceWindow::new_writable(0xfff1b000, 0x100, words).unwrap();
-        assert!(window.contains(0xfff1b020, 4));
-        assert!(!window.contains(0xfff1afff, 2));
-        assert!(!window.contains(0xfff1b0ff, 2));
-        assert_eq!(
-            window.read(0xfff1b020, 4).unwrap(),
-            [0x44, 0x33, 0x22, 0x11]
-        );
-        // A word the CPU never wrote reads silent, so the movie channel's
-        // load from +0x20 succeeds before an audio codec exists.
-        assert_eq!(window.read(0xfff1b030, 4).unwrap(), [0; 4]);
-        assert!(window.writable());
-        window.write(0xfff1b020, &[0xaa, 0xbb, 0xcc, 0xdd]).unwrap();
-        assert_eq!(
-            window.read(0xfff1b020, 4).unwrap(),
-            [0xaa, 0xbb, 0xcc, 0xdd]
-        );
-        // The DMA store updates the published window. The audio block's
-        // private register state is not synchronized until a codec model
-        // exists; the movie path only needs the store to complete.
-    }
-
-    #[test]
-    fn a_pl330_load_from_the_audio_window_copies_its_words() {
-        use fujimod_emulator_ip_arm::pl330::{Pl330, Throughput};
-        let words = Published::default();
-        let mut block = Block::new(0xfff1b000, 0x1000, vec![], None)
-            .unwrap()
-            .with_published(words.clone());
-        let mut h = TestHost::new();
-        write(&mut block, &mut h, 0xfff1b020, 0x1122_3344);
-        let window = SourceWindow::new(0xfff1b000, 0x100, words).unwrap();
-        let mut dma = Pl330::new(
-            0xfff18000,
-            vec![207],
-            vec![Arc::new(window)],
-            Throughput {
-                setup_ticks: 1,
-                bytes_per_tick: 1,
-            },
-        )
-        .unwrap();
-        // DMAMOV SAR, 0xfff1b020; DAR, 0x1000; CCR 16-byte bursts;
-        // DMALDP 0; DMAST; DMAEND.
-        let program = [
-            0xbc, 0, 0x20, 0xb0, 0xf1, 0xff, 0xbc, 2, 0x00, 0x10, 0x00, 0x00, 0xbc, 1, 0x17, 0xc0,
-            0x05, 0x00, 0x25, 0x00, 0x08, 0x00,
-        ];
-        h.ram[0x100..0x100 + program.len()].copy_from_slice(&program);
-        write(&mut dma, &mut h, 0xfff18000 + 0xd0c, 0x100);
-        write(&mut dma, &mut h, 0xfff18000 + 0xd08, 0xa2_0000);
-        write(&mut dma, &mut h, 0xfff18000 + 0xd04, 0);
-        h.now = 17;
-        {
-            let mut cx = h.cx();
-            dma.event(&mut cx, 0);
-            assert_eq!(cx.refusal(), None);
-        }
-        assert_eq!(h.ram[0x1000..0x1004], 0x1122_3344_u32.to_le_bytes());
-        assert_eq!(h.ram[0x1004..0x1010], [0; 12]);
     }
 
     #[test]

@@ -65,37 +65,55 @@ impl Codec {
     pub fn new(backend: Backend, config: Config, history: &[Arc<[u8]>]) -> Result<Self, String> {
         config.validate()?;
         validate_backend(backend)?;
-        let mut codec = match backend {
-            Backend::Software => {
-                let mut settings =
-                    rusty_h264_encoder::EncoderConfig::baseline(config.width, config.height);
-                settings.level_idc = config.level_idc;
-                settings.qp = config.max_qp;
-                settings.gop_size = config.gop as u32;
-                settings.min_keyint = 0;
-                settings.bitrate = config.bitrate;
-                settings.framerate = config.frames_per_second as f32;
-                settings.aq_strength = 0.0;
-                settings.i_qp_offset = 0;
-                Self::Software(Box::new(
-                    rusty_h264_encoder::Encoder::new(settings)
-                        .map_err(|e| format!("software H.264 initialization: {e}"))?,
-                ))
-            }
+        match backend {
+            Backend::Software => Self::software(
+                config,
+                history,
+                rusty_h264_common::Profile::ConstrainedBaseline,
+            ),
             Backend::Videotoolbox => {
                 if !history.is_empty() {
                     return Err("VideoToolbox codec state cannot replay identically".into());
                 }
                 #[cfg(target_os = "macos")]
                 {
-                    Self::Videotoolbox(videotoolbox::Encoder::new(config)?)
+                    Ok(Self::Videotoolbox(videotoolbox::Encoder::new(config)?))
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
                     return Err("VideoToolbox H.264 requires macOS".into());
                 }
             }
-        };
+        }
+    }
+
+    /// High-profile AVC with one access unit per input picture and no reordering.
+    pub fn software_high(config: Config, history: &[Arc<[u8]>]) -> Result<Self, String> {
+        config.validate()?;
+        Self::software(config, history, rusty_h264_common::Profile::High)
+    }
+
+    fn software(
+        config: Config,
+        history: &[Arc<[u8]>],
+        profile: rusty_h264_common::Profile,
+    ) -> Result<Self, String> {
+        // The streaming preset keeps lookahead, B frames and scene cuts off.
+        // Set the requested profile before the encoder builds its SPS and PPS.
+        let mut settings = rusty_h264_encoder::EncoderConfig::baseline(config.width, config.height);
+        settings.profile = profile;
+        settings.level_idc = config.level_idc;
+        settings.qp = config.max_qp;
+        settings.gop_size = config.gop as u32;
+        settings.min_keyint = 0;
+        settings.bitrate = config.bitrate;
+        settings.framerate = config.frames_per_second as f32;
+        settings.aq_strength = 0.0;
+        settings.i_qp_offset = 0;
+        let mut codec = Self::Software(Box::new(
+            rusty_h264_encoder::Encoder::new(settings)
+                .map_err(|e| format!("software H.264 initialization: {e}"))?,
+        ));
         for frame in history {
             codec.encode(config, frame)?;
         }

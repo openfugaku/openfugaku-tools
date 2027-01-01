@@ -1,0 +1,14 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "i2s0",
+  "base": 4294029312,
+  "size": 4096,
+  "kind": "audio-controller",
+  "device": {
+    "model": "i2s",
+    "sample_rate_hz": 48000,
+    "tick_hz": 48000000,
+    "basis": "DesignWare APB I2S controller of X-T20 2.11 section 5 (the sound tasks reach it through 0xc53660..0xc54100; 0xc53c9c maps instances 0..2 to 0xfff1b000 + 0x1000*n). The offsets and values are the DesignWare ones: 0xc53d1c writes IER, CER, IRER, ITER, RXFFR and TXFFR, 0xc53de4 writes TCR0 = 2 (16-bit), IMR0 and TFCR0 = 3 and then enables ITER, 0xc53fb0 sets CER, and 0xc538bc writes CCR only when bit 4 of +0x1f4 (I2S_COMP_PARAM_1, the block makes its own clock) is set. PL330 channel 3 stores 16-bit left and right samples into +0x20 and +0x24, 240 frames a buffer (program at 0xfca140). +0x1f4 has no capture: bit 4 reads clear, so 0xc538bc returns -255 and leaves CCR alone. The rate is 48 kHz, the rate of the camera's movie sound; it is declared, because the clock dividers are not decoded. Ticks are the 48 MHz timer ticks."
+  }
+}

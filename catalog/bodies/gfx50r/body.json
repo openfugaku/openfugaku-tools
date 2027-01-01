@@ -13,7 +13,7 @@
             "model": "display_output",
             "set_bits": [],
             "clear_bits": [],
-            "handshake_ticks": 16666,
+            "handshake_ticks": 800000,
             "basis": "GFX 50R 3.11 display control bit-16 handshake polled by 0xcf6adc. A falling request completes after the declared frame period; the delay is not measured.",
             "order": 0
           }
@@ -25,8 +25,8 @@
             "picture_layout": null,
             "video_layout": null,
             "basis": "GFX 50R 3.11 display control bit-16 handshake polled by 0xcf6adc. A falling request completes after the declared frame period; the delay is not measured. GFX 50R 3.11 configuration copy 0xcfc644 writes 0xfff66000, +0x4, +0x20 and +0xc8; the words read back their last write. Routine 0xcfd224 sets bit 28 of +0x2000 (0xfff66000) and polls until it reads clear, the same request as X-T20 2.11 0xca9df0; it is declared to complete at once, not measured. Scanout: emulated GFX 50R 3.11 at 700M instructions holds the X-T20 output 1 layout here: video format 0x333 at +0x010, size 0x3ff02ff (1024 x 768) at +0x02c, buffer +0x030, OSD layer 0 enabled at +0x200 with size +0x220 and buffer +0x230. Captured as host output 0; the period is a declared capture rate, not panel timing.",
-            "frame_basis": "GFX 50R 3.11 timing banks at 0xfff5a000 and 0xfff65000; GIC routes from interrupt table 0xfb93ac rows 0x4c-0x4e and 0x49-0x4b. Frame period 16666 and stop delay 16 are declared guest ticks, not measured camera timing.",
-            "period_ticks": 16666,
+            "frame_basis": "GFX 50R 3.11 timing banks at 0xfff5a000 and 0xfff65000, GIC routes from interrupt table 0xfb93ac rows 0x4c-0x4e and 0x49-0x4b. Use the same declared 60 Hz as scanout (800000 ticks at 48 MHz). The audio meter callback at 0xd29a30 runs once per display frame. A period of 16666 ticks makes it flood the UI at 2880 Hz and starves the movie audio ring. The stop delay of 16 ticks is estimated.",
+            "period_ticks": 800000,
             "timing": {
               "bases": [
                 4294287360,
@@ -40,7 +40,7 @@
                 "mask": 268435456
               }
             ],
-            "handshake_ticks": 16666,
+            "handshake_ticks": 800000,
             "scanout": {
               "output": 0,
               "period_ticks": 800000
@@ -178,6 +178,30 @@
           "host_base": 4294516736
         }
       ],
+      "live_view_image": {
+        "basis": "GFX 50R 3.11 runs output unit 1 with 0x02ff03ff at +0x18 and 1024 at +0xc4 in stills, then 0x023f03ff at +0x18 in movie mode. Unit 0 shares the scene. The initial gray pair is synthetic.",
+        "unit": 4294270976,
+        "lines": 768,
+        "ycbcr": [
+          96,
+          128,
+          128
+        ],
+        "film": {
+          "basis": "In the emulator GFX 50R 3.11 programs white balance at 0xfff47000 +0x100/+0x104, the matrix at +0x300 and three curves from +0x400 during preview and recording. Use the observed gains as a relative reference for a synthetic neutral scene. This is a declared live-view approximation without camera calibration.",
+          "color": 4294209536,
+          "linear_rgb": [
+            1024,
+            1024,
+            1024
+          ],
+          "white_balance_reference": [
+            552,
+            302,
+            566
+          ]
+        }
+      },
       "dram_refresh": {
         "basis": "Declared refresh level 0; not measured.",
         "level": 0
@@ -430,6 +454,88 @@
             "value": 4
           }
         ]
+      },
+      "shutter": {
+        "basis": "GFX 50R 3.11 sensor check at 0x1b268d8 reads GPIO sources 33, 34, 35, 37 and 38 through 0xdb01d4 (table 0x1066300). REC expects high, high, low, high and low. The first motor writes 0x30001 and 0xc0000 to bank 1 +0x0c with external line 3 armed. Both driven sensors reach high after three steps. Pairing source 37 with the first motor and using the X-T20 step and poll times are assumptions.",
+        "line": 3,
+        "mode": [
+          1,
+          3
+        ],
+        "motor": [
+          0,
+          1
+        ],
+        "poll_ticks": 48000,
+        "positions": [
+          [
+            false,
+            false
+          ],
+          [
+            true,
+            true
+          ]
+        ],
+        "sensors": [
+          [
+            0,
+            3
+          ],
+          [
+            10,
+            2
+          ]
+        ],
+        "step_ticks": 1440000
+      },
+      "second_shutter_motor": {
+        "basis": "GFX 50R 3.11 drives bank 1 pins 2 and 3 independently of the first pair (0x300010 and 0xc00000 at 0xfff0c04c). The driver toggles external line 6 polarity at 0xfff0a008 and waits up to 100 ms. Source 34 in table 0x1066300 is GPIO 0 pin 6. Travel and timing are inferred from the REC sequence.",
+        "line": 6,
+        "mode": [
+          1,
+          3
+        ],
+        "motor": [
+          2,
+          3
+        ],
+        "poll_ticks": 48000,
+        "positions": [
+          [
+            false
+          ],
+          [
+            true
+          ]
+        ],
+        "sensors": [
+          [
+            0,
+            6
+          ]
+        ],
+        "step_ticks": 1440000
+      },
+      "key_lines": {
+        "basis": "GFX 50R 3.11 scanner rows 25 and 26 at 0x1084ac0 are S1 and S2 on GPIO 0 pins 0 and 1. The external lines and poll period are borrowed from the X-T20.",
+        "lines": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            0,
+            1
+          ]
+        ],
+        "poll_ticks": 48000
+      },
+      "imaging_frames": {
+        "basis": "GFX 50R 3.11 defaults to 1920x1080 at 30000/1001 fps. At 48 MHz this is 1601600 ticks per picture. The MOV sync table advances every 30 pictures, while the audio track advances at 48 kHz. Using the 60 Hz display period for imaging lets the writer outrun audio and produces empty video samples. Declared for this mode, not measured in stills.",
+        "period_ticks": 1601600
       },
       "sub_cpu": {
         "basis": "Measured GFX 50R 3.11 loader handoff +0x140 value 0x10, read through the resident service; selects boot reason 2. Registers 0x50-0x5f hold the settings header that 0xd317c0 validates, the X-T20 0xcdd670 code; a selected user profile places its header there (profile_header). Other peer registers are declared zero.",

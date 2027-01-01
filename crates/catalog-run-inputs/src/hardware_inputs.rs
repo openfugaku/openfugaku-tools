@@ -1687,8 +1687,8 @@ pub struct LiveViewImage {
     /// post-ISP display source). Statistics stay with `zone_statistics`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_image: Option<LiveViewHostImage>,
-    /// Uniform scene developed through the film law and white balance of the
-    /// still development's color unit, instead of the fixed `ycbcr` pair.
+    /// Scene developed through the color unit's film law and white balance
+    /// in place of the fixed `ycbcr` pair.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub film: Option<LiveViewFilm>,
 }
@@ -1704,6 +1704,10 @@ pub struct LiveViewImage {
 pub struct LiveViewFilm {
     /// Declared basis.
     pub basis: String,
+    /// Base of the color register block. Defaults to the still development's
+    /// color unit. A board without still development can declare it here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u64>,
     /// 14-bit linear light of every pixel at the reference white balance.
     pub linear_rgb: [u16; 3],
     /// (R, G, B) gains the firmware programs at which the scene renders
@@ -2446,6 +2450,9 @@ pub struct HardwareReset {
     /// Declared shutter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shutter: Option<ShutterInput>,
+    /// Independently driven second shutter motor and its own sensors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_shutter_motor: Option<ShutterInput>,
     /// Declared keys on external interrupt lines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_lines: Option<KeyLinesInput>,

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "image-converter",
+  "base": 4294791168,
+  "size": 4096,
+  "kind": "imaging-controller",
+  "interrupts": [
+    {
+      "output": "interrupt",
+      "line": 143
+    }
+  ],
+  "device": {
+    "model": "xpp_image_converter",
+    "samples_per_tick": 16,
+    "basis": "Image converter of X-T20 2.11 at 0xfffd5000. 0xc542d8 sets it up and registers 0xc5421c for source 0x43 (descriptor row 0xed4a44, GIC line 0x8f = 143) with data 0x109f9b4; 0xc54124 resets it by writing control bit 31 as zero and 0xc54184 starts it with control bit 0. +0x008 is the source and +0x00c the destination: 0xcc7604 passes a stored picture and a new texture, and 0x29b7e68 passes the codec's decoded buffer and a display buffer. Control bits 4-5 select 4:2:0 to packed 4:2:2 (0) or packed 4:2:2 to 32-bit RGB (1) with the matrix at +0x01c..+0x02c. The 3-slot queue at 0x109f9b4 is guest RAM. The speed is declared, not measured: one 1920x1088 picture takes 2.7 ms. Image converter of X-T2 4.41 at 0xfffd5000, which also prepares the RAW CONVERSION preview. 0xc5db3c sets it up and registers handler 0xc5da80 for source 0x43 with data 0x10cb1a0; the source row 0xefd884 gives GIC line 0x8f = 143. The set up routine, the handler and the queue routines 0xc5df6c/0xc5dfe8 are the X-T20 2.11 driver (0xc542d8, 0xc5421c, 0xc54708, 0xc54784) instruction for instruction once code and RAM addresses are masked, and every 0xfffd5xxx register they touch is the same, so the register law is the X-T20's. The 3-slot queue at 0x10cb1a0 is guest RAM. The speed is declared, not measured: one 1920x1088 picture takes 2.7 ms. X-H1 2.15 also converts decoded movie pictures through this block."
+  }
+}

@@ -5,39 +5,6 @@
   "soc_id": "xpp",
   "hardware": {
     "board": {
-      "block_overrides": [
-        {
-          "block_id": "block-fffd5000",
-          "device": {
-            "model": "register_block",
-            "idle_bits": [
-              {
-                "mask": 2147483648,
-                "offset": 0
-              }
-            ],
-            "fixed_words": [
-              {
-                "offset": 96,
-                "value": 1
-              }
-            ],
-            "job": {
-              "start": {
-                "mask": 1,
-                "offset": 0
-              },
-              "status": {
-                "mask": 1,
-                "offset": 100
-              },
-              "ticks": 100000
-            },
-            "basis": "Playback display engine at 0xfffd5000, ported from the X-T20 2.11 entry. X-Pro2 5.11 0xb11f00 configures it (X-T20 0xc542d8) and registers handler 0xb11e44 (X-T20 0xc5421c) for source 0x43 with data 0xf4e048 (X-T20 0x109f9b4). The driver 0xb11d4c..0xb1228c touches the same registers in the same order as the X-T20 driver: +0x000 polled and started, +0x008/+0x00c bases, +0x004, +0x010, +0x014, +0x018, +0x01c..+0x02c, +0x058 and final control +0x068. The handler reads status +0x060 (bits 8/4/0), writes the mirror +0x064 and calls the queued callback. RAW CONVERSION from the playback menu reaches the engine: without the block the run stops on an unmodeled read of +0x000 from 0x5aa7c. The job is one declared 100000-tick completion per start with status +0x064 bit 0 on IRQ 143, as on the X-T20; the real latency is not measured.",
-            "order": 1001
-          }
-        }
-      ],
       "dram_basis": "The application profile uses the firmware's address space. Installed DRAM capacity is unknown.",
       "encoders": [
         {

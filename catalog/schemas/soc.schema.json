@@ -1702,6 +1702,39 @@
         },
         {
           "additionalProperties": false,
+          "description": "DesignWare I2S audio port.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "i2s",
+              "type": "string"
+            },
+            "sample_rate_hz": {
+              "description": "Sample frames per second.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tick_hz": {
+              "description": "Device ticks per second.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "sample_rate_hz",
+            "tick_hz",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "X-Processor Pro SD channel.",
           "properties": {
             "basis": {
@@ -1783,6 +1816,84 @@
           "required": [
             "model",
             "run_ticks",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "X-Processor Pro movie codec.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "xpp_movie_codec",
+              "type": "string"
+            },
+            "samples_per_tick": {
+              "description": "Luma samples decoded in one tick.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "samples_per_tick",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "X-Processor Pro converter of stored picture formats.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "xpp_image_converter",
+              "type": "string"
+            },
+            "samples_per_tick": {
+              "description": "Samples converted in one tick.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "samples_per_tick",
+            "basis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "X-Processor Pro mapper of one stored picture onto another.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": "string"
+            },
+            "model": {
+              "const": "xpp_picture_mapper",
+              "type": "string"
+            },
+            "samples_per_tick": {
+              "description": "Samples stored in one tick.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "samples_per_tick",
             "basis"
           ],
           "type": "object"
@@ -3310,6 +3421,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "recording_output": {
+          "description": "This unit writes the live-view scene to the movie input buffers.",
+          "type": "boolean"
+        },
         "start": {
           "$ref": "#/$defs/HardwareRegisterIdleBits",
           "description": "Start bit."
@@ -3340,6 +3455,13 @@
             }
           ],
           "description": "Override the default start-bit or interrupt behavior at completion."
+        },
+        "resize_profile": {
+          "description": "Packed picture resize for playback independent of still development.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "start": {
           "$ref": "#/$defs/HardwareRegisterIdleBits",

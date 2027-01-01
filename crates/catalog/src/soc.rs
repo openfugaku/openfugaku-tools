@@ -469,6 +469,15 @@ pub enum BlockDevice {
         /// Declared basis.
         basis: String,
     },
+    /// DesignWare I2S audio port.
+    I2s {
+        /// Sample frames per second.
+        sample_rate_hz: u64,
+        /// Device ticks per second.
+        tick_hz: u64,
+        /// Declared basis.
+        basis: String,
+    },
     /// X-Processor Pro SD channel.
     XppSd {
         /// Offset of the SDHCI bank inside the window.
@@ -490,6 +499,27 @@ pub enum BlockDevice {
     H264Encoder {
         /// Ticks for one run.
         run_ticks: u64,
+        /// Declared basis.
+        basis: String,
+    },
+    /// X-Processor Pro movie codec.
+    XppMovieCodec {
+        /// Luma samples decoded in one tick.
+        samples_per_tick: u64,
+        /// Declared basis.
+        basis: String,
+    },
+    /// X-Processor Pro converter of stored picture formats.
+    XppImageConverter {
+        /// Samples converted in one tick.
+        samples_per_tick: u64,
+        /// Declared basis.
+        basis: String,
+    },
+    /// X-Processor Pro mapper of one stored picture onto another.
+    XppPictureMapper {
+        /// Samples stored in one tick.
+        samples_per_tick: u64,
         /// Declared basis.
         basis: String,
     },
@@ -1032,6 +1062,9 @@ pub enum StillEngineKind {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub struct BlockRegisterBlockFrames {
+    /// This unit writes the live-view scene to the movie input buffers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recording_output: bool,
     /// Start bit.
     pub start: crate::profiles::RegisterIdleBits,
     /// Bit that reads set while stopped.
@@ -1050,6 +1083,9 @@ pub struct BlockRegisterBlockFrames {
     tsify(hashmap_as_object, missing_as_null)
 )]
 pub struct BlockRegisterBlockJob {
+    /// Packed picture resize for playback independent of still development.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resize_profile: Option<String>,
     /// Start bit.
     pub start: crate::profiles::RegisterIdleBits,
     /// Status bit the job sets.
@@ -1156,6 +1192,9 @@ impl BlockDevice {
                         | BlockDevice::Xp5ImagingStatistics { .. }
                         | BlockDevice::FrameSync { .. }
                         | BlockDevice::H264Encoder { .. }
+                        | BlockDevice::XppMovieCodec { .. }
+                        | BlockDevice::XppImageConverter { .. }
+                        | BlockDevice::XppPictureMapper { .. }
                         | BlockDevice::StillEngine { .. }
                         | BlockDevice::FilterEngine { .. }
                         | BlockDevice::KbEngine { .. }
@@ -1276,7 +1315,7 @@ impl BlockDevice {
                 )
                 | (
                     SocBlockKind::AudioController,
-                    BlockDevice::AudioSerial { .. }
+                    BlockDevice::AudioSerial { .. } | BlockDevice::I2s { .. }
                 )
         )
     }
