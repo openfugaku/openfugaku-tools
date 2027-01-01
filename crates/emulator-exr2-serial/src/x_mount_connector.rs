@@ -213,20 +213,20 @@ impl XMountLens {
             .iter()
             .map(|(_, inputs)| {
                 let source = inputs.source(self.options.ready_line)?;
-                if !enabled || !source.enabled {
+                let sense = if source.source_config {
+                    source.mode140
+                } else {
+                    source.mode180
+                }
+                .unwrap_or(0);
+                // A masked edge line still reports its transition: whether it
+                // latches is the controller's rule, and a kernel masks the
+                // whole group while it installs or removes another handler.
+                let listening = source.enabled || (source.source_config && sense != 0);
+                if !enabled || !listening {
                     return Ok((true, false));
                 }
-                signal(
-                    source.source_config,
-                    if source.source_config {
-                        source.mode140
-                    } else {
-                        source.mode180
-                    }
-                    .unwrap_or(0),
-                    previous,
-                    high,
-                )
+                signal(source.source_config, sense, previous, high)
             })
             .collect()
     }

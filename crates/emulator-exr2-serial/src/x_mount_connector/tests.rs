@@ -235,6 +235,68 @@ fn physical_level_survives_clear_and_eoi_and_withdraws_when_input_is_disabled() 
     write(&mut controller, &mut host, 0x1120, 1 << 15);
     assert!(!lens.controllers[0].1.irq());
 }
+/// The X-E2S 1.11 kernel installs the serial handler (line 31) for every lens
+/// transfer: it masks all 32 lines of the group, programs the line, clears its
+/// pending bit and restores the mask. The camera receives a ready edge that
+/// falls inside that window; stock waits for it without a timeout.
+#[test]
+fn a_ready_edge_is_delivered_wherever_it_falls_in_another_lines_install() {
+    const LINE: u32 = 1 << 15;
+    const OTHER: u32 = 1 << 31;
+    let install = [
+        (0xa0, u32::MAX),
+        (0x100, LINE | OTHER),
+        (0x140, 1 << 30),
+        (0x47c, 0x0096_2700),
+        (0x87c, 6),
+        (0x120, OTHER),
+        (0x80, LINE | OTHER),
+    ];
+    for edge_after in 0..=install.len() {
+        let (mut lens, mut gpio, mut controller, mut host) = setup();
+        configure(&mut gpio, &mut host);
+        source(&mut controller, &mut host, true, 1);
+        // Ready falls at startup's end and rises when the supplies go off.
+        advance(&mut lens, &mut host, 0);
+        advance(&mut lens, &mut host, 100);
+        controller.advance(&mut host.cx());
+        write(&mut controller, &mut host, 0x1120, LINE);
+        assert!(!lens.controllers[0].1.irq());
+        host.now = 101;
+        for step in 0..=install.len() {
+            if step == edge_after {
+                write(&mut gpio, &mut host, gpio::BASE + 2 * 64, 0x10000000);
+                advance(&mut lens, &mut host, 101);
+                controller.advance(&mut host.cx());
+            }
+            if let Some(&(offset, value)) = install.get(step) {
+                write(&mut controller, &mut host, 0x1000 + offset, value);
+            }
+        }
+        assert!(
+            lens.controllers[0].1.irq(),
+            "the edge after install step {edge_after} was lost"
+        );
+        assert_eq!(read(&mut controller, &mut host, 0x1200), 0xdeadbeec);
+        write(&mut controller, &mut host, 0x1120, LINE);
+        write(&mut controller, &mut host, 0x1200, 0);
+        assert!(!lens.controllers[0].1.irq(), "one edge interrupts once");
+    }
+}
+#[test]
+fn an_edge_latched_before_a_handler_is_installed_is_cleared_by_the_install() {
+    let (mut lens, mut gpio, mut controller, mut host) = setup();
+    configure(&mut gpio, &mut host);
+    source(&mut controller, &mut host, true, 2);
+    write(&mut controller, &mut host, 0x10a0, 1 << 15);
+    advance(&mut lens, &mut host, 0);
+    advance(&mut lens, &mut host, 100);
+    controller.advance(&mut host.cx());
+    assert!(!lens.controllers[0].1.irq());
+    write(&mut controller, &mut host, 0x1120, 1 << 15);
+    write(&mut controller, &mut host, 0x1080, 1 << 15);
+    assert!(!lens.controllers[0].1.irq());
+}
 #[test]
 fn every_supported_sense_is_pure_and_unknown_enabled_sense_refuses() {
     for edge in [true, false] {
