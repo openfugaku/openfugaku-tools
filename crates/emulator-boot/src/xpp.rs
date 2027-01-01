@@ -2972,6 +2972,7 @@ mod tests {
                 device: BlockDevice::InputCapture {
                     channels: channel_count,
                     transmit_requests,
+                    panel: None,
                     basis: "test".to_string(),
                 },
             }];

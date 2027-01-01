@@ -1633,7 +1633,7 @@ fn x20_both_dials_turn_and_the_main_press_remains_available_for_sd_boot() {
     let x20 = prepare("x20-103", &[]).unwrap();
     let located = fujimod_catalog_wiring::locate(&x20.resolved.reference).unwrap();
     let controls =
-        fujimod_emulator_controls::compile_provisional(&located, &x20.to_json(), 12_000_000)
+        fujimod_emulator_controls::compile_provisional(&located, &x20.to_json(), None, 12_000_000)
             .unwrap();
     let panel = &controls.confirmation;
     // SD startup holds the main dial down together with Fn.
