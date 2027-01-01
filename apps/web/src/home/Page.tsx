@@ -1,5 +1,5 @@
 import { downloadableModels } from '../bodies/availability';
-import { Show, onSettled, createMemo } from 'solid-js';
+import { Show, onSettled, createMemo, createSignal } from 'solid-js';
 import { CameraSession } from './CameraSession';
 import { ReleasePersonalNote } from '../ui/ReleasePersonalNote';
 import { CameraTable } from '../ui/cameras';
@@ -9,6 +9,7 @@ import releaseBodies from '../../devices/release-bodies.generated.json';
 import { ReleaseNotes } from '../cameras/ReleaseNotes';
 import { loadLiveReleases, releaseData, releaseDate } from '../release-data';
 import { manualMenus } from '../docs/manual-routes';
+import { releasePath } from '../patch/releases';
 import { FeatureReels } from './FeatureReels';
 import { SdBootV2Download } from './sd-boot-v2/SdBootV2Download';
 import { recipeCatalog } from './sd-boot-v2/plan';
@@ -17,6 +18,8 @@ import { recipeCatalog } from './sd-boot-v2/plan';
 const nextRelease: ReadonlySet<string> = new Set(releaseBodies);
 
 export default function Home() {
+  // A release's notes can run to thousands of lines, so they render only once opened.
+  const [notesOpened, setNotesOpened] = createSignal(false);
   onSettled(() => {
     void loadLiveReleases();
   });
@@ -44,12 +47,23 @@ export default function Home() {
                 {(release) => (
                   <article class="home-release-notes">
                     <p class="home-release-scope">
-                      These notes cover changes since the last release.{' '}
-                      <a href="/releases">See all releases</a>.{' '}
-                      <a href={manualMenus}>See the full features list in the manual</a>.
+                      <a href={releasePath(release().version)}>Read the full release notes</a>,{' '}
+                      <a href="/releases">see all releases</a>, or{' '}
+                      <a href={manualMenus}>see the full features list in the manual</a>.
                     </p>
-                    <h3 class="home-release-notes-title">Release Notes</h3>
-                    <ReleaseNotes title={`Fujimod ${release().version}`} text={release().notes} />
+                    <details
+                      onToggle={(e) => {
+                        if (e.currentTarget.open) setNotesOpened(true);
+                      }}
+                    >
+                      <summary>Changes since the last release</summary>
+                      <Show when={notesOpened()}>
+                        <ReleaseNotes
+                          title={`Fujimod ${release().version}`}
+                          text={release().notes}
+                        />
+                      </Show>
+                    </details>
                   </article>
                 )}
               </Show>

@@ -101,6 +101,14 @@ for (const engine of [chromium, webkit]) {
       );
       const published = await page.locator('.home-release-title time').getAttribute('datetime');
       assert.ok(published && Number.isFinite(Date.parse(published)));
+      assert.equal(await page.locator('.home-release-notes .release-notes').count(), 0);
+      assert.equal(
+        await page.locator('.home-release-notes a[href^="/releases/"]').count(),
+        1,
+        'The home page links to the full release notes',
+      );
+      await page.locator('.home-release-notes summary').click();
+      await page.locator('.home-release-notes .release-notes').waitFor();
       assert.ok(
         await page
           .locator('.home-release-notes .release-notes')
