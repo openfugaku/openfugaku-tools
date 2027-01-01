@@ -1,7 +1,7 @@
 //! Write-only, line-addressed monochrome memory LCD words.
 //!
-//! Each row starts with a write bit and a reversed nine-bit, one-based row
-//! address, followed by MSB-first pixel words. A zero header ends an update.
+//! Each row starts with a write bit and a reversed, one-based row address of
+//! the declared width, followed by MSB-first pixel words. A zero header ends an update.
 //! Geometry and pixel polarity are constructor inputs, not a silicon identity.
 //! This peer does not model a controller clock, selection wiring, or analog LCD
 //! behavior; the connected controller owns those.
@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 pub struct Options {
     pub columns: u16,
     pub rows: u16,
+    /// Width of the row address in the header's low bits: 8 or 9.
+    pub address_bits: u8,
     pub one_is_white: bool,
     pub initial_high: bool,
 }
@@ -47,9 +49,12 @@ impl MemoryLcd {
         if options.columns == 0
             || options.columns > 1024
             || !options.columns.is_multiple_of(16)
-            || !(1..=511).contains(&options.rows)
+            || !(8..=9).contains(&options.address_bits)
+            || !(1..1 << options.address_bits).contains(&options.rows)
         {
-            return Err("memory LCD geometry requires 16-bit rows and nine-bit addresses".into());
+            return Err(
+                "memory LCD geometry requires 16-bit rows and eight- or nine-bit addresses".into(),
+            );
         }
         Ok(Self {
             state: State {
@@ -71,10 +76,11 @@ impl MemoryLcd {
     }
 
     fn row_address(&self, word: u16) -> Result<u16, String> {
-        if word & 0xfe00 != 0x8000 {
+        let mask = (1 << self.options.address_bits) - 1;
+        if word & !mask != 0x8000 {
             return Err("unsupported memory LCD row header".into());
         }
-        let row = (word & 0x1ff).reverse_bits() >> 7;
+        let row = (word & mask).reverse_bits() >> (16 - self.options.address_bits);
         if !(1..=self.options.rows).contains(&row) {
             return Err("memory LCD row address is outside its raster".into());
         }
@@ -218,6 +224,7 @@ mod tests {
         Options {
             columns: 32,
             rows: 3,
+            address_bits: 9,
             one_is_white: true,
             initial_high: false,
         }
@@ -372,6 +379,7 @@ mod tests {
         let mut lcd = MemoryLcd::new(Options {
             columns: 240,
             rows: 320,
+            address_bits: 9,
             one_is_white: true,
             initial_high: false,
         })
@@ -388,6 +396,38 @@ mod tests {
         lcd.write_word(0).unwrap();
         assert_eq!(lcd.state.updates, 1);
         assert_eq!(lcd.checkpoint().unwrap().blobs()[0].len(), 9600);
+    }
+
+    #[test]
+    fn eight_bit_row_headers_address_their_own_rows() {
+        let declared = Options {
+            columns: 16,
+            rows: 128,
+            address_bits: 8,
+            one_is_white: true,
+            initial_high: false,
+        };
+        let mut lcd = MemoryLcd::new(declared.clone()).unwrap();
+        // Row 1 is 0x8080 and row 128 is 0x8001: the write bit, then eight reversed address bits.
+        for (word, row) in [(0x8080, 1), (0x8040, 2), (0x8001, 128)] {
+            lcd.write_word(word).unwrap();
+            lcd.write_word(0xffff).unwrap();
+            assert_eq!(lcd.raster()[(row - 1) * 16..row * 16], [255; 16]);
+        }
+        assert_eq!(lcd.raster().iter().filter(|&&p| p == 255).count(), 48);
+        for word in [0x8000, 0x8081, 0x8100] {
+            assert!(lcd.write_word(word).is_err());
+        }
+        for (rows, address_bits) in [(256, 8), (1, 7), (1, 10)] {
+            assert!(
+                MemoryLcd::new(Options {
+                    rows,
+                    address_bits,
+                    ..declared.clone()
+                })
+                .is_err()
+            );
+        }
     }
 
     #[test]
@@ -413,6 +453,7 @@ mod tests {
                 MemoryLcd::new(Options {
                     columns,
                     rows,
+                    address_bits: 9,
                     one_is_white: true,
                     initial_high: false,
                 })

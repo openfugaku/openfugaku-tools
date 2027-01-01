@@ -99,6 +99,8 @@ pub struct PanelOptions {
     pub columns: u16,
     /// Payload rows.
     pub rows: u16,
+    /// Width of the row address in a row header's low bits: 8 or 9.
+    pub address_bits: u8,
     /// Whether a set pixel bit reads white.
     pub one_is_white: bool,
     /// Initial state of every pixel bit.
@@ -119,6 +121,7 @@ impl PanelOptions {
         memory_lcd::Options {
             columns: self.columns,
             rows: self.rows,
+            address_bits: self.address_bits,
             one_is_white: self.one_is_white,
             initial_high: self.initial_high,
         }
@@ -666,12 +669,20 @@ impl Device for InputCapture {
         }
         state
     }
-    /// The checkpoint state and, with a sequencer, the stage's present coil drive and commanded
-    /// position (`stage`). The drive is the extended timer's state, so the checkpoint omits it.
+    /// The checkpoint state; with a sequencer, the stage's present coil drive and commanded
+    /// position (`stage`); and with a panel, the rows and updates it has received
+    /// (`panel_received`). The drive is the extended timer's state, so the checkpoint omits it.
     fn diagnostic_state(&self) -> serde_json::Value {
         let mut state = self.save();
         if let Some(s) = &self.sequencer {
             state["stage"] = s.engine.lock().unwrap().stage();
+        }
+        if let Some(p) = &self.panel {
+            let stream = p.stream.lock().unwrap();
+            state["panel_received"] = serde_json::json!({
+                "row_writes": stream.peer().row_writes(),
+                "updates": stream.peer().updates(),
+            });
         }
         state
     }
@@ -1097,6 +1108,7 @@ mod tests {
             selected_at_reset: true,
             columns: 240,
             rows: 320,
+            address_bits: 9,
             one_is_white: true,
             initial_high: false,
             payload_opcodes: vec![0x78c1, 0x78d1],
@@ -1164,6 +1176,10 @@ mod tests {
                 );
             }
         }
+        assert_eq!(
+            capture.diagnostic_state()["panel_received"],
+            serde_json::json!({"row_writes": 1, "updates": 1})
+        );
         // An undeclared opcode refuses without changing the peer.
         let before = capture.checkpoint().unwrap();
         assert!(

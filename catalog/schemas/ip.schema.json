@@ -3240,6 +3240,13 @@
       "additionalProperties": false,
       "description": "A memory-LCD panel peer fed by one capture channel's transmit register.\n\nThe declaration names the transmitted opcodes, the panel geometry and the\nlink's bit period, and the channel whose transmit register receives the\nstream. Selection is a declared hardware input, not a guessed mux.",
       "properties": {
+        "address_bits": {
+          "description": "Width of the row address in a row header's low bits: 8 or 9.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
         "bit_period_ns": {
           "description": "Bit period of the panel link, in nanoseconds.",
           "format": "uint64",
@@ -3306,6 +3313,7 @@
         "selected_at_reset",
         "columns",
         "rows",
+        "address_bits",
         "one_is_white",
         "initial_high",
         "payload_opcodes",

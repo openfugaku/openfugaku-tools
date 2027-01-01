@@ -1333,6 +1333,7 @@ class CacheSynchronization(TypedDict, total=False):
 
 
 class CapturePanel(TypedDict, total=False):
+    address_bits: Required[int]
     bit_period_ns: Required[int]
     channel: Required[int]
     columns: Required[int]

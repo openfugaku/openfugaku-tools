@@ -1302,6 +1302,8 @@ pub struct CapturePanel {
     pub columns: u16,
     /// Payload rows.
     pub rows: u16,
+    /// Width of the row address in a row header's low bits: 8 or 9.
+    pub address_bits: u8,
     /// Whether a set pixel bit reads white.
     pub one_is_white: bool,
     /// Initial state of every pixel bit.

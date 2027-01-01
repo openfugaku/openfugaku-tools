@@ -2092,6 +2092,10 @@ fn block_window(
                 table.insert("columns".into(), integer(u64::from(panel.columns)));
                 table.insert("rows".into(), integer(u64::from(panel.rows)));
                 table.insert(
+                    "address_bits".into(),
+                    integer(u64::from(panel.address_bits)),
+                );
+                table.insert(
                     "one_is_white".into(),
                     toml::Value::Boolean(panel.one_is_white),
                 );
