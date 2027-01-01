@@ -119,7 +119,8 @@ footer a {
   font-size: 19px;
   line-height: 1.3;
 }
-.home-release-notes .release-notes h3:first-child {
+.home-release-notes .release-notes h3:first-child,
+.home-release-notes .all-changes > .release-notes > h4:first-child {
   margin-top: 16px;
 }
 .home-release-notes ul {
@@ -141,12 +142,12 @@ footer a {
   color: #eee;
   font-size: 17px;
 }
-.home-highlights ul {
+.home-release-notes .home-highlights ul {
   margin: 0 0 28px;
   padding: 0;
   list-style: none;
 }
-.home-highlights li {
+.home-release-notes .home-highlights li {
   margin-bottom: 18px;
 }
 .home-highlights b {
