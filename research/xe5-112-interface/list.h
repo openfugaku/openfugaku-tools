@@ -134,7 +134,9 @@ static int append(u16* t, int k, const u16* s) {
 // of its key
 static El* foot(El* e, int x) {
   static El* words[4];
-  const int i = x / 180 & 3, at = x == 273 ? 0 : i;  // without a first field the second one stands at the margin
+  // Without a first field the second one stands at the margin. Beside the white balance it stands at the right, below
+  // the shift that it leads to
+  const int i = x / 180 & 3, at = x == 273 ? 0 : x == 270 ? 3 : i;
   if (!e->op) return 0;
   if (e->type == 15) words[i] = e;
   if (e->w == 176) return box(e, 0, FINDER ? 454 : 434, 640, 46, 0, 100);

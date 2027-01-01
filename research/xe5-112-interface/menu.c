@@ -936,6 +936,11 @@ static El* shape(El* e) {
   }
   if (film_page_on() && a >= 0x66a1a00 && a < 0x66a2000)
     return 0;  // footer in movie mode and of the colour temperature
+  if (film_page_on() && a >= 0x66a5b00 && a < 0x66a5e00) {  // footer of the white balance: only what OK leads to
+    El* k = x < 180 || e->w == 176 ? 0 : foot(e, x);
+    if (k) color(k, FAINT);
+    return k;
+  }
   if ((a >= 0x6585f00 && a < 0x6586300) || (a >= 0x669f000 && a < 0x66a1c00) ||
       (a >= 0x6690000 && a < 0x669f000 && flash_on()) || (a >= 0x6758300 && a < 0x6758400) ||
       (flash_on() && ((a >= 0x6655c00 && a < 0x6656600) || (a >= 0x66aca00 && a < 0x66ace00)))) {
@@ -1526,11 +1531,18 @@ static void reopen(void) {
   press(1);
 }
 // The pages of Setup end where they end. The firmware would go on to the next one, and behind the last to the page that
-// the switch row borrows.
+// the switch row borrows. A place C1 to C7 ends with the last row of Photo that is not locked. Behind it the firmware
+// would open the start page without any entry.
 static int at_end(u32 t) {
   const u32* s = (const u32*)0x263ef30;  // 0: open page, 3: entry, 7: number of entries, 9...: 0 = can be selected
   int i = (int)s[3], n = (int)s[7], step = t == 64 || t == 39 ? 1 : t == 60 || t == 38 ? -1 : 0;
-  if (!MENU_OPEN || !s[0] || PAGE(s[0])->parent != SETUP_PAGE) return 0;
+  if (!MENU_OPEN || !s[0]) return 0;
+  if (PAGE(s[0])->parent != SETUP_PAGE) {
+    if (!EDITS_PLACE || PAGE(s[0]) != menu_page(SETUP - 1) || (step != 1 && t != 71)) return 0;
+    for (i = t == 71 ? i | 7 : i; ++i < n;)
+      if (!s[9 + i]) return 0;
+    return 1;
+  }
   if (t == 70) return i < 8;
   if (t == 71) return i / 8 >= (n - 1) / 8;
   if (!step) return 0;
@@ -1643,7 +1655,9 @@ static void handle_key(u32* m) {
     }
     return;
   }
-  int first_tab = category == 0, end_tab = category >= last_tab, at_top = sheet == 0 && selection <= 0,
+  const int place = editing || EDITS_PLACE;  // the first is 0 for a moment while the list is drawn
+  int first_tab = category == 0, end_tab = category >= (place ? SETUP - 1 : last_tab),
+      at_top = sheet == 0 && selection <= 0,
       at_bottom = end_tab && sheet >= pz_alt - 1 && selection >= (row_count ? row_count : 8) - 1;
   // The ends are ends: if the firmware wraps around the locked "My", it swallows the keys after it.
   if (t >= 38 && t <= 71 &&
@@ -1667,14 +1681,14 @@ static void handle_key(u32* m) {
   }
   // The settings of C1 to C7 belong to the page of their place: LEFT leads back there, not to the start page. The other
   // categories lie below and above, the first and the last row are the way.
-  if (editing && t == 66) {
+  if (place && t == 66) {
     swallowed = t;
     if (!kind) press(BACK);
     return;
   }
-  if (t == 60 && at_top && !(editing && category)) {
+  if (t == 60 && at_top && !(place && category)) {
     swallowed = t;
-    if (!kind && !editing) press(66);
+    if (!kind && !place) press(66);
     return;
   }  // above the first row lies the start page
   if (t == 64 && at_bottom) {
@@ -1702,6 +1716,7 @@ void key(u32* m) {
 // row the new category always starts at the top, or the selection would jump; in the same category and back from a sub
 // page the row stays. 0x7ffffffe = nothing remembered.
 u32 remembered_entry(u32 a, u32 kind, u32 s, u32 d) {
+  choose_lists();
   log_key(0xc0000 | (kind & 0xff) << 8 | (s & 0xff));
   if (kind == 0x16 && goal && goal_item && s == goal->number) {
     u32 i = goal_item;

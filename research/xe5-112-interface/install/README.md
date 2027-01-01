@@ -200,9 +200,15 @@ On a camera, an X-E5 with firmware 1.12:
   [reported](https://github.com/openfugaku/openfugaku-tools/issues/1526#issuecomment-8208064065)
   a first install with the card of version 1.1.8 and a `FUREZ.BIN` of their own.
   That camera starts without a card and without the dials, also after its
-  automatic power-off.
+  automatic power-off. On 2026-12-31 they
+  [updated their file](https://github.com/openfugaku/openfugaku-tools/issues/1526)
+  with the same card from a 128 GB card the camera had formatted, so exFAT.
+- **A black screen with the green lamp on** after a start from a card can mean that a
+  file on the card is damaged. They found `ffboot.bin` stored wrongly twice, without
+  an error on the computer. Read the files back after copying and compare them with
+  `SHA256SUMS.txt`.
 
-**Not tested on a camera:** this card with version 1.2.4, an exFAT card, removing with this
+**Not tested on a camera:** this card with version 1.2.5, removing with this
 card, and a Fujifilm firmware update with the interface installed. Remove it
 before you update.
 

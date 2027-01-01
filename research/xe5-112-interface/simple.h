@@ -72,6 +72,16 @@ static Name names[TABLES][MENU_ROWS];
 #define ITEMS (int)(sizeof(SIMPLE_ITEMS) / sizeof(SIMPLE_ITEMS[0]))
 static u16 labels[ITEMS], titles[ITEMS];  // the firmware's texts that our names replace: of the row, of its page
 static int ready;
+// The settings of a place C1 to C7 are the pages of this menu again. In the simple menu the first one holds FS1 to FS3
+// and the way to the places, nothing of which belongs there. So while the firmware edits a place, it is a recipe: the
+// rows of its own page from the film simulation to the clarity.
+// The mark is set before the page opens and goes back as soon as the place is left, while its page is still shown.
+#define EDITS_PLACE (*(volatile u32*)0x2a85a7c)
+#define FIRST_OF_RECIPE 0x28
+#define LAST_OF_RECIPE 0x3f
+static Item recipe_items[16];
+static Name* recipe_names;
+static int recipe_shown;  // the first page holds them now
 static int add_item(int table, int row, const Page* from, const Item* item) {
   const Name* name = &from->names[item - from->items];
   Name* z = &names[table][row];
@@ -117,6 +127,22 @@ static void collect_menus(void) {
   for (const Item* k = p->items; k->item != END_OF_LIST; k++)
     row[FULL_SETUP] = add_item(FULL_SETUP, row[FULL_SETUP], p, k);
   add_own_rows(FULL_SETUP, row[FULL_SETUP]);
+  const Item* k = (const Item*)(u64)STOCK_LISTS[0][0];
+  while (k->item != FIRST_OF_RECIPE) k++;
+  recipe_names = (Name*)(u64)STOCK_LISTS[0][1] + (k - (const Item*)(u64)STOCK_LISTS[0][0]);
+  int n = 0;
+  do recipe_items[n++] = *k;
+  while (k++->item != LAST_OF_RECIPE && n < (int)(sizeof(recipe_items) / sizeof(recipe_items[0])) - 1);
+  recipe_items[n].item = END_OF_LIST;
+}
+// Whatever the firmware asks us about its menu, this comes first.
+static void choose_lists(void) {
+  const int leaves = recipe_shown && PAGE(OPEN_PAGE) == menu_page(0);  // the page keeps its rows until it is gone
+  const int edits = ready && simple && (EDITS_PLACE || leaves);
+  if (edits == recipe_shown) return;
+  recipe_shown = edits;
+  menu_page(0)->items = edits ? recipe_items : items[0];
+  menu_page(0)->names = edits ? recipe_names : names[0];
 }
 // Our name for a text of the firmware in the simple menu (0 = none). Cameras in other languages keep their own.
 static u32 simple_name(u32 text) {
@@ -137,6 +163,7 @@ static void prepare_menu(void) {
   movie = MOVIE_MODE;
   int photo = !movie && !PLAYBACK_MODE;
   simple = want_simple && photo && !net_entry;
+  recipe_shown = 0;
   label_row(SWITCH_LABEL, SWITCH_NAMES[simple][!german()]);
   label_row(ACCENT_LABEL, ACCENT_NAME[!german()]);
   for (int i = 0; i < SIMPLE_PAGES; i++) {
@@ -169,6 +196,7 @@ static void prepare_menu(void) {
 // firmware asks for the number of the page (in a list) or the selected item (on the start page) to find out whether
 // this is the end. In the simple menu it is Photo.
 u32 end_page(void) {
+  choose_lists();
   u32 number = ((u32 (*)(void))0x11f53c4)();
   return simple && ready && number == menu_pages[SETUP - 1].number ? 0x85 : number;
 }
@@ -180,6 +208,7 @@ u32 end_category(void) {
 // first category if it is missing. Some of ours are copies, so go by the number; in the simple menu a row can also come
 // from a category that the menu does not show, so there it is the tab that is open. -1 = not our business (playback).
 static int tab_of(const Page* page) {
+  choose_lists();
   const Page* top = page;
   while (top && top->parent && top->parent != ROOT) top = top->parent;
   if (!ready || !top || !top->parent) return -1;
@@ -206,6 +235,7 @@ u32 place_of(const Page* page) {
 #define IS_CATEGORY(number) ((number) >= 0x81 && (number) <= 0x87)
 static u32 kept_page, kept_list;
 u32 list_to_keep(void) {
+  choose_lists();
   kept_page = kept_list = ((u32 (*)(void))0x610d108)();
   if (simple && ready && IS_CATEGORY(kept_page) && kept_page == PAGE_STATE[1])
     for (int i = 0; root_items[i].page; i++)
@@ -223,17 +253,19 @@ typedef struct {
 } Origin;
 Origin origin_of(Page* parent, Page* page) {
   Origin o = {parent, page};
+  choose_lists();
   if (!ready) return o;
   if (parent == ROOT) o.page = root_items[tab_of(page)].page;
   else if (simple)
     for (int i = 0; i < SIMPLE_PAGES; i++)
-      for (const Item* k = items[i]; k->item != END_OF_LIST; k++)
+      for (const Item* k = menu_page(i)->items; k->item != END_OF_LIST; k++)
         if (k->page == page) o.parent = menu_page(i);
   return o;
 }
 // The choices of a row are looked up by the number of a category and the setting: that of the tab, which shows the row,
 // or that of the row's own category, whose short list may not have it.
 Page* page_with(u32 number, u32 setting) {
+  choose_lists();
   Page* page = ((Page * (*)(u32))0x13f2abc)(number);
   int i = 0;
   while (i < COPIES && page != &menu_pages[i]) i++;
