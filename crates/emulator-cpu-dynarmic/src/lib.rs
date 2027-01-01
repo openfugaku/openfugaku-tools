@@ -427,6 +427,12 @@ fn plain_word_reaches_no_decoder(word: u32) -> bool {
         && word & 0x0e40_0000 != 0x0840_0000
 }
 
+/// A word or byte transfer `Core::complete_mmio` finishes: one without
+/// writeback, a PC destination or big-endian data.
+fn plain_transfer(word: u32, cpsr: u32) -> bool {
+    word & 0x0d20_0000 == 0x0500_0000 && (word >> 12) & 15 != 15 && cpsr & (1 << 9) == 0
+}
+
 fn a32_indexed_transfer(word: u32) -> bool {
     let single = word >> 25 & 7 == 2 || (word >> 25 & 7 == 3 && word & 16 == 0);
     let extra = word & 0x0e00_0090 == 0x0000_0090 && word & 0x60 != 0;
@@ -819,6 +825,9 @@ struct CoreShared {
     /// The board lowered the run's limit below the batch's end while an
     /// access was served in the batch.
     limit_lowered: Cell<bool>,
+    /// A32 device transfers served inside a batch.
+    #[cfg(test)]
+    batch_accesses: Cell<u64>,
     replay_mmio: Cell<Option<PreparedMmio>>,
     replay_base: Cell<Option<(u32, u32)>>,
     step_base: Cell<Option<(u32, u32)>>,
@@ -2972,6 +2981,125 @@ impl CoreShared {
         Some(value)
     }
 
+    /// Serve an A32 device transfer of one or two registers from inside a
+    /// serialized batch. Translated code has committed every guest register
+    /// before an access and Dynarmic knows its position, so the device sees
+    /// the entry count, PC and registers of a single step.
+    ///
+    /// The batch goes on only where the run after that step would start it
+    /// again: the limit still reaches the batch's end, no interrupt is taken,
+    /// nothing stopped the core and no translated code changed. Otherwise it
+    /// leaves at the access and the run retires the instruction, without
+    /// asking the device again. `None` leaves the access to a replay.
+    #[allow(clippy::too_many_arguments)]
+    fn a32_device_access(
+        &self,
+        address: u32,
+        size: usize,
+        output: Option<u64>,
+        prepared: PreparedMmio,
+        physical: u64,
+        elapsed: Option<u64>,
+        transfer: Option<GuardedTransfer>,
+    ) -> Option<u64> {
+        let inst = self.inst.get();
+        let cpsr = unsafe { ffi::dynarmic_get_cpsr(inst) };
+        // A replay decodes Thumb and a big-endian pair.
+        if self.parallel_ram.get()
+            || cpsr & 0x20 != 0
+            || (size == 8 && cpsr & 0x200 != 0)
+            || (output.is_some() && self.write_observed(address, size))
+        {
+            return None;
+        }
+        let progress = match elapsed {
+            Some(elapsed) => self.native_base.get() + self.entered_at(elapsed),
+            None => self.batch_access_progress()?,
+        };
+        let pc = unsafe { ffi::dynarmic_get_reg(inst, 15) };
+        let word = self.fetch_with_cached_page(pc).ok()?.ok()?;
+        // The translation has written the base register back. A step shows the
+        // device the original, except a single transfer on a Cortex-R5.
+        let base = (word >> 16) & 15;
+        let original = match transfer {
+            Some(GuardedTransfer::Start { base, .. }) => Some(base),
+            _ if word & (1 << 24) == 0 => Some(address),
+            _ => None,
+        };
+        let shown = original
+            .filter(|_| size == 8 || self.rprofile.is_none())
+            .map(|original| (unsafe { ffi::dynarmic_get_reg(inst, base) }, original));
+        self.access_progress.set(Some(progress));
+        self.account_read_window();
+        self.read_anchor.set(None);
+        self.device_accessed.set(true);
+        self.batching.set(false);
+        if let Some((_, original)) = shown {
+            unsafe { ffi::dynarmic_set_reg(inst, base, original) };
+        }
+        // Saved state holds the count of writes. A step counts them, except
+        // for the words `complete_mmio` finishes.
+        let counted = output.is_some()
+            && self.parallel_domain.borrow().is_none()
+            && !plain_transfer(word, cpsr);
+        let PreparedMmio {
+            callbacks, offset, ..
+        } = prepared;
+        let part = |at: u64, bytes: usize, output: Option<u64>| {
+            let mask = u64::MAX >> (64 - 8 * bytes);
+            match output {
+                None => unsafe {
+                    (callbacks.read)(offset + at, bytes as u32, callbacks.data) & mask
+                },
+                Some(value) => {
+                    if counted {
+                        self.note_guest_store(physical + at, bytes);
+                    }
+                    unsafe {
+                        (callbacks.write)(offset + at, bytes as u32, value & mask, callbacks.data)
+                    };
+                    0
+                }
+            }
+        };
+        let value = if size == 8 {
+            // The device bus is one word wide, and the second access sees the
+            // first register loaded.
+            let low = part(0, 4, output);
+            if output.is_none() {
+                unsafe { ffi::dynarmic_set_reg(inst, (word >> 12) & 15, low as u32) };
+            }
+            low | part(4, 4, output.map(|value| value >> 32)) << 32
+        } else {
+            part(0, size, output)
+        };
+        if let Some((updated, _)) = shown {
+            unsafe { ffi::dynarmic_set_reg(inst, base, updated) };
+        }
+        self.batching.set(true);
+        self.device_accessed.set(false);
+        self.access_progress.set(None);
+        #[cfg(test)]
+        self.batch_accesses.set(self.batch_accesses.get() + 1);
+        let stop = self.stopped.get();
+        if self.limit_lowered.replace(false)
+            || stop
+            || (self.live_irq() && cpsr & 0x80 == 0)
+            || self.fault.borrow().is_some()
+            || self.invalidations.borrow().pending()
+        {
+            self.completed_inline_mmio.set(Some(CompletedInlineMmio {
+                address,
+                size,
+                value,
+                is_write: output.is_some(),
+                stop,
+            }));
+            unsafe { ffi::dynarmic_abort_access(inst) };
+        }
+        Some(value)
+    }
+
     /// A polled register's read through the cache of `thumb_fast_reads`:
     /// `None` without a cached register, otherwise the fast read's result.
     /// A read the device declined must not be asked again: it can consume.
@@ -3214,12 +3342,6 @@ impl CoreShared {
                                                 & 0x80
                                                 == 0;
                                         if stop || irq_ready {
-                                            if let Some(GuardedTransfer::Start { word, base }) =
-                                                transfer
-                                            {
-                                                self.replay_base
-                                                    .set(Some(((word >> 16) & 15, base)));
-                                            }
                                             if stop {
                                                 self.stopped.set(true);
                                             }
@@ -3248,6 +3370,19 @@ impl CoreShared {
                                     None => {}
                                 }
                             }
+                        }
+                        if single_access
+                            && let Some(value) = self.a32_device_access(
+                                address,
+                                size,
+                                output,
+                                prepared,
+                                page.physical_page + u64::from(address & 4095),
+                                elapsed,
+                                transfer,
+                            )
+                        {
+                            return value;
                         }
                         self.replay_mmio.set(Some(prepared));
                         None
@@ -3720,6 +3855,8 @@ impl Core {
             access_progress: Cell::new(None),
             served_in_batch: Cell::new(false),
             limit_lowered: Cell::new(false),
+            #[cfg(test)]
+            batch_accesses: Cell::new(0),
             replay_mmio: Cell::new(None),
             replay_base: Cell::new(None),
             step_base: Cell::new(None),
@@ -4024,23 +4161,10 @@ impl Core {
         }
     }
 
-    fn finish_inline_mmio(
-        &self,
-        pc: u32,
-        word: u32,
-        completed: CompletedInlineMmio,
-    ) -> Result<(), ExecutionError> {
-        if let Some((base, value)) = self.shared.replay_base.take() {
-            unsafe { ffi::dynarmic_set_reg(self.inst, base, value) };
-        } else if word & (1 << 24) == 0 {
-            let base = (word >> 16) & 15;
-            unsafe { ffi::dynarmic_set_reg(self.inst, base, completed.address) };
-        }
-        let transfer = armv7a::abort::transfer(self, pc, word).map_err(|error| {
-            ExecutionError::Backend(format!(
-                "Unable to decode completed inline MMIO instruction {word:#010x} at {pc:#010x}: {error}"
-            ))
-        })?;
+    /// Retire the transfer whose device access a batch made before it stopped
+    /// there. The translation updates a base register before the access, so
+    /// only the loaded registers are left.
+    fn finish_inline_mmio(&self, pc: u32, word: u32, completed: CompletedInlineMmio) {
         let cpsr = unsafe { ffi::dynarmic_get_cpsr(self.inst) };
         let rd = (word >> 12) & 15;
         let mut next_pc = pc.wrapping_add(4);
@@ -4080,12 +4204,8 @@ impl Core {
                 }
             }
         }
-        if let Some((wb_reg, wb_val)) = transfer.writeback {
-            unsafe { ffi::dynarmic_set_reg(self.inst, wb_reg as u32, wb_val) };
-        }
         unsafe { ffi::dynarmic_set_reg(self.inst, 15, next_pc) };
         self.last_progress.set(self.last_progress.get() + 1);
-        Ok(())
     }
 
     fn complete_mmio(
@@ -4098,7 +4218,7 @@ impl Core {
         // Native execution intercepted an actual single transfer before
         // any effects. Only forms without writeback or a PC write can finish here.
         let register = (word >> 12) & 15;
-        if word & 0x0d20_0000 != 0x0500_0000 || register == 15 || state.cpsr & (1 << 9) != 0 {
+        if !plain_transfer(word, state.cpsr) {
             return false;
         }
         let width = if word & (1 << 22) == 0 { 4 } else { 1 };
@@ -5994,11 +6114,12 @@ impl Cpu for Core {
                     return Err(error);
                 }
                 if let Some(completed) = self.shared.completed_inline_mmio.take() {
+                    debug_assert!(self.shared.replay_base.get().is_none());
                     let pc = unsafe { ffi::dynarmic_get_reg(self.inst, 15) };
                     let instruction = self.shared.fetch_with_cached_page(pc)?.map_err(
                         |_| "Unable to fetch native memory instruction after inline MMIO",
                     )?;
-                    self.finish_inline_mmio(pc, instruction, completed)?;
+                    self.finish_inline_mmio(pc, instruction, completed);
                     if completed.stop || self.shared.stopped.get() {
                         self.shared.stopped.set(true);
                         break ffi::DynarmicExitReason::Stopped;
@@ -7028,7 +7149,7 @@ mod tests {
             0xe580_1004,    // str r1,[r0,#4]
             0xe590_2008,    // ldr r2,[r0,#8]
             0xe5c0_2002,    // strb r2,[r0,#2]
-            0xe490_3004,    // ldr r3,[r0],#4 (writeback requires a step)
+            0xe490_3004,    // ldr r3,[r0],#4 (writeback)
             0xe281_1001,    // add r1,r1,#1
         ];
         let expected = run(&reference(), false, &code);
@@ -7046,7 +7167,8 @@ mod tests {
         assert_eq!(expected.2, Some(6));
         let cpu = Core::new(Model::CortexA7).unwrap();
         assert_eq!(run(&cpu, false, &code), expected);
-        assert_eq!(cpu.shared.direct_transfers.get(), 4);
+        assert_eq!(cpu.shared.batch_accesses.get(), 5);
+        assert_eq!(cpu.shared.direct_transfers.get(), 0);
 
         // Each column is the same sequence in ARM and wide Thumb encodings.
         // Keep the base aligned for the next access and overwrite it last.
@@ -12747,5 +12869,216 @@ mod tests {
         });
         assert!(result.is_err());
         assert_eq!(cpu.reg(2), 0xdead_beef);
+    }
+
+    /// Runs `program` at 0x1000 for `count` instructions, natively or one host
+    /// step at a time, continuing as a board does after an early return.
+    /// Returns the outcome of the last run and everything a snapshot holds.
+    fn run_like_a_board(
+        model: Model,
+        program: &[u32],
+        count: u64,
+        native: bool,
+        prepare: &dyn Fn(&Core),
+    ) -> (Result<u64, String>, Vec<u8>) {
+        let cpu = Core::new(model).unwrap();
+        cpu.map_zeroed(0, 0x4000, 7).unwrap();
+        cpu.set_armv7a_owner_exclusives(true).unwrap();
+        let handlers = (0..8).map(|vector| (vector * 4, 0xe28a_a001u32)); // add r10, r10, #1
+        let code = program
+            .iter()
+            .enumerate()
+            .map(|(index, &word)| (0x1000 + index as u64 * 4, word));
+        for (address, word) in handlers.chain(code) {
+            cpu.write_memory(address, &word.to_le_bytes()).unwrap();
+        }
+        cpu.set_reg(15, 0x1000);
+        prepare(&cpu);
+        let mut executed = 0;
+        let mut outcome = Ok(0);
+        for _ in 0..2 * count + 2 {
+            if executed == count {
+                break;
+            }
+            cpu.set_loop_window(native).unwrap();
+            let result = cpu.run(Run {
+                begin: cpu.reg(15).into(),
+                until: None,
+                watchdog_us: 0,
+                instructions: Some((count - executed) as usize),
+            });
+            executed += cpu.instruction_progress().unwrap();
+            outcome = match result {
+                Ok(Exit::Stopped) => Ok(executed),
+                other => Err(format!("{other:?} after {executed}")),
+            };
+            if outcome.is_err() {
+                break;
+            }
+        }
+        let state = snapshot::Saved::capture(&cpu).unwrap().export().unwrap();
+        if native && count == program.len() as u64 {
+            assert!(cpu.shared.batch_accesses.get() > 10);
+        }
+        (outcome, state)
+    }
+
+    #[test]
+    fn device_accesses_in_a_batch_match_single_steps() {
+        /// What the device saw: the access, the core's entry count, and its
+        /// registers with the PC.
+        type Seen = (Option<u64>, u64, u32, Option<u64>, [u32; 16]);
+        struct Device {
+            cpu: Cell<*const Core>,
+            /// Lower the limit at every access, so each ends its batch.
+            end_every_batch: bool,
+            seen: RefCell<Vec<Seen>>,
+        }
+        impl Device {
+            fn note(&self, offset: u64, size: u32, value: Option<u64>) {
+                let cpu = unsafe { &*self.cpu.get() };
+                let progress = cpu.instruction_progress();
+                let registers = std::array::from_fn(|register| cpu.reg(register as u32));
+                let seen = (progress, offset, size, value, registers);
+                self.seen.borrow_mut().push(seen);
+                if self.end_every_batch {
+                    cpu.tighten_instruction_limit(progress.unwrap()).unwrap();
+                }
+                match offset {
+                    0x40 => cpu
+                        .tighten_instruction_limit(progress.unwrap() + 1)
+                        .unwrap(),
+                    // A board refreshes the limit when the pins change.
+                    0x44 => {
+                        cpu.set_interrupt(Interrupt::Irq, true).unwrap();
+                        cpu.tighten_instruction_limit(1_000).unwrap();
+                    }
+                    0x48 => cpu.set_interrupt(Interrupt::Irq, false).unwrap(),
+                    0x4c => cpu.stop().unwrap(),
+                    // add r7, r7, #1 becomes add r7, r7, #2 after the store.
+                    0x50 => {
+                        let next = u64::from(cpu.reg(15)) + 4;
+                        cpu.write_memory(next, &0xe287_7002u32.to_le_bytes())
+                            .unwrap();
+                    }
+                    _ => {}
+                }
+            }
+        }
+        unsafe fn read(offset: u64, size: u32, data: *mut c_void) -> u64 {
+            let device = unsafe { &*data.cast::<Device>() };
+            device.note(offset, size, None);
+            match offset {
+                0x20 => 0x1000 + 4 * 29,
+                0x28 => 0x1234_5678,
+                _ => 0x8899_aabb_ccdd_eeff >> (offset & 7) & (u64::MAX >> (64 - 8 * size)),
+            }
+        }
+        unsafe fn write(offset: u64, size: u32, value: u64, data: *mut c_void) {
+            let device = unsafe { &*data.cast::<Device>() };
+            device.note(offset, size, Some(value));
+        }
+        let program = [
+            0xe598_0000u32, // ldr r0, [r8]
+            0xe281_1001,    // add r1, r1, #1
+            0xe5d8_2005,    // ldrb r2, [r8, #5]
+            0xe1d8_30d6,    // ldrsb r3, [r8, #6]
+            0xe1d8_40f8,    // ldrsh r4, [r8, #8]
+            0xe1d8_50ba,    // ldrh r5, [r8, #10]
+            0xe499_6004,    // ldr r6, [r9], #4
+            0xe5a9_1004,    // str r1, [r9, #4]!
+            0xe5c8_1003,    // strb r1, [r8, #3]
+            0xe1c8_10b2,    // strh r1, [r8, #2]
+            0xe898_000c,    // ldm r8, {r2, r3}
+            0xe0c9_40d8,    // ldrd r4, r5, [r9], #8
+            0xe1e9_40f8,    // strd r4, r5, [r9, #8]!
+            0xe1c8_20d8,    // ldrd r2, r3, [r8, #8]
+            0xe15b_000b,    // cmp r11, r11
+            0x05b9_6004,    // ldreq r6, [r9, #4]!
+            0x15b9_6004,    // ldrne r6, [r9, #4]!
+            0x0598_6028,    // ldreq r6, [r8, #0x28]
+            0xe0d9_60b2,    // ldrh r6, [r9], #2
+            0xe588_1040,    // str r1, [r8, #0x40]: ends the run after this
+            0xe598_1040,    // ldr r1, [r8, #0x40]
+            0xe588_1044,    // str r1, [r8, #0x44]: raises the interrupt
+            0xe281_1001,    // add r1, r1, #1
+            0xe588_1048,    // str r1, [r8, #0x48]: lowers it
+            0xe5d8_104c,    // ldrb r1, [r8, #0x4c]: stops the core
+            0xe588_1050,    // str r1, [r8, #0x50]: changes the next word
+            0xe287_7001,    // add r7, r7, #1
+            0xe598_f020,    // ldr pc, [r8, #0x20]
+            0xe287_7010,    // add r7, r7, #16: skipped
+            0xe287_7020,    // add r7, r7, #32
+        ];
+        for model in [Model::CortexA7, Model::CortexR5F] {
+            // Masked and open interrupts, and big-endian data.
+            for cpsr in [0x1d3u32, 0x153, 0x3d3] {
+                for (count, end_every_batch) in
+                    (1..=program.len() as u64).flat_map(|n| [(n, false), (n, true)])
+                {
+                    let run = |native| {
+                        let device = Device {
+                            cpu: Cell::new(std::ptr::null()),
+                            end_every_batch,
+                            seen: RefCell::default(),
+                        };
+                        let result = run_like_a_board(model, &program, count, native, &|cpu| {
+                            device.cpu.set(cpu);
+                            let data = (&device as *const Device).cast_mut().cast();
+                            let callbacks = Mmio { read, write, data };
+                            unsafe { cpu.map_mmio(0x9000, 4096, callbacks) }.unwrap();
+                            cpu.set_cpsr(cpsr).unwrap();
+                            cpu.set_reg(8, 0x9000);
+                            cpu.set_reg(9, 0x9010);
+                        });
+                        (result, device.seen.into_inner())
+                    };
+                    let (native, stepped) = (run(true), run(false));
+                    assert_eq!(native.1, stepped.1, "{model:?} {cpsr:#x}, {count}");
+                    assert_eq!(native.0.0, stepped.0.0, "{model:?} {cpsr:#x}, {count}");
+                    assert!(
+                        native.0.1 == stepped.0.1,
+                        "{model:?} {cpsr:#x}: state after {count} differs"
+                    );
+                }
+            }
+        }
+    }
+    /// Saved state counts the writes a step counts, and the plain words a
+    /// batch used to finish by itself stay uncounted.
+    #[test]
+    fn device_stores_in_a_batch_keep_the_count_of_writes() {
+        unsafe fn read(_: u64, _: u32, _: *mut c_void) -> u64 {
+            0
+        }
+        unsafe fn write(_: u64, _: u32, _: u64, _: *mut c_void) {}
+        for (store, counted) in [
+            (0xe584_0000u32, false), // str r0, [r4]
+            (0xe1c4_00b0, true),     // strh r0, [r4]
+            (0xe5a4_0004, true),     // str r0, [r4, #4]!
+        ] {
+            let (cpu, monitors, owner, _) = owned_exclusive_core(&[store, 0xeaff_fffe]);
+            let data = std::ptr::null_mut();
+            unsafe { cpu.map_mmio(0x9000, 4096, Mmio { read, write, data }) }.unwrap();
+            cpu.set_reg(4, 0x9000);
+            let reservation = {
+                let mut monitors = monitors.lock().unwrap();
+                monitors.load(owner, 0x2000, 4);
+                monitors.save(owner)
+            };
+            cpu.set_loop_window(true).unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(8),
+            })
+            .unwrap();
+            assert_eq!(cpu.shared.batch_accesses.get(), 1, "{store:#010x}");
+            let mut monitors = monitors.lock().unwrap();
+            monitors.restore(owner, reservation);
+            let kept = monitors.reservation(owner).is_some();
+            assert_eq!(kept, !counted, "{store:#010x}");
+        }
     }
 }
