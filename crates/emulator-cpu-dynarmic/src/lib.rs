@@ -6917,6 +6917,7 @@ mod tests {
 
     mod budget_tails;
     mod code_store;
+    mod system_ops;
     mod transfers;
     mod write_watch;
 

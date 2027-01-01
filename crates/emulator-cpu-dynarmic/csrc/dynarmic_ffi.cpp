@@ -636,7 +636,9 @@ void UserCallbacksImpl::ExecuteMsrCpsrC(std::uint64_t ctx, std::uint64_t rm_val,
         self->instance->jit->HaltExecution(Dynarmic::HaltReason::UserDefined2);
         return;
     }
-    const uint32_t next_cpsr = (cpsr & ~0x1c0u) | (val & 0x1c0u);
+    // The control field is bits 7..0. A (bit 8) belongs to the extension field,
+    // which MSR CPSR_c leaves alone.
+    const uint32_t next_cpsr = (cpsr & ~0xc0u) | (val & 0xc0u);
     if (next_cpsr != cpsr) {
         self->instance->jit->SetCpsr(next_cpsr);
     }
@@ -671,8 +673,11 @@ void UserCallbacksImpl::ExecuteDcacheMva(std::uint64_t ctx, std::uint64_t word, 
             self->instance->exclusive_replay = true;
             self->instance->exit_reason = DYNARMIC_EXIT_REASON_REPLAY;
             self->instance->jit->HaltExecution(Dynarmic::HaltReason::UserDefined2);
+            return;
         }
     }
+    // A stepped MCR stores its operand, and a snapshot saves it.
+    self->instance->cp15_impl->Write(0, 7, crm, (static_cast<uint32_t>(word) >> 5) & 7u, addr);
 }
 
 void UserCallbacksImpl::ExecuteSev(std::uint64_t ctx, std::uint64_t, std::uint64_t) {
