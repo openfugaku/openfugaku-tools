@@ -1158,7 +1158,7 @@ mod tests {
         assert_eq!(
             dials,
             [
-                ("rear_command_dial", "rear-dial", 4),
+                ("rear_command_dial", "rear-dial", -4),
                 ("front_command_dial", "front-dial", -1),
             ]
         );
