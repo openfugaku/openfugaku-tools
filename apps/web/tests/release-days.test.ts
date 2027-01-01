@@ -1,11 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import {
-  buildDownloadPath,
-  dailyNotes,
-  groupNotes,
-  groupReleases,
-  releaseDay,
-} from '../src/releases/days';
+import { buildDownloadPath, entryNotes, groupReleases, releaseDay } from '../src/releases/days';
 import { releasePath } from '../src/patch/releases';
 import type { SiteRelease } from '../src/site-releases';
 
@@ -35,7 +29,7 @@ test('one entry per build date, even if a build publishes after midnight', () =>
 });
 
 test('build notes are merged by section, preserving scope, formatting and test instructions', () => {
-  expect(dailyNotes(groupReleases([second, first])[0])).toBe(
+  expect(entryNotes(groupReleases([second, first])[0]).changes).toBe(
     [
       "## What's new",
       '- Try [Crop](feature:crop). (X-E2S)',
@@ -49,7 +43,7 @@ test('build notes are merged by section, preserving scope, formatting and test i
 
 test('preserves free-form notes and does not combine earlier numbered releases', () => {
   const prose = { ...second, notes: 'An introduction.\n\n## Details\n\nMore here.' };
-  expect(dailyNotes(groupReleases([prose, first])[0])).toContain(prose.notes);
+  expect(entryNotes(groupReleases([prose, first])[0]).changes).toContain(prose.notes);
   expect(groupReleases(['0.2.5', '0.2.6'].map((version) => ({ ...first, version })))).toHaveLength(
     2,
   );
@@ -72,17 +66,26 @@ test('timeline links select exact builds without redirecting asset URLs to the f
   expect(releasePath(second.version)).toBe('/releases/2026.12.31.2/');
 });
 
-test('an introduction with its own title comes before the other builds', () => {
+test('an introduction with its own title stays apart from the changes', () => {
   const introduction = {
     ...second,
     version: day + '.3',
     models: ['X-T20'],
     notes: '# First release for the X-T20\n\n## Features\n\n- LUTs',
   };
-  const notes = dailyNotes(groupReleases([second, introduction, first])[0]);
-  expect(notes.startsWith(introduction.notes + '\n\n# Changes since the last release\n\n## ')).toBe(
-    true,
-  );
-  expect(notes).toContain('- Settings persist. (X70, X-E2, X-E2S)');
-  expect(groupNotes(groupReleases([introduction])[0])).toBe(introduction.notes);
+  const notes = entryNotes(groupReleases([second, introduction, first])[0]);
+  expect(notes.introductions).toBe(introduction.notes);
+  expect(notes.changes).toContain('- Settings persist. (X70, X-E2, X-E2S)');
+  expect(notes.changes).not.toContain('LUTs');
+  expect(entryNotes(groupReleases([introduction])[0]).changes).toBe('');
+});
+
+test('text before the first list is the lead, and the lists still merge', () => {
+  const written = {
+    ...second,
+    notes: second.notes.replace('X-E2S.\r\n', 'X-E2S.\r\n\r\nNow for the X-E2S.\r\n'),
+  };
+  const notes = entryNotes(groupReleases([written, first])[0]);
+  expect(notes.lead).toBe('Now for the X-E2S.');
+  expect(notes.changes).toBe(entryNotes(groupReleases([second, first])[0]).changes);
 });
