@@ -33,10 +33,15 @@
 //!   camera (X-T4 2.12, 0x011fa98c) passes a reply on only when this index
 //!   is the one it expects next, counting from 0. During a resync it returns
 //!   C3 3C A5 5A.
-//! - The first byte of a camera frame already tells the three kinds apart
-//!   (A5 resync, W[31:27] = 1 poll, otherwise command), so the reply kind is
-//!   chosen with it; a frame whose later bytes contradict its first byte, or
-//!   whose checksum is wrong, is refused.
+//! - An idle poll queues a command reply for the next frame, even when the
+//!   last command was a dummy with a zero reply. A loader packet or resync
+//!   ends that slot. The reply starts before the camera's W[15] arrives.
+//!   GFX100S 2.13 sends `0x0a532a74` after an acknowledgment of command
+//!   0x122 and `0x0cd32a48` after a dummy acknowledgment. Their first bytes
+//!   look like polls, but the stock link checks W[15] and the previous command
+//!   id in the data reply (`0x01233e20..0x01233e64`). Outside that slot the
+//!   first byte selects the reply (A5 resync, W[31:27] = 1 poll, otherwise
+//!   command). A mismatched frame or wrong checksum is refused.
 //!
 //! Inputs are the GPIO output levels and their change ticks, the SPI words
 //! and virtual time only.
@@ -237,11 +242,11 @@ enum Frame {
     Resync,
 }
 impl Frame {
-    /// The kind a camera frame starting with `byte` is.
-    fn of(byte: u8) -> Self {
+    /// Reply to clock out before the incoming frame's type bit arrives.
+    fn reply_kind(byte: u8, command_slot: bool) -> Self {
         match byte {
             0xa5 => Self::Resync,
-            byte if byte >> 3 == 1 => Self::Poll,
+            byte if byte >> 3 == 1 && !command_slot => Self::Poll,
             _ => Self::Command,
         }
     }
@@ -354,9 +359,12 @@ struct State {
     edge: u64,
     phase: u8,
     frame: [u8; 4],
-    /// Kind and reply of the frame in progress.
+    /// Kind and bytes of the reply in progress.
     current: Frame,
     reply: [u8; 4],
+    /// A poll opened the next command slot.
+    #[serde(default)]
+    command_slot: bool,
     /// Id of the latest command since link start.
     last_id: u16,
     /// Index of the latest nonzero command reply delivered since link
@@ -377,6 +385,7 @@ impl State {
         self.reported = false;
         self.phase = 0;
         self.last_id = 0;
+        self.command_slot = false;
         self.dseq = 0;
         self.delivered = false;
         // Sessions end with the link; written blocks stay (flash).
@@ -441,12 +450,13 @@ impl State {
         let word = u32::from_be_bytes(self.frame);
         let contradicts = || {
             format!(
-                "Stabilizer link frame {word:08x} contradicts its first byte ({:?} frame)",
+                "Stabilizer link frame {word:08x} contradicts its {:?} reply slot",
                 self.current
             )
         };
         if self.current == Frame::Resync {
             return if word == RESYNC {
+                self.command_slot = false;
                 Ok(None)
             } else {
                 Err(contradicts())
@@ -461,6 +471,7 @@ impl State {
             return Err(contradicts());
         }
         if self.current == Frame::Command {
+            self.command_slot = false;
             if u32::from_be_bytes(self.reply) != 0 {
                 if self.delivered {
                     self.dseq = (self.dseq + 1) & 7;
@@ -477,6 +488,7 @@ impl State {
                 self.loader.session = self.loader.armed.take().map(|(_, s)| s);
             }
         }
+        self.command_slot = self.loader.session.is_none();
         Ok(None)
     }
     /// A command frame with `id` and `data`: opens a declared block session.
@@ -726,6 +738,7 @@ impl StabilizerLink {
             frame: [0; 4],
             current: Frame::Command,
             reply: [0; 4],
+            command_slot: false,
             last_id: 0,
             dseq: 0,
             delivered: false,
@@ -757,6 +770,7 @@ impl StabilizerLink {
             || state.pad_idle != current.pad_idle
             || state.phase > 3
             || state.last_id >= 512
+            || state.command_slot && state.loader.session.is_some()
             || state.dseq > 7
             || state.reported && state.ready_at.is_none()
             || (state.config.loader.is_none()
@@ -829,7 +843,7 @@ impl Input for StabilizerLink {
         }
         let phase = usize::from(state.phase);
         if phase == 0 {
-            state.current = Frame::of(byte);
+            state.current = Frame::reply_kind(byte, state.command_slot);
             state.reply = state.reply_for(state.current).to_be_bytes();
         }
         state.frame[phase] = byte;
@@ -1152,8 +1166,11 @@ mod tests {
         let cases: [(&[u8], &str); 4] = [
             (&[0, 0, 5, 0x15], "wrong checksum"),
             (&[0, 0, 5, 0x16], "wrong checksum"),
-            (&[0x08, 0x10, 0x00, 0x12], "contradicts its first byte"),
-            (&[0xa5, 0x5a, 0x3c, 0xc2], "contradicts its first byte"),
+            (&[0x08, 0x10, 0x00, 0x12], "contradicts its Poll reply slot"),
+            (
+                &[0xa5, 0x5a, 0x3c, 0xc2],
+                "contradicts its Resync reply slot",
+            ),
         ];
         for (bytes, text) in cases {
             let mut r = rig();
@@ -1175,6 +1192,46 @@ mod tests {
         assert_eq!(r.link.exchange(8, 0x55, 2003), Ok(0));
         r.output(2004, 12, 3, false);
         assert_eq!(r.frame(2010, [0, 0, 5, 0x14]).unwrap(), [0; 4]);
+    }
+    #[test]
+    fn a_poll_like_command_clocks_the_previous_commands_reply() {
+        let mut r = rig();
+        r.open();
+        assert_eq!(r.frame(2000, command(0x122, 0x1e)).unwrap(), [0; 4]);
+        assert_eq!(r.frame(2010, poll(0x2a)).unwrap(), poll(0x122));
+        let mut resumed = rig();
+        resumed
+            .gpio
+            .restore_checkpoint(&r.gpio.checkpoint().unwrap())
+            .unwrap();
+        resumed
+            .link
+            .restore_checkpoint(&r.link.checkpoint().unwrap())
+            .unwrap();
+        for board in [&mut r, &mut resumed] {
+            assert_eq!(
+                board.frame(2020, 0x0a53_2a74u32.to_be_bytes()).unwrap(),
+                command(0x122, 0)
+            );
+            assert_eq!(board.frame(2030, poll(0x122)).unwrap(), poll(0xa9));
+            assert_eq!(board.frame(2040, [0; 4]).unwrap(), command(0xa9, 0));
+            assert_eq!(
+                board.frame(2050, poll(0xa9)).unwrap(),
+                seal(0x0900_8000).to_be_bytes()
+            );
+        }
+    }
+    #[test]
+    fn a_dummy_poll_still_opens_a_command_slot() {
+        let mut r = rig();
+        r.open();
+        assert_eq!(r.frame(2000, command(0x2a, 1)).unwrap(), [0; 4]);
+        assert_eq!(r.frame(2010, poll(0x2a)).unwrap(), poll(0x2a));
+        assert_eq!(r.frame(2020, [0; 4]).unwrap(), command(0x2a, 0));
+        assert_eq!(r.frame(2030, poll(0x2a)).unwrap(), poll(0));
+        assert_eq!(r.frame(2040, 0x0cd3_2a48u32.to_be_bytes()).unwrap(), [0; 4]);
+        assert_eq!(r.frame(2050, poll(0)).unwrap(), poll(0xa9));
+        assert_eq!(r.frame(2060, [0; 4]).unwrap(), command(0xa9, 0));
     }
     #[test]
     fn a_session_survives_a_checkpoint_mid_frame() {
