@@ -13,6 +13,7 @@ const owners: Readonly<Partial<Record<string, string>>> = {
   usb_debugging: 'usb-debug',
   unlocked_controls: 'controls',
   film_simulation: 'film-sims',
+  focus_stack: 'pixel-shift',
   highlight_metering: 'highlight-meter',
   boot_confirmation: 'sd-boot-v2-runtime',
   autofocus: 'af',
@@ -32,7 +33,11 @@ export const features = catalog.features.map((feature) => {
     href: page ? manualPagePath(page) + (link?.anchor ? '#' + link.anchor : '') : undefined,
   };
 });
-export function bodyFeatures(released: readonly string[], progress?: FirmwareProgress) {
+export function bodyFeatures(
+  model: string,
+  released: readonly string[],
+  progress?: FirmwareProgress,
+) {
   const built = new Set(
     progress?.tracks.flatMap((t) =>
       t.steps
@@ -41,7 +46,7 @@ export function bodyFeatures(released: readonly string[], progress?: FirmwarePro
     ),
   );
   return features
-    .filter((f) => f.href)
+    .filter((f) => f.href && (!f.cameras || f.cameras.includes(model)))
     .flatMap((feature) => {
       if (released.includes(feature.mod)) return [{ ...feature, released: true }];
       if (built.has(feature.mod) || progress?.mods[feature.mod] === 'pass')

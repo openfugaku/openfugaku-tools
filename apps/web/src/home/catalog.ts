@@ -38,6 +38,8 @@ export type Feature = {
   media_cards: string[];
   controls: Control[];
   credits: Credits;
+  /** The only cameras with this feature: others can ship its mod under another name. */
+  cameras?: string[];
 };
 /** Generated feature descriptions and menu options. */
 export type Catalog = {

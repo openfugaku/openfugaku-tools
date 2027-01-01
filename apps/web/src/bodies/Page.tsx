@@ -215,9 +215,13 @@ function EmulatorResults(props: { progress: FirmwareProgress }) {
     </Show>
   );
 }
-function FeatureList(props: { mods: readonly string[]; progress?: FirmwareProgress }) {
+function FeatureList(props: {
+  model: string;
+  mods: readonly string[];
+  progress?: FirmwareProgress;
+}) {
   const [query, setQuery] = createSignal('');
-  const list = createMemo(() => bodyFeatures(props.mods, props.progress));
+  const list = createMemo(() => bodyFeatures(props.model, props.mods, props.progress));
   const [showReleased, setShowReleased] = createSignal(true);
   const included = createMemo(() => list().filter((f) => f.released).length);
   const pending = () => list().length - included();
@@ -369,7 +373,7 @@ export default function BodyPage(props: { body: Body }) {
                 />
               </div>
             </div>
-            <FeatureList mods={release()?.mods ?? []} progress={progress} />
+            <FeatureList model={model} mods={release()?.mods ?? []} progress={progress} />
           </div>
         );
       }}
