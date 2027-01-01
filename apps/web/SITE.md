@@ -52,7 +52,10 @@ In this order:
    with a checkbox per camera, a Recipes checkbox with a recipe list, and the
    download button. The SD card states that Fujimod lives on the SD card; it
    does not list the card's files. On narrow screens the SD card comes first.
-   The release notes link to all releases and the manual's menu index.
+   A few highlights of the newest release day (`src/home/highlights.ts`) sit
+   above its full notes, which open on request. A later release hides them
+   until the list is updated. Below are links to the release page, all
+   releases and the manual's menu index.
 4. The emulator, with **Launch Fujimod**.
 5. The camera table, with progress from the catalog and outlines on released
    bodies.

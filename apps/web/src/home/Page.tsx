@@ -11,6 +11,7 @@ import { loadLiveReleases, releaseData, releaseDate } from '../release-data';
 import { manualMenus } from '../docs/manual-routes';
 import { releasePath } from '../patch/releases';
 import { FeatureReels } from './FeatureReels';
+import { ReleaseHighlights } from './ReleaseHighlights';
 import { SdBootV2Download } from './sd-boot-v2/SdBootV2Download';
 import { recipeCatalog } from './sd-boot-v2/plan';
 
@@ -46,11 +47,7 @@ export default function Home() {
               <Show when={releaseData().current}>
                 {(release) => (
                   <article class="home-release-notes">
-                    <p class="home-release-scope">
-                      <a href={releasePath(release().version)}>Read the full release notes</a>,{' '}
-                      <a href="/releases">see all releases</a>, or{' '}
-                      <a href={manualMenus}>see the full features list in the manual</a>.
-                    </p>
+                    <ReleaseHighlights version={release().version} />
                     <details
                       onToggle={(e) => {
                         if (e.currentTarget.open) setNotesOpened(true);
@@ -64,6 +61,11 @@ export default function Home() {
                         />
                       </Show>
                     </details>
+                    <p class="home-release-scope">
+                      <a href={releasePath(release().version)}>Read the full release notes</a>,{' '}
+                      <a href="/releases">see all releases</a>, or{' '}
+                      <a href={manualMenus}>see the full features list in the manual</a>.
+                    </p>
                   </article>
                 )}
               </Show>

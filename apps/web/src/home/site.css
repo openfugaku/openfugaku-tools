@@ -123,9 +123,39 @@ footer a {
   white-space: pre-wrap;
 }
 .home-release-scope {
-  margin: 0 0 24px;
+  margin: 16px 0 0;
   color: #eee;
   font-size: 15px;
+}
+.home-highlights h3 {
+  margin: 0 0 14px;
+  color: #eee;
+  font-size: 17px;
+}
+.home-highlights ul {
+  margin: 0 0 28px;
+  padding: 0;
+  list-style: none;
+}
+.home-highlights li {
+  margin-bottom: 18px;
+}
+.home-highlights b {
+  margin-right: 10px;
+  color: #eee;
+  font-size: 15px;
+}
+.home-highlights p {
+  margin: 2px 0 0;
+}
+.home-highlight-models {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  font-size: 12px;
+}
+.home-highlight-models a {
+  color: var(--dim);
 }
 .home-release-notes summary {
   display: flex;
