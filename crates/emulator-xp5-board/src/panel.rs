@@ -1696,6 +1696,20 @@ mod tests {
                 ("front_command_dial", "front-dial")
             ]
         );
+        // One click of either command dial is a full encoder cycle; the front one runs backwards.
+        for (dial, step) in [("rear_command_dial", 4), ("front_command_dial", -4)] {
+            assert!(
+                panel
+                    .confirmation
+                    .interfaces
+                    .iter()
+                    .any(|interface| matches!(
+                        interface,
+                        Interface::Rotary { id, edges_per_step, .. }
+                            if id == dial && *edges_per_step == step
+                    ))
+            );
+        }
     }
 
     #[test]

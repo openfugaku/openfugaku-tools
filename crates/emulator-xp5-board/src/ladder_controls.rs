@@ -1381,22 +1381,29 @@ fn x100vi_extension(
         sample: midpoint(1887, 2111),
         basis: X100VI_BANDS.into(),
     });
-    let dial = |pins: [Pin; 2], basis: &str| ladders::QuadratureDial {
+    // One click is the full cycle from rest back to rest. The firmware posts one key per
+    // cycle, on reaching phase 0, so a click of a single edge posts a key only every fourth
+    // time. Phase = level(first pin) << 1 | level(second pin), sampler 0x14e0534. After a click
+    // the firmware ignores the other direction until 5 scans (cfg3940) see no change, about
+    // 1.5 ms each. At 4 ms per edge a turn straight back was often lost.
+    let dial = |pins: [Pin; 2], edges_per_step, basis: &str| ladders::QuadratureDial {
         outputs: ladders::QuadratureOutputs::Gpio { pins },
-        rest_phase: 0,
-        edge_period_ms: 2,
-        edges_per_step: 1,
+        rest_phase: 3,
+        edge_period_ms: 6,
+        edges_per_step,
         basis: basis.into(),
     };
     options.rear_dial = Some(ladders::CommandDial::Quadrature(dial(
         [Pin { port: 5, pin: 7 }, Pin { port: 5, pin: 9 }],
-        "Scanner codes 0x7f/0x80 (UI 0x26/0x27) read GPIO 5.7 and 5.9; cfg3805 bit 3 sets the \
-direction. Both pads idle low.",
+        4,
+        "Scanner codes 0x7f/0x80 (UI 0x26/0x27) read GPIO 5.7 and 5.9. The cycle 3, 2, 0, 1, 3 \
+posts 0x80 (CMD_RIGHT); cfg3805 bit 3, clear in the default configuration, would swap the codes.",
     )));
     options.front_dial = Some(dial(
         [Pin { port: 5, pin: 8 }, Pin { port: 13, pin: 5 }],
-        "Scanner codes 0x82/0x83 (UI 0x46/0x47) read GPIO 5.8 and 13.5; cfg3805 bit 2 sets the \
-direction. Both pads idle low.",
+        -4,
+        "Scanner codes 0x82/0x83 (UI 0x46/0x47) read GPIO 5.8 and 13.5. The default configuration \
+sets cfg3805 bit 2, which swaps the codes, so the cycle 3, 1, 0, 2, 3 posts 0x83 (CMD2_R).",
     ));
     // Command-dial presses: scanner ids 0x81 (callback 0x14dc8ac) and 0x7a (callback
     // 0x14dc8e4) read GPIO 0.13 and 0.14 through 0x146c808 and report pressed on a low level.
@@ -2843,6 +2850,32 @@ mod tests {
                 .1
                 .contains(&("focus", "focus_mode_selector"))
         );
+    }
+
+    #[test]
+    fn x100vi_dial_clicks_are_full_encoder_cycles() {
+        let options = ladders(&ResolvedConfiguration::bundled("x100vi-131").unwrap())
+            .unwrap()
+            .unwrap();
+        // One click is a full cycle from rest back to rest, which posts one key. The front
+        // dial's codes are swapped by the configuration, so it turns the other way.
+        let Some(ladders::CommandDial::Quadrature(rear)) = &options.rear_dial else {
+            panic!("the rear dial is not the GPIO encoder");
+        };
+        let front = options.front_dial.as_ref().expect("front encoder");
+        for (dial, pins, edges_per_step) in
+            [(rear, [(5, 7), (5, 9)], 4), (front, [(5, 8), (13, 5)], -4)]
+        {
+            assert_eq!(
+                dial.outputs,
+                ladders::QuadratureOutputs::Gpio {
+                    pins: pins.map(|(port, pin)| Pin { port, pin })
+                }
+            );
+            assert_eq!((dial.rest_phase, dial.edges_per_step), (3, edges_per_step));
+            // Shorter edges lose the clicks of a turn straight back.
+            assert_eq!(dial.edge_period_ms, 6);
+        }
     }
 
     #[test]

@@ -122,4 +122,26 @@ mod tests {
             vec![(10, 1)]
         );
     }
+
+    #[test]
+    fn a_full_cycle_each_way_returns_to_the_declared_rest_phase() {
+        let input = input(3);
+        input.queue_edges(0, 4).unwrap();
+        input.queue_edges(0, -4).unwrap();
+        let queue = input.events.lock();
+        assert_eq!(
+            queue.events.iter().copied().collect::<Vec<_>>(),
+            [
+                (10, 2),
+                (20, 0),
+                (30, 1),
+                (40, 3),
+                (50, 1),
+                (60, 0),
+                (70, 2),
+                (80, 3)
+            ]
+        );
+        assert_eq!(queue.final_phase, 3);
+    }
 }
