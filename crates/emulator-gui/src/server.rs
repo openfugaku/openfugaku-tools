@@ -39,6 +39,16 @@ struct Releases {
     pressed: BTreeMap<String, u64>,
     /// Buttons let go too soon, with the guest tick from which to release them.
     due: Vec<(String, u64)>,
+    /// Presses the camera cannot take before such a release, oldest first.
+    waiting: VecDeque<WaitingPress>,
+}
+
+/// A press held back by another button's release.
+struct WaitingPress {
+    id: String,
+    stage: Option<String>,
+    /// Let go while it waited.
+    released: bool,
 }
 
 impl Releases {
@@ -53,6 +63,9 @@ impl Releases {
 
     /// A release at `now`; true when it may go to the camera now.
     fn release(&mut self, id: &str, now: u64, min_ticks: u64) -> bool {
+        if self.release_waiting(id) {
+            return false;
+        }
         let Some(at) = self.pressed.remove(id) else {
             return true;
         };
@@ -70,6 +83,67 @@ impl Releases {
             .partition(|(_, due)| *due <= now);
         self.due = waiting;
         ready.into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// Press `id` on the camera. Two buttons of one circuit may have no contact
+    /// state together, so a press refused only because a release is held back
+    /// waits for it, and later presses line up behind it. Any other refusal,
+    /// such as for a button still held down, is returned.
+    fn send_press(
+        &mut self,
+        session: &mut Session,
+        id: &str,
+        stage: Option<&str>,
+    ) -> Result<(), String> {
+        let refused = || session.admit_contact_input(id, stage, false).is_err();
+        if !self.waiting.is_empty() || !self.due.is_empty() && refused() {
+            let releases = self.due.iter().map(|(due, _)| due.as_str());
+            session.admit_press_after(releases, id, stage)?;
+            self.waiting.push_back(WaitingPress {
+                id: id.to_owned(),
+                stage: stage.map(str::to_owned),
+                released: false,
+            });
+            return Ok(());
+        }
+        if let Some(earlier) = self.press(id, session.board.now()) {
+            session.contact_input(&earlier, None, true)?;
+        }
+        session.contact_input(id, stage, false)
+    }
+
+    /// Note the release of a press that still waits; false when none does.
+    fn release_waiting(&mut self, id: &str) -> bool {
+        let press = self.waiting.iter_mut().rfind(|press| press.id == id);
+        press.is_some_and(|press| !std::mem::replace(&mut press.released, true))
+    }
+
+    /// Send the waiting presses the camera can take now, each once the input
+    /// before it has left the contact queue. A press let go meanwhile lasts
+    /// `min_ticks` from here, and another tap of its button waits for that
+    /// release. A press refused here is logged and dropped.
+    fn send_waiting(&mut self, session: &mut Session, min_ticks: u64) {
+        while let Some(WaitingPress { id, stage, .. }) = self.waiting.front() {
+            let stage = stage.as_deref();
+            let refused = || session.admit_contact_input(id, stage, false).is_err();
+            let queue = session.contact_driver.as_ref().map(|driver| driver.state());
+            if queue.is_some_and(|queue| queue.pending > 0 || queue.active.is_some())
+                || self.due.iter().any(|(due, _)| due == id)
+                || !self.due.is_empty() && refused()
+            {
+                return;
+            }
+            if let Err(error) = session.contact_input(id, stage, false) {
+                eprintln!("FUJIMOD gui command failed: press: {error}");
+            }
+            let press = self.waiting.pop_front().expect("a waiting press");
+            let now = session.board.now();
+            if press.released {
+                self.due.push((press.id, now + min_ticks));
+            } else {
+                self.pressed.insert(press.id, now);
+            }
+        }
     }
 }
 
@@ -448,6 +522,7 @@ impl Viewer {
             .filter_map(|(control, holders)| {
                 (holders.remove(id) && holders.is_empty()).then(|| control.clone())
             })
+            .filter(|control| !self.releases.release_waiting(control))
             .collect();
         self.pending_releases.extend(held);
     }
@@ -488,6 +563,8 @@ impl Viewer {
         for control in std::mem::take(&mut self.pending_releases) {
             run.session_mut().contact_input(&control, None, true)?;
         }
+        self.releases
+            .send_waiting(run.session_mut(), self.min_press_ticks);
         for (id, mut socket) in std::mem::take(&mut self.joining) {
             match socket.try_receive() {
                 None => self.joining.push((id, socket)),
@@ -776,11 +853,7 @@ impl Viewer {
                 let holders = self.holds.entry(id.to_owned()).or_default();
                 // A staged press (half, then full) always reaches the session.
                 if holders.is_empty() || stage.is_some() {
-                    let session = run.session_mut();
-                    if let Some(earlier) = self.releases.press(id, session.board.now()) {
-                        session.contact_input(&earlier, None, true)?;
-                    }
-                    session.contact_input(id, stage, false)?;
+                    self.releases.send_press(run.session_mut(), id, stage)?;
                 }
                 holders.insert(controller.to_owned());
                 Ok(Value::Null)
@@ -875,6 +948,7 @@ impl Viewer {
             .ok()
             .map(|state| state.positions);
         run.power_cycle()?;
+        let held_back = std::mem::take(&mut self.releases).due;
         self.holds.clear();
         self.pending_releases.clear();
         self.pending_positions.clear();
@@ -883,7 +957,11 @@ impl Viewer {
         self.power_switch_on = true;
         if let Some(positions) = saved_positions {
             for (id, pos) in positions {
-                if id != POWER_SWITCH_ID && run.session_mut().set_position(&id, &pos).is_err() {
+                let let_go = held_back.iter().any(|(due, _)| *due == id);
+                if id != POWER_SWITCH_ID
+                    && !let_go
+                    && run.session_mut().set_position(&id, &pos).is_err()
+                {
                     self.pending_positions.insert(id, pos);
                 }
             }
@@ -973,7 +1051,16 @@ fn encode(encoder: &mut Encoder, frame: &Frame) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::Releases;
+    use super::*;
+    use fujimod_catalog_configuration::RunEngine;
+    use fujimod_emulator::board::{
+        bus::{Bus, Mode},
+        factory,
+    };
+    use fujimod_emulator_devices::parts::switch_panel::{Case, Circuit, Control, Signal, Spec};
+    use fujimod_emulator_exr2_io::adc::controller::{Converter, Options};
+    use fujimod_emulator_session::contact_driver as driver;
+    use serde_json::json;
 
     #[test]
     fn a_short_press_is_held_to_the_minimum() {
@@ -1010,5 +1097,395 @@ mod tests {
     #[test]
     fn a_release_without_a_press_goes_at_once() {
         assert!(Releases::default().release("down_button", 5, 100));
+    }
+
+    /// Channel 1 reads UP, DOWN and the shutter, one at a time, as a key ladder
+    /// does. Channel 2 reads Q alone.
+    const LADDER: [(&str, &str, u16); 4] = [
+        ("up_button", "pressed", 400),
+        ("down_button", "pressed", 700),
+        ("shutter_button", "half", 800),
+        ("shutter_button", "full", 900),
+    ];
+    const RELEASED: u16 = 1023;
+    const MIN_TICKS: u64 = 100;
+
+    /// A session whose processor only counts, with the buttons connected.
+    fn session() -> Session {
+        let mut bus = Bus::new(Mode::Strict);
+        let converter = Converter::new(Options {
+            conversion_ticks: 7,
+            samples: [RELEASED; 12],
+        });
+        let adc = bus
+            .register(0xfff8a000, 0x60, Box::new(converter.unwrap()))
+            .unwrap();
+        let graph: factory::Graph = serde_json::from_value(json!({
+            "processors": [{"model": "cortex-r5f", "registers": [], "released": true,
+                "mprofile": null, "rprofile": {"cp14_identity": 21930, "tcm": {
+                    "btcm": {"bytes": 4096, "reset": 1879048193},
+                    "atcm": {"bytes": 8192, "reset": 4294934529u32}}}}],
+            "ram": [{"base": 0, "size": 4096}],
+            "dma_mappings": [{"address": 0, "physical": 0, "size": 4096, "permissions": 3}],
+            "mappings": [{"core": 0, "address": 0, "physical": 0, "size": 4096, "permissions": 7}],
+            "peripherals": [], "decoders": [], "instructions_per_tick": [1, 1]
+        }))
+        .unwrap();
+        let options = factory::Options::new(RunEngine::Unicorn);
+        let board = graph.build(options, bus, None).unwrap();
+        // add r0, r0, #1; b to it
+        board
+            .write_physical(0, &[1, 0, 0x80, 0xe2, 0xfd, 0xff, 0xff, 0xea])
+            .unwrap();
+        let mut session = Session {
+            definition: json!({}),
+            board,
+            controls: None,
+            contact_driver: None,
+            initial_positions: BTreeMap::new(),
+            resources: Default::default(),
+            nodes: BTreeMap::from([("adc".into(), adc)]),
+            contacts: BTreeMap::new(),
+            power_cycle: None,
+            window_action: None,
+            recording_frames: Default::default(),
+        };
+        let positions = |id: &str| -> Vec<String> {
+            let pressed: &[&str] = match id {
+                "shutter_button" => &["released", "half", "full"],
+                _ => &["released", "pressed"],
+            };
+            pressed.iter().map(|&position| position.into()).collect()
+        };
+        let ids = ["up_button", "down_button", "shutter_button", "q_button"];
+        let case = |positions: Vec<String>, channel, value| Case {
+            positions,
+            signals: vec![Signal::Analog {
+                node: "adc".into(),
+                channel,
+                value,
+            }],
+        };
+        let mut ladder = vec![case(vec!["released".into(); 3], 1, RELEASED)];
+        for (id, position, value) in LADDER {
+            let held = ids[..3].iter().map(|key| match *key == id {
+                true => position.into(),
+                false => "released".into(),
+            });
+            ladder.push(case(held.collect(), 1, value));
+        }
+        let q = [("released", RELEASED), ("pressed", 21)];
+        session
+            .configure_controls(Spec {
+                controls: ids
+                    .map(|id| Control {
+                        id: id.into(),
+                        label: id.into(),
+                        kind: "button".into(),
+                        positions: positions(id),
+                        initial: "released".into(),
+                        unavailable: None,
+                    })
+                    .into(),
+                circuits: vec![
+                    Circuit {
+                        controls: ids[..3].iter().map(|&id| id.into()).collect(),
+                        cases: ladder,
+                    },
+                    Circuit {
+                        controls: vec!["q_button".into()],
+                        cases: q
+                            .map(|(position, value)| case(vec![position.into()], 2, value))
+                            .into(),
+                    },
+                ],
+            })
+            .unwrap();
+        let pose = |position: String| driver::Pose {
+            position,
+            ready: vec![],
+            expected: vec![],
+            hold_ticks: 2,
+        };
+        let input = |id: &str| driver::ControlInput {
+            id: id.into(),
+            label: id.into(),
+            kind: "button".into(),
+            supported: true,
+            unavailable: None,
+            positions: None,
+            initial: None,
+            power_on_position: None,
+            relative: None,
+            width: None,
+            height: None,
+            stages: None,
+        };
+        session
+            .configure_contact_driver(driver::Spec {
+                poll_ticks: 1,
+                max_phase_ticks: 1000,
+                catalog: ids.map(input).into(),
+                actuators: ids
+                    .map(|id| driver::Actuator {
+                        id: id.into(),
+                        momentary: true,
+                        states: positions(id).into_iter().map(pose).collect(),
+                    })
+                    .into(),
+                interfaces: vec![],
+            })
+            .unwrap();
+        session
+    }
+
+    /// A camera whose clock ticks once a millisecond.
+    struct Camera(Session);
+
+    impl Run for Camera {
+        fn session(&self) -> &Session {
+            &self.0
+        }
+        fn session_mut(&mut self) -> &mut Session {
+            &mut self.0
+        }
+        fn ticks_per_second(&self) -> u64 {
+            1000
+        }
+        fn step(&mut self) -> Result<(), String> {
+            let next = self.0.board.now() + 1;
+            self.0.run_window(u64::MAX, 1, None, Some(next))
+        }
+        fn settle(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn frames(&mut self) -> Result<Vec<Frame>, String> {
+            Ok(vec![])
+        }
+        fn power_cycle(&mut self) -> Result<(), String> {
+            self.0 = session();
+            Ok(())
+        }
+        fn finish(self) -> Result<Value, String> {
+            Ok(Value::Null)
+        }
+    }
+
+    /// A camera and its window, with every change of the two channels noted
+    /// as (tick, channel, level).
+    struct Keys {
+        camera: Camera,
+        viewer: Viewer,
+        levels: [u16; 2],
+        changes: Vec<(u64, usize, u16)>,
+    }
+
+    impl Keys {
+        fn new() -> Self {
+            let viewer = Viewer {
+                room: Room::loopback().unwrap(),
+                joining: Vec::new(),
+                usb: None,
+                usb_controllers: BTreeSet::new(),
+                controllers: Vec::new(),
+                holds: BTreeMap::new(),
+                latest: None,
+                sequence: 0,
+                // This camera has no firmware to look a catalog up for.
+                catalog: Some(String::new()),
+                pending_releases: Vec::new(),
+                releases: Releases::default(),
+                min_press_ticks: MIN_TICKS,
+                pending_positions: BTreeMap::new(),
+                pace: None,
+                real_time: None,
+                power_switch_on: true,
+            };
+            Self {
+                camera: Camera(session()),
+                viewer,
+                levels: [RELEASED; 2],
+                changes: vec![],
+            }
+        }
+
+        fn command(&mut self, action: &str, args: Value) -> Result<Value, String> {
+            self.viewer.command(&mut self.camera, "page", action, args)
+        }
+
+        fn try_press(&mut self, id: &str) -> Result<Value, String> {
+            self.command("press", json!({ "id": id }))
+        }
+
+        fn press(&mut self, id: &str) {
+            self.try_press(id).unwrap();
+        }
+
+        fn stage(&mut self, stage: &str) {
+            let args = json!({"id": "shutter_button", "stage": stage});
+            self.command("press", args).unwrap();
+        }
+
+        fn release(&mut self, id: &str) {
+            self.command("release", json!({ "id": id })).unwrap();
+        }
+
+        fn tap(&mut self, id: &str) {
+            self.press(id);
+            self.release(id);
+        }
+
+        /// Turn the window's loop once for each tick.
+        fn run(&mut self, ticks: u64) {
+            for _ in 0..ticks {
+                self.viewer.service(&mut self.camera).unwrap();
+                let now = self.camera.0.board.now();
+                let samples = self.camera.0.adc_samples("adc").unwrap();
+                for channel in [1, 2] {
+                    if self.levels[channel - 1] != samples[channel] {
+                        self.levels[channel - 1] = samples[channel];
+                        self.changes.push((now, channel, samples[channel]));
+                    }
+                }
+                self.camera.step().unwrap();
+            }
+        }
+
+        /// The levels of all presses in their order.
+        fn pressed(&self) -> Vec<u16> {
+            let levels = self.changes.iter().map(|(.., level)| *level);
+            levels.filter(|level| *level != RELEASED).collect()
+        }
+
+        /// The levels channel 1 showed, and how long each pressed one lasted.
+        fn ladder(&self) -> Vec<(u16, u64)> {
+            let ladder: Vec<_> = self.changes.iter().filter(|(_, c, _)| *c == 1).collect();
+            let ends = ladder.iter().skip(1).map(|(tick, ..)| *tick);
+            ladder
+                .iter()
+                .zip(ends)
+                .filter(|((_, _, level), _)| *level != RELEASED)
+                .map(|((tick, _, level), end)| (*level, end - tick))
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_quick_second_button_of_one_circuit_follows_the_first() {
+        let mut keys = Keys::new();
+        keys.tap("up_button");
+        keys.run(20);
+        keys.tap("down_button");
+        keys.run(500);
+        assert_eq!(keys.levels, [RELEASED; 2]);
+        let [(up, first), (down, second)] = keys.ladder()[..] else {
+            panic!("two presses: {:?}", keys.changes);
+        };
+        assert_eq!([up, down], [400, 700]);
+        assert!((MIN_TICKS..MIN_TICKS + 10).contains(&first), "{first}");
+        assert!((MIN_TICKS..MIN_TICKS + 10).contains(&second), "{second}");
+    }
+
+    #[test]
+    fn quick_buttons_keep_their_order_and_their_length() {
+        let mut keys = Keys::new();
+        for id in ["up_button", "down_button", "down_button", "q_button"] {
+            keys.tap(id);
+        }
+        keys.tap("up_button");
+        keys.run(1000);
+        assert_eq!(keys.pressed(), [400, 700, 700, 21, 400]);
+        assert!(keys.ladder().iter().all(|(_, held)| *held >= MIN_TICKS));
+        assert_eq!(keys.levels, [RELEASED; 2]);
+        assert!(keys.viewer.releases.waiting.is_empty());
+    }
+
+    #[test]
+    fn a_waiting_press_still_held_ends_with_its_release() {
+        let mut keys = Keys::new();
+        keys.tap("up_button");
+        keys.stage("half");
+        keys.stage("full");
+        keys.run(400);
+        assert_eq!(keys.levels[0], 900);
+        keys.release("shutter_button");
+        keys.run(10);
+        assert_eq!(keys.levels[0], RELEASED);
+    }
+
+    #[test]
+    fn a_waited_press_let_go_soon_after_it_began_lasts_the_minimum() {
+        let mut keys = Keys::new();
+        keys.run(200);
+        keys.tap("up_button");
+        keys.press("down_button");
+        keys.run(120);
+        assert_eq!(keys.levels[0], 700);
+        keys.release("down_button");
+        keys.run(200);
+        let (level, held) = keys.ladder()[1];
+        assert_eq!(level, 700);
+        assert!((MIN_TICKS..MIN_TICKS + 10).contains(&held), "{held}");
+    }
+
+    #[test]
+    fn a_page_that_closes_lets_go_of_its_waiting_press() {
+        let mut keys = Keys::new();
+        keys.tap("up_button");
+        keys.press("down_button");
+        keys.viewer.leave("page");
+        keys.run(500);
+        assert_eq!(keys.pressed(), [400, 700]);
+        assert_eq!(keys.levels, [RELEASED; 2]);
+    }
+
+    #[test]
+    fn a_restart_forgets_held_back_and_waiting_buttons() {
+        let mut keys = Keys::new();
+        keys.run(200);
+        keys.tap("up_button");
+        keys.press("down_button");
+        keys.run(10);
+        keys.command("power_cycle", json!({})).unwrap();
+        keys.changes.clear();
+        keys.run(400);
+        assert!(keys.pressed().is_empty(), "{:?}", keys.changes);
+        assert_eq!(keys.levels, [RELEASED; 2]);
+    }
+
+    #[test]
+    fn a_waiting_press_refused_in_the_end_does_not_block_the_next() {
+        let mut keys = Keys::new();
+        keys.tap("up_button");
+        keys.press("down_button");
+        // DOWN is still held when the shutter's turn comes.
+        keys.stage("half");
+        keys.tap("q_button");
+        keys.run(400);
+        assert_eq!(keys.pressed(), [400, 700, 21]);
+        assert!(keys.viewer.releases.waiting.is_empty());
+    }
+
+    #[test]
+    fn buttons_of_other_circuits_do_not_wait() {
+        let mut keys = Keys::new();
+        keys.tap("up_button");
+        keys.tap("q_button");
+        keys.run(10);
+        assert_eq!(keys.levels, [400, 21]);
+    }
+
+    #[test]
+    fn a_press_no_release_can_clear_is_refused() {
+        let mut keys = Keys::new();
+        keys.press("up_button");
+        let refused = keys.try_press("down_button").unwrap_err();
+        assert!(refused.contains("combination"), "{refused}");
+        // The same while the release of Q, on the other circuit, is held back.
+        keys.tap("q_button");
+        let refused = keys.try_press("down_button").unwrap_err();
+        assert!(refused.contains("combination"), "{refused}");
+        assert!(keys.try_press("no_such_button").is_err());
+        assert!(keys.viewer.releases.waiting.is_empty());
     }
 }
