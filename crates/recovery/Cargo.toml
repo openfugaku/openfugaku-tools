@@ -11,6 +11,7 @@ description = "Fact-driven SD startup and recovery card construction"
 [dependencies]
 fujimod-catalog-sd-boot-v2.workspace = true
 fujimod-firmware.workspace = true
+fujimod-release-manifest.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true

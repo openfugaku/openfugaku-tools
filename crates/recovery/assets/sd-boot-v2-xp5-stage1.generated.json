@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "image_bytes": 28768,
+  "image_sha256": "b22830b7f2445c97ed8c02bab05852a43f11c58e85134de8eacea25a231f353a",
+  "symbols": {
+    "sdb2_entry": 0,
+    "sdb2_binding": 18808,
+    "setup_sd_board": 17560,
+    "stage1_setups": 19272
+  }
+}
